@@ -16,6 +16,7 @@ import {
   planLimitAnswer,
   type WorkspaceLimitsOf,
 } from './plan-limits'
+import type { ServerMode } from './server-mode'
 import { type SettingsAuditRow, supportAccessRow } from './store/settings-audit'
 import type { UsersRepository } from './store/users'
 import { SUPPORT_CONSENT_HOURS, type SupportStaffOf } from './support-access'
@@ -90,6 +91,7 @@ export function registerMemberRoutes(
     resolveUserId: (request: Request) => Promise<UserId | undefined>
     appUrl: () => string | undefined
     allowedOrigins?: ReadonlySet<string>
+    mode?: ServerMode
     onDeviceSignInEnded?: (id: string, accountId: string | null) => void | Promise<void>
     /**
      * After sign-out-everywhere committed: tell every process holding the member's sockets,
@@ -164,7 +166,10 @@ export function registerMemberRoutes(
     const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')
     const origin = c.req.header('origin')
-    if (origin && !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins))
+    if (
+      origin &&
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins, options.mode)
+    )
       return c.json({ error: 'Origin refused' }, 403)
     await next()
   })

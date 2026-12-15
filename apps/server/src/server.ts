@@ -1075,7 +1075,8 @@ async function bootServer(
     return observed
   }
   const reportOriginRefusal = originRefusalReporter((message, fields) => log.warn(message, fields))
-  const cors = () => podiumCors({ allowed: allowedOrigins, onRefused: reportOriginRefusal })
+  const cors = () =>
+    podiumCors({ mode: capabilities.mode, allowed: allowedOrigins, onRefused: reportOriginRefusal })
   // WHAT THE STEPS OF THIS START TAKE FROM THE PROCESS (POD-8101): the two compositions of a
   // workspace and the installation's two halves read it, and nothing of this function's scope.
   // THIS PROCESS AS A HOLDER (POD-8102): `/version` names it, and so does every row of
@@ -1937,7 +1938,10 @@ async function bootServer(
     const transport = service
       ? new DesktopStreamTransport({
           service,
-          frameAncestors: [...allowedOrigins, 'tauri://localhost', 'http://tauri.localhost'],
+          frameAncestors: [
+            ...allowedOrigins,
+            ...(hosted ? [] : ['tauri://localhost', 'http://tauri.localhost']),
+          ],
           access: async (request) => {
             const resolution = await memberOfRequest(observedRequest(request))
             if (resolution.kind !== 'member') return undefined
@@ -2079,6 +2083,7 @@ async function bootServer(
       controlPlaneAvailable: () => controlPlaneAvailable(readiness()),
       memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
       allowedOrigins,
+      mode: capabilities.mode,
       isLocalRequest: isHostLocal,
       // Browser sign-in precedes the public readiness gate.
       readiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),
@@ -2116,6 +2121,7 @@ async function bootServer(
       appUrl: () =>
         resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
       allowedOrigins,
+      mode: capabilities.mode,
       workspaceLimits: data.limits,
       // Podium support access (POD-8549): only where a plugin names the staff.
       ...(supportStaff ? { supportStaff } : {}),
@@ -2140,6 +2146,7 @@ async function bootServer(
       resolveUserId: memberIdOfRequest,
       loginRequired: () => credentialsRequiredOf(data),
       allowedOrigins,
+      mode: capabilities.mode,
     }
   })
   registerSignInRoutes(app, (request) => {
@@ -2149,6 +2156,7 @@ async function bootServer(
       memberOfRequest,
       audit: data.store.settingsAudit,
       allowedOrigins,
+      mode: capabilities.mode,
       onDeviceSignInEnded: signInEndedFor(data),
     }
   })
@@ -2159,6 +2167,7 @@ async function bootServer(
       memberOfRequest,
       memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
       allowedOrigins,
+      mode: capabilities.mode,
       serverIdentity: () => ({
         publicUrl: resolvePublicUrl(loadConfig(), process.env),
         instanceId,
@@ -2283,7 +2292,7 @@ async function bootServer(
     capabilities.earliestAdminDefault &&
     isHostSetupBootstrap(readiness(), path, request, isHostLocal)
   app.use('/trpc/*', cors())
-  app.use('/trpc/*', trpcRequestGuard(allowedOrigins))
+  app.use('/trpc/*', trpcRequestGuard(allowedOrigins, capabilities.mode))
   app.use('/trpc/*', boundary)
   app.use('/trpc/*', async (c, next) => {
     // A host-local first run must remain possible when PODIUM_PASSWORD already

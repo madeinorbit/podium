@@ -13,6 +13,7 @@ import {
 import type { Context, Hono } from 'hono'
 import { isAllowedHttpOrigin } from './http-cors'
 import { type MemberOfRequest, refusalAnswer } from './identity/member-of-request'
+import type { ServerMode } from './server-mode'
 
 const PAIRING_UNAVAILABLE = { error: 'pairing unavailable' } as const
 
@@ -69,6 +70,7 @@ export interface MobilePairingRouteOptions {
   memberOfRequest: MemberOfRequest
   memberOfAccount: (accountId: string) => Promise<{ id: string } | undefined>
   allowedOrigins?: ReadonlySet<string>
+  mode?: ServerMode
   serverIdentity: () => {
     publicUrl?: string
     instanceId: string
@@ -134,7 +136,7 @@ export function registerMobilePairingRoutes(
     const origin = c.req.header('origin')
     if (
       origin !== undefined &&
-      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, opts.allowedOrigins)
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, opts.allowedOrigins, opts.mode)
     ) {
       return c.json({ error: 'Origin refused' }, 403)
     }

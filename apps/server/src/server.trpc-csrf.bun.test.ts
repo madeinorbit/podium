@@ -147,6 +147,66 @@ describe('hosted tRPC CSRF boundary', () => {
     expect(mint).not.toHaveBeenCalled()
   })
 
+  it.each([
+    'http://localhost:5173',
+    'https://localhost:9',
+    'http://127.0.0.1:5173',
+    'http://[::1]:5173',
+    'tauri://localhost',
+    'http://tauri.localhost',
+  ])('refuses local Origin %s at every hosted mutation gate', async (requestOrigin) => {
+    const mint = spyOn(server.registry.services.machines, 'mintPairingCode')
+    for (const path of [
+      '/trpc/machines.pairingCode',
+      '/auth/login',
+      '/auth/logout',
+      '/auth/members/invite',
+      '/auth/admin/setup/finish',
+      '/auth/client-sessions/revoke',
+      '/auth/admin/sign-ins/revoke',
+      '/auth/mobile-pair/start',
+    ]) {
+      const response = await fetch(`${origin()}${path}`, {
+        method: 'POST',
+        headers: {
+          ...member,
+          host: 'api.example.test',
+          origin: requestOrigin,
+          'content-type': 'application/json',
+        },
+        body: '{}',
+      })
+      expect({ path, status: response.status, body: await response.json() }).toEqual({
+        path,
+        status: 403,
+        body: { error: 'Origin refused' },
+      })
+      expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    }
+    expect(mint).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://[::1]:5173',
+    'tauri://localhost',
+  ])('does not reflect local preflight Origin %s on hosted routes', async (requestOrigin) => {
+    for (const path of ['/trpc/settings.viewer', '/auth/login']) {
+      const response = await fetch(`${origin()}${path}`, {
+        method: 'OPTIONS',
+        headers: {
+          host: 'api.example.test',
+          origin: requestOrigin,
+          'access-control-request-method': 'POST',
+          'access-control-request-headers': 'content-type',
+        },
+      })
+      expect(response.status).toBe(204)
+      expect(response.headers.get('access-control-allow-origin')).toBeNull()
+    }
+  })
+
   it('refuses a navigation to a batch containing side-effecting queries', async () => {
     const response = await send('quota.refresh,usage.summary?batch=1&input=%7B%7D')
     expect(response.status).toBe(403)
@@ -180,7 +240,6 @@ describe('hosted tRPC CSRF boundary', () => {
 
   it.each([
     undefined,
-    'tauri://localhost',
     'https://app.example.test',
   ])('serves the supported tRPC client with Origin %s', async (requestOrigin) => {
     const client = createTRPCClient<AppRouter>({

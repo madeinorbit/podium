@@ -20,6 +20,7 @@ import type { Context, Hono, MiddlewareHandler } from 'hono'
 import { deleteCookie } from 'hono/cookie'
 import { isAllowedHttpOrigin } from './http-cors'
 import { type MemberOfRequest, refusalAnswer } from './identity/member-of-request'
+import type { ServerMode } from './server-mode'
 import type { SignInCarryOver } from './sign-in-carry-over'
 import { browserSignInDevice } from './sign-in-device'
 
@@ -91,6 +92,7 @@ export interface AuthRouteOptions {
   memberOfAccount: (accountId: string) => Promise<{ id: string } | undefined>
   /** Origins beside the request's own host that may change something here. */
   allowedOrigins?: ReadonlySet<string>
+  mode?: ServerMode
   /** The same request locality rule as the open-mode transport guard. */
   isLocalRequest?: (request: Request) => boolean
   /** Same public lifecycle projection served by GET /readiness. */
@@ -164,7 +166,7 @@ export function registerAuthRoute(app: Hono, deps: (request: Request) => AuthRou
     const origin = c.req.header('origin')
     return (
       origin !== undefined &&
-      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, opts.allowedOrigins)
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, opts.allowedOrigins, opts.mode)
     )
   }
   const appendCookies = (c: Context, headers: Headers): void => {

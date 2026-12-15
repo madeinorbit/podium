@@ -769,7 +769,12 @@ export async function startInstallation(
       identity: identity.workspace,
       memberOfRequest: process.memberOfRequest.read(),
       originAllowed: (origin, request) =>
-        isAllowedHttpOrigin(origin, new URL(request.url).host, process.allowedOrigins),
+        isAllowedHttpOrigin(
+          origin,
+          new URL(request.url).host,
+          process.allowedOrigins,
+          process.capabilities.mode,
+        ),
       audit: (command, actor, detail) => store.users.audit(command, actor, detail),
     })
     await signInCarryOver.start()

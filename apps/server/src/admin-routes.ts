@@ -29,6 +29,7 @@ import type { UserId, UserRole } from '@podium/model'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { isAllowedHttpOrigin } from './http-cors'
+import type { ServerMode } from './server-mode'
 import type { SessionsRepository } from './store/sessions'
 import type { SettingsRepository } from './store/settings'
 import {
@@ -227,6 +228,7 @@ export function registerAdminRoutes(
     resolveUserId: (request: Request) => Promise<UserId | undefined>
     loginRequired: () => Promise<boolean>
     allowedOrigins?: ReadonlySet<string>
+    mode?: ServerMode
     now?: () => number
   },
 ) {
@@ -243,7 +245,10 @@ export function registerAdminRoutes(
     const options = deps(c.req.raw)
     c.header('Cache-Control', 'no-store')
     const origin = c.req.header('origin')
-    if (origin && !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins))
+    if (
+      origin &&
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, options.allowedOrigins, options.mode)
+    )
       return c.json({ error: 'Origin refused' }, 403)
     await next()
   })

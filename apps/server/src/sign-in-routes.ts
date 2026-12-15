@@ -6,6 +6,7 @@ import type { Context, Hono } from 'hono'
 import { ADMIN_PAGE_LIMIT } from './admin-routes'
 import { isAllowedHttpOrigin } from './http-cors'
 import { type MemberOfRequest, refusalAnswer } from './identity/member-of-request'
+import type { ServerMode } from './server-mode'
 import type { SettingsAuditRepository } from './store/settings-audit'
 
 const DEVICE_NAMES = {
@@ -37,6 +38,7 @@ export function registerSignInRoutes(
     audit: SettingsAuditRepository
     onDeviceSignInEnded?: (id: string, accountId: string | null) => void | Promise<void>
     allowedOrigins?: ReadonlySet<string>
+    mode?: ServerMode
   },
 ): void {
   const rejectForeignOrigin = (c: Context) => {
@@ -45,7 +47,7 @@ export function registerSignInRoutes(
     const origin = c.req.header('origin')
     return (
       origin !== undefined &&
-      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, opts.allowedOrigins)
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, opts.allowedOrigins, opts.mode)
     )
   }
   const callerWithDevice = async (c: Context) => {

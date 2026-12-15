@@ -25,6 +25,7 @@ import {
 import type { Context as HonoContext, MiddlewareHandler } from 'hono'
 import { isAllowedHttpOrigin } from './http-cors'
 import type { AppRouter } from './router'
+import type { ServerMode } from './server-mode'
 import type { Context } from './trpc'
 
 /**
@@ -34,7 +35,10 @@ import type { Context } from './trpc'
  * a navigation cannot send it and a foreign fetch needs a CORS preflight. This
  * uses the same non-safelisted header our JSON mutations already send.
  */
-export function trpcRequestGuard(allowedOrigins: ReadonlySet<string>): MiddlewareHandler {
+export function trpcRequestGuard(
+  allowedOrigins: ReadonlySet<string>,
+  mode: ServerMode = 'self-hosted',
+): MiddlewareHandler {
   return async (c, next) => {
     if (c.req.method === 'OPTIONS') return await next()
     // An explicit bearer is not ambient browser authority. Sending Authorization
@@ -45,7 +49,7 @@ export function trpcRequestGuard(allowedOrigins: ReadonlySet<string>): Middlewar
     const origin = c.req.header('origin')
     if (
       origin !== undefined &&
-      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, allowedOrigins)
+      !isAllowedHttpOrigin(origin, new URL(c.req.url).host, allowedOrigins, mode)
     ) {
       return c.json({ error: 'Origin refused' }, 403)
     }

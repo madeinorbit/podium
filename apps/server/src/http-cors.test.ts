@@ -171,7 +171,6 @@ describe('podiumCors with an allowed origin', () => {
   })
 })
 
-
 describe('hosted HTTP origins', () => {
   const allowed = new Set(['https://app.example'])
   const localOrigins = [
@@ -208,7 +207,10 @@ describe('hosted HTTP origins', () => {
     )
   })
 
-  test.each(['POST', 'OPTIONS'])('%s does not reflect loopback or Tauri origins', async (method) => {
+  test.each([
+    'POST',
+    'OPTIONS',
+  ])('%s does not reflect loopback or Tauri origins', async (method) => {
     const refusals: string[] = []
     const app = new Hono()
     app.use(
@@ -234,7 +236,10 @@ describe('hosted HTTP origins', () => {
     expect(refusals).toEqual(localOrigins)
   })
 
-  test.each(['POST', 'OPTIONS'])('%s reflects the configured app with credentials', async (method) => {
+  test.each([
+    'POST',
+    'OPTIONS',
+  ])('%s reflects the configured app with credentials', async (method) => {
     const app = new Hono()
     app.use('/trpc/*', podiumCors({ mode: 'hosted', allowed }))
     app.post('/trpc/x', (c) => c.json({ ok: true }))

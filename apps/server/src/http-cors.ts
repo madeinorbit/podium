@@ -26,6 +26,7 @@
  */
 import type { MiddlewareHandler } from 'hono'
 import { cors } from 'hono/cors'
+import type { ServerMode } from './server-mode'
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
@@ -48,20 +49,21 @@ function hostHeaderName(host: string | null | undefined): string | undefined {
  * also allows any origin when the REQUEST's host is loopback, which would let
  * `https://evil.example` drive a Podium on 127.0.0.1 with the operator's cookie
  * attached. A socket upgrade and a credentialed `setup.complete` are not the
- * same risk, so this list is only the three cases that actually exist:
+ * same risk, so this list allows only these cases:
  *
- *  - `tauri:` — the desktop shell's bundled UI, whose backend is always
- *    cross-origin to it.
- *  - a loopback PAGE — the `apps/web` vite dev server on its own port, and the
- *    UI served from 127.0.0.1 while the relay listens elsewhere.
+ *  - on self-hosted servers, `tauri:` — the desktop shell's bundled UI, whose
+ *    backend is always cross-origin to it.
+ *  - on self-hosted servers, a loopback PAGE — the `apps/web` vite dev server
+ *    on its own port, and the UI on 127.0.0.1 while the relay listens elsewhere.
  *  - the same site — a reverse proxy that terminates TLS in front of us leaves
  *    the scheme and port differing while the host does not.
  *  - an origin THIS DEPLOYMENT NAMED, in `allowedOrigins` — the split-hosting
  *    case, where the UI is served from `app.<site>` and this API answers on
  *    `api.<site>`. Exact match on the full origin, so `http://` never rides in
  *    on an `https://` entry and a neighbouring port is a different origin.
- *    The list is an ADDITIONAL accept path; an empty one (every self-hosted
- *    install) leaves every answer below exactly as it was.
+ *
+ * Hosted servers trust only the same host and the explicit allowed-origins
+ * list. A page on the client machine has no implicit authority on the service.
  *
  * No Origin header at all is `false`: that is a same-origin or non-browser
  * request, which needs no CORS headers rather than permissive ones.
@@ -70,8 +72,9 @@ export function isAllowedHttpOrigin(
   origin: string | null | undefined,
   host: string | null | undefined,
   allowed: ReadonlySet<string> = NO_ALLOWED_ORIGINS,
+  mode: ServerMode = 'self-hosted',
 ): boolean {
-  return httpOriginVerdict(origin, host, allowed) === 'allowed'
+  return httpOriginVerdict(origin, host, allowed, mode) === 'allowed'
 }
 
 /** Whether an origin is allowed, and when it is not, WHY — so the refusal can
@@ -83,6 +86,7 @@ export function httpOriginVerdict(
   origin: string | null | undefined,
   host: string | null | undefined,
   allowed: ReadonlySet<string> = NO_ALLOWED_ORIGINS,
+  mode: ServerMode = 'self-hosted',
 ): OriginVerdict {
   if (!origin) return 'no-origin'
   let parsed: URL
@@ -91,8 +95,12 @@ export function httpOriginVerdict(
   } catch {
     return 'parse'
   }
-  if (parsed.protocol === 'tauri:') return 'allowed'
-  if (LOOPBACK_HOSTS.has(parsed.hostname)) return 'allowed'
+  if (
+    mode === 'self-hosted' &&
+    (parsed.protocol === 'tauri:' || LOOPBACK_HOSTS.has(parsed.hostname))
+  ) {
+    return 'allowed'
+  }
   const reqHost = hostHeaderName(host)
   if (reqHost && parsed.hostname === reqHost) return 'allowed'
   // `URL.origin` is already normalized, and so is every entry in the set: the
@@ -102,6 +110,8 @@ export function httpOriginVerdict(
 }
 
 export interface OriginPolicy {
+  /** Only self-hosted servers implicitly trust desktop and loopback pages. */
+  readonly mode?: ServerMode | undefined
   /** The exact origins this deployment named in `allowedOrigins`. */
   readonly allowed?: ReadonlySet<string> | undefined
   /**
@@ -127,7 +137,7 @@ export function podiumCors(policy: OriginPolicy = {}): MiddlewareHandler {
     // for a same-origin or non-browser caller.
     origin: (origin, c) => {
       const host = c.req.header('host')
-      const verdict = httpOriginVerdict(origin, host, allowed)
+      const verdict = httpOriginVerdict(origin, host, allowed, policy.mode)
       if (verdict === 'allowed') return origin
       if (verdict !== 'no-origin') {
         policy.onRefused?.({
