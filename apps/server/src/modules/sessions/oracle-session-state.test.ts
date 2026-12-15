@@ -623,18 +623,15 @@ describe('oracle: composer drafts', () => {
     expect(author).toContainEqual(shape)
   })
 
-  it(`${provisional('readiness-4', 'whole-body draft persistence is current behavior, not the collaborative-text contract')}: persistence is DEBOUNCED for text but immediate for a cleared draft`, async () => {
+  it(`${provisional('readiness-4', 'whole-body draft persistence is current behavior, not the collaborative-text contract')}: text and cleared drafts are committed before the write returns`, async () => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
 
     await o.reg.live.sessions.setSessionDraft({ sessionId, text: 'still typing' })
-    // Nothing hit SQLite yet — the write is coalesced behind the debounce.
-    expect((await o.store.sessions.loadDrafts())[sessionId]).toBeUndefined()
-    await waitFor(
-      async () => (await o.store.sessions.loadDrafts())[sessionId] === 'still typing',
-      'the debounced draft write to land',
-    )
+    // POD-8153 arbitrates the draft revision in the stored write. There is no
+    // later debounce to wait for: a successful return means the text committed.
+    expect((await o.store.sessions.loadDrafts())[sessionId]).toBe('still typing')
 
     await o.reg.live.sessions.setSessionDraft({ sessionId, text: '' })
     // A cleared composer flushes synchronously: a stale draft must never outlive
