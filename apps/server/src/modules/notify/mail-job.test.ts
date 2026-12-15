@@ -15,7 +15,7 @@ import { type EmitNoticeInput, NOTICE_BODY_MAX, NoticeService } from '../notices
 import { noticePushReaction } from '../notices/reactions'
 import { scheduleAttentionPush } from './attention-push'
 import { attentionPushJob } from './attention-push-job'
-import { type NoticeMailPort, registerUnsubscribe } from './mail'
+import { type NoticeMailPort, registerUnsubscribe, unsubscribeUrl } from './mail'
 import { noticeMailJob } from './mail-job'
 
 const send = vi.fn<NoticeMailPort['send']>(async () => {})
@@ -87,7 +87,10 @@ describe('away email', () => {
       subject: 'Review this',
       text:
         'x'.repeat(NOTICE_BODY_MAX) + '\n\nOpen Podium: ' + workspace + '\n\nUnsubscribe: ' + link,
-      headers: { 'List-Unsubscribe': '<' + link + '>' },
+      headers: {
+        'List-Unsubscribe': '<' + link + '>',
+        'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+      },
     })
     expect(await jobs()).toEqual([])
   })
@@ -132,9 +135,9 @@ describe('away email', () => {
     const url = new URL(send.mock.calls[0]?.[0].headers['List-Unsubscribe'].slice(1, -1) ?? '')
     const bad = new URL(url)
     bad.searchParams.set('t', 'x' + bad.searchParams.get('t')?.slice(1))
-    expect((await app.request(bad.href)).status).toBe(400)
-    expect((await app.request(url.href)).status).toBe(200)
-    expect((await app.request(url.href)).status).toBe(200)
+    expect((await app.request(bad.href, { method: 'POST' })).status).toBe(400)
+    expect((await app.request(url.href, { method: 'POST' })).status).toBe(200)
+    expect((await app.request(url.href, { method: 'POST' })).status).toBe(200)
     expect((await store.settings.getSettingsFor(owner)).notifications).toMatchObject({
       emailMuted: ['mention'],
       notices: { mention: true },
@@ -146,6 +149,48 @@ describe('away email', () => {
     await push('credential-attention')
     await run(email('credential-attention'))
     expect(send).toHaveBeenCalledTimes(3)
+  })
+  it('leaves preferences unchanged when a scanner GETs a confirmation page', async () => {
+    const url = await unsubscribeUrl(store, mail.port.apiOrigin, owner, 'mention')
+    const app = new Hono()
+    registerUnsubscribe(app, () => store)
+    const before = (await store.settings.getSettingsFor(owner)).notifications
+    const response = await app.request(url)
+    expect((await store.settings.getSettingsFor(owner)).notifications).toEqual(before)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('Content-Type')).toContain('text/html')
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer')
+    const html = await response.text()
+    expect(html).toMatch(/<form[^>]+method="post"/)
+    expect(html).toContain('<button type="submit">Unsubscribe</button>')
+    expect((await app.request(url, { method: 'HEAD' })).status).toBe(405)
+    expect((await store.settings.getSettingsFor(owner)).notifications).toEqual(before)
+    const posted = await app.request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'List-Unsubscribe=One-Click',
+    })
+    expect(posted.status).toBe(200)
+    expect((await store.settings.getSettingsFor(owner)).notifications.emailMuted).toEqual([
+      'mention',
+    ])
+  })
+  it('refuses expired links on GET and POST without changing preferences', async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 60 * 24 * 60 * 60_000 - 1_000)
+    let url: string
+    try {
+      url = await unsubscribeUrl(store, mail.port.apiOrigin, owner, 'mention')
+    } finally {
+      clock.mockRestore()
+    }
+    const app = new Hono()
+    registerUnsubscribe(app, () => store)
+    const before = (await store.settings.getSettingsFor(owner)).notifications
+    expect((await app.request(url)).status).toBe(400)
+    expect((await app.request(url, { method: 'POST' })).status).toBe(400)
+    expect((await store.settings.getSettingsFor(owner)).notifications).toEqual(before)
   })
   it('honors both switches, exclusions and missing identity', async () => {
     await push('harness-install-failing')
