@@ -18,6 +18,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachTestClient } from '../../test-support/client-transport'
 import { applySessionAgentState } from '../../test-support/machine-reports'
+import { expectReactionsSettle } from '../../test-support/reactions'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import {
@@ -282,17 +283,17 @@ describe('the concertmaster commands on the entry point', () => {
       remindedAt: null,
       expectsResponse: false,
     })
-    // The delivery confirms it the way a running agent's history does.
+    // The delivery schedules a durable reaction. This composed machine fixture has
+    // no worker process, so run that worker boundary before reading its conversation.
     await o.store.messages.markDelivered(fixtureWriteScope(), 'msg_person_1', sessionId, at)
-    await vi.waitFor(
-      async () => {
-        const conversation = (await o.reg.live.concertmaster?.conversation(sessionId)) ?? []
-        expect(conversation.map((entry) => [entry.kind, entry.body])).toEqual([
-          ['user', 'explain the concertmaster thing'],
-        ])
-      },
-      { timeout: 3000 },
-    )
+    expect(await o.store.messages.getMessage('msg_person_1')).toMatchObject({
+      deliveryStatus: 'confirmed',
+    })
+    await expectReactionsSettle(o.store)
+    const conversation = (await o.reg.live.concertmaster?.conversation(sessionId)) ?? []
+    expect(conversation.map((entry) => [entry.kind, entry.body])).toEqual([
+      ['user', 'explain the concertmaster thing'],
+    ])
   })
 
   describe("raising its person's attention (POD-7536)", () => {
