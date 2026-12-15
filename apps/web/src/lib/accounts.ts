@@ -24,6 +24,7 @@ export const webAuth = createAuthClient({
       : webWorkspace.observe(fetch(input, init)),
   // The shared client already selects the workspace for /auth/*, and leaves platform options unbound.
   validateProbeEnvelope: false,
+  deferMembershipOptions: true,
   timeoutMs: null,
   loginRefusalMessage: (status) =>
     status === 429

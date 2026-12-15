@@ -561,29 +561,29 @@ describe('LoginGate success reveal', () => {
 })
 
 describe('account capability sign-in', () => {
-  it.each(['/w/studio/workspace', '/w/studio/issues/iss_private'])(
-    'shows membership denial and a way out while sign-in options are pending at %s',
-    async (path) => {
-      history.replaceState(null, '', path)
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string) =>
-          url.endsWith('/platform/sign-in-options')
-            ? new Promise<Response>(() => {})
-            : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
-        ),
-      )
-      render(<LoginGate>{child}</LoginGate>)
-      expect((await screen.findByRole('alert')).textContent).toBe(
-        'This account is not a member of this workspace.',
-      )
-      expect(screen.getByRole('link', { name: 'Your workspaces' }).getAttribute('href')).toBe(
-        '/account/workspaces',
-      )
-      expect(screen.queryByLabelText('Password')).toBeNull()
-      expect(screen.queryByText('APP-READY')).toBeNull()
-    },
-  )
+  it.each([
+    '/w/studio/workspace',
+    '/w/studio/issues/iss_private',
+  ])('shows membership denial and a way out while sign-in options are pending at %s', async (path) => {
+    history.replaceState(null, '', path)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.endsWith('/platform/sign-in-options')
+          ? new Promise<Response>(() => {})
+          : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
+      ),
+    )
+    render(<LoginGate>{child}</LoginGate>)
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'This account is not a member of this workspace.',
+    )
+    expect(screen.getByRole('link', { name: 'Your workspaces' }).getAttribute('href')).toBe(
+      '/account/workspaces',
+    )
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.queryByText('APP-READY')).toBeNull()
+  })
   it('shows membership denial on workspace_not_found and keeps account switching available', async () => {
     vi.stubGlobal(
       'fetch',
@@ -597,7 +597,10 @@ describe('account capability sign-in', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(
       'This account is not a member of this workspace.',
     )
-    expect(screen.getByRole('button', { name: 'Use another account' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Use another account' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Your workspaces' }).getAttribute('href')).toBe(
+      'https://accounts.example/account/workspaces',
+    )
     expect(screen.queryByLabelText('Password')).toBeNull()
     expect(screen.queryByText('APP-READY')).toBeNull()
   })

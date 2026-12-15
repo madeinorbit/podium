@@ -280,6 +280,8 @@ export function createAuthClient(options: {
   loginRefusalMessage?(status: number): string
   /** Native/mobile require the full DTO; the existing web gate also accepts partial envelopes. */
   validateProbeEnvelope?: boolean
+  /** Render a workspace refusal before fetching optional account-switch controls. */
+  deferMembershipOptions?: boolean
   /** Mobile keeps its ten-second deadline; null preserves an adapter's unbounded requests. */
   timeoutMs?: number | null
 }) {
@@ -315,7 +317,9 @@ export function createAuthClient(options: {
 
   // A workspace 404 carries no account details. Read just the public sign-in
   // options for account switching, without a workspace selector or a credential.
-  async function signInOptions(origin: string) {
+  async function signInOptions(
+    origin: string,
+  ): Promise<Pick<AuthStatus, 'capabilities' | 'prompt'>> {
     try {
       const response = await request(origin + '/platform/sign-in-options', {
         credentials: 'omit',
@@ -323,7 +327,11 @@ export function createAuthClient(options: {
       })
       if (response.ok) {
         const { capabilities, prompt } = await response.json()
-        return { capabilities: readCapabilities(capabilities), prompt }
+        const hints: Pick<AuthStatus, 'capabilities' | 'prompt'> = {
+          capabilities: readCapabilities(capabilities),
+        }
+        if (prompt === 'password' || prompt === 'email-password') hints.prompt = prompt
+        return hints
       }
     } catch {
       // The refusal remains authoritative even if sign-in options are unavailable.
@@ -368,7 +376,7 @@ export function createAuthClient(options: {
           needsAuth: true,
           authed: false,
           denied: 'not_workspace_member',
-          ...(includeOptions ? await signInOptions(origin) : {}),
+          ...(options.deferMembershipOptions ? {} : await signInOptions(origin)),
         }
       }
       throw new ReplicaGateError('auth status failed: ' + response.status, {
@@ -554,6 +562,7 @@ export function createAuthClient(options: {
 
   return {
     fetchAuthStatus,
+    fetchSignInOptions: signInOptions,
     probeAuth,
     checkLiveAuth,
     login,

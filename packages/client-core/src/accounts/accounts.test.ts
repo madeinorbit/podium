@@ -235,6 +235,30 @@ describe('one sign-in decision for both credential deliveries', () => {
     })
   })
 
+  it('can publish workspace denial before requesting optional account controls', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url) =>
+      String(url).endsWith('/platform/sign-in-options')
+        ? new Response(null, { status: 503 })
+        : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
+    )
+    const client = createAuthClient({
+      credentials: cookieCredentials,
+      fetch,
+      deferMembershipOptions: true,
+    })
+    expect(await client.probeAuth('https://a.example')).toMatchObject({
+      kind: 'membership-denied',
+      status: { authed: false, denied: 'not_workspace_member' },
+    })
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(await client.fetchSignInOptions('https://a.example')).toEqual({})
+    const [url, init] = fetch.mock.calls[1] ?? []
+    expect(url).toBe('https://a.example/platform/sign-in-options')
+    expect(init?.credentials).toBe('omit')
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false)
+    expect(new Headers(init?.headers).has('Podium-Workspace')).toBe(false)
+  })
+
   it.each([
     'browser',
     'native',

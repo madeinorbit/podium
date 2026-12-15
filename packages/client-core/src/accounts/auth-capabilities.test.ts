@@ -83,3 +83,11 @@ test('invalid capabilities cannot fall through to browser offline recovery', asy
     auth: { kind: 'failure', failure: { kind: 'auth-intercepted' } },
   })
 })
+
+test('validates optional sign-in controls before a deferred gate uses them', async () => {
+  const client = createAuthClient({
+    credentials: cookieCredentials,
+    fetch: async () => Response.json({ capabilities, prompt: 'unknown' }),
+  })
+  expect(await client.fetchSignInOptions('https://workspace.example')).toEqual({ capabilities })
+})

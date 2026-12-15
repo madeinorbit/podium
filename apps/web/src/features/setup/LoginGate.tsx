@@ -34,7 +34,7 @@ import { WorkingMark } from '@/lib/motion/WorkingMark'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { ServerAuthStatusContext } from '@/lib/server-auth-status'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
-import { webWorkspace } from '@/lib/workspace-request'
+import { currentWorkspaceSlug, webWorkspace } from '@/lib/workspace-request'
 import { beginDesktopSignIn } from './DesktopWelcome'
 import { InviteView } from './InviteView'
 import { AsciiWordmark, prefersReducedMotion } from './podium-wordmark'
@@ -274,6 +274,9 @@ export function LoginView({
 
   const host = server?.capabilities.hosted ? 'Podium Cloud' : originHost(httpOrigin)
   const reduced = prefersReducedMotion()
+  const workspacesUrl =
+    (capabilities && accountPageUrl(capabilities, 'workspaces')) ??
+    (!nativeDesktopBridge() && currentWorkspaceSlug() ? '/account/workspaces' : undefined)
 
   return (
     <div
@@ -316,11 +319,16 @@ export function LoginView({
           textTransform: 'uppercase',
         }}
       >
-        {host ? `Sign in to ${host}` : 'Sign in'}
+        {membershipError ? 'Workspace access' : host ? `Sign in to ${host}` : 'Sign in'}
       </div>
 
       {signedOutNotice && !ok && <p role="alert">{signedOutNotice}</p>}
       {membershipError && <p role="alert">{membershipError}</p>}
+      {membershipError && workspacesUrl && (
+        <a style={{ color: C.accent }} href={workspacesUrl}>
+          Your workspaces
+        </a>
+      )}
       {!ok && new URLSearchParams(window.location.search).get('handoff') === 'failed' && (
         <p role="alert">That sign-in link expired or was already used. Please try again.</p>
       )}
@@ -655,6 +663,12 @@ export function LoginGate({
         if (decision.kind !== 'ready') {
           setMembershipError(decision.kind === 'membership-denied' ? decision.reason : undefined)
           setPhase('login')
+          // The 404 is conclusive. Optional account-switch controls must not
+          // keep a refused workspace behind the loading screen.
+          if (decision.kind === 'membership-denied' && !decision.status.capabilities)
+            void webAuth.fetchSignInOptions(httpOrigin).then((options) => {
+              if (current()) setStatus({ ...decision.status, ...options })
+            })
           return
         }
         setLoginRequired(decision.status?.needsAuth === true)
