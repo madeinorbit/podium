@@ -4,7 +4,7 @@
  * When a hosted workspace's memberships live in an identity database of their own, a change
  * committed there by another process (the control plane, another workspace's server changing an
  * account's profile) must reach this workspace's member rows, and a new invitation's or one-time
- * code's deadline must reach a cleanup. Nothing polls for either:
+ * code's deadline must reach a cleanup. No serving process polls for either:
  *
  * - THE NOTICE. Every such write sends one Postgres notice inside its own transaction
  *   (`@podium/identity`, `change-notices.ts`), so it is delivered when, and only when, the change
@@ -19,14 +19,16 @@
  * - RECOVERY. A notice sent while nobody listened is gone, so every time the listen (re)succeeds,
  *   and when a schedule failed, every job is scheduled due now: each finds its work in the
  *   durable state (the versions above the cursor, the stored deadlines). The boot also catches
- *   up before the server serves (`openServerIdentity`).
+ *   up before the server serves (`openServerIdentity`). A job hint lost on a healthy transport
+ *   is healed by one bounded due check on the ordinary worker's existing scan cadence, which
+ *   wakes this lane only when work is due (`JobRunner.wakeIfDue`, POD-8628).
  *
  * Lane `identity`: the jobs reach the identity database through the seam, so they run where the
  * seams are, on a runner that sleeps until its next due row ({@link identityJobRunner}). Each
  * run gets the seam of its job's workspace (`identityOf`): the background worker given the seams
  * of every workspace opens one per run and keeps none (POD-8092); a following of one seam runs
- * that seam's workspace only. Idle, it reads neither database; the listen is one idle connection
- * to the identity database.
+ * that seam's workspace only. Idle, this lane reads neither database beyond the ordinary
+ * worker's due check; the listen is one idle connection to the identity database.
  *
  * WHERE. The listen and the lane are two halves (POD-8406). The `machine` process that holds a
  * hosted workspace live listens for it ({@link listenForIdentityChanges}): one process per

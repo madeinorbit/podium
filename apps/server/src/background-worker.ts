@@ -288,8 +288,14 @@ async function bootBackgroundWorker(
     commandAge: async () => await database.runtimeCommandAge(stores.loadedIds()),
     live: () => ({ liveWorkspaces: 0, sessionsInMemory: 0 }),
   })
+  let identityRunner: JobRunner | undefined
   const runner = new JobRunner({
     ...options.runner,
+    afterScan: async () => {
+      await options.runner?.afterScan?.()
+      // Reuse the ordinary worker's cadence to heal a lost identity job hint (POD-8628).
+      await identityRunner?.wakeIfDue()
+    },
     onSummary: () => {
       options.runner?.onSummary?.()
       void runtimeHealth.summary()
@@ -302,7 +308,6 @@ async function bootBackgroundWorker(
     machineQueries: (workspaceId, store) => machineQueries.of(workspaceId, store),
   })
   runner.start()
-  let identityRunner: JobRunner | undefined
   try {
     if (options.workspaces) {
       // LANE `identity` OVER EVERY WORKSPACE (POD-8092): a run opens the seam of its job's

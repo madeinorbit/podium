@@ -65,6 +65,8 @@ async function seedWorkspaces(path: string, ids: readonly WorkspaceId[]): Promis
   let location: string
   try {
     location = await testStoreLocation(path)
+    // The SQLite image has legacy install keys; hosted readers require sealed envelopes.
+    await seed.database.sealInstallSecrets()
     for (const id of ids) await seed.database.provisionWorkspace(id)
     // The store image seeds housekeeping jobs. Keep them out of this identity-only run.
     for (const row of await seed.database.jobs.due('worker', 100)) {
@@ -398,75 +400,74 @@ describe('hosted identity binding lifetimes', () => {
     expect(openings[1]?.identity.release).toHaveBeenCalledOnce()
   })
 
-  it.each(['worker role', 'background worker'] as const)(
-    '%s heals a lost identity job wake within 20 seconds without a reconnect',
-    async (placement) => {
-      const handle = await boot(placement === 'worker role' ? ['worker'] : ['api'])
-      if (placement === 'background worker') {
-        worker = await startBackgroundWorker({
-          mode: 'hosted',
-          location,
-          hostMachine: null,
-          secondWriter: !location.startsWith('postgres'),
-          effectKinds: [],
-          workspaces,
-        })
-      }
-      const diagnostics = () =>
-        worker?.identityRunner?.diagnostics() ??
-        handle.jobs().runners.find((runner) => runner.lane === 'identity')
-      await vi.waitFor(() => expect(diagnostics()).toBeDefined(), { timeout: 10_000 })
-      const database = worker?.database ?? handle.database
-      const control = core.workspace(A)
+  it.each([
+    'worker role',
+    'background worker',
+  ] as const)('%s heals a lost identity job wake within 20 seconds without a reconnect', async (placement) => {
+    const handle = await boot(placement === 'worker role' ? ['worker'] : ['api'])
+    if (placement === 'background worker') {
+      worker = await startBackgroundWorker({
+        mode: 'hosted',
+        location,
+        hostMachine: null,
+        secondWriter: !location.startsWith('postgres'),
+        effectKinds: [],
+        workspaces,
+      })
+    }
+    const diagnostics = () =>
+      worker?.identityRunner?.diagnostics() ??
+      handle.jobs().runners.find((runner) => runner.lane === 'identity')
+    await vi.waitFor(() => expect(diagnostics()).toBeDefined(), { timeout: 10_000 })
+    const database = worker?.database ?? handle.database
+    const control = core.workspace(A)
+    try {
+      const actor = { memberId: member(A).memberId }
+      const invitation = await control.memberships.invite({ actor, role: 'member' })
+      const removed = await control.memberships.accept({
+        token: invitation.invitation.token,
+        account: { kind: 'new', name: 'Removed member' },
+      })
+      await scheduleJob(database, IDENTITY_MEMBERSHIP_CATCH_UP, {
+        workspaceId: A,
+        payload: undefined,
+      })
+      await vi.waitFor(
+        () => expect(diagnostics()?.kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.done).toBe(1),
+        { timeout: 10_000 },
+      )
+      // Wait for the idle runner's look-ahead; its next timer is the one-hour cap.
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const store = await handle.database.workspace(A)
+      const memberId = asUserId(removed.memberId)
+      expect(await store.users.accessState(memberId)).toBe('active')
+
+      // Only the hint is lost. The transport stays up and the durable job commits normally.
+      const receive = vi.spyOn(database.wakeUps, 'receive').mockImplementation(() => {})
       try {
-        const actor = { memberId: member(A).memberId }
-        const invitation = await control.memberships.invite({ actor, role: 'member' })
-        const removed = await control.memberships.accept({
-          token: invitation.invitation.token,
-          account: { kind: 'new', name: 'Removed member' },
-        })
-        await scheduleJob(database, IDENTITY_MEMBERSHIP_CATCH_UP, {
+        const started = Date.now()
+        await control.memberships.remove({ actor, memberId })
+        await scheduleJob(handle.database, IDENTITY_MEMBERSHIP_CATCH_UP, {
           workspaceId: A,
           payload: undefined,
         })
+        await handle.database.wakeUps.settled()
+        await vi.waitFor(() => expect(receive).toHaveBeenCalled(), { timeout: 5_000 })
         await vi.waitFor(
-          () => expect(diagnostics()?.kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.done).toBe(1),
-          { timeout: 10_000 },
+          async () => expect(await store.users.accessState(memberId)).toBe('removed'),
+          { timeout: 20_000, interval: 25 },
         )
-        // Wait for the idle runner's look-ahead; its next timer is the one-hour cap.
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        const store = await handle.database.workspace(A)
-        const memberId = asUserId(removed.memberId)
-        expect(await store.users.accessState(memberId)).toBe('active')
-
-        // Only the hint is lost. The transport stays up and the durable job commits normally.
-        const receive = vi.spyOn(database.wakeUps, 'receive').mockImplementation(() => {})
-        try {
-          const started = Date.now()
-          await control.memberships.remove({ actor, memberId })
-          await scheduleJob(handle.database, IDENTITY_MEMBERSHIP_CATCH_UP, {
-            workspaceId: A,
-            payload: undefined,
-          })
-          await handle.database.wakeUps.settled()
-          await vi.waitFor(() => expect(receive).toHaveBeenCalled(), { timeout: 5_000 })
-          await vi.waitFor(
-            async () => expect(await store.users.accessState(memberId)).toBe('removed'),
-            { timeout: 20_000, interval: 25 },
-          )
-          expect(Date.now() - started).toBeLessThan(20_000)
-          await vi.waitFor(() =>
-            expect(diagnostics()?.kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.done).toBe(2),
-          )
-        } finally {
-          receive.mockRestore()
-        }
+        expect(Date.now() - started).toBeLessThan(20_000)
+        await vi.waitFor(() =>
+          expect(diagnostics()?.kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.done).toBe(2),
+        )
       } finally {
-        control.release()
+        receive.mockRestore()
       }
-    },
-    40_000,
-  )
+    } finally {
+      control.release()
+    }
+  }, 40_000)
 })
 
 describe.runIf(testStoreEngine() === 'pg')('hosted identity notices across processes', () => {

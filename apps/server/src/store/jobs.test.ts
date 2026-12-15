@@ -17,7 +17,12 @@ import type { SessionStore, StoreDatabase } from '../store'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
-import { countStatements, expectConstantStatements } from '../test-support/statement-count'
+import {
+  countStatements,
+  expectArmed,
+  expectConstantStatements,
+  type StatementPin,
+} from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
 import { storeTables } from './executor/sync-drizzle'
@@ -1233,6 +1238,130 @@ describe('the runner', () => {
     const runner = new JobRunner({ database, kinds, lane: 'worker' })
     const tally = await countStatements(store, () => runner.pollOnce())
     for (const query of tally.byQuery.keys()) expect(query).not.toMatch(/ws-idle/)
+  })
+
+  it('heals a sleeping identity lane with one additional bounded read per worker scan', async () => {
+    const kind = kinds.define({
+      kind: 'test.identity-heal',
+      needsIdentity: true,
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => 'done',
+    })
+    const pin: StatementPin<{ runner: JobRunner; identity: JobRunner }> = {
+      name: 'a worker scan healing the identity lane',
+      sizes: [1, 200],
+      async setup(size) {
+        for (let i = 0; i < size; i++) {
+          await database.jobs.schedule({
+            workspace: `ws-heal-${size}-${i}` as ScheduleJobRow['workspace'],
+            kind: kind.kind,
+            key: '',
+            lane: 'identity',
+            delayMs: 3_600_000,
+            payloadJson: null,
+          })
+        }
+        const identity = new JobRunner({
+          database,
+          kinds,
+          lane: 'identity',
+          sleepUntilDue: true,
+          identityOf: async () => {
+            throw new Error('an idle heal must not open an identity binding')
+          },
+        })
+        const runner = new JobRunner({
+          database,
+          kinds,
+          lane: 'worker',
+          afterScan: () => identity.wakeIfDue(),
+        })
+        return { runner, identity }
+      },
+      target: () => store,
+      run: async ({ runner }) => await runner.pollOnce(),
+      check: (_result, { runner, identity }) => {
+        expect(runner.diagnostics().scans).toBe(1)
+        expect(identity.diagnostics().scans).toBe(0)
+      },
+      teardown: async ({ runner, identity }) => {
+        await runner.close(0)
+        await identity.close(0)
+      },
+    }
+    // The existing worker poll is two reads; the heal adds exactly one at either fleet size.
+    await expectConstantStatements(pin, 3)
+    await expectArmed(pin, 3, (_fixture, size) => {
+      const read = database.jobs.due.bind(database.jobs)
+      const spy = vi.spyOn(database.jobs, 'due').mockImplementation(async (...args) => {
+        if (args[0] === 'identity') {
+          for (let i = 0; i < size; i++)
+            await database.jobs.get(`ws-heal-${size}-${i}`, kind.kind, '')
+        }
+        return await read(...args)
+      })
+      return () => spy.mockRestore()
+    })
+  })
+
+  it('a due check wakes the normal runner only when work is due, and never after close', async () => {
+    const kind = kinds.define({
+      kind: 'test.heal-due',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => 'done',
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const kick = vi.spyOn(runner, 'kick').mockImplementation(() => {})
+    const due = vi.spyOn(database.jobs, 'due')
+    await runner.wakeIfDue()
+    expect(due).toHaveBeenLastCalledWith('worker', 1, undefined, [], [])
+    expect(kick).not.toHaveBeenCalled()
+    await scheduleJob(database, kind, { payload: undefined })
+    await runner.wakeIfDue()
+    expect(kick).toHaveBeenCalledOnce()
+    await runner.close(0)
+    due.mockClear()
+    await runner.wakeIfDue()
+    expect(due).not.toHaveBeenCalled()
+    expect(kick).toHaveBeenCalledOnce()
+  })
+
+  it('the after-scan heal still runs when both worker pools are full', async () => {
+    const afterScan = vi.fn(async () => {})
+    const runner = new JobRunner({
+      database,
+      kinds,
+      lane: 'worker',
+      concurrency: 1,
+      heldConcurrency: 1,
+      afterScan,
+    })
+    try {
+      for (const held of [false, true]) {
+        const kind = kinds.define({
+          kind: `test.full-heal-${held}`,
+          payload: NO_PAYLOAD,
+          maxItems: 1,
+          held,
+          run: async (ctx) => {
+            await new Promise<void>((resolve) =>
+              ctx.signal.addEventListener('abort', () => resolve(), { once: true }),
+            )
+            return 'done'
+          },
+        })
+        await scheduleJob(database, kind, { payload: undefined })
+      }
+      await runner.pollOnce()
+      expect(runner.diagnostics()).toMatchObject({ running: 2, runningHeld: 1 })
+      afterScan.mockClear()
+      await runner.pollOnce()
+      expect(afterScan).toHaveBeenCalledOnce()
+    } finally {
+      await runner.close(0)
+    }
   })
 
   it('hands a running job back at close within its bound, due again at once', async () => {

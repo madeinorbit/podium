@@ -181,8 +181,8 @@ export interface JobRunnerOptions {
   readonly heldConcurrency?: number
   /** Called after every run (tests and the supervisor's heartbeat). */
   readonly onRun?: (result: JobRunResult) => void
-  /** Called after every scan that read the database (POD-7947: it answers again). */
-  readonly afterScan?: () => void
+  /** Called after every scan that read the database, including when both pools are full. */
+  readonly afterScan?: () => void | Promise<void>
   /** Process totals, on the runner's existing minute summary cadence. */
   readonly onSummary?: () => void
   /** Sanitized diagnostics supplied by this process's composition root. */
@@ -437,6 +437,25 @@ export class JobRunner {
     await this.scanAndRun()
   }
 
+  /**
+   * Heal a lost wake-up on another runner's existing scan cadence (POD-8628). One indexed,
+   * one-row due read across the served workspaces; only due work kicks the normal run path.
+   * An idle sleeping lane keeps its next-due timer, without a lag scan or a new timer here.
+   */
+  async wakeIfDue(): Promise<void> {
+    if (this.closing || (!this.hasRoom(true) && !this.hasRoom(false))) return
+    const set = this.options.workspaces?.()
+    if (set?.length === 0) return
+    const due = await this.database.jobs.due(
+      this.lane,
+      1,
+      set,
+      [...this.kindsWithoutRoom(), ...this.unknownKinds],
+      this.kindsWhileSuspended(),
+    )
+    if (due.length > 0) this.kick()
+  }
+
   /** One renewal tick now, awaited: what the tick does (tests count its statements). */
   async renewOnce(): Promise<void> {
     await this.renewHeld()
@@ -526,7 +545,10 @@ export class JobRunner {
 
   private async scanAndRun(): Promise<void> {
     this.lastLag = await this.lag()
-    if (!this.hasRoom(true) && !this.hasRoom(false)) return
+    if (!this.hasRoom(true) && !this.hasRoom(false)) {
+      await this.options.afterScan?.()
+      return
+    }
     const set = this.options.workspaces?.()
     // Serving no workspace now: no statement names one.
     if (set?.length === 0) return
@@ -545,7 +567,7 @@ export class JobRunner {
       ),
       this.random,
     )
-    this.options.afterScan?.()
+    await this.options.afterScan?.()
     for (const row of due) {
       if (this.closing || (!this.hasRoom(true) && !this.hasRoom(false))) return
       const kind = this.kinds.get(row.kind)

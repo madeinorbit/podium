@@ -2942,6 +2942,7 @@ async function bootServer(
         if (jobsClosing) return
         bindWorkspacePurge(database, { plugins: opts.plugins ?? [] })
         const mail = capabilities.noticeEmail && opts.mail
+        let identityRunner: JobRunner | undefined
         const runner = new JobRunner({
           database,
           kinds,
@@ -2958,6 +2959,10 @@ async function bootServer(
           workspaceStore,
           machineQueries: jobMachineQueries,
           ...jobPoll,
+          // The ordinary worker's existing poll heals lost identity job hints (POD-8628).
+          afterScan: async () => {
+            await identityRunner?.wakeIfDue()
+          },
         })
         jobRunners.push(runner)
         runner.start()
@@ -2966,7 +2971,7 @@ async function bootServer(
           const { identityJobRunner } = await import('./identity/identity-changes')
           if (jobsClosing) return
           const seams = opts.workspaces
-          const identityRunner = identityJobRunner({
+          identityRunner = identityJobRunner({
             reportError,
             onSummary: () => {
               void runtimeHealth.summary()
