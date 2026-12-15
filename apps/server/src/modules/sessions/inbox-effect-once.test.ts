@@ -5,8 +5,8 @@
  *  - settled once: the daemon's report that a person's row was never typed writes the owner's
  *    notice once, whether it is repeated in one process or reaches a new process after a crash
  *    before the commit (`claimQueuedMessage`: the row's delete is the claim);
- *  - reported once: a row whose delivery nobody can confirm, and a shell row that cannot be
- *    typed, are reported once (`markQueuedFailureReported`).
+ *  - reported once: an unconfirmed outcome claims its row, and a shell row held for a menu
+ *    retains its row with `markQueuedFailureReported`.
  *
  * The two-process check of the settlement is `inbox-settle.core-process.bun.test.ts`.
  */
@@ -14,7 +14,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asMachineId, asThreadId, type SessionId } from '@podium/model'
+import { asMachineId, asThreadId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { composedLedgerOf } from '../../ledger-composition'
 import { SessionRegistry } from '../../live/relay'
@@ -45,15 +45,9 @@ interface Instance {
   readonly registry: SessionRegistry
 }
 
-/** The inbox's private steps a test reaches: its deps, and the two failure reports. */
-interface InboxInside {
+/** Only the fault injection reaches private deps; reports use the public inbox entries. */
+interface InboxInside extends Pick<SessionInbox, 'deliveryOutcome' | 'shellRowHeld'> {
   deps: SessionInboxDeps
-  reportContractUnconfirmed(
-    sessionId: SessionId,
-    row: QueuedInboxMessage,
-    reason: string,
-  ): Promise<void>
-  reportShellBlocked(session: Session, head: QueuedInboxMessage, reason: string): Promise<void>
 }
 const inside = (inbox: SessionInbox): InboxInside => inbox as unknown as InboxInside
 
@@ -117,12 +111,17 @@ const reportUnconfirmed = async (registry: SessionRegistry) =>
   await withQueuedRow(
     registry,
     async (inbox, _session, row) =>
-      await inbox.reportContractUnconfirmed(EFFECT_ONCE_SESSION, row, 'no answer came'),
+      await inbox.deliveryOutcome(EFFECT_ONCE_SESSION, {
+        rowId: row.id,
+        outcome: 'failed',
+        cause: 'unconfirmed',
+        reason: 'no answer came',
+      }),
   )
 const reportShellBlocked = async (registry: SessionRegistry) =>
   await withQueuedRow(
     registry,
-    async (inbox, session, row) => await inbox.reportShellBlocked(session, row, 'archived'),
+    async (inbox, session, row) => await inbox.shellRowHeld(session.sessionId, row),
   )
 
 describe('the inbox settles a delivery report once (design D4)', () => {
@@ -138,7 +137,7 @@ describe('the inbox settles a delivery report once (design D4)', () => {
 describe('the inbox reports a failure once (design D3)', () => {
   for (const [name, trigger] of [
     ['an unconfirmed delivery', reportUnconfirmed],
-    ['a shell row that cannot be typed', reportShellBlocked],
+    ['a shell row held for a menu', reportShellBlocked],
   ] as const) {
     it(`${name}, reported twice in one process, is told once`, async () => {
       await expectEffectOnceTwice(await inboxCase(trigger))
