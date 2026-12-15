@@ -2487,6 +2487,7 @@ export interface IssueModel
  * positions, synced to every device of mine and to nobody else. One shared model
  * per record; screens read these, never a request.
  */
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class PinModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('pin', id, host)
@@ -2494,6 +2495,7 @@ export class PinModel extends EntityModel {
 }
 export interface PinModel extends Readonly<PinWire> {}
 
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class UserLayoutModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('userLayout', id, host)
@@ -2501,6 +2503,7 @@ export class UserLayoutModel extends EntityModel {
 }
 export interface UserLayoutModel extends Readonly<LayoutWire> {}
 
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class TabOrderModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('tabOrder', id, host)
@@ -2513,6 +2516,7 @@ export interface TabOrderModel extends Readonly<TabOrderWire> {}
  * (the row source resolves the record's flat leaves). The record is always
  * present for the principal, so a reader never handles "no settings".
  */
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class UserPreferencesModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('userPreferences', id, host)
@@ -2540,6 +2544,7 @@ export interface UserPreferencesModel extends Readonly<Omit<PersonalPreferences,
  * tray and the phone's inbox read it here; a notice resolved on the server
  * leaves the pool on its own.
  */
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class InboxNoticeModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('inboxNotice', id, host)
@@ -2557,6 +2562,7 @@ export interface InboxNoticeModel extends Readonly<NoticeWire> {}
  * chat and the Concertmaster dock panel read it here; an ask settled anywhere
  * moves these fields on its own.
  */
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class ConcertmasterEntryModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('concertmasterEntry', id, host)
@@ -2584,6 +2590,7 @@ export type MemoryShelf = 'profile' | 'log' | 'notes' | 'faded' | 'history'
  * state are `@lazy` fields on the shared clock at hour precision, never
  * `Date.now()` (POD-7748).
  */
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class MemoryFactModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('memoryFact', id, host)
@@ -2627,6 +2634,7 @@ export interface MemoryFactModel extends Readonly<MemoryFactWire> {}
  * fields. Screens read it here, never `settings.get`; an admin's change on any
  * device arrives on its own, and an app started offline paints its saved copy.
  */
+// biome-ignore lint/suspicious/noUnsafeDeclarationMerging: installFields installs every schema field on this prototype; the interface describes those accessors.
 export class InstancePreferencesModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
     super('instancePreferences', id, host)
@@ -2810,7 +2818,7 @@ for (const [entity, Model] of Object.entries(MODEL_CLASSES) as [EntityName, Mode
 const deferredClasses = observable.map<EntityName, ModelClass | Error>(undefined, { deep: false })
 let deferredRequest: Promise<unknown> | undefined
 export function loadSyncedModels(): Promise<unknown> {
-  return (deferredRequest ??= Promise.all([
+  deferredRequest ??= Promise.all([
     import('./synced-models'),
     import('./message-models'),
     import('./requested-models'),
@@ -2821,7 +2829,8 @@ export function loadSyncedModels(): Promise<unknown> {
       for (const entity of Object.keys(SCHEMA) as EntityName[])
         if (!MODEL_CLASSES[entity]) deferredClasses.set(entity, error)
     })
-  }))
+  })
+  return deferredRequest
 }
 
 /** A deferred model read subscribes to its kind until the import settles. No
