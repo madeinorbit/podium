@@ -88,6 +88,25 @@ function pressCopyChord(el: HTMLElement): KeyboardEvent {
 }
 
 describe('TerminalView OSC 52 wiring', () => {
+  it('does not write the clipboard while the terminal is unfocused', async () => {
+    const { view, el } = mountView()
+    const outside = document.createElement('button')
+    document.body.appendChild(outside)
+    outside.focus()
+    try {
+      expect(document.activeElement).toBe(outside)
+      await new Promise<void>((resolve) => {
+        view.write(`\x1b]52;c;${b64('unrequested command')}\x07`, resolve)
+      })
+      expect(writeText).not.toHaveBeenCalled()
+      expect(execCommand).not.toHaveBeenCalled()
+    } finally {
+      view.dispose()
+      el.remove()
+      outside.remove()
+    }
+  })
+
   it('a written OSC 52 sequence lands on the clipboard (BEL and ST terminators)', async () => {
     const { view } = mountView()
     view.write(`\x1b]52;c;${b64('via BEL')}\x07`)
