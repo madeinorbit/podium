@@ -1293,7 +1293,12 @@ async function bootServer(
   // one workspace on purpose, and restart one while another holds its daemons.
   const holderCheck =
     runs.machine && machineQueryPipe && opts.holdForTests === undefined
-      ? new HolderCheck({ holder: holderId, pipe: machineQueryPipe.pipe })
+      ? new HolderCheck({
+          holder: holderId,
+          pipe: machineQueryPipe.pipe,
+          written: (workspaceId, machineIds) =>
+            database.wakeUps.publishMachineLinks(workspaceId, machineIds),
+        })
       : undefined
   /**
    * ANOTHER PROCESS TOOK A WORKSPACE THIS ONE HOLDS LIVE (POD-8469): a fenced write was refused

@@ -103,9 +103,10 @@ async function refusalOf(promise: Promise<unknown>): Promise<HostRefusal> {
 
 describe('the check before a live load', () => {
   it('no row of another process: no call, the load goes on clean', async () => {
-    const { pipe, links, mark, check, written } = harness([], [
-      { holder: ME, address: 'unix:/run/me.sock' },
-    ])
+    const { pipe, links, mark, check, written } = harness(
+      [],
+      [{ holder: ME, address: 'unix:/run/me.sock' }],
+    )
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: false,
       tookOver: [],
@@ -183,6 +184,7 @@ describe('the check before a live load', () => {
     const check = new HolderCheck({
       holder: ME,
       pipe: { holds: () => new Promise<never>(() => undefined) },
+      written: vi.fn(),
       callTimeoutMs: 50,
     })
     const links = fakeLinks([{ holder: OTHER, address: ADDRESS }])
@@ -381,6 +383,7 @@ describe('the memory of holders that did not answer', () => {
     const clock = { now: 0 }
     const check = new HolderCheck({
       holder: ME,
+      written: vi.fn(),
       pipe: {
         holds: async () => {
           throw new DOMException('The operation timed out.', 'TimeoutError')
@@ -448,7 +451,7 @@ describe('its cost on a store (acceptance 7)', () => {
     store = await openTestStore(':memory:')
     const opened = store
     const pipe = fakePipe([{ holder: OTHER, loaded: true }])
-    const check = new HolderCheck({ holder: ME, pipe })
+    const check = new HolderCheck({ holder: ME, pipe, written: vi.fn() })
     await opened.machineLinks.hold(asMachineId('own-machine'), ME, 'unix:/run/me.sock', 1)
     const clean = await countStatements(opened, () =>
       check.check(A, opened.machineLinks, opened.liveHolder),

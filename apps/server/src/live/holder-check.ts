@@ -45,7 +45,7 @@
  *    before it handles the next frame (`live/ownership-recheck.ts`), and drains each it lost.
  */
 import { createLogger } from '@podium/logger'
-import type { WorkspaceId } from '@podium/model'
+import type { MachineId, WorkspaceId } from '@podium/model'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
@@ -73,6 +73,8 @@ export interface HolderCheckOptions {
   /** This process's holder id. */
   readonly holder: string
   readonly pipe: HoldsPipe
+  /** After a takeover deletes link rows: wake every process watching these machines. */
+  readonly written: (workspaceId: WorkspaceId, machineIds: readonly MachineId[]) => void
   readonly now?: () => number
   /** A test's short time limit; {@link HOLDS_CALL_TIMEOUT_MS} otherwise. */
   readonly callTimeoutMs?: number
@@ -149,7 +151,8 @@ export class HolderCheck {
     const tookOver: { holder: string; why: TakeOverReason }[] = []
     for (const { holder, address } of markedOther ? [...others, markedOther] : others) {
       const why = await this.judge(workspaceId, holder, address)
-      await links.releaseAll(holder)
+      const machineIds = await links.releaseAll(holder)
+      if (machineIds.length > 0) this.options.written(workspaceId, machineIds)
       runtimeCounters.holderTakenOver(why)
       tookOver.push({ holder, why })
       log.warn('rows of another process were left over: this load is an unclean end', {
