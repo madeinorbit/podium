@@ -212,7 +212,9 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // mechanism (+4 per batch, as POD-7725 measured for sessionAgentState); the lock is a column
     // of the same row upsert: 13 -> 17.
     // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 17 -> 15.
-    await expectConstantStatements(title, 15)
+    // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
+    // `machine_report_values`, required for safe parked-report replay: 15 -> 16.
+    await expectConstantStatements(title, 16)
   })
 
   it('title pin is armed', async () => {
@@ -238,7 +240,9 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   )
 
   it('sessionModel of one session among many', async () => {
-    await expectConstantStatements(model, 15)
+    // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
+    // `machine_report_values`: 15 -> 16.
+    await expectConstantStatements(model, 16)
   })
 
   it('sessionModel pin is armed', async () => {
@@ -285,8 +289,11 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // record read) through the log tail, after the counted operation; on SQLite the in-process wake
   // runs them inside it.
   const INVENTORY_CHANGE = {
-    sqlite: 22,
-    pg: 20,
+    // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
+    // `machine_report_values`, required for safe parked-report replay: +1 on both engines
+    // (sqlite 22 -> 23, pg 20 -> 21).
+    sqlite: 23,
+    pg: 21,
     reason:
       "Postgres's log tail runs the change's catch-up reads (changes with prior, the machine record) after the operation; SQLite's in-process wake runs them inside it.",
   } as const
@@ -343,7 +350,9 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
       // counting: the report heads' read and saved-through write and the saved inventory's read;
       // no machine write: 3 -> 3. (An earlier 4 counted a grants read left over from the setup.)
       // Equal inventory now also checks both credential completion tables (3 -> 5).
-      5,
+      // POD-8225 (52c1998612): the second report has a new seq, so it applies again and stamps
+      // its durable per-key receipt in `machine_report_values`: 5 -> 6.
+      6,
     )
   })
 

@@ -250,23 +250,30 @@ const idle: AgentRuntimeState = {
  * provider session, not with every observation like the checkpoint report it replaces (19).
  * POD-7843: the mail re-check after a session change is a local refresh now, outside the
  * counted operation: 29 -> 27.
+ * POD-8225 (52c1998612): an applied value report stamps its durable per-key receipt in
+ * `machine_report_values` in the same transaction; required for safe parked-report replay and
+ * not foldable into another table's write: 27 -> 28.
  */
-const IDENTITY_STATEMENTS = 27
+const IDENTITY_STATEMENTS = 28
 
 /**
  * The activity report of one session (POD-7679), measured on the polaris VM. POD-8050: the value
  * is the saved reading `session.activity`, read and upserted in its own table; the session row
  * is written only for the last-active time. Measured on vega2: 6 -> 5.
+ * POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
+ * `machine_report_values`: 5 -> 6.
  */
-const ACTIVITY_STATEMENTS = 5
+const ACTIVITY_STATEMENTS = 6
 
 /**
  * The final activity value of a session that stopped (POD-8055), which arrives after its exit:
  * the session is made resident again (`loads: 'any'`), the value is saved and the record's
  * last-active time moves to its `activityAt`, with the record's capture and publication.
  * Measured on vega.
+ * POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
+ * `machine_report_values`: 21 -> 22.
  */
-const FINAL_ACTIVITY_STATEMENTS = 21
+const FINAL_ACTIVITY_STATEMENTS = 22
 
 const pin = (
   name: string,
@@ -954,7 +961,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // The persisted-state path now includes three full record builds, the report head,
       // turn-hop cleanup, context reading and the pending interaction/issue-owner reads.
       // The complete frame is 36 on both engines at both sizes; no per-session scan.
-      36,
+      // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
+      // `machine_report_values`, required for safe parked-report replay: 36 -> 37.
+      37,
     )
     // The accepted state changes the existing row once, never a second write.
     for (const tally of [counts.small, counts.large])
