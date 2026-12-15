@@ -5,8 +5,6 @@ import type { StartServerOptions } from '../server-options'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../store'
 
-export const CORE_SHARED_IDENTITY_ENV = 'PODIUM_CORE_TEST_SHARED_IDENTITY'
-
 export async function openCoreTestSharedIdentity(location: string) {
   const database = await StoreDatabase.open(location, null, {
     bootWorkspace: SELF_HOSTED_WORKSPACE_ID,

@@ -126,7 +126,8 @@ import { quotaSample } from './quota-history'
 import { testRecordWritingStores } from './record-writing-stores'
 import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
-import { CORE_SHARED_IDENTITY_ENV, openCoreTestSharedIdentity } from './core-test-shared-identity'
+import { openCoreTestSharedIdentity } from './core-test-shared-identity'
+import { CORE_SHARED_IDENTITY_ENV } from './core-test-on-demand'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
 process.once('disconnect', () => process.exit(1))

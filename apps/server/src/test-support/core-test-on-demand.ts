@@ -8,6 +8,8 @@ import type { WorkspaceHostCounts } from '../workspace-host'
 
 /** The workspaces a Core provisions and loads on demand, from its environment; none: unset. */
 export const ON_DEMAND_WORKSPACES_ENV = 'PODIUM_CORE_TEST_WORKSPACES'
+/** Use shared, verified accounts through the hosted identity seam (POD-8266). */
+export const CORE_SHARED_IDENTITY_ENV = 'PODIUM_CORE_TEST_SHARED_IDENTITY'
 /** How long a loaded workspace with no hold stays loaded in such a Core. */
 export const ON_DEMAND_IDLE_DROP_MS_ENV = 'PODIUM_CORE_TEST_IDLE_DROP_MS'
 /** How long a failed load is refused before the next try, in ms (default the server's). */

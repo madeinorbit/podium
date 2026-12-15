@@ -28,7 +28,7 @@ import {
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { corePluginTrace } from './core-test-plugin'
-import { CORE_SHARED_IDENTITY_ENV } from './core-test-shared-identity'
+import { CORE_SHARED_IDENTITY_ENV } from './core-test-on-demand'
 import { seedSessionRow } from './session-row-seed'
 import { cookieOf } from './test-identity'
 import { storeSql } from './store-sql'

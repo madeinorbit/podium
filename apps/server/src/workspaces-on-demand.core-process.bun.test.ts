@@ -40,7 +40,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { asSessionId, type SessionId } from '@podium/model'
-import { CORE_SHARED_IDENTITY_ENV } from './test-support/core-test-shared-identity'
+import { CORE_SHARED_IDENTITY_ENV } from './test-support/core-test-on-demand'
 import {
   type BinaryEnvelopeHeader,
   CAP_MACHINE_QUERIES_V1,
