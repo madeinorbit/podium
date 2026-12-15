@@ -40,6 +40,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { asSessionId, type SessionId } from '@podium/model'
+import { CORE_SHARED_IDENTITY_ENV } from './test-support/core-test-shared-identity'
 import {
   type BinaryEnvelopeHeader,
   CAP_MACHINE_QUERIES_V1,
@@ -533,6 +534,43 @@ test.each(
     // view of it. (A view grant is minted through tRPC, which an api process answers 503 until
     // POD-8105; the dial carries a view id B never issued, as one of A's would be to B.)
     expect(await desktopDial(cluster, M, B, sessionOfA.sessionId)).toBe(401)
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await cluster.close()
+  }
+}, 180_000)
+
+test.each(ENGINES)('%s: removing a shared membership preserves the account and B HTTP sign-in (POD-8266)', async (engine) => {
+  const cluster = await split(engine, 60_000, { [P]: 'api', [M]: 'machine' }, {
+    [CORE_SHARED_IDENTITY_ENV]: '1',
+  })
+  const sockets: WebSocket[] = []
+  try {
+    await memberIn(cluster, A, 'shared-admin-a')
+    await memberIn(cluster, B, 'shared-admin-b')
+    const both = await memberIn(cluster, A, 'shared-member', 'member')
+    const inB = (await cluster.workspace(P, {
+      op: 'member', workspaceId: B, name: 'shared-member', role: 'member', accountId: both.accountId,
+    })) as Member
+    const socketA = await clientIn(cluster, M, A, both.cookie)
+    const socketB = await clientIn(cluster, M, B, both.cookie)
+    sockets.push(socketA.socket, socketB.socket)
+    const bootstrap = async (workspace: string) => {
+      const route = cluster.routeIn(P, workspace, both.cookie)
+      return await fetch(`${route.httpUrl}/sync/bootstrap`, { headers: route.clientHeaders })
+    }
+    const before = await bootstrap(B)
+    expect(before.status).toBe(200)
+    expect(await before.text()).toContain(inB.memberId)
+    await cluster.workspace(P, { op: 'removeMember', workspaceId: A, memberId: both.memberId })
+    expect(await socketA.closing).toEqual(SIGN_IN_ENDED_CLOSE.accessEnded)
+    const after = await bootstrap(B)
+    expect(after.status).toBe(200)
+    expect(await after.text()).toContain(inB.memberId)
+    expect(socketB.closed()).toBeUndefined()
+    const refused = await bootstrap(A)
+    expect([401, 403, 404]).toContain(refused.status)
+    await refused.text()
   } finally {
     for (const socket of sockets) socket.terminate()
     await cluster.close()

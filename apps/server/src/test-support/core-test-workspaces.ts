@@ -12,6 +12,7 @@ import { joinKey, keySegment } from '@podium/blob-store'
 import { asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
 import { logDir } from '@podium/runtime/run-registry'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
 import type { DataEventMap } from '../data-events'
 import { SessionRegistry } from '../live/relay'
 import { jobKinds } from '../modules/jobs/kinds'
@@ -27,8 +28,10 @@ import {
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { corePluginTrace } from './core-test-plugin'
+import { CORE_SHARED_IDENTITY_ENV } from './core-test-shared-identity'
 import { seedSessionRow } from './session-row-seed'
 import { cookieOf } from './test-identity'
+import { storeSql } from './store-sql'
 
 type Server = Awaited<ReturnType<typeof startServer>>
 
@@ -234,12 +237,29 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
     const held = await server.hosts.data.acquire(id, 'request')
     try {
       const identity = held.workspace.identity.workspace
+      const sharedAccounts = process.env[CORE_SHARED_IDENTITY_ENV] === '1'
       // A placeholder address on the reserved example domain; nothing is mailed in a test.
       const email = `${op.name}@example.com`
+      let accountId = op.accountId
+      if (sharedAccounts && accountId === undefined) {
+        // A hosted account must have proved its address before accepting an
+        // invitation. Seed that fact explicitly, without changing production rules.
+        const created = await identity.core.accounts.create({
+          name: op.name,
+          email,
+          password: 'core-test-password',
+        })
+        accountId = created.id
+        await storeSql(held.workspace.store).run(
+          sql`UPDATE identity_user SET email_verified = true WHERE id = ${accountId}`,
+        )
+        if (!(await identity.core.accounts.isEmailVerified(accountId)))
+          throw new Error('the shared account fixture must be verified')
+      }
       const account =
-        op.accountId === undefined
+        accountId === undefined
           ? { kind: 'new' as const, name: op.name, email, password: 'core-test-password' }
-          : { kind: 'existing' as const, accountId: op.accountId }
+          : { kind: 'existing' as const, accountId }
       const invitation =
         op.memberId === undefined
           ? (
@@ -267,6 +287,7 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
               if (!member.account) throw new Error('an adopted active member needs an account')
               return { memberId: member.memberId, accountId: member.account.id }
             })
+      if (sharedAccounts) await identity.catchUp()
       const signIn =
         op.accountId === undefined
           ? await identity.core.deviceSignIns.create(
@@ -455,12 +476,15 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
       held.release()
     }
   }
-  if (op.op === 'signOut' || op.op === 'disableMember') {
+  if (op.op === 'signOut' || op.op === 'disableMember' || op.op === 'removeMember') {
     const held = await server.hosts.data.acquire(id, 'request')
     try {
       const identity = held.workspace.identity.workspace
-      if (op.op === 'disableMember') {
-        await identity.memberships.disable({ actor: { system: 'host' }, memberId: op.memberId })
+      if (op.op === 'disableMember' || op.op === 'removeMember') {
+        const input = { actor: { system: 'host' }, memberId: op.memberId }
+        if (op.op === 'removeMember') await identity.memberships.remove(input)
+        else await identity.memberships.disable(input)
+        if (process.env[CORE_SHARED_IDENTITY_ENV] === '1') await identity.catchUp()
         return null
       }
       const ended = await identity.core.deviceSignIns.revoke(op.signInId)

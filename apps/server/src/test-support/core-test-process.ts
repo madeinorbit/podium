@@ -126,6 +126,7 @@ import { quotaSample } from './quota-history'
 import { testRecordWritingStores } from './record-writing-stores'
 import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
+import { CORE_SHARED_IDENTITY_ENV, openCoreTestSharedIdentity } from './core-test-shared-identity'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
 process.once('disconnect', () => process.exit(1))
@@ -294,6 +295,10 @@ if (hydrateFails?.[0]) failHydrate(hydrateFails[0], Number(hydrateFails[1] ?? 1)
 // run (`holdForTests`, refused outside NODE_ENV=test); any other loads on demand. Sync-child
 // tests use the self-hosted installation, the supported shape with unnamed full roles.
 const selfHosted = process.env.PODIUM_CORE_TEST_SELF_HOSTED === '1'
+const sharedAccounts = process.env[CORE_SHARED_IDENTITY_ENV] === '1'
+if (sharedAccounts && (selfHosted || onDemand === undefined))
+  throw new Error('shared identity requires a hosted on-demand Core fixture')
+const sharedIdentity = sharedAccounts ? await openCoreTestSharedIdentity(storeAt) : undefined
 const startingServer = startServer({
   // Only unnamed fixtures need both roles. Adding either to an explicit
   // worker disables its inline runner and defeats process isolation.
@@ -303,7 +308,8 @@ const startingServer = startServer({
   port: 0,
   mode: selfHosted ? 'self-hosted' : 'hosted',
   // The Core runs the self-built identity core in every workspace it loads (POD-8454).
-  ...(selfHosted ? {} : { identityWithoutSeamForTests: true as const }),
+  ...(selfHosted || sharedIdentity ? {} : { identityWithoutSeamForTests: true as const }),
+  ...(sharedIdentity ? { workspaces: sharedIdentity.workspaces } : {}),
   trustedProxyHops: 1,
   ...(!selfHosted && onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
   ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
@@ -1386,6 +1392,7 @@ process.once('SIGTERM', () => {
     ;(await memoryRefresh)?.close()
     stopStage = 'server'
     await server.close()
+    await sharedIdentity?.close()
   })().then(
     () => process.exit(0),
     (error: unknown) => {

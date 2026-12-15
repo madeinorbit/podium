@@ -77,6 +77,8 @@ export type CoreWorkspaceOp =
   | { op: 'signOut'; workspaceId: string; signInId: string }
   /** Disable a member of the workspace, as its administrator does. */
   | { op: 'disableMember'; workspaceId: string; memberId: string }
+  /** Remove a membership; shared accounts and their other memberships outlive it. */
+  | { op: 'removeMember'; workspaceId: string; memberId: string }
   /**
    * A command of the test kind `test.probe` for `machineId`, created through this process's data
    * composition: its write raises the machine's nudge, as any process's write does.
