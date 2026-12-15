@@ -1,5 +1,5 @@
 import '@/test-support/mock-request-pool.test.fixture'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { memberRequest } from '@/features/setup/member-api'
 import { AccountContext } from '@/lib/account-context'
@@ -48,6 +48,28 @@ function mount(signOut = vi.fn(async () => {})) {
   )
   return { ...render(ui()), signOut, ui }
 }
+it('names linked client apps in the sign-in list before browser sign-out', async () => {
+  const { signOut } = mount()
+  await screen.findByText('This browser')
+  expect(
+    screen.getByText(
+      /Signing out of a browser also signs out the desktop app and phones you signed in from it\./,
+    ),
+  ).toBeTruthy()
+  expect(signOut).not.toHaveBeenCalled()
+})
+it('names linked client apps in the browser sign-out confirmation', async () => {
+  sync.unsyncedChangeCount = 1
+  const { signOut } = mount()
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+  const confirmation = within(screen.getByRole('form', { name: 'Sign out anyway' }))
+  expect(
+    confirmation.getByText(
+      /Also signs out the desktop app and phones you signed in from this browser\./,
+    ),
+  ).toBeTruthy()
+  expect(signOut).not.toHaveBeenCalled()
+})
 it('clears this account through the existing account runtime when signing out this device', async () => {
   const { signOut } = mount()
   fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
