@@ -2,7 +2,7 @@ import { asMachineId, asSessionId, firstAdminMemberId, messageRecordRowId } from
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeLedger, ledgerFor } from '../../ledger-composition'
-import type { SessionStore } from '../../store'
+import type { SessionRow, SessionStore } from '../../store'
 import { deliveringThrough } from '../../test-support/interaction-delivery'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { crashBetweenEffectAndFinish, runJobTwice } from '../../test-support/jobs'
@@ -36,11 +36,17 @@ import { serverReactions } from './server-reactions'
 const SESSION = asSessionId('session-ended')
 const MACHINE = asMachineId('machine-follow-ups')
 const options = { now: Date.now, effectExecutors: effectPublication([]) }
+const sessionDeadline = serverReactions
+  .all()
+  .find((reaction) => reaction.id === 'housekeeping.session-deadline')
+if (!sessionDeadline) throw new Error('the server must declare its session deadline reaction')
 const endedReactions = [
   locksReleaseForEndedSession,
   interactionsCloseForEndedSession,
   activityCloseForEndedSession,
   credentialsTerminalExited,
+  // Session end also saves the reasons for archive and queued-message deadlines.
+  sessionDeadline,
 ]
 let store: SessionStore
 let stores: ReturnType<typeof testRecordWritingStores>
@@ -72,6 +78,18 @@ async function endSession(status = 'exited' as const) {
   const row = await store.sessions.getSession(SESSION)
   if (row === undefined) throw new Error('test session missing')
   await seedSessionRow(store, fixtureWriteScope(), { ...row, status })
+}
+
+/** The batch cost is one production write commit, not one fixture upsert per session. */
+async function endSessionBatch(rows: readonly SessionRow[]): Promise<void> {
+  await ledgerFor(store, options)
+    .writes.system('boot.reconcile')
+    .commit({
+      write: async (scope) => {
+        for (const row of rows)
+          await store.sessions.updateColumns(scope, row.id, { status: row.status })
+      },
+    })
 }
 
 /** Shorten the hold while exercising crash recovery with the real payload schema. */
@@ -437,7 +455,7 @@ describe('session end follow-ups without a relay', () => {
           const ended = rows.map((row) => ({ ...row, status: 'exited' as const }))
           const baseline = await countStatements(
             store,
-            async () => await seedSessionRows(store, fixtureWriteScope(), ended),
+            async () => await endSessionBatch(ended),
           )
           await seedSessionRows(store, fixtureWriteScope(), rows)
           composeLedger(store, { ...options, reactions: serverReactions })
@@ -449,7 +467,7 @@ describe('session end follow-ups without a relay', () => {
           expect(actual.statements).toBe(baseline.statements + 1)
           return { ...actual, statements: actual.statements - baseline.statements }
         },
-        run: async ({ ended }) => await seedSessionRows(store, fixtureWriteScope(), ended),
+        run: async ({ ended }) => await endSessionBatch(ended),
       },
       1,
     )
