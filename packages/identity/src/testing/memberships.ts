@@ -280,16 +280,15 @@ export function membershipCases(context: MembershipCasesContext): void {
         const page = await workspace.listDeviceSignIns({ limit: 1 })
         expect(opened.statements() - before).toBe(2)
         expect(page.total).toBe(1)
-        expect(page.signIns).toEqual([
-          expect.objectContaining({
-            id: device.deviceSignInId,
-            memberId: bob.memberId,
-            memberName: 'Bob',
-            deviceName: 'Bob’s other workspace device',
-            platform: 'linux',
-            lastSeenAt: expect.any(Date),
-          }),
-        ])
+        expect(page.signIns).toHaveLength(1)
+        expect(page.signIns[0]).toMatchObject({
+          id: device.deviceSignInId,
+          memberId: bob.memberId,
+          memberName: 'Bob',
+          deviceName: 'Bob’s other workspace device',
+          platform: 'linux',
+        })
+        expect(page.signIns[0]?.lastSeenAt instanceof Date).toBe(true)
         expect(await workspace.listDeviceSignIns({ limit: 0 })).toEqual({ signIns: [], total: 1 })
         return
       }
@@ -305,14 +304,13 @@ export function membershipCases(context: MembershipCasesContext): void {
         })
         expect((await elsewhere.resolve(requestOf(device), https())).kind).toBe('member')
         const ownDevices = await core.deviceSignIns.listForAccount(bob.accountId)
-        expect(ownDevices).toEqual([
-          expect.objectContaining({
-            id: device.deviceSignInId,
-            deviceName: 'Bob’s other workspace device',
-            platform: 'linux',
-            lastSeenAt: expect.any(Date),
-          }),
-        ])
+        expect(ownDevices).toHaveLength(1)
+        expect(ownDevices[0]).toMatchObject({
+          id: device.deviceSignInId,
+          deviceName: 'Bob’s other workspace device',
+          platform: 'linux',
+        })
+        expect(ownDevices[0]?.lastSeenAt instanceof Date).toBe(true)
 
         const before = opened.statements()
         expect(await workspace.listDeviceSignIns({ limit: 1 })).toEqual({ signIns: [], total: 0 })

@@ -194,6 +194,9 @@ export function workspaceIdentity(
     memberships: membershipOperations(engine, workspace, core.accounts),
 
     async listDeviceSignIns(page) {
+      // Shared sign-ins serve the account in every workspace. Neither their
+      // device details nor their count belongs in a workspace admin's view.
+      if (runtime.config.accounts === 'shared') return { signIns: [], total: 0 }
       const now = runtime.now()
       const rows = await signInsOfWorkspace(db()).run({ workspaceId, now, limit: page.limit })
       const [count] = await countSignInsOfWorkspace(db()).run({ workspaceId, now })

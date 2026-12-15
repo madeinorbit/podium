@@ -523,8 +523,8 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 612,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610.',
+    line: 613,
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610. POD-8710 documents the admin device list above it, moving it from 612 to 613.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',

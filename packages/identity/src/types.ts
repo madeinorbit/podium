@@ -260,6 +260,7 @@ export interface WorkspaceIdentity {
   renew(request: Request, facts: ConnectionFacts): Promise<Headers>
   signInRequired(): Promise<boolean>
   memberships: MembershipOperations
+  /** Local accounts only; shared accounts expose no device rows or count to workspace admins. */
   listDeviceSignIns(page: {
     limit: number
   }): Promise<{ signIns: WorkspaceDeviceSignIn[]; total: number }>

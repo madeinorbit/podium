@@ -654,7 +654,7 @@ export interface DeviceSignIn {
 }
 ```
 
-No token and no hash leaves these operations. `WorkspaceIdentity.listDeviceSignIns` returns the unexpired sign-ins of the accounts that hold an `active` or `disabled` membership in the workspace, latest expiry first, for the Access screen.
+No token and no hash leaves these operations. With `accounts: 'local'`, `WorkspaceIdentity.listDeviceSignIns` returns the unexpired sign-ins of the accounts that hold an `active` or `disabled` membership in the workspace, latest expiry first, for the Access screen. With `accounts: 'shared'`, it returns no sign-ins and a total of zero: devices and their activity belong to the account across all workspaces, and cannot be attributed to this workspace (POD-8710). The account owner keeps their device list through `DeviceSignInOperations.listForAccount`.
 
 ### 2.8 One-time codes
 
@@ -831,7 +831,7 @@ The "confirm with your current password" check on role and credential changes st
 | `POST /sign-ins/revoke` | Moves to `sign-in-routes.ts`, same path. Refused with 403 unless `adminEndDeviceSignIn`, so it works on a self-hosted server and never in a hosted workspace. `deviceSignIns.revoke(id)` for a sign-in of an account that is a member here; closes its sockets; audit `members.revokeSignIn` | POD-6748 |
 | `GET /audit` | Stays unchanged | POD-6747 |
 | `/auth/admin` (mount) | Stays | POD-6747 |
-| new `GET /auth/admin/sign-ins` | In the new file `sign-in-routes.ts`: `workspace.listDeviceSignIns`, at most 200, with the total. Read-only, in both editions | POD-6748 |
+| new `GET /auth/admin/sign-ins` | In the new file `sign-in-routes.ts`: `workspace.listDeviceSignIns`, at most 200, with the total. Read-only; shared accounts return an empty list and a total of zero (POD-8710) | POD-6748 |
 
 The split keeps the two tasks that run side by side out of each other's files: POD-6747 owns `admin-routes.ts`, POD-6748 owns the new `sign-in-routes.ts` and removes the sign-in block from `/access` in one small agreed edit (section 16).
 
