@@ -28,7 +28,7 @@
  * that would be the replica arbitrating.
  */
 
-import type { MutationId } from '@podium/model'
+import { DAY_MS, type MutationId } from '@podium/model'
 import { Outbox } from '../outbox/outbox'
 import type { OutboxEvent, OutboxSubmitPort } from '../outbox/ports'
 import type { ConfirmationEvidence, OutboxAttribution, OutboxRecord } from '../outbox/records'
@@ -40,8 +40,8 @@ import { attributionOf, keyOf, requireHuman } from './authority'
 import type { ConformanceStorage, ConformanceStorageView } from './instantiation'
 
 /** D10's age ceiling. ADR 3 D10 owns the value; the suite only needs it to be finite. */
-export const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
-export const DAY_MS = 24 * 60 * 60 * 1000
+export const MAX_AGE_MS = 14 * DAY_MS
+export { DAY_MS }
 
 /** A hand-cranked clock. A fixed sleep before an assertion is a bug, not a wait. */
 export class Clock {

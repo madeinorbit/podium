@@ -46,6 +46,7 @@
  * removed is a prefix of the least-recently-read order.
  */
 
+import { DAY_MS } from '@podium/model'
 import {
   COMES_WITH_HOLDER,
   comesWithHolderKey,
@@ -56,7 +57,7 @@ import {
 import type { CacheMutation, CacheOperation, InstanceOperation } from './ports'
 
 const MB = 1024 * 1024
-export const DAY_MS = 86_400_000
+export { DAY_MS }
 
 /** At most this long of main-thread work per slice (the brief's bound), planning and commit. */
 export const PRUNE_SLICE_MS = 50

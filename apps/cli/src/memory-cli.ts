@@ -16,6 +16,7 @@
  */
 
 import { makeRelayIssueClient } from '@podium/issue-client'
+import { MEMORY_TIERS } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { resolveAgentRelay } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
@@ -61,7 +62,7 @@ const COMMANDS = ['write', 'forget', 'recall', 'show'] as const
 type Command = (typeof COMMANDS)[number]
 
 /** Grok's tiers and RecallMemory scopes, and its recall limit (default 20, max 50). */
-export const MEMORY_TIERS = ['profile', 'log', 'note'] as const
+export { MEMORY_TIERS }
 export const RECALL_SCOPES = ['agent', 'user', 'all'] as const
 export const RECALL_LIMIT = { default: 20, max: 50 } as const
 
