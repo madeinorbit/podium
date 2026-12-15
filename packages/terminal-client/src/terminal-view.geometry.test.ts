@@ -18,6 +18,23 @@ describe('TerminalView geometry allocation bounds', () => {
   })
 
   it.each([
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    0,
+    -10,
+  ])('keeps nonpositive or nonfinite dimensions safe: %s', (dimension) => {
+    const view = new TerminalView({ cols: dimension, rows: dimension, renderer: 'dom' })
+    try {
+      view.resize(dimension, dimension)
+      // xterm itself has a two-column minimum for wide characters.
+      expect({ cols: view.cols(), rows: view.rows() }).toEqual({ cols: 2, rows: 1 })
+    } finally {
+      view.dispose()
+    }
+  })
+
+  it.each([
     [1_000_000, 1_000_000],
     [4000, 200_000],
     [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],

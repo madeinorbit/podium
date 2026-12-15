@@ -60,9 +60,14 @@ import { AgentKind, DriverFamilyWire } from './agent'
 // Terminal value objects
 // ---------------------------------------------------------------------------
 
-const positiveInt = z.number().int().positive()
+/** Bound the buffer every viewer allocates for a peer-reported terminal grid. */
+export const TERMINAL_MAX_COLS = 1000
+export const TERMINAL_MAX_ROWS = 500
 
-export const Geometry = z.object({ cols: positiveInt, rows: positiveInt })
+export const Geometry = z.object({
+  cols: z.number().int().positive().max(TERMINAL_MAX_COLS),
+  rows: z.number().int().positive().max(TERMINAL_MAX_ROWS),
+})
 export type Geometry = z.infer<typeof Geometry>
 
 /**

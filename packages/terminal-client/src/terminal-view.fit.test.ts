@@ -123,6 +123,25 @@ describe('the measurement seam’s readiness guard', () => {
     view.dispose()
   })
 
+  it('caps both measurement paths so large viewports send supported geometry', () => {
+    const host = document.createElement('div')
+    const viewport = document.createElement('div')
+    const view = new TerminalView({ renderer: 'dom' })
+    view.mount(host)
+    try {
+      const addon = (view as unknown as { fitAddon: { proposeDimensions(): unknown } }).fitAddon
+      addon.proposeDimensions = () => ({ cols: 2000, rows: 1000 })
+      viewport.getBoundingClientRect = () => ({ width: 20_000, height: 20_000 }) as DOMRect
+      deviceCell(view, 10, 20)
+
+      expect(view.proposeFit()).toEqual({ cols: 1000, rows: 500 })
+      expect(view.proposeFitIn(viewport)).toEqual({ cols: 1000, rows: 500 })
+      expect({ cols: view.cols(), rows: view.rows() }).toEqual({ cols: 80, rows: 24 })
+    } finally {
+      view.dispose()
+    }
+  })
+
   it('settles a fractional viewport instead of alternating 113 and 114 columns after each resize', () => {
     const host = document.createElement('div')
     const viewport = document.createElement('div')

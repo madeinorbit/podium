@@ -1,3 +1,4 @@
+import { TERMINAL_MAX_COLS, TERMINAL_MAX_ROWS } from '@podium/model/browser'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
@@ -37,6 +38,10 @@ export interface TerminalViewOptions extends TerminalAppearance {
   renderer?: 'auto' | 'dom'
   /** Lifecycle/layout facts only; never terminal content or input. */
   diagnostics?: (event: string, data?: TerminalDiagnosticData) => void
+}
+
+function boundedDimension(value: number, max: number): number {
+  return Number.isFinite(value) ? Math.max(1, Math.min(max, Math.floor(value))) : 1
 }
 
 function monotonicEventTime(event: KeyboardEvent): number | undefined {
@@ -173,8 +178,9 @@ export class TerminalView {
     this.diagnostics = opts.diagnostics
     this.renderer = opts.renderer ?? 'auto'
     this.term = new Terminal({
-      cols: opts.cols ?? 80,
-      rows: opts.rows ?? 24,
+      // Older servers and persisted session data may predate the wire bounds.
+      cols: boundedDimension(opts.cols ?? 80, TERMINAL_MAX_COLS),
+      rows: boundedDimension(opts.rows ?? 24, TERMINAL_MAX_ROWS),
       scrollback: 5000,
       convertEol: false,
       cursorBlink: true,
@@ -481,6 +487,8 @@ export class TerminalView {
   }
 
   resize(cols: number, rows: number): void {
+    cols = boundedDimension(cols, TERMINAL_MAX_COLS)
+    rows = boundedDimension(rows, TERMINAL_MAX_ROWS)
     // A resize that lands before the renderer has measured a cell can throw on an
     // undefined dimension; ignore it rather than break the caller's state handler.
     try {
@@ -528,11 +536,20 @@ export class TerminalView {
       this.emitDiagnostic('fit:unavailable', { reason: 'propose-threw', error: String(error) })
       return undefined
     }
-    if (!dims || dims.cols < 2 || dims.rows < 2) {
+    if (
+      !dims ||
+      !Number.isFinite(dims.cols) ||
+      !Number.isFinite(dims.rows) ||
+      dims.cols < 2 ||
+      dims.rows < 2
+    ) {
       this.emitDiagnostic('fit:unavailable', { reason: 'invalid-dimensions', dims })
       return undefined
     }
-    return dims
+    return {
+      cols: boundedDimension(dims.cols, TERMINAL_MAX_COLS),
+      rows: boundedDimension(dims.rows, TERMINAL_MAX_ROWS),
+    }
   }
 
   /**
@@ -582,7 +599,13 @@ export class TerminalView {
       },
       cell,
     )
-    return grid.cols >= 2 && grid.rows >= 2 ? grid : undefined
+    if (!Number.isFinite(grid.cols) || !Number.isFinite(grid.rows)) return undefined
+    return grid.cols >= 2 && grid.rows >= 2
+      ? {
+          cols: boundedDimension(grid.cols, TERMINAL_MAX_COLS),
+          rows: boundedDimension(grid.rows, TERMINAL_MAX_ROWS),
+        }
+      : undefined
   }
 
   /**

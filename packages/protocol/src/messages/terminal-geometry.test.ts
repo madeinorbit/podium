@@ -17,12 +17,13 @@ const oversized = [
 ]
 
 describe('terminal geometry allocation bounds', () => {
-  it.each([{ cols: 1, rows: 1 }, { cols: 80, rows: 24 }, { cols: 1000, rows: 500 }])(
-    'accepts a supported grid: $cols x $rows',
-    (geometry) => {
-      expect(Geometry.parse(geometry)).toEqual(geometry)
-    },
-  )
+  it.each([
+    { cols: 1, rows: 1 },
+    { cols: 80, rows: 24 },
+    { cols: 1000, rows: 500 },
+  ])('accepts a supported grid: $cols x $rows', (geometry) => {
+    expect(Geometry.parse(geometry)).toEqual(geometry)
+  })
 
   it.each(oversized)('rejects an oversized grid: $cols x $rows', (geometry) => {
     expect(() => Geometry.parse(geometry)).toThrow()
