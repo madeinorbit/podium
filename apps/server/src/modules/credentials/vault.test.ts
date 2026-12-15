@@ -102,6 +102,29 @@ describe('Vault', () => {
     expect(JSON.stringify(await credentialStorageRows(s, 'vaultKey'))).not.toContain(CANARY)
   })
 
+  it.each([false, true])(
+    'borrows a plaintext buffer and wipes it after the callback (throws: %s)',
+    async (throws) => {
+      const { deps, credential } = await setup()
+      await sealCredentialSecret(deps, credential, CANARY, 0)
+      let borrowed: unknown
+      const failure = new Error('synthetic callback failure')
+      const result = withSecret(deps, credential.id, async (secret) => {
+        borrowed = secret
+        expect(Buffer.isBuffer(secret)).toBe(true)
+        expect(Buffer.from(secret).equals(Buffer.from(CANARY))).toBe(true)
+        await Promise.resolve()
+        expect(Buffer.from(secret).equals(Buffer.from(CANARY))).toBe(true)
+        if (throws) throw failure
+        return 42
+      })
+      if (throws) await expect(result).rejects.toBe(failure)
+      else expect(await result).toBe(42)
+      expect(Buffer.isBuffer(borrowed)).toBe(true)
+      expect((borrowed as Buffer).every((byte) => byte === 0)).toBe(true)
+    },
+  )
+
   it('does not open a ciphertext moved to another credential, type or version', async () => {
     const { vault, credential, store: s } = await setup()
     const bound = { credentialId: credential.id, type: credential.type, version: 1 }
