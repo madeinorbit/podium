@@ -188,6 +188,7 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
+    await reg.sessionFollower.catchUp(sessionId)
     expect(await liveIds(reg)).not.toContain(sessionId)
   })
 
@@ -219,6 +220,8 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.status).toBe('hibernated')
+    await reg.sessionFollower.catchUp(sessionId)
     const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
@@ -236,6 +239,8 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.status).toBe('hibernated')
+    await reg.sessionFollower.catchUp(sessionId)
     const meta = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )

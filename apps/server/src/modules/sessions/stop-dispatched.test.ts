@@ -137,6 +137,8 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
 
     const stopped = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
     expect(stopped.ok).toBe(true)
+    expect((await store.sessions.getSession(sessionId))?.status).toBe('exited')
+    await reg.sessionFollower.catchUp(sessionId)
     const parked = await reg.live.sessions.sessionById(sessionId)
     expect(parked?.status).toBe('exited')
 
@@ -175,6 +177,8 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
 
     const stopped = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
     expect(stopped.ok).toBe(true)
+    expect((await store.sessions.getSession(sessionId))?.status).toBe('hibernated')
+    await reg.sessionFollower.catchUp(sessionId)
     expect((await reg.live.sessions.sessionById(sessionId))?.status).toBe('hibernated')
 
     // Resumable parks keep the queue: the row must survive for the resume.
