@@ -125,8 +125,10 @@ async function regWithRevocableMachineGrant() {
   })
 
   let grantReads = 0
-  const storedGrants = reg.live.machines.grantsForMachine.bind(reg.live.machines)
-  const liveFleetGrants = reg.live.machines.grantsForMachines.bind(reg.live.machines)
+  // Mail policy is composed from API row services, separately from the live link holder.
+  const machines = reg.services.machines
+  const storedGrants = machines.grantsForMachine.bind(machines)
+  const fleetGrants = machines.grantsForMachines.bind(machines)
   // One read of this machine's edges, by either the single or the fleet read;
   // the first one is followed by a revocation.
   const counted = async () => {
@@ -136,14 +138,14 @@ async function regWithRevocableMachineGrant() {
     }
   }
   const revokeAfterFirstGrantRead = () => {
-    vi.spyOn(reg.live.machines, 'grantsForMachine').mockImplementation(async (machineId) => {
+    vi.spyOn(machines, 'grantsForMachine').mockImplementation(async (machineId) => {
       const snapshot = await storedGrants(machineId)
       // The ownership snapshot also reads the host machine; count this resource only.
       if (machineId === SHARED_MACHINE) await counted()
       return snapshot
     })
-    vi.spyOn(reg.live.machines, 'grantsForMachines').mockImplementation(async (machineIds) => {
-      const snapshot = await liveFleetGrants(machineIds)
+    vi.spyOn(machines, 'grantsForMachines').mockImplementation(async (machineIds) => {
+      const snapshot = await fleetGrants(machineIds)
       if (machineIds.includes(SHARED_MACHINE)) await counted()
       return snapshot
     })
