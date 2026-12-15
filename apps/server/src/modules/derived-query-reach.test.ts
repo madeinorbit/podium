@@ -93,9 +93,13 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
     'CostService.tasks scopes transcript folds and session counts to the caller',
   ),
   'features.state': none('feature flags'),
-  'repos.list': none('repository rows'),
-  'repos.listDetailed': none('repository rows'),
-  'repos.inferFromPath': none('a path to a repository'),
+  'repos.list': none('repository roots filtered by machine manage or use (fleet/queries.test.ts)'),
+  'repos.listDetailed': none(
+    'repository rows filtered by machine manage or use (fleet/queries.test.ts)',
+  ),
+  'repos.inferFromPath': none(
+    'a path inferred only from roots with machine manage or use (fleet/queries.test.ts)',
+  ),
   'models.catalog': none("a machine's model catalog, guarded by the caller's machine see access"),
   'files.read': none('issue artifact snapshots; tasks are readable by every member'),
   'agentProfiles.list': none('shared deployment profiles'),
