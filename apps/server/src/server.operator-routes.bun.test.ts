@@ -23,6 +23,7 @@ const { startServer } = await import('./server')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
 const { OPERATOR_TOKENS_ENV } = await import('./operator-routes')
+const { cookieOf, httpsFacts } = await import('./test-support/test-identity')
 
 const A = asWorkspaceId('ws_operator_a')
 const B = asWorkspaceId('ws_operator_b')
@@ -52,6 +53,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     let stateDir: string
     let database: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
     let server: Awaited<ReturnType<typeof startServer>>
+    let memberCookie: string | undefined
     const dropped: string[] = []
     const origin = () => `http://127.0.0.1:${server.port}`
     const operator = (path: string, init: RequestInit = {}, token: string | null = TOKEN) =>
@@ -61,14 +63,28 @@ for (const engine of ['sqlite', 'pg'] as const) {
       })
     /** A bound request of the workspace: it loads the workspace's data composition. */
     const requestIn = async (workspaceId: string) => {
-      // Keep the fixture loaded through the request, then give the operator
-      // assertions an idle window even when the member edge admits nobody.
+      // An admitted member request, with an explicit fixture hold so setup
+      // cannot idle the composition before the operator's assertions.
       const hold = await server.hosts.data.acquire(asWorkspaceId(workspaceId), 'request')
       try {
-        const response = await fetch(`${origin()}/sync/bootstrap`, {
-          headers: { 'x-forwarded-proto': 'https', 'Podium-Workspace-Id': workspaceId },
+        if (memberCookie === undefined) {
+          const identity = hold.workspace.identity
+          await identity.memberships.adopt({
+            by: 'setup', role: 'admin', status: 'active',
+            account: { kind: 'new', name: 'Member', email: 'person@example.com', password: 'operator route member password' },
+          })
+          const issued = await identity.core.signIn.password({
+            email: 'person@example.com', password: 'operator route member password',
+            device: { kind: 'browser' }, delivery: 'cookie',
+          }, httpsFacts())
+          if ('refused' in issued) throw new Error(`sign-in refused: ${issued.refused}`)
+          memberCookie = cookieOf(issued)
+        }
+        const response = await fetch(`${origin()}/auth/status`, {
+          headers: { 'x-forwarded-proto': 'https', 'Podium-Workspace-Id': workspaceId, cookie: memberCookie },
         })
         await response.text()
+        expect(response.status).toBe(200)
         return response.status
       } finally {
         hold.release()
