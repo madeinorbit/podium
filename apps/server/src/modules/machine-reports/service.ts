@@ -147,6 +147,12 @@ interface Checked {
   readonly mark?: 'removed' | 'restated'
 }
 
+const valueKeyOf = (item: Checked): string => {
+  const key = item.definition.key
+  if (!key) throw new Error(`the value report kind '${item.kind}' has no key`)
+  return key(item.body)
+}
+
 /** A report saved through `apply`, whose `afterCommit` runs once the transaction committed. */
 interface Applied {
   readonly item: Checked
@@ -371,7 +377,7 @@ export class MachineReportService<Ports> {
                   return null
                 if (definition.kind.form === 'value') {
                   const heads = await this.store.machineReports.read(parked.machineId)
-                  const key = mark === 'restated' ? undefined : definition.key!(body)
+                  const key = mark === 'restated' ? undefined : valueKeyOf(item)
                   if (
                     heads?.epoch !== parked.epoch ||
                     (await this.store.machineReports.valuePredatesReceipts(
@@ -388,7 +394,11 @@ export class MachineReportService<Ports> {
                         parked.seq,
                       )))
                   ) {
-                    await this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq)
+                    await this.store.machineReports.unpark(
+                      parked.machineId,
+                      parked.epoch,
+                      parked.seq,
+                    )
                     return null
                   }
                 }
@@ -781,7 +791,7 @@ export class MachineReportService<Ports> {
         machineId,
         head.kind,
         epoch,
-        unit.map((item) => ({ key: definition.key!(item.body), seq: item.seq })),
+        unit.map((item) => ({ key: valueKeyOf(item), seq: item.seq })),
       )
     }
     return applied

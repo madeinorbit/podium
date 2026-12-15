@@ -1004,7 +1004,10 @@ describe('parked value replay', () => {
     expect(await f.store.machineReports.parkedOfKind(TEST_ITEM.kind, 10)).toEqual([])
   })
 
-  it.each(['value', 'removal'] as const)('drops a parked %s after a newer removal', async (mark) => {
+  it.each([
+    'value',
+    'removal',
+  ] as const)('drops a parked %s after a newer removal', async (mark) => {
     const f = await marked()
     const p = f.service()
     await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
@@ -1037,10 +1040,16 @@ describe('parked value replay', () => {
     await f.service().batch(1, [itemOf(4, 2, 2)])
 
     expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({ applied: 1, failed: 0, dropped: 0 })
-    expect(await plainItems(f)).toEqual([{ key: 1, v: 1 }, { key: 2, v: 2 }])
+    expect(await plainItems(f)).toEqual([
+      { key: 1, v: 1 },
+      { key: 2, v: 2 },
+    ])
   })
 
-  it.each(['value', 'removal'] as const)('drops a parked %s from a previous epoch', async (mark) => {
+  it.each([
+    'value',
+    'removal',
+  ] as const)('drops a parked %s from a previous epoch', async (mark) => {
     const f = await marked()
     const p = f.service()
     await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
@@ -1062,7 +1071,7 @@ describe('parked value replay', () => {
     await parkItem(f, p, 1, itemOf(2, 1, 1))
     const transact = f.store.transact.bind(f.store)
     let beforeLock = true
-    vi.spyOn(f.store, 'transact').mockImplementation(async (run) => {
+    vi.spyOn(f.store, 'transact').mockImplementation(async <T>(run: () => T | Promise<T>) => {
       if (beforeLock) {
         beforeLock = false
         await f.service().batch(1, [itemOf(3, 1, 2)])
@@ -1080,10 +1089,12 @@ describe('parked value replay', () => {
     await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
     await p.batch(1, [itemOf(1, 1, 0)])
     const mark = f.store.machineReports.markValuesApplied.bind(f.store.machineReports)
-    const broken = vi.spyOn(f.store.machineReports, 'markValuesApplied').mockImplementation(async (...args) => {
-      await mark(...args)
-      throw new Error('the transaction failed after writing its receipt')
-    })
+    const broken = vi
+      .spyOn(f.store.machineReports, 'markValuesApplied')
+      .mockImplementation(async (...args) => {
+        await mark(...args)
+        throw new Error('the transaction failed after writing its receipt')
+      })
     await p.batch(1, [itemOf(2, 1, 1)])
     broken.mockRestore()
     expect(await plainItems(f)).toEqual([{ key: 1, v: 0 }])
@@ -1109,15 +1120,23 @@ describe('parked value replay', () => {
     const f = await marked()
     const p = f.service()
     await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
-    for (const [from, count] of [[1, 2], [3, 256]] as const) {
+    for (const [from, count] of [
+      [1, 2],
+      [3, 256],
+    ] as const) {
       const { statements, result } = await countRoundTrips(f.store, () =>
-        p.batch(1, Array.from({ length: count }, (_, i) => many(from + i, Math.floor(i / 2)))),
+        p.batch(
+          1,
+          Array.from({ length: count }, (_, i) => many(from + i, Math.floor(i / 2))),
+        ),
       )
       expect(result).toMatchObject({ through: from + count - 1, refused: [] })
       // One heads read, the saved-through write, and one upsert for all distinct value keys.
       expect(statements).toBe(3)
     }
-    expect(await f.store.machineReports.valueAppliedAtOrAfter(f.machineId, MANY.kind, '127', 1, 258)).toBe(true)
+    expect(
+      await f.store.machineReports.valueAppliedAtOrAfter(f.machineId, MANY.kind, '127', 1, 258),
+    ).toBe(true)
   })
 
   it('still replays an owed event after newer reports and a new epoch', async () => {
@@ -1148,9 +1167,13 @@ describe('parked value replay', () => {
 
     expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({ applied: 0, failed: 0, dropped: 1 })
     expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
-    expect(await p.state({ databaseId: 'disk-1', epoch: 1, issued: 3, confirmed: 3 })).toMatchObject({ epoch: 2, through: 0 })
+    expect(
+      await p.state({ databaseId: 'disk-1', epoch: 1, issued: 3, confirmed: 3 }),
+    ).toMatchObject({ epoch: 2, through: 0 })
     await p.batch(2, [itemOf(1, 1, 2), restatedOf(2)])
-    expect(await p.state({ databaseId: 'disk-1', epoch: 2, issued: 2, confirmed: 2 })).toMatchObject({ epoch: 2, through: 2 })
+    expect(
+      await p.state({ databaseId: 'disk-1', epoch: 2, issued: 2, confirmed: 2 }),
+    ).toMatchObject({ epoch: 2, through: 2 })
     expect(await testItems(f.store, f.machineId)).toEqual([{ key: 1, v: 2, epoch: 2 }])
   })
 
@@ -1178,10 +1201,14 @@ describe('parked value replay', () => {
     f.boom = false
     const transact = f.store.transact.bind(f.store)
     let beforeLock = true
-    vi.spyOn(f.store, 'transact').mockImplementation(async (run) => {
+    vi.spyOn(f.store, 'transact').mockImplementation(async <T>(run: () => T | Promise<T>) => {
       if (beforeLock) {
         beforeLock = false
-        expect(await f.service().svc.reapplyParked(BOOM.kind)).toEqual({ applied: 1, failed: 0, dropped: 0 })
+        expect(await f.service().svc.reapplyParked(BOOM.kind)).toEqual({
+          applied: 1,
+          failed: 0,
+          dropped: 0,
+        })
       }
       return await transact(run)
     })
@@ -1288,7 +1315,12 @@ describe('removals (POD-8012)', () => {
       } as never),
     ).toThrow(/only a value kind has restated/)
     expect(() =>
-      defineReportKind({ kind: MANY, subject: 'machine', apply: async () => {}, remove: async () => {} }),
+      defineReportKind({
+        kind: MANY,
+        subject: 'machine',
+        apply: async () => {},
+        remove: async () => {},
+      }),
     ).toThrow(/declares its key/)
     expect(() =>
       defineReportKind({ kind: NOTE, subject: 'machine', key: () => 'key', apply: async () => {} }),

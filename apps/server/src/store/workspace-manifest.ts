@@ -239,7 +239,7 @@ export const TABLE_MANIFEST = {
   ),
   machine_report_values: workspace(
     'machine',
-    "the last applied report for each value key of one machine (POD-8225), including removal tombstones, keyed by machine, kind and value key",
+    'the last applied report for each value key of one machine (POD-8225), including removal tombstones, keyed by machine, kind and value key',
   ),
   machine_reports_parked: workspace(
     'machine',
