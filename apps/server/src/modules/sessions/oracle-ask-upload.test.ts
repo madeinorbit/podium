@@ -687,10 +687,13 @@ describe('oracle: sessions.uploadImage', () => {
     expect(uploads(o.daemon)).toHaveLength(2)
   })
 
-  it(`${MUST_NOT_CHANGE}: rejects forged local-file refs from both chat and mail before crossing to the daemon`, async () => {
+  it.each([
+    'chat',
+    'mail',
+  ] as const)(`${MUST_NOT_CHANGE}: rejects forged local-file refs from %s after commit and before crossing to the daemon`, async (source) => {
     const o = await makeOracle()
     const { sessionId } = await o.call.sessions.create({ agentKind: 'codex', cwd: '/p' })
-    o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
+    await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
       type: 'bind',
       sessionId,
       cmd: 'codex app-server',
@@ -712,8 +715,8 @@ describe('oracle: sessions.uploadImage', () => {
       kind: 'file' as const,
     }
 
-    // The chat send runs in the sync write entry point's unit of work
-    // (POD-6350): it stores the message and answers `queued`, and the delivery
+    // Both sends run in the sync write entry point's unit of work
+    // (POD-6350): it stores the message and answers with its pending status; the delivery
     // attempt that refuses the forged reference runs after the commit
     // (POD-6349). The property this pins is unchanged: the attempt refuses the
     // reference, and nothing crosses to the daemon (asserted at the end).
@@ -721,30 +724,37 @@ describe('oracle: sessions.uploadImage', () => {
       attemptDelivery: (...args: unknown[]) => Promise<unknown>
     }
     const attempts = vi.spyOn(messages, 'attemptDelivery')
-    await expect(
-      o.call.sessions.sendText({ sessionId, text: 'chat exfiltration', attachments: [forged] }),
-    ).resolves.toMatchObject({ ok: true, queued: true })
-    await vi.waitFor(() => expect(attempts).toHaveBeenCalled())
-    await expect(attempts.mock.results[0]?.value).resolves.toMatchObject({
-      ok: false,
-      reason: 'file attachment reference was not staged for this session',
-    })
-    attempts.mockRestore()
-    await expect(
-      o.call.messages.send({
-        to: sessionId,
-        body: 'mail exfiltration',
-        attachments: [forged],
-        urgency: 'next-turn',
-      }),
-    ).resolves.toMatchObject({
-      ok: false,
-      reason: expect.stringContaining('file attachment reference was not staged for this session'),
-    })
-    expect(
-      o.daemon.filter(
-        (message) => message.type === 'machineCommand' && message.kind === 'session.deliver',
-      ),
-    ).toEqual([])
+    try {
+      if (source === 'chat') {
+        await expect(
+          o.call.sessions.sendText({ sessionId, text: 'chat exfiltration', attachments: [forged] }),
+        ).resolves.toMatchObject({ ok: true, queued: true })
+      } else {
+        await expect(
+          o.call.messages.send({
+            to: sessionId,
+            body: 'mail exfiltration',
+            attachments: [forged],
+            urgency: 'next-turn',
+          }),
+        ).resolves.toMatchObject({ ok: true, disposition: 'held' })
+      }
+      await vi.waitFor(() => expect(attempts).toHaveBeenCalled())
+      await expect(attempts.mock.results[0]?.value).resolves.toMatchObject({
+        ok: false,
+        reason: 'file attachment reference was not staged for this session',
+      })
+      // The completed attempt left no durable turn for a later machine hand-off,
+      // and the live machine link received neither a delivery nor the forged path.
+      expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+      expect(
+        o.daemon.filter(
+          (message) => message.type === 'machineCommand' && message.kind === 'session.deliver',
+        ),
+      ).toEqual([])
+      expect(JSON.stringify(o.daemon)).not.toContain(forged.path)
+    } finally {
+      attempts.mockRestore()
+    }
   })
 })
