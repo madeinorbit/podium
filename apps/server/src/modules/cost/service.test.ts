@@ -18,10 +18,13 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { userCommandPrincipal } from '../../command-principal'
+import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
 import type { IssueRow, SessionRow } from '../../store/types'
 import { openTestStore } from '../../test-support/open-test-store'
+import type { Context } from '../../trpc'
 import '../machines/small-queries'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { expectConstantStatements, settledCommand } from '../../test-support/statement-count'
@@ -214,6 +217,69 @@ const ingest = async (sources: UsageSourceWire[], sinceMs = SINCE): Promise<numb
   // The harvest is one machine's, and the segment lookup is scoped to it: a
   // transcript path is only unique within a host.
   await service.ingest(machineId, sources, sinceMs)
+
+it('cost.tasks isolates two members before totals, rollups and floor metadata are folded', async () => {
+  const alice = asUserId('mem_cost_alice')
+  const bob = asUserId('mem_cost_bob')
+  const shared = await issue()
+  const child = await issue({ parentId: shared.id })
+  const own = await session({ issueId: shared.id, ownerUserId: alice })
+  const other = await session({ issueId: shared.id, ownerUserId: bob })
+  const descendant = await session({ issueId: child.id, ownerUserId: bob })
+  // Another person's unharvested session must not change Alice's floor either.
+  await session({ issueId: shared.id, ownerUserId: bob })
+  for (const [row, messages] of [
+    [own, 10],
+    [other, 90],
+    [descendant, 50],
+  ] as const) {
+    const usage = source(await transcript(row.resumeValue as string, { onDisk: false }))
+    usage.models[0]!.messages = messages
+    await ingest([usage])
+  }
+  // An unattributed transcript has no person entitled to its private usage.
+  const orphan = source(await transcript('no-session', { onDisk: false }))
+  await store.transcriptCosts.record(
+    [
+      {
+        ...orphan,
+        machineId,
+        nativeId: 'no-session',
+        sessionId: null,
+        issueId: shared.id,
+        windowSinceMs: SINCE,
+      },
+    ],
+    '2099-01-01T00:00:00.000Z',
+  )
+  const caller = (user: typeof alice, role: 'admin' | 'member') => {
+    const principal = userCommandPrincipal(store.workspaceId, user, role)
+    return appRouter.createCaller({
+      workspace: { id: store.workspaceId, store, services: { costs: service } },
+      principal,
+      capability: principal.capability,
+    } as Context)
+  }
+  const aliceRows = await caller(alice, 'admin').cost.tasks()
+  expect(aliceRows).toHaveLength(1)
+  expect(aliceRows[0]).toMatchObject({
+    issueId: shared.id,
+    messages: 10,
+    windowMessages: 10,
+    rollupMessages: 10,
+    sessionCount: 1,
+    uncostedSessionCount: 0,
+  })
+  expect(aliceRows[0]?.sampledAt).not.toBe('2099-01-01T00:00:00.000Z')
+  const bobRows = await caller(bob, 'member').cost.tasks()
+  expect(bobRows).toHaveLength(2)
+  expect(bobRows.find((row) => row.issueId === shared.id)).toMatchObject({
+    messages: 90,
+    rollupMessages: 140,
+    sessionCount: 1,
+    uncostedSessionCount: 1,
+  })
+})
 
 it('does not attribute another machine’s same native id, or ambiguous cross-human reuse, to the viewer', async () => {
   const alice = asUserId('mem_cost_alice')

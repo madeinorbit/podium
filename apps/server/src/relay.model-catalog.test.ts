@@ -1,14 +1,18 @@
-import { asMachineId, firstAdminMemberId, machineAccessRowId } from '@podium/model'
+import { asMachineId, asUserId, firstAdminMemberId, machineAccessRowId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
+import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './live/relay'
 import { MODEL_CATALOG_VERSION } from './model-catalog'
+import { appRouter } from './router'
 import { serverRecordBuilders } from './sync/record-builders'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { loggedRows } from './test-support/logged-rows'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { countStatements, quietBackgroundWork } from './test-support/statement-count'
+import type { Context } from './trpc'
 
 const closers: Array<() => Promise<unknown>> = []
 afterEach(async () => {
@@ -31,6 +35,33 @@ async function fixture() {
   const machineId = store.hostMachine!.id
   return { store, registry, machineId, frames }
 }
+
+describe('models.catalog member visibility', () => {
+  it.each([
+    false,
+    true,
+  ])('hides another member’s catalog with default selector=%s', async (useDefault) => {
+    const { registry, store, machineId } = await fixture()
+    await reportToServer(registry, machineId, 'machineModels', report)
+    const owner = await firstAdminMemberId(store)
+    const caller = (user: typeof owner) => {
+      const principal = userCommandPrincipal(store.workspaceId, user, 'member')
+      return appRouter.createCaller({
+        ...requestPartsOf(registry),
+        repos: registry.services.repos,
+        principal,
+        capability: principal.capability,
+      } as Context)
+    }
+    const input = useDefault ? undefined : { machineId }
+    expect((await caller(owner).models.catalog(input)).byAgent).toEqual(report.byAgent)
+    const bob = caller(asUserId('mem_catalog_bob'))
+    await expect(bob.models.catalog(input)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await expect(bob.models.catalog({ machineId: asMachineId('missing') })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    })
+  })
+})
 
 describe('saved machine model list wiring', () => {
   it('serves an empty saved answer without asking any machine', async () => {

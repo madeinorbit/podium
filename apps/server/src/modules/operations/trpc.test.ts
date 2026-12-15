@@ -1,4 +1,4 @@
-import { firstAdminMemberId } from '@podium/model'
+import { asUserId, firstAdminMemberId } from '@podium/model'
 import { type Operation, parseOperation } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
@@ -44,7 +44,19 @@ async function harness() {
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   } as Parameters<typeof appRouter.createCaller>[0])
-  return { registry, caller, operations: registry.live.operations }
+  const memberPrincipal = userCommandPrincipal(
+    SELF_HOSTED_WORKSPACE_ID,
+    asUserId('mem_operations_bob'),
+    'member',
+  )
+  const member = appRouter.createCaller({
+    ...requestPartsOf(registry),
+    ...selfHostedRolloutOf(registry),
+    repos,
+    capability: memberPrincipal.capability,
+    principal: memberPrincipal,
+  } as Parameters<typeof appRouter.createCaller>[0])
+  return { registry, caller, member, operations: registry.live.operations }
 }
 
 afterEach(async () => {
@@ -67,6 +79,15 @@ function testKind(over: Partial<OperationKindDefinition> = {}): OperationKindDef
 }
 
 describe('operations.active', () => {
+  it('keeps instance operation payloads private from another member', async () => {
+    const { caller, member, operations } = await harness()
+    operations.kinds.register(testKind())
+    await operations.engine.start('test', undefined, { createdBy: 'user' })
+    expect(await caller.operations.active()).not.toBeNull()
+    expect(await member.operations.active()).toBeNull()
+    expect(await member.operations.active({ group: 'lifecycle' })).toBeNull()
+  })
+
   it('serves a payload the conformance parser accepts', async () => {
     const { caller, operations } = await harness()
     operations.kinds.register(testKind())
@@ -179,6 +200,14 @@ describe('operations.history', () => {
       if (started.started) await operations.engine.whenSettled(started.operation.id)
     }
   }
+
+  it('keeps completed instance operation payloads private from another member', async () => {
+    const { caller, member, operations } = await harness()
+    await finishThree(operations)
+    expect(await caller.operations.history()).toHaveLength(3)
+    expect(await member.operations.history()).toEqual([])
+    expect(await member.operations.history({ kind: 'test', limit: 1 })).toEqual([])
+  })
 
   it('lists finished operations, newest first, and every entry parses', async () => {
     const { caller, operations } = await harness()
