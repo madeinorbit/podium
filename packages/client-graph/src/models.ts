@@ -2309,8 +2309,7 @@ export class EffectModel extends EntityModel {
   }
   /** The command's machine, once its record is here. */
   @lazy private get commandMachine(): ModelOf['machine'] | undefined {
-    const machine = this.machine
-    return machine === null || machine === LOADING ? undefined : machine
+    return this.machine ?? undefined
   }
   /** The command's machine name, when its record is available. */
   @lazy get commandMachineName(): string | undefined {
