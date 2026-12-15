@@ -225,6 +225,17 @@ export class Cluster {
     return this.processes.filter((entry) => entry.kind === kind && entry.running())
   }
 
+  /** Preserve the server's load refusal before a failing fixture removes its logs. */
+  explainFailure(error: unknown): Error {
+    const details = this.processes.flatMap((entry) =>
+      entry.records()
+        .filter((record) => record.level === 'error' || record.level === 'warn')
+        .slice(-8)
+        .map((record) => `${entry.name}: ${JSON.stringify(record)}`),
+    )
+    return new Error([String(error), ...details].join('\n'), { cause: error })
+  }
+
   /** The state folder of the process `name` (the self-hosted server's holds its SQLite file). */
   stateDirOf(name: string): string {
     return join(this.options.root, name)

@@ -161,8 +161,12 @@ async function startRig(): Promise<Rig> {
     reportBurst: REPORT_BURST,
     queryBurst: QUERY_BURST,
   })
-  await flooder.reply('ready', 120_000)
-  await b.firstVisit()
+  try {
+    await flooder.reply('ready', 120_000)
+    await b.firstVisit()
+  } catch (error) {
+    throw cluster.explainFailure(error)
+  }
   return rig
 }
 

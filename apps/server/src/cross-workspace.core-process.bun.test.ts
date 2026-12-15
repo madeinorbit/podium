@@ -431,8 +431,12 @@ async function startRig(): Promise<Rig> {
   rig = started
   // Both workspaces live on the one machine process: their daemons linked, their clients
   // signed in through the api process, attached and following `/feed` on the Sync process.
-  await a.firstVisit()
-  await b.firstVisit()
+  try {
+    await a.firstVisit()
+    await b.firstVisit()
+  } catch (error) {
+    throw cluster.explainFailure(error)
+  }
   return started
 }
 
