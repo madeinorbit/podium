@@ -255,7 +255,9 @@ export function createTestSyncDatabase(): SqlDatabase {
   db.exec('CREATE INDEX changes_event_time ON changes(workspace_id, event_time, seq)')
   db.exec(`CREATE TABLE sync_feed (
     workspace_id TEXT NOT NULL PRIMARY KEY, feed_id TEXT NOT NULL, epoch TEXT NOT NULL,
-    minted_at INTEGER NOT NULL, head_seq INTEGER NOT NULL, floor_seq INTEGER NOT NULL
+    minted_at INTEGER NOT NULL, head_seq INTEGER NOT NULL, floor_seq INTEGER NOT NULL,
+    suspended_level TEXT, live_holder TEXT, live_address TEXT,
+    live_epoch INTEGER NOT NULL DEFAULT 0
   )`)
   db.exec(`CREATE TABLE sync_kind (
     workspace_id TEXT NOT NULL, kind TEXT NOT NULL, generation INTEGER NOT NULL,
