@@ -347,8 +347,7 @@ export function isClosedTopLevelIssue(
  * seats and offers all stop either way. It is the WRONG question for anything
  * that reports what happened, or that offers to carry the work further.
  *
- * Deliberately delegated rather than re-derived: `issueStatusOutcome` is the
- * model's own Linear-shaped axis, so `cancelled`, `duplicate` and `superseded`
+ * Delegated to the model's canonical close-reason predicate, so `cancelled`, `duplicate` and `superseded`
  * (and the legacy `wontfix` spellings) all answer here without this file
  * holding a second opinion about which words are endings.
  */
