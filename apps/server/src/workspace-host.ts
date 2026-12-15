@@ -346,8 +346,8 @@ export class WorkspaceHost<C extends Hosted> {
           if (this.clock.now() < until) throw new HostRefusal('workspace_unavailable', id)
           this.failedUntil.delete(id)
         }
-        const evicted = why === 'permanent' ? undefined : this.makeRoom(id)
-        this.startLoad(id, evicted)
+        const afterClose = why === 'permanent' ? undefined : this.makeRoom(id)
+        this.startLoad(id, afterClose)
         continue
       }
       if (entry.state === 'serving') return this.hold(entry, why)
@@ -399,9 +399,13 @@ export class WorkspaceHost<C extends Hosted> {
     if (this.maxLoaded === undefined) return
     let counted = 0
     let idlest: Entry<C> | undefined
+    const closing: Promise<void>[] = []
     for (const entry of this.entries.values()) {
-      if (entry.state === 'draining') continue
       if ([...entry.holds].some((record) => record.why === 'permanent')) continue
+      if (entry.state === 'draining') {
+        if (entry.closing !== undefined) closing.push(entry.closing)
+        continue
+      }
       counted++
       if (
         entry.state === 'serving' &&
@@ -410,7 +414,13 @@ export class WorkspaceHost<C extends Hosted> {
       )
         idlest = entry
     }
-    if (counted < this.maxLoaded) return
+    if (counted < this.maxLoaded) {
+      // A close already in progress still owns resources until it finishes. If these closes
+      // fill the remaining places, wait for their releases before starting another load.
+      if (counted + closing.length >= this.maxLoaded)
+        return Promise.all(closing).then(() => undefined)
+      return
+    }
     if (idlest === undefined) throw new HostRefusal('server_at_capacity', id)
     return this.closeEntry(idlest, 'idle')
   }
@@ -574,13 +584,13 @@ export class WorkspaceHost<C extends Hosted> {
     }
   }
 
-  private startLoad(id: WorkspaceId, evicted?: Promise<void>): void {
+  private startLoad(id: WorkspaceId, afterClose?: Promise<void>): void {
     // THE LOAD IS THE WORKSPACE'S WORK (POD-8104): its records, and those of every timer and
     // subscription the composition starts, name it, whoever's call caused the load.
     const loading = runWithLogContext({ workspaceId: id }, async (): Promise<C> => {
-      // Reserve capacity now, but let the evicted composition release its resources first:
+      // Reserve capacity now, but let closing compositions release their resources first:
       // a live composition still holds its data composition until its close finishes.
-      if (evicted !== undefined) await evicted
+      if (afterClose !== undefined) await afterClose
       // THE GATE (POD-8093): the whole load, the existence check included, holds one place.
       await this.enterGate()
       entry.loadStartedAt = this.clock.now()
