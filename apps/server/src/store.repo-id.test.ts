@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { asIssueId, asMachineId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { deriveRepoId } from './repo-id'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { IssueRow, SessionStore } from './store'
@@ -159,6 +159,37 @@ describe('repo_id schema (v8, #74)', () => {
     expect((await s.repos.listRepos())[0]?.originUrl).toBe('git@github.com:fork/r.git')
     expect((await s.issues.getIssue('iss_1'))?.repoId).toBe(originId)
     await s.close()
+  })
+
+  it('updateRepoOrigin surfaces an async identity failure and rolls back the whole upgrade', async () => {
+    const s = await openTestStore(':memory:')
+    const machineId = asMachineId('m1')
+    const failure = new Error('issue identity update failed')
+    const assign = s.issues.assignRepoIdToIssuesUnder.bind(s.issues)
+    const updater = vi.spyOn(s.issues, 'assignRepoIdToIssuesUnder')
+    try {
+      await s.repos.addRepo('/r', machineId)
+      await s.issues.upsertIssue(fixtureWriteScope(), issueRow())
+      const beforeRepos = await s.repos.listRepos()
+      const beforeIssue = await s.issues.getIssue('iss_x')
+      // The production change-log writer owns the transaction around the repo write.
+      s.repos.sessionRecordWrite = async (write) => await s.transact(write)
+      updater.mockImplementationOnce(async (repoId, repoPath) => {
+        await assign(repoId, repoPath)
+        throw failure
+      })
+
+      await expect(
+        s.repos.updateRepoOrigin(machineId, '/r', 'https://example.test/o/r.git'),
+      ).rejects.toBe(failure)
+
+      expect(updater).toHaveBeenCalledOnce()
+      expect(await s.repos.listRepos()).toEqual(beforeRepos)
+      expect(await s.issues.getIssue('iss_x')).toEqual(beforeIssue)
+    } finally {
+      updater.mockRestore()
+      await s.close()
+    }
   })
 
   it('upsertIssue dual-writes repo_id from the registered repo prefix match', async () => {
