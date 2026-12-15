@@ -6,6 +6,7 @@ import {
   asMachineId,
   asMutationId,
   asSessionId,
+  asUserId,
   firstAdminMemberId,
   mintDeviceId,
 } from '@podium/model'
@@ -15,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../live/relay'
 import { LimitsUnavailable, PlanLimitReached } from '../../plan-limits'
+import { memberFacts } from '../../store/fixtures/test-support'
 import { runJobNow } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -37,6 +39,7 @@ import {
   type ShellImageUploadInput,
   stageShellImage,
   UPLOAD_PLACE_START_BY_MS,
+  uploadPlaceTarget,
 } from './upload-command'
 import { shellImageUploadAnswer, shellImageUploads } from './upload-submit'
 
@@ -102,7 +105,7 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
   })
   registries.push(reg)
   const principal = userCommandPrincipal(store.workspaceId, owner, 'admin')
-  const submit = async (input: unknown) =>
+  const submit = async (input: unknown, asPrincipal = principal) =>
     await reg.services.syncWrite.submit(
       {
         mutationId: asMutationId(mintDeviceId('mut_')),
@@ -110,7 +113,7 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
         version: 1,
         input,
       },
-      principal,
+      asPrincipal,
       'trpc',
     )
   const objects = () => bucket.names().filter((key) => key.includes('/machine-command-files/'))
@@ -129,6 +132,18 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
   }
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>
+
+async function member(f: Fixture) {
+  const id = asUserId('upload-member')
+  await memberFacts(f.store).create({
+    id,
+    displayName: 'Upload member',
+    role: 'member',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    disabledAt: null,
+  })
+  return userCommandPrincipal(f.store.workspaceId, id, 'member')
+}
 
 const input = (f: Fixture, extra: Partial<ShellImageUploadInput> = {}): ShellImageUploadInput => ({
   sessionId: asSessionId('not-created'),
@@ -411,6 +426,43 @@ describe('upload.place staged request', () => {
     const { commandId } = await create(f, { machineId: undefined })
     expect(await getMachineCommand(f.store, commandId)).toMatchObject({ machineId: f.machineId })
   })
+
+  it.each([undefined, 'see'] as const)(
+    'refuses a default-machine upload without use (grant: %s)',
+    async (verb) => {
+      const f = await fixture()
+      const principal = await member(f)
+      if (verb !== undefined)
+        await f.store.grants.upsert({
+          resourceKind: 'machine',
+          resourceId: f.machineId,
+          grantee: principal.user,
+          verb,
+          owner: f.owner,
+          visibility: 'private',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          actorKind: 'user',
+          actorId: f.owner,
+          onBehalfOf: f.owner,
+        })
+      await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
+      const request = input(f, { sessionId: asSessionId(randomUUID()), machineId: undefined })
+      const target = await uploadPlaceTarget(f.store, request)
+      expect(target).toEqual({ kind: 'machine', id: f.machineId })
+      const id = mintDeviceId('eff_')
+      const reply = await f.submit({ id, kind: 'upload.place', target, input: request }, principal)
+      expect({
+        reply,
+        command: await getMachineCommand(f.store, `effect:${id}`),
+        objects: f.objects(),
+      }).toMatchObject({
+        reply: { outcome: 'rejected' },
+        command: undefined,
+        objects: [],
+      })
+      expect(await f.store.machineCommands.openOfKind(f.machineId, 'upload.place')).toEqual([])
+    },
+  )
 
   it('too large has a sentence and stages nothing', () => {
     const result = stageShellImage({
