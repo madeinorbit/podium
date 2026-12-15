@@ -1,7 +1,7 @@
 /**
  * Self-hosted starts whatever state its vault key is in (POD-6889), until a secret it needs to
  * start is sealed under that key (POD-8454); hosted requires its provisioned shared key before
- * any role starts (POD-8407).
+ * a writing role starts (POD-8407). Sync has no outside key (POD-8742).
  */
 
 import { randomBytes } from 'node:crypto'
@@ -26,6 +26,8 @@ import {
 import { sealCredentialSecret, withSecret } from './modules/credentials/vault'
 import { startServer } from './server'
 import { startServerProcess } from './server-process'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { StoreDatabase } from './store'
 import { SYNC_CHILD_MODE_ENV, syncChildCommand } from './sync-child'
 import { installSetupEnrollmentParent } from './test-support/setup-enrollment-parent'
 
@@ -88,7 +90,6 @@ describe('booting with a vault key that cannot be used', () => {
     'api',
     'machine',
     'worker',
-    'sync',
   ] as const)('refuses a hosted %s process without its shared key before opening the database', async (role) => {
     const { stateDir, keyPath } = prepare()
     const starting = startServerProcess({
@@ -108,6 +109,33 @@ describe('booting with a vault key that cannot be used', () => {
     })
     expect(existsSync(join(keyPath, '..'))).toBe(false)
     expect(existsSync(join(stateDir, 'podium.db'))).toBe(false)
+  })
+
+  it('starts hosted Sync without a key file and keeps the workspace vault locked', async () => {
+    const { stateDir, keyPath } = prepare()
+    const writer = await StoreDatabase.open(join(stateDir, 'podium.db'), null, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+      vaultKeyFile: join(stateDir, 'writer-vault.key'),
+    })
+    try {
+      await (await writer.workspace(SELF_HOSTED_WORKSPACE_ID)).vault.ready()
+    } finally {
+      await writer.close()
+    }
+
+    const handle = await startServerProcess({
+      mode: 'hosted',
+      identityWithoutSeamForTests: true,
+      roles: ['sync'],
+      port: 0,
+    })
+    cleanups.push(() => handle.close())
+    expect((await fetch(`http://127.0.0.1:${handle.port}/readiness`)).status).toBe(200)
+    const store = await handle.database.workspace(SELF_HOSTED_WORKSPACE_ID)
+    expect(store.vault.state()).toBe('locked')
+    await expect(store.vault.ready()).rejects.toThrow(/locked/)
+    expect(existsSync(keyPath)).toBe(false)
+    expect(existsSync(join(keyPath, '..'))).toBe(false)
   })
 
   it('refuses a hosted background worker without its shared key', async () => {

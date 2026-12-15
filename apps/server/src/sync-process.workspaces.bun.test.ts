@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -132,8 +132,11 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       cookies.set(workspaceId, cookieOf(issued))
     }
     for (const workspaceId of [ALPHA, BETA]) {
-      await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
+      const store = await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
+      await store.vault.ready()
     }
+    // Sync never receives the writer's outside key, even though its database holds vaults.
+    process.env.PODIUM_VAULT_KEY_FILE = join(stateDir, 'sync-no-key', 'vault.key')
     sync = await startSyncProcess({
       onServerError(report) {
         errors.push(report)
@@ -222,6 +225,10 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await alpha.frame('feedResume')
     await beta.frame('feedResume')
     expect(status().compositions).toBe(2)
+    for (const workspaceId of [ALPHA, BETA]) {
+      expect((await sync.database.workspace(workspaceId)).vault.state()).toBe('locked')
+    }
+    expect(existsSync(process.env.PODIUM_VAULT_KEY_FILE!)).toBe(false)
     // `/version` answers without a sign-in: totals only, never a loaded workspace's id (POD-8284).
     // The in-process status still keys its tails by both ids, so the absence below is not vacuous.
     expect(Object.keys(sync.status().tails).sort()).toEqual([ALPHA, BETA].sort())
