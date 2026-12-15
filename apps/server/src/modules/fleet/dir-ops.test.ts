@@ -38,6 +38,7 @@ async function create(
   kind: (typeof kinds)[number],
   name = 'new',
   machineId = o.store.hostMachine!.id,
+  currentName = 'old',
 ) {
   const id = mintDeviceId('eff_')
   const reply = await submit(o, 'effects.create', {
@@ -47,7 +48,7 @@ async function create(
     input: {
       parentPath: '/projects',
       name,
-      ...(kind === 'folder.rename' ? { currentName: 'old' } : {}),
+      ...(kind === 'folder.rename' ? { currentName } : {}),
     },
   })
   return { id, commandId: `effect:${id}`, reply }
@@ -174,12 +175,14 @@ describe('saved folder commands', () => {
   })
 
   it.each([
-    '/projects/old',
-    '/projects/old/nested',
-  ])('refuses a rename stranding %s before any command row exists', async (path) => {
+    { path: '/projects/old', currentName: 'old' },
+    { path: '/projects/old/nested', currentName: 'old' },
+    { path: '/projects/old', currentName: ' \told\n ' },
+    { path: '/projects/old/nested', currentName: ' \told\n ' },
+  ])('refuses a rename stranding $path from "$currentName" before any command row exists', async ({ path, currentName }) => {
     const o = await makeOracle({ machineCommandMark: false })
     await o.store.repos.addRepo(path, o.store.hostMachine!.id)
-    const asked = await create(o, 'folder.rename')
+    const asked = await create(o, 'folder.rename', 'new', o.store.hostMachine!.id, currentName)
     expect(asked.reply).toMatchObject({
       outcome: 'rejected',
       refusal: { kind: 'conflict', message: expect.stringContaining('registered') },
@@ -237,8 +240,22 @@ describe('saved folder commands', () => {
 })
 
 describe('folder path guards', () => {
-  it('does not strand siblings with a shared prefix', () =>
-    expect(strandedRefusal(['/projects/older'], '/projects', 'old')).toBeUndefined())
+  it.each(['old', ' \told\n '])('does not strand siblings with a shared prefix for "%s"', (currentName) =>
+    expect(strandedRefusal(['/projects/older'], '/projects', currentName)).toBeUndefined())
+  it.each([
+    { parentPath: '/projects', path: '/projects/old', message: 'old is registered' },
+    { parentPath: '/projects', path: '/projects/old/nested', message: 'old holds a repository' },
+    { parentPath: ' \t/projects\n ', path: '/projects/old', message: 'old is registered' },
+    { parentPath: 'C:\\Users\\person', path: 'c:/USERS/person/old/nested', message: 'old holds a repository' },
+  ])('checks the normalized rename source for $path', ({ parentPath, path, message }) => {
+    expect(strandedRefusal([path], parentPath, ' \told\n ')).toContain(message)
+  })
+  it('preserves spaces inside the source name when checking containment', () => {
+    expect(strandedRefusal(['/projects/my old/nested'], '/projects', ' my old ')).toContain(
+      'my old holds a repository',
+    )
+    expect(strandedRefusal(['/projects/my older'], '/projects', ' my old ')).toBeUndefined()
+  })
   it('handles Windows paths and bounds partitions', () => {
     expect(strandedRefusal(['c:/USERS/person/old/nested'], 'C:\\Users\\person', 'old')).toContain(
       'registered',

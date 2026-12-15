@@ -103,6 +103,20 @@ describe('renameFolder', () => {
     expect(existsSync(join(home, 'before'))).toBe(false)
   })
 
+  it('trims the parent and both names before moving the folder and its contents', async () => {
+    mkdirSync(join(home, 'before'))
+    writeFileSync(join(home, 'before', 'keep.txt'), 'keep me')
+    const result = await runDirOp(
+      'renameFolder',
+      { parentPath: ` \t${home}\n `, currentName: ' \tbefore\n ', name: ' \tafter\n ' },
+      options(),
+    )
+    expect(result.error).toBeUndefined()
+    expect(result.path).toBe(join(home, 'after'))
+    expect(existsSync(join(home, 'after', 'keep.txt'))).toBe(true)
+    expect(existsSync(join(home, 'before'))).toBe(false)
+  })
+
   it('refuses when the new name is taken, and does not merge the two', async () => {
     mkdirSync(join(home, 'a'))
     mkdirSync(join(home, 'b'))
