@@ -19,7 +19,7 @@ import {
   SESSION_INTERRUPT_KIND,
 } from '@podium/model'
 import { machineReportKind } from '@podium/protocol/daemon'
-import type { AppendedRecordRow, CapturedRow } from '@podium/sync'
+import type { AppendedRecordRow, CapturedRow, WriteScope } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -113,6 +113,18 @@ const sessionRow = (id: string, title = 'A session') => ({
 
 const writeSession = (id: string, title?: string) =>
   seedSessionRow(store, fixtureWriteScope(), sessionRow(id, title))
+
+/** The cost cases compare one real commit, rather than one fixture upsert per row. */
+async function sessionCommit(write: (scope: WriteScope) => Promise<void>): Promise<void> {
+  const composition = composedLedgerOf(store)
+  if (!composition) throw new Error('test store needs its ledger')
+  await composition.writes.system('boot.reconcile').commit({ write })
+}
+
+const insertSessionCommit = async (rows: readonly SessionRow[]) =>
+  await sessionCommit(async (scope) => {
+    for (const row of rows) await store.sessions.insertSession(scope, row)
+  })
 
 const scheduled = () => scheduledReactions(store, { kinds })
 
@@ -729,17 +741,16 @@ describe('column filters (POD-7844)', () => {
       (column: 'title' | 'name') => async (ids: readonly string[], round: 'warm' | 'counted') => {
         const value = round === 'warm' ? 'before' : 'after'
         if (round === 'warm') {
-          await seedSessionRows(
-            store,
-            fixtureWriteScope(),
-            ids.map((id) => sessionRow(id)),
-          )
+          await insertSessionCommit(ids.map((id) => sessionRow(id)))
         }
-        await seedSessionRows(
-          store,
-          fixtureWriteScope(),
-          ids.map((id) => ({ ...sessionRow(id), [column]: value })),
-        )
+        await sessionCommit(async (scope) => {
+          for (const id of ids)
+            await store.sessions.updateColumns(
+              scope,
+              asSessionId(id),
+              column === 'title' ? { title: value } : { name: value },
+            )
+        })
       }
     const issueWrite =
       (column: 'title' | 'description') =>
@@ -1324,20 +1335,11 @@ describe('the cost', () => {
         batch += 1
         const ids = Array.from({ length: size }, (_, i) => `s-pin-${batch}-${i}`)
         // Warm the statement shapes of this size, outside the count.
-        await seedSessionRows(
-          store,
-          fixtureWriteScope(),
-          ids.map((id) => sessionRow(`${id}-warm`)),
-        )
+        await insertSessionCommit(ids.map((id) => sessionRow(`${id}-warm`)))
         return { ids }
       },
       target: () => store,
-      run: async ({ ids }) =>
-        await seedSessionRows(
-          store,
-          fixtureWriteScope(),
-          ids.map((id) => sessionRow(id)),
-        ),
+      run: async ({ ids }) => await insertSessionCommit(ids.map((id) => sessionRow(id))),
     })
     const none = createReactionRegistry({ jobKinds: createJobKinds() })
     const unrelated = createReactionRegistry({ jobKinds: createJobKinds() })
@@ -1389,9 +1391,7 @@ describe('the cost', () => {
   it('adds exactly one statement to a commit that touches a watched kind, none otherwise', async () => {
     const write = async (prefix: string) =>
       await countStatements(store, () =>
-        seedSessionRows(
-          store,
-          fixtureWriteScope(),
+        insertSessionCommit(
           Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`)),
         ),
       )
