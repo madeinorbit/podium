@@ -5,7 +5,9 @@
  */
 import { asIssueId, asMachineId, asRepoId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import type { SessionRegistry } from './live/relay'
+import { ledgerFor } from './ledger-composition'
+import { effectPublication } from './modules/effects/published-input'
+import { RepoRegistry } from './repo-registry'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -64,35 +66,36 @@ describe('repo prefixes', () => {
 })
 
 describe('repo base branches (POD-2065)', () => {
-  /** A registry over a fake daemon whose repository has `branches`; `answers:
+  /** A repo service over a fake git reader whose repository has `branches`; `answers:
    *  false` models a machine that cannot be reached. */
   function registry(s: SessionStore, branches: string[], answers = true) {
     const asked: string[] = []
-    const reg = {
-      modules: {
-        machines: { defaultMachine: async () => s.hostMachine!.id },
-        rpc: {
-          repoOp: async (_op: string, _cwd: string, args?: Record<string, string>) => {
-            asked.push(args?.ref ?? '')
-            if (!answers) return { ok: false, output: 'no daemon answered the git request in time' }
-            const ref = args?.ref ?? ''
-            return ref === 'HEAD' || branches.some((b) => ref === `refs/heads/${b}`)
-              ? { ok: true, output: 'deadbeef' }
-              : { ok: false, output: 'fatal: Needed a single revision' }
-          },
-        },
-        issues: {
-          reports: {
-            store: {
-              publishRepos: async () => {},
-              commitRepoWrite: async <T>(_writer: unknown, write: () => Promise<T>) =>
-                await write(),
-            },
-          },
+    const composition = ledgerFor(s, { now: Date.now, effectExecutors: effectPublication([]) })
+    const repos = new RepoRegistry({
+      store: s,
+      machines: {
+        defaultMachine: async () => s.hostMachine!.id,
+        listMachines: async () => [],
+      },
+      machineQueries: {
+        ask: async () => {
+          throw new Error('the branch fixture must use its git reader')
         },
       },
-    } as unknown as SessionRegistry
-    return { repos: reg.services.repos, asked }
+      readRepo: async (_op, _cwd, args) => {
+        asked.push(args?.ref ?? '')
+        if (!answers) return { ok: false, output: 'no daemon answered the git request in time' }
+        const ref = args?.ref ?? ''
+        return ref === 'HEAD' || branches.some((b) => ref === `refs/heads/${b}`)
+          ? { ok: true, output: 'deadbeef' }
+          : { ok: false, output: 'fatal: Needed a single revision' }
+      },
+      repoWrites: {
+        serverWriter: composition.writes.system('repos.registry'),
+        commitRepoWrite: async (writer, write) => await writer.commit({ write }),
+      },
+    })
+    return { repos, asked }
   }
 
   it('stores a branch the repository has, for every checkout of it, and clears with null', async () => {
