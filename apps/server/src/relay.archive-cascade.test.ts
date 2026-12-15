@@ -54,9 +54,10 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
     ).toHaveLength(0)
 
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
-    for (const id of [a, b])
+    for (const id of [a, b]) {
       expect((await reg.sessionStore.sessions.getSession(id))?.archived).toBe(true)
-    await reg.sessionFollower.catchUp()
+      await reg.sessionFollower.catchUp(id)
+    }
 
     const archived = new Set(
       (await reg.live.sessions.listSessions(undefined, 'rpc'))
@@ -94,7 +95,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
 
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
     expect((await reg.sessionStore.sessions.getSession(s))?.archived).toBe(true)
-    await reg.sessionFollower.catchUp()
+    await reg.sessionFollower.catchUp(s)
 
     const parked = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (x) => x.sessionId === s,
@@ -133,7 +134,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
     await runStarted(reg, s)
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
     expect((await reg.sessionStore.sessions.getSession(s))?.archived).toBe(true)
-    await reg.sessionFollower.catchUp()
+    await reg.sessionFollower.catchUp(s)
     await reg.issues.crud.update(reg.issues.reports.store.serverWriter, issue.id, {
       archived: false,
     })
