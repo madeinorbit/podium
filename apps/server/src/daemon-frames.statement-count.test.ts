@@ -14,6 +14,7 @@ import type { RootStoreExecutor } from './store/executor/executor'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportAnyToServer, reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { countRoundTrips } from './test-support/round-trip-count'
 import { completeRun, nextRunCommand } from './test-support/session-run'
 import {
   expectArmed,
@@ -760,6 +761,50 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       29,
     )
     expectGrantReads(counts, 0)
+  })
+
+  it('commits phase observations with the agent-state report', async () => {
+    const f = await fixture(1)
+    try {
+      const since = new Date().toISOString()
+      await report(f, 'sessionAgentState', {
+        sessionId: f.ids[0],
+        state: { phase: 'working', since, workingMsTotal: 0, nativeSubagentCount: 0 },
+      })
+      await f.store.events.settleGroupedAppends()
+      const before = await f.store.events.maxEventId()
+      const counted = await countRoundTrips(f.store, async () => {
+        await report(f, 'sessionAgentState', {
+          sessionId: f.ids[0],
+          state: { ...idle, since },
+        })
+        await f.store.events.settleGroupedAppends()
+      })
+      const observations = await f.store.events.listEventsSince(before, {
+        kinds: ['session.phase', 'session.phase_sample', 'fleet.agent_concurrency'],
+      })
+      expect(observations.map((event) => event.kind).sort()).toEqual([
+        'fleet.agent_concurrency',
+        'session.phase',
+        'session.phase_sample',
+      ])
+      expect(observations.find((event) => event.kind === 'fleet.agent_concurrency')?.payload).toEqual({
+        count: 0,
+      })
+      expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
+        agentState: { phase: 'idle' },
+      })
+      expect(
+        [...counted.byCall].reduce(
+          (total, [call, count]) => total + (call.startsWith('commit (') ? count : 0),
+          0,
+        ),
+        `report and all three observations must share one commit: ${JSON.stringify(Object.fromEntries(counted.byCall))}`,
+      ).toBe(1)
+    } finally {
+      await f.reg.dispose()
+      await f.store.close()
+    }
   })
 
   it('sessionAgentState (the daemon-owned state, POD-7682) of one session among many', async () => {
