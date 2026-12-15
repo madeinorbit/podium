@@ -4,6 +4,7 @@ import { ClientMessage } from '../messages/client'
 import { ControlMessage } from '../messages/control'
 import { DaemonMessage } from '../messages/daemon'
 import { DaemonHandshake, DaemonHandshakeReply } from '../messages/daemon-handshake'
+import { MACHINE_COMMAND_KINDS } from '../messages/machine-commands'
 import {
   CLIENT_MESSAGE_CLASS,
   CLIENT_PLANE_CLASS,
@@ -226,20 +227,23 @@ describe('ADR 7 D3/D4/D5 — the ambiguous cases ship as resolved', () => {
     expect(DAEMON_PLANE_CLASS.sessionResumeRef).toBe('control.command')
   })
 
-  it('handoff (D7): every frame is command class, chunk mechanics notwithstanding', () => {
+  it('handoff (D7): durable machine commands carry the five legs without legacy frames', () => {
     const handoff = [
       ...Object.keys(CONTROL_PLANE_CLASS),
       ...Object.keys(DAEMON_PLANE_CLASS),
     ].filter((t) => t.startsWith('handoff'))
-    // Five request/result pairs: export, chunk read, import chunk, import, and
-    // the source/target binding finalization leg.
-    expect(handoff).toHaveLength(10)
-    for (const type of handoff) {
-      const planeClass =
-        (CONTROL_PLANE_CLASS as Record<string, string>)[type] ??
-        (DAEMON_PLANE_CLASS as Record<string, string>)[type]
-      expect(planeClass).toBe('control.command')
-    }
+    // POD-8072 moved the request/result pairs onto durable machine commands.
+    // Their handoff is a command frame; completion is a durable machine report.
+    expect(handoff).toEqual([])
+    expect(MACHINE_COMMAND_KINDS.filter((kind) => kind.startsWith('handoff.'))).toEqual([
+      'handoff.prepare',
+      'handoff.export',
+      'handoff.import',
+      'handoff.commit',
+      'handoff.abort',
+    ])
+    expect(CONTROL_PLANE_CLASS.machineCommand).toBe('control.command')
+    expect(DAEMON_PLANE_CLASS.machineReports).toBe('control.entity')
   })
 })
 
