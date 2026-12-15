@@ -3,6 +3,7 @@ import { asMachineId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { testLedgerWriter } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { feedTestPlumbing } from '../gateway/feed-test-plumbing'
 import { OrderedClientSend, OrderedSendBudget } from '../gateway/ordered-client-send'
@@ -14,6 +15,7 @@ import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { fleetDb } from './executor/sync-drizzle'
+import { jobDatabaseNow } from './job-clock'
 import { wakeUpPollOf } from './wake-up-reads'
 import { WakeUpHub } from './workspace-wake-up'
 
@@ -47,6 +49,81 @@ async function command(store: SessionStore, kind: string, ageMs: number, machine
 }
 
 describe('runtime queue health', () => {
+  it.each(['worker', 'identity'] as const)('ages immediate %s jobs per scope', async (lane) => {
+    const [a, b] = await stores()
+    const database = a.database
+    const kind = 'test.immediate'
+    await database.jobs.scheduleMany(
+      [
+        { workspace: a.workspaceId, key: 'old' },
+        { workspace: a.workspaceId, key: 'recent' },
+        { workspace: a.workspaceId, key: 'seed' },
+        { workspace: b.workspaceId, key: 'outside' },
+      ].map((row) => ({ ...row, lane, kind, dueAt: 0, payloadJson: null })),
+    )
+    // A recurring row can have existed for an hour before becoming runnable again.
+    // The timestamp-free seed must not hide that known waiting time or invent an age.
+    const now = jobDatabaseNow(database.queries.rootDb)
+    await database.queries.rootDb.run(sql`
+      UPDATE jobs SET
+        created_at = CASE WHEN job_key = 'seed' THEN 0 ELSE ${now} - 3600000 END,
+        updated_at = CASE
+          WHEN job_key = 'seed' THEN 0
+          WHEN workspace_id = ${b.workspaceId} THEN ${now} - 600100
+          WHEN job_key = 'old' THEN ${now} - 5100
+          ELSE ${now} - 100 END
+      WHERE kind = ${kind}`)
+
+    const scoped = await countStatements(a, () => database.jobs.lag(lane, [a.workspaceId]))
+    expect(scoped.statements).toBe(1)
+    const local = scoped.result.find((row) => row.kind === kind)
+    expect(local).toEqual({ lane, kind, depth: 3, lagMs: expect.any(Number) })
+    expect(local?.lagMs).toBeGreaterThanOrEqual(5000)
+    expect(local?.lagMs).toBeLessThan(30_000)
+    const all = await countStatements(a, () => database.jobs.lag(lane))
+    expect(all.statements).toBe(1)
+    expect(all.result.find((row) => row.kind === kind)).toEqual({
+      lane,
+      kind,
+      depth: 4,
+      lagMs: expect.any(Number),
+    })
+    expect(all.result.find((row) => row.kind === kind)?.lagMs).toBeGreaterThanOrEqual(600_000)
+    expect(all.result.find((row) => row.kind === kind)?.lagMs).toBeLessThan(630_000)
+  })
+
+  it.each(['worker', 'identity'] as const)('handles missing %s job timestamps', async (lane) => {
+    const [a] = await stores()
+    const database = a.database
+    const kind = 'test.seed'
+    await database.jobs.schedule({
+      workspace: a.workspaceId,
+      key: '',
+      lane,
+      kind,
+      dueAt: 0,
+      payloadJson: null,
+    })
+    const now = jobDatabaseNow(database.queries.rootDb)
+    await database.queries.rootDb.run(sql`
+      UPDATE jobs SET created_at = ${now} - 5100, updated_at = 0 WHERE kind = ${kind}`)
+    for (const workspaces of [undefined, [a.workspaceId]]) {
+      const row = (await database.jobs.lag(lane, workspaces)).find((row) => row.kind === kind)
+      expect(row?.lagMs).toBeGreaterThanOrEqual(5000)
+      expect(row?.lagMs).toBeLessThan(30_000)
+    }
+    await database.queries.rootDb.run(sql`
+      UPDATE jobs SET created_at = 0 WHERE kind = ${kind}`)
+    for (const workspaces of [undefined, [a.workspaceId]]) {
+      expect((await database.jobs.lag(lane, workspaces)).find((row) => row.kind === kind)).toEqual({
+        lane,
+        kind,
+        depth: 1,
+        lagMs: 0,
+      })
+    }
+  })
+
   it('reports at least five seconds of due lag per kind/lane and an offline command age', async () => {
     const [a, b] = await stores()
     const database = a.database

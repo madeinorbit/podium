@@ -130,9 +130,7 @@ describe('the operator routes', () => {
       })
       expect(response.status).toBe(200)
       const body = await response.json()
-      const lag = body.runtime.jobLag.find(
-        (row: { kind: string }) => row.kind === 'test.immediate',
-      )
+      const lag = body.runtime.jobLag.find((row: { kind: string }) => row.kind === 'test.immediate')
       expect(lag).toMatchObject({ lane: 'worker', depth: 1 })
       expect.soft(lag.lagMs, 'authenticated operator immediate-job lag (ms)').toBeLessThan(10_000)
       expect(lag.lagMs).toBeGreaterThanOrEqual(0)

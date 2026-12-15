@@ -21,17 +21,20 @@ from what actually ships.
 
 ## Runtime health (local operational diagnostics)
 
-`GET /version` exposes process totals under `runtime`, and placement inputs under
-`process.load`. These figures stay in the process status and local logs; neither telemetry
+Authenticated `GET /operator/version` exposes hosted process totals under `runtime`, and
+placement inputs under `process.load`; self-hosted processes also expose them on `GET /version`.
+These figures stay in the process status and local logs; neither telemetry
 tier sends them. The response contains no workspace ids, machine ids, session ids or pipe
 addresses. Per-workspace activity remains on the operator-token-protected
 `GET /operator/workspaces` route.
 
 The process writes `server:runtime` → `runtime health` with the same `runtime` object and
-`process.load` once per minute, on an existing job-runner summary or a `/version` read.
+`process.load` once per minute, on an existing job-runner summary or an authenticated diagnostic
+read (a `/version` read on self-hosted processes).
 Multiple runners share that throttle. An idle api or Sync process logs nothing until read.
 There is no new JavaScript timer, poll or background job. Counters restart at zero with the
-process. Queue gauges query the database on each status read and summary; the runner also
+process. Hosted operator reads share a sample for five seconds. Queue gauges query the database
+when a sample is filled or a summary is written; the runner also
 reads one bounded per-kind lag aggregate at each scan, including when its execution slots
 are occupied. Each aggregate returns at most 256 kind totals. Missing kinds have no due or
 waiting rows. The lag read includes busy workspaces and kinds excluded from the execution scan.
@@ -40,7 +43,7 @@ waiting rows. The lag read includes busy workspaces and kinds excluded from the 
 | --- | --- | --- |
 | `runtime.jobLag[].lane` | lane name | `worker` or `identity` served by this process's runners. A process without runners reports an empty array. |
 | `runtime.jobLag[].kind` | kind name | Background job kind. |
-| `runtime.jobLag[].lagMs` | milliseconds | Database statement clock minus the oldest due time of that kind and lane; clamped at zero. Parked rows and unexpired holds are not due. Machine-link/identity runners serving a set include only that set. |
+| `runtime.jobLag[].lagMs` | milliseconds | Database statement clock minus the oldest due time of that kind and lane; clamped at zero. A zero due time means immediate: age it from the row's last update, falling back to creation time. Legacy seeds with neither timestamp have unknown age and contribute zero lag while still counting toward depth. Explicit nonzero deadlines keep their overdue age. Parked rows and unexpired holds are not due. Machine-link/identity runners serving a set include only that set. |
 | `runtime.machineCommands[].kind` | kind name | Machine command kind in the process's currently held workspaces. Reading figures never loads another workspace. |
 | `runtime.machineCommands[].oldestUndeliveredAgeMs` | milliseconds | Database statement clock minus the oldest creation time among commands still `waiting`, including commands offered but not yet acknowledged by the machine. |
 | `runtime.machineCommands[].undelivered` | commands | Waiting commands of that kind. Received, running and ended commands are excluded. |

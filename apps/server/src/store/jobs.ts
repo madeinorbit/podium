@@ -611,6 +611,19 @@ const dueScanOfSet = preparedGlobal((db, t) => {
     .prepare()
 })
 
+/**
+ * Zero means "at once", not the epoch. Its last state change marks when it became runnable;
+ * an older seed with no timestamps has an unknown age, so count it with zero lag. Keep real
+ * deadlines as given, including overdue ones, rather than hiding their age behind a write.
+ */
+function dueForLag(
+  db: StoreDrizzle,
+  columns: { dueAt: unknown; updatedAt: unknown; createdAt: unknown },
+): SQL {
+  return sql`COALESCE(NULLIF(${columns.dueAt}, 0), NULLIF(${columns.updatedAt}, 0),
+    NULLIF(${columns.createdAt}, 0), ${dbNow(db)})`
+}
+
 /** Oldest due time per kind, including kinds whose concurrency pool is full. */
 const lagOfLane = preparedGlobal((db, t) => {
   const now = dbNow(db)
@@ -618,7 +631,7 @@ const lagOfLane = preparedGlobal((db, t) => {
     .select({
       kind: j(t).kind,
       depth: sql<number>`count(*)`.mapWith(Number).as('depth'),
-      lagMs: sql<number>`${now} - MIN(${j(t).dueAt})`.mapWith(Number).as('lag_ms'),
+      lagMs: sql<number>`${now} - MIN(${dueForLag(db, j(t))})`.mapWith(Number).as('lag_ms'),
     })
     .from(j(t))
     .where(
@@ -644,7 +657,7 @@ const lagOfSet = preparedGlobal((db, t) => {
         lagMs: sql<number>`${now} - MIN(due.oldest_due_at)`.mapWith(Number).as('lag_ms'),
       })
       .from(sql`${SERVED_WORKSPACES(db)} CROSS JOIN LATERAL (
-        SELECT kind, COUNT(*) AS depth, MIN(due_at) AS oldest_due_at FROM ${j(t)}
+        SELECT kind, COUNT(*) AS depth, MIN(${dueForLag(db, j(t))}) AS oldest_due_at FROM ${j(t)}
         WHERE lane = ${P('lane')} AND workspace_id = served.id COLLATE "C" AND due_at <= ${now}
           AND ${notSuspended(db, t, j(t).workspaceId, j(t).kind)}
         GROUP BY kind
@@ -659,7 +672,7 @@ const lagOfSet = preparedGlobal((db, t) => {
     .select({
       kind: c.kind,
       depth: sql<number>`count(*)`.mapWith(Number).as('depth'),
-      lagMs: sql<number>`${now} - MIN(${c.dueAt})`.mapWith(Number).as('lag_ms'),
+      lagMs: sql<number>`${now} - MIN(${dueForLag(db, c)})`.mapWith(Number).as('lag_ms'),
     })
     .from(throughIndex(db, j(t), 'idx_jobs_due_workspace'))
     .where(
