@@ -465,7 +465,10 @@ describe('WorkspaceHost: a live host over a data host', () => {
     request.release()
   })
 
-  it('waits for an evicted live composition to release its data hold before loading its replacement', async () => {
+  it.each([
+    true,
+    false,
+  ])('waits for an evicted live composition to release its data hold (linger=%s)', async (linger) => {
     const clock = new ManualClock()
     const world = fakeWorld(clock)
     const closing = deferred()
@@ -488,7 +491,7 @@ describe('WorkspaceHost: a live host over a data host', () => {
       },
     })
     const first = await live.acquire(A, 'client-socket')
-    first.release()
+    first.release({ linger })
     const waiting = live.acquire(B, 'client-socket').catch((error: unknown) => error)
     try {
       await settle()
