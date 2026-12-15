@@ -44,7 +44,7 @@ describe('tRPC batch limit', () => {
     const response = await fixtureOf.send(TRPC_MAX_BATCH_SIZE + 1)
     const calls = fixtureOf.calls()
     expect({ status: response.status, calls }).toEqual({ status: 400, calls: 0 })
-    expect(await response.json()).toMatchObject([{ error: { data: { code: 'BAD_REQUEST' } } }])
+    expect(await response.json()).toMatchObject({ error: { data: { code: 'BAD_REQUEST' } } })
   })
 
   it.each(['GET', 'POST'])('serves a %s batch at the limit', async (method) => {
