@@ -240,11 +240,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: one bounded query deadline on the machine socket held by this process.',
   },
   {
-    file: 'modules/machine-nudges/index.ts',
-    name: 'MachineNudges.start:this.pollTimer',
-    reason: 'stays: safety poll of commands for machine sockets held by this process.',
-  },
-  {
     file: 'modules/credentials/chatgpt-plan/session-renewal.ts',
     name: 'realTimer:timer',
     reason: 'owned by POD-7829: renew the token on the session’s machine.',
@@ -281,12 +276,12 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   },
   {
     file: 'server.ts',
-    name: 'startServer.listen:attributionWindow',
+    name: 'bootServer.listen:attributionWindow',
     reason: 'stays: this process’s stall watch and attribution window.',
   },
   {
     file: 'server.ts',
-    name: 'startServer.listen:stallWatchTick',
+    name: 'bootServer.listen:stallWatchTick',
     reason: 'stays: this process’s stall watch and attribution window.',
   },
   {
