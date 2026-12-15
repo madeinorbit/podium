@@ -357,7 +357,7 @@ function Shell(): JSX.Element {
   const [tab, setTab] = useState(params.get('tab') ?? 'members')
   const allowed = rail.some((g) => g.tabs.some((t) => t.key === tab))
   const pending = !allowed && viewer.status !== 'ready'
-  const shown = allowed || pending ? tab : 'sessions'
+  const shown = allowed || pending ? tab : 'agents'
   // The pages open their flows and actions through the real settings frame (rail, header,
   // takeovers); the harness renders inside it.
   return (
