@@ -7,7 +7,14 @@
  * to. What memory keeps is the warm set's (`memory.test.ts`, POD-7161).
  */
 
-import { COLLECTIONS, type Clause, type Collection, clausesOf, instanceParams, isParam } from '@podium/model'
+import {
+  type Clause,
+  COLLECTIONS,
+  type Collection,
+  clausesOf,
+  instanceParams,
+  isParam,
+} from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
   CollectionServer,
@@ -333,9 +340,7 @@ describe('a record whose collection comes-with is settled (POD-7181)', () => {
     ).toBe(false)
     expect(collectionComesWithSettled('issueProjection', closed, trees, WORLD_NOW)).toBe(true)
     // An open issue is one, so the sidebar's comes-with must be complete too.
-    expect(
-      collectionComesWithSettled('issueProjection', open, trees, WORLD_NOW),
-    ).toBe(false)
+    expect(collectionComesWithSettled('issueProjection', open, trees, WORLD_NOW)).toBe(false)
     expect(
       collectionComesWithSettled(
         'issueProjection',
@@ -363,7 +368,9 @@ describe('a record whose collection comes-with is settled (POD-7181)', () => {
             { collection: collection.id, args, part: collection.part ?? 'main' },
             policyArgs(WORLD_POLICY),
           )
-          return resolved !== undefined && holds(resolved, kind, value, rows, WORLD_NOW) ? [resolved] : []
+          return resolved !== undefined && holds(resolved, kind, value, rows, WORLD_NOW)
+            ? [resolved]
+            : []
         })
       const own = new Set(comesWithOf(kind, value, [], WORLD_NOW).map((spec) => instanceKey(spec)))
       const added = comesWithOf(kind, value, memberOf, WORLD_NOW).filter(

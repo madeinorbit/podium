@@ -147,7 +147,9 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     if ('archived' in over) columns.archived = over.archived
     if ('issueId' in over) columns.issueId = over.issueId
     await pinned('session column update', async () => {
-      expect(await store.sessions.updateColumns(fixtureWriteScope(), next.id, columns)).toMatchObject({
+      expect(
+        await store.sessions.updateColumns(fixtureWriteScope(), next.id, columns),
+      ).toMatchObject({
         kind: 'updated',
       })
     })
@@ -374,15 +376,25 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       )
       // POD-8153 removed whole-row bulk upserts: production inserts each new row
       // once and updates existing rows by column. The trigger must add no query.
-      await pinned(`${size}-row insert`, () => store.sessions.insertSessions(fixtureWriteScope(), batch), size)
+      await pinned(
+        `${size}-row insert`,
+        () => store.sessions.insertSessions(fixtureWriteScope(), batch),
+        size,
+      )
       expect(await column(batch[0]!.id)).toBe(1)
-      await pinned(`${size}-row column update`, async () => {
-        for (const row of batch) {
-          expect(await store.sessions.updateColumns(fixtureWriteScope(), row.id, {
-            agentStateJson: JSON.stringify(state('working')),
-          })).toMatchObject({ kind: 'updated' })
-        }
-      }, size)
+      await pinned(
+        `${size}-row column update`,
+        async () => {
+          for (const row of batch) {
+            expect(
+              await store.sessions.updateColumns(fixtureWriteScope(), row.id, {
+                agentStateJson: JSON.stringify(state('working')),
+              }),
+            ).toMatchObject({ kind: 'updated' })
+          }
+        },
+        size,
+      )
       expect(await column(batch[0]!.id)).toBe(0)
     }
   })

@@ -57,6 +57,7 @@ import {
 import type { CacheMutation, CacheOperation, InstanceOperation } from './ports'
 
 const MB = 1024 * 1024
+
 export { DAY_MS }
 
 /** At most this long of main-thread work per slice (the brief's bound), planning and commit. */

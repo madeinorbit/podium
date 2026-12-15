@@ -131,13 +131,18 @@ describe('declared-consumers: the classifier can say YES', () => {
   })
 
   it('finds a union property and its destructured read through their declaration roots', () => {
-    expect(productReadCount({
-      'consumer.ts': `import type { CommandPolicy, Unrelated } from './decl'
+    expect(
+      productReadCount(
+        {
+          'consumer.ts': `import type { CommandPolicy, Unrelated } from './decl'
         export const f = <T extends CommandPolicy | Unrelated>(p: T) => {
           const { roleFloor } = p
           return p.roleFloor === roleFloor
         }`,
-    }, KEY_ROLE_FLOOR)).toBe(2)
+        },
+        KEY_ROLE_FLOOR,
+      ),
+    ).toBe(2)
   })
 
   it('finds an intersection property without crediting unrelated structural copies', () => {

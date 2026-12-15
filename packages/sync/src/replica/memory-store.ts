@@ -22,7 +22,6 @@
  */
 
 import type { MutationId } from '@podium/model'
-import { ChangedKeyDraft } from './changed-key-draft'
 import {
   type CacheMeta,
   cursorTriple,
@@ -30,6 +29,7 @@ import {
   isMainRow,
   nextCacheMeta,
 } from './cache-state'
+import { ChangedKeyDraft } from './changed-key-draft'
 import {
   DiskIndex,
   DiskIndexDraft,

@@ -41,4 +41,3 @@ export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
     createdAt: row.createdAt,
   }
 }
-

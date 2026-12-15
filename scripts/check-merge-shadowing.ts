@@ -39,7 +39,15 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const ROOTS = ['apps', 'packages', 'scripts'] as const
-const SKIP = new Set(['node_modules', 'dist', 'build', '.expo', 'coverage', 'target', '__fixtures__'])
+const SKIP = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  '.expo',
+  'coverage',
+  'target',
+  '__fixtures__',
+])
 
 export interface ShadowFinding {
   file: string
@@ -143,9 +151,10 @@ function classMemberDupes(file: string, clean: string): ShadowFinding[] {
     if (classDepth !== null && depth === classDepth + 1) {
       // A member declaration: `name(` or `name<` at one indent inside the class.
       // `readonly`/`private`/`static`/`async`/`get`/`set` may prefix it.
-      const m = /^ {2}((?:(?:public|private|protected|readonly|static|abstract|async|override|get|set)\s+)*)([A-Za-z_$][\w$]*)\s*[(<]/.exec(
-        line,
-      )
+      const m =
+        /^ {2}((?:(?:public|private|protected|readonly|static|abstract|async|override|get|set)\s+)*)([A-Za-z_$][\w$]*)\s*[(<]/.exec(
+          line,
+        )
       if (m) {
         const mods = m[1] as string
         const name = m[2] as string
@@ -215,11 +224,16 @@ function moduleExportDupes(file: string, clean: string): ShadowFinding[] {
   const lines = clean.split('\n')
   const seen = new Map<string, number[]>()
   for (let n = 0; n < lines.length; n++) {
-    const m = /^export\s+(?:declare\s+)?(?:const|let|function|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/.exec(
-      lines[n] ?? '',
-    )
+    const m =
+      /^export\s+(?:declare\s+)?(?:const|let|function|class|interface|type|enum)\s+([A-Za-z_$][\w$]*)/.exec(
+        lines[n] ?? '',
+      )
     if (!m) continue
-    if (/^export\s+(?:declare\s+)?function\b/.test(lines[n] ?? '') && declarationLacksBody(lines, n)) continue
+    if (
+      /^export\s+(?:declare\s+)?function\b/.test(lines[n] ?? '') &&
+      declarationLacksBody(lines, n)
+    )
+      continue
     const name = m[1] as string
     const at = seen.get(name) ?? []
     at.push(n + 1)
@@ -273,7 +287,9 @@ export function main(argv: readonly string[] = []): number {
     console.log(`ok: no shadowed declarations in ${files.length} file(s)`)
     return 0
   }
-  console.error(`ERROR: ${findings.length} shadowed declaration(s) — a merge kept BOTH definitions.`)
+  console.error(
+    `ERROR: ${findings.length} shadowed declaration(s) — a merge kept BOTH definitions.`,
+  )
   console.error('The later one wins at runtime. git did not flag it and neither did tsc.\n')
   for (const f of findings) {
     console.error(`  ${f.file}: ${f.kind} '${f.name}' declared at lines ${f.lines.join(', ')}`)

@@ -30,28 +30,39 @@ it('admits exactly the preserving tenant feed re-keys', () => {
 })
 
 it('admits only the reviewed settings audit rebuild in its frozen migration', () => {
-  const path = 'apps/server/src/migrations/drizzle/20261212154427_settings-audit-platform-retention/migration.sql'
+  const path =
+    'apps/server/src/migrations/drizzle/20261212154427_settings-audit-platform-retention/migration.sql'
   const sql = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
   expect(unadmitted(path, findDestructiveDdl(sql))).toEqual([])
-  expect(unadmitted(path, findDestructiveDdl(`${sql}\nDROP TABLE users;`)).map((f) => f.kind)).toEqual(['drop-table'])
-  expect(unadmitted('elsewhere.sql', findDestructiveDdl(sql)).map((f) => f.kind)).toEqual(['table-rebuild'])
+  expect(
+    unadmitted(path, findDestructiveDdl(`${sql}\nDROP TABLE users;`)).map((f) => f.kind),
+  ).toEqual(['drop-table'])
+  expect(unadmitted('elsewhere.sql', findDestructiveDdl(sql)).map((f) => f.kind)).toEqual([
+    'table-rebuild',
+  ])
 })
 
 it('admits the retired key statement once, without excusing any other secret write', () => {
-  const path = 'apps/server/src/migrations/drizzle/20261212195108_retire-unused-signing-key/migration.sql'
+  const path =
+    'apps/server/src/migrations/drizzle/20261212195108_retire-unused-signing-key/migration.sql'
   const sql = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
   const server = CHAINS.find((chain) => chain.name === 'server')!
   const exemption = server.dmlExemptions.get(path)
   expect(exemption).toBeDefined()
-  const findings = (source: string, admitted = exemption) => windowFindings(source, {
-    admittedContract: false,
-    floorSoFar: 0,
-    exemption: admitted,
-  }).findings.map((f) => f.kind)
+  const findings = (source: string, admitted = exemption) =>
+    windowFindings(source, {
+      admittedContract: false,
+      floorSoFar: 0,
+      exemption: admitted,
+    }).findings.map((f) => f.kind)
   expect(findings(sql)).toEqual([])
-  expect(findings(`${sql}\nDELETE FROM server_secrets WHERE key = 'identity.signingSecret';`)).toEqual(['dml-without-marker'])
+  expect(
+    findings(`${sql}\nDELETE FROM server_secrets WHERE key = 'identity.signingSecret';`),
+  ).toEqual(['dml-without-marker'])
   expect(findings(`${sql}\n${sql}`)).toEqual(['dml-without-marker'])
-  expect(findings(sql, { reason: 'another migration has no admission', tables: [] })).toEqual(['dml-without-marker'])
+  expect(findings(sql, { reason: 'another migration has no admission', tables: [] })).toEqual([
+    'dml-without-marker',
+  ])
 })
 
 describe.each([

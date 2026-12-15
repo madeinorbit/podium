@@ -55,7 +55,10 @@ function sqlStatementLines(code: string): string[] {
   const matches: string[] = []
   function visit(node: ts.Node): void {
     if (
-      (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) &&
+      (ts.isStringLiteralLike(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)) &&
       STATEMENT.test(node.text)
     ) {
       matches.push(lines[source.getLineAndCharacterOfPosition(node.getStart(source)).line]!)
@@ -72,13 +75,15 @@ function statementLines(file: string): string[] {
 
 describe('the workspace wake-up notify', () => {
   it('distinguishes executable SQL strings from comments and listener descriptions', () => {
-    expect(sqlStatementLines(`
+    expect(
+      sqlStatementLines(`
       // client.unsafe('NOTIFY channel')
       const guard = { why: "This process's Postgres LISTEN connection" }
       client.unsafe('LISTEN channel')
       client.unsafe('NOTIFY channel')
       client.unsafe('SELECT pg_notify($1, $2)')
-    `)).toEqual([
+    `),
+    ).toEqual([
       expect.stringContaining("client.unsafe('LISTEN channel')"),
       expect.stringContaining("client.unsafe('NOTIFY channel')"),
       expect.stringContaining("client.unsafe('SELECT pg_notify($1, $2)')"),

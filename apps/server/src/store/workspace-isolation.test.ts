@@ -803,7 +803,9 @@ const remainingGroup: Group = {
       read: async ({ store }) => ({ holder: await store.liveHolder.read() }),
       write: async ({ store, tag }) => {
         expect(await store.liveHolder.clear(`${tag}-holder`, 1)).toBe(true)
-        expect(await store.liveHolder.take(`${tag}-next`, `unix:/run/${tag}-next.sock`, null)).toBe(2)
+        expect(await store.liveHolder.take(`${tag}-next`, `unix:/run/${tag}-next.sock`, null)).toBe(
+          2,
+        )
       },
     },
     updateRecovery: {

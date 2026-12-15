@@ -220,7 +220,10 @@ export function runChecks(input: AuditInput): Finding[] {
 
   // Enforcement must precede any entity admission; HTTP bootstrap records
   // remain legal NDJSON even after the WebSocket push producer is removed.
-  for (const [where, source] of [[MUX_FILE, mux], [SYNC_PROCESS_FILE, syncProcess]] as const) {
+  for (const [where, source] of [
+    [MUX_FILE, mux],
+    [SYNC_PROCESS_FILE, syncProcess],
+  ] as const) {
     if (source !== null && /\bfeed\.attach\(/.test(code(source))) {
       findings.push({
         check: 'no-pre-hello-feed',
@@ -244,7 +247,8 @@ export function runChecks(input: AuditInput): Finding[] {
     findings.push({
       check: 'http-cap-required-at-attach',
       where,
-      detail: 'Both the live client socket and the saved-data socket must use shared capability admission.',
+      detail:
+        'Both the live client socket and the saved-data socket must use shared capability admission.',
     })
   }
 
@@ -500,12 +504,14 @@ export const PROBES: { name: string; input: AuditInput; expect: string }[] = (()
     {
       name: 'the funnel adds another tail beside Authority',
       expect: 'funnel-has-one-tail',
-      input: overlay({ [FUNNEL_FILE]: `export interface WriteFunnelDeps {
+      input: overlay({
+        [FUNNEL_FILE]: `export interface WriteFunnelDeps {
         workspaceId: WorkspaceId
         authority: AuthorityPort
         serving: FeedServingPort
       }
-      this.deps.authority.commit({ write })` }),
+      this.deps.authority.commit({ write })`,
+      }),
     },
     {
       name: 'the funnel grows a second tail',

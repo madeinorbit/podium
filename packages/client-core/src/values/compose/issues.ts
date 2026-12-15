@@ -26,11 +26,7 @@
  * (session-urgency). Imports no other slice.
  * Platform-neutral: no DOM, no storage.
  */
-import {
-  DRAFT_ISSUE_TITLE,
-  type IssueProjection,
-  machinePathBasename,
-} from '@podium/model'
+import { DRAFT_ISSUE_TITLE, type IssueProjection, machinePathBasename } from '@podium/model'
 import { isClosed, isFinished, issueAbandoned, unmergedDeliveryOf } from '@podium/model/browser'
 import { type SessionView, sessionActivityAt } from '../../session-values'
 import type { IssueViewModel } from '../issue-type'

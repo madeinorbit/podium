@@ -48,8 +48,8 @@ import {
   CLIENT_WIRE_VERSION,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
-  SIGN_IN_ENDED_CLOSE,
   PtyOutputBinaryMetadata,
+  SIGN_IN_ENDED_CLOSE,
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -561,10 +561,7 @@ test.each(
     const [endA, endB] = await Promise.all([inA.closing, inB.closing])
     console.log(`[POD-8102] sign-out: A ${JSON.stringify(endA)}, B ${JSON.stringify(endB)}`)
     // Account-wide sign-out reaches both memberships through the identity follower.
-    expect([endA, endB]).toEqual([
-      SIGN_IN_ENDED_CLOSE.signedOut,
-      SIGN_IN_ENDED_CLOSE.signedOut,
-    ])
+    expect([endA, endB]).toEqual([SIGN_IN_ENDED_CLOSE.signedOut, SIGN_IN_ENDED_CLOSE.signedOut])
     expect(Date.now() - at).toBeLessThan(2_000)
   } finally {
     for (const socket of sockets) socket.terminate()

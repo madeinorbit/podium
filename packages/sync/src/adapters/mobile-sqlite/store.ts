@@ -102,6 +102,7 @@ import {
   nextCacheMeta,
   type ScopedCacheCursor,
 } from '../../replica/cache-state'
+import { ChangedKeyDraft } from '../../replica/changed-key-draft'
 import {
   bucketCountFor,
   bucketOf,
@@ -155,7 +156,6 @@ import type {
   KindTokens,
 } from '../../replica/types'
 import { SyncCommitConflict } from '../../span'
-import { ChangedKeyDraft } from '../../replica/changed-key-draft'
 import {
   EMPTY_SCRUB_REPORT,
   mergeScrubReports,
