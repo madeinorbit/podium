@@ -9,6 +9,9 @@ import type { SessionRegistry } from '../live/relay'
 import { jobKinds } from '../modules/jobs/kinds'
 import { localRefreshOf } from '../modules/local-refresh'
 import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
+// This fixture can explicitly run the worker job in a process with no worker
+// role, whose production boot deliberately does not load worker handlers.
+import '../modules/sessions/queued-input-job'
 import { QUEUED_INPUT_JOB, scheduleQueuedInputRetry } from '../modules/sessions/queued-input-retry'
 import { runJobNow } from './jobs'
 
