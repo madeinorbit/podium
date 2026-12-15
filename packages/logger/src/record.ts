@@ -1,4 +1,5 @@
 import type { LogLevel } from './levels'
+import { hostedLogging } from './scrub'
 
 /** An error flattened to something JSON can carry across a process boundary. */
 export interface SerializedError {
@@ -128,9 +129,9 @@ export function serializeError(value: unknown, depth = 0): SerializedError {
       if (nested !== undefined && nested !== null && depth < MAX_CAUSE_DEPTH) {
         passed.cause = serializeError(nested, depth + 1)
       }
-      return passed
+      return withoutHostedQueryParameters(passed)
     }
-    return { name: 'NonError', message: safeString(value) }
+    return withoutHostedQueryParameters({ name: 'NonError', message: safeString(value) })
   }
   const issues = schemaIssues(value)
   const serialized: SerializedError = {
@@ -146,7 +147,21 @@ export function serializeError(value: unknown, depth = 0): SerializedError {
   if (cause !== undefined && cause !== null && depth < MAX_CAUSE_DEPTH) {
     serialized.cause = serializeError(cause, depth + 1)
   }
-  return serialized
+  return withoutHostedQueryParameters(serialized)
+}
+
+/** Old/forwarded query errors can bypass the store's sanitized query boundary. */
+function withoutHostedQueryParameters(error: SerializedError): SerializedError {
+  if (
+    hostedLogging() &&
+    (/(?:^|[\r\n])params:/i.test(error.message) ||
+      (error.stack !== undefined && /(?:^|[\r\n])params:/i.test(error.stack)))
+  ) {
+    error.message = 'Database query failed (parameters redacted)'
+    // The stack repeats the original message and may carry multiline row values.
+    delete error.stack
+  }
+  return error
 }
 
 /**

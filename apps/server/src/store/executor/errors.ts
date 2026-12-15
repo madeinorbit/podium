@@ -155,9 +155,20 @@ export class StoreUnhealthyError extends StoreExecutorError {
 /** No transaction scope is open, so there is nothing for post-commit work to follow. */
 export class NoPostCommitScopeError extends StoreExecutorError {}
 
+/** Recognize an already stripped query wrapper when a caller adds its own context. */
+class SanitizedDatabaseError extends Error {}
+
 /** Keep bound secrets out of errors crossing the persistence boundary. */
-export function sanitizeDatabaseError(error: unknown, message: string): unknown {
-  return error instanceof DrizzleQueryError ? new Error(message, { cause: error.cause }) : error
+export function sanitizeDatabaseError(error: unknown, message?: string): unknown {
+  if (error instanceof DrizzleQueryError) {
+    return new SanitizedDatabaseError(message ?? `Failed query: ${error.query.slice(0, 200)}`, {
+      cause: error.cause,
+    })
+  }
+  if (error instanceof SanitizedDatabaseError && message !== undefined) {
+    return new SanitizedDatabaseError(message, { cause: error.cause })
+  }
+  return error
 }
 
 /** `client-refusal.ts`'s `CLIENT_REFUSAL`: the same registered symbol. */

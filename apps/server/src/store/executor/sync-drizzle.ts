@@ -29,6 +29,7 @@ import type { InstallTableExport } from '../workspace-manifest'
 import { bindingFor, type StoreDialect, type StoreTables } from './binding'
 import { assertJoinable, currentScope, currentStoreContext, runRootStatementIn } from './context'
 import type { QueryClient, SqlRunResult, StatementIntent } from './driver'
+import { sanitizeDatabaseError } from './errors'
 import {
   GLOBAL_CONTEXT,
   LiveOwnership,
@@ -204,6 +205,21 @@ class StoreRemoteSession extends SQLiteRemoteSession<EmptyRelations> {
         : super.prepareQuery<T>(...args)
     this.intents.set(prepared, intent)
     if (arrays) this.arrayQueries.add(prepared)
+    // Drizzle adds bound values AFTER the remote callback rejects. Catch at its
+    // terminals, including execute()'s dispatch, while keeping the prepared
+    // object's mapper and identity for batches and statement reuse.
+    for (const method of ['run', 'all', 'get', 'values'] as const) {
+      const execute = prepared[method].bind(prepared)
+      Object.assign(prepared, {
+        [method]: async (values?: Record<string, unknown>) => {
+          try {
+            return await execute(values)
+          } catch (error) {
+            throw sanitizeDatabaseError(error)
+          }
+        },
+      })
+    }
     return prepared
   }
 

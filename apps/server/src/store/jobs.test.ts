@@ -4,6 +4,7 @@
  * finish, the atomic finish, retries and parking, the idle cost of a poll, and that none of it
  * writes a change-log row or takes a workspace's write lock.
  */
+import { addSink, createRingBufferSink } from '@podium/logger'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,6 +20,7 @@ import { testStoreEngine } from '../test-support/pg-test-database'
 import { countStatements, expectConstantStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
+import { storeTables } from './executor/sync-drizzle'
 import { GLOBAL_CONTEXT } from './executor/transaction-context'
 import type { JobHold, ScheduleJobRow } from './jobs'
 
@@ -435,30 +437,42 @@ describe('a run', () => {
 
   it.each([1, 2])('keeps bound values out of job errors with retry limit %s', async (limit) => {
     const marker = 'private-job-body-marker'
-    await database.queries.rootDb.run(
-      sql`CREATE TABLE database_error_probe (id integer PRIMARY KEY, body text NOT NULL)`,
-    )
-    await database.queries.rootDb.run(
-      sql`INSERT INTO database_error_probe (id, body) VALUES (${1}, ${'kept'})`,
-    )
+    const db = database.queries.rootDb
+    const table = storeTables(db).meta
+    await db.insert(table).values({ key: 'test.database-error', value: 'kept' }).prepare().run()
     const kind = kinds.define({
       kind: 'test.database-error',
       payload: NO_PAYLOAD,
       maxItems: 1,
       retry: { limit },
       run: async () => {
-        await database.queries.rootDb.all(
-          sql`INSERT INTO database_error_probe (id, body) VALUES (${1}, ${marker}) RETURNING id`,
-        )
+        await db
+          .insert(table)
+          .values({ key: 'test.database-error', value: marker })
+          .returning()
+          .prepare()
+          .all()
         return 'done'
       },
     })
-    const result = await runJobNow(database, kinds, { kind: kind.kind })
-    expect(result?.outcome).toBe(limit === 1 ? 'parked' : 'failed')
-    const row = await database.jobs.get('', kind.kind, '')
-    expect(row?.lastError).toMatch(/UNIQUE|duplicate key/i)
-    expect(row?.lastError).not.toContain(marker)
-    expect(JSON.stringify(result)).not.toContain(marker)
+    const logs = createRingBufferSink()
+    const remove = addSink(logs)
+    try {
+      const result = await runJobNow(database, kinds, { kind: kind.kind })
+      expect(result?.outcome).toBe(limit === 1 ? 'parked' : 'failed')
+      const row = await database.jobs.get('', kind.kind, '')
+      expect(row?.lastError).toMatch(/UNIQUE|duplicate key/i)
+      expect(row?.lastError).not.toContain(marker)
+      expect(JSON.stringify(result)).not.toContain(marker)
+      if (limit === 1) {
+        const stopped = logs.snapshot().find((record) => record.kind === kind.kind)
+        expect(stopped?.msg).toContain('a job stopped at its retry limit')
+        expect(stopped?.error).toMatch(/UNIQUE|duplicate key/i)
+        expect(JSON.stringify(stopped)).not.toContain(marker)
+      }
+    } finally {
+      remove()
+    }
   })
 
   it('drops at its limit when the kind says so', async () => {

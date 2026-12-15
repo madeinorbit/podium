@@ -100,9 +100,15 @@ describe('database error privacy', () => {
     const h = await open()
     await h.db.run(placeholders('INSERT INTO notes (id, body) VALUES (?, ?)'), 1, 'kept')
     const marker = 'private-database-body-marker'
-    const error: unknown = await h.executor.queries.rootDb[method](
-      sql`INSERT INTO notes (id, body) VALUES (${1}, ${marker}) RETURNING id`,
-    ).catch((error: unknown) => error)
+    const db = h.executor.queries.rootDb
+    const statement = sql`INSERT INTO notes (id, body) VALUES (${1}, ${marker}) RETURNING id`
+    const execute: Record<typeof method, () => Promise<unknown>> = {
+      run: async () => await db.run(statement),
+      all: async () => await db.all(statement),
+      get: async () => await db.get(statement),
+      values: async () => await db.values(statement),
+    }
+    const error: unknown = await execute[method]().catch((error: unknown) => error)
     expect(error).toBeInstanceOf(Error)
     if (!(error instanceof Error)) throw new Error('the duplicate insert must fail')
     expect(error.message).not.toContain(marker)

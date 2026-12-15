@@ -453,7 +453,7 @@ export type OpenerExemption = SourceSite & { readonly why: string }
 export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   {
     file: 'apps/server/src/store/executor/sync-drizzle.ts',
-    line: 390,
+    line: 406,
     why: 'The query source holds ExecutorTransaction, the ambient executor machinery behind the declared TransactionRunner opener. Its callback is forwarded from a query handle, so naming this property as another opener would count the same unit of work twice.',
   },
   {

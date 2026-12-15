@@ -37,6 +37,28 @@ describe('serializeError', () => {
     expect(serialized.stack).toContain('bad shape')
   })
 
+  it('keeps query diagnostics in self-hosted logging', () => {
+    const error = new Error('Failed query: select $1\nparams: local-diagnostic')
+    const serialized = serializeError(error)
+    expect(serialized.message).toBe(error.message)
+    expect(serialized.stack).toBe(error.stack)
+  })
+
+  it('drops a forwarded parameter dump present only in its hosted stack', () => {
+    const release = useHostedLogging()
+    try {
+      const serialized = serializeError({
+        name: 'Error',
+        message: 'query failed',
+        stack: 'Error: query failed\nparams: private-stack-marker',
+      })
+      expect(serialized.stack).toBeUndefined()
+      expect(JSON.stringify(serialized)).not.toContain('private-stack-marker')
+    } finally {
+      release()
+    }
+  })
+
   it('serializes a nested cause', () => {
     const serialized = serializeError(new Error('outer', { cause: new Error('inner') }))
     expect(serialized.cause?.message).toBe('inner')

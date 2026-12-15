@@ -45,6 +45,7 @@ import { PgRemoteDatabase } from 'drizzle-orm/pg-proxy'
 import { PgRemoteSession } from 'drizzle-orm/pg-proxy/session'
 import { bindingFor, type PgTableSet } from './binding'
 import type { QueryClient, SqlParam, SqlRunResult, StatementIntent } from './driver'
+import { sanitizeDatabaseError } from './errors'
 import type { QueryLayer, StoreDrizzle } from './sync-drizzle'
 
 type PrepareMode = 'arrays' | 'objects' | 'raw'
@@ -92,6 +93,15 @@ export class StorePgPreparedQuery extends PgAsyncPreparedQuery<never> {
     return (
       query.params.length === 0 ? query.params : fillPlaceholders(query.params, values ?? {})
     ) as SqlParam[]
+  }
+
+  override async execute(values?: Record<string, unknown>) {
+    try {
+      return await super.execute(values)
+    } catch (error) {
+      // The upstream executor adds params after our driver callback rejects.
+      throw sanitizeDatabaseError(error)
+    }
   }
 
   /** Every row, mapped as drizzle maps them. */
