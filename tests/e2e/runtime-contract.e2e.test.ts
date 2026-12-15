@@ -234,13 +234,16 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         ['user', 'u-opening-turn', 'fixture opening turn'],
         ['assistant', 'a-opening-turn', 'ready'],
       ])
-        appendFileSync(transcriptPath, `${JSON.stringify({
-          type,
-          uuid,
-          sessionId: 'native-runtime-contract',
-          timestamp: new Date().toISOString(),
-          message: { role: type, content },
-        })}\n`)
+        appendFileSync(
+          transcriptPath,
+          `${JSON.stringify({
+            type,
+            uuid,
+            sessionId: 'native-runtime-contract',
+            timestamp: new Date().toISOString(),
+            message: { role: type, content },
+          })}\n`,
+        )
       await postHook(sessionId, {
         hook_event_name: 'Stop',
         session_id: 'native-runtime-contract',
@@ -265,9 +268,10 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
       // Record actual terminal input before supplying that proof.
       const firstId = 'mut_runtime_contract_first'
       await queue(firstId, 'first turn through the contract')
-      await waitFor(() =>
-        readFileSync(inputPath, 'utf8').includes('first turn through the contract') &&
-        readFileSync(inputPath, 'utf8').includes('\r'),
+      await waitFor(
+        () =>
+          readFileSync(inputPath, 'utf8').includes('first turn through the contract') &&
+          readFileSync(inputPath, 'utf8').includes('\r'),
       )
       await postHook(sessionId, {
         hook_event_name: 'UserPromptSubmit',

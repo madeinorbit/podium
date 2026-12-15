@@ -6,8 +6,8 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import { startServer } from './server'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { startServer } from './server'
 import { cookieOf } from './test-support/test-identity'
 
 // End-to-end over the REAL wiring (docs/spec/oplog-read-path.md §5): a booted

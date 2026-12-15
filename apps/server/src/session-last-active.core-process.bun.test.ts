@@ -103,10 +103,10 @@ test.each([
   'pg',
 ] as const)('%s: the stop takes the activity another process saved, and a later final value moves the row after a restart', async (engine) => {
   // Process 0 relays `/feed` to its Sync child, as a self-hosted server does (POD-7769).
-  const cluster = await startCoreTestCluster(
-    engine,
-    { selfHosted: true, ...(engine === 'pg' ? { syncChild: { 0: true } } : {}) },
-  )
+  const cluster = await startCoreTestCluster(engine, {
+    selfHosted: true,
+    ...(engine === 'pg' ? { syncChild: { 0: true } } : {}),
+  })
   let app: Awaited<ReturnType<typeof openClientApp>> | undefined
   try {
     const holder = cluster.size - 1

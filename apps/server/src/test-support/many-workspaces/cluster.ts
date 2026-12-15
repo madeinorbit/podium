@@ -228,7 +228,8 @@ export class Cluster {
   /** Preserve the server's load refusal before a failing fixture removes its logs. */
   explainFailure(error: unknown): Error {
     const details = this.processes.flatMap((entry) =>
-      entry.records()
+      entry
+        .records()
         .filter((record) => record.level === 'error' || record.level === 'warn')
         .slice(-8)
         .map((record) => `${entry.name}: ${JSON.stringify(record)}`),

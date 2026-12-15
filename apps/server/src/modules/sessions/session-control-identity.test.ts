@@ -464,13 +464,18 @@ describe('holding frames authorize before restoring a parked session', () => {
     expect(frame.type === 'attach' ? owner.attached : owner.transcriptSubs).toContain(SESSION)
   })
 
-  it.each([OWNER, ALICE])('forwards draft rows as %s without acquiring a resident session', async (user) => {
+  it.each([
+    OWNER,
+    ALICE,
+  ])('forwards draft rows as %s without acquiring a resident session', async (user) => {
     // POD-8153: draft-row services own authorization. This adapter must preserve
     // the caller for both principals; registry and draft-replay exercise the gates.
     const w = parked()
     const client = makeClient('draft-sender', user, 'member')
     await w.ctl.onFrame(client.principal, client, {
-      type: 'setSessionDraft', sessionId: SESSION, text: 'draft',
+      type: 'setSessionDraft',
+      sessionId: SESSION,
+      text: 'draft',
     })
     expect(w.setDraft).toHaveBeenCalledExactlyOnceWith(client.principal, client, SESSION, 'draft')
     const edit = { type: 'draftEdit', sessionId: SESSION, baseRev: 0, text: 'new draft' } as const
