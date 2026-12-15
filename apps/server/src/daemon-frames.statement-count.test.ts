@@ -636,7 +636,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
         completed = true
       })
     try {
-      await vi.waitFor(() => expect(activity).toHaveBeenCalledExactlyOnceWith(f.ids[0]))
+      await vi.waitFor(() =>
+        expect(activity).toHaveBeenCalledExactlyOnceWith(f.ids[0], expect.any(Function)),
+      )
       expect(completed).toBe(false)
       expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
         status: 'exited',
