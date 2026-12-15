@@ -264,6 +264,40 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
   })
 
+  it('retains a newer reservation when deleting an upload measured in an earlier pass', async () => {
+    const f = await fixture(1)
+    await f.put('artifacts/a', 11)
+    await f.put('transcripts/z', 70)
+    await f.run()
+    await f.run()
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 81, acceptedUploadBytes: 0 })
+
+    await f.run()
+    expect(JSON.parse((await f.job())!.payloadJson!)).toMatchObject({
+      after: 'artifacts/a',
+      acceptedAtStart: 0,
+    })
+    // The new upload sorts behind the cursor. Deleting the already-measured
+    // upload must not release this newer upload's only remaining charge.
+    await f.put('artifacts/0', 30)
+    await f.lifecycle.reserveUploadBytes(WS, 30, null)
+    await f.files.delete(blobKey('transcripts/z'))
+    await f.lifecycle.releaseUploadBytes(WS, 70)
+    await f.run()
+
+    const saved = await f.saved()
+    expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 30 })
+    const current = 41 + saved!.storedRowBytes
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(current)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 1, current)).toEqual({ ok: false, current })
+
+    await f.run()
+    await f.run()
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+  })
+
   it('restarts an older checkpoint without a release baseline', async () => {
     const f = await fixture(1)
     await f.put('artifacts/a', 11)
