@@ -297,18 +297,26 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     }
   })
 
-  test('a heartbeat heals lost role signals before deciding the feed sign-in ended', async () => {
+  test.each([
+    'signed-out',
+    'disabled',
+    'removed',
+  ] as const)('a heartbeat heals lost role signals before deciding the feed sign-in ended (%s)', async (ending) => {
     const identity = await openServerIdentity(await writer.workspace(ALPHA), { workspaceId: ALPHA })
     const admin = await (await writer.workspace(ALPHA)).users.earliestAdmin()
     if (!admin) throw new Error('fixture administrator missing')
     const { invitation } = await identity.workspace.memberships.invite({
       actor: { memberId: admin.id },
       role: 'member',
-      email: 'role-heartbeat@example.com',
+      email: `role-heartbeat-${ending}@example.com`,
     })
     const member = await identity.workspace.memberships.accept({
       token: invitation.token,
-      account: { kind: 'new', name: 'Role heartbeat', email: 'role-heartbeat@example.com' },
+      account: {
+        kind: 'new',
+        name: 'Role heartbeat',
+        email: `role-heartbeat-${ending}@example.com`,
+      },
     })
     const issued = await identity.workspace.core.deviceSignIns.create(
       member.accountId,
@@ -348,11 +356,12 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     try {
       await client.frame('welcome')
       if (!workspace || !heartbeat) throw new Error('fixture did not compose a heartbeat')
+      const fireHeartbeat = heartbeat
       await workspace.follower.settled()
       const [conn] = workspace.connections
       if (!conn) throw new Error('fixture connection missing')
       const check = async () => {
-        heartbeat!()
+        fireHeartbeat()
         await until('the heartbeat sign-in check finishes', () => !conn.checking)
       }
       for (const role of ['admin', 'member'] as const) {
@@ -369,10 +378,20 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         expect(client.closedWith()).toBeUndefined()
       }
       expect(dropped).toBeGreaterThan(0)
-      // A real sign-out still ends the same socket, even with its signal lost.
-      await identity.workspace.core.deviceSignIns.revoke(issued.deviceSignInId)
+      // Genuine sign-out and revoked membership still end the socket, with the right reason.
+      if (ending === 'signed-out') {
+        await identity.workspace.core.deviceSignIns.revoke(issued.deviceSignInId)
+      } else {
+        const change = { actor: { memberId: admin.id }, memberId: member.memberId }
+        if (ending === 'disabled') await identity.workspace.memberships.disable(change)
+        else await identity.workspace.memberships.remove(change)
+      }
       await check()
-      expect((await client.closed()).code).toBe(4401)
+      expect(await client.closed()).toMatchObject(
+        ending === 'signed-out'
+          ? { code: 4401, reason: 'signed_out' }
+          : { code: 4403, reason: 'access_ended' },
+      )
     } finally {
       receive.mockRestore()
       await client.close()

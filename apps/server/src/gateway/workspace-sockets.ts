@@ -31,6 +31,8 @@ export interface HeldRole {
 /** A client socket's entitlement, as the heartbeat last checked it. */
 export interface PrincipalValidity {
   maintain: (current: HeldRole) => Promise<boolean>
+  /** Refresh member access after a failed role-bound check, before deciding the sign-in ended. */
+  refreshAccess?: () => Promise<void>
   readonly userId: UserId | undefined
   /** The role the socket's connection holds now; its admitted role until registered. */
   role: () => UserRole
@@ -113,7 +115,21 @@ export class WorkspaceSockets {
     if (state.pending) return
     state.pending = true
     void Promise.resolve()
-      .then(() => state.maintain({ role: state.role() }))
+      .then(async () => {
+        const valid = await state.maintain({ role: state.role() })
+        if (
+          valid === true ||
+          state.refreshAccess === undefined ||
+          this.principalValidity.get(socket) !== state ||
+          !state.valid
+        )
+          return valid
+        // The heartbeat may beat the lost-signal healing poll. Refresh the member's row so a
+        // role change becomes the socket's role; a revoked member is closed as access ended.
+        await state.refreshAccess()
+        if (this.principalValidity.get(socket) !== state || !state.valid) return false
+        return await state.maintain({ role: state.role() })
+      })
       .then(
         (valid) => {
           if (this.principalValidity.get(socket) !== state || !state.valid) return

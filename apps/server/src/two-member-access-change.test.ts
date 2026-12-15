@@ -23,7 +23,7 @@ import {
   type UserId,
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { ClientConn } from './gateway/client-registry'
 import type { InboxPrincipalReference } from './modules/sessions/inbox'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
@@ -106,6 +106,49 @@ it('disabling Bob closes his live feed in the commit and refuses what he queued'
   })
   // His old cookie went with the disable, so the socket cannot come back.
   await expect(inst.feedWith((await inst.as('bob')).cookie)).rejects.toThrow()
+})
+
+it('a client heartbeat heals lost role signals before ending the sign-in', async () => {
+  const inst = await boot()
+  const { alice, bob } = inst.members
+  const feed = await (await inst.as('bob')).feed()
+  const { registry } = inst.handle
+  const sockets = inst.handle.permanent?.live?.sockets
+  if (!sockets) throw new Error('fixture live sockets missing')
+  registry.memberAccess.stopPolling()
+  await registry.memberAccess.settled()
+  const [conn] = connectionsOf(inst, bob.id)
+  if (!conn) throw new Error('fixture client connection missing')
+  const receive = vi.spyOn(inst.handle.database.wakeUps, 'receive').mockImplementation(() => {})
+  try {
+    for (const role of ['admin', 'member'] as const) {
+      // Suppress the writer's local publication, as if another process made the write. Its
+      // wake-up is dropped above; the heartbeat still uses the real follower and transport.
+      const local = vi.spyOn(registry.clientGateway, 'applyAccessChange').mockReturnValue([])
+      try {
+        await inst.handle.identity.memberships.setRole({
+          actor: { memberId: alice.id },
+          memberId: bob.id,
+          role,
+        })
+      } finally {
+        local.mockRestore()
+      }
+      expect(conn.principal.role).not.toBe(role)
+      const states = [...sockets.principalValidity.values()].filter(
+        (state) => state.userId === bob.id,
+      )
+      expect(states).toHaveLength(1)
+      sockets.maintainPrincipals()
+      await feed.until(() => states.every((state) => !state.pending))
+      expect(states[0]?.valid).toBe(true)
+      expect(connectionsOf(inst, bob.id)).toEqual([conn])
+      expect(conn.principal.role).toBe(role)
+      expect(feed.closed()).toBe(false)
+    }
+  } finally {
+    receive.mockRestore()
+  }
 })
 
 it('demoting Alice rescopes her open connection and refuses what she queued as admin', async () => {

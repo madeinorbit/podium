@@ -804,6 +804,14 @@ export function attachWebSockets(
     if (native.data.maintain && (admittedRole !== undefined || streamCheck)) {
       sockets.principalValidity.set(socket, {
         maintain: native.data.maintain,
+        ...(!streamCheck && native.data.userId !== undefined
+          ? {
+              refreshAccess: async () => {
+                live.registry.memberAccess.check(native.data.userId)
+                await live.registry.memberAccess.settled()
+              },
+            }
+          : {}),
         userId: native.data.userId,
         role: () =>
           (connId === undefined

@@ -179,7 +179,7 @@ export class MemberAccessFollower {
     this.schedule()
   }
 
-  /** Resolves once every read asked for so far has run. For tests and close. */
+  /** Resolves once every requested read has run, including a failed heartbeat's access refresh. */
   async settled(): Promise<void> {
     while (!this.closed && (this.scheduled || this.running !== undefined)) {
       if (this.running !== undefined) await this.running

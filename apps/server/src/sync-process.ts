@@ -562,9 +562,19 @@ async function bootSyncProcess(
     }
     conn.checking = true
     void Promise.resolve()
-      .then(() => maintain({ role: conn.principal.role } satisfies HeldRole))
+      .then(async () => {
+        const valid = await maintain({ role: conn.principal.role } satisfies HeldRole)
+        if (valid === true || !conn.workspace.connections.has(conn) || !conn.valid) return valid
+        // A lost role signal can leave the held role stale. Apply the member's current access
+        // before treating a failed role-bound check as a sign-out; revocation ends access here.
+        conn.workspace.follower.check(conn.principal.user)
+        await conn.workspace.follower.settled()
+        if (!conn.workspace.connections.has(conn) || !conn.valid) return false
+        return await maintain({ role: conn.principal.role } satisfies HeldRole)
+      })
       .then(
         (valid) => {
+          if (!conn.workspace.connections.has(conn) || !conn.valid) return
           conn.valid = valid === true
           conn.refreshedAt = now()
           if (!conn.valid) {
@@ -578,6 +588,7 @@ async function bootSyncProcess(
           }
         },
         () => {
+          if (!conn.workspace.connections.has(conn)) return
           conn.valid = false
           conn.socket.terminate()
         },
