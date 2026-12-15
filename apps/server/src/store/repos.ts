@@ -348,7 +348,7 @@ export class ReposRepository {
   constructor(
     queries: WorkspaceQueries,
     /** Issues-aggregate dual-write: stamp repoId onto issues under repoPath. */
-    private readonly assignRepoIdToIssuesUnder: (repoId: RepoId, repoPath: string) => void,
+    private readonly assignRepoIdToIssuesUnder: (repoId: RepoId, repoPath: string) => Promise<void>,
     /** The store's per-table write announcement, for the writers that never reach
      *  this class. */
     tableWrites: TableWrites,
@@ -946,7 +946,7 @@ export class ReposRepository {
     }
     if (upgrade) {
       for (const repoPath of new Set([row.path, normalizedPath]))
-        this.assignRepoIdToIssuesUnder(newId, repoPath)
+        await this.assignRepoIdToIssuesUnder(newId, repoPath)
       // Re-key the human-facing prefix from the path-fallback id onto the stable
       // origin-derived id (#474), unless the target already owns one.
       if (row.repoId && row.repoId !== newId && (await this.prefixForRepoId(newId)) === null) {

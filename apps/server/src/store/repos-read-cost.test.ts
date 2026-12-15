@@ -76,7 +76,7 @@ beforeEach(async () => {
   // only path, so the observation is more direct, not less.)
   repos = new ReposRepository(
     workspaceQueries(syncQueriesOver(rawDb), SELF_HOSTED_WORKSPACE_ID),
-    () => {},
+    async () => {},
     tableWrites,
   )
   await repos.addRepo('/home/u/alpha', asMachineId(HOST), undefined, 'AL')

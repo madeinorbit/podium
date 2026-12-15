@@ -109,7 +109,7 @@ function repositoriesOver(queries: SliceStore['queries'], tableWrites: TableWrit
   return {
     machines,
     grants,
-    repos: new ReposRepository(queries, () => undefined, tableWrites),
+    repos: new ReposRepository(queries, async () => undefined, tableWrites),
     checkouts: new CheckoutsRepository(queries),
     cloudMachines: new CloudMachinesRepository(queries),
     nativeLogins: new NativeLoginsRepository(queries),
