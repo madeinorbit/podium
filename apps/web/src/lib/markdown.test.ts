@@ -182,6 +182,43 @@ describe('linkifyRefs (#474)', () => {
     expect(result.content.textContent).toBe('t POD-2')
   })
 
+  it('keeps escaped markup as text when linking decoded references', () => {
+    setKnownRefPrefixes(['POD'])
+    const result = document.createElement('template')
+    result.innerHTML = linkifyRefs('&lt;img src=x&gt; &amp; POD-1 &quot; &#80;OD-2')
+
+    expect(result.content.querySelector('img')).toBeNull()
+    expect(result.content.textContent).toBe('<img src=x> & POD-1 " POD-2')
+    expect(Array.from(result.content.querySelectorAll('a'), (node) => node.dataset.ref)).toEqual([
+      'POD-1',
+      'POD-2',
+    ])
+  })
+
+  it('leaves reference-looking comment content inert', () => {
+    setKnownRefPrefixes(['POD'])
+    const comment = '<!-- x>POD-1 <img src=x> -->'
+    const result = document.createElement('template')
+    result.innerHTML = linkifyRefs(`${comment} POD-2`)
+
+    expect(result.innerHTML).toContain(comment)
+    expect(result.content.querySelector('img')).toBeNull()
+    expect(result.content.querySelectorAll('a')).toHaveLength(1)
+    expect(result.content.querySelector('a')?.dataset.ref).toBe('POD-2')
+  })
+
+  it('keeps attribute markup inert through the full render path', () => {
+    setKnownRefPrefixes(['POD'])
+    const title = 'x>POD-1 <img src=/files/untrusted.svg>'
+    const result = document.createElement('template')
+    result.innerHTML = renderMarkdown(`<span title="${title}">POD-2</span>`)
+
+    expect(result.content.querySelectorAll('iframe, img, b')).toHaveLength(0)
+    expect(result.content.querySelector('span')?.getAttribute('title')).toBe(title)
+    expect(result.content.querySelectorAll('a')).toHaveLength(1)
+    expect(result.content.querySelector<HTMLAnchorElement>('span > a')?.dataset.ref).toBe('POD-2')
+  })
+
   it('unwraps a code span that is nothing but a ref', () => {
     setKnownRefPrefixes(['POD'])
     expect(linkifyRefs('filed as <code>POD-13</code> today')).toBe(
@@ -193,6 +230,18 @@ describe('linkifyRefs (#474)', () => {
     setKnownRefPrefixes(['POD'])
     const cmd = '<code>podium issue close POD-13</code>'
     expect(linkifyRefs(cmd)).toBe(cmd)
+  })
+
+  it('leaves nested markup inside code spans literal', () => {
+    setKnownRefPrefixes(['POD'])
+    const code = '<code><em>POD-13</em></code>'
+    expect(linkifyRefs(code)).toBe(code)
+  })
+
+  it('never unwraps a code span inside an existing anchor', () => {
+    setKnownRefPrefixes(['POD'])
+    const anchor = '<a href="/issues/POD-13"><code>POD-13</code></a>'
+    expect(linkifyRefs(anchor)).toBe(anchor)
   })
 
   it('leaves an unregistered prefix wrapped in its code span', () => {

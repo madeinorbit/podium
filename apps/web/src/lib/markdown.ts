@@ -128,7 +128,7 @@ export function linkifyCodePaths(html: string): string {
  */
 /** The chip anchor for one already-validated ref token, or null if the token is
  *  not a ref of a registered prefix. */
-function refAnchor(tok: string): string | null {
+function refAnchor(tok: string): HTMLAnchorElement | null {
   const ref = parseAnyRef(tok)
   if (!ref || !isKnownRefPrefix(ref.prefix)) return null
   // NO LIVE STATE IN THE STRING (POD-1290 follow-up). Stage, availability and
@@ -138,43 +138,49 @@ function refAnchor(tok: string): string | null {
   // reader's text selection died on a 2-5s clock and the layout shifted
   // under the scroller. The alpha keeps the chip deliberately state-free;
   // liveness is not transcript content and may not rewrite this string.
-  return `<a class="ref-link ref-link--${ref.kind}" href="#${tok}" data-ref="${tok}">${tok}</a>`
+  const anchor = document.createElement('a')
+  anchor.className = `ref-link ref-link--${ref.kind}`
+  anchor.setAttribute('href', `#${tok}`)
+  anchor.setAttribute('data-ref', tok)
+  anchor.textContent = tok
+  return anchor
 }
 
 export function linkifyRefs(html: string): string {
   if (getKnownRefPrefixes().size === 0) return html
-  const parts = html.split(/(<[^>]+>)/)
-  let inAnchor = 0
-  let inCode = 0
-  let inPre = 0
-  for (let i = 0; i < parts.length; i++) {
-    const p = parts[i]!
-    if (p.startsWith('<')) {
-      if (/^<a\b/i.test(p)) inAnchor++
-      else if (/^<\/a>/i.test(p)) inAnchor = Math.max(0, inAnchor - 1)
-      else if (/^<pre\b/i.test(p)) inPre++
-      else if (/^<\/pre>/i.test(p)) inPre = Math.max(0, inPre - 1)
-      else if (/^<code\b/i.test(p)) {
-        inCode++
-        // `<code>` + text + `</code>` where the text is nothing but a ref: drop
-        // the code wrapper and let the chip stand on its own, rather than
-        // nesting chip chrome inside mono chrome.
-        const tok = inPre === 0 && inAnchor === 0 ? soleRefToken(parts[i + 1] ?? '') : null
-        const anchor = tok && /^<\/code>/i.test(parts[i + 2] ?? '') ? refAnchor(tok) : null
-        if (anchor) {
-          parts[i] = ''
-          parts[i + 1] = anchor
-          parts[i + 2] = ''
-          inCode--
-          i += 2
-        }
-      } else if (/^<\/code>/i.test(p)) inCode = Math.max(0, inCode - 1)
+  const template = document.createElement('template')
+  template.innerHTML = html
+  // Never split serialized tags: older engines leave < and > inside quoted
+  // attributes, where a regex can mistake attribute text for live markup.
+  // Snapshot before replacing nodes so traversal cannot skip siblings or visit
+  // the anchors this pass creates.
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT)
+  const textNodes: Text[] = []
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text)
+  for (const node of textNodes) {
+    if (node.parentElement?.closest('a, pre')) continue
+    const code = node.parentElement?.closest('code')
+    if (code) {
+      // Only a code span containing one plain ref becomes an unwrapped chip.
+      const tok =
+        code.childNodes.length === 1 && code.firstChild === node ? soleRefToken(node.data) : null
+      const anchor = tok ? refAnchor(tok) : null
+      if (anchor) code.replaceWith(anchor)
       continue
     }
-    if (inAnchor > 0 || inCode > 0 || inPre > 0 || p === '') continue
-    parts[i] = p.replace(anyRefMatcher(), (tok) => refAnchor(tok) ?? tok)
+    const fragment = document.createDocumentFragment()
+    let offset = 0
+    for (const match of node.data.matchAll(anyRefMatcher())) {
+      const anchor = refAnchor(match[0])
+      if (!anchor) continue
+      fragment.append(node.data.slice(offset, match.index), anchor)
+      offset = match.index + match[0].length
+    }
+    if (offset === 0) continue
+    fragment.append(node.data.slice(offset))
+    node.replaceWith(fragment)
   }
-  return parts.join('')
+  return template.innerHTML
 }
 
 /** Markdown → sanitized HTML. The single render path for all chat surfaces. */
