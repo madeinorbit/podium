@@ -217,6 +217,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a job kind, registered in `jobKinds` (listed)',
   },
   { name: 'defineUploadMoveJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineVaultRewrapJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   // Facts of the process, read once from its code, environment or config.
   { name: 'serverCapabilities', reason: 'the capabilities of a server mode' },
   { name: 'clientErrorDiagnostics', reason: 'a boolean from the build and NODE_ENV' },
