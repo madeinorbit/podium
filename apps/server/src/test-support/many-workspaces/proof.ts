@@ -1655,6 +1655,14 @@ async function scenarioL(rig: Rig): Promise<void> {
     ms: round(performance.now() - l2Start),
     liveOn: (await liveWhere(rig)).get(B.workspace.id),
   }
+  check(
+    'l',
+    B.daemon.linked &&
+      router.table().get(B.workspace.id) === m1.name &&
+      performance.now() - l2Start < 5_000,
+    `l2: client-only holder ${m1.name}: daemon retry ${daemonSecond}; router entry ` +
+      `${router.table().get(B.workspace.id)}; linked ${B.daemon.linked}`,
+  )
 
   // l3: two first dials at the same instant, straight to the two processes.
   const C = drivers[2] as WorkspaceDriver
