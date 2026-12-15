@@ -40,10 +40,11 @@
  *   transaction (`SessionMachineReports.hold`), so a session write queued elsewhere cannot wait
  *   for the batch while the batch waits for it.
  *
- * COUNTERS (in memory, per process, since start): per kind, how many reports were applied,
- * repeated, refused per reason and parked; per machine, how many reports wait on the machine and
- * how old the oldest is, as its last handshake said. {@link MachineReportService.counters} reads
- * them; {@link MachineReportService.logCounters} writes them as one log line.
+ * COUNTERS (in memory, per process, since start): per registered kind (all unknown kinds share
+ * `unknown`), how many reports were applied, repeated, refused per reason and parked; per machine,
+ * how many reports wait on the machine and how old the oldest is, as its last handshake said.
+ * {@link MachineReportService.counters} reads them; {@link MachineReportService.logCounters}
+ * writes them as one log line. Refusals are logged once per saved batch, summarized by reason.
  */
 import { createLogger, describeError } from '@podium/logger'
 import type { MachineId, SessionId, SessionStatus } from '@podium/model'
@@ -482,7 +483,6 @@ export class MachineReportService<Ports> {
       refused.set(seq, reason)
       const counters = this.count(kind)
       counters.refused[reason] = (counters.refused[reason] ?? 0) + 1
-      log.warn('a machine report is refused', { machineId, seq, kind, reason })
     }
     let last = heads.savedThrough
     for (const item of [...message.items].sort((a, b) => a.seq - b.seq)) {
@@ -612,13 +612,24 @@ export class MachineReportService<Ports> {
       this.resume(machineId, await this.store.machineReports.heads(machineId, this.now()))
       return
     }
+    const refusals = [...refused]
+      .filter(([seq]) => seq <= through)
+      .map(([seq, reason]) => ({ seq, reason }))
+    if (refusals.length > 0) {
+      const reasons: Partial<Record<MachineReportRefusal, number>> = {}
+      for (const { reason } of refusals) reasons[reason] = (reasons[reason] ?? 0) + 1
+      log.warn('machine reports are refused', {
+        machineId,
+        epoch: heads.epoch,
+        refused: refusals.length,
+        reasons,
+      })
+    }
     this.deps.send(machineId, {
       type: 'machineReportsSaved',
       epoch: heads.epoch,
       through,
-      refused: [...refused]
-        .filter(([seq]) => seq <= through)
-        .map(([seq, reason]) => ({ seq, reason })),
+      refused: refusals,
     })
   }
 
@@ -849,10 +860,12 @@ export class MachineReportService<Ports> {
   }
 
   private count(kind: string): MachineReportKindCounters {
-    let found = this.kindCounters.get(kind)
+    // Machine-supplied names, including those on repeats, cannot add unbounded keys.
+    const key = this.deps.kinds.get(kind) ? kind : 'unknown'
+    let found = this.kindCounters.get(key)
     if (!found) {
       found = { received: 0, bytes: 0, applied: 0, repeated: 0, parked: 0, refused: {} }
-      this.kindCounters.set(kind, found)
+      this.kindCounters.set(key, found)
     }
     return found
   }

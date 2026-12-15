@@ -547,6 +547,14 @@ describe('refusals', () => {
       expect(await p.batch(1, items)).toMatchObject({ through: 256, refused: [] })
       expect(await p.batch(1, notes(257))).toMatchObject({ through: 257, refused: [] })
       expect(warnings).toHaveLength(1)
+      expect(
+        await p.batch(1, [{ seq: 258, kind: 'test.another-unknown', body: {} }]),
+      ).toMatchObject({
+        through: 258,
+        refused: [{ seq: 258, reason: 'unknown-kind' }],
+      })
+      expect(warnings).toHaveLength(2)
+      expect(warnings[1]).toMatchObject({ refused: 1, reasons: { 'unknown-kind': 1 } })
     } finally {
       remove()
     }
@@ -578,7 +586,7 @@ describe('refusals', () => {
     })
     expect(await f.witnessed()).toEqual([5, 6])
     const kinds = p.svc.counters().kinds
-    expect(kinds['test.never-heard-of']?.refused).toEqual({ 'unknown-kind': 1 })
+    expect(kinds.unknown?.refused).toEqual({ 'unknown-kind': 1 })
     expect(kinds[NOTE.kind]?.refused).toEqual({ invalid: 1 })
     expect(kinds[SMALL.kind]?.refused).toEqual({ 'too-large': 1 })
     expect(kinds[ABOUT_SESSION.kind]?.refused).toEqual({ invalid: 1 })
