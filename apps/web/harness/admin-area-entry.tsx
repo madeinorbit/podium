@@ -8,7 +8,7 @@
  */
 
 import type { SettingsPage } from '@podium/client-core/ui-state'
-import { type JSX, useState } from 'react'
+import { type JSX, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import { useAdminSections } from '@/features/settings/admin-viewer'
@@ -296,29 +296,31 @@ const groups = SETTINGS_SURFACES.map((surface) => ({
 
 function MachinesStub(): JSX.Element {
   const pool = useWorklistPool()
-  pool?.apply({
-    type: 'replace',
-    rows: [
-      {
-        kind: 'machine',
-        id: 'm-1',
-        value: {
+  useEffect(() => {
+    pool?.apply({
+      type: 'replace',
+      rows: [
+        {
+          kind: 'machine',
           id: 'm-1',
-          name: 'alice-desk',
-          custodian: 'alice',
-          loggedOutHarnesses: [],
-          grants: [
-            {
-              grantee: 'bob',
-              verb: 'use',
-              grantedAt: '2026-11-08T10:00:00.000Z',
-              grantedBy: 'alice',
-            },
-          ],
+          value: {
+            id: 'm-1',
+            name: 'alice-desk',
+            custodian: 'alice',
+            loggedOutHarnesses: [],
+            grants: [
+              {
+                grantee: 'bob',
+                verb: 'use',
+                grantedAt: '2026-11-08T10:00:00.000Z',
+                grantedBy: 'alice',
+              },
+            ],
+          },
         },
-      },
-    ],
-  })
+      ],
+    })
+  }, [pool])
   return (
     <section>
       <h3 className="settings-h mb-1.5">Machines</h3>
