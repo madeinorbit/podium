@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import WebSocket from 'ws'
-import type { HostRefusal } from './workspace-host'
+import type { Hosted, HostRefusal, HoldReason, WorkspaceHost } from './workspace-host'
 
 const { startServer } = await import('./server')
 const { startSyncProcess } = await import('./sync-process')
@@ -55,6 +55,26 @@ const until = async (check: () => boolean, what: string, timeoutMs = 10_000): Pr
   }
 }
 
+/** Retry the same queued or running load within the fixture's setup/test budget. */
+async function acquire<C extends Hosted>(
+  host: WorkspaceHost<C>,
+  id: WorkspaceId,
+  why: HoldReason,
+  refused: string[] = [],
+) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    try {
+      return await host.acquire(id, why)
+    } catch (error) {
+      const code = (error as HostRefusal).code
+      refused.push(code)
+      if (code !== 'workspace_loading' || Date.now() >= deadline) throw error
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+  }
+}
+
 for (const engine of ['sqlite', 'pg'] as const) {
   describe(`a hosted process with small workspace limits (${engine})`, () => {
     const prior = {
@@ -79,19 +99,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
       if (!host) throw new Error('this process has no live host')
       return host
     }
-    /** A live hold, asked again while the load it waits for is still queued or running. */
-    const acquireLive = async (id: WorkspaceId, refused: string[] = []) => {
-      for (;;) {
-        try {
-          return await live().acquire(id, 'client-socket')
-        } catch (error) {
-          const code = (error as HostRefusal).code
-          refused.push(code)
-          if (code !== 'workspace_loading') throw error
-          await new Promise((resolve) => setTimeout(resolve, 20))
-        }
-      }
-    }
+    const acquireLive = (id: WorkspaceId, refused: string[] = []) =>
+      acquire(live(), id, 'client-socket', refused)
     /** Drain every live workspace, then every data composition once no live one holds it. */
     const dropAll = async () => {
       for (const id of live().loadedIds()) await live().drain(id, 'moved')
@@ -137,7 +146,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // Each workspace's first data load writes its one-time identity import marks; done here,
       // a refused dial later writes nothing.
       for (const id of IDS) {
-        const held = await server.hosts.data.acquire(id, 'request')
+        const held = await acquire(server.hosts.data, id, 'request')
         held.release({ linger: false })
       }
       await dropAll()
