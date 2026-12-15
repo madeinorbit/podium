@@ -2,6 +2,7 @@ import { addSink } from '@podium/logger'
 import { asMachineId, asSessionId } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
   ClientPtyInputMetadata,
@@ -145,7 +146,7 @@ describe('SocketHub', () => {
       type: 'hello',
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: ['topics.v1', 'sync.http.v1'],
+      caps: ['topics.v1', 'sync.http.v1', CAP_TERMINAL_INPUT_RECEIPTS_V1],
       wireVersion: CLIENT_WIRE_VERSION,
       wireVersionMin: MIN_CLIENT_WIRE_VERSION,
     })
@@ -195,11 +196,7 @@ describe('SocketHub', () => {
     const beforeAck = '\u001b[200~é'
     conn.sendInput(beforeAck)
     expect(sock.binarySent).toHaveLength(0)
-    expect(sock.parsed()).toContainEqual({
-      type: 'input',
-      sessionId: 's1',
-      data: b64Bytes(...utf8(beforeAck)),
-    })
+    expect(sock.parsed().some((message) => message.type === 'input')).toBe(false)
 
     // Input acknowledgement is independent of output: this welcome grants only
     // input, yet the client must switch the input path to the binary envelope.
@@ -209,8 +206,8 @@ describe('SocketHub', () => {
       clientId: 'c0',
       caps: [CAP_TERMINAL_INPUT_BINARY_V1],
     })
-    const inputs = ['\u0000\u001b[200~é💩', 'paste\nblock', '\r']
-    for (const input of inputs) conn.sendInput(input)
+    const inputs = [beforeAck, '\u0000\u001b[200~é💩', 'paste\nblock', '\r']
+    for (const input of inputs.slice(1)) conn.sendInput(input)
 
     expect(sock.binarySent).toHaveLength(inputs.length)
     const decoded = sock.binarySent.map((frame) =>
@@ -498,6 +495,7 @@ describe('SessionConnection (hub-backed)', () => {
     const { sock, hub } = setup()
     hub.connect()
     sock.open()
+    sock.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0' })
     const conn = hub.attach(asSessionId('s1'))
     conn.sendInput('x')
     conn.sendViewportRequest({
@@ -1123,6 +1121,8 @@ describe('reattach + offline input queue', () => {
     expect(sockets[0]?.parsed().some((m) => m.type === 'input')).toBe(false)
     vi.advanceTimersByTime(30_000)
     sockets[1]?.open()
+    expect(sockets[1]?.parsed().some((m) => m.type === 'input')).toBe(false)
+    sockets[1]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c1' })
     const inputs = sockets[1]?.parsed().filter((m) => m.type === 'input')
     expect(inputs).toEqual([
       { type: 'input', sessionId: 's1', data: b64('a') },
@@ -1130,7 +1130,7 @@ describe('reattach + offline input queue', () => {
     ])
   })
 
-  it('downgrades input on reconnect until the new welcome acknowledges it', () => {
+  it('waits for the new welcome before encoding queued input after reconnect', () => {
     vi.useFakeTimers()
     const sockets: BinaryInputSocket[] = []
     const hub = new SocketHub({
@@ -1159,12 +1159,13 @@ describe('reattach + offline input queue', () => {
     vi.advanceTimersByTime(30_000)
     sockets[1]?.open()
     expect(sockets[1]?.binarySent).toHaveLength(0)
+    expect(sockets[1]?.parsed().some((message) => message.type === 'input')).toBe(false)
+    sockets[1]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c1', caps: [] })
     expect(sockets[1]?.parsed().filter((message) => message.type === 'input')).toEqual([
       { type: 'input', sessionId: 's1', data: b64('paste') },
       { type: 'input', sessionId: 's1', data: b64('\r') },
     ])
 
-    sockets[1]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c1', caps: [] })
     conn.sendInput('after-downgrade')
     expect(sockets[1]?.binarySent).toHaveLength(0)
     expect(sockets[1]?.parsed()).toContainEqual({
