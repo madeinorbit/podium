@@ -2506,6 +2506,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "a clock read (Date.now unless a test passes its own) for the report record's and the parked report's timestamps; a rollback publishes no observation outside this process",
   },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.key': {
+    kind: 'contained',
+    why: 'A value kind purely computes its daemon key from the supplied value or removal body; it performs no I/O and publishes nothing (POD-8225).',
+  },
   'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.apply': {
     kind: 'opaque',
     why: "a report kind's save, run by the machine report mechanism inside the batch's transaction with that transaction's store, after the mechanism checked the report's number, shape, size and ownership: a throw rolls the batch back and the report is parked. By contract it only writes to the database; what follows from the report runs in the kind's `afterCommit`, after the commit. The body is the feature's (`modules/machine-reports/definitions.ts` binds each kind to the feature that owns the record), analysed where the feature writes it down.",

@@ -77,7 +77,7 @@ export interface ReportKindDefinition<
    * judged without loading it. `any`: every session of this machine.
    */
   readonly loads?: 'running' | 'any'
-  /** Value kinds: the same key the daemon uses, also for the removal body. */
+  /** Value kinds: purely compute the daemon's key from a value or removal body, without I/O. */
   key?(body: z.infer<Spec['body']> | MachineReportSpecRemoval<Spec>): string
   /** Save one report. Exactly one of `apply` and `applyMany` is given. */
   apply?(body: z.infer<Spec['body']>, ctx: MachineReportApplyContext<Ports>): Promise<Result>
