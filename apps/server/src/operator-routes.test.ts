@@ -447,7 +447,7 @@ describe('the operator suspension routes (POD-8490)', () => {
     await change('deletion', 'DELETE', true)
     await change('drain', 'POST', true)
     const events = await executeRaw(
-      store.database.queries.db.all<{ event: string; by: string; detail: string | null }>(
+      store.database.queries.rootDb.all<{ event: string; by: string; detail: string | null }>(
         sql`SELECT event, "by", detail FROM workspace_lifecycle_events WHERE workspace_id = ${id}`,
       ),
     )

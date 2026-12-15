@@ -48,20 +48,29 @@ const row = (command: string, ageDays: number): SettingsAuditRow => ({
 
 describe('the retention of the security trail (acceptance 5)', () => {
   it('prunes a batch in one statement at both small and large history sizes', async () => {
-    await expectConstantStatements<SessionStore>({
-      name: 'bounded audit retention',
-      sizes: [5, 25],
-      setup: async (size) => {
-        const fixture = await openTestStore(':memory:')
-        for (let n = 0; n < size; n++) await fixture.settingsAudit.append(row(`members.expired${n}`, 600))
-        return fixture
+    await expectConstantStatements<SessionStore>(
+      {
+        name: 'bounded audit retention',
+        sizes: [5, 25],
+        setup: async (size) => {
+          const fixture = await openTestStore(':memory:')
+          for (let n = 0; n < size; n++)
+            await fixture.settingsAudit.append(row(`members.expired${n}`, 600))
+          return fixture
+        },
+        target: (fixture) => fixture,
+        run: (fixture) =>
+          fixture.settingsAudit.pruneOlderThan(
+            new Date(NOW - SETTINGS_AUDIT_MAX_AGE_DAYS * DAY_MS).toISOString(),
+            5_000,
+          ),
+        check: (count, _fixture, size) => {
+          expect(count).toBe(size)
+        },
+        teardown: (fixture) => fixture.close(),
       },
-      target: (fixture) => fixture,
-      run: (fixture) => fixture.settingsAudit.pruneOlderThan(
-        new Date(NOW - SETTINGS_AUDIT_MAX_AGE_DAYS * DAY_MS).toISOString(), 5_000),
-      check: (count, _fixture, size) => { expect(count).toBe(size) },
-      teardown: (fixture) => fixture.close(),
-    }, 1)
+      1,
+    )
   })
 
   it('keeps 400 days', () => {
@@ -135,22 +144,45 @@ describe('the trail cannot be edited (acceptance 7)', () => {
     await store.settingsAudit.append(row('members.protected', 0))
     await store.database.workspaceLifecycle.provision(store.workspaceId)
     const db = store.database.queries.rootDb
-    await expect(executeRaw(db.all(sql`UPDATE settings_audit_events SET command = 'forged'
-      WHERE workspace_id = ${store.workspaceId}`))).rejects.toThrow(/immutable|append-only/)
-    await expect(executeRaw(db.all(sql`UPDATE workspace_lifecycle_events SET "by" = 'forged'
-      WHERE workspace_id = ${store.workspaceId}`))).rejects.toThrow(/immutable|append-only/)
-    await expect(executeRaw(db.all(sql`DELETE FROM workspace_lifecycle_events
-      WHERE workspace_id = ${store.workspaceId}`))).rejects.toThrow(/immutable|append-only/)
+    await expect(
+      executeRaw(
+        db.all(sql`UPDATE settings_audit_events SET command = 'forged'
+      WHERE workspace_id = ${store.workspaceId}`),
+      ),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/immutable|append-only/) } })
+    await expect(
+      executeRaw(
+        db.all(sql`UPDATE workspace_lifecycle_events SET "by" = 'forged'
+      WHERE workspace_id = ${store.workspaceId}`),
+      ),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/immutable|append-only/) } })
+    await expect(
+      executeRaw(
+        db.all(sql`DELETE FROM workspace_lifecycle_events
+      WHERE workspace_id = ${store.workspaceId}`),
+      ),
+    ).rejects.toMatchObject({ cause: { message: expect.stringMatching(/immutable|append-only/) } })
   })
 
-  it.skipIf(testStoreEngine() === 'pg')('SQLite refuses deletion of a recent event outside workspace purge', async () => {
-    store = await openTestStore(':memory:')
-    await store.settingsAudit.append(row('members.protected', 0))
-    const db = store.database.queries.rootDb
-    await expect(executeRaw(db.all(sql`DELETE FROM settings_audit_events
-      WHERE workspace_id = ${store.workspaceId}`))).rejects.toThrow('settings audit events are retained')
-    expect((await store.settingsAudit.list(10_000)).some((event) => event.command === 'members.protected')).toBe(true)
-  })
+  it.skipIf(testStoreEngine() === 'pg')(
+    'SQLite refuses deletion of a recent event outside workspace purge',
+    async () => {
+      store = await openTestStore(':memory:')
+      await store.settingsAudit.append(row('members.protected', 0))
+      const db = store.database.queries.rootDb
+      await expect(
+        executeRaw(
+          db.all(sql`DELETE FROM settings_audit_events
+      WHERE workspace_id = ${store.workspaceId}`),
+        ),
+      ).rejects.toMatchObject({ cause: { message: 'settings audit events are retained' } })
+      expect(
+        (await store.settingsAudit.list(10_000)).some(
+          (event) => event.command === 'members.protected',
+        ),
+      ).toBe(true)
+    },
+  )
 
   it('the repository has no update or delete but the retention', () => {
     const methods = Object.getOwnPropertyNames(SettingsAuditRepository.prototype).filter(

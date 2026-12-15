@@ -49,7 +49,7 @@ const B = 'ws_log_ctx_b'
 const P = 0
 const M = 1
 const W = 2
-const TOKEN = 'core-test-operator-token'
+const TOKEN = 'core-test-operator-token-with-32-characters'
 
 const ATTACHED = 'daemon attached — the machine is now online'
 const MALFORMED = 'dropped a malformed frame'
@@ -163,7 +163,7 @@ test.each(
     [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`,
     [ON_DEMAND_IDLE_DROP_MS_ENV]: '60000',
     [CORE_TEST_LOG_RECORDS_ENV]: '1',
-    PODIUM_OPERATOR_TOKEN: TOKEN,
+    PODIUM_OPERATOR_TOKENS: JSON.stringify({ test_operator: TOKEN }),
   }
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 3,
