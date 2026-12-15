@@ -17,7 +17,10 @@ export async function openCoreTestSharedIdentity(location: string) {
     const { expiryCreated: _localDeadline, ...port } = store.identityDatabase()
     const core = await createIdentityCore({
       database: port,
-      secret: await store.secrets.identitySigningSecret(),
+      // The hosted identity key belongs to the platform, independently of a
+      // Podium installation's outside vault key. Keep this test-only key stable
+      // across Core processes and restarts, including a deliberately locked vault.
+      secret: 'shared-core-identity-fixture-signing-key',
       loginMethods: { password: true },
       mail: null,
       selfSignUp: false,

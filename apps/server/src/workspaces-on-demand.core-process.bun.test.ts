@@ -892,7 +892,13 @@ test.each(
     flag: 'wx',
     mode: 0o600,
   })
-  const env = { [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`, [ON_DEMAND_IDLE_DROP_MS_ENV]: '60000' }
+  const env = {
+    [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`,
+    [ON_DEMAND_IDLE_DROP_MS_ENV]: '60000',
+    // Platform identity remains usable while this process cannot open A's
+    // workspace vault. A self-built identity would need the locked install key.
+    [CORE_SHARED_IDENTITY_ENV]: '1',
+  }
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 2,
     sqliteProcesses: 2,
