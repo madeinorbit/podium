@@ -162,8 +162,12 @@ export class TerminalView {
   // Safari/Firefox reject gesture-less writeText (Chromium too when the
   // clipboard-write permission is denied); the execCommand fallback needs a
   // gesture as well. So the payload is held here and completed inside the next
-  // real gesture on the pane (the copy chord, or a prompt mouseup/keydown).
+  // real gesture on the pane, while the original request is still fresh.
   private pendingCopy: { text: string; at: number } | null = null
+  private clipboardInputAt: number | undefined
+  private clipboardAttempt = 0
+  private clipboardFallback = false
+  private clipboardNotice: { el: HTMLElement; timer: ReturnType<typeof setTimeout> } | null = null
 
   constructor(opts: TerminalViewOptions = {}) {
     this.diagnostics = opts.diagnostics
@@ -231,6 +235,9 @@ export class TerminalView {
     // via OSC 52") while the payload is silently dropped. Write-only: clipboard
     // READ queries ('?') are ignored, an agent must never see the user's clipboard.
     this.term.parser.registerOscHandler(52, (data) => {
+      // Output is untrusted, including replayed output. Focus alone is not copy
+      // intent: require recent real input on this terminal before even decoding.
+      if (!this.canCopyFromTerminal()) return true
       const text = decodeOsc52(data)
       if (text) void this.copyText(text)
       return true
@@ -742,19 +749,57 @@ export class TerminalView {
    * Plain Ctrl+C is left alone so it still sends SIGINT to the agent.
    */
   private wireClipboard(el: HTMLElement): void {
+    const recordInput = (event: Event): void => {
+      if (event.isTrusted && this.hasClipboardFocus()) this.clipboardInputAt = performance.now()
+    }
+    const inputEvents = [
+      'keydown',
+      'input',
+      'paste',
+      'pointerdown',
+      'pointerup',
+      'mouseup',
+      'touchend',
+    ]
+    for (const type of inputEvents) el.addEventListener(type, recordInput, true)
+    const clearIntent = (): void => {
+      this.clipboardInputAt = undefined
+      this.pendingCopy = null
+      this.clipboardAttempt += 1
+    }
+    const onFocusOut = (): void => {
+      // execCommand temporarily selects a helper textarea and restores focus
+      // synchronously; that internal focus move must not invalidate its retry.
+      if (!this.clipboardFallback) clearIntent()
+    }
+    const doc = el.ownerDocument
+    const win = doc.defaultView
+    el.addEventListener('focusout', onFocusOut)
+    win?.addEventListener('blur', clearIntent)
+    doc.addEventListener('visibilitychange', clearIntent)
+    this.cleanup.push(() => {
+      for (const type of inputEvents) el.removeEventListener(type, recordInput, true)
+      el.removeEventListener('focusout', onFocusOut)
+      win?.removeEventListener('blur', clearIntent)
+      doc.removeEventListener('visibilitychange', clearIntent)
+      clearIntent()
+      this.clearClipboardNotice()
+    })
+
     const copySelection = (): void => {
       const text = this.term.getSelection()
       if (text) void writeClipboard(text)
     }
 
-    const onMouseUp = (): void => {
+    const onMouseUp = (event: MouseEvent): void => {
+      if (!event.isTrusted) return
       if (this.term.hasSelection()) copySelection()
       // No xterm selection = the app owns the mouse (Claude Code's mouse mode).
       // Its OSC 52 lands ~a round-trip AFTER the selecting drag's mouseup, so a
       // failed write is completed by the user's next click/drag on the pane —
       // but only a FRESH payload: an old one must not clobber whatever the user
       // copied elsewhere since.
-      else this.flushPendingCopy(PENDING_COPY_FRESH_MS)
+      else this.flushPendingCopy()
     }
     el.addEventListener('mouseup', onMouseUp)
     this.cleanup.push(() => el.removeEventListener('mouseup', onMouseUp))
@@ -811,7 +856,7 @@ export class TerminalView {
       // Without one, the chord still means "copy": in mouse-mode apps (native
       // claude panes) the selection lives in the APP, which already announced it
       // via OSC 52 — if that write failed for want of a gesture, THIS keydown is
-      // the gesture; complete it (explicit copy intent, so no freshness bound).
+      // the gesture; complete it while the original request is still fresh.
       // preventDefault, not just `return false`: returning false only skips
       // xterm's handling — the BROWSER default still runs (Ctrl+Shift+C is
       // Chrome's DevTools inspect-element shortcut; Cmd+C is the native copy,
@@ -822,7 +867,7 @@ export class TerminalView {
           copySelection()
           return false
         }
-        if (this.pendingCopy) {
+        if (ev.isTrusted && this.pendingCopy) {
           ev.preventDefault()
           this.flushPendingCopy()
           return false
@@ -833,25 +878,84 @@ export class TerminalView {
     })
   }
 
+  private hasClipboardFocus(): boolean {
+    const doc = this.host?.ownerDocument
+    return (
+      !!doc &&
+      doc.visibilityState === 'visible' &&
+      doc.hasFocus() &&
+      doc.activeElement === this.term.textarea
+    )
+  }
+
+  private canCopyFromTerminal(): boolean {
+    if (this.disposed || !this.hasClipboardFocus() || this.clipboardInputAt === undefined)
+      return false
+    const age = performance.now() - this.clipboardInputAt
+    return age >= 0 && age <= OSC52_INPUT_WINDOW_MS
+  }
+
+  private copyWithFallback(text: string): boolean {
+    this.clipboardFallback = true
+    try {
+      return legacyCopy(text)
+    } finally {
+      this.clipboardFallback = false
+    }
+  }
+
   /** Write app-initiated copy text (OSC 52) to the clipboard; when the browser
    *  refuses the gesture-less write, hold the payload for a gesture to flush. */
   private async copyText(text: string): Promise<void> {
+    const attempt = ++this.clipboardAttempt
+    const at = performance.now()
+    const allowed = (): boolean => attempt === this.clipboardAttempt && this.canCopyFromTerminal()
     this.pendingCopy = null
-    if (!(await writeClipboard(text))) this.pendingCopy = { text, at: Date.now() }
+    const copied = await writeClipboard(text, () => allowed() && this.copyWithFallback(text))
+    if (copied) this.showClipboardNotice(text)
+    else if (allowed()) this.pendingCopy = { text, at }
   }
 
   /** Complete a held OSC 52 write. MUST be called from inside a user-gesture
    *  event handler — the synchronous execCommand path is what every browser
-   *  permits there. `maxAgeMs` bounds how stale a payload an implicit gesture
-   *  (click/keydown) may flush; omit it for explicit copy intent (the chord). */
-  private flushPendingCopy(maxAgeMs?: number): void {
+   *  permits there. Even explicit copy intent cannot revive a stale payload. */
+  private flushPendingCopy(): void {
     const pending = this.pendingCopy
     if (!pending) return
-    if (maxAgeMs !== undefined && Date.now() - pending.at > maxAgeMs) {
+    const age = performance.now() - pending.at
+    if (!this.canCopyFromTerminal() || age < 0 || age > OSC52_INPUT_WINDOW_MS) {
       this.pendingCopy = null // stale — drop rather than clobber the clipboard
       return
     }
-    if (legacyCopy(pending.text)) this.pendingCopy = null
+    if (this.copyWithFallback(pending.text)) {
+      this.pendingCopy = null
+      this.showClipboardNotice(pending.text)
+    }
+  }
+
+  private clearClipboardNotice(): void {
+    if (!this.clipboardNotice) return
+    clearTimeout(this.clipboardNotice.timer)
+    this.clipboardNotice.el.remove()
+    this.clipboardNotice = null
+  }
+
+  private showClipboardNotice(text: string): void {
+    const doc = this.host?.ownerDocument
+    if (this.disposed || !doc?.body) return
+    this.clearClipboardNotice()
+    const el = doc.createElement('div')
+    el.setAttribute('role', 'status')
+    el.setAttribute('data-terminal-clipboard-notice', '')
+    el.textContent = `Terminal copied ${Array.from(text).length} characters`
+    el.style.cssText =
+      'position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));' +
+      'transform:translateX(-50%);z-index:2147483647;max-width:calc(100vw - 32px);' +
+      'pointer-events:none;padding:12px 16px;border-radius:12px;background:#16161c;' +
+      'border:1px solid #3a3a46;box-shadow:0 12px 40px rgba(0,0,0,0.5);' +
+      'color:#d7d7e0;font:13px ui-sans-serif,system-ui,sans-serif'
+    doc.body.appendChild(el)
+    this.clipboardNotice = { el, timer: setTimeout(() => this.clearClipboardNotice(), 4_000) }
   }
 
   /** Insert text at the prompt as if pasted — honors the app's bracketed-paste
@@ -981,11 +1085,9 @@ function gpuEnabled(): boolean {
   return true
 }
 
-/** How stale a failed OSC 52 payload may be for an IMPLICIT gesture (a click or
- *  keystroke on the pane) to still flush it. Long enough for "select, then
- *  click/type to finish the copy"; short enough that a payload the user has
- *  moved on from never silently replaces a clipboard they filled elsewhere. */
-const PENDING_COPY_FRESH_MS = 30_000
+/** Permit a remote copy only shortly after real input on the focused terminal. */
+const OSC52_INPUT_WINDOW_MS = 5_000
+const OSC52_MAX_BYTES = 64 * 1024
 
 /**
  * Decode one OSC 52 payload: `<Pc>;<base64>` where Pc names the target
@@ -1000,11 +1102,11 @@ export function decodeOsc52(data: string): string | null {
   // '?' asks the terminal to REPLY with the clipboard contents — never answer
   // (an agent could silently read whatever the user last copied).
   if (payload === '?') return null
-  // Bound the payload: a runaway/malformed sequence must not balloon memory.
-  // 1 MiB of base64 ≈ 750 KiB of text, far beyond any legitimate copy.
-  if (payload.length > 1_048_576) return null
+  // Bound both the encoded allocation and decoded UTF-8 bytes before copying.
+  if (payload.length > Math.ceil(OSC52_MAX_BYTES / 3) * 4) return null
   try {
     const bin = atob(payload)
+    if (bin.length > OSC52_MAX_BYTES) return null
     const bytes = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
     return new TextDecoder().decode(bytes) || null
@@ -1015,7 +1117,10 @@ export function decodeOsc52(data: string): string | null {
 
 /** Returns whether the text reached the clipboard — false means the caller
  *  should retry inside a user gesture (see pendingCopy). */
-async function writeClipboard(text: string): Promise<boolean> {
+async function writeClipboard(
+  text: string,
+  fallback = (): boolean => legacyCopy(text),
+): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -1024,7 +1129,7 @@ async function writeClipboard(text: string): Promise<boolean> {
   } catch {
     // fall through to the execCommand path (e.g. non-secure context / no permission)
   }
-  return legacyCopy(text)
+  return fallback()
 }
 
 async function readClipboard(): Promise<string> {
