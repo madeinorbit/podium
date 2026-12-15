@@ -61,11 +61,18 @@ for (const engine of ['sqlite', 'pg'] as const) {
       })
     /** A bound request of the workspace: it loads the workspace's data composition. */
     const requestIn = async (workspaceId: string) => {
-      const response = await fetch(`${origin()}/sync/bootstrap`, {
-        headers: { 'x-forwarded-proto': 'https', 'Podium-Workspace-Id': workspaceId },
-      })
-      await response.text()
-      return response.status
+      // Keep the fixture loaded through the request, then give the operator
+      // assertions an idle window even when the member edge admits nobody.
+      const hold = await server.hosts.data.acquire(asWorkspaceId(workspaceId), 'request')
+      try {
+        const response = await fetch(`${origin()}/sync/bootstrap`, {
+          headers: { 'x-forwarded-proto': 'https', 'Podium-Workspace-Id': workspaceId },
+        })
+        await response.text()
+        return response.status
+      } finally {
+        hold.release()
+      }
     }
 
     beforeAll(async () => {

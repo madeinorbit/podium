@@ -146,9 +146,11 @@ describe('the trail cannot be edited (acceptance 7)', () => {
     const db = store.database.queries.rootDb
     // The self-hosted migration already provisioned its state, so provision()
     // need not append an event. Seed a fact for SQLite's row triggers to see.
-    await executeRaw(db.run(sql`INSERT INTO workspace_lifecycle_events
+    await executeRaw(
+      db.run(sql`INSERT INTO workspace_lifecycle_events
       (workspace_id, id, at, event, "by")
-      VALUES (${store.workspaceId}, 'audit-engine-fixture', 0, 'provisioned', 'service')`))
+      VALUES (${store.workspaceId}, 'audit-engine-fixture', 0, 'provisioned', 'service')`),
+    )
     await expect(
       executeRaw(
         db.all(sql`UPDATE settings_audit_events SET command = 'forged'
