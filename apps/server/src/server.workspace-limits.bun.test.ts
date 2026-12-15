@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import WebSocket from 'ws'
-import type { Hosted, HostRefusal, HoldReason, WorkspaceHost } from './workspace-host'
+import type { HoldReason, Hosted, HostRefusal, WorkspaceHost } from './workspace-host'
 
 const { startServer } = await import('./server')
 const { startSyncProcess } = await import('./sync-process')

@@ -89,7 +89,8 @@ export interface WorkspaceHold<C> {
 
 /**
  * Why a hold is taken. `'live'` is the hold a live composition keeps on its data composition
- * for as long as it lives; it is never waited for and never broken by a drain.
+ * for as long as it lives; it is never waited for and never broken by a drain. Acquiring it
+ * is part of the live load, which continues after its callers' load waits expire.
  */
 export type HoldReason =
   | 'client-socket'
@@ -208,7 +209,8 @@ export interface WorkspaceHostOptions<C extends Hosted> {
   loadConcurrency?: number
   /**
    * How long one acquire waits for a load (queued or running) or a close in progress before it
-   * is refused `workspace_loading`. Absent: as long as it takes.
+   * is refused `workspace_loading`. Internal `'live'` holds wait for the data load to finish,
+   * even when a caller of the live load gave up. Absent: as long as it takes.
    */
   loadWaitMs?: number
   /** At most this many workspaces in the host, `permanent` ones not counted. Absent: no limit. */
@@ -331,7 +333,10 @@ export class WorkspaceHost<C extends Hosted> {
 
   private async acquireOnce(id: WorkspaceId, why: HoldReason): Promise<WorkspaceHold<C>> {
     // ONE WAIT PER ACQUIRE (POD-8093): the load, a close in progress, or both, together.
-    const deadline = this.loadWaitMs === undefined ? undefined : this.clock.now() + this.loadWaitMs
+    const deadline =
+      why === 'live' || this.loadWaitMs === undefined
+        ? undefined
+        : this.clock.now() + this.loadWaitMs
     for (;;) {
       if (this.closing !== undefined) throw new HostRefusal('workspace_moving', id)
       const entry = this.entries.get(id)
@@ -341,8 +346,8 @@ export class WorkspaceHost<C extends Hosted> {
           if (this.clock.now() < until) throw new HostRefusal('workspace_unavailable', id)
           this.failedUntil.delete(id)
         }
-        if (why !== 'permanent') this.makeRoom(id)
-        this.startLoad(id)
+        const evicted = why === 'permanent' ? undefined : this.makeRoom(id)
+        this.startLoad(id, evicted)
         continue
       }
       if (entry.state === 'serving') return this.hold(entry, why)
@@ -387,9 +392,10 @@ export class WorkspaceHost<C extends Hosted> {
   /**
    * THE CAPACITY (POD-8093): a new workspace past `maxLoaded` takes the place of the idle one
    * that idled longest (no hold, waiting for its idle time), else is refused. Entries held
-   * `permanent` and entries closing do not count.
+   * `permanent` and entries closing do not count. The replacement waits for the evicted
+   * composition to release its resources before it loads.
    */
-  private makeRoom(id: WorkspaceId): void {
+  private makeRoom(id: WorkspaceId): Promise<void> | undefined {
     if (this.maxLoaded === undefined) return
     let counted = 0
     let idlest: Entry<C> | undefined
@@ -406,7 +412,7 @@ export class WorkspaceHost<C extends Hosted> {
     }
     if (counted < this.maxLoaded) return
     if (idlest === undefined) throw new HostRefusal('server_at_capacity', id)
-    void this.closeEntry(idlest, 'idle')
+    return this.closeEntry(idlest, 'idle')
   }
 
   /** Wait for a place in the load gate; give it back with {@link leaveGate}. */
@@ -568,10 +574,13 @@ export class WorkspaceHost<C extends Hosted> {
     }
   }
 
-  private startLoad(id: WorkspaceId): void {
+  private startLoad(id: WorkspaceId, evicted?: Promise<void>): void {
     // THE LOAD IS THE WORKSPACE'S WORK (POD-8104): its records, and those of every timer and
     // subscription the composition starts, name it, whoever's call caused the load.
     const loading = runWithLogContext({ workspaceId: id }, async (): Promise<C> => {
+      // Reserve capacity now, but let the evicted composition release its resources first:
+      // a live composition still holds its data composition until its close finishes.
+      if (evicted !== undefined) await evicted
       // THE GATE (POD-8093): the whole load, the existence check included, holds one place.
       await this.enterGate()
       entry.loadStartedAt = this.clock.now()
