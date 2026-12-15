@@ -5,18 +5,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asWorkspaceId, type ServerReadiness } from '@podium/model'
 import { type ServerHandle, startServer } from './server'
-import { serverCapabilities, type ServerMode } from './server-mode'
+import { type ServerMode, serverCapabilities } from './server-mode'
 import { DATABASE_URL_ENV, StoreDatabase, storeLocation } from './store'
 import { currentQueryRoute } from './store/executor/query-tags'
 import { probeStatements } from './store/executor/statement-probe'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 
-const WORKSPACES = Array.from({ length: 6 }, (_, index) =>
-  asWorkspaceId(`ws_readiness_${index}`),
-)
-const A = WORKSPACES[0]!
-const B = WORKSPACES[1]!
+const A = asWorkspaceId('ws_readiness_0')
+const B = asWorkspaceId('ws_readiness_1')
+const WORKSPACES = [
+  A,
+  B,
+  ...Array.from({ length: 4 }, (_, index) => asWorkspaceId(`ws_readiness_${index + 2}`)),
+]
 const MACHINE = asMachineId('readiness-machine')
 const HOLDER = 'readiness-holder'
 const ENV_KEYS = [
@@ -111,11 +113,15 @@ for (const engine of ['sqlite', 'pg'] as const) {
       try {
         for (const count of [0, 1, WORKSPACES.length]) {
           while (holds.length < count) {
-            holds.push(await server.hosts.data.acquire(WORKSPACES[holds.length]!, 'request'))
+            const id = WORKSPACES[holds.length]
+            if (!id) throw new Error('the readiness fixture is missing a workspace')
+            holds.push(await server.hosts.data.acquire(id, 'request'))
           }
           expect(server.hosts.data.loadedIds()).toHaveLength(count)
           const result = await f.read()
-          console.log(`READINESS_STATEMENTS ${JSON.stringify({ engine, loaded: count, statements: result.statements.length, state: result.body.state })}`)
+          console.log(
+            `READINESS_STATEMENTS ${JSON.stringify({ engine, loaded: count, statements: result.statements.length, state: result.body.state })}`,
+          )
           results.push(result)
         }
         expect(results.map((result) => result.statements.length)).toEqual([0, 0, 0])
@@ -137,7 +143,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
         const email = 'readiness-member@example.com'
         const password = 'readiness password 1'
         await identity.memberships.adopt({
-          by: 'setup', role: 'admin', status: 'active',
+          by: 'setup',
+          role: 'admin',
+          status: 'active',
           account: { kind: 'new', name: 'Readiness member', email, password },
         })
         const issued = await identity.core.signIn.password(
@@ -145,18 +153,28 @@ for (const engine of ['sqlite', 'pg'] as const) {
           httpsFacts(),
         )
         if ('refused' in issued) throw new Error(`sign-in refused: ${issued.refused}`)
-        const headers = { cookie: cookieOf(issued), 'x-forwarded-proto': 'https', 'Podium-Workspace-Id': A }
+        const headers = {
+          cookie: cookieOf(issued),
+          'x-forwarded-proto': 'https',
+          'Podium-Workspace-Id': A,
+        }
         expect(await a.workspace.store.machineLinks.machineIds()).toEqual([])
         const anonymousBefore = await f.read()
         const memberBefore = await f.read(headers)
         await b.workspace.store.machineLinks.hold(MACHINE, HOLDER, 'http://127.0.0.1:1', Date.now())
         const anonymousAfter = await f.read()
         const memberAfter = await f.read(headers)
-        console.log(`READINESS_WORKSPACE ${JSON.stringify({ engine, before: memberBefore.body.state, after: memberAfter.body.state })}`)
+        console.log(
+          `READINESS_WORKSPACE ${JSON.stringify({ engine, before: memberBefore.body.state, after: memberAfter.body.state })}`,
+        )
         expect(memberAfter.body).toEqual(memberBefore.body)
         expect(anonymousAfter.body).toEqual(anonymousBefore.body)
         expect(memberAfter.body).toEqual(anonymousAfter.body)
-        expect(memberAfter.statements).toEqual([])
+        expect(
+          [anonymousBefore, memberBefore, anonymousAfter, memberAfter].map(
+            (result) => result.statements.length,
+          ),
+        ).toEqual([0, 0, 0, 0])
         expect(await a.workspace.store.machineLinks.machineIds()).toEqual([])
       } finally {
         await b.workspace.store.machineLinks.release(MACHINE, HOLDER)
@@ -175,7 +193,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const server = f.server()
       const [id] = server.hosts.data.loadedIds()
       if (!id) throw new Error('the installation workspace is not loaded')
-      const store = server.hosts.data.loaded(id)!.store
+      const store = server.hosts.data.loaded(id)?.store
+      if (!store) throw new Error('the installation store is not loaded')
       const before = await f.read()
       expect(before.body).toMatchObject({ state: 'degraded', reason: 'agent_unavailable' })
       expect(before.statements.filter((sql) => sql.includes('machine_links'))).toHaveLength(1)
@@ -187,7 +206,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
       } finally {
         await store.machineLinks.release(MACHINE, HOLDER)
       }
-      expect((await f.read()).body).toMatchObject({ state: 'degraded', reason: 'agent_unavailable' })
+      expect((await f.read()).body).toMatchObject({
+        state: 'degraded',
+        reason: 'agent_unavailable',
+      })
     })
   })
 }
