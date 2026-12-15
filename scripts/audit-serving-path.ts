@@ -251,7 +251,7 @@ export function runChecks(input: AuditInput): Finding[] {
   // ---- 4. the funnel has ONE tail ---------------------------------------
   const funnel = input.read(FUNNEL_FILE)
   const funnelCode = funnel === null ? '' : code(funnel)
-  const deps = funnelCode.match(/export interface WriteFunnelDeps\s*\{([\s\S]*?)^\}/m)?.[1] ?? ''
+  const deps = funnelCode.match(/export interface WriteFunnelDeps\s*\{([\s\S]*?)^\s*\}/m)?.[1] ?? ''
   const fields = [...deps.matchAll(/^\s*(\w+)\??\s*:/gm)].map((match) => match[1]).sort()
   if (
     fields.join(',') !== 'authority,workspaceId' ||
