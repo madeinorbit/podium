@@ -171,6 +171,7 @@ export function PairingCodeDisplay({
   const copyAttempt = useRef(0)
   const copyFeedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new code or command invalidates pending clipboard results and clears feedback for the previous pairing details.
   useEffect(() => {
     copyAttempt.current += 1
     if (copyFeedbackTimer.current) clearTimeout(copyFeedbackTimer.current)
