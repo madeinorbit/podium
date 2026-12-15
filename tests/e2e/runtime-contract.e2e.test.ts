@@ -1,54 +1,23 @@
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
- * THE FLAG-ON LANE for the Agent Runtime contract (POD-1761 W3; plan §6).
- *
- * ---------------------------------------------------------------------------
- * WHAT THIS PROVES THAT NOTHING ELSE DOES
- * ---------------------------------------------------------------------------
- *
- * The conformance corpus drives the driver DIRECTLY, in one process, with a
- * fixture world. That is the right shape for the contract's properties and the
- * wrong shape for the question this file answers: does a turn actually cross the
- * wire? Everything between `SessionRuntimeGateway.send()` and a byte arriving at
- * a PTY is untested by the corpus — the RPC correlator, the `runtimeSendRequest`
- * frame, its plane classification, the daemon's control-registry dispatch, the
- * flag being read at bootstrap, the driver being registered by the spawn path,
- * and the receipt finding its way back to the caller that is waiting on it.
- *
- * So this lane starts a REAL server and a REAL daemon, sets the flag, spawns a
- * session, and drives it through the gateway. The plan's acceptance names this
- * lane specifically, and its absence was a finding against the first landing.
- *
- * ---------------------------------------------------------------------------
- * WHAT IT DELIBERATELY DOES NOT PROVE
- * ---------------------------------------------------------------------------
- *
- * The agent is a fixture TUI, not Claude — the same choice every other e2e here
- * makes, because a real harness is not installable in CI and a test that skips
- * when it is missing proves nothing on the day it matters. The transcript
- * therefore comes from a Claude-shaped JSONL this file writes and a hook this
- * file posts, which is exactly how the daemon learns about a transcript in
- * production: `transcript_path` on a hook payload. That makes the ECHO path real
- * plumbing (tail → `transcriptDelta` → the driver's reset-aware count) and the
- * HOOK path real plumbing (hook ingest → the driver's waiter), while the thing
- * being echoed is ours.
- *
- * `state()`, `transcript.history()` and `snapshot()` are contract verbs with no
- * wire frame (see `packages/protocol/src/messages/runtime.ts`), so they cannot
- * be reached from here at all. The corpus covers them; this file says so rather
- * than implying coverage it does not have.
+ * Real server, daemon and fixture terminal: durable session.deliver commands
+ * carry text to the PTY, and transcript-backed delivery events return by row id.
+ * Interrupt and park use their machine commands too. Driver conformance tests
+ * retain the raw receipt's proof kind and verification-window timing checks.
  */
 
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, asMutationId, asSessionId, firstAdminMemberId } from '@podium/model'
+import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { readOrCreateLocalMachineId, stateDir } from '@podium/runtime/local-machine'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, describe, expect, it } from 'vitest'
 import { type DaemonOptions, startDaemon } from '../../apps/daemon/src/daemon'
 import { getMachineCommand } from '../../apps/server/src/modules/machine-commands'
+import { createInterruptCommand } from '../../apps/server/src/modules/sessions/interrupt-command'
 import type { AppRouter } from '../../apps/server/src/router'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { cookieOf } from '../../apps/server/src/test-support/test-identity'
@@ -151,9 +120,19 @@ async function waitForSessionStatus(
 }
 
 describe('e2e: a session driven through the Agent Runtime contract', () => {
-  it('carries a turn from the server gateway to the PTY and a receipt back', async () => {
+  it('carries a durable turn to the PTY and its transcript outcome back', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'podium-runtime-contract-'))
     const transcriptPath = join(tmp, 'session-transcript.jsonl')
+    const inputPath = join(tmp, 'terminal-input')
+    const recorder = join(tmp, 'record-tui.cjs')
+    writeFileSync(inputPath, '')
+    writeFileSync(recorder, `
+const { appendFileSync } = require('node:fs')
+process.stdout.write('> ')
+if (process.stdin.isTTY) process.stdin.setRawMode(true)
+process.stdin.resume()
+process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, bytes))
+`)
     writeFileSync(transcriptPath, '')
     mkdirSync(join(tmp, 'hooks'), { recursive: true })
 
@@ -168,7 +147,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       machineToken: srv.machineToken,
       machineId: hostMachineId(),
       identityDir: tmp,
-      launch: fixtureLaunch,
+      launch: () => ({ cmd: process.execPath, args: [recorder], cwd: tmp }),
       // A durable process is required for every spawn (POD-4617); `none` is refused.
       backend: 'host',
       discovery: { background: false, cachePath: join(tmp, 'discovery.db'), homeDir: tmp },
@@ -179,6 +158,10 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
 
     const sessions = srv.registry.live.sessions
     const gateway = sessions.runtimeGateway
+    const deliveries: Extract<RuntimeEvent, { t: 'delivery' }>[] = []
+    const stopEvents = gateway.onEvent((_sessionId, event) => {
+      if (event.t === 'delivery') deliveries.push(event)
+    })
     const postHook = (sessionId: string, payload: Record<string, unknown>): Promise<Response> =>
       fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
         method: 'POST',
@@ -220,20 +203,21 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
         cwd: tmp,
       })
 
-      // ---- 1. a send crosses the wire and comes back as a receipt ----------
-      //
-      // NOT `not_running`, which is what a session that never reached a driver
-      // answers — so this single assertion covers the flag, the spawn-path
-      // registration, the frame, its routing and the correlator in one.
-      const first = gateway.send({
-        sessionId,
-        text: 'first turn through the contract',
-        origin: 'human',
-        delivery: 'when-ready',
-      })
-      // The causal accept, posted while the send is still inside its window —
-      // the same ordering production has, where the CLI fires the hook on submit.
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      const queue = async (id: string, text: string) => {
+        expect(await sessions.queueText({
+          writer: sessions.serverWriter,
+          sessionId,
+          text,
+          mutationId: asMutationId(id),
+          delivery: 'when-ready',
+        })).toMatchObject({ ok: true, queued: true })
+      }
+
+      // The command's custody receipt precedes the agent's transcript proof.
+      // Record actual terminal input before supplying that proof.
+      const firstId = 'mut_runtime_contract_first'
+      await queue(firstId, 'first turn through the contract')
+      await waitFor(() => readFileSync(inputPath, 'utf8').includes('first turn through the contract'))
       await postHook(sessionId, {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'native-runtime-contract',
@@ -241,38 +225,27 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
         cwd: tmp,
         prompt: 'first turn through the contract',
       })
-      // What proves it is the program's own history (POD-4819): Claude records
-      // the prompt in its transcript. The hook above only lends its prompt id.
-      appendFileSync(
-        transcriptPath,
-        `${JSON.stringify({
-          type: 'user',
-          uuid: 'u-first-turn',
-          sessionId: 'native-runtime-contract',
-          timestamp: new Date().toISOString(),
-          message: { role: 'user', content: 'first turn through the contract' },
-        })}\n`,
-      )
-      const accepted = await first
-      expect(accepted.outcome).toBe('accepted')
-      if (accepted.outcome !== 'accepted') return
-      // Anchored to the transcript's record of it, not to the hook.
-      expect(accepted.provenBy).toBe('transcript-echo')
-      expect(accepted.deliveredAs).toBe('when-ready')
+      appendFileSync(transcriptPath, `${JSON.stringify({
+        type: 'user',
+        uuid: 'u-first-turn',
+        sessionId: 'native-runtime-contract',
+        timestamp: new Date().toISOString(),
+        message: { role: 'user', content: 'first turn through the contract' },
+      })}\n`)
+      await waitFor(() => deliveries.some(event => event.rowId === firstId && event.outcome === 'delivered'))
+      expect(deliveries.find(event => event.rowId === firstId && event.outcome === 'delivered'))
+        .toMatchObject({ transcriptItem: { id: 'u-first-turn' } })
+      expect(await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
+        `session:${sessionId}`, 'session.deliver',
+      )).toMatchObject({ state: 'succeeded' })
 
-      // End that turn the way Claude does: its answer in the transcript, then
-      // Stop. A when-ready send to a session still working is refused `busy`,
-      // so step 2 starts from an idle session.
-      appendFileSync(
-        transcriptPath,
-        `${JSON.stringify({
-          type: 'assistant',
-          uuid: 'a-first-turn',
-          sessionId: 'native-runtime-contract',
-          timestamp: new Date().toISOString(),
-          message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
-        })}\n`,
-      )
+      appendFileSync(transcriptPath, `${JSON.stringify({
+        type: 'assistant',
+        uuid: 'a-first-turn',
+        sessionId: 'native-runtime-contract',
+        timestamp: new Date().toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+      })}\n`)
       await postHook(sessionId, {
         hook_event_name: 'Stop',
         session_id: 'native-runtime-contract',
@@ -281,88 +254,50 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       })
       await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'idle')
 
-      // ---- 2. no proof inside the window is `unverified`, not a guess -------
-      const unverified = await gateway.send({
-        sessionId,
-        text: 'nothing will confirm this one',
-        origin: 'steward',
-        delivery: 'when-ready',
+      // The server first stores the row durably. Typing without a transcript
+      // confirmation then comes back as unconfirmed, never delivered.
+      const unconfirmedId = 'mut_runtime_contract_unconfirmed'
+      await queue(unconfirmedId, 'nothing will confirm this one')
+      expect((await srv.registry.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId))
+        .toBeGreaterThan(0)
+      await waitFor(() => deliveries.some(event => event.rowId === unconfirmedId && event.outcome === 'failed'))
+      expect(deliveries.find(event => event.rowId === unconfirmedId && event.outcome === 'failed'))
+        .toMatchObject({ cause: 'unconfirmed' })
+      expect(readFileSync(inputPath, 'utf8')).toContain('nothing will confirm this one')
+
+      // A real stop crosses the machine-command plane and types the abort key.
+      await postHook(sessionId, {
+        hook_event_name: 'UserPromptSubmit',
+        session_id: 'native-runtime-contract',
+        transcript_path: transcriptPath,
+        cwd: tmp,
+        prompt: 'a turn to interrupt',
       })
-      expect(unverified.outcome, JSON.stringify(unverified)).toBe('unverified')
-      if (unverified.outcome !== 'unverified') return
-      // The window the driver actually waited — the derived 4.8s ladder, not an
-      // RPC timeout standing in for it.
-      // Measured on the driver's clock since typing, so a timer's overshoot
-      // shows; an RPC timeout would be seconds longer.
-      expect(unverified.verificationWindowMs).toBeGreaterThanOrEqual(4800)
-      expect(unverified.verificationWindowMs).toBeLessThan(6000)
-
-      // ---- 3. `queue` completes on the server and never crosses the wire ----
-      const queued = await gateway.send({
-        writer: sessions.serverWriter,
+      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'working')
+      const stop = await createInterruptCommand(srv.registry.sessionStore, {
         sessionId,
-        text: 'later, durably',
-        origin: 'mail',
-        delivery: 'queue',
+        machineId: asMachineId(hostMachineId()),
       })
-      expect(queued.outcome).toBe('queued')
-      if (queued.outcome !== 'queued') return
-      expect(queued.position).toBeGreaterThan(0)
-      // The durable FIFO is a server table, which is the whole reason this
-      // delivery is answered here: the row survives a daemon restart, a machine
-      // going offline and a parked session, none of which a machine-local queue
-      // could promise.
-      // Counted from the durable queue: the session holds no mirror of it
-      // (POD-6155).
-      expect(
-        (await srv.registry.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0,
-      ).toBeGreaterThan(0)
+      await waitFor(() => readFileSync(inputPath, 'utf8').includes('\u0003'))
+      await postHook(sessionId, {
+        hook_event_name: 'Stop',
+        session_id: 'native-runtime-contract',
+        transcript_path: transcriptPath,
+        cwd: tmp,
+      })
+      await expect.poll(async () => (await getMachineCommand(srv.registry.sessionStore, stop.id))?.state,
+        { timeout: 40_000 }).toBe('succeeded')
+      expect((await getMachineCommand(srv.registry.sessionStore, stop.id))?.result)
+        .toMatchObject({ ended: 'stopped' })
 
-      // ---- 4. interrupt is one machine command the daemon runs ------------
-      //
-      // The gateway creates the stop's `session.interrupt` command (POD-7675); this real daemon
-      // runs it through the driver with its own agent state and reports one result on it.
-      const stop = await gateway.interrupt(sessionId)
-      expect(stop).toMatchObject({ ok: true, commandId: expect.any(String) })
-      if (!('commandId' in stop) || stop.commandId === undefined) return
-      const commandId = stop.commandId
-      await expect
-        .poll(async () => (await getMachineCommand(srv.registry.sessionStore, commandId))?.state, {
-          timeout: 40_000,
-        })
-        .toMatch(/^(succeeded|failed)$/)
-      const ended = await getMachineCommand(srv.registry.sessionStore, commandId)
-      expect(['already', 'stopped', 'refused', 'deadline']).toContain(
-        (ended?.result as { ended?: string } | undefined)?.ended,
-      )
-
-      // ---- 5. hibernate accepts once the harness HAS minted one -------------
-      //
-      // The ref reached the driver on the `session_id` the hooks above carried —
-      // captured as early as the harness allows, which is what
-      // `resumeRefTiming: 'first-turn'` declares — so the same verb that refused
-      // at step 0 now parks the session.
+      // The resume ref was minted by the real hooks. Park now succeeds, and
+      // the daemon confirms that its process ended on the park command.
       expect(await sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
-
-      // ---- 6. a parked session refuses, and says why ------------------------
-      //
-      // ASSERTED ON THE DRIVER, not on the session row. `hibernate` through the
-      // contract is the MACHINE half of the survival table — drop the bridge,
-      // reap the durable host — and the row's `status` is the server's own,
-      // flipped by the server's hibernate command. W4 is what joins the two.
-      // Waiting on the row here would be asserting somebody else's transition
-      // and calling it this one's.
-      const afterPark = await gateway.send({
-        sessionId,
-        text: 'anyone home?',
-        origin: 'steward',
-        delivery: 'when-ready',
-      })
-      expect(afterPark.outcome).toBe('refused')
-      if (afterPark.outcome === 'refused') {
-        expect(afterPark.refusal.reason).toBe('not_running')
-      }
+      await expect.poll(async () => (await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
+        `session:${sessionId}`, 'session.park',
+      ))?.state, { timeout: 40_000 }).toBe('succeeded')
     } finally {
+      stopEvents()
       await daemon.close({ reapSessions: true })
       await srv.close()
       restorePath()
