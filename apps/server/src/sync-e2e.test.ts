@@ -1,11 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { firstAdminMemberId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { startServer } from './server'
+import { cookieOf } from './test-support/test-identity'
 
 // End-to-end over the REAL wiring (docs/spec/oplog-read-path.md §5): a booted
 // server and real WS upgrades through wsServer's hello parse.
@@ -14,6 +16,7 @@ const priorStateDir = process.env.PODIUM_STATE_DIR!
 describe('metadata oplog e2e (live server)', () => {
   let stateDir: string
   let server: Awaited<ReturnType<typeof startServer>>
+  let cookie: string
   const sockets: WebSocket[] = []
 
   beforeAll(async () => {
@@ -26,6 +29,13 @@ describe('metadata oplog e2e (live server)', () => {
       syncChild: 'child',
       port: 0,
     })
+    const admin = await server.registry.sessionStore.users.get(
+      await firstAdminMemberId(server.registry.sessionStore),
+    )
+    if (!admin?.accountId) throw new Error('the feed fixture admin has no account')
+    cookie = cookieOf(await server.identity.core.deviceSignIns.create(
+      admin.accountId, { kind: 'browser' }, 'cookie', { scheme: 'http' },
+    ))
   })
   afterAll(async () => {
     for (const s of sockets) s.close()
@@ -37,6 +47,7 @@ describe('metadata oplog e2e (live server)', () => {
   function connect(caps?: string[]): { inbox: ServerMessage[]; ready: Promise<void> } {
     const ws = new WebSocket(
       `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+      { headers: { Cookie: cookie } },
     )
     sockets.push(ws)
     const inbox: ServerMessage[] = []

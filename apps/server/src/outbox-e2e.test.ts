@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { firstAdminMemberId } from '@podium/model'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { saveConfig } from '@podium/runtime/config'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
@@ -10,6 +11,7 @@ import type { AppRouter } from './router'
 import { startServer } from './server'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { followStart } from './test-support/session-run'
+import { cookieOf } from './test-support/test-identity'
 
 // Outbox write path e2e (docs/spec/outbox-write-path.md §4): idempotent replays
 // over the REAL wiring — a booted server and actual HTTP tRPC, the seams the
@@ -35,10 +37,17 @@ describe('outbox write path e2e (live server)', () => {
       port: 0,
     })
     await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'], linkRows: 'process' })
+    const admin = await server.registry.sessionStore.users.get(
+      await firstAdminMemberId(server.registry.sessionStore),
+    )
+    if (!admin?.accountId) throw new Error('the outbox fixture admin has no account')
+    const cookie = cookieOf(await server.identity.core.deviceSignIns.create(
+      admin.accountId, { kind: 'browser' }, 'cookie', { scheme: 'http' },
+    ))
     trpc = createTRPCClient<AppRouter>({
       links: [
         httpBatchLink({
-          headers: TRPC_REQUEST_HEADERS,
+          headers: { ...TRPC_REQUEST_HEADERS, Cookie: cookie },
           url: `http://127.0.0.1:${server.port}/trpc`,
         }),
       ],
