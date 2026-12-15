@@ -10,7 +10,12 @@
  * caller's own facts, never another member's), and by the member fence, which
  * passes only for the member the server itself resolved.
  */
-import { CLIENT_WIRE_VERSION, MEMBER_FENCE_HEADER, MEMBER_FENCE_PARAM } from '@podium/protocol'
+import {
+  CLIENT_WIRE_VERSION,
+  MEMBER_FENCE_HEADER,
+  MEMBER_FENCE_PARAM,
+  TRPC_REQUEST_HEADERS,
+} from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import {
@@ -35,7 +40,9 @@ const cookieOf = (response: Response): string => {
 }
 
 const get = (path: string, headers: Record<string, string> = {}) =>
-  fetch(new URL(path, f.origin), { headers })
+  fetch(new URL(path, f.origin), {
+    headers: { ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}), ...headers },
+  })
 
 /** Open `/client` with these headers; the outcome of the upgrade, and the socket when it opened. */
 const openSocket = async (
