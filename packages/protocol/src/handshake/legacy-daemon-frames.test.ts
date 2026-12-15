@@ -113,6 +113,29 @@ describe('legacy daemon frames ride the permanent mechanism', () => {
     })
   })
 
+  it.each([
+    { label: 'pair code', frame: { ...legacyPair, code: 'a'.repeat(33) } },
+    { label: 'pair machine id', frame: { ...legacyPair, machineId: asMachineId('a'.repeat(129)) } },
+    {
+      label: 'unsafe pair machine id',
+      frame: { ...legacyPair, machineId: asMachineId('machine\n') },
+    },
+    { label: 'pair hostname', frame: { ...legacyPair, hostname: 'a'.repeat(256) } },
+    { label: 'pair name', frame: { ...legacyPair, name: 'a'.repeat(256) } },
+    { label: 'hello token', frame: { ...legacyHello, token: 'a'.repeat(4097) } },
+    {
+      label: 'hello machine id',
+      frame: { ...legacyHello, machineId: asMachineId('a'.repeat(129)) },
+    },
+    { label: 'hello hostname', frame: { ...legacyHello, hostname: 'a'.repeat(256) } },
+  ])('refuses an oversized or unsafe legacy $label before authentication', ({ frame }) => {
+    const step = acceptor().receive(JSON.stringify(helloFromLegacyDaemonFrame(frame)))
+    expect(step).toMatchObject({
+      action: 'reject',
+      reply: { type: 'peerHelloRejected', reason: 'malformed-hello' },
+    })
+  })
+
   it('maps refusals back to the legacy reply the shipped daemon expects', () => {
     const badHello: DaemonHandshake = { ...legacyHello, token: 'tok-rotated' }
     const step = acceptor().receive(JSON.stringify(helloFromLegacyDaemonFrame(badHello)))

@@ -28,12 +28,17 @@ const idField = <B extends string>() => z.string().max(4096).brand<B>()
  * at the boundary is how that gets FOUND instead of silently routed to a machine
  * that does not exist.
  *
- * Deliberately a denylist of the two retired values, not a UUID pattern: a remote
- * daemon's id is its own to mint and this brand has never dictated its shape.
+ * Remote daemons choose their own ids. The boundary allows 1–128 ASCII letters,
+ * digits, dots, underscores or hyphens, and refuses the two retired sentinels.
+ * Field schemas keep their existing metadata limit so stored rows stay readable.
  */
 export const MachineId = z
   .string()
   .min(1)
+  .max(128)
+  .refine((id) => !/[^A-Za-z0-9._-]/.test(id), {
+    message: 'machine ids use only ASCII letters, digits, dots, underscores or hyphens',
+  })
   .refine((id) => id !== 'local' && id !== '__local__', {
     message: "'local' and '__local__' are retired machine sentinels (POD-318), not ids",
   })

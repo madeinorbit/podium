@@ -8,6 +8,95 @@ const baseHello = {
   credential: { kind: 'daemonSecret' as const, secret: 's' },
 }
 
+describe('PeerHello credential bounds', () => {
+  const fields = [
+    { field: 'secret', credential: { kind: 'daemonSecret' }, max: 4096 },
+    { field: 'code', credential: { kind: 'pairCode' }, max: 32 },
+    { field: 'token', credential: { kind: 'machineToken' }, max: 4096 },
+    { field: 'machineHint', credential: { kind: 'machineToken', token: 't' }, max: 128 },
+    { field: 'machineHint', credential: { kind: 'machineKey' }, max: 128 },
+    { field: 'ref', credential: { kind: 'delegationRef' }, max: 4096 },
+    { field: 'sessionToken', credential: { kind: 'operatorChannel' }, max: 4096 },
+  ]
+
+  describe.each(fields)('$field on $credential (max $max)', ({ field, credential, max }) => {
+    const hello = (value: string) => ({
+      ...baseHello,
+      credential: { ...credential, [field]: value },
+    })
+
+    it('accepts a value at the limit unchanged', () => {
+      const input = hello('a'.repeat(max))
+      expect(PeerHello.parse(input).credential).toEqual(input.credential)
+    })
+
+    it('rejects a value one character over the limit', () => {
+      expect(PeerHello.safeParse(hello('a'.repeat(max + 1))).success).toBe(false)
+    })
+  })
+
+  it.each(['installationId', 'connectionId'])('bounds machine key proof %s', (field) => {
+    const hello = (length: number) => ({
+      ...baseHello,
+      credential: {
+        kind: 'machineKey',
+        machineHint: 'machine-1',
+        proof: {
+          nonce: 'n',
+          installationId: 'i',
+          connectionId: 'c',
+          signature: 's',
+          [field]: 'a'.repeat(length),
+        },
+      },
+    })
+    expect(PeerHello.safeParse(hello(4096)).success).toBe(true)
+    expect(PeerHello.safeParse(hello(4097)).success).toBe(false)
+  })
+})
+
+describe('PeerHello machine claim bounds', () => {
+  it.each([
+    { field: 'machineId', max: 128 },
+    { field: 'hostname', max: 255 },
+    { field: 'name', max: 255 },
+  ])('bounds claims.$field at $max characters', ({ field, max }) => {
+    const hello = (length: number) => ({
+      ...baseHello,
+      credential: { kind: 'pairCode', code: 'code' },
+      claims: { [field]: 'a'.repeat(length) },
+    })
+    expect(PeerHello.parse(hello(max)).claims).toEqual({ [field]: 'a'.repeat(max) })
+    expect(PeerHello.safeParse(hello(max + 1)).success).toBe(false)
+  })
+
+  it.each([
+    '',
+    'machine/id',
+    'machine id',
+    'machine\nid',
+    'machine\n',
+    'machine:id',
+    'mächine',
+  ])('rejects unsafe machine ID characters in claims and credential hints: %j', (machineId) => {
+    expect(PeerHello.safeParse({ ...baseHello, claims: { machineId } }).success).toBe(false)
+    for (const kind of ['machineToken', 'machineKey']) {
+      expect(
+        PeerHello.safeParse({
+          ...baseHello,
+          credential: { kind, token: 't', machineHint: machineId },
+        }).success,
+      ).toBe(false)
+    }
+  })
+
+  it('accepts UUIDs and the full safe machine ID alphabet', () => {
+    for (const machineId of ['550e8400-e29b-41d4-a716-446655440000', 'AZaz09._-']) {
+      expect(PeerIdentityClaims.parse({ machineId }).machineId).toBe(machineId)
+    }
+  })
+})
+
 describe('PeerHello build report', () => {
   it('parses a hello with no build report (an older peer)', () => {
     const parsed = PeerHello.parse(baseHello)
@@ -59,9 +148,8 @@ describe('PeerHello build report', () => {
    * POD-1361 swept every machine-id field onto `MachineIdField` and upheld THIS
    * one as the single exception: a peer's claim about which machine it is, which
    * ADR 3 D7.1 / D14.3 forbids anything from treating as a principal. The brand
-   * adds no validation, so the two spellings PARSE identically — the difference
-   * is only ever a type error at the assignment the exception exists to stop, and
-   * that is what this pins.
+   * must not turn validation of the claim's bounds into an authenticated identity.
+   * The type error at that assignment is what this pins.
    */
   it('leaves the claimed machineId UNBRANDED — a claim is not an identity', () => {
     const claims = PeerIdentityClaims.parse({ machineId: 'not-a-verified-id' })

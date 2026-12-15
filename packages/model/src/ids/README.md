@@ -57,6 +57,8 @@ it. `'__local__'` was also a column DEFAULT on three tables, so the database man
 POD-318 retired both. Every machine now carries a UUID minted by the machine itself
 (`<stateDir>/machine.id` for the host, `~/.podium/daemon.json` for a remote), the three column
 defaults are gone, and the boundary schema `MachineId` **refuses** the two literals outright.
+The boundary also limits new ids to 1–128 ASCII letters, digits, dots, underscores or hyphens.
+The unbranded handshake claims reuse these checks without asserting an authenticated identity.
 Every machine-id field in `entities/` is bound to `MachineIdField`, and `brands.test.ts` scans the
 entity sources by field-name *shape* (plus `MachineWire`'s own `id`) and fails if any of them is
 left unbranded — the same ratchet, pointed the other way.

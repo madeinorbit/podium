@@ -1,4 +1,5 @@
 import { SessionDelegation } from '@podium/model'
+
 /**
  * THE COMMON PEER FRAMING ENVELOPE — ADR 5 D3, with the reserved node surface of
  * ADR 5 D4.
@@ -27,15 +28,16 @@ import { SessionDelegation } from '@podium/model'
  * agent changes nothing about the resolved principal.
  */
 
-import { z } from 'zod'
 import {
   boundedArray,
   boundedRecord,
   MACHINE_SESSIONS_MAX,
+  MachineId,
   MachineServiceAssignment,
   WIRE_CAPS_MAX,
 } from '@podium/model'
-import { MIN_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION } from '../version'
+import { z } from 'zod'
+import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '../version'
 
 /**
  * Peer roles — ADR 5 D2's closed set. `authority` is the server itself and never
@@ -92,22 +94,22 @@ export const SessionCookieCredential = z.object({
 export const DaemonSecretCredential = z.object({
   /** ADR 5 D5, machine (local): the shared host secret from `readOrCreateDaemonSecret`. */
   kind: z.literal('daemonSecret'),
-  secret: z.string().min(1),
+  secret: z.string().min(1).max(4096),
 })
 
 export const PairCodeCredential = z.object({
   /** ADR 5 D5, machine (remote): one-shot pair code from the join token. */
   kind: z.literal('pairCode'),
-  code: z.string().min(1),
+  code: z.string().min(1).max(32),
   publicKey: z.string().min(1).max(256).optional(),
 })
 
 export const MachineTokenCredential = z.object({
   /** ADR 5 D5, machine (remote reconnect): the long-lived machine token. */
   kind: z.literal('machineToken'),
-  token: z.string().min(1),
+  token: z.string().min(1).max(4096),
   /** Lookup hint only — see the note on {@link PeerCredential}. */
-  machineHint: z.string().min(1).optional(),
+  machineHint: MachineId.unwrap().optional(),
 })
 
 /** The canonical wire public key is also its stable key id. */
@@ -116,7 +118,11 @@ export const MachineCredentialRotation = z.object({
   newPublicKey: z.string().min(1).max(256),
   newSignature: z.string().min(1).max(256),
   previous: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('ed25519'), publicKey: z.string().max(256), signature: z.string().max(256) }),
+    z.object({
+      kind: z.literal('ed25519'),
+      publicKey: z.string().max(256),
+      signature: z.string().max(256),
+    }),
     z.object({ kind: z.literal('bearer-hash'), token: z.string().min(1).max(4096) }),
   ]),
 })
@@ -126,13 +132,15 @@ export type MachineCredentialRotation = z.infer<typeof MachineCredentialRotation
 export const MachineKeyCredential = z.object({
   kind: z.literal('machineKey'),
   rotation: MachineCredentialRotation.optional(),
-  machineHint: z.string().min(1),
-  proof: z.object({
-    nonce: z.string().min(1).max(128),
-    installationId: z.string().min(1),
-    connectionId: z.string().min(1),
-    signature: z.string().min(1).max(256),
-  }).optional(),
+  machineHint: MachineId.unwrap(),
+  proof: z
+    .object({
+      nonce: z.string().min(1).max(128),
+      installationId: z.string().min(1).max(4096),
+      connectionId: z.string().min(1).max(4096),
+      signature: z.string().min(1).max(256),
+    })
+    .optional(),
 })
 
 export const MachineChallenge = z.object({
@@ -146,14 +154,23 @@ export const MachineChallenge = z.object({
 export type MachineChallenge = z.infer<typeof MachineChallenge>
 
 /** Canonical, unambiguous transcript; the signing primitive adds its machine domain. */
-export const machineHelloTranscript = (challenge: Pick<MachineChallenge,
-  'machineId' | 'installationId' | 'connectionId' | 'nonce'>): string =>
-  JSON.stringify(['hello-v1', challenge.machineId, challenge.installationId,
-    challenge.connectionId, challenge.nonce])
+export const machineHelloTranscript = (
+  challenge: Pick<MachineChallenge, 'machineId' | 'installationId' | 'connectionId' | 'nonce'>,
+): string =>
+  JSON.stringify([
+    'hello-v1',
+    challenge.machineId,
+    challenge.installationId,
+    challenge.connectionId,
+    challenge.nonce,
+  ])
 
 /** Both keys sign the nonce-bound rotation intent, separately from hello. */
-export const machineRotationTranscript = (challenge: Pick<MachineChallenge,
-  'machineId' | 'installationId' | 'connectionId' | 'nonce'>, newKeyId: string, newPublicKey: string): string =>
+export const machineRotationTranscript = (
+  challenge: Pick<MachineChallenge, 'machineId' | 'installationId' | 'connectionId' | 'nonce'>,
+  newKeyId: string,
+  newPublicKey: string,
+): string =>
   JSON.stringify(['rotate-v1', machineHelloTranscript(challenge), newKeyId, newPublicKey])
 
 export const DelegationRefCredential = z.object({
@@ -163,7 +180,7 @@ export const DelegationRefCredential = z.object({
    * live at every apply (D16); nothing is copied into the connection.
    */
   kind: z.literal('delegationRef'),
-  ref: z.string().min(1),
+  ref: z.string().min(1).max(4096),
 })
 
 export const OperatorChannelCredential = z.object({
@@ -174,7 +191,7 @@ export const OperatorChannelCredential = z.object({
    * local operator's session presents that session's token.
    */
   kind: z.literal('operatorChannel'),
-  sessionToken: z.string().min(1).optional(),
+  sessionToken: z.string().min(1).max(4096).optional(),
 })
 
 export const NodeCredentialReserved = z.object({
@@ -214,14 +231,15 @@ export const PeerIdentityClaims = z
      * states in so many words that it never reads this field, and
      * `machine-token.ts` records that a claim naming a different machine still
      * resolves to the token's own — the authenticated id comes from the
-     * credential, and this stays a string so it cannot be mistaken for it.
+     * credential. Unwrapping validates the id's bounds without adding its brand,
+     * so this stays a string and cannot be mistaken for an authenticated id.
      */
-    machineId: z.string().optional(),
+    machineId: MachineId.unwrap().optional(),
     agentIdentity: z.string().optional(),
     onBehalfOf: z.string().optional(),
-    hostname: z.string().optional(),
+    hostname: z.string().max(255).optional(),
     /** Operator-facing display name a pairing peer requests for itself. */
-    name: z.string().optional(),
+    name: z.string().max(255).optional(),
     assignment: MachineServiceAssignment.optional(),
   })
   .passthrough()

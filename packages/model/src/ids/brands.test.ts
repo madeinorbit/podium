@@ -233,8 +233,7 @@ describe('MachineId refuses the retired sentinels', () => {
   })
 
   it('still accepts a real minted machine id, and still rejects the empty string', () => {
-    // The counterfactual: the refusal is a denylist of two retired values, not a
-    // narrowing of what a machine may call itself. A remote daemon mints its own id.
+    // A remote daemon mints its own id; UUIDs remain within the boundary's bounds.
     expect(MachineId.parse('550e8400-e29b-41d4-a716-446655440000')).toBe(
       '550e8400-e29b-41d4-a716-446655440000',
     )
@@ -246,6 +245,30 @@ describe('MachineId refuses the retired sentinels', () => {
     // (this file's `EMPTY_ID_PAYLOADS` block is the wider pin). The refusal lives on
     // the boundary schema, which is where a value ARRIVES from outside.
     expect(MachineIdField.safeParse('').success).toBe(true)
+  })
+})
+
+describe('MachineId boundary bounds', () => {
+  it.each(['m', 'AZaz09._-', 'a'.repeat(128)])('accepts a safe bounded id: %j', (id) => {
+    expect(MachineId.parse(id)).toBe(id)
+  })
+
+  it.each([
+    'a'.repeat(129),
+    'machine/id',
+    'machine id',
+    'machine\nid',
+    'machine\n',
+    'machine:id',
+    'mächine',
+  ])('rejects an oversized or unsafe id: %j', (id) => {
+    expect(MachineId.safeParse(id).success).toBe(false)
+  })
+
+  it('keeps existing stored fields readable under their metadata limit', () => {
+    const id = 'a'.repeat(4096)
+    expect(MachineIdField.parse(id)).toBe(id)
+    expect(MachineIdField.safeParse(`${id}a`).success).toBe(false)
   })
 })
 

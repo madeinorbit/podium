@@ -422,7 +422,7 @@ sending machine.
 
 | Frame | Schema | Size and shape | Ownership |
 |---|---|---|---|
-| peerHello (before auth) | `server/handshake/envelope.ts:302` | only `publicKey`, the rotation fields and the proof are capped; `secret`, `code`, `token`, `machineHint` and claims are not (POD-8733); `bindingSessionIds`, `caps`, `claims`, `build` frame cap only | n/a |
+| peerHello (before auth) | `protocol/handshake/envelope.ts` | code 32; secret, token, delegation/session reference and proof installation/connection ids 4096; machine hints and claimed machine id 128 with ASCII letters, digits, dot, underscore or hyphen; hostname/name 255; public keys, signatures and proof nonce capped; `bindingSessionIds` and `caps` count-bounded; other claims/build frame cap only | n/a |
 | pair, hello (old) | `protocol/daemon-handshake.ts:5-21` | refused as an old version (`server/gateway/daemon-admission.ts:49-58`) | n/a |
 | oauthLoopbackCallback | `protocol/oauth-loopback.ts:25` | strict, every field capped | machine |
 | agentRelayRequest | `protocol/issues.ts:13` | `requestId`, `router`, `proc` frame cap; `input` unknown, checked per procedure | session owned by sender (`server/modules/issues/session-principals.ts:79-87`) |
