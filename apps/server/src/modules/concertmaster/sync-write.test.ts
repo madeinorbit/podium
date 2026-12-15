@@ -283,9 +283,9 @@ describe('the concertmaster commands on the entry point', () => {
       remindedAt: null,
       expectsResponse: false,
     })
-    // The delivery schedules a durable reaction. This composed machine fixture has
-    // no worker process, so run that worker boundary before reading its conversation.
-    await o.store.messages.markDelivered(fixtureWriteScope(), 'msg_person_1', sessionId, at)
+    // The composed delivery writer schedules the durable reaction; a repository fixture
+    // write only changes its row. This machine fixture has no worker, so run that boundary too.
+    await o.reg.services.messages.onQueuedInputApplied('msg_person_1', sessionId)
     expect(await o.store.messages.getMessage('msg_person_1')).toMatchObject({
       deliveryStatus: 'confirmed',
     })
