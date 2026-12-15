@@ -177,12 +177,16 @@ export async function stopSessionRows(
               reason: 'The session changed while it was being stopped; try again.',
             }
           await store.sessions.clearAllReadAt(scope, row.id)
-          if (!row.resumeValue && row.agentKind !== 'shell')
+          if (!row.resumeValue && row.agentKind !== 'shell') {
             await ports.failMessagesToRemovedSessions?.(
               scope,
               [row.id],
               input.notifyOwner ? { notifyOwnersPrompt: true } : {},
             )
+            await store.sync.deleteQueuedMessagesForSession(row.id)
+            // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+            await store.messages.clearTurnHop(row.id)
+          }
         }
         if (!input.selfStop && !input.processEnded) {
           await orderPark(
