@@ -91,7 +91,7 @@ try {
 
   // 2) input typed at the client round-trips to the agent and back
   client.send(
-    encode({ type: 'input', sessionId, data: Buffer.from('a', 'utf8').toString('base64') }),
+    encode({ type: 'input', sessionId, data: Buffer.from('a', 'utf8').toString('base64'), input: { stream: 'smoke', seq: 1 } }),
   )
   await waitFor(async () => c.text.includes('last-input=61'), 'input echo')
   console.log('[smoke] ✓ input round-trip: last-input=61')
