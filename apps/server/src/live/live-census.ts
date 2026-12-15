@@ -93,7 +93,12 @@ interface ArmedTimer extends LiveTimer {
 const armed = new Set<ArmedTimer>()
 
 /** `setTimeout` for a file under `live/`: recorded until it fires or is cleared. */
-export function liveTimeout(label: string, run: () => void, ms: number): LiveTimer {
+export function liveTimeout(
+  label: string,
+  run: () => void,
+  ms: number,
+  options: { readonly unref?: true } = {},
+): LiveTimer {
   const timer: ArmedTimer = {
     label,
     kind: 'timeout',
@@ -102,6 +107,7 @@ export function liveTimeout(label: string, run: () => void, ms: number): LiveTim
       run()
     }, ms),
   }
+  if (options.unref) timer.handle.unref?.()
   armed.add(timer)
   return timer
 }

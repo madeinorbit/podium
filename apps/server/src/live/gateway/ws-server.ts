@@ -81,12 +81,12 @@ import {
   type HeartbeatSocket,
   type SweepTimers,
 } from '../../gateway/plane-liveness'
-import { realTimers } from '../../gateway/rate-gate'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
 import { routedPath } from '../../workspace-edge'
+import { clearLiveTimer, type LiveTimer, liveTimeout } from '../live-census'
 import {
   type HeldElsewhere,
   type HoldReason,
@@ -276,7 +276,7 @@ interface SocketData {
   /** A separate reservation held through the full handshake, including key proof. */
   releasePending?: () => void
   /** The pending close of an outdated client's socket. */
-  outdatedClose?: ReturnType<typeof setTimeout>
+  outdatedClose?: LiveTimer
   /** The socket's hold on its workspace's data composition (POD-8102). */
   dataHold?: WorkspaceHold<DataComposition>
   /** Its hold on the live composition, once admitted. */
@@ -507,8 +507,8 @@ export function attachWebSockets(
         ledger: limiter.links,
         workspaceId: data.workspaceId,
         timers: {
-          setTimeout: (fn, ms) => realTimers.setTimeout(() => socketWork(data, fn), ms),
-          clearTimeout: realTimers.clearTimeout,
+          setTimeout: (fn, ms) => liveTimeout('daemon-frame-meter', () => socketWork(data, fn), ms, { unref: true }),
+          clearTimeout: (timer) => clearLiveTimer(timer as LiveTimer),
         },
         handle: (frame) => routeFrame(native, frame),
         overflow: (why) => {
@@ -719,11 +719,12 @@ export function attachWebSockets(
       // proxy in front can drop the frame of a connection the origin ends in
       // the same tick as the upgrade (see OUTDATED_CLIENT_LINGER_MS).
       native.sendText(JSON.stringify(native.data.outdated))
-      const timer = setTimeout(
+      const timer = liveTimeout(
+        'outdated-client-close',
         () => native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason),
         deps.outdatedClientLingerMs ?? OUTDATED_CLIENT_LINGER_MS,
+        { unref: true },
       )
-      ;(timer as { unref?: () => void }).unref?.()
       native.data.outdatedClose = timer
       return
     }
@@ -939,7 +940,7 @@ export function attachWebSockets(
     code?: number,
     reason?: string,
   ): void {
-    if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
+    clearLiveTimer(native.data.outdatedClose)
     native.data.closed = true
     native.data.releasePending?.()
     native.data.releasePending = undefined
