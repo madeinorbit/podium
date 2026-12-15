@@ -69,6 +69,8 @@ export const ALLOWED_TESTS: readonly string[] = [
   'apps/server/src/server.operator-routes.bun.test.ts',
   'apps/server/src/server.plugins.test.ts',
   'apps/server/src/server.port-in-use.test.ts',
+  // Engine boot/session/bootstrap coverage; deployed process splitting is exercised separately.
+  'apps/server/src/server.postgres.bun.test.ts',
   'apps/server/src/server.process-roles.test.ts',
   'apps/server/src/server.ready.bun.test.ts',
   'apps/server/src/server.recovery-evidence.test.ts',
