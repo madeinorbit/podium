@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { openHome } from './_harness'
 
 /**
  * A real delegated ask renders its server-stamped actor and distinct human in
@@ -18,15 +18,10 @@ test('a delegated human ask shows the acting agent AND the human it acted for', 
     'needs PODIUM_E2E_SESSION_ATTRIBUTION=1 on the harness server to create the delegated ask',
   )
   await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto(`/?server=${RELAY}&e2e=1`)
-  await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
-    timeout: 60_000,
-  })
+  await openHome(page)
   const issueRow = page
-    .locator('aside')
-    .first()
-    .getByTestId('unified-issue-row')
-    .filter({ hasText: 'Delegated human ask' })
+    .getByRole('complementary')
+    .getByRole('button', { name: /^Delegated human ask\b/ })
     .first()
   // The harness listens before its daemon finishes the delegated binding.
   await expect(issueRow).toBeVisible({ timeout: 120_000 })
