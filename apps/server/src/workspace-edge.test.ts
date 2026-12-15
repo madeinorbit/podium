@@ -46,6 +46,7 @@ import { countStatements } from './test-support/statement-count'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 import { testWorkspaceId } from './test-support/workspace-binding'
 import { openWorkspaceStores } from './test-support/workspace-stores'
+import { unresolvedCredentialResponse } from './unresolved-credential'
 import {
   boundMemberOfRequest,
   boundWorkspaceOf,
@@ -1087,6 +1088,26 @@ describe('hosted edge, two workspaces in one database', () => {
     const CLAIM_HASH = createHash('sha256').update(SECRET).digest('hex')
     const SESSION_TOKEN = { ws_a: 'mcp-session-of-a', ws_b: 'mcp-session-of-b' } as const
 
+    beforeEach(() => {
+      edge = createWorkspaceEdge({
+        mode: 'hosted',
+        host: fixedHost([servedA, servedB]),
+        credentialNotFound: (request, workspaceId) =>
+          unresolvedCredentialResponse(request, workspaceId, {
+            core: identityA.core,
+            factsOf: memberOfRequest.factsOf,
+            allowedOrigins: new Set(),
+            publicUrl: () => ORIGIN,
+            readiness: () => ({
+              state: 'ready',
+              reason: null,
+              dataPlane: 'available',
+              controlPlane: 'available',
+            }),
+          }),
+      })
+    })
+
     function workspaceApp(store: SessionStore, identity: WorkspaceIdentity): Hono {
       const sub = new Hono()
       const memberOfAccount = (id: string) => store.users.findMemberByAccount(id)
@@ -1150,6 +1171,61 @@ describe('hosted edge, two workspaces in one database', () => {
         headers: { 'content-type': 'application/json', 'Podium-Workspace-Id': naming, ...headers },
         body: JSON.stringify(body),
       })
+
+    it('uses the real login refusals for a missing workspace, including invalid input and passwords', async () => {
+      for (const [body, headers] of [
+        [{}, { origin: 'https://untrusted.example.com' }],
+        [{ email: 123 }, {}],
+        [{ delivery: 'native' }, {}],
+        [{ delivery: 'native' }, { origin: ORIGIN }],
+        [{ password: 'wrong password' }, {}],
+        [{ email: 'alice@example.test', password: PASSWORDS.alice }, {}],
+      ] as const) {
+        const answers = []
+        // Alice is a nonmember of B, just as every account is a nonmember of a missing id.
+        for (const id of ['ws_b', '__unresolved_workspace__']) {
+          const response = await post('/auth/login', id, body, headers)
+          answers.push({
+            status: response.status,
+            body: await response.text(),
+            cookies: response.headers.getSetCookie(),
+          })
+        }
+        expect(answers[1]).toEqual(answers[0])
+        expect(answers[0]?.status).toBeGreaterThanOrEqual(400)
+        expect(answers[0]?.cookies).toEqual([])
+      }
+    })
+
+    it('uses MCP token refusals and method negotiation for missing workspaces', async () => {
+      const credentials: Record<string, string>[] = [
+        {},
+        { authorization: 'Bearer invalid' },
+        { 'x-podium-mcp-session': 'forged' },
+        { 'x-podium-mcp-token': 'forged' },
+        { cookie: aliceCookie },
+        { 'x-podium-mcp-session': SESSION_TOKEN.ws_a },
+      ]
+      for (const method of ['GET', 'DELETE', 'POST']) {
+        for (const headers of credentials) {
+          const answers = []
+          for (const id of ['ws_b', '__unresolved_workspace__']) {
+            const response = await server().request(`${ORIGIN}/mcp`, {
+              method,
+              headers: { ...headers, 'Podium-Workspace-Id': id },
+              ...(method === 'POST' ? { body: '{}' } : {}),
+            })
+            answers.push({
+              status: response.status,
+              body: await response.text(),
+              allow: response.headers.get('allow'),
+            })
+          }
+          expect(answers[1]).toEqual(answers[0])
+          expect(answers[0]?.status).toBe(method === 'POST' ? 401 : 405)
+        }
+      }
+    })
 
     it('anonymous status requests do not retain cold data compositions', async () => {
       const ordinary = await server().request(`${ORIGIN}/auth/status?workspace=ws_a`)

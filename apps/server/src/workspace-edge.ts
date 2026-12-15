@@ -588,7 +588,7 @@ function serveAsApi<T>(entry: EntryPoint, fn: () => T): T {
 export type EdgeAnswer =
   | { kind: 'unbound'; entry: EntryPoint }
   | { kind: 'bound'; entry: EntryPoint; workspace: ServedWorkspace }
-  | { kind: 'answered'; entry: EntryPoint; answer: AnonymousStatusAnswer }
+  | { kind: 'answered'; entry: EntryPoint; answer: AnonymousStatusAnswer | Response }
   | { kind: 'refused'; entry: EntryPoint; refusal: EdgeRefusal }
   /**
    * A machine link (`/daemon`, `/machine`) to a suspended or deleted workspace (POD-8491):
@@ -623,6 +623,15 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
   }
   /** The same public readiness projection the ordinary auth status handler returns. */
   readonly statusReadiness?: () => ServerReadiness
+  /**
+   * Hosted credential routes must refuse an unknown workspace using the same contract
+   * as a failed credential in an existing one. Undefined leaves other entry points alone.
+   * This callback never admits a caller or creates a workspace composition.
+   */
+  readonly credentialNotFound?: (
+    request: Request,
+    workspaceId: WorkspaceId,
+  ) => Promise<Response | undefined>
   /**
    * Answers a refusal or a shared-identity status response of the HTTP middleware. The server
    * passes its CORS handling here, so a cross-origin client can read the response.
@@ -812,7 +821,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         release: (options?: { linger?: boolean }) => void
       }
     | { refusal: EdgeRefusal }
-    | { answer: AnonymousStatusAnswer }
+    | { answer: AnonymousStatusAnswer | Response }
     | { suspended: { workspaceId: WorkspaceId; close: { code: number; reason: string } } }
 
   /** Hold `id` in the host for this request; a refusal when the host says no. */
@@ -864,6 +873,15 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         release: (options) => held.release(options),
       }
     } catch (error) {
+      if (
+        error instanceof HostRefusal &&
+        error.code === 'workspace_not_served' &&
+        entry.binding === 'credential' &&
+        entry.transport === 'http'
+      ) {
+        const answer = await options.credentialNotFound?.(request, id)
+        if (answer) return { answer }
+      }
       if (
         error instanceof HostRefusal &&
         (error.code === 'workspace_suspended' || error.code === 'workspace_deleted')
@@ -1050,7 +1068,9 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const middleware: MiddlewareHandler = async (c: Context, next) => {
     const request = c.req.raw
     const answer = await bind(request)
-    if (answer.kind === 'answered') return await respond(c, answer.answer)
+    if (answer.entry.binding === 'credential') c.header('cache-control', 'no-store')
+    if (answer.kind === 'answered')
+      return answer.answer instanceof Response ? answer.answer : await respond(c, answer.answer)
     if (answer.kind === 'refused' || answer.kind === 'suspended') {
       // Refused here: it admitted nobody, so its end starts no idle time (POD-8093). A machine
       // link's path over plain HTTP is no machine link: answered as an unknown workspace.

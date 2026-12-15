@@ -144,6 +144,7 @@ import { registerLocateProofRoute } from './locate-proof-route'
 import { forwardToSupervisor, machineChildCommand } from './machine-child'
 import { runsInMachineChild } from './machine-child-procedures'
 import { registerMcpRoute } from './mcp-route'
+import { unresolvedCredentialResponse } from './unresolved-credential'
 import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
@@ -1586,6 +1587,18 @@ async function bootServer(
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
     statusReadiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),
+    credentialNotFound: (request, workspaceId) => {
+      const core = opts.workspaces?.identityCore
+      return core
+        ? unresolvedCredentialResponse(request, workspaceId, {
+            core,
+            factsOf,
+            allowedOrigins,
+            publicUrl: claimedPublicUrl,
+            readiness,
+          })
+        : Promise.resolve(undefined)
+    },
     // THE MEMBERSHIP TEST OF A SUSPENDED WORKSPACE (POD-8491) beside the member gate: one read.
     ...(opts.workspaces?.identityCore
       ? sharedIdentityEdge(opts.workspaces.identityCore, factsOf, (id, accountId) =>
