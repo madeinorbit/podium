@@ -309,6 +309,48 @@ describe('hosted edge, two workspaces in one database', () => {
     return member.kind === 'member' ? answer : { kind: 'refused' as const, member }
   }
 
+  it('enforces the workspace HTTP admission limit while another workspace is served', async () => {
+    const waiting = Promise.withResolvers<void>()
+    const started = Promise.withResolvers<void>()
+    const reached: string[] = []
+    const hono = new Hono()
+    hono.use('*', edge.middleware)
+    hono.post('/trpc/probe', async (c) => {
+      const workspace = maybeBoundWorkspaceOf(c.req.raw)!
+      reached.push(workspace)
+      if (c.req.query('hold') === '1') {
+        if (reached.length === 8) started.resolve()
+        await waiting.promise
+      }
+      return c.json({ workspace })
+    })
+    const send = (workspace: 'ws_a' | 'ws_b', hold = false) =>
+      hono.request(`${ORIGIN}/trpc/probe${hold ? '?hold=1' : ''}`, {
+        method: 'POST',
+        headers: {
+          'Podium-Workspace-Id': workspace,
+          cookie: workspace === 'ws_a' ? aliceCookie : beaCookie,
+        },
+      })
+    const pending = Array.from({ length: 8 }, () => send('ws_a', true).then((r) => r.json()))
+    try {
+      await started.promise
+      const overflow = await send('ws_a')
+      expect({ status: overflow.status, reached: reached.length }).toEqual({ status: 429, reached: 8 })
+      expect(overflow.headers.get('retry-after')).toBe('1')
+      expect(await overflow.json()).toMatchObject({ error: 'workspace_http_limit' })
+      const other = await send('ws_b')
+      expect(other.status).toBe(200)
+      expect(await other.json()).toEqual({ workspace: 'ws_b' })
+    } finally {
+      waiting.resolve()
+      await Promise.all(pending)
+    }
+    const recovered = await send('ws_a')
+    expect(recovered.status).toBe(200)
+    await recovered.arrayBuffer()
+  })
+
   it('refuses every bound entry point a request without a selector', async () => {
     for (const entry of [...HTTP_BOUND, fallbackEntry('POST')]) {
       const path = entry.path === '*' ? '/some/route' : samplePath(entry)
