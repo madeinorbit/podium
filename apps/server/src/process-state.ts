@@ -276,18 +276,6 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the timers armed through the live census and not yet fired or cleared; handles and labels, no data',
   ),
   nothing(
-    `${S}store/append-only.ts`,
-    'GUARD_TEXT',
-    CODE,
-    'empty since POD-8264 removed the last guarded table; readonly, nothing writes it',
-  ),
-  nothing(
-    `${S}store/append-only.ts`,
-    'APPEND_ONLY',
-    CODE,
-    'empty since POD-8264 removed the last guarded table; readonly, nothing writes it',
-  ),
-  nothing(
     `${S}live/relay.ts`,
     'SessionRegistry.hydrateFaultForTests',
     'none: one function',
