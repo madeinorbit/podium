@@ -472,7 +472,9 @@ test('a server with an explicit role list starts no Sync child, even asked; /fee
   const cluster = await startCoreTestCluster('sqlite', {
     sqliteProcesses: 1,
     selfHosted: true,
-    roles: { 0: 'api,machine,worker' },
+    // Explicit roles suppress the child. API and machine are separate processes
+    // (POD-8168), so exercise that policy with a valid API/worker role list.
+    roles: { 0: 'api,worker' },
     syncChild: { 0: true },
   })
   try {
