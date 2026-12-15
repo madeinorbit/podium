@@ -184,12 +184,12 @@ describe('daemon socket auth', () => {
   })
 
   it('the pre-registered local machine authenticates via the normal hello + routes control', async () => {
-    const store = await openTestStore(':memory:')
-    // The local machine is a normal registered machine: the server provisioned it at
-    // startup (ensureHostMachine) with a server-owned credential. Its same-host daemon
-    // then authenticates through the same hello path as any remote — no special case.
+    const machineId = asMachineId('7d700000-0000-4000-8000-000000008663')
+    const store = await openTestStore(':memory:', machineId)
+    // An explicitly enrolled host authenticates through the same hello path as a remote
+    // daemon. Use its actual host id for this legacy bearer fixture: 'local' is retired.
     await store.machines.upsertMachine({
-      id: 'local',
+      id: machineId,
       name: 'thishost',
       hostname: 'thishost',
       tokenHash: sha256('sekret'),
@@ -205,13 +205,13 @@ describe('daemon socket auth', () => {
       'message',
       frame({
         type: 'hello',
-        machineId: 'local',
+        machineId,
         token: 'sekret',
         hostname: 'thishost',
       }),
     )
     expect(attach).toHaveBeenCalledWith(
-      machinePrincipal('local'),
+      machinePrincipal(machineId),
       expect.objectContaining({ send: expect.any(Function), sendInput: expect.any(Function) }),
       // POD-3239: the caps THIS socket negotiated travel with the attach, so the
       // machine registry's answer to "can this daemon do X" is the live one.
@@ -233,7 +233,7 @@ describe('daemon socket auth', () => {
       }),
     )
     expect(onMsg).toHaveBeenCalledWith(
-      machinePrincipal('local'),
+      machinePrincipal(machineId),
       expect.objectContaining({ type: 'bind', sessionId: asSessionId('s1') }),
       reg.workspaceId,
     )
@@ -255,7 +255,7 @@ describe('daemon socket auth', () => {
       }),
     )
     expect(onMsg).toHaveBeenCalledWith(
-      machinePrincipal('local'),
+      machinePrincipal(machineId),
       expect.objectContaining({ type: 'bind', sessionId: asSessionId('s2') }),
       reg.workspaceId,
     )
