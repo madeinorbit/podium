@@ -3,6 +3,7 @@ import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../../store'
+import { withOperation } from '../../../store/executor/operation-scope'
 import { openTestStore } from '../../../test-support/open-test-store'
 import { expectConstantRoundTrips } from '../../../test-support/round-trip-count'
 import { seedRows } from '../../../test-support/seed-rows'
@@ -48,7 +49,9 @@ const pin: StatementPin<Fixture> = {
   sizes: [1, 50],
   setup,
   target: (f) => f.store,
-  run: async (f) => await f.issues.reports.getMany(f.ids),
+  // A real tRPC call opens one operation, including the repository registry's
+  // per-operation memo. Direct fixture calls must provide the same lifetime.
+  run: async (f) => await withOperation(async () => await f.issues.reports.getMany(f.ids)),
   check: (result, f) => {
     const reports = result as Map<string, IssueReport>
     expect([...reports.keys()]).toEqual(f.ids)
