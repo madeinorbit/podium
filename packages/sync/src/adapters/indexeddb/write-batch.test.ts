@@ -4,8 +4,10 @@ import { requestAsPromise } from './idb'
 import {
   ALL_STORES,
   ENTITY_STORE,
+  INDEX_STORE,
   META_STORE,
   OUTBOX_STORE,
+  READING_STORE,
   REPLICA_DB_NAME,
   REPLICA_SCHEMA_VERSION,
   upgradeSchema,
@@ -103,7 +105,7 @@ it.each([
     expect(await done).toBe(false)
     expect(factory.writesIssued - before).toBeGreaterThan(256)
     expect(factory.denials).toBe(1)
-    expect(await readDurable(factory)).toEqual({ ...pre, 'disk-index': [] })
+    expect(await readDurable(factory)).toEqual({ ...pre, [INDEX_STORE]: [], [READING_STORE]: [] })
   } finally {
     db.close()
   }
