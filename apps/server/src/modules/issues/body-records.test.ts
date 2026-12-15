@@ -133,7 +133,7 @@ describe('issue body records: logged with every write', () => {
       brief: 'Brief',
       startNow: false,
     })
-    const rows = await bodyRowsOf(o, () => o.reg.issues.crud.purgeEmptyDraft(id))
+    const rows = await bodyRowsOf(o, () => o.reg.issues.crud.purgeEmptyDraft(writer, id))
     expect(rows).toEqual([
       { entity: 'issueBrief', id, op: 'remove', value: undefined },
       { entity: 'issueDescription', id, op: 'remove', value: undefined },

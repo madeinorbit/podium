@@ -316,7 +316,7 @@ export class IssueAttentionModule {
       ...(opts.principal ? { attribution: attributionOf(opts.principal) } : {}),
     })
     // Clean up the abandoned draft vessel it came from, if now completely empty.
-    if (prevId) await this.deleteIfEmptyDraft(prevId)
+    if (prevId) await this.deleteIfEmptyDraft(writer, prevId)
 
     if (prevId && (opts.newSpinoff || opts.newSubissue)) {
       // AN EXTERNAL EFFECT, and the only asynchronous one in this method
@@ -517,12 +517,12 @@ export class IssueAttentionModule {
    *  draft with no visible attached sessions, worktree, or children. Process
    *  liveness is deliberately irrelevant: exited sessions remain resumable, and
    *  their draft is the sidebar route back to that recovery UI. */
-  private async deleteIfEmptyDraft(id: string): Promise<void> {
+  private async deleteIfEmptyDraft(writer: IssueWriter, id: string): Promise<void> {
     const row = await this.store.row(id)
     if (!row || row.deletedAt || !row.draft || row.worktreePath) return
     if ((await this.store.childRows(id)).length > 0) return
     if ((await this.store.memberRows(row)).some((session) => session.issueId === id)) return
-    await this.crud().purgeEmptyDraft(id)
+    await this.crud().purgeEmptyDraft(writer, id)
   }
 
   /** Compensate a failed low-friction launch, and nothing else. The caller may
@@ -538,7 +538,7 @@ export class IssueAttentionModule {
     // before the purge deletes the draft's stored artifacts, and a retry of the
     // same create claims them again (POD-2148).
     const returned = await this.crud().panelChatUploadRelease(id)
-    await this.crud().purgeEmptyDraft(id, { keepArtifacts: !returned })
+    await this.crud().purgeEmptyDraft(this.store.serverWriter, id, { keepArtifacts: !returned })
     return true
   }
 

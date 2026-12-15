@@ -14,11 +14,16 @@ import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeLedger } from './ledger-composition'
+import { SessionRegistry } from './live/relay'
 import { effectPublication } from './modules/effects/published-input'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { seatText } from './modules/issues/service/seat'
 import { issueGitTestPorts } from './modules/issues/service/test-plumbing'
+import { appRouter } from './router'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { openTestStore } from './test-support/open-test-store'
+import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import { sessionReadPorts } from './test-support/session-facts'
 import { seedSessionRow } from './test-support/session-row-seed'
@@ -1097,5 +1102,120 @@ describe('coordinator seat', () => {
     const top = await svc.reports.prime({ boundIssueId: root.id, sessionId: S('root') })
     expect(top).toContain('you talk to the user directly')
     expect(top).toContain('You coordinate this issue')
+  })
+})
+
+describe('draft cleanup on the attachment command', () => {
+  it('attaches the last draft session atomically under the command provenance', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      await store.repos.addRepo('/r', store.hostMachine!.id)
+      const writer = registry.issues.reports.store.serverWriter
+      const draft = await registry.issues.attention.createDraftFor(writer, '/r')
+      const target = await registry.issues.crud.create(writer, {
+        repoPath: '/r',
+        title: 'Named work',
+        startNow: false,
+      })
+      const sessionId = asSessionId('draft-session')
+      await seedRows(store, () =>
+        seedSessionRow(store, fixtureWriteScope(), {
+          id: sessionId,
+          ownerUserId: firstAdminMemberId(),
+          agentKind: 'claude-code',
+          cwd: '/r',
+          title: 'Draft session',
+          name: null,
+          machineId: store.hostMachine!.id,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: 'exited',
+          exitCode: 0,
+          durableLabel: 'podium-draft-session',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          lastActiveAt: '2026-12-01T00:00:00.000Z',
+          lastResumedAt: null,
+          archived: false,
+          workState: null,
+          issueId: draft.id,
+        }),
+      )
+      const caller = appRouter.createCaller({
+        ...requestPartsOf(registry),
+        repos: {} as never,
+        capability: OPERATOR,
+        principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
+          parentSessionOf: () => undefined,
+        }),
+      })
+      const ledger = registry.changeLedger
+      const cursor = await ledger.cursor()
+      const mutationId = 'attach-last-draft-session'
+      const command = {
+        mutationId,
+        command: 'issues.attachSession',
+        version: 1,
+        input: { sessionId, targetId: target.id },
+      }
+      const deleteIssue = store.issues.deleteIssue.bind(store.issues)
+      const failPurge = vi.spyOn(store.issues, 'deleteIssue').mockImplementationOnce(async (id) => {
+        await deleteIssue(id)
+        throw new Error('draft purge failed')
+      })
+      try {
+        await expect(caller.sync.submit(command)).rejects.toThrow('draft purge failed')
+      } finally {
+        failPurge.mockRestore()
+      }
+      expect((await store.sessions.getSession(sessionId))?.issueId).toBe(draft.id)
+      expect(await store.issues.getIssue(draft.id)).not.toBeNull()
+      expect(
+        await store.events.listEventsSince(0, {
+          kinds: ['issue.session_attached'],
+          subject: target.id,
+        }),
+      ).toEqual([])
+      expect(await ledger.cursor()).toBe(cursor)
+
+      // The failed cleanup leaves no receipt: the same command can retry the
+      // entire move, with its draft removal and change rows in the same commit.
+      const result = await caller.sync.submit(command)
+
+      expect(result).toMatchObject({ outcome: 'applied', replayed: false })
+      expect((await store.sessions.getSession(sessionId))?.issueId).toBe(target.id)
+      expect(await store.issues.getIssue(draft.id)).toBeNull()
+      const events = await store.events.listEventsSince(0, {
+        kinds: ['issue.session_attached'],
+        subject: target.id,
+      })
+      expect(events).toHaveLength(1)
+      expect(events[0]?.payload).toMatchObject({ sessionId, from: draft.id })
+      const changes = await store.sync.changesSince(cursor)
+      expect(changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ entity: 'session', entityId: sessionId, mutationId }),
+          expect.objectContaining({
+            entity: 'issueProjection',
+            entityId: draft.id,
+            op: 'remove',
+            mutationId,
+          }),
+        ]),
+      )
+      const committedCursor = await ledger.cursor()
+      expect(await caller.sync.submit(command)).toEqual({ ...result, replayed: true })
+      expect(await ledger.cursor()).toBe(committedCursor)
+      expect(
+        await store.events.listEventsSince(0, {
+          kinds: ['issue.session_attached'],
+          subject: target.id,
+        }),
+      ).toHaveLength(1)
+    } finally {
+      await registry.dispose()
+    }
   })
 })

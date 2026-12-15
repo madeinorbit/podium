@@ -468,7 +468,7 @@ describe('issue writes on the write-seam Ledger (#255)', () => {
       parentId: parent.id,
     })
     appended.length = 0
-    await svc.crud.purgeEmptyDraft(parent.id)
+    await svc.crud.purgeEmptyDraft(svc.reports.store.serverWriter, parent.id)
     // The committed remove entered the delta pipe (the reconcile alone would
     // dedup it away — the baseline already dropped the id — and delta clients
     // would keep the deleted issue until their next snapshot).
@@ -607,7 +607,9 @@ describe('issue writes on the write-seam Ledger (#255)', () => {
     const spy = vi.spyOn(store.sync, 'appendChanges').mockImplementationOnce(() => {
       throw new Error('append failed')
     })
-    await expect(svc.crud.purgeEmptyDraft(wire.id)).rejects.toThrow('append failed')
+    await expect(svc.crud.purgeEmptyDraft(svc.reports.store.serverWriter, wire.id)).rejects.toThrow(
+      'append failed',
+    )
     spy.mockRestore()
     // Memory truth intact (the re-hydrate runs only after a committed tx)…
     expect((await svc.reports.get(wire.id))?.title).toBe('survivor')

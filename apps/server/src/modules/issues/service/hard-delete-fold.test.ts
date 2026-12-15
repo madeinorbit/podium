@@ -48,7 +48,10 @@ describe('the hard delete waits for the outermost commit (POD-3366)', () => {
 
     await expect(
       store.transact(async () => {
-        await registry.issues.crud.purgeEmptyDraft(doomed.id)
+        await registry.issues.crud.purgeEmptyDraft(
+          registry.issues.reports.store.serverWriter,
+          doomed.id,
+        )
         // In-window the purge must be visible to its own span: the full-list
         // reconcile below it reads the map, and would otherwise re-declare the
         // row it just deleted.
@@ -70,7 +73,10 @@ describe('the hard delete waits for the outermost commit (POD-3366)', () => {
     const doomed = await draft(registry, 'the abandoned vessel')
 
     await store.transact(async () => {
-      await registry.issues.crud.purgeEmptyDraft(doomed.id)
+      await registry.issues.crud.purgeEmptyDraft(
+        registry.issues.reports.store.serverWriter,
+        doomed.id,
+      )
     })
 
     expect(await registry.issues.reports.get(doomed.id)).toBeNull()
@@ -101,7 +107,10 @@ describe('the hard delete waits for the outermost commit (POD-3366)', () => {
           bystander.id,
           { title: 'written in the same span' },
         )
-        await registry.issues.crud.purgeEmptyDraft(doomed.id)
+        await registry.issues.crud.purgeEmptyDraft(
+          registry.issues.reports.store.serverWriter,
+          doomed.id,
+        )
         throw new Error('enclosing span failed')
       }),
     ).rejects.toThrow('enclosing span failed')
@@ -129,7 +138,10 @@ describe('the hard delete waits for the outermost commit (POD-3366)', () => {
 
     await expect(
       store.transact(async () => {
-        await registry.issues.crud.purgeEmptyDraft(parent.id)
+        await registry.issues.crud.purgeEmptyDraft(
+          registry.issues.reports.store.serverWriter,
+          parent.id,
+        )
         // In-window the child's reference is cleared, matching what the engine
         // did inside the savepoint.
         expect((await registry.issues.reports.get(child.id))?.parentId).toBeFalsy()
@@ -154,7 +166,10 @@ describe('the hard delete waits for the outermost commit (POD-3366)', () => {
 
     await expect(
       store.transact(async () => {
-        await registry.issues.crud.purgeEmptyDraft(doomed.id)
+        await registry.issues.crud.purgeEmptyDraft(
+          registry.issues.reports.store.serverWriter,
+          doomed.id,
+        )
         throw new Error('enclosing span failed')
       }),
     ).rejects.toThrow('enclosing span failed')

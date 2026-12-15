@@ -1772,15 +1772,20 @@ export class IssueCrudModule {
 
   /** Permanently purge the automatically-created draft abandoned by an explicit
    *  session rehome. User-facing deletion must go through IssueSessionLifecycle
-   *  and never reaches this method. */
-  async purgeEmptyDraft(ref: string, opts?: { keepArtifacts?: boolean }): Promise<void> {
+   *  and never reaches this method. Cleanup commits on the caller's writer so
+   *  an attachment's removes share its command scope and transaction. */
+  async purgeEmptyDraft(
+    writer: IssueWriter,
+    ref: string,
+    opts?: { keepArtifacts?: boolean },
+  ): Promise<void> {
     const id = await this.store.resolveRef(ref)
     await this.store.rowOrThrow(id)
     // The purge's removes (the draft's records, its members' personal and pin
     // records, its panel items, both sides of its dependency edges, and the
     // children whose parent becomes null) are the rows the delete changes,
     // and the capture names them (POD-6920).
-    await this.store.deps.ledger.commit({
+    await writer.commit({
       write: async (scope) => {
         // Every member's personal row for the draft goes with it (POD-6290: a
         // start writes its starter's record, so a draft always has one). The

@@ -5008,7 +5008,7 @@ describe('IssueService.purgeEmptyDraft (internal hard-delete seam)', () => {
       startNow: false,
     })
     ;(deps.broadcast as ReturnType<typeof vi.fn>).mockClear()
-    await svc.crud.purgeEmptyDraft(a.id)
+    await svc.crud.purgeEmptyDraft(svc.reports.store.serverWriter, a.id)
     expect(await svc.reports.get(a.id)).toBeNull()
     expect((await svc.reports.list('/r')).map((w) => w.title)).toEqual(['stays'])
     expect(await store.issues.getIssue(a.id)).toBeNull()
@@ -5016,7 +5016,9 @@ describe('IssueService.purgeEmptyDraft (internal hard-delete seam)', () => {
   })
   it('throws on unknown id', async () => {
     const { svc } = await harness()
-    await expect(svc.crud.purgeEmptyDraft('iss_missing')).rejects.toThrow()
+    await expect(
+      svc.crud.purgeEmptyDraft(svc.reports.store.serverWriter, 'iss_missing'),
+    ).rejects.toThrow()
   })
   it('deleting an issue clears scalar back-references on other issues', async () => {
     const { svc, store } = await harness()
@@ -5031,7 +5033,7 @@ describe('IssueService.purgeEmptyDraft (internal hard-delete seam)', () => {
       parentId: parent.id,
       startNow: false,
     })
-    await svc.crud.purgeEmptyDraft(parent.id)
+    await svc.crud.purgeEmptyDraft(svc.reports.store.serverWriter, parent.id)
     expect((await svc.reports.get(child.id))!.parentId).toBeUndefined() // wire omits null parentId
     expect((await store.issues.getIssue(child.id))!.parentId).toBeNull()
   })
