@@ -4201,6 +4201,37 @@ export const workspaceSuspensions = pgTable(
   ],
 )
 
+export const workspaceUploadCharges = pgTable(
+  'workspace_upload_charges',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'workspaceUploadCharges'>['workspaceId']>(),
+    storageKey: textC('storage_key')
+      .notNull()
+      .$type<SqliteRow<'workspaceUploadCharges'>['storageKey']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'workspaceUploadCharges'>['kind']>(),
+    generation: int8('generation')
+      .notNull()
+      .$type<SqliteRow<'workspaceUploadCharges'>['generation']>(),
+    bytes: int8('bytes').notNull().$type<SqliteRow<'workspaceUploadCharges'>['bytes']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'workspace_upload_charges_pk',
+      columns: [table.workspaceId, table.storageKey, table.kind, table.generation],
+    }),
+    index('idx_workspace_upload_charges_generation').on(
+      table.workspaceId,
+      table.kind,
+      table.generation,
+      table.storageKey,
+    ),
+    check('workspace_upload_charges_nonnegative', sql`"generation" >= 0 AND "bytes" >= 0`),
+    check('workspace_upload_charges_kind', sql`"kind" IN ('reserved', 'measured')`),
+  ],
+)
+
 export const workspaceUsage = pgTable(
   'workspace_usage',
   {
@@ -4221,6 +4252,14 @@ export const workspaceUsage = pgTable(
       .notNull()
       .default(0)
       .$type<SqliteRow<'workspaceUsage'>['releasedUploadBytes']>(),
+    uploadGeneration: int8('upload_generation')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'workspaceUsage'>['uploadGeneration']>(),
+    measuredUploadGeneration: int8('measured_upload_generation')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'workspaceUsage'>['measuredUploadGeneration']>(),
     measuredAt: isoTimestamp('measured_at')
       .notNull()
       .$type<SqliteRow<'workspaceUsage'>['measuredAt']>(),

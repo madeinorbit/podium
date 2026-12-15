@@ -4,6 +4,7 @@ import type { BlobDeletion } from '../../store/blob-deletions'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { BLOB_DELETE_DUE, type BlobDeleteCursor } from './blob-deletion-ref'
 import { fileJobStorage, filePassFenced } from './job-storage'
+import { storedByteUploads } from './stored-bytes'
 
 export function defineBlobDeletionJob(registry: JobKinds, now = Date.now) {
   return registry.define({
@@ -28,6 +29,7 @@ async function run(ctx: JobRunContext<BlobDeleteCursor>, now: () => number) {
   const rows = await store.blobDeletions.due(now(), ctx.maxItems)
   const files = fileJobStorage(ctx.database).files.forWorkspace(store.workspaceId)
   const completed: BlobDeletion[] = []
+  const deleted: BlobKey[] = []
   let budget = ctx.maxItems
   let cursor: BlobDeleteCursor
   for (const row of rows) {
@@ -67,7 +69,10 @@ async function run(ctx: JobRunContext<BlobDeleteCursor>, now: () => number) {
         const ambiguous =
           entry.modifiedAt % 1_000 === 0 &&
           entry.modifiedAt >= Math.floor(row.requestedAt / 1_000) * 1_000
-        if (entry.modifiedAt <= row.requestedAt && !ambiguous) await files.delete(entry.key)
+        if (entry.modifiedAt <= row.requestedAt && !ambiguous) {
+          await files.delete(entry.key)
+          deleted.push(entry.key)
+        }
         if (!row.isPrefix) {
           finished = true
           break
@@ -84,6 +89,11 @@ async function run(ctx: JobRunContext<BlobDeleteCursor>, now: () => number) {
   return await ctx.commit(
     async () => {
       await store.blobDeletions.remove(completed)
+      if (deleted.length)
+        await storedByteUploads(
+          store.workspaceId,
+          ctx.database.workspaceLifecycle,
+        ).releaseUploadBytes(0, deleted)
       const next = await store.blobDeletions.nextDue()
       await store.blobDeletions.progress(cursor)
       return next === undefined ? 'done' : { again: { at: next } }

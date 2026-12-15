@@ -50,6 +50,7 @@ import {
   WORKSPACE,
   type WorkspaceDb,
 } from './executor/sync-drizzle'
+import { UploadChargeStatements } from './upload-charges'
 import {
   type ManifestEntry,
   TABLE_MANIFEST,
@@ -119,6 +120,7 @@ export const PURGED_IDENTITY = [
 export const PURGED_INSTALL = [
   'jobs',
   'member_window_presence',
+  'workspace_upload_charges',
   'workspace_usage',
 ] as const satisfies readonly TableName[]
 
@@ -375,6 +377,10 @@ export class WorkspacePurgeInstallStatements {
   /** One batch of `workspace`'s window leases; how many went. */
   async deleteWindows(workspace: WorkspaceId): Promise<number> {
     return (await executeRaw(purgeWindowsBatch(this.db), { workspace })).length
+  }
+
+  async deleteUploadCharges(workspace: WorkspaceId): Promise<number> {
+    return await new UploadChargeStatements(this.db).purge(workspace)
   }
 
   /** `workspace`'s usage row; how many went (0 or 1). */

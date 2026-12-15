@@ -2,6 +2,7 @@ import { type BlobKey, joinKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { pendingUploadKey } from '../issues/pending-uploads'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
+import { blobDeleteDelayDays } from './blob-delete-delay'
 import {
   ARTIFACT_UPLOAD_EXPIRY,
   FILE_AUDIT_EVERY_MS,
@@ -57,10 +58,11 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
           async () => {
             const bytes = await store.pendingUploads.deleteBatch(rows.map((row) => row.id))
             await deleteBlobsLater(store, store.workspaceId, keys)
-            await storedByteUploads(
-              store.workspaceId,
-              ctx.database.workspaceLifecycle,
-            ).releaseUploadBytes(bytes)
+            if (blobDeleteDelayDays() === 0)
+              await storedByteUploads(
+                store.workspaceId,
+                ctx.database.workspaceLifecycle,
+              ).releaseUploadBytes(bytes, keys)
             const oldest = await store.pendingUploads.oldestCreatedAt()
             return at(oldest === undefined ? undefined : oldest + UPLOAD_MAX_AGE_MS)
           },
@@ -84,10 +86,13 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
               await deleteBlobsLater(store, store.workspaceId, {
                 prefix: joinKey('artifacts', '.uploads', row.issueId, row.uploadId),
               })
-              await storedByteUploads(
-                store.workspaceId,
-                ctx.database.workspaceLifecycle,
-              ).releaseUploadBytes(bytes)
+              if (blobDeleteDelayDays() === 0)
+                await storedByteUploads(
+                  store.workspaceId,
+                  ctx.database.workspaceLifecycle,
+                ).releaseUploadBytes(bytes, {
+                  prefix: joinKey('artifacts', '.uploads', row.issueId, row.uploadId),
+                })
             }
             const oldest = await store.artifactUploads.oldestCreatedAt()
             return at(oldest === undefined ? undefined : oldest + UPLOAD_MAX_AGE_MS)

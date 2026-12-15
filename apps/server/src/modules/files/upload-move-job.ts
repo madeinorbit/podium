@@ -11,7 +11,7 @@ import { IssuePanelArtifactWire } from '@podium/model'
 import { composedLedgerOf } from '../../ledger-composition'
 import { afterCommit } from '../../store/executor/executor'
 import type { PendingUploadRow } from '../../store/pending-uploads'
-import { IssueArtifactStore } from '../issues/artifact-store'
+import { IssueArtifactStore, memberKey } from '../issues/artifact-store'
 import { pendingUploadKey } from '../issues/pending-uploads'
 import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { blobDeleteDelayDays } from './blob-delete-delay'
@@ -44,16 +44,26 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
     files: storage.files.forWorkspace(store.workspaceId),
     uploads: store.artifactUploads,
   })
-  const same = async (row: PendingUploadRow) =>
+  const moveChargesIfCurrent = async (row: PendingUploadRow) =>
     await ctx.checkpoint(async () => {
-      if (ctx.signal.aborted) return false
+      if (ctx.signal.aborted || !row.claimed || !row.move) return false
       const current = await store.pendingUploads.get(row.id)
-      return (
+      const matches =
         !ctx.signal.aborted &&
         current?.move === row.move &&
         current?.claimed?.issueId === row.claimed?.issueId &&
         current?.claimed?.artifactId === row.claimed?.artifactId
-      )
+      if (matches) {
+        const pending = pendingUploadKey(row)
+        const artifact = memberKey(row.claimed.issueId, row.claimed.artifactId, row.entry)
+        await ctx.database.workspaceLifecycle.moveUploadBytes(
+          store.workspaceId,
+          row.size,
+          [row.move === 'claiming' ? pending : artifact],
+          row.move === 'claiming' ? artifact : pending,
+        )
+      }
+      return matches
     })
   return await storage.fence.runWriter(async () => {
     for (;;) {
@@ -72,7 +82,7 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
             from: key,
             entry: row.entry,
           })
-          if (!(await same(row))) return 'done' as const
+          if (!(await moveChargesIfCurrent(row))) return 'done' as const
           if (!delayed) await artifacts.adoptDelete(key)
           let release = false
           await ctx.checkpoint(async () => {
@@ -136,7 +146,7 @@ async function runUploadMove(ctx: JobRunContext<undefined>) {
         } else {
           if (ctx.signal.aborted) return 'done' as const
           await artifacts.relinquishCopy({ issueId, artifactId, to: key })
-          if (!(await same(row))) return 'done' as const
+          if (!(await moveChargesIfCurrent(row))) return 'done' as const
           if (!delayed) await artifacts.relinquishDelete(issueId, artifactId)
           await ctx.checkpoint(async () => {
             if (!(await store.pendingUploads.finishRelease(row.id, issueId, artifactId))) {

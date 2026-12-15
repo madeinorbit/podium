@@ -26,11 +26,14 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import type { BlobKey } from '@podium/blob-store'
 import type { WorkspaceId } from '@podium/model'
 import { z } from 'zod'
+import type { BlobDeletionTargets } from './modules/files/immediate-blob-deletions'
 import { seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import type { JobKindRef } from './modules/jobs/kinds'
 import { scheduleJob } from './modules/jobs/schedule'
+import { USAGE_MEASURE_JOB } from './modules/usage/measure-ref'
 import type { StoreDatabase } from './store'
 import { provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
@@ -40,6 +43,7 @@ import {
   workspaceQueries,
 } from './store/executor/sync-drizzle'
 import { mintSystemWrite, type SystemWrite } from './store/executor/transaction-context'
+import { UploadChargeStatements } from './store/upload-charges'
 import {
   type LifecycleEvent,
   type StoredWorkspaceState,
@@ -210,6 +214,7 @@ export class WorkspaceLifecycle {
   private readonly suspensionJobs = new Map<SuspensionKind, JobKindRef<SuspensionChange>>()
   private deletionNotice?: (notice: DeletionNotice) => Promise<void>
   private readonly usage: WorkspaceUsageStatements
+  private readonly uploadCharges: UploadChargeStatements
 
   constructor(
     private readonly database: StoreDatabase,
@@ -217,6 +222,7 @@ export class WorkspaceLifecycle {
   ) {
     this.statements = new WorkspaceLifecycleStatements(database.queries.db)
     this.usage = new WorkspaceUsageStatements(database.queries.db)
+    this.uploadCharges = new UploadChargeStatements(database.queries.db)
   }
 
   /**
@@ -533,24 +539,79 @@ export class WorkspaceLifecycle {
     id: WorkspaceId,
     bytes: number,
     limit: number | null,
+    key: BlobKey,
   ): Promise<UploadReservation> {
     byteCount(bytes)
     if (limit !== null) byteCount(limit)
     return await this.database.queries.createOrJoinTransaction(async () => {
       await this.usage.ensure(id, new Date(this.clock()).toISOString())
-      const current = storedBytesOf(await this.usage.lock(id))
+      const row = await this.usage.lock(id)
+      const current = storedBytesOf(row)
       if (limit !== null && bytes > limit - current) return { ok: false, current }
       await this.usage.reserve(id, bytes)
+      await this.uploadCharges.reserve(id, key, row.uploadGeneration, bytes)
       return { ok: true }
     })
   }
 
-  /** A failed write gives its reservation back; concurrent releases never go below zero. */
-  async releaseUploadBytes(id: WorkspaceId, bytes: number): Promise<void> {
+  /**
+   * Free only charges owned by these objects: measured bytes come off the baseline,
+   * and outstanding reservations come off accepted bytes. Removal of the ownership
+   * rows makes a repeated deletion harmless.
+   */
+  async releaseUploadBytes(
+    id: WorkspaceId,
+    bytes: number,
+    targets: BlobDeletionTargets,
+  ): Promise<void> {
     byteCount(bytes)
-    await this.database.queries.createOrJoinTransaction(
-      async () => await this.usage.release(id, bytes),
+    if (!('prefix' in targets) && targets.length === 0) return
+    await this.database.queries.createOrJoinTransaction(async () => {
+      const usage = await this.usage.lockIfPresent(id)
+      if (!usage) return
+      const credits = await this.uploadCharges.credits(id, usage.measuredUploadGeneration, targets)
+      await this.uploadCharges.drop(id, targets)
+      await this.usage.release(id, 1, credits.accepted, credits.measured)
+      await scheduleJob(this.database, USAGE_MEASURE_JOB, {
+        workspaceId: id,
+        key: id,
+        payload: undefined,
+      })
+    })
+  }
+
+  /** Copies which replace their source transfer its charges, without new admission. */
+  async moveUploadBytes(
+    id: WorkspaceId,
+    bytes: number,
+    targets: BlobDeletionTargets,
+    destination: BlobKey,
+  ): Promise<void> {
+    byteCount(bytes)
+    if (!('prefix' in targets) && targets.length === 0) return
+    if (
+      'prefix' in targets
+        ? destination.startsWith(`${targets.prefix}/`)
+        : targets.includes(destination)
     )
+      throw new RangeError('upload charge transfer requires disjoint source and destination')
+    await this.database.queries.createOrJoinTransaction(async () => {
+      const usage = await this.usage.lockIfPresent(id)
+      if (!usage) return
+      await this.uploadCharges.move(
+        id,
+        usage.measuredUploadGeneration,
+        usage.uploadGeneration,
+        targets,
+        destination,
+      )
+      await this.usage.release(id, 1, 0, 0)
+      await scheduleJob(this.database, USAGE_MEASURE_JOB, {
+        workspaceId: id,
+        key: id,
+        payload: undefined,
+      })
+    })
   }
 
   /** {@link stateOf} for each of `ids`, in one statement; every id has an entry. */

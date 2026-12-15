@@ -148,7 +148,7 @@ export class PendingUploadStore {
       await this.records.insert(meta)
     } catch (error) {
       await this.deletions.delete([key]).catch(() => {})
-      await this.uploadBytes?.releaseUploadBytes(meta.size)
+      if (!this.deletions.retainsBytes) await this.uploadBytes?.releaseUploadBytes(meta.size, [key])
       throw error
     }
     return meta
@@ -179,7 +179,8 @@ export class PendingUploadStore {
     return await this.deletions.transact(async () => {
       if (!(await this.records.deleteUnclaimed(id, ownerUserId))) return false
       await this.deletions.delete([this.fileKey(meta)])
-      await this.uploadBytes?.releaseUploadBytes(meta.size)
+      if (!this.deletions.retainsBytes)
+        await this.uploadBytes?.releaseUploadBytes(meta.size, [this.fileKey(meta)])
       return true
     })
   }
@@ -207,7 +208,8 @@ export class PendingUploadStore {
           await this.deletions.transact(async () => {
             if (key !== undefined) await this.deletions.delete([key])
             const bytes = await this.records.delete(upload.id)
-            await this.uploadBytes?.releaseUploadBytes(bytes)
+            if (key !== undefined && !this.deletions.retainsBytes)
+              await this.uploadBytes?.releaseUploadBytes(bytes, [key])
           })
           removed += 1
         } catch {

@@ -19,3 +19,10 @@ export const USAGE_MEASURE_JOB: JobKindRef<UsageMeasureState> = {
   lane: 'worker',
   payload: UsageMeasureState,
 }
+
+/** Old snapshots and consumed receipts are reclaimed in bounded database-only batches. */
+export const USAGE_PRUNE_JOB: JobKindRef<undefined> = {
+  kind: 'usage.prune',
+  lane: 'worker',
+  payload: z.undefined(),
+}

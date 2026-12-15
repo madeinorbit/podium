@@ -184,6 +184,7 @@ export async function runWorkspacePurge(
   const installDeletes: Record<(typeof PURGED_INSTALL)[number], () => Promise<number>> = {
     jobs: () => install.deleteJobs(workspace, own),
     member_window_presence: () => install.deleteWindows(workspace),
+    workspace_upload_charges: () => install.deleteUploadCharges(workspace),
     workspace_usage: () => install.deleteUsage(workspace),
   }
   for (const table of PURGED_INSTALL) add(table, await untilEmpty(batch, installDeletes[table]))

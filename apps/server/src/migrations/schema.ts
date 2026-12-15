@@ -4987,8 +4987,10 @@ export const workspaceUsage = sqliteTable(
     storedBlobBytes: integer('stored_blob_bytes').notNull(),
     storedRowBytes: integer('stored_row_bytes').notNull(),
     acceptedUploadBytes: integer('accepted_upload_bytes').notNull().default(0),
-    /** Cumulative reservation bytes released; never reset by measurement. */
+    /** Monotonic storage invalidation watermark; never reset by measurement. */
     releasedUploadBytes: integer('released_upload_bytes').notNull().default(0),
+    uploadGeneration: integer('upload_generation').notNull().default(0),
+    measuredUploadGeneration: integer('measured_upload_generation').notNull().default(0),
     measuredAt: text('measured_at').notNull(),
   },
   (table) => [
@@ -4997,6 +4999,35 @@ export const workspaceUsage = sqliteTable(
       'workspace_usage_nonnegative',
       sql`stored_blob_bytes >= 0 AND stored_row_bytes >= 0 AND accepted_upload_bytes >= 0`,
     ),
+  ],
+)
+
+/** Per-object charges: outstanding uploads and bounded, versioned storage snapshots. */
+export const workspaceUploadCharges = sqliteTable(
+  'workspace_upload_charges',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    storageKey: text('storage_key').notNull(),
+    kind: text('kind', { enum: ['reserved', 'measured'] }).notNull(),
+    generation: integer('generation').notNull(),
+    bytes: integer('bytes').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.storageKey, table.kind, table.generation],
+      name: 'workspace_upload_charges_pk',
+    }),
+    index('idx_workspace_upload_charges_generation').on(
+      table.workspaceId,
+      table.kind,
+      table.generation,
+      table.storageKey,
+    ),
+    check(
+      'workspace_upload_charges_nonnegative',
+      sql`${table.generation} >= 0 AND ${table.bytes} >= 0`,
+    ),
+    check('workspace_upload_charges_kind', sql`${table.kind} IN ('reserved', 'measured')`),
   ],
 )
 

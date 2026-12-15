@@ -1,6 +1,6 @@
 /** Member upload limits use real usage reservations on both store engines. */
 import { randomUUID } from 'node:crypto'
-import type { BlobStore } from '@podium/blob-store'
+import { type BlobStore, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
 import { asIssueId, asMachineId, asUserId, asWorkspaceId } from '@podium/model'
 import { PartedLake } from '@podium/sync'
@@ -14,6 +14,7 @@ import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { createJobKinds } from './modules/jobs/kinds'
 import { discardStagedFiles, stageCommandFile } from './modules/machine-commands/command-files'
 import { createThroughLaunchEffect, type LaunchServices } from './modules/sessions/launch-submit'
+import { defineUsageMeasureJob } from './modules/usage/measure-job'
 import { LimitsUnavailable, PlanLimitReached, workspaceLimitsOf } from './plan-limits'
 import type { PodiumPlugin } from './plugins'
 import type { SessionStore } from './store'
@@ -85,9 +86,17 @@ async function fixture(limited = true) {
     now: () => 0,
   })
   const usage = new WorkspaceUsageStatements(store.database.queries.db)
-  const reading = async (bytes: number) =>
+  const reading = async (bytes: number, baseline = 0) =>
     await store.database.queries.createOrJoinTransaction(
-      async () => await usage.measured(WS, bytes, 0, 0, AT),
+      async () =>
+        await usage.measured(
+          WS,
+          bytes,
+          0,
+          baseline,
+          AT,
+          (await usage.read(WS))?.releasedUploadBytes ?? 0,
+        ),
     )
   await reading(900)
   return {
@@ -221,9 +230,10 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(900)
   })
 
-  it('keeps an upload reservation when its discard transaction rolls back', async () => {
+  it('keeps an upload reservation and measurement checkpoint when discard rolls back', async () => {
     const f = await fixture()
     const held = await f.upload(100)
+    const job = await f.store.database.jobs.get(WS, 'usage.measure', WS)
     await expect(
       f.store.transact(async () => {
         await f.pending.discard(held.id, OWNER)
@@ -233,6 +243,71 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(1000)
     expect(await f.pending.bytes(held)).toHaveLength(100)
     expect(await f.pending.meta(held.id)).toBeDefined()
+    expect(await f.store.database.jobs.get(WS, 'usage.measure', WS)).toEqual(job)
+  })
+
+  it.each([
+    'discard',
+    'sweep',
+    'expiry',
+  ] as const)('protects a newer reservation when %s deletes a previously measured pending upload', async (deletion) => {
+    const f = await fixture(false)
+    bindFileJobStorage(
+      f.store.database,
+      { forWorkspace: () => f.files },
+      { runWriter: (fn) => fn() },
+    )
+    const kinds = createJobKinds()
+    const measure = defineUsageMeasureJob(kinds, { maxItems: 1 })
+    const run = async () => {
+      const result = await runJobNow(f.store.database, kinds, {
+        kind: measure.kind,
+        workspace: WS,
+        key: WS,
+      })
+      expect(result?.error).toBeUndefined()
+    }
+    await f.files.put(blobKey('artifacts/a'), new Uint8Array(11))
+    const held = await f.upload(70)
+    await run()
+    await run()
+    await run()
+    const usage = new WorkspaceUsageStatements(f.store.database.queries.db)
+    expect(await usage.read(WS)).toMatchObject({ storedBlobBytes: 81, acceptedUploadBytes: 0 })
+    await run()
+    await f.files.put(blobKey('artifacts/0'), new Uint8Array(30))
+    await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('artifacts/0'))
+
+    if (deletion === 'discard') expect(await f.pending.discard(held.id, OWNER)).toBe(true)
+    else if (deletion === 'sweep') {
+      const pending = new PendingUploadStore({
+        files: f.files,
+        records: f.store.pendingUploads,
+        uploadBytes: f.uploadBytes,
+        now: () => 2 * 24 * 60 * 60_000,
+      })
+      expect(await pending.sweep()).toBe(1)
+    } else {
+      const jobs = defineFileCleanupJobs(kinds, () => 2 * 24 * 60 * 60_000)
+      const result = await runJobNow(f.store.database, kinds, {
+        kind: jobs.pending.kind,
+        workspace: WS,
+        key: '',
+      })
+      expect(result?.error).toBeUndefined()
+    }
+
+    expect(await f.pending.bytes(held)).toBeUndefined()
+    expect((await usage.read(WS))?.acceptedUploadBytes).toBe(30)
+    expect((await f.store.database.jobs.get(WS, measure.kind, WS))?.payloadJson).toBeNull()
+    await run()
+    await run()
+    await run()
+    expect(await usage.read(WS)).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+    const current = await f.current()
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 1, current, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: false, current })
   })
 
   it('reserves an unknown-length snapshot before visibility and removes it on refusal', async () => {
@@ -263,7 +338,7 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(900)
   })
 
-  it('checks member shell-upload staging and releases a rolled-back command file', async () => {
+  it('checks member shell-upload staging and releases a discarded command file', async () => {
     const f = await fixture()
     await expect(
       stageCommandFile(f.store, f.files, Buffer.alloc(200), f.uploadBytes),
@@ -509,8 +584,8 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     const small = await countStatements(f.store, () => f.upload(1))
     const large = await countStatements(f.store, () => f.upload(50))
     expect(small.statements).toBe(large.statements)
-    // Three reservation statements, one pending row and its expiry job, plus a limited precheck.
-    expect(small.statements).toBe(limited ? 6 : 5)
+    // Four reservation statements, one pending row and its expiry job, plus a limited precheck.
+    expect(small.statements).toBe(limited ? 7 : 6)
   })
 
   it.each([
@@ -540,7 +615,7 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     const small = await accept(1)
     const large = await accept(50)
     expect(await f.current()).toBe(951)
-    expect(small.statements).toBe(limited ? 6 : 5)
+    expect(small.statements).toBe(limited ? 7 : 6)
     expect(large.statements).toBe(small.statements)
   })
 })

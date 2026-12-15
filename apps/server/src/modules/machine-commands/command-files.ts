@@ -157,7 +157,7 @@ export async function discardStagedFiles(
         err: describeError(error),
       })
     })
-    await uploadBytes?.releaseUploadBytes(file.size)
+    await uploadBytes?.releaseUploadBytes(file.size, [blobKey(file.storageKey)])
   }
 }
 

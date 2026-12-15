@@ -202,7 +202,7 @@ export const WORKSPACE_ACTIVE_MEMBER_OF_ACCOUNT: CrossWorkspaceAllowlistEntry = 
   issue: 'POD-8491',
 })
 
-/** Global upload accounting statements; both bind the workspace_usage primary key. */
+/** Global upload accounting binds the workspace_usage primary key. */
 export const RESERVE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'workspace-usage',
   file: 'apps/server/src/store/workspace-usage.ts',
@@ -218,9 +218,9 @@ export const RELEASE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze(
   file: 'apps/server/src/store/workspace-usage.ts',
   name: 'releaseUploadBytes',
   reason:
-    'Releases bytes from a failed upload atomically, clamped at zero, using the explicitly bound workspace id in the global context.',
+    'Credits only measured bytes and outstanding reservations owned by deleted object keys, and invalidates an in-progress measurement, under the explicitly bound workspace usage row lock.',
   index: 'workspace_usage primary key (workspace_id)',
-  issue: 'POD-8505',
+  issue: 'POD-8979',
 })
 
 /** Every entry, in the order they were added. */

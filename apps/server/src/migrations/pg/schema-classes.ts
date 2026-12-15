@@ -536,6 +536,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id',
     timestamp: 'measured_at',
   },
+  workspace_upload_charges: { text: 'workspace_id storage_key kind' },
   workspace_suspensions: {
     text: 'workspace_id kind level reason set_by',
   },

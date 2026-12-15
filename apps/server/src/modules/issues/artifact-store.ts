@@ -204,7 +204,7 @@ function artifactPrefix(issueId: IssueId, artifactId: ArtifactId): BlobKey {
  * A member's key: each path segment as a key segment, so a plain name keeps its
  * path on disk and any other name is encoded (design 2.1).
  */
-function memberKey(issueId: IssueId, artifactId: ArtifactId, relPath: string): BlobKey {
+export function memberKey(issueId: IssueId, artifactId: ArtifactId, relPath: string): BlobKey {
   return joinKey(artifactPrefix(issueId, artifactId), ...relPath.split('/').map(keySegment))
 }
 
@@ -423,7 +423,7 @@ export class IssueArtifactStore {
         return
       }
       if (bytes.length === 0) return
-      const accept = await this.uploadBytes?.prepareUpload(bytes.length, memberStarted)
+      const accept = await this.uploadBytes?.prepareUpload(key, bytes.length, memberStarted)
       await this.putChunk(key, bytes)
       const next = [...row.received]
       next[member] = packet.offset + bytes.length
@@ -584,6 +584,11 @@ export class IssueArtifactStore {
     if (written.size !== file.size) {
       throw new UploadIncomplete(`${file.path} composed to ${written.size} of ${file.size} bytes`)
     }
+    await this.uploadBytes?.moveUploadBytes(
+      file.size,
+      { prefix: staging },
+      storableMemberKey(issueId, artifactId, file.path),
+    )
   }
 
   /** The hourly pending-upload timer also expires interrupted CLI transfers. */
@@ -600,7 +605,7 @@ export class IssueArtifactStore {
     await this.deletions.transact(async () => {
       const bytes = await this.uploads.delete(issueId, uploadId)
       await this.deletePrefix(uploadPrefix(issueId, uploadId))
-      await this.uploadBytes?.releaseUploadBytes(bytes)
+      await this.releaseCharges(bytes, { prefix: uploadPrefix(issueId, uploadId) })
     })
   }
 
@@ -677,7 +682,7 @@ export class IssueArtifactStore {
       }
     } catch (err) {
       await this.deletePrefix(prefix).catch(() => {})
-      await this.uploadBytes?.releaseUploadBytes(bundleBytes)
+      await this.releaseCharges(bundleBytes, { prefix })
       throw err
     }
   }
@@ -912,7 +917,9 @@ export class IssueArtifactStore {
   /** Delete one snapshot (artifact-remove / post-replace cleanup): a prefix delete. */
   async remove(issueId: IssueId, artifactId: ArtifactId, abandonedBytes?: number): Promise<void> {
     await this.deletePrefix(artifactPrefix(issueId, artifactId))
-    if (abandonedBytes !== undefined) await this.uploadBytes?.releaseUploadBytes(abandonedBytes)
+    await this.releaseCharges(abandonedBytes ?? 0, {
+      prefix: artifactPrefix(issueId, artifactId),
+    })
   }
 
   /** Delete every snapshot and staged upload of an issue (hard issue deletion). */
@@ -922,7 +929,8 @@ export class IssueArtifactStore {
       const bytes = await this.uploads.deleteIssue(issueId)
       await this.deletePrefix(joinKey(ARTIFACTS, issueId))
       await this.deletePrefix(uploadsPrefix(issueId))
-      await this.uploadBytes?.releaseUploadBytes(bytes)
+      await this.releaseCharges(bytes, { prefix: uploadsPrefix(issueId) })
+      await this.releaseCharges(0, { prefix: joinKey(ARTIFACTS, issueId) })
     })
   }
 
@@ -930,6 +938,13 @@ export class IssueArtifactStore {
     const keys: BlobKey[] = []
     for await (const entry of this.files.list(prefix)) keys.push(entry.key)
     return keys
+  }
+
+  private async releaseCharges(
+    bytes: number,
+    targets: Parameters<UploadBytes['releaseUploadBytes']>[1],
+  ): Promise<void> {
+    if (!this.deletions.retainsBytes) await this.uploadBytes?.releaseUploadBytes(bytes, targets)
   }
 
   /** Queue the prefix in the caller's transaction; storage follows the commit. */

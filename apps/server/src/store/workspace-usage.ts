@@ -16,8 +16,6 @@ import { classifyTable } from './workspace-manifest'
 const P = (name: string) => sql.placeholder(name)
 const nonnegative = (expression: ReturnType<typeof sql>) =>
   sql`CASE WHEN ${expression} < 0 THEN 0 ELSE ${expression} END`
-const minimum = (left: ReturnType<typeof sql>, right: ReturnType<typeof sql>) =>
-  sql`CASE WHEN ${left} < ${right} THEN ${left} ELSE ${right} END`
 
 const readUsage = preparedGlobal((db, t) =>
   db
@@ -83,25 +81,31 @@ const reserveUploadBytes = preparedGlobal((db, t) =>
     .prepare(),
 )
 
+/** Invalidate a listing without spending a reservation whose owner is unknown. */
 const releaseUploadBytes = preparedGlobal((db, t) =>
   db
     .update(t.workspaceUsage)
     .set({
-      // Count only bytes this release actually removes. This high-water mark lets
-      // a paged measurement distinguish a released baseline from newer uploads.
-      releasedUploadBytes: sql`${t.workspaceUsage.releasedUploadBytes} + ${minimum(sql`${t.workspaceUsage.acceptedUploadBytes}`, sql`${P('bytes')}`)}`,
+      releasedUploadBytes: sql`${t.workspaceUsage.releasedUploadBytes} + ${P('bytes')}`,
       acceptedUploadBytes: nonnegative(
-        sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('bytes')}`,
+        sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('accepted')}`,
       ),
+      storedBlobBytes: nonnegative(sql`${t.workspaceUsage.storedBlobBytes} - ${P('measured')}`),
     })
     .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
     .prepare(),
 )
 
+const beginMeasurement = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceUsage)
+    .set({ uploadGeneration: sql`${t.workspaceUsage.uploadGeneration} + 1` })
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .returning()
+    .prepare(),
+)
+
 const writeMeasurement = preparedGlobal((db, t) => {
-  const survivingBaseline = nonnegative(
-    sql`${P('baseline')} - (${t.workspaceUsage.releasedUploadBytes} - ${P('releasedAtStart')})`,
-  )
   return db
     .insert(t.workspaceUsage)
     .values({
@@ -116,14 +120,17 @@ const writeMeasurement = preparedGlobal((db, t) => {
       set: {
         storedBlobBytes: sql`excluded.stored_blob_bytes`,
         storedRowBytes: sql`excluded.stored_row_bytes`,
-        // Releases consume the old baseline first. Any ambiguity conservatively
-        // retains newer reservations until the next complete measurement.
         acceptedUploadBytes: nonnegative(
-          sql`${t.workspaceUsage.acceptedUploadBytes} - ${survivingBaseline}`,
+          sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('baseline')}`,
         ),
         measuredAt: sql`excluded.measured_at`,
+        measuredUploadGeneration: P('generation'),
       },
+      // A deletion can race a held page and have its fresh job payload overwritten
+      // by the page's checkpoint. Reject the entire stale pass and start again.
+      where: sql`${t.workspaceUsage.releasedUploadBytes} = ${P('releasedAtStart')} AND ${t.workspaceUsage.uploadGeneration} = ${P('generation')}`,
     })
+    .returning({ workspace: t.workspaceUsage.workspaceId })
     .prepare()
 })
 
@@ -174,6 +181,8 @@ export interface StoredWorkspaceUsage {
   readonly storedRowBytes: number
   readonly acceptedUploadBytes: number
   readonly releasedUploadBytes: number
+  readonly uploadGeneration: number
+  readonly measuredUploadGeneration: number
   readonly measuredAt: string
 }
 
@@ -204,12 +213,27 @@ export class WorkspaceUsageStatements {
     return row
   }
 
+  async lockIfPresent(workspace: WorkspaceId): Promise<StoredWorkspaceUsage | undefined> {
+    return await lockUsage(this.db).get({ workspace })
+  }
+
+  async begin(workspace: WorkspaceId): Promise<StoredWorkspaceUsage> {
+    const row = await beginMeasurement(this.db).get({ workspace })
+    if (!row) throw new Error('workspace usage row missing before measurement')
+    return row
+  }
+
   async reserve(workspace: WorkspaceId, bytes: number): Promise<void> {
     await reserveUploadBytes(this.db).run({ workspace, bytes })
   }
 
-  async release(workspace: WorkspaceId, bytes: number): Promise<void> {
-    await releaseUploadBytes(this.db).run({ workspace, bytes })
+  async release(
+    workspace: WorkspaceId,
+    bytes: number,
+    accepted: number,
+    measured: number,
+  ): Promise<void> {
+    await releaseUploadBytes(this.db).run({ workspace, bytes, accepted, measured })
   }
 
   async measureRows(db: WorkspaceDb): Promise<number> {
@@ -223,7 +247,18 @@ export class WorkspaceUsageStatements {
     baseline: number,
     at: string,
     releasedAtStart = 0,
-  ): Promise<void> {
-    await writeMeasurement(this.db).run({ workspace, blobs, rows, baseline, releasedAtStart, at })
+    generation = 0,
+  ): Promise<boolean> {
+    return (
+      (await writeMeasurement(this.db).get({
+        workspace,
+        blobs,
+        rows,
+        baseline,
+        releasedAtStart,
+        at,
+        generation,
+      })) !== undefined
+    )
   }
 }

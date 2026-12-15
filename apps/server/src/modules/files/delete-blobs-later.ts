@@ -49,6 +49,7 @@ export async function deleteBlobsLater(
 
 export function blobDeletionsFor(store: SessionStore, files?: BlobStore): BlobDeletions {
   return {
+    retainsBytes: blobDeleteDelayDays() > 0,
     transact: async (fn) => await store.transact(fn),
     delete: (targets) => deleteBlobsLater(store, store.workspaceId, targets, { files }),
   }

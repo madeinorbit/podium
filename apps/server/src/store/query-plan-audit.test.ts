@@ -1029,6 +1029,48 @@ describe('POD-6148 — every repository query is served by an index', () => {
     expect(explainErrors).toEqual([])
   })
 
+  it('keeps upload charge reads and deletes on object or generation indexes', () => {
+    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+    const result = auditDefinitions(
+      keyed.filter((entry) => entry.key.includes('store/upload-charges.ts:')),
+    )
+    expect(result.buildErrors).toEqual([])
+    expect(result.explainErrors).toEqual([])
+    expect(result.audited).toHaveLength(12)
+    for (const entry of result.audited) {
+      console.log(`CHARGE PLAN ${entry.key}: ${entry.plan.join(' | ')}`)
+      expect(
+        entry.findings.filter((finding) => finding.kind === 'scan'),
+        entry.key,
+      ).toEqual([])
+      if (
+        /(?:keyCredits|prefixCredits|dropKeyCharges|dropPrefixCharges|moveKeyCharges|movePrefixCharges)$/.test(
+          entry.key,
+        )
+      ) {
+        expect(
+          entry.plan.some((line) => /SEARCH workspace_upload_charges .*storage_key/.test(line)),
+          entry.key,
+        ).toBe(true)
+      }
+      if (/prune(?:Reserved|Measured|Abandoned)Charges$/.test(entry.key)) {
+        expect(
+          entry.plan.some((line) =>
+            /SEARCH workspace_upload_charges .*idx_workspace_upload_charges_generation.*kind=.*generation[<>]/.test(
+              line,
+            ),
+          ),
+          entry.key,
+        ).toBe(true)
+      }
+      if (/(?:prune(?:Reserved|Measured|Abandoned)Charges|purgeCharges)$/.test(entry.key)) {
+        expect(entry.plan[0], entry.key).toMatch(
+          /SEARCH workspace_upload_charges USING INTEGER PRIMARY KEY \(rowid=\?\)/,
+        )
+      }
+    }
+  })
+
   it('finds no scan or sort that is not explained', () => {
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const audited = [...auditDefinitions(keyed).audited, ...auditRawSql(rawSqlCensus(SOURCE))]

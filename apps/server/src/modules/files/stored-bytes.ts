@@ -3,24 +3,30 @@ import type { WorkspaceId } from '@podium/model'
 import { PlanLimitReached, type WorkspaceLimitsOf } from '../../plan-limits'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { WorkspaceLifecycle } from '../../workspace-lifecycle'
+import type { BlobDeletionTargets } from './immediate-blob-deletions'
 
 /** Reservations belong to uploads, never to the shared blob store or transcript writer. */
 export interface UploadBytes {
   /** Precheck known bytes, then reserve the actual size after storage succeeds. */
   prepareUpload(
+    key: BlobKey,
     bytes: number | undefined,
     memberStarted?: boolean,
   ): Promise<(storedBytes: number) => Promise<void>>
-  releaseUploadBytes(bytes: number): Promise<void>
+  releaseUploadBytes(bytes: number, targets: BlobDeletionTargets): Promise<void>
+  moveUploadBytes(bytes: number, targets: BlobDeletionTargets, destination: BlobKey): Promise<void>
 }
 
 export function storedByteUploads(
   workspaceId: WorkspaceId,
-  lifecycle: Pick<WorkspaceLifecycle, 'usageOf' | 'reserveUploadBytes' | 'releaseUploadBytes'>,
+  lifecycle: Pick<
+    WorkspaceLifecycle,
+    'usageOf' | 'reserveUploadBytes' | 'releaseUploadBytes' | 'moveUploadBytes'
+  >,
   limitsOf?: WorkspaceLimitsOf,
 ): UploadBytes {
   return {
-    async prepareUpload(bytes, memberStarted = true) {
+    async prepareUpload(key, bytes, memberStarted = true) {
       // An agent's output is accounted for, but never asks a billing plugin or refuses its limit.
       const limits = memberStarted ? await limitsOf?.() : null
       const allowed = limits?.storedBytes ?? null
@@ -33,19 +39,24 @@ export function storedByteUploads(
       return async (storedBytes) => {
         // A measurement may consume every reservation present before its listing. The blob
         // must already be visible before its bytes can join that baseline.
-        const answer = await lifecycle.reserveUploadBytes(workspaceId, storedBytes, allowed)
+        const answer = await lifecycle.reserveUploadBytes(workspaceId, storedBytes, allowed, key)
         if (!answer.ok && allowed !== null) {
           throw new PlanLimitReached('storedBytes', allowed, answer.current, limits?.upgradeUrl)
         }
       }
     },
-    async releaseUploadBytes(bytes) {
-      if (bytes === 0) return
-      const release = async () => await lifecycle.releaseUploadBytes(workspaceId, bytes)
-      // Discard/expiry may remove a workspace row in a transaction. The global reservation
-      // transaction follows its commit, and a rollback gives nothing back.
+    async releaseUploadBytes(bytes, targets) {
+      const release = async () => await lifecycle.releaseUploadBytes(workspaceId, bytes, targets)
+      // Discard/expiry may remove a workspace row in a transaction. Request the fresh
+      // measurement after its commit; a rollback must not invalidate the current pass.
       if (spanOpen()) afterCommit(release, 'uploads.release-bytes')
       else await release()
+    },
+    async moveUploadBytes(bytes, targets, destination) {
+      const move = async () =>
+        await lifecycle.moveUploadBytes(workspaceId, bytes, targets, destination)
+      if (spanOpen()) afterCommit(move, 'uploads.move-bytes')
+      else await move()
     },
   }
 }
@@ -65,7 +76,7 @@ export async function putUpload(
 ): ReturnType<BlobStore['put']> {
   if (spanOpen()) throw new Error('an upload cannot write files inside a transaction')
   const known = body instanceof Uint8Array ? body.byteLength : undefined
-  const accept = await uploadBytes?.prepareUpload(known, memberStarted)
+  const accept = await uploadBytes?.prepareUpload(key, known, memberStarted)
   let written = false
   try {
     const result = await files.put(key, body, options)

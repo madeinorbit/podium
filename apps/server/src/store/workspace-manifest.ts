@@ -274,6 +274,13 @@ export const TABLE_MANIFEST = {
     reason:
       'storage readings and accepted upload reservations per workspace (POD-8505), written by the lifecycle in the global context; never captured or synced, and removed by workspace purge',
   },
+  workspace_upload_charges: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      'per-object ownership of measured storage and outstanding upload charges (POD-8979), written with the global usage row lock; bounded snapshot pages, never synced, and removed by workspace purge',
+  },
   workspace_suspensions: {
     class: 'install',
     origin: 'schema',
@@ -615,6 +622,7 @@ export const INSTALL_TABLES: ReadonlySet<InstallTableName> = namesOf('install')
 export const INSTALL_TABLE_EXPORTS = {
   counted_limits: 'countedLimits',
   workspace_usage: 'workspaceUsage',
+  workspace_upload_charges: 'workspaceUploadCharges',
   meta: 'meta',
   server_secrets: 'serverSecrets',
   jobs: 'jobs',
@@ -724,6 +732,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         'workspace usage readings and upload reservations (POD-8505): workspace_usage is install data written in the global context, with every statement binding the workspace id',
+    },
+  ],
+  [
+    'apps/server/src/store/upload-charges.ts',
+    {
+      reason:
+        'per-object charge ownership (POD-8979): every install-owned ledger statement binds one workspace, and mutations share its global usage row lock or a guarded measurement checkpoint',
     },
   ],
   [

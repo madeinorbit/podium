@@ -1,6 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": ["//"],
+  "extends": [
+    "//"
+  ],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -284,7 +286,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/contracts.json"]
+      "outputs": [
+        ".test-shard-reports/contracts.json"
+      ]
     },
     "test:store": {
       "dependsOn": [],
@@ -1478,6 +1482,8 @@
         "src/store/transcript-costs.ts",
         "src/store/types.ts",
         "src/store/update-recovery.ts",
+        "src/store/upload-charges.test.ts",
+        "src/store/upload-charges.ts",
         "src/store/user-dock-shell.test.ts",
         "src/store/user-layout.test.ts",
         "src/store/user-layout.ts",
@@ -1617,7 +1623,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/store.json"]
+      "outputs": [
+        ".test-shard-reports/store.json"
+      ]
     },
     "test:services": {
       "dependsOn": [],
@@ -3090,6 +3098,7 @@
         "src/store/transcript-costs.ts",
         "src/store/types.ts",
         "src/store/update-recovery.ts",
+        "src/store/upload-charges.ts",
         "src/store/user-layout.ts",
         "src/store/user-preferences.ts",
         "src/store/users.ts",
@@ -3274,7 +3283,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/services.json"]
+      "outputs": [
+        ".test-shard-reports/services.json"
+      ]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -4624,6 +4635,7 @@
         "src/store/transcript-costs.ts",
         "src/store/types.ts",
         "src/store/update-recovery.ts",
+        "src/store/upload-charges.ts",
         "src/store/user-layout.ts",
         "src/store/user-preferences.ts",
         "src/store/users.ts",
@@ -4905,7 +4917,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/boundary.json"]
+      "outputs": [
+        ".test-shard-reports/boundary.json"
+      ]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -5955,6 +5969,7 @@
         "src/store/transcript-costs.ts",
         "src/store/types.ts",
         "src/store/update-recovery.ts",
+        "src/store/upload-charges.ts",
         "src/store/user-layout.ts",
         "src/store/user-preferences.ts",
         "src/store/users.ts",
@@ -6037,7 +6052,9 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [".test-shard-reports/normalized-wire.json"]
+      "outputs": [
+        ".test-shard-reports/normalized-wire.json"
+      ]
     }
   }
 }

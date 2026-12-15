@@ -138,7 +138,7 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     const f = await fixture(2)
     for (let n = 0; n < 5; n++) await f.put(`artifacts/${n}`, n + 1)
     await f.run()
-    expect(await f.saved()).toBeUndefined()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 0, measuredUploadGeneration: 0 })
     expect(JSON.parse((await f.job())!.payloadJson!)).toEqual({
       after: 'artifacts/1',
       blobBytes: 3,
@@ -146,7 +146,7 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
       releasedAtStart: 0,
     })
     await f.run()
-    expect(await f.saved()).toBeUndefined()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 0, measuredUploadGeneration: 0 })
     expect(JSON.parse((await f.job())!.payloadJson!).after).toBe('artifacts/3')
     await f.run()
     expect((await f.saved())?.storedBlobBytes).toBe(15)
@@ -154,53 +154,68 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(f.list.mock.calls.every(([, options]) => options?.limit === 2)).toBe(true)
   })
 
-  it('reserves within the limit and releases room after a failed write', async () => {
+  it('reserves within the limit and reconciles deleted bytes with a fresh measurement', async () => {
     const f = await fixture()
+    await f.put('artifacts/base', 900)
     await f.reading(900)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 50, 1000)).toEqual({ ok: true })
-    expect(await f.lifecycle.reserveUploadBytes(WS, 60, 1000)).toEqual({ ok: false, current: 950 })
-    await f.lifecycle.releaseUploadBytes(WS, 50)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 60, 1000)).toEqual({ ok: true })
-    await f.lifecycle.releaseUploadBytes(WS, 5000)
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 50, 1000, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: true })
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 60, 1000, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: false, current: 950 })
+    await f.lifecycle.releaseUploadBytes(WS, 50, [blobKey('artifacts/reservation')])
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 60, 1000, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: true })
+    await f.lifecycle.releaseUploadBytes(WS, 5000, [blobKey('artifacts/reservation')])
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(900)
-    expect((await f.saved())?.releasedUploadBytes).toBe(110)
+    expect((await f.job())?.payloadJson).toBeNull()
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 900, acceptedUploadBytes: 0 })
   })
 
-  it('uses three reservation statements and one release statement regardless of accepted bytes', async () => {
+  it('uses four reservation statements and five release statements regardless of accepted bytes', async () => {
     const f = await fixture()
     for (const bytes of [1, 1000]) {
       const reserved = await countStatements(f.store, () =>
-        f.lifecycle.reserveUploadBytes(WS, bytes, null),
+        f.lifecycle.reserveUploadBytes(WS, bytes, null, blobKey('artifacts/reservation')),
       )
       expect(reserved.result).toEqual({ ok: true })
-      expect(reserved.statements).toBe(3)
+      expect(reserved.statements).toBe(4)
       const released = await countStatements(f.store, () =>
-        f.lifecycle.releaseUploadBytes(WS, bytes),
+        f.lifecycle.releaseUploadBytes(WS, bytes, [blobKey('artifacts/reservation')]),
       )
-      expect(released.statements).toBe(1)
+      expect(released.statements).toBe(5)
     }
   })
 
   it('initializes absent usage, accepts an unlimited reservation and rejects invalid byte counts', async () => {
     const f = await fixture()
-    expect(await f.lifecycle.reserveUploadBytes(WS, 123, null)).toEqual({ ok: true })
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 123, null, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: true })
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(123)
     for (const bytes of [-1, 0.1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
-      await expect(f.lifecycle.reserveUploadBytes(WS, bytes, 1000)).rejects.toThrow(RangeError)
-      await expect(f.lifecycle.releaseUploadBytes(WS, bytes)).rejects.toThrow(RangeError)
+      await expect(
+        f.lifecycle.reserveUploadBytes(WS, bytes, 1000, blobKey('artifacts/reservation')),
+      ).rejects.toThrow(RangeError)
+      await expect(
+        f.lifecycle.releaseUploadBytes(WS, bytes, [blobKey('artifacts/reservation')]),
+      ).rejects.toThrow(RangeError)
     }
   })
 
   it('subtracts exactly the starting reservation and retains bytes reserved during all pages', async () => {
     const f = await fixture(1)
     await f.put('artifacts/a', 70)
-    await f.lifecycle.reserveUploadBytes(WS, 70, null)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null, blobKey('artifacts/a'))
     let started = false
     f.duringList(async () => {
       if (started) return
       started = true
       await f.put('transcripts/new', 30)
-      await f.lifecycle.reserveUploadBytes(WS, 30, null)
+      await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('transcripts/new'))
     })
     await f.run()
     expect(JSON.parse((await f.job())!.payloadJson!).acceptedAtStart).toBe(70)
@@ -217,51 +232,49 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
   })
 
   it.each([
-    { earlierRelease: 0, release: 70 },
-    { earlierRelease: 20, release: 20 },
-    { earlierRelease: 20, release: 70 },
-    { earlierRelease: 20, release: 1000 },
-  ])('retains a newer reservation after releases $earlierRelease / $release', async ({
-    earlierRelease,
-    release,
+    { measured: false, deleteFirst: false },
+    { measured: false, deleteFirst: true },
+    { measured: true, deleteFirst: false },
+    { measured: true, deleteFirst: true },
+  ])('retains reservations across deletion (measured=$measured, deleteFirst=$deleteFirst)', async ({
+    measured,
+    deleteFirst,
   }) => {
     const f = await fixture(1)
-    if (earlierRelease > 0) {
-      await f.lifecycle.reserveUploadBytes(WS, earlierRelease, null)
-      await f.lifecycle.releaseUploadBytes(WS, earlierRelease)
-    }
     await f.put('artifacts/a', 11)
     await f.put('transcripts/z', 70)
-    await f.lifecycle.reserveUploadBytes(WS, 70, null)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null, blobKey('transcripts/z'))
+    if (measured) {
+      await f.run()
+      await f.run()
+      await f.run()
+    }
     await f.run()
-    expect(JSON.parse((await f.job())?.payloadJson ?? '{}')).toEqual({
-      after: 'artifacts/a',
-      blobBytes: 11,
-      acceptedAtStart: 70,
-      releasedAtStart: earlierRelease,
-    })
-
+    const upload = async () => {
+      await f.put('artifacts/0', 30)
+      await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('artifacts/0'))
+    }
+    if (!deleteFirst) await upload()
     await f.files.delete(blobKey('transcripts/z'))
-    await f.lifecycle.releaseUploadBytes(WS, release)
-    // This completed upload falls behind the listing cursor, so its reservation
-    // must survive the pass even though the old baseline was larger.
-    await f.put('artifacts/0', 30)
-    await f.lifecycle.reserveUploadBytes(WS, 30, null)
+    await f.lifecycle.releaseUploadBytes(WS, 70, [blobKey('transcripts/z')])
+    if (deleteFirst) await upload()
+    expect((await f.saved())?.acceptedUploadBytes).toBe(30)
+    // Deletion invalidates the cursor; the fresh pass can see the new upload.
+    expect((await f.job())?.payloadJson).toBeNull()
+    await f.run()
+    await f.run()
     await f.run()
     const saved = await f.saved()
     if (!saved) throw new Error('measurement did not save usage')
-    expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 30 })
+    expect(saved).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
     const current = 41 + saved.storedRowBytes
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(current)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 1, current)).toEqual({
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 1, current, blobKey('artifacts/reservation')),
+    ).toEqual({
       ok: false,
       current,
     })
-
-    await f.run()
-    await f.run()
-    await f.run()
-    expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
   })
 
   it('retains a newer reservation when deleting an upload measured in an earlier pass', async () => {
@@ -274,35 +287,41 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 81, acceptedUploadBytes: 0 })
 
     await f.run()
-    expect(JSON.parse((await f.job())!.payloadJson!)).toMatchObject({
+    expect(JSON.parse((await f.job())?.payloadJson ?? '{}')).toMatchObject({
       after: 'artifacts/a',
       acceptedAtStart: 0,
     })
     // The new upload sorts behind the cursor. Deleting the already-measured
     // upload must not release this newer upload's only remaining charge.
     await f.put('artifacts/0', 30)
-    await f.lifecycle.reserveUploadBytes(WS, 30, null)
+    await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('artifacts/0'))
     await f.files.delete(blobKey('transcripts/z'))
-    await f.lifecycle.releaseUploadBytes(WS, 70)
+    await f.lifecycle.releaseUploadBytes(WS, 70, [blobKey('transcripts/z')])
+    expect((await f.saved())?.acceptedUploadBytes).toBe(30)
+    expect((await f.job())?.payloadJson).toBeNull()
+    await f.run()
+    await f.run()
     await f.run()
 
     const saved = await f.saved()
-    expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 30 })
-    const current = 41 + saved!.storedRowBytes
+    if (!saved) throw new Error('measurement did not save usage')
+    expect(saved).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+    const current = 41 + saved.storedRowBytes
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(current)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 1, current)).toEqual({ ok: false, current })
-
-    await f.run()
-    await f.run()
-    await f.run()
-    expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 1, current, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: false, current })
   })
 
   it('restarts an older checkpoint without a release baseline', async () => {
     const f = await fixture(1)
     await f.put('artifacts/a', 11)
     await f.put('transcripts/z', 70)
-    await f.lifecycle.reserveUploadBytes(WS, 70, null)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null, blobKey('transcripts/z'))
+    await f.files.delete(blobKey('transcripts/z'))
+    await f.lifecycle.releaseUploadBytes(WS, 70, [blobKey('transcripts/z')])
+    await f.put('artifacts/0', 30)
+    await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('artifacts/0'))
     // The previous build has already listed artifacts/a and saved this payload.
     await f.store.database.jobs.schedule({
       workspace: WS,
@@ -316,20 +335,93 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
         acceptedAtStart: 70,
       }),
     })
-    await f.files.delete(blobKey('transcripts/z'))
-    await f.lifecycle.releaseUploadBytes(WS, 70)
-    await f.put('artifacts/0', 30)
-    await f.lifecycle.reserveUploadBytes(WS, 30, null)
     await f.run()
     expect(JSON.parse((await f.job())?.payloadJson ?? '{}')).toEqual({
       after: 'artifacts/0',
       blobBytes: 30,
       acceptedAtStart: 30,
-      releasedAtStart: 70,
+      releasedAtStart: 1,
     })
     await f.run()
     await f.run()
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+  })
+
+  it.each([
+    1, 1000,
+  ])('retains a newer reservation when deletion races a held page of %i items', async (maxItems) => {
+    const f = await fixture(maxItems)
+    await f.put('artifacts/a', 11)
+    await f.put('transcripts/z', 70)
+    await f.run()
+    if (maxItems === 1) {
+      await f.run()
+      await f.run()
+      await f.run()
+    }
+    let deleted = false
+    f.duringList(async () => {
+      if (deleted) return
+      deleted = true
+      await f.put('artifacts/0', 30)
+      await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('artifacts/0'))
+      await f.files.delete(blobKey('transcripts/z'))
+      await f.lifecycle.releaseUploadBytes(WS, 70, [blobKey('transcripts/z')])
+    })
+    const before = Date.now()
+    await f.run()
+    const saved = await f.saved()
+    if (!saved) throw new Error('measurement did not save usage')
+    expect(saved.acceptedUploadBytes).toBe(30)
+    expect(saved.storedBlobBytes + saved.acceptedUploadBytes).toBeGreaterThanOrEqual(41)
+    // A held pass may publish its own checkpoint after deletion requests a restart;
+    // the queue must still retain the immediate follow-up instead of waiting six hours.
+    expect((await f.job())?.dueAt).toBeLessThan(before + 60_000)
+    await f.run()
+    if (maxItems === 1) {
+      await f.run()
+      await f.run()
+    }
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+  })
+
+  it('leaves a paged measurement untouched by a zero-byte deletion', async () => {
+    const f = await fixture(1)
+    await f.put('artifacts/a', 11)
+    await f.run()
+    const job = await f.job()
+    const released = await countStatements(f.store, () => f.lifecycle.releaseUploadBytes(WS, 0, []))
+    expect(released.statements).toBe(0)
+    expect(await f.job()).toEqual(job)
+  })
+
+  it('restarts promptly when deletion invalidates an intermediate held checkpoint', async () => {
+    const f = await fixture(1)
+    await f.put('artifacts/a', 11)
+    await f.put('artifacts/b', 7)
+    await f.put('transcripts/z', 70)
+    for (let page = 0; page < 4; page++) await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 88, acceptedUploadBytes: 0 })
+    await f.run()
+    let deleted = false
+    f.duringList(async () => {
+      if (deleted) return
+      deleted = true
+      await f.put('artifacts/0', 30)
+      await f.lifecycle.reserveUploadBytes(WS, 30, null, blobKey('artifacts/0'))
+      await f.files.delete(blobKey('transcripts/z'))
+      await f.lifecycle.releaseUploadBytes(WS, 70, [blobKey('transcripts/z')])
+    })
+    await f.run()
+    expect(JSON.parse((await f.job())?.payloadJson ?? '{}').after).toBe('artifacts/b')
+    const before = Date.now()
+    await f.run()
+    // The stale pass must publish neither its partial total nor a six-hour delay.
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 18, acceptedUploadBytes: 30 })
+    expect((await f.job())?.dueAt).toBeLessThan(before + 60_000)
+    expect((await f.job())?.payloadJson).toBeNull()
+    for (let page = 0; page < 4; page++) await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 48, acceptedUploadBytes: 0 })
   })
 
   it.each([
@@ -372,7 +464,14 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     if (!saved) throw new Error('measurement did not save usage')
     expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 70 })
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(81 + saved.storedRowBytes)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 1, 81 + saved.storedRowBytes)).toEqual({
+    expect(
+      await f.lifecycle.reserveUploadBytes(
+        WS,
+        1,
+        81 + saved.storedRowBytes,
+        blobKey('artifacts/reservation'),
+      ),
+    ).toEqual({
       ok: false,
       current: 81 + saved.storedRowBytes,
     })
@@ -419,7 +518,9 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     })
     await f.run()
     expect((await f.saved())?.storedBlobBytes).toBe(19)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 1, null)).toEqual({ ok: true })
+    expect(
+      await f.lifecycle.reserveUploadBytes(WS, 1, null, blobKey('artifacts/reservation')),
+    ).toEqual({ ok: true })
     await expect(
       f.store.transact(async () => {
         await f.store.sync.appendChanges(
@@ -441,10 +542,10 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     if (second !== first) opened.push(second)
     const a = first.database.workspaceLifecycle
     const b = second.database.workspaceLifecycle
-    await a.reserveUploadBytes(WS, 900, null)
+    await a.reserveUploadBytes(WS, 900, null, blobKey('artifacts/base'))
     const results = await Promise.all([
-      a.reserveUploadBytes(WS, 60, 1000),
-      b.reserveUploadBytes(WS, 60, 1000),
+      a.reserveUploadBytes(WS, 60, 1000, blobKey('artifacts/reservation')),
+      b.reserveUploadBytes(WS, 60, 1000, blobKey('artifacts/reservation')),
     ])
     expect(results.filter((result) => result.ok)).toHaveLength(1)
     expect(results.filter((result) => !result.ok)).toEqual([{ ok: false, current: 960 }])
@@ -454,12 +555,16 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     const [a, b] = await openWorkspaceStores(['ws_usage_a', 'ws_usage_b'])
     opened.push(a)
     const lifecycle = a.database.workspaceLifecycle
-    await lifecycle.reserveUploadBytes(a.workspaceId, 20, null)
-    await lifecycle.reserveUploadBytes(b.workspaceId, 50, null)
+    await lifecycle.reserveUploadBytes(a.workspaceId, 20, null, blobKey('artifacts/reservation'))
+    await lifecycle.reserveUploadBytes(b.workspaceId, 50, null, blobKey('artifacts/reservation'))
     const small = await countStatements(a, () => lifecycle.usageOf(a.workspaceId))
     expect(small.result.storedBytes).toBe(20)
     expect(small.statements).toBe(1)
-    await lifecycle.releaseUploadBytes(a.workspaceId, 100)
+    const otherJob = await a.database.jobs.get(b.workspaceId, 'usage.measure', b.workspaceId)
+    await lifecycle.releaseUploadBytes(a.workspaceId, 100, [blobKey('artifacts/reservation')])
+    expect(await a.database.jobs.get(b.workspaceId, 'usage.measure', b.workspaceId)).toEqual(
+      otherJob,
+    )
     const large = await countStatements(a, () => lifecycle.usageOf(b.workspaceId))
     expect(large.result.storedBytes).toBe(50)
     expect(large.statements).toBe(1)

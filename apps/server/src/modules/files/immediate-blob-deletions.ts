@@ -5,6 +5,8 @@ import type { TransactionRunner } from '../../store/executor/sync-drizzle'
 
 export type BlobDeletionTargets = readonly BlobKey[] | { readonly prefix: BlobKey }
 export interface BlobDeletions {
+  /** Deferred backup-window deletion keeps the physical bytes charged until they go. */
+  readonly retainsBytes?: boolean
   transact: TransactionRunner
   delete(targets: BlobDeletionTargets): Promise<void>
 }

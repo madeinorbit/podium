@@ -213,6 +213,10 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/upload-charges.ts:purgeCharges',
+    "The deleted workspace's ownership purge reads at most 5,000 rows in generation-index order, with a literal LIMIT 5000, then fetches each selected row by ctid. The targeted ownership plan test requires the bounded index page and TID scan, with no sequential scan or sort; it never walks retained history beyond that page (POD-8979).",
+  ],
   ...[
     'apps/server/src/store/workspace-purge.ts:purgeBatch',
     'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
@@ -1400,6 +1404,7 @@ async function seedIn(admin: Runner): Promise<string[]> {
 /** One node of `EXPLAIN (FORMAT JSON)`, as far as the audit reads it. */
 interface PlanNode {
   readonly 'Node Type': string
+  readonly 'Plan Rows'?: number
   readonly 'Actual Rows'?: number
   readonly 'Heap Fetches'?: number
   readonly 'Relation Name'?: string
@@ -2286,6 +2291,63 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     expect(nodesOf(measured).some((node) => ['Seq Scan', 'Sort'].includes(node['Node Type']))).toBe(
       false,
     )
+  })
+
+  it('keeps upload charge reads and deletes on object or generation indexes', () => {
+    const entries = audited.filter((entry) => entry.key.includes('store/upload-charges.ts:'))
+    const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)]
+    expect(entries).toHaveLength(12)
+    for (const entry of entries) {
+      const plan = nodes(entry.plan)
+      console.log(`CHARGE PLAN ${entry.key}: ${JSON.stringify(entry.plan)}`)
+      if (entry.key.endsWith(':purgeCharges')) {
+        expect(entry.sql).toMatch(/limit 5000/i)
+        expect(
+          plan.some((node) => node['Node Type'] === 'Tid Scan'),
+          entry.key,
+        ).toBe(true)
+        expect(
+          plan.some(
+            (node) => node['Node Type'] === 'Limit' && (node['Plan Rows'] ?? Infinity) <= 5000,
+          ),
+          entry.key,
+        ).toBe(true)
+        expect(
+          plan.filter((node) => node['Node Type'] === 'Seq Scan' || node['Node Type'] === 'Sort'),
+          entry.key,
+        ).toEqual([])
+      } else {
+        expect(
+          entry.findings.filter((finding) => finding.kind === 'scan'),
+          entry.key,
+        ).toEqual([])
+      }
+      if (
+        /(?:keyCredits|prefixCredits|dropKeyCharges|dropPrefixCharges|moveKeyCharges|movePrefixCharges)$/.test(
+          entry.key,
+        )
+      ) {
+        expect(
+          plan.some(
+            (node) =>
+              node['Index Name']?.includes('workspace_upload_charges') &&
+              node['Index Cond']?.includes('storage_key'),
+          ),
+          entry.key,
+        ).toBe(true)
+      }
+      if (/prune(?:Reserved|Measured|Abandoned)Charges$/.test(entry.key)) {
+        expect(
+          plan.some(
+            (node) =>
+              node['Index Name'] === 'idx_workspace_upload_charges_generation' &&
+              node['Index Cond']?.includes('generation') &&
+              node['Index Cond']?.includes('kind'),
+          ),
+          entry.key,
+        ).toBe(true)
+      }
+    }
   })
 
   it('finds no scan or sort that is not explained', () => {
