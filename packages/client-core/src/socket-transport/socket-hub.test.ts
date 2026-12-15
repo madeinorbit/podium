@@ -529,9 +529,8 @@ describe('SessionConnection (hub-backed)', () => {
       mode: 'native',
       claimControl: false,
     })
-    // POD-3239 B8: a connection that has never attached reports NO grid, and a
-    // statement it sent does not change that.
-    expect(conn.state()).toMatchObject({ cols: undefined, rows: undefined })
+    // The viewport request does not change the last grid acknowledged by the server.
+    expect(conn.state()).toMatchObject({ cols: 80, rows: 24 })
     expect(sent).toContainEqual({ type: 'requestControl', sessionId: 's1' })
     expect(sent).toContainEqual({ type: 'redrawRequest', sessionId: 's1' })
   })
