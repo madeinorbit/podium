@@ -39,7 +39,11 @@ async function fixture() {
   writeFileSync(keyPath, a, { mode: 0o600 })
   const store = await openTestStore(path, undefined, { vaultKeyFile: keyPath })
   opened.push(store)
-  await store.secrets.set('integrations.linearApiKey', 'FAKE-workspace-rotation', '2026-01-01')
+  await store.secrets.set(
+    'integrations.linearApiKey',
+    'FAKE-workspace-rotation',
+    '2026-01-01T00:00:00.000Z',
+  )
   await store.secrets.identitySigningSecret()
   const rotate = async () => {
     writeFileSync(keyPath, JSON.stringify({ current: b, previous: [a] }))
@@ -53,7 +57,11 @@ it('the worker rewraps the install and every workspace in bounded resumable page
   const otherId = asWorkspaceId('ws_rotation_suspended')
   await store.database.provisionWorkspace(otherId)
   const other = await store.database.workspace(otherId)
-  await other.secrets.set('integrations.linearApiKey', 'FAKE-other-workspace', '2026-01-01')
+  await other.secrets.set(
+    'integrations.linearApiKey',
+    'FAKE-other-workspace',
+    '2026-01-01T00:00:00.000Z',
+  )
   // The actual credential rows and their sealed bytes must survive unchanged too.
   const credential = await store.credentials.insert({
     ownerUserId: asUserId('user:rotation'),
@@ -107,7 +115,11 @@ it('the worker rewraps the install and every workspace in bounded resumable page
   }).toEqual(snapshot)
 
   // A process which still holds the old wrap refreshes before its next write.
-  await store.secrets.set('integrations.linearApiKey', 'FAKE-after-rotation', '2026-01-02')
+  await store.secrets.set(
+    'integrations.linearApiKey',
+    'FAKE-after-rotation',
+    '2026-01-02T00:00:00.000Z',
+  )
   writeFileSync(keyPath, b)
   await store.close()
   opened.splice(opened.indexOf(store), 1)
