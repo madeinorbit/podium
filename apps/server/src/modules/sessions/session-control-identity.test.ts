@@ -586,7 +586,8 @@ describe('POD-1081 two-principal identity (not "the only connection")', () => {
 
     // Payload attribution must not travel with the required receipt argument.
     await ctl.onFrame(owner.principal, owner, {
-      type: 'input', input: { stream: 'fixture', seq: 1 },
+      type: 'input',
+      input: { stream: 'fixture', seq: 1 },
       sessionId: SESSION,
       data: 'eA==',
       attribution: {
@@ -677,7 +678,8 @@ describe('POD-1081 agent control drops at next apply (no reaper)', () => {
 
     // Still authorized — input lands.
     await ctl.onFrame(owner.principal, owner, {
-      type: 'input', input: { stream: 'fixture', seq: 1 },
+      type: 'input',
+      input: { stream: 'fixture', seq: 1 },
       sessionId: SESSION,
       data: 'eA==',
     })
@@ -687,7 +689,8 @@ describe('POD-1081 agent control drops at next apply (no reaper)', () => {
     allowed = false
     owner.sent.length = 0
     await ctl.onFrame(owner.principal, owner, {
-      type: 'input', input: { stream: 'fixture', seq: 1 },
+      type: 'input',
+      input: { stream: 'fixture', seq: 1 },
       sessionId: SESSION,
       data: 'eA==',
     })
@@ -722,13 +725,15 @@ it('attaches, transfers control, and delivers input through the real async owner
     await reg.clientGateway.routeClientFrame(secondId, { type: 'requestControl', sessionId })
     daemon.length = 0
     await reg.clientGateway.routeClientFrame(secondId, {
-      type: 'input', input: { stream: 'fixture', seq: 1 },
+      type: 'input',
+      input: { stream: 'fixture', seq: 1 },
       sessionId,
       data: Buffer.from('echo ready\r').toString('base64'),
     })
     expect(daemon).toContainEqual(
       expect.objectContaining({
-        type: 'input', input: { stream: 'fixture', seq: 1, clientId: secondId },
+        type: 'input',
+        input: { stream: 'fixture', seq: 1, clientId: secondId },
         sessionId,
         data: Buffer.from('echo ready\r').toString('base64'),
       }),

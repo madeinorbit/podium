@@ -25,7 +25,18 @@ it('does not acknowledge or consume a receipt when the native input boundary ref
 it('requires a receipt on both client encodings and on human daemon input', async () => {
   const { ClientPtyInputMetadata, DaemonPtyInputMetadata } = await import('./binary-envelope')
   const { ClientMessage } = await import('./messages/client')
-  expect(ClientPtyInputMetadata.safeParse({ v: 1, type: 'ptyInput', sessionId: 'session' }).success).toBe(false)
-  expect(ClientMessage.safeParse({ type: 'input', sessionId: 'session', data: 'eA==' }).success).toBe(false)
-  expect(DaemonPtyInputMetadata.safeParse({ v: 1, type: 'ptyInput', sessionId: 'session', inputOrigin: 'human' }).success).toBe(false)
+  expect(
+    ClientPtyInputMetadata.safeParse({ v: 1, type: 'ptyInput', sessionId: 'session' }).success,
+  ).toBe(false)
+  expect(
+    ClientMessage.safeParse({ type: 'input', sessionId: 'session', data: 'eA==' }).success,
+  ).toBe(false)
+  expect(
+    DaemonPtyInputMetadata.safeParse({
+      v: 1,
+      type: 'ptyInput',
+      sessionId: 'session',
+      inputOrigin: 'human',
+    }).success,
+  ).toBe(false)
 })

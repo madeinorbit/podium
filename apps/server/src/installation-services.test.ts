@@ -260,12 +260,18 @@ describe('a registry built without the installation’s services', () => {
     await registry.clientGateway.routeClientFrame(client, { type: 'attach', sessionId })
     expect(sent.some((message) => message.type === 'attached')).toBe(true)
     await registry.clientGateway.routeClientFrame(client, {
-      type: 'input', input: { stream: 'fixture', seq: 1 },
+      type: 'input',
+      input: { stream: 'fixture', seq: 1 },
       sessionId,
       data: 'eA==',
     })
     expect(daemon).toContainEqual(
-      expect.objectContaining({ type: 'input', input: { stream: 'fixture', seq: 1, clientId: client }, sessionId, data: 'eA==' }),
+      expect.objectContaining({
+        type: 'input',
+        input: { stream: 'fixture', seq: 1, clientId: client },
+        sessionId,
+        data: 'eA==',
+      }),
     )
   })
 })

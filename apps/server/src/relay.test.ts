@@ -1423,7 +1423,12 @@ describe('SessionRegistry', () => {
     const c = sink()
     const id = attachTestClient(reg.clientGateway, c.send)
     await reg.clientGateway.routeClientFrame(id, { type: 'attach', sessionId: s1 })
-    await reg.clientGateway.routeClientFrame(id, { type: 'input', sessionId: s1, data: 'eA==', input: { stream: 'fixture', seq: 1 } })
+    await reg.clientGateway.routeClientFrame(id, {
+      type: 'input',
+      sessionId: s1,
+      data: 'eA==',
+      input: { stream: 'fixture', seq: 1 },
+    })
     expect(daemon).toContainEqual({
       type: 'input',
       input: { stream: 'fixture', seq: 1, clientId: id },
@@ -5834,7 +5839,12 @@ describe('reconnect identity (hello reclaim)', () => {
     const a = sink()
     const idA = attachTestClient(reg.clientGateway, a.send)
     await reg.clientGateway.routeClientFrame(idA, { type: 'attach', sessionId: s1 })
-    await reg.clientGateway.routeClientFrame(idA, { type: 'input', sessionId: s1, data: 'eA==', input: { stream: 'fixture', seq: 1 } })
+    await reg.clientGateway.routeClientFrame(idA, {
+      type: 'input',
+      sessionId: s1,
+      data: 'eA==',
+      input: { stream: 'fixture', seq: 1 },
+    })
     expect(daemon).toContainEqual({
       type: 'input',
       input: { stream: 'fixture', seq: 1, clientId: idA },
@@ -5861,7 +5871,12 @@ describe('reconnect identity (hello reclaim)', () => {
 
     daemon.length = 0
     // B now drives input (it inherited control)...
-    await reg.clientGateway.routeClientFrame(idB, { type: 'input', sessionId: s1, data: 'eQ==', input: { stream: 'fixture', seq: 2 } })
+    await reg.clientGateway.routeClientFrame(idB, {
+      type: 'input',
+      sessionId: s1,
+      data: 'eQ==',
+      input: { stream: 'fixture', seq: 2 },
+    })
     expect(daemon).toContainEqual({
       type: 'input',
       input: { stream: 'fixture', seq: 2, clientId: idB },
@@ -5874,8 +5889,15 @@ describe('reconnect identity (hello reclaim)', () => {
       },
     })
     // ...and the stale A is gone: its messages are dropped, not honored.
-    await reg.clientGateway.routeClientFrame(idA, { type: 'input', sessionId: s1, data: 'eg==', input: { stream: 'fixture', seq: 3 } })
-    expect(daemon).not.toContainEqual(expect.objectContaining({ type: 'input', sessionId: s1, data: 'eg==' }))
+    await reg.clientGateway.routeClientFrame(idA, {
+      type: 'input',
+      sessionId: s1,
+      data: 'eg==',
+      input: { stream: 'fixture', seq: 3 },
+    })
+    expect(daemon).not.toContainEqual(
+      expect.objectContaining({ type: 'input', sessionId: s1, data: 'eg==' }),
+    )
   })
 
   it('hello with an unknown prior id is a harmless no-op', async () => {

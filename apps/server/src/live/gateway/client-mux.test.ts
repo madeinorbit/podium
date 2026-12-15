@@ -622,11 +622,15 @@ it('holds control and both input encodings behind a pending attach', async () =>
     sessionId: A_ROUTABLE_FRAME.sessionId,
   })
   const text = h.mux.routeClientFrame(h.id, {
-    type: 'input', input: { stream: 'fixture', seq: 1 },
+    type: 'input',
+    input: { stream: 'fixture', seq: 1 },
     sessionId: A_ROUTABLE_FRAME.sessionId,
     data: 'eA==',
   })
-  const binary = h.mux.routeClientInputBytes(h.id, A_ROUTABLE_FRAME.sessionId, Buffer.from('y'), { stream: 'fixture', seq: 2 })
+  const binary = h.mux.routeClientInputBytes(h.id, A_ROUTABLE_FRAME.sessionId, Buffer.from('y'), {
+    stream: 'fixture',
+    seq: 2,
+  })
   expect(seen).toEqual(['attach'])
   attach.resolve()
   await Promise.all([attached, controlled, text, binary])

@@ -619,7 +619,12 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
           if (inputsOf(driver.daemon, sessionId, from).includes(text)) return true
           if (Date.now() - sentAt > 1_000) {
             sentAt = Date.now()
-            driver.client.send({ type: 'input', input: { stream: 'fixture', seq: 1 }, sessionId, data })
+            driver.client.send({
+              type: 'input',
+              input: { stream: 'fixture', seq: 1 },
+              sessionId,
+              data,
+            })
           }
           return false
         },

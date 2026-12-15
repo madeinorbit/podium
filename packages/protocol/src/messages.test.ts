@@ -253,7 +253,12 @@ describe('ClientMessage', () => {
     { type: 'hello', clientId: 'c1', viewport: { cols: 80, rows: 24, dpr: 2 } },
     { type: 'attach', sessionId: asSessionId('s1') },
     { type: 'detach', sessionId: asSessionId('s1') },
-    { type: 'input', sessionId: asSessionId('s1'), data: 'aGk=', input: { stream: 'fixture', seq: 1 } },
+    {
+      type: 'input',
+      sessionId: asSessionId('s1'),
+      data: 'aGk=',
+      input: { stream: 'fixture', seq: 1 },
+    },
     { type: 'resize', sessionId: asSessionId('s1'), cols: 100, rows: 30 },
     { type: 'requestControl', sessionId: asSessionId('s1') },
     { type: 'redrawRequest', sessionId: asSessionId('s1') },
@@ -519,7 +524,12 @@ describe('ControlMessage (server -> daemon)', () => {
       timeoutMs: 20_000,
     },
     { type: 'machineQueryCancel', id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91' },
-    { type: 'input', sessionId: asSessionId('s1'), data: 'aGk=', input: { stream: 'fixture', seq: 1 } },
+    {
+      type: 'input',
+      sessionId: asSessionId('s1'),
+      data: 'aGk=',
+      input: { stream: 'fixture', seq: 1 },
+    },
     { type: 'resize', sessionId: asSessionId('s1'), cols: 100, rows: 30 },
     { type: 'redraw', sessionId: asSessionId('s1') },
     {

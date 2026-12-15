@@ -399,13 +399,7 @@ export class ClientMux {
     if (!conn?.caps.has(CAP_TERMINAL_INPUT_BINARY_V1) || bytes.byteLength === 0)
       return Promise.resolve()
     return this.enqueueSessionWork(conn, () =>
-      this.deps.ports.sessions.onSessionClientInput(
-        conn.principal,
-        conn,
-        sessionId,
-        bytes,
-        input,
-      ),
+      this.deps.ports.sessions.onSessionClientInput(conn.principal, conn, sessionId, bytes, input),
     )
   }
 

@@ -154,13 +154,7 @@ export class SessionClientControl {
     bytes: Uint8Array,
     input: TerminalInputReceipt,
   ): Promise<void> {
-    await this.ports.inbox.handleControllerInputBytes(
-      principal,
-      client,
-      sessionId,
-      bytes,
-      input,
-    )
+    await this.ports.inbox.handleControllerInputBytes(principal, client, sessionId, bytes, input)
   }
 
   onFrame(

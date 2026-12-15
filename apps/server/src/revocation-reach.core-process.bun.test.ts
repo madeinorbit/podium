@@ -357,7 +357,8 @@ for (const signals of ['delivered', 'dropped'] as const) {
       // CANARY: input from the controller reaches the daemon before the change.
       client.socket.send(
         JSON.stringify({
-          type: 'input', input: { stream: 'revocation', seq: 1 },
+          type: 'input',
+          input: { stream: 'revocation', seq: 1 },
           sessionId,
           data: Buffer.from('before').toString('base64'),
         }),
@@ -382,7 +383,8 @@ for (const signals of ['delivered', 'dropped'] as const) {
           const text = `after-${sent.length}`
           client.socket.send(
             JSON.stringify({
-              type: 'input', input: { stream: 'revocation', seq: sent.length + 2 },
+              type: 'input',
+              input: { stream: 'revocation', seq: sent.length + 2 },
               sessionId,
               data: Buffer.from(text).toString('base64'),
             }),

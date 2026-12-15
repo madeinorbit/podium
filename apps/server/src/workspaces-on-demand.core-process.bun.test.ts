@@ -486,7 +486,12 @@ test.each(
 
     // (c) Terminal input from A's client for a session of B reaches nothing of B.
     const framesBefore = clientA.frames.length
-    clientA.send({ type: 'input', input: { stream: 'fixture', seq: 1 }, sessionId: sessionOfB, data: 'not yours\r' })
+    clientA.send({
+      type: 'input',
+      input: { stream: 'fixture', seq: 1 },
+      sessionId: sessionOfB,
+      data: 'not yours\r',
+    })
     await delay(500)
     console.log(
       `[POD-8102] (c) answers to the input: ${JSON.stringify(clientA.frames.slice(framesBefore))}`,
