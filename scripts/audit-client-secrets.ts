@@ -172,11 +172,6 @@ export function collectSources(roots: readonly string[]): SourceFile[] {
  * finding, so a removal has to say which site vanished.
  */
 export const NAMED_SITES: readonly { readonly file: string; readonly why: string }[] = [
-  // ── the split itself: these files ARE the vocabulary ──────────────────────
-  {
-    file: 'packages/runtime/src/settings.ts',
-    why: 'POD-418 — the legacy blob still DECLARES the members so the classification stays total',
-  },
   // ── apps/web: EMPTY, and the emptiness is POD-421's deliverable ───────────
   //
   // Four entries stood here — `keys.tsx`, `integrations.tsx`,
@@ -186,7 +181,9 @@ export const NAMED_SITES: readonly { readonly file: string; readonly why: string
   // password inputs bound to blob members), and the other two stopped naming a
   // secret member when secrets moved to the presence surface.
   //
-  // The census ratcheted 5 → 1, and this gate is what made that a REQUIREMENT
+  // The runtime settings module now composes the model's secret schema without naming
+  // its members. Removing that last entry ratchets the census from five sites to zero.
+  // This gate is what made that a REQUIREMENT
   // rather than a nicety: it fails on a NAMED_SITE that no longer names a
   // secret, so an absorbed surface cannot read as progress on a ratchet nobody
   // edited. It named all four the moment they went, by file, before any test
@@ -268,9 +265,13 @@ export function findBlobRead(
 
 /** A read of a secret member off a settings-shaped value, outside
  *  {@link NAMED_SITES}. */
-export function auditBlobReads(files: readonly SourceFile[], tokens: readonly string[]): Finding[] {
+export function auditBlobReads(
+  files: readonly SourceFile[],
+  tokens: readonly string[],
+  sites: typeof NAMED_SITES = NAMED_SITES,
+): Finding[] {
   const findings: Finding[] = []
-  const allowed = new Set(NAMED_SITES.map((s) => s.file))
+  const allowed = new Set(sites.map((s) => s.file))
   for (const file of files) {
     if (allowed.has(file.rel)) continue
     const hit = findBlobRead(file.text, tokens)
@@ -292,10 +293,11 @@ export function auditBlobReads(files: readonly SourceFile[], tokens: readonly st
 export function auditVanishedSites(
   files: readonly SourceFile[],
   tokens: readonly string[],
+  sites: typeof NAMED_SITES = NAMED_SITES,
 ): Finding[] {
   const byRel = new Map(files.map((f) => [f.rel, f]))
   const findings: Finding[] = []
-  for (const site of NAMED_SITES) {
+  for (const site of sites) {
     const file = byRel.get(site.file)
     if (file === undefined) {
       findings.push({
@@ -552,44 +554,24 @@ function probe(): Finding[] {
   }
   // …and a NAMED site with the same text must NOT fire, or the allowlist is
   // decorative.
-  //
-  // THE FIXTURE IS CHOSEN BY EXISTENCE, NOT BY INDEX (POD-421). This read
-  // `NAMED_SITES[3]`, which was fine while the list had five entries and became
-  // `undefined` the moment POD-421 ratcheted it to one — `asFiles(undefined)`
-  // then plants the fixture under the path `"undefined"`, which is NOT a named
-  // site, so the check fires and the probe reports the INSTRUMENT as broken.
-  //
-  // It was right to fail rather than to pass, but it failed for the wrong
-  // reason and it would have been silenced by re-indexing. A positional anchor
-  // into a list this gate exists to SHRINK is the same defect class POD-386
-  // found in the per-family audits: an anchor that rides on a property of the
-  // data rather than on its meaning reports that property.
-  const probeSite = NAMED_SITES.at(-1)?.file
-  if (probeSite === undefined) {
-    // The list emptying is a legitimate end state — every consumer rewired —
-    // but it must not leave these two checks silently unexercised.
-    failures.push({
-      check: 'blob-secret-read',
-      where: '<probe>',
-      detail:
-        'NAMED_SITES is empty, so the allowlist and ratchet checks have no fixture to plant. ' +
-        'That is the success end state of this gate, and it means both checks must be retired ' +
-        'deliberately rather than left passing vacuously.',
-    })
-  }
-  no(auditBlobReads(asFiles(probeSite ?? '<none>', BLOB_CONSUMER), tokens), 'named site')
+  // The live list is allowed to reach zero. Keep the instrument's positive and negative
+  // controls independent of that debt by supplying an explicit fixture declaration.
+  const probeSite = 'apps/web/src/named-secret-probe.ts'
+  const probeSites = [{ file: probeSite, why: 'probe fixture' }]
+  no(auditBlobReads(asFiles(probeSite, BLOB_CONSUMER), tokens, probeSites), 'named site')
 
   // The ratchet's other direction.
   yes(
     'named-site-vanished',
-    auditVanishedSites(asFiles(probeSite ?? '<none>', 'const x = 1'), tokens),
+    auditVanishedSites(asFiles(probeSite, 'const x = 1'), tokens, probeSites),
     'emptied named site',
   )
-  yes('named-site-vanished', auditVanishedSites([], tokens), 'deleted named site')
+  yes('named-site-vanished', auditVanishedSites([], tokens, probeSites), 'deleted named site')
   no(
     auditVanishedSites(
-      NAMED_SITES.map((s) => ({ rel: s.file, text: BLOB_CONSUMER })),
+      probeSites.map((s) => ({ rel: s.file, text: BLOB_CONSUMER })),
       tokens,
+      probeSites,
     ),
     'all sites still naming',
   )

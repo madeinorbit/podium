@@ -27,7 +27,6 @@ import {
   auditVanishedSites,
   blankStringLiterals,
   collectSources,
-  NAMED_SITES,
   SCRUB_CALLERS,
   SCRUB_MODULE,
   SECRET_PATHS,
@@ -122,25 +121,28 @@ describe('this gate can say NO', () => {
   })
 
   it('does not fire on a NAMED site, and fires when one stops naming anything', () => {
-    const named = NAMED_SITES[0]?.file as string
+    const named = 'apps/web/src/named-secret-fixture.ts'
+    const sites = [{ file: named, why: 'test fixture' }]
     expect(
-      auditBlobReads(file(named, 'const k = settings.integrations.linearApiKey'), tokens),
+      auditBlobReads(file(named, 'const k = settings.integrations.linearApiKey'), tokens, sites),
     ).toEqual([])
     // The ratchet's other direction: an absorbed surface must not read as
     // progress on a list nobody edited. Every site is supplied and exactly ONE
     // is emptied, so the finding names that site rather than the whole list.
-    const allNaming = NAMED_SITES.map((s) => ({
+    const allNaming = sites.map((s) => ({
       rel: s.file,
       text: 'const k = settings.integrations.linearApiKey',
     }))
-    expect(auditVanishedSites(allNaming, tokens)).toEqual([])
+    expect(auditVanishedSites(allNaming, tokens, sites)).toEqual([])
     const oneEmptied = allNaming.map((f) =>
       f.rel === named ? { rel: f.rel, text: 'const x = 1' } : f,
     )
-    const vanished = auditVanishedSites(oneEmptied, tokens)
+    const vanished = auditVanishedSites(oneEmptied, tokens, sites)
     expect(vanished).toHaveLength(1)
     expect(vanished[0]?.where).toBe(named)
-    expect(auditVanishedSites([], tokens).length).toBe(NAMED_SITES.length)
+    expect(auditVanishedSites([], tokens, sites)).toHaveLength(1)
+    expect(auditVanishedSites([], tokens, [])).toEqual([])
+    expect(auditBlobReads(file(named, 'settings.integrations.linearApiKey'), tokens, [])).toHaveLength(1)
   })
 })
 
