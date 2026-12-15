@@ -227,13 +227,21 @@ export class Cluster {
 
   /** Preserve the server's load refusal before a failing fixture removes its logs. */
   explainFailure(error: unknown): Error {
-    const details = this.processes.flatMap((entry) =>
-      entry
+    const details = this.processes.flatMap((entry) => {
+      const records = entry
         .records()
         .filter((record) => record.level === 'error' || record.level === 'warn')
         .slice(-8)
-        .map((record) => `${entry.name}: ${JSON.stringify(record)}`),
-    )
+        .map((record) => `${entry.name}: ${JSON.stringify(record)}`)
+      // Bun's uncaught request errors and native stderr are not NDJSON records. Keep
+      // their bounded tail too, before close() deletes this fixture's process logs.
+      const raw = readFileSync(entry.logFile, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() && !line.startsWith('{'))
+        .slice(-30)
+        .join('\n')
+      return [...records, ...(raw ? [`${entry.name} stderr: ${raw}`] : [])]
+    })
     return new Error([String(error), ...details].join('\n'), { cause: error })
   }
 
