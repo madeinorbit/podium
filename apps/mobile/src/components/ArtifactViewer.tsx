@@ -40,12 +40,14 @@ import {
 import { useServerProfile } from '../client/server-profile-context'
 import {
   endAtTagBoundary,
+  HTML_ZOOM_REPORTER,
   htmlDataUri,
-  htmlWithBase,
-  htmlWithViewport,
   type IssueArtifactPreview,
   issueArtifactLabel,
   issueArtifactPreview,
+  HTML_PULL_CLOSE as PULL_CLOSE,
+  readPageMessage,
+  sandboxedArtifactHtml,
 } from '../lib/issue-artifacts'
 import { discardPdfCache, type PdfCacheFile, writePdfCache } from '../lib/pdf-cache'
 import { useDismissOnRootLeave } from '../navigation/use-dismiss-on-root-leave'
@@ -63,8 +65,6 @@ const HTML_CAP = 2 * 1024 * 1024
 /** How far a released drag must travel, or how fast, to close the viewer. */
 const CLOSE_DISTANCE = 120
 const CLOSE_VELOCITY = 800
-/** Pulling a document this far past its top and letting go closes it too. */
-const PULL_CLOSE = 72
 /** The bar's title and counter scale with Dynamic Type up to this much. */
 const BAR_TEXT_MAX_SCALE = 1.6
 const ShareIcon: AppIcon = { ios: 'square.and.arrow.up', android: 'share', web: 'share' }
@@ -78,6 +78,7 @@ const ShareIcon: AppIcon = { ios: 'square.and.arrow.up', android: 'share', web: 
  */
 type DomWebViewComponent = ComponentType<{
   source: { uri: string }
+  useExpoModulesBridge: false
   style?: StyleProp<ViewStyle>
   containerStyle?: StyleProp<ViewStyle>
   /** WebKit killed the render process — on a phone, almost always memory. */
@@ -126,41 +127,6 @@ function resolvePdfView(): PdfViewComponent | null {
   return pdfViewCache
 }
 
-/**
- * Reports whether the reader has pinch-zoomed the page past where it opened,
- * so the viewer can hold its pager and pull-to-dismiss still while a pan should
- * move the page. Measured against the opening scale (the page's own fit), not
- * 1, since a page may open zoomed out. A page scrolls, so the viewer's drag
- * cannot own it: as with text documents, releasing the unzoomed page pulled
- * past its top asks the viewer to close. Read-only: it never touches the
- * page's zoom limits.
- */
-export const HTML_ZOOM_REPORTER = `(function () {
-  var v = window.visualViewport, bridge = window.ReactNativeWebView;
-  if (!v || !bridge) return;
-  var fit = v.scale, zoomed = false;
-  v.addEventListener('resize', function () {
-    if (v.scale < fit) fit = v.scale;
-    var now = v.scale > fit * 1.01;
-    if (now === zoomed) return;
-    zoomed = now;
-    bridge.postMessage(now ? 'podium-zoom:1' : 'podium-zoom:0');
-  });
-  window.addEventListener('touchend', function () {
-    if (!zoomed && window.scrollY < -${PULL_CLOSE}) bridge.postMessage('podium-pull-close');
-  }, { passive: true });
-})();
-true;`
-
-/** What an artifact page's message asks of the viewer, or null for any other
- *  message (the page itself can post to the same bridge). */
-export function readPageMessage(data: unknown): { zoomed: boolean } | { pullClose: true } | null {
-  if (data === 'podium-zoom:1') return { zoomed: true }
-  if (data === 'podium-zoom:0') return { zoomed: false }
-  if (data === 'podium-pull-close') return { pullClose: true }
-  return null
-}
-
 /** One artifact the viewer can page to. */
 export interface ArtifactViewerItem {
   key: string
@@ -173,7 +139,7 @@ export interface ArtifactViewerItem {
  * In-app issue artifact viewer (boards Artifact, ArtifactDrag): full screen on
  * an opaque ground, the artifact's name over "2 of 3", swipe sideways between
  * the list it was opened from, drag down (or pull a document past its top) to
- * close. Images and video fill the page; HTML concepts render in a same-origin
+ * close. Images and video fill the page; HTML concepts render in a sandboxed
  * frame; markdown and text are fetched and shown here. Leaving the PWA via
  * Linking.openURL dropped the session cookie and made artifacts unreadable on
  * the phone.
@@ -419,7 +385,7 @@ function ArtifactBody({
     return <ArtifactVideo url={url} bearer={bearer} label={label} />
   }
   if (preview === 'html' || preview === 'pdf') {
-    if (Platform.OS === 'web') {
+    if (preview === 'pdf' && Platform.OS === 'web') {
       // The browser's own page and PDF viewers zoom themselves.
       return createElement('iframe', {
         src: url,
@@ -447,7 +413,7 @@ function ArtifactBody({
  * The document cannot be pointed at the URL directly: /files/* wants the
  * bearer header on native and a WebView's own navigation cannot carry one. So
  * the bytes come down the same authenticated fetch path every other preview
- * uses, get anchored with a `<base>` (see {@link htmlWithBase}), and render
+ * uses, get a sandbox and CSP (see {@link sandboxedArtifactHtml}), and render
  * from a data: URI. Relative subresources resolve against the server through
  * that base and load wherever the deployment serves /files/* without login;
  * behind login they 404 into a still-readable page rather than a blank one.
@@ -469,10 +435,10 @@ const HtmlWebView = observer(function HtmlWebView({
     [url, bearer],
   )
   const [terminated, setTerminated] = useState(false)
-  const WebView = resolveDomWebView()
+  const WebView = Platform.OS === 'web' ? null : resolveDomWebView()
   useEffect(() => {
     setTerminated(false)
-    if (!WebView) return
+    if (!WebView && Platform.OS !== 'web') return
     void request.load(async () => {
       const res = await fetchAuthenticatedAsset(url, bearer)
       if (!res.ok) throw new Error(`Could not load (${res.status})`)
@@ -480,7 +446,7 @@ const HtmlWebView = observer(function HtmlWebView({
       const clipped = buf.byteLength > HTML_CAP
       const decoded = new TextDecoder().decode(clipped ? buf.slice(0, HTML_CAP) : buf)
       const html = clipped ? endAtTagBoundary(decoded) : decoded
-      return { uri: htmlDataUri(htmlWithViewport(htmlWithBase(html, url))), clipped }
+      return { uri: htmlDataUri(sandboxedArtifactHtml(html, url)), clipped }
     })
     return () => request.close()
   }, [request, bearer, url, WebView])
@@ -495,7 +461,7 @@ const HtmlWebView = observer(function HtmlWebView({
   // No webview in this binary: the source is still worth reading, but say why
   // it is markup rather than a page — an unexplained wall of HTML is the same
   // report as a blank one ("the artifact does not open").
-  if (!WebView) {
+  if (!WebView && Platform.OS !== 'web') {
     return (
       <FetchedText
         url={url}
@@ -515,21 +481,31 @@ const HtmlWebView = observer(function HtmlWebView({
           read the rest.
         </Text>
       ) : null}
-      <WebView
-        source={{ uri: doc.uri }}
-        style={styles.webView}
-        // A blank frame is the one failure a reader cannot interpret. iOS kills
-        // the WebContent process on a heavy page (far sooner on a phone than in
-        // the simulator), and the view is left showing nothing at all; say so.
-        onContentProcessDidTerminate={() => setTerminated(true)}
-        // WebKit's own pinch zoom, within whatever limits the page declares.
-        injectedJavaScript={HTML_ZOOM_REPORTER}
-        onMessage={(event) => {
-          const message = readPageMessage(event.nativeEvent.data)
-          if (message && 'zoomed' in message) onZoomChange(message.zoomed)
-          else if (message) onPullClose()
-        }}
-      />
+      {WebView ? (
+        <WebView
+          source={{ uri: doc.uri }}
+          useExpoModulesBridge={false}
+          style={styles.webView}
+          // A blank frame is the one failure a reader cannot interpret. iOS kills
+          // the WebContent process on a heavy page (far sooner on a phone than in
+          // the simulator), and the view is left showing nothing at all; say so.
+          onContentProcessDidTerminate={() => setTerminated(true)}
+          // WebKit's own pinch zoom, within whatever limits the page declares.
+          injectedJavaScript={HTML_ZOOM_REPORTER}
+          onMessage={(event) => {
+            const message = readPageMessage(event.nativeEvent.data)
+            if (message && 'zoomed' in message) onZoomChange(message.zoomed)
+            else if (message) onPullClose()
+          }}
+        />
+      ) : (
+        createElement('iframe', {
+          src: doc.uri,
+          title: 'HTML artifact',
+          sandbox: 'allow-scripts',
+          style: { width: '100%', height: '100%', border: 'none', backgroundColor: '#fff' },
+        })
+      )}
     </View>
   )
 })

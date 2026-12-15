@@ -84,6 +84,86 @@ export function htmlWithViewport(html: string): string {
   return insertInHead(html, '<meta name="viewport" content="width=device-width, initial-scale=1">')
 }
 
+/** Pulling an unzoomed document past its top asks the viewer to close. */
+export const HTML_PULL_CLOSE = 72
+
+/** Runs inside the artifact and, when injected natively, its trusted wrapper.
+ * Android injects only into the main document; the srcdoc copy reports through
+ * postMessage. iOS injects in every frame, so each document installs only once. */
+export const HTML_ZOOM_REPORTER = `(function () {
+  if (window.__podiumArtifactReporter) return;
+  window.__podiumArtifactReporter = true;
+  var bridge = window.ReactNativeWebView;
+  var frame = document.getElementById('podium-artifact-frame');
+  if (frame) {
+    window.addEventListener('message', function (event) {
+      if (event.source === frame.contentWindow && bridge &&
+          (event.data === 'podium-zoom:1' || event.data === 'podium-zoom:0' ||
+           event.data === 'podium-pull-close')) bridge.postMessage(event.data);
+    });
+  }
+  var v = window.visualViewport;
+  if (!v) return;
+  function post(data) {
+    if (bridge) bridge.postMessage(data);
+    else if (window.parent !== window) window.parent.postMessage(data, '*');
+  }
+  var fit = v.scale, zoomed = false;
+  v.addEventListener('resize', function () {
+    if (v.scale < fit) fit = v.scale;
+    var now = v.scale > fit * 1.01;
+    if (now === zoomed) return;
+    zoomed = now;
+    post(now ? 'podium-zoom:1' : 'podium-zoom:0');
+  });
+  window.addEventListener('touchend', function () {
+    if (!zoomed && window.scrollY < -${HTML_PULL_CLOSE}) post('podium-pull-close');
+  }, { passive: true });
+})();
+true;`
+
+/** The page can post to the same bridge; only these viewer actions are admitted. */
+export function readPageMessage(data: unknown): { zoomed: boolean } | { pullClose: true } | null {
+  if (data === 'podium-zoom:1') return { zoomed: true }
+  if (data === 'podium-zoom:0') return { zoomed: false }
+  if (data === 'podium-pull-close') return { pullClose: true }
+  return null
+}
+
+const htmlAttribute = (value: string): string =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** Interactive HTML gets an opaque origin, no native capabilities and no egress.
+ * The immutable parent CSP also limits frame navigation to about: pages: a
+ * sandbox alone still lets its child replace itself with an arbitrary URL.
+ * The child inherits this policy even when malformed markup hides its own meta.
+ * Bundle images/media/fonts may load only from the artifact's server origin. */
+export function sandboxedArtifactHtml(html: string, url: string): string {
+  const parsed = new URL(url)
+  const origin =
+    /^https?:$/.test(parsed.protocol) && !/[\s;'"<>]/.test(parsed.origin) ? parsed.origin : ''
+  const subresources = [origin, 'data:', 'blob:'].filter(Boolean).join(' ')
+  const policy = [
+    "default-src 'none'",
+    "script-src 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'unsafe-inline'",
+    `img-src ${subresources}`,
+    `media-src ${subresources}`,
+    `font-src ${[origin, 'data:'].filter(Boolean).join(' ')}`,
+    "connect-src 'none'",
+    "form-action 'none'",
+    // srcdoc is about:srcdoc. No network, data: or blob: navigation is admitted.
+    'frame-src about:',
+    `base-uri ${origin || "'none'"}`,
+  ].join('; ')
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${htmlAttribute(policy)}">`
+  const page = insertInHead(
+    htmlWithViewport(htmlWithBase(html, url)),
+    `${meta}<script>${HTML_ZOOM_REPORTER}</script>`,
+  )
+  return `<!doctype html><html><head>${meta}<meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:#fff}</style></head><body><iframe id="podium-artifact-frame" title="HTML artifact" sandbox="allow-scripts" srcdoc="${htmlAttribute(page)}"></iframe></body></html>`
+}
+
 /**
  * Drop a trailing half-written tag from a document that was cut at a byte cap.
  *

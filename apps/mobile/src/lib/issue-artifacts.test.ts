@@ -1,13 +1,16 @@
+import { runInNewContext } from 'node:vm'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { asArtifactId, asIssueId, type IssuePanelArtifact } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   endAtTagBoundary,
+  HTML_ZOOM_REPORTER,
   htmlDataUri,
   htmlWithBase,
   htmlWithViewport,
   issueArtifactHref,
   issueArtifactPreview,
+  sandboxedArtifactHtml,
 } from './issue-artifacts'
 
 function issue(overrides: Partial<IssueViewModel> = {}): IssueViewModel {
@@ -163,5 +166,94 @@ describe('htmlDataUri', () => {
       const b64 = htmlDataUri(doc).split(',')[1] ?? ''
       expect(b64.length % 4).toBe(0)
     }
+  })
+})
+
+describe('sandboxedArtifactHtml', () => {
+  const url = 'https://podium.example/files/artifact/issue/art/site/index.html'
+
+  it.each([
+    '<!doctype html><html><head><title>Concept</title></head><body>Hi</body></html>',
+    '<button onclick="this.textContent=\'clicked\'">Hi</button>',
+    '<!-- <head>decoy</head> --><script>fetch("https://attacker.example")</script>',
+    '</iframe><script>parent.location="https://attacker.example"</script>',
+  ])('puts untrusted markup inside a single script-only sandbox: %s', (html) => {
+    const doc = new DOMParser().parseFromString(sandboxedArtifactHtml(html, url), 'text/html')
+    const meta = doc.head.firstElementChild
+    expect(meta?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
+    const policy = meta?.getAttribute('content') ?? ''
+    for (const directive of [
+      "default-src 'none'",
+      "connect-src 'none'",
+      "form-action 'none'",
+      "script-src 'unsafe-inline' 'unsafe-eval'",
+      'frame-src about:',
+      'img-src https://podium.example data: blob:',
+      'base-uri https://podium.example',
+    ])
+      expect(policy).toContain(directive)
+    expect(doc.querySelectorAll('iframe')).toHaveLength(1)
+    expect(doc.querySelectorAll('script')).toHaveLength(0)
+    const frame = doc.querySelector('iframe')
+    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(frame?.getAttribute('srcdoc')).toContain(html.includes('<head>') ? '<head>' : html)
+  })
+
+  it('keeps bundle paths, inline interaction, Unicode and the author viewport inside the frame', () => {
+    const html = `<html><head><meta name="viewport" content="width=600"></head><body>
+      <img src="hero.png"><button onclick="this.textContent='日本語 &amp; é'">Click</button>
+      </body></html>`
+    const doc = new DOMParser().parseFromString(sandboxedArtifactHtml(html, url), 'text/html')
+    const child = new DOMParser().parseFromString(
+      doc.querySelector('iframe')?.getAttribute('srcdoc') ?? '',
+      'text/html',
+    )
+    expect(child.head.firstElementChild?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
+    expect(child.querySelector('base')?.getAttribute('href')).toBe(url)
+    expect(child.querySelector('meta[name=viewport]')?.getAttribute('content')).toBe('width=600')
+    expect(child.querySelector('button')?.getAttribute('onclick')).toBe(
+      "this.textContent='日本語 & é'",
+    )
+    expect(new URL(child.querySelector('img')?.getAttribute('src') ?? '', url).pathname).toBe(
+      '/files/artifact/issue/art/site/hero.png',
+    )
+  })
+})
+
+describe('HTML zoom reporter', () => {
+  it('tracks wrapper pinch zoom and relays only its own child messages on Android', () => {
+    const postMessage = vi.fn()
+    const child = {}
+    const listeners = new Map<string, (event: { source: object; data: string }) => void>()
+    let resize = () => {}
+    const viewport = {
+      scale: 1,
+      addEventListener: (_: string, listener: () => void) => {
+        resize = listener
+      },
+    }
+    const window = {
+      ReactNativeWebView: { postMessage },
+      visualViewport: viewport,
+      addEventListener: (
+        name: string,
+        listener: (event: { source: object; data: string }) => void,
+      ) => listeners.set(name, listener),
+    }
+    const context = { window, document: { getElementById: () => ({ contentWindow: child }) } }
+    runInNewContext(HTML_ZOOM_REPORTER, context)
+    runInNewContext(HTML_ZOOM_REPORTER, context)
+    listeners.get('message')?.({ source: {}, data: 'podium-pull-close' })
+    listeners.get('message')?.({ source: child, data: 'arbitrary script' })
+    expect(postMessage).not.toHaveBeenCalled()
+    listeners.get('message')?.({ source: child, data: 'podium-pull-close' })
+    expect(postMessage).toHaveBeenLastCalledWith('podium-pull-close')
+    viewport.scale = 1.5
+    resize()
+    expect(postMessage).toHaveBeenLastCalledWith('podium-zoom:1')
+    viewport.scale = 1
+    resize()
+    expect(postMessage).toHaveBeenLastCalledWith('podium-zoom:0')
+    expect(postMessage).toHaveBeenCalledTimes(3)
   })
 })
