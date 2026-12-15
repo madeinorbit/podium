@@ -373,7 +373,7 @@ describe('hosted edge, two workspaces in one database', () => {
         links: [
           httpBatchLink({
             url: `${ORIGIN}/trpc`,
-            fetch: (input, init) =>
+            fetch: async (input, init) =>
               hono.request(String(input), {
                 ...init,
                 headers: {

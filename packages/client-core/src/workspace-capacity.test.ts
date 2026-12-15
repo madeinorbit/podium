@@ -15,7 +15,7 @@ const refusal = {
 
 function clientFor(respond: (attempt: number) => Response) {
   let attempts = 0
-  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => respond(++attempts))
+  const fetch = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => respond(++attempts))
   return {
     fetch,
     client: createTRPCUntypedClient({
