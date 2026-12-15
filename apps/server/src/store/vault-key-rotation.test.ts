@@ -10,7 +10,7 @@ import { defineVaultRewrapJob } from '../modules/credentials/vault-rewrap-job'
 import { createJobKinds } from '../modules/jobs/kinds'
 import type { SessionStore } from '../store'
 import { credentialStorageRows } from '../test-support/credential-storage-rows'
-import { runJobNow } from '../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { rewrapWorkspaceVaultKey, vaultKeyRotationPage } from './credentials'
@@ -19,6 +19,11 @@ import { INSTALL_JOB_SCOPE } from './jobs'
 
 const opened: SessionStore[] = []
 const directories: string[] = []
+function present<T>(value: T | null | undefined): T {
+  expect(value).not.toBeNull()
+  if (value === undefined || value === null) throw new Error('expected a stored vault row')
+  return value
+}
 afterEach(async () => {
   for (const store of opened.splice(0)) await store.close()
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -62,8 +67,8 @@ it('the worker rewraps the install and every workspace in bounded resumable page
   await store.credentials.putSecret(credential.id, sealed, 0)
   const before = await credentialStorageRows(store, 'credentialSecrets')
   const installSecret = await store.secrets.identitySigningSecret({ create: false })
-  const original = await store.credentials.readVaultKey()
-  const originalInstall = await store.database.installSecrets.keyStore.readVaultKey()
+  const original = present(await store.credentials.readVaultKey())
+  const originalInstall = present(await store.database.installSecrets.keyStore.readVaultKey())
   await store.database.workspaceLifecycle.suspend(otherId, {
     kind: 'billing',
     level: 'suspended',
@@ -78,20 +83,20 @@ it('the worker rewraps the install and every workspace in bounded resumable page
   for (let i = 0; i < 4; i++) {
     const result = await runJobNow(store.database, kinds, { kind: VAULT_REWRAP.kind })
     expect(result?.outcome).toBe('again')
-    const job = await store.database.jobs.get(INSTALL_JOB_SCOPE, VAULT_REWRAP.kind, '')
-    if (job?.payloadJson === null) break
-    visited.push(JSON.parse(job!.payloadJson!).after)
+    const job = present(await store.database.jobs.get(INSTALL_JOB_SCOPE, VAULT_REWRAP.kind, ''))
+    if (job.payloadJson === null) break
+    visited.push(JSON.parse(job.payloadJson).after)
   }
   expect(visited).toHaveLength(2)
   expect(new Set(visited).size).toBe(2)
-  const workspaceRow = await store.credentials.readVaultKey()
-  const otherRow = await other.credentials.readVaultKey()
-  const installRow = await store.database.installSecrets.keyStore.readVaultKey()
+  const workspaceRow = present(await store.credentials.readVaultKey())
+  const otherRow = present(await other.credentials.readVaultKey())
+  const installRow = present(await store.database.installSecrets.keyStore.readVaultKey())
   expect(workspaceRow?.keyId).toBe(provider.keyId)
   expect(otherRow?.keyId).toBe(provider.keyId)
   expect(installRow?.keyId).toBe(provider.keyId)
-  expect(workspaceRow?.wrapped.equals(original!.wrapped)).toBe(false)
-  expect(installRow?.wrapped.equals(originalInstall!.wrapped)).toBe(false)
+  expect(workspaceRow.wrapped.equals(original.wrapped)).toBe(false)
+  expect(installRow.wrapped.equals(originalInstall.wrapped)).toBe(false)
   expect(await credentialStorageRows(store, 'credentialSecrets')).toEqual(before)
   const snapshot = { workspaceRow, otherRow, installRow }
   await runJobNow(store.database, kinds, { kind: VAULT_REWRAP.kind })
@@ -101,13 +106,15 @@ it('the worker rewraps the install and every workspace in bounded resumable page
     installRow: await store.database.installSecrets.keyStore.readVaultKey(),
   }).toEqual(snapshot)
 
+  // A process which still holds the old wrap refreshes before its next write.
+  await store.secrets.set('integrations.linearApiKey', 'FAKE-after-rotation', '2026-01-02')
   writeFileSync(keyPath, b)
   await store.close()
   opened.splice(opened.indexOf(store), 1)
   const currentOnly = await openTestStore(path, undefined, { vaultKeyFile: keyPath })
   opened.push(currentOnly)
   expect(currentOnly.vault.state()).toBe('ready')
-  expect(await currentOnly.secrets.get('integrations.linearApiKey')).toBe('FAKE-workspace-rotation')
+  expect(await currentOnly.secrets.get('integrations.linearApiKey')).toBe('FAKE-after-rotation')
   expect(await currentOnly.secrets.identitySigningSecret({ create: false })).toBe(installSecret)
   expect(
     currentOnly.vault
@@ -115,13 +122,12 @@ it('the worker rewraps the install and every workspace in bounded resumable page
       .toString(),
   ).toBe('FAKE-credential-rotation')
   const onlyB = await fileKeyProvider(keyPath)
-  expect(await onlyB.unwrap(otherRow!.wrapped, otherRow!.keyId)).toHaveLength(32)
+  expect(await onlyB.unwrap(otherRow.wrapped, otherRow.keyId)).toHaveLength(32)
 })
 
 it('uses constant indexed reads and writes regardless of the number of sealed credentials', async () => {
   const { store, keyPath, a, b, rotate } = await fixture()
   const queries = workspaceQueries(store.database.queries, store.workspaceId)
-  const original = await store.credentials.readVaultKey()
   const provider = await rotate()
   const page = await countStatements(store, () =>
     vaultKeyRotationPage(fleetDb(store.database.queries), '', 50),
@@ -130,12 +136,19 @@ it('uses constant indexed reads and writes regardless of the number of sealed cr
   const changed = await countStatements(store, () => rewrapWorkspaceVaultKey(queries, provider))
   expect(changed.result).toBe(true)
   expect(changed.statements).toBe(2)
-  for (let i = 0; i < 25; i++)
-    await store.credentials.insert({
+  await store.vault.load()
+  for (let i = 0; i < 25; i++) {
+    const credential = await store.credentials.insert({
       ownerUserId: asUserId('user:rotation'),
       label: `Synthetic ${i}`,
       type: 'anthropic.api-key',
     })
+    const sealed = await store.vault.seal(
+      { credentialId: credential.id, type: credential.type, version: 1 },
+      Buffer.from('FAKE-scaling-secret'),
+    )
+    expect(await store.credentials.putSecret(credential.id, sealed, 0)).toBe(1)
+  }
   writeFileSync(
     keyPath,
     JSON.stringify({ current: randomBytes(32).toString('base64'), previous: [a, b] }),
@@ -147,8 +160,21 @@ it('uses constant indexed reads and writes regardless of the number of sealed cr
   const repeat = await countStatements(store, () => rewrapWorkspaceVaultKey(queries, nextProvider))
   expect(repeat.result).toBe(false)
   expect(repeat.statements).toBe(1)
-  // Removing the old key before the rewrap must fail without modifying the row.
-  await expect(provider.unwrap(original!.wrapped, 'file:unknown')).rejects.toThrow()
+})
+
+it('resumes safely after rewrapping commits but the page cursor finish crashes', async () => {
+  const { store, rotate } = await fixture()
+  const provider = await rotate()
+  const definition = defineVaultRewrapJob(createJobKinds(), 1)
+  const kinds = createJobKinds()
+  kinds.define({ ...definition, holdMs: 200 })
+  const result = await crashBetweenEffectAndFinish(store.database, kinds, {
+    kind: VAULT_REWRAP.kind,
+  })
+  expect(result?.outcome).toBe('again')
+  expect((await store.credentials.readVaultKey())?.keyId).toBe(provider.keyId)
+  expect((await store.database.installSecrets.keyStore.readVaultKey())?.keyId).toBe(provider.keyId)
+  expect(await store.secrets.get('integrations.linearApiKey')).toBe('FAKE-workspace-rotation')
 })
 
 it('keeps wrapped rows intact when an old outside key was removed too soon', async () => {

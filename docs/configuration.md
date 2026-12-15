@@ -426,6 +426,16 @@ key refuses the hosted boot. A root using `startBackgroundWorker` passes
 `mode: 'hosted'` to apply the same requirement.
 `podium vault status` shows the path and the state.
 
+The file accepts a single 32-byte base64 key, or a JSON key ring:
+`{"current":"<base64 key>","previous":["<base64 key>"]}`. Every entry must decode
+to 32 bytes, and duplicate keys are refused. New data keys are wrapped with
+`current`; existing wraps select their key by the stored `key_id`. The worker's
+`vault.rewrap` job visits up to 50 workspace vaults per run, including dormant and
+suspended workspaces, and rewraps the install vault too. It repeats every five
+minutes, preserving data keys, secret ciphertext and timestamps. See
+[outside key rotation](data-and-upgrades.md#outside-key-rotation) for the rollout
+and the checks required before removing a previous key.
+
 Back the key file up with the database, every time. Besides the stored credentials,
 it opens the installation's identity key and its update signing key (POD-8454): a
 self-hosted server whose key file is lost cannot start on its database, and no

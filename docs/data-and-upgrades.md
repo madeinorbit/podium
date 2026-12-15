@@ -72,6 +72,57 @@ database backup without its key file cannot be used on its own: losing the key f
 loses the installation's identity and its update signing key, not only the stored
 credentials.
 
+#### Outside key rotation
+
+Keep all key material in the secret manager or owner-only key files. Use
+independently generated keys for each environment. The existing base64 file
+continues to work; rotation uses the same path with JSON
+`{"current":"<base64 B>","previous":["<base64 A>"]}`. The current key wraps
+new data keys; the stored outside key id chooses the key for reads. The id is
+`file:` followed by the first 16 hex characters of SHA-256 of the decoded key.
+It is safe to record ids and row counts; never record key values.
+
+Finish each rollout on every API, machine, worker and Sync process before the
+next step. These processes read their key files at startup; replace mounted
+files atomically and restart or roll the processes after each change.
+
+1. Deploy key-ring-aware code everywhere with the existing base64 key A.
+2. Expand acceptance: provision `current` A with B in `previous`, and roll every
+   process. New wraps still use A while every reader learns B.
+3. Switch wrapping: provision `current` B with A in `previous`, and roll every
+   process. Keep both keys accepted until this rollout has finished everywhere.
+4. Let the worker's `vault.rewrap` job finish its sweep. It updates only the
+   outside wrap of `vault_key` and `install_vault_key`; sealed secrets and their
+   data keys stay unchanged. Pages are resumable and safe to repeat. A failed
+   unwrap leaves that row untouched and the job retries; restore a missing
+   previous key before continuing. Check the job diagnostics for failures.
+5. On the primary database, read `key_id` and counts from **both** tables and
+   verify every row names B's id. For example:
+
+   ```sql
+   SELECT 'workspace' AS scope, key_id, count(*) AS keys
+   FROM vault_key GROUP BY key_id
+   UNION ALL
+   SELECT 'install' AS scope, key_id, count(*) AS keys
+   FROM install_vault_key GROUP BY key_id;
+   ```
+
+   Also verify every writer and reader has finished step 3. Old writers can
+   reintroduce A wraps until then; the recurring sweep catches them. Exercise a
+   stored credential and an install secret after the rollout. A healthy replica
+   alone does not establish that the fleet is ready.
+6. Remove A from the live key ring, roll every process again, and repeat the
+   reads and the operation checks with B alone.
+
+Keep both keys in the live ring during a rollback. Code from before key-ring
+support cannot read the JSON file. To switch wrapping back, first make sure
+every process accepts both keys, then use A as current and let the job rewrap
+again before retiring B. Retain the keys needed for retained database backups
+in offline escrow until those backups expire or are separately rewrapped.
+Removing A from live processes does not revoke a copy of A paired with an old
+database backup. Losing all copies of a required outside key cannot be repaired
+by rewrapping or by resetting the workspace vault.
+
 **Moving the server.** Podium's own server transfer moves the key for you. It
 copies the database to the new machine, then hands the vault's key over in the
 final step, the one that makes the new machine the server. The key travels in that

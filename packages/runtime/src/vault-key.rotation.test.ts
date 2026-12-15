@@ -30,10 +30,11 @@ it('opens an old wrapped data key by its id while new wraps use the current outs
 
   const rewrapped = await rewrapDataKey({ keyId: original.keyId, wrapped }, rotating)
   expect(rewrapped?.keyId).toBe(rotating.keyId)
+  if (!rewrapped) throw new Error('the old outside wrap was not replaced')
   writeFileSync(path, b)
   const currentOnly = await fileKeyProvider(path, { createIfMissing: false })
-  expect(await currentOnly.unwrap(rewrapped!.wrapped, rewrapped!.keyId)).toEqual(dataKey)
-  expect(await rewrapDataKey(rewrapped!, currentOnly)).toBeNull()
+  expect(await currentOnly.unwrap(rewrapped.wrapped, rewrapped.keyId)).toEqual(dataKey)
+  expect(await rewrapDataKey(rewrapped, currentOnly)).toBeNull()
   await expect(currentOnly.unwrap(wrapped, original.keyId)).rejects.toThrow()
   // An id is authoritative: do not try other keys when the named key fails.
   await expect(rotating.unwrap(wrapped, rotating.keyId)).rejects.toThrow()

@@ -77,12 +77,13 @@ function keyIdOf(key: Buffer): string {
 
 interface KeyRing {
   current: string
+  currentKey: Buffer
   keys: Map<string, Buffer>
 }
 
 const singleKeyRing = (key: Buffer): KeyRing => {
   const current = keyIdOf(key)
-  return { current, keys: new Map([[current, key]]) }
+  return { current, currentKey: key, keys: new Map([[current, key]]) }
 }
 
 /** Parse without ever including the input (or a JSON parser's message) in an error. */
@@ -119,10 +120,10 @@ function parseKeyRing(contents: string): KeyRing {
       }
       keys.set(id, key)
     }
-    const current = keys.keys().next().value
-    if (!current) throw new Error('invalid key ring')
+    const currentKey = keys.values().next().value
+    if (!currentKey) throw new Error('invalid key ring')
     complete = true
-    return { current, keys }
+    return { current: keyIdOf(currentKey), currentKey, keys }
   } finally {
     if (!complete) for (const key of keys.values()) key.fill(0)
   }
@@ -255,7 +256,7 @@ export function fileKeyProviderSync(
           ring = createKeyFile(path)
         }
       }
-      return seal(ring.keys.get(ring.current)!, dataKey)
+      return seal(ring.currentKey, dataKey)
     },
     unwrap(wrapped: Buffer, keyId?: string): Buffer {
       if (!ring) {

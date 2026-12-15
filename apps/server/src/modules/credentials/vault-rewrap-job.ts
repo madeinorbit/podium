@@ -33,11 +33,13 @@ export function defineVaultRewrapJob(registry: JobKinds = jobKinds, maxItems = 5
         await rewrapWorkspaceVaultKey(queries, provider)
       }
       ctx.signal.throwIfAborted()
-      const more = page.length === ctx.maxItems
+      const last = page.at(-1)
+      const payload = page.length === ctx.maxItems && last ? { after: last.workspaceId } : undefined
+      const more = payload !== undefined
       return await ctx.commit(
         async () => {
           await scheduleJob(ctx.database, VAULT_REWRAP, {
-            payload: more ? { after: page.at(-1)!.workspaceId } : undefined,
+            payload,
             due: { delayMs: more ? 0 : VAULT_REWRAP_EVERY_MS },
           })
         },
