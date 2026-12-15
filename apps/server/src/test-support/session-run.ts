@@ -270,8 +270,9 @@ export const pause = (ms: number) => new Promise<void>((resolve) => realSetTimeo
  * the turn reads the nudges as that poll would; then what is due now runs, and nothing later.
  */
 async function step(registry?: SessionRegistry): Promise<void> {
-  // `bun test` files import this too: there `vitest` is `bun:test`, whose `vi` may lack these.
-  if (vi.isFakeTimers?.()) {
+  // Bun process tests import this helper too. Vitest's timer API requires its active
+  // worker even when isFakeTimers exists, so only ask it inside a Vitest run.
+  if (process.env.VITEST !== undefined && vi.isFakeTimers()) {
     registry?.machineNudges.check()
     await vi.advanceTimersByTimeAsync?.(0)
   }
