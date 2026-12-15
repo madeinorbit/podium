@@ -4,7 +4,7 @@
  *
  * The output both `run.ts` and `proof.ts` write: `PASS <scenario>: …` / `FAIL <scenario>: …`
  * lines, `NUMBER <name> <json>` lines, and at the end `<out>/result.json`. And the figures they
- * read from a server process: its `/version` totals and its operator route (POD-8104), and the
+ * read from a server process: its operator diagnostics and its operator route (POD-8104), and the
  * `recovery pass` lines of its log.
  */
 import { writeFileSync } from 'node:fs'
@@ -124,7 +124,8 @@ export interface VersionTotals {
 }
 
 export async function versionOf(process: HarnessProcess): Promise<VersionTotals> {
-  const response = await fetch(`${process.url}/version`)
+  const response = await process.diagnostics()
+  if (!response.ok) throw new Error(`${process.name} diagnostics: HTTP ${response.status}`)
   return (await response.json()) as VersionTotals
 }
 

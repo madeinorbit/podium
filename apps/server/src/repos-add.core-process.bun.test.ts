@@ -19,7 +19,7 @@ import {
   liveProblems,
   sendProcedure,
 } from './test-support/api-alone'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fetchCoreDiagnostics, startCoreTestCluster } from './test-support/core-test-cluster'
 
 const API = [0, 1] as const
 const MACHINE = 2
@@ -147,7 +147,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(kept[0]?.originUrl ?? null).toBeNull()
 
       for (const index of API) {
-        const version = (await (await fetch(`${cluster.route(index).httpUrl}/version`)).json()) as {
+        const version = (await (await fetchCoreDiagnostics(cluster.route(index))).json()) as {
           process: { liveCensus: LiveCensus }
         }
         expect(liveProblems(version.process.liveCensus)).toEqual([])

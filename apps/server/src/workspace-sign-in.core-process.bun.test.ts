@@ -9,7 +9,7 @@ import {
   SIGN_IN_ENDED_CLOSE,
 } from '@podium/protocol'
 import WebSocket from 'ws'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fetchCoreDiagnostics, startCoreTestCluster } from './test-support/core-test-cluster'
 import { ON_DEMAND_WORKSPACES_ENV } from './test-support/core-test-on-demand'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -84,7 +84,7 @@ async function member(
 }
 
 async function apiHasNoRegistry(cluster: Cluster) {
-  const version = await (await fetch(`${cluster.route(P).httpUrl}/version`)).json()
+  const version = await (await fetchCoreDiagnostics(cluster.route(P))).json()
   expect(version.process.registriesConstructed).toBe(0)
   expect(version.process.liveHost).toBeNull()
 }

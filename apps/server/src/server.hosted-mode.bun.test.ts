@@ -370,9 +370,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       ).toBe(404)
       const loadsBefore = f.server.hosts.data.counts().loads
       const text = await (await fetch(`${f.origin()}/version`)).text()
-      const body = JSON.parse(text) as Record<string, unknown> & {
-        components: Record<string, unknown>
-      }
+      const body = JSON.parse(text) as Record<string, unknown>
       for (const field of [
         'installationId',
         'installationPublicKey',
@@ -384,11 +382,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
       ]) {
         expect(body, field).not.toHaveProperty(field)
       }
-      expect(body.components).not.toHaveProperty('daemon')
+      for (const field of ['process', 'runtime', 'components'])
+        expect(body).not.toHaveProperty(field)
       expect(text).not.toContain(HOSTED_WORKSPACE)
-      // The process's own fields stay.
+      // Build and pairing metadata stays public.
       expect(body).toHaveProperty('wireVersion')
-      expect(body).toHaveProperty('process')
+      expect(body).toHaveProperty('instanceId')
       expect(f.server.hosts.data.counts().loads).toBe(loadsBefore)
     })
 

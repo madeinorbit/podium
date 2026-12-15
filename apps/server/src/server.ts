@@ -2478,6 +2478,7 @@ async function bootServer(
   // A hosted process also hands them the workspace lifecycle (POD-8490): `hooks.lifecycle`.
   const pluginHooks = pluginHooksFor({
     hono: app,
+    componentHealth: () => ({ backgroundWorker: children.backgroundWorker()?.state ?? null }),
     config,
     role,
     mode: capabilities.mode,

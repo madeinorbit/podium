@@ -419,9 +419,13 @@ export interface CoreWakeUpWatch {
   reach(count: number, timeoutMs?: number): Promise<void>
 }
 
+const CORE_TEST_OPERATOR_TOKEN = 'core-test-diagnostics-token-with-32-characters'
+
 export interface CoreTestRoute {
   readonly pid: number
   readonly httpUrl: string
+  /** Operator diagnostics on hosted processes; ordinary version on self-hosted fixtures. */
+  readonly diagnosticsUrl?: string
   readonly clientSocketUrl: string
   /** The Sync process's saved-data socket (POD-7766); a 404 on every other process. */
   readonly feedSocketUrl: string
@@ -430,6 +434,15 @@ export interface CoreTestRoute {
   readonly workspaceId: string
   /** A signed-in browser arriving through the fixture's trusted proxy hop. */
   readonly clientHeaders: Readonly<Record<string, string>>
+}
+
+/** Read this fixture's process figures with its operator credential, never a member cookie. */
+export async function fetchCoreDiagnostics(route: CoreTestRoute): Promise<Response> {
+  const response = await fetch(route.diagnosticsUrl ?? `${route.httpUrl}/version`, {
+    headers: { authorization: `Bearer ${CORE_TEST_OPERATOR_TOKEN}` },
+  })
+  if (!response.ok) throw new Error(`process diagnostics: HTTP ${response.status}`)
+  return response
 }
 
 export interface CoreTestDaemon {
@@ -584,6 +597,7 @@ function spawnCore(
       env: {
         ...env,
         PODIUM_DEVELOPMENT: '1',
+        PODIUM_OPERATOR_TOKENS: JSON.stringify({ test_operator: CORE_TEST_OPERATOR_TOKEN }),
         PODIUM_TEST_RUNTIME: process.env.PODIUM_TEST_RUNTIME,
         PODIUM_LIVE_STATE_DIR: process.env.PODIUM_LIVE_STATE_DIR,
         PODIUM_STATE_DIR: stateDir,
@@ -679,6 +693,7 @@ function spawnCore(
     route = {
       pid: child.pid,
       httpUrl: `http://${address}`,
+      diagnosticsUrl: `http://${address}${extraEnv.PODIUM_CORE_TEST_SELF_HOSTED === '1' ? '/version' : '/operator/version'}`,
       clientSocketUrl: `ws://${address}/client?cap=${CAP_SYNC_HTTP_V1}`,
       feedSocketUrl: `ws://${address}/feed?cap=${CAP_SYNC_HTTP_V1}`,
       daemonSocketUrl: `ws://${address}/daemon`,
@@ -1436,7 +1451,7 @@ export async function startCoreTestCluster(
       started: string[]
       tails: Record<string, { position: number | null; reads: number }>
     }> {
-      const response = await fetch(`${route(index).httpUrl}/version`)
+      const response = await fetchCoreDiagnostics(route(index))
       return (await response.json()) as {
         role: string
         sockets: number

@@ -81,6 +81,7 @@ import {
   type CoreTestDaemon,
   type CoreTestRoute,
   type FeedTestClient,
+  fetchCoreDiagnostics,
   openFeedClient,
   startCoreTestCluster,
 } from './core-test-cluster'
@@ -704,7 +705,7 @@ export interface ApiAloneHarness {
   readonly fixtures: ApiAloneFixtures
   readonly a: ApiAloneProcess
   readonly c: ApiAloneProcess
-  /** Process A's live census, as its `/version` reports it. */
+  /** Process A's live census, as its diagnostics report it. */
   census(): Promise<LiveCensus>
   /** Process M's live census. */
   machineCensus(): Promise<LiveCensus>
@@ -756,20 +757,20 @@ export interface ApiAloneHarness {
 
 const apiName = (index: number): 'A' | 'B' => (index === A ? 'A' : 'B')
 
-/** The holder id of a machine process, as its `/version` reports it (the router's table). */
+/** The holder id of a machine process, as its diagnostics report it (the router's table). */
 async function holderIdOf(route: CoreTestRoute): Promise<string> {
-  const response = await fetch(`${route.httpUrl}/version`)
+  const response = await fetchCoreDiagnostics(route)
   const body = (await response.json()) as { process?: { holderId?: string } }
   const holderId = body.process?.holderId
-  if (!holderId) throw new Error(`${route.httpUrl}/version reports no holder id`)
+  if (!holderId) throw new Error(`${route.httpUrl}/operator/version reports no holder id`)
   return holderId
 }
 
 async function censusOf(route: CoreTestRoute): Promise<LiveCensus> {
-  const response = await fetch(`${route.httpUrl}/version`)
+  const response = await fetchCoreDiagnostics(route)
   const body = (await response.json()) as { process?: { liveCensus?: LiveCensus } }
   const census = body.process?.liveCensus
-  if (!census) throw new Error(`${route.httpUrl}/version reports no live census`)
+  if (!census) throw new Error(`${route.httpUrl}/operator/version reports no live census`)
   return census
 }
 

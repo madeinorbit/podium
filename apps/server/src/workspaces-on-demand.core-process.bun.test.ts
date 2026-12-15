@@ -62,7 +62,11 @@ import {
 import { decodeJoin } from '@podium/runtime/join'
 import WebSocket from 'ws'
 import { startCoreSession } from './test-support/core-session-start'
-import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
+import {
+  type CoreTestDaemon,
+  fetchCoreDiagnostics,
+  startCoreTestCluster,
+} from './test-support/core-test-cluster'
 import {
   CORE_SHARED_IDENTITY_ENV,
   type CoreWorkspaceHosts,
@@ -155,7 +159,7 @@ interface VersionTotals {
 }
 
 async function versionOf(cluster: Cluster, index: number): Promise<VersionTotals> {
-  const response = await fetch(`${cluster.route(index).httpUrl}/version`)
+  const response = await fetchCoreDiagnostics(cluster.route(index))
   const text = await response.text()
   expect(text).not.toContain(A)
   expect(text).not.toContain(B)

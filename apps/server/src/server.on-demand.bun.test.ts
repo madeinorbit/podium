@@ -2,7 +2,7 @@
  * WORKSPACES LOADED ON DEMAND (POD-8102; design POD-8084), in one hosted API and machine process
  * and no workspace named, on each store engine:
  *
- * - `/version` reports process totals only: the hosts' counts, the holder id and how many
+ * - `/operator/version` reports process totals only: the hosts' counts, the holder id and how many
  *   registries were built, never a workspace id (design point 19, acceptance 9);
  * - an unknown workspace id is `404 workspace_not_found` and opens nothing (acceptance 9);
  * - a request naming a provisioned workspace loads its data composition, and it is dropped once
@@ -70,6 +70,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       mode: process.env.PODIUM_MODE,
       polling: process.env.PODIUM_UPDATE_FEED_POLLING,
       development: process.env.PODIUM_DEVELOPMENT,
+      operatorTokens: process.env.PODIUM_OPERATOR_TOKENS,
     }
     let stateDir: string
     let database: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
@@ -86,6 +87,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
       process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
       process.env.PODIUM_MODE = 'server'
       process.env.PODIUM_DEVELOPMENT = '1'
+      process.env.PODIUM_OPERATOR_TOKENS = JSON.stringify({
+        test_operator: 'hosted-test-operator-token-with-32-characters',
+      })
       if (engine === 'pg') {
         database = await bunPgTestDatabase()
         process.env[DATABASE_URL_ENV] = database.url
@@ -122,6 +126,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         ['PODIUM_MODE', prior.mode],
         ['PODIUM_UPDATE_FEED_POLLING', prior.polling],
         ['PODIUM_DEVELOPMENT', prior.development],
+        ['PODIUM_OPERATOR_TOKENS', prior.operatorTokens],
       ] as const) {
         if (value === undefined) delete process.env[key]
         else process.env[key] = value
@@ -129,11 +134,35 @@ for (const engine of ['sqlite', 'pg'] as const) {
       rmSync(stateDir, { recursive: true, force: true })
     }, 60_000)
 
-    it('holds nothing at start and reports process totals only on /version', async () => {
+    it('answers repeated anonymous version probes without statements or diagnostics', async () => {
+      for (let request = 0; request < 2; request++) {
+        const statements: string[] = []
+        const detach = probeStatements(server.database, (observation) =>
+          statements.push(observation.key),
+        )
+        try {
+          const response = await fetch(`${origin()}/version`)
+          expect(response.status).toBe(200)
+          const body = await response.json()
+          for (const field of ['process', 'runtime', 'components'])
+            expect(body).not.toHaveProperty(field)
+          expect(typeof body.instanceId).toBe('string')
+          expect(typeof body.wireVersion).toBe('number')
+          expect(typeof body.wireSchemaDigest).toBe('string')
+        } finally {
+          detach()
+        }
+        expect(statements).toEqual([])
+      }
+    })
+
+    it('holds nothing at start and reports process totals only on /operator/version', async () => {
       expect(server.hosts.data.loadedIds()).toEqual([])
       expect(server.hosts.live?.loadedIds()).toEqual([])
       expect(server.permanent).toBeUndefined()
-      const response = await fetch(`${origin()}/version`)
+      const response = await fetch(`${origin()}/operator/version`, {
+        headers: { authorization: 'Bearer hosted-test-operator-token-with-32-characters' },
+      })
       expect(response.status).toBe(200)
       const text = await response.text()
       expect(text).not.toContain(A)
@@ -229,15 +258,25 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await until(() => server.hosts.data.loaded(B) === undefined, 'B data is dropped')
     })
 
-    it('exposes runtime health with two live workspaces and no workspace id in /version', async () => {
+    it('exposes runtime health with two live workspaces and no workspace id in /operator/version', async () => {
       const live = server.hosts.live
       if (!live) throw new Error('this process has no live host')
       const a = await live.acquire(A, 'client-socket')
       const b = await live.acquire(B, 'client-socket')
       try {
-        const response = await fetch(`${origin()}/version`)
-        expect(response.status).toBe(200)
-        const text = await response.text()
+        let response: Response
+        let text: string
+        const deadline = Date.now() + 7000
+        for (;;) {
+          response = await fetch(`${origin()}/operator/version`, {
+            headers: { authorization: 'Bearer hosted-test-operator-token-with-32-characters' },
+          })
+          expect(response.status).toBe(200)
+          text = await response.text()
+          if (JSON.parse(text).process.load.liveWorkspaces === 2) break
+          if (Date.now() >= deadline) throw new Error('operator runtime sample did not refresh')
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
         expect(text).not.toContain(A)
         expect(text).not.toContain(B)
         const body = JSON.parse(text)
@@ -261,7 +300,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         b.release({ linger: false })
       }
       await until(() => live.counts().loaded === 0, 'both health workspaces are dropped')
-    })
+    }, 15_000)
 
     it('serves file queries and perf snapshots only from their workspace with matching ids', async () => {
       const live = server.hosts.live!

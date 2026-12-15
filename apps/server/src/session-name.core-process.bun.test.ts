@@ -27,6 +27,7 @@ import type { CoreChangeRow } from './test-support/core-test-api-alone'
 import {
   type CoreTestDaemon,
   type CoreTestRoute,
+  fetchCoreDiagnostics,
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
 
@@ -66,7 +67,7 @@ async function submit(route: CoreTestRoute, command: string, input: unknown): Pr
 }
 
 async function census(route: CoreTestRoute): Promise<LiveCensus> {
-  const body = (await (await fetch(`${route.httpUrl}/version`)).json()) as {
+  const body = (await (await fetchCoreDiagnostics(route)).json()) as {
     process?: { liveCensus?: LiveCensus }
   }
   if (!body.process?.liveCensus) throw new Error('no live census')

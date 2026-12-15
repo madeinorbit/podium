@@ -29,7 +29,11 @@ import WebSocket from 'ws'
 import { noticePushReaction } from './modules/notices/reactions'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
-import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import {
+  type CoreTestRoute,
+  fetchCoreDiagnostics,
+  startCoreTestCluster,
+} from './test-support/core-test-cluster'
 import {
   TEST_JOB,
   TEST_JOB_HOLD_MS,
@@ -582,7 +586,7 @@ test('one API worker child runs the jobs, and the server answers while it comput
     expect(
       (await cluster.jobDiagnostics(0)).runners.filter((runner) => runner.lane === 'worker'),
     ).toEqual([])
-    const version = (await (await fetch(`${cluster.route(0).httpUrl}/version`)).json()) as {
+    const version = (await (await fetchCoreDiagnostics(cluster.route(0))).json()) as {
       components: { backgroundWorker?: { name: string; state: string } }
     }
     expect(version.components.backgroundWorker).toMatchObject({
@@ -662,7 +666,7 @@ test('a killed or stalled worker child restarts and the job is retried; a killed
     process.kill(first.pid as number, 'SIGKILL')
     const version = async () =>
       (
-        (await (await fetch(`${cluster.route(0).httpUrl}/version`)).json()) as {
+        (await (await fetchCoreDiagnostics(cluster.route(0))).json()) as {
           components: { backgroundWorker?: { state: string; restarts: number } }
         }
       ).components.backgroundWorker

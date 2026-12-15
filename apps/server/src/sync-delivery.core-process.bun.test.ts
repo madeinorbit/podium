@@ -28,7 +28,11 @@ import {
   type ServerMessage,
 } from '@podium/protocol'
 import WebSocket from 'ws'
-import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import {
+  type CoreTestRoute,
+  fetchCoreDiagnostics,
+  startCoreTestCluster,
+} from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -225,7 +229,7 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
     // Let the new subscription's first poll pass before the signals are dropped.
     await delay(pollMs * 2)
     const health = async () => {
-      const response = await fetch(`${cluster.route(1).httpUrl}/version`)
+      const response = await fetchCoreDiagnostics(cluster.route(1))
       expect(response.status).toBe(200)
       return (await response.json()) as {
         runtime: {
@@ -244,7 +248,13 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
     // The poll runs every `pollMs`; its read and the frame add a little.
     expect(performance.now() - startedAt).toBeLessThan(pollMs + 1_000)
     expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
-    const after = (await health()).runtime.wakeUps
+    const after = await until(
+      'the operator runtime sample reflects the healed delivery',
+      async () => {
+        const sample = (await health()).runtime.wakeUps
+        return sample.pollHealedDeliveries > before.pollHealedDeliveries ? sample : undefined
+      },
+    )
     expect(after.pollHealedDeliveries).toBeGreaterThan(before.pollHealedDeliveries)
     expect(after.latencyMs.count).toBeGreaterThan(before.latencyMs.count)
     expect(after.latencyMs.maxMs).toBeGreaterThan(0)

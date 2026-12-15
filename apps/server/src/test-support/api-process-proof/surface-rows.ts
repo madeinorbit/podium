@@ -661,7 +661,7 @@ export const EDGE_REQUESTS: Readonly<Record<string, EdgeRequest>> = {
   'http:GET /updates/*': get('/updates/latest.json'),
   'http:ALL /platform/*': get('/platform/api-process-proof'),
   'http:GET /version': get('/version', {
-    perProcess: 'its process totals (holder id, live census, counts) are the answering process’s',
+    perProcess: 'its public build and pairing identity are the answering process’s',
   }),
   'http:GET /readiness': get('/readiness'),
   'http:GET /setup/config': get('/setup/config'),

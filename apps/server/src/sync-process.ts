@@ -45,6 +45,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { resolveInstanceId } from '@podium/env'
 import { createLogger } from '@podium/logger'
 import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
 import {
@@ -59,6 +60,7 @@ import {
   type ServerMessage,
   SIGN_IN_ENDED_CLOSE,
   SubscriptionRegistry,
+  wireSchemaDigest,
 } from '@podium/protocol'
 import type { ServerProcessRole } from '@podium/runtime/config'
 import { FeedIdentityRegistry } from '@podium/sync'
@@ -110,6 +112,7 @@ import {
 import { openServerIdentity } from './identity/server-identity'
 import { processMetrics } from './metrics'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { hasOperatorToken, operatorTokenFor, operatorTokensFor } from './operator-routes'
 import { composeReadLedger } from './read-composition'
 import { createProcessReadiness, processReadinessResponse } from './ready-route'
 import { ProcessRuntimeHealth } from './runtime-health'
@@ -191,7 +194,7 @@ export interface SyncProcessOptions {
 export type SyncPrivateListener = { readonly unix: string } | { readonly secret: string }
 
 /**
- * What the unauthenticated `/version` of a Sync process reports: process totals only, never a
+ * What the operator diagnostics (or self-hosted `/version`) of a Sync process report: never a
  * workspace id (POD-8084 point 19). It is built field by field, so a new status field stays off
  * the route until it is added here.
  */
@@ -929,6 +932,21 @@ async function bootSyncProcess(
         : { port: 0, hostname: '127.0.0.1' }
   const secret = privateListener && 'secret' in privateListener ? privateListener.secret : undefined
   const metrics = processMetrics(process.env.PODIUM_METRICS === '1' && !privateListener)
+  const operatorToken = operatorTokenFor(mode, process.env)
+  const operatorTokens = operatorTokensFor(mode, process.env)
+  const build = {
+    wireVersion: CLIENT_WIRE_VERSION,
+    minSupportedVersion: MIN_CLIENT_WIRE_VERSION,
+    wireSchemaDigest: wireSchemaDigest(),
+    appVersion: captureServerBuildVersion(),
+    instanceId: resolveInstanceId(),
+  }
+  const diagnostics = async () => {
+    const snapshot =
+      mode === 'hosted' ? await runtimeHealth.diagnostics() : await runtimeHealth.snapshot()
+    await runtimeHealth.summary(snapshot)
+    return { ...totals(tails()), process: { load: snapshot.load }, runtime: snapshot.runtime }
+  }
   const server = serveNative<FeedSocketData>({
     ...listenOn,
     maxRequestBodySize: CLIENT_MESSAGE_BYTES,
@@ -949,15 +967,23 @@ async function bootSyncProcess(
           : Response.json({ ok: true, role: 'sync' })
       if (request.method === 'GET' && path === '/ready')
         return processReadinessResponse(processReadiness.status())
-      if (path === '/version') {
-        const snapshot = await runtimeHealth.snapshot()
-        await runtimeHealth.summary(snapshot)
-        // Totals only: the per-workspace tails stay on the in-process status handle.
-        return Response.json({
-          ...totals(tails()),
-          process: { load: snapshot.load },
-          runtime: snapshot.runtime,
-        })
+      if (path === '/version') return Response.json(mode === 'hosted' ? build : await diagnostics())
+      if (
+        mode === 'hosted' &&
+        path === '/operator/version' &&
+        (operatorToken !== undefined || operatorTokens.length > 0)
+      ) {
+        const headers = { 'cache-control': 'no-store' }
+        if (
+          !(
+            (operatorToken !== undefined && hasOperatorToken(request, operatorToken)) ||
+            operatorTokens.some(({ token }) => hasOperatorToken(request, token))
+          )
+        )
+          return Response.json({ error: 'unauthorized' }, { status: 401, headers })
+        if (request.method !== 'GET')
+          return Response.json({ error: 'not_found' }, { status: 404, headers })
+        return Response.json(await diagnostics(), { headers })
       }
       if (path === '/feed') {
         if (stopping) return jsonRefusal(503, { error: 'server_stopping' })

@@ -38,7 +38,11 @@ import {
   type DaemonMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
-import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
+import {
+  type CoreTestDaemon,
+  fetchCoreDiagnostics,
+  startCoreTestCluster,
+} from './test-support/core-test-cluster'
 import {
   type CoreWorkspaceHosts,
   ON_DEMAND_DRAIN_WAIT_MS_ENV,
@@ -155,7 +159,7 @@ interface ProcessVersion {
 }
 
 async function processOf(cluster: Cluster, index: number): Promise<ProcessVersion> {
-  const response = await fetch(`${cluster.route(index).httpUrl}/version`)
+  const response = await fetchCoreDiagnostics(cluster.route(index))
   return ((await response.json()) as { process: ProcessVersion }).process
 }
 

@@ -1,5 +1,7 @@
 /** Data-layer dock claims in two api processes; machine traffic stays on a third process. */
+
 import { expect, test } from 'bun:test'
+import { fetchCoreDiagnostics } from './test-support/core-test-cluster'
 import {
   DEAD_DOCK_SESSION,
   DOCK_WORKTREE,
@@ -16,7 +18,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         async (cluster) => {
           for (const index of [0, 1]) {
             const route = cluster.route(index)
-            const version = (await (await fetch(`${route.httpUrl}/version`)).json()) as {
+            const version = (await (await fetchCoreDiagnostics(route)).json()) as {
               process: { liveHost: unknown; registriesConstructed: number }
             }
             expect(version.process.liveHost).toBeNull()

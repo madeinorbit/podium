@@ -16,7 +16,11 @@ import postgres from 'postgres'
 import WebSocket from 'ws'
 import { HOUSEKEEPING_NAMES, housekeepingJob } from './modules/housekeeping/schedule'
 import { apiAloneDaemon } from './test-support/api-alone-daemon'
-import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import {
+  type CoreTestRoute,
+  fetchCoreDiagnostics,
+  startCoreTestCluster,
+} from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
 
 async function until(check: () => Promise<boolean>, ms = 30_000) {
@@ -146,7 +150,7 @@ test('hosted worker expires a message with no worker call to the serving process
     expect(
       worker.runners.some((r) => (r.kinds['housekeeping.message-expiry']?.runs ?? 0) > 0),
     ).toBe(true)
-    const version = (await (await fetch(`${cluster.route(0).httpUrl}/version`)).json()) as {
+    const version = (await (await fetchCoreDiagnostics(cluster.route(0))).json()) as {
       components: Record<string, unknown>
     }
     expect(version.components).not.toHaveProperty('janitor')

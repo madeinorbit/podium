@@ -11,7 +11,7 @@
  * - acceptance 4: wrong-key dials of every workspace load nothing live and never enter the gate;
  *   after ten from one address, that address is refused `429 admission_refused` before any
  *   statement runs, and a caller from another address is not;
- * - acceptance 8: `/version` carries the process's totals and limits, never a workspace id.
+ * - acceptance 8: `/operator/version` carries the process's totals and limits, never a workspace id.
  *
  * The gate's timing at scale (400 workspaces), the socket limits, the read leases and the byte
  * share are proved by workspace-host.test.ts, wsServer.client-auth.test.ts,
@@ -63,6 +63,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       mode: process.env.PODIUM_MODE,
       polling: process.env.PODIUM_UPDATE_FEED_POLLING,
       development: process.env.PODIUM_DEVELOPMENT,
+      operatorTokens: process.env.PODIUM_OPERATOR_TOKENS,
     }
     let stateDir: string
     let database: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
@@ -107,6 +108,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
       process.env.PODIUM_UPDATE_FEED_POLLING = 'off'
       process.env.PODIUM_MODE = 'server'
       process.env.PODIUM_DEVELOPMENT = '1'
+      process.env.PODIUM_OPERATOR_TOKENS = JSON.stringify({
+        test_operator: 'hosted-test-operator-token-with-32-characters',
+      })
       if (engine === 'pg') {
         database = await bunPgTestDatabase()
         process.env[DATABASE_URL_ENV] = database.url
@@ -148,6 +152,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         ['PODIUM_MODE', prior.mode],
         ['PODIUM_UPDATE_FEED_POLLING', prior.polling],
         ['PODIUM_DEVELOPMENT', prior.development],
+        ['PODIUM_OPERATOR_TOKENS', prior.operatorTokens],
       ] as const) {
         if (value === undefined) delete process.env[key]
         else process.env[key] = value
@@ -271,8 +276,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
       await dropAll()
     }, 60_000)
 
-    it('reports the totals and limits on /version and never a workspace id', async () => {
-      const response = await fetch(`${origin()}/version`)
+    it('reports the totals and limits on /operator/version and never a workspace id', async () => {
+      const response = await fetch(`${origin()}/operator/version`, {
+        headers: { authorization: 'Bearer hosted-test-operator-token-with-32-characters' },
+      })
       expect(response.status).toBe(200)
       const text = await response.text()
       for (const id of IDS) expect(text).not.toContain(id)

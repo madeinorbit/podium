@@ -2,7 +2,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import postgres from 'postgres'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fetchCoreDiagnostics, startCoreTestCluster } from './test-support/core-test-cluster'
 import { ON_DEMAND_WORKSPACES_ENV } from './test-support/core-test-on-demand'
 
 const A = 'ws_rate_a'
@@ -140,7 +140,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect((await pairing(0)).status).toBe(400)
       expect((await mint(1)).code).toEqual(expect.any(String))
       for (const index of [0, 1]) {
-        const version = await (await fetch(`${cluster.route(index).httpUrl}/version`)).json()
+        const version = await (await fetchCoreDiagnostics(cluster.route(index))).json()
         expect(version.process.registriesConstructed).toBe(0)
         expect(version.process.liveHost).toBeNull()
       }

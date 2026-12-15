@@ -13,7 +13,7 @@
  *   token (401);
  * - assets: a session of A is readable by its owner through P (no registry: the bytes are a
  *   machine query, here to an offline machine), and a session of A through B is no session;
- * - `/version` of P: process totals only, no installation field, no workspace id, no load;
+ * - `/version` of P: public build and pairing metadata, no diagnostics, no workspace id, no load;
  * - the installation's routes answer 404 on both processes;
  * - `/desktop-stream/*`: not registered on P (404); on M served from the request's own live
  *   composition only while it is live there.
@@ -22,7 +22,7 @@ import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION } from '@podium/protocol'
 import WebSocket from 'ws'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fetchCoreDiagnostics, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   type CoreWorkspaceHosts,
   ON_DEMAND_WORKSPACES_ENV,
@@ -132,7 +132,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: the data routes serve A and B from an api process, each from its own rows`, async () => {
     const cluster = await split(engine)
     try {
-      // (3) P's /version before anything else: the process only, and it loads nothing.
+      // (3) P's public /version before anything else: build and pairing metadata, and it loads nothing.
       const before = (await cluster.workspace(P, { op: 'hosts' })) as CoreWorkspaceHosts
       const versionText = await (await fetch(`${cluster.route(P).httpUrl}/version`)).text()
       const after = (await cluster.workspace(P, { op: 'hosts' })) as CoreWorkspaceHosts
@@ -140,7 +140,13 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(after.stores).toBe(before.stores)
       expect(versionText).not.toContain(A)
       expect(versionText).not.toContain(B)
-      const version = JSON.parse(versionText) as Record<string, unknown> & {
+      const publicVersion = JSON.parse(versionText)
+      for (const field of ['process', 'runtime', 'components'])
+        expect(publicVersion).not.toHaveProperty(field)
+      const version = (await (await fetchCoreDiagnostics(cluster.route(P))).json()) as Record<
+        string,
+        unknown
+      > & {
         process: { registriesConstructed: number; liveHost: unknown }
         components: Record<string, unknown>
       }
@@ -308,7 +314,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const crossedAsset = await asset(B, ONLY_A, bob.cookie)
       expect(crossedAsset.status).toBe(404)
       expect(await crossedAsset.text()).toBe('no session')
-      const versionAfter = (await (await fetch(`${cluster.route(P).httpUrl}/version`)).json()) as {
+      const versionAfter = (await (await fetchCoreDiagnostics(cluster.route(P))).json()) as {
         process: { registriesConstructed: number }
       }
       expect(versionAfter.process.registriesConstructed).toBe(0)

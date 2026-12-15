@@ -33,6 +33,7 @@ import { effectPublication } from './modules/effects/published-input'
 import type { ServerErrorReport } from './plugins'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { StoreDatabase } from './store'
+import { probeStatements } from './store/executor/statement-probe'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
@@ -56,6 +57,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   let stores: TestRecordWritingStores
   let sync: SyncProcessHandle
   const cookies = new Map<WorkspaceId, string>()
+  const priorOperatorTokens = process.env.PODIUM_OPERATOR_TOKENS
+  const operatorToken = 'sync-test-operator-token-with-32-characters'
   const priorStateDir = process.env.PODIUM_STATE_DIR
   const priorVaultKeyFile = process.env.PODIUM_VAULT_KEY_FILE
   const errors: ServerErrorReport[] = []
@@ -70,6 +73,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
   }
 
   beforeAll(async () => {
+    process.env.PODIUM_OPERATOR_TOKENS = JSON.stringify({ test_operator: operatorToken })
     stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-workspaces-'))
     process.env.PODIUM_STATE_DIR = stateDir
     // This file's own vault key, as its own state folder: the writer seals the install secrets
@@ -155,6 +159,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await stores?.close()
     await writer?.close()
     await database?.drop()
+    if (priorOperatorTokens === undefined) delete process.env.PODIUM_OPERATOR_TOKENS
+    else process.env.PODIUM_OPERATOR_TOKENS = priorOperatorTokens
     if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = priorStateDir
     if (priorVaultKeyFile === undefined) delete process.env.PODIUM_VAULT_KEY_FILE
@@ -222,11 +228,56 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await alpha.frame('feedResume')
     await beta.frame('feedResume')
     expect(status().compositions).toBe(2)
-    // `/version` answers without a sign-in: totals only, never a loaded workspace's id (POD-8284).
-    // The in-process status still keys its tails by both ids, so the absence below is not vacuous.
+    // Anonymous probes do no database work even while two workspaces are held.
     expect(Object.keys(sync.status().tails).sort()).toEqual([ALPHA, BETA].sort())
-    const version = await fetch(`http://127.0.0.1:${sync.port}/version`)
+    for (let request = 0; request < 2; request++) {
+      const statements: string[] = []
+      const detach = probeStatements(sync.database, (observation) =>
+        statements.push(observation.key),
+      )
+      try {
+        const response = await fetch(`http://127.0.0.1:${sync.port}/version`)
+        expect(response.status).toBe(200)
+        const body = await response.json()
+        for (const field of [
+          'process',
+          'runtime',
+          'components',
+          'sockets',
+          'compositions',
+          'tails',
+        ])
+          expect(body).not.toHaveProperty(field)
+        expect(typeof body.wireVersion).toBe('number')
+        expect(typeof body.wireSchemaDigest).toBe('string')
+        expect(typeof body.appVersion).toBe('string')
+      } finally {
+        detach()
+      }
+      expect(statements).toEqual([])
+    }
+    const diagnosticsUrl = `http://127.0.0.1:${sync.port}/operator/version`
+    for (const token of [undefined, 'wrong']) {
+      const statements: string[] = []
+      const detach = probeStatements(sync.database, (observation) =>
+        statements.push(observation.key),
+      )
+      try {
+        const response = await fetch(diagnosticsUrl, {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        })
+        expect(response.status).toBe(401)
+        await response.text()
+      } finally {
+        detach()
+      }
+      expect(statements).toEqual([])
+    }
+    const version = await fetch(diagnosticsUrl, {
+      headers: { authorization: `Bearer ${operatorToken}` },
+    })
     expect(version.status).toBe(200)
+    expect(version.headers.get('cache-control')).toBe('no-store')
     const versionBody = await version.text()
     expect(JSON.parse(versionBody)).toMatchObject({ role: 'sync', compositions: 2 })
     expect(JSON.parse(versionBody)).not.toHaveProperty('tails')

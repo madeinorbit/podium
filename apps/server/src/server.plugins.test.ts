@@ -13,6 +13,7 @@ import type {
   WorkspaceLimits,
 } from './plugins'
 import { startServer } from './server'
+import { probeStatements } from './store/executor/statement-probe'
 import type { DataComposition } from './workspace-composition'
 import { workspaceOf } from './workspace-edge'
 
@@ -123,6 +124,24 @@ describe('startServer plugin seam', () => {
     await handle.close()
     process.env.PODIUM_STATE_DIR = priorStateDir
     rmSync(stateDir, { recursive: true, force: true })
+  })
+
+  it('gives health checks component liveness without database reads', () => {
+    if (!seen?.componentHealth) throw new Error('plugin component health hook missing')
+    const statements: string[] = []
+    const detach = probeStatements(handle.database, (observation) =>
+      statements.push(observation.key),
+    )
+    try {
+      const health = seen.componentHealth()
+      expect(Object.keys(health)).toEqual(['backgroundWorker'])
+      expect([null, 'starting', 'running', 'restarting', 'stopped']).toContain(
+        health.backgroundWorker,
+      )
+    } finally {
+      detach()
+    }
+    expect(statements).toEqual([])
   })
 
   it('a plugin-registered route is served by the running server', async () => {

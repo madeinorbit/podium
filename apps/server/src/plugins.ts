@@ -1,4 +1,5 @@
 import type { CloudMachineSize, WorkspaceId } from '@podium/model'
+import type { SupervisedChildState } from '@podium/runtime/child-supervisor'
 import type { PodiumConfig } from '@podium/runtime/config'
 import type { Hono } from 'hono'
 import type { ApiServices } from './api-services'
@@ -46,9 +47,15 @@ import type { WorkspaceLifecycle } from './workspace-lifecycle'
  * (clients compile against it), so cloud procs mount their own endpoint via
  * `hono` instead of mutating the core router.
  */
+export interface ProcessComponentHealth {
+  readonly backgroundWorker: SupervisedChildState | null
+}
+
 export interface PodiumPluginHooks {
   /** The server's Hono app — register routes/middleware here. */
   hono: Hono
+  /** Read-free component liveness for a plugin's health check; no process totals or stored facts. */
+  readonly componentHealth?: () => ProcessComponentHealth
   /** The loaded config.json this process booted with. */
   config: PodiumConfig
   /** The resolved runtime role (roles.ts). */
@@ -86,11 +93,13 @@ export function pluginHooksFor(input: {
   readonly lifecycle: () => WorkspaceLifecycle
   readonly jobs: PluginJobs
   readonly memberships: PluginMemberships
+  readonly componentHealth?: () => ProcessComponentHealth
 }): PodiumPluginHooks {
   const { hono, config, role, jobs, memberships } = input
+  const health = input.componentHealth ? { componentHealth: input.componentHealth } : {}
   return input.mode === 'hosted'
-    ? { hono, config, role, jobs, lifecycle: input.lifecycle(), memberships }
-    : { hono, config, role, jobs }
+    ? { hono, config, role, jobs, lifecycle: input.lifecycle(), memberships, ...health }
+    : { hono, config, role, jobs, ...health }
 }
 
 /** A plugin declares the server's usual job options, on lane `worker` only. */

@@ -56,6 +56,8 @@ const ROLES: Readonly<Record<Exclude<ProcessKind, 'self-hosted'>, string>> = {
 
 /** One running server process. */
 export interface HarnessProcess {
+  /** Read process figures using this fixture's operator credential on hosted processes. */
+  diagnostics(): Promise<Response>
   readonly name: string
   readonly kind: ProcessKind
   readonly pid: number
@@ -355,6 +357,13 @@ export class Cluster {
         events.push(message as Record<string, unknown>)
     })
     const entry: HarnessProcess = {
+      diagnostics: () =>
+        fetch(
+          `http://127.0.0.1:${ready.port}${kind === 'self-hosted' ? '/version' : '/operator/version'}`,
+          {
+            headers: { authorization: `Bearer ${this.options.operatorToken}` },
+          },
+        ),
       exited,
       events,
       ask: <T>(message: { readonly type: string }, answer: string, timeoutMs = 10_000) =>

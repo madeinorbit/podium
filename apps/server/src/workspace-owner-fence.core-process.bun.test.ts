@@ -24,7 +24,7 @@ import {
   CLIENT_WIRE_VERSION,
 } from '@podium/protocol'
 import WebSocket from 'ws'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { fetchCoreDiagnostics, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   CORE_TEST_LOG_RECORDS_ENV,
   type CoreLogRecord,
@@ -104,7 +104,7 @@ const liveHolderOf = async (cluster: Cluster) =>
   (await cluster.workspace(P, { op: 'liveHolder', workspaceId: A })) as LiveHolder
 
 async function holderIdOf(cluster: Cluster, index: number): Promise<string> {
-  const response = await fetch(`${cluster.route(index).httpUrl}/version`)
+  const response = await fetchCoreDiagnostics(cluster.route(index))
   return ((await response.json()) as { process: { holderId: string } }).process.holderId
 }
 

@@ -33,6 +33,7 @@ import WebSocket from 'ws'
 import { CLIENT_WIRE_SUPPORT, wireWindowRefusalBody } from './gateway/client-upgrade'
 import {
   type FeedTestClient,
+  fetchCoreDiagnostics,
   openFeedClient,
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
@@ -48,7 +49,7 @@ const ENGINES = [['pg'], ['sqlite']] as const
 
 /** Record writes on API keep every live constructor, timer and registry refusal at zero. */
 async function expectApiDataOnly(cluster: Cluster) {
-  const response = await fetch(`${cluster.route(0).httpUrl}/version`)
+  const response = await fetchCoreDiagnostics(cluster.route(0))
   expect(response.status).toBe(200)
   const { process } = (await response.json()) as {
     process: {
