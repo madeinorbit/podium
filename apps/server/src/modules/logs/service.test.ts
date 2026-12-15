@@ -419,48 +419,75 @@ describe('crash events', () => {
     expect(JSON.stringify(seen)).not.toContain('right before it died')
   })
 
-  it.each([false, true])(
-    'redacts hosted crash observers (storage failure: %s)',
-    async (storageFailure) => {
-      const release = useHostedLogging()
-      const onCrash = vi.fn<CrashObserver>()
-      const crashStore = createCrashStore({ dir: join(dir, 'crashes'), id: () => 'id1' })
-      const ingest = ingestWith(
-        {
-          dir: join(dir, 'clients'),
-          crashStore: storageFailure ? { ...crashStore, record: () => undefined } : crashStore,
-        },
-        onCrash,
-      )
-      const marker = 'private-customer-crash-text'
-      const input = crashInput({
-        origin: { role: marker, v: marker, machineId: asMachineId(marker) },
-        err: { name: marker, message: marker, stack: marker },
-        snapshot: [record(marker)],
-        context: { componentStack: marker },
+  it('scrubs credentials for self-hosted observers while keeping diagnostic text', () => {
+    const onCrash = vi.fn<CrashObserver>()
+    const ingest = service({ onCrash })
+    const input = crashInput({
+      err: {
+        name: 'TypeError',
+        message: 'failed to read /project/notes with sk-crash',
+        stack: 'TypeError: sk-crash\n    at read (/project/app.ts:1:2)',
+      },
+    })
+
+    ingest.crash(input)
+
+    expect(onCrash).toHaveBeenCalledExactlyOnceWith({
+      origin: input.origin,
+      err: {
+        name: 'TypeError',
+        message: 'failed to read /project/notes with [redacted]',
+        stack: 'TypeError: [redacted]\n    at read (/project/app.ts:1:2)',
+      },
+      crashId: 'id1',
+    })
+    const [stored] = createCrashStore({ dir: join(dir, 'crashes') }).list()
+    expect(onCrash.mock.calls[0]?.[0].err).toEqual(stored?.err)
+    expect(input.err.message).toContain('sk-crash')
+  })
+
+  it.each([
+    false,
+    true,
+  ])('redacts hosted crash observers (storage failure: %s)', async (storageFailure) => {
+    const release = useHostedLogging()
+    const onCrash = vi.fn<CrashObserver>()
+    const crashStore = createCrashStore({ dir: join(dir, 'crashes'), id: () => 'id1' })
+    const ingest = ingestWith(
+      {
+        dir: join(dir, 'clients'),
+        crashStore: storageFailure ? { ...crashStore, record: () => undefined } : crashStore,
+      },
+      onCrash,
+    )
+    const marker = 'private-customer-crash-text'
+    const input = crashInput({
+      origin: { role: marker, v: marker, machineId: asMachineId(marker) },
+      err: { name: marker, message: marker, stack: marker },
+      snapshot: [record(marker)],
+      context: { componentStack: marker },
+    })
+
+    try {
+      ingest.crash(input)
+
+      expect(onCrash).toHaveBeenCalledExactlyOnceWith({
+        origin: { role: 'client' },
+        err: { name: 'ClientError', message: '[redacted]' },
+        ...(!storageFailure ? { crashId: 'id1' } : {}),
       })
-
-      try {
-        ingest.crash(input)
-
-        expect(onCrash).toHaveBeenCalledExactlyOnceWith({
-          origin: { role: 'client' },
-          err: { name: 'ClientError', message: '[redacted]' },
-          ...(!storageFailure ? { crashId: 'id1' } : {}),
-        })
-        expect(JSON.stringify(onCrash.mock.calls)).not.toContain(marker)
-        if (!storageFailure) {
-          const [stored] = crashStore.list()
-          expect(stored?.origin).toEqual({ role: 'client' })
-          expect(stored?.err).toEqual({ name: 'ClientError', message: '[redacted]' })
-        }
-        expect(input.err.message).toBe(marker)
-      } finally {
-        await ingest.close()
-        release()
+      expect(JSON.stringify(onCrash.mock.calls)).not.toContain(marker)
+      if (!storageFailure) {
+        const [stored] = crashStore.list()
+        expect(stored?.origin).toEqual({ role: 'client' })
+        expect(stored?.err).toEqual({ name: 'ClientError', message: '[redacted]' })
       }
-    },
-  )
+      expect(input.err.message).toBe(marker)
+    } finally {
+      await ingest.close()
+      release()
+    }
+  })
 
   it('keeps the durable event when the observer throws', () => {
     const ingest = service({

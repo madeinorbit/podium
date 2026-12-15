@@ -120,7 +120,8 @@ export interface CrashTelemetry {
  *
  * Same contract as the telemetry hop in {@link LogIngestService.crash}:
  * best-effort, AFTER the durable write, isolated. It is handed the error and
- * the origin and deliberately NOT `input.snapshot` — the ring buffer is what
+ * the origin with the same redaction as the stored event, and deliberately NOT
+ * `input.snapshot` — the ring buffer is what
  * makes the durable event useful to support here, and it is not something an
  * observer should be able to forward anywhere else.
  */
@@ -328,13 +329,14 @@ export class LogIngestService {
       log.warn('telemetry crash hop failed', { err })
     })
     // THE BUS HOP, for a composition root that publishes crashes (podium-cloud's
-    // analytics plugin). Same shape as the telemetry hop above it and for the
-    // same reasons: best-effort, after the durable write, isolated, and the wire
-    // error passes through unrebuilt. The SNAPSHOT STAYS HERE — see `onCrash`.
+    // analytics plugin). Best-effort, after the durable write, isolated. Unlike
+    // the consent-gated crash tier, an observer may forward these fields directly,
+    // so it receives the same redacted error and origin as storage, even if the
+    // write failed. The SNAPSHOT STAYS HERE — see `onCrash`.
     try {
       caller.onCrash?.({
-        origin: input.origin,
-        err: input.err,
+        origin,
+        err,
         ...(stored ? { crashId: stored.id } : {}),
       })
     } catch (err) {
