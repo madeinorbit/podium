@@ -430,7 +430,7 @@ const peopleGroup: Group = {
   ws: people.WS,
   seed: async (store, tag) => {
     await people.seed(asSlice<PeopleSlice>(store), tag)
-    await store.machines.recordContext.setFleetChannel(tag === 'a' ? 'dev' : 'beta')
+    await store.machines.recordContext.setFleetChannel(tag === 'a' ? 'dev' : 'edge')
   },
   exercises: {
     users: {

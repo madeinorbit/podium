@@ -462,9 +462,9 @@ describe('reads answer only their own workspace', () => {
     expect(await a.machines.recordContext.setFleetChannel('dev')).toBe(true)
     expect((await a.machines.recordContext.read()).fleetChannel).toBe('dev')
     expect((await b.machines.recordContext.read()).fleetChannel).toBe('stable')
-    expect(await b.machines.recordContext.setFleetChannel('beta')).toBe(true)
+    expect(await b.machines.recordContext.setFleetChannel('edge')).toBe(true)
     expect((await a.machines.recordContext.read()).fleetChannel).toBe('dev')
-    expect((await b.machines.recordContext.read()).fleetChannel).toBe('beta')
+    expect((await b.machines.recordContext.read()).fleetChannel).toBe('edge')
   })
 })
 

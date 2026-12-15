@@ -14,7 +14,6 @@ import {
   SESSION_COLUMN_OWNER,
   type SessionsColumn,
   sessionUpdateStatements,
-  sqlNameOf,
 } from './session-columns'
 import { FOLLOWED_COLUMNS } from './session-row-fields'
 
@@ -48,7 +47,7 @@ describe('the session column owners', () => {
     expect(source).toBeDefined()
     const watched = new Set(watchedColumns(source!))
     const unwatched = [...columnsOwnedBy('request'), ...columnsOwnedBy('both')]
-      .map(sqlNameOf)
+      .map((column) => sessions[column].name)
       .filter((name) => !watched.has(name))
     expect(unwatched).toEqual([])
   })
