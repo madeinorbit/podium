@@ -4,12 +4,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId, asWorkspaceId } from '@podium/model'
 import { sealWithDataKey } from '@podium/runtime/vault-envelope'
-import { fileKeyProvider, isWorkspaceWrappedDataKey, type KeyProvider } from '@podium/runtime/vault-key'
+import {
+  fileKeyProvider,
+  isWorkspaceWrappedDataKey,
+  type KeyProvider,
+} from '@podium/runtime/vault-key'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, expect, it } from 'vitest'
+import { withSecret } from '../modules/credentials/vault'
 import { VAULT_REWRAP } from '../modules/credentials/vault-rewrap'
 import { defineVaultRewrapJob } from '../modules/credentials/vault-rewrap-job'
-import { withSecret } from '../modules/credentials/vault'
 import { createJobKinds } from '../modules/jobs/kinds'
 import type { SessionStore } from '../store'
 import { credentialStorageRows } from '../test-support/credential-storage-rows'
@@ -65,7 +69,7 @@ async function fixture() {
 it('the worker binds legacy workspace keys without rotating the outside key or changing old sealed rows', async () => {
   const { store, path, keyPath } = await fixture()
   const provider = await fileKeyProvider(keyPath)
-  const dataKey = store.vault.exportDataKey()!
+  const dataKey = present(store.vault.exportDataKey())
   const credential = await store.credentials.insert({
     ownerUserId: asUserId('user:legacy-wrap'),
     label: 'Legacy credential',
@@ -103,7 +107,9 @@ it('the worker binds legacy workspace keys without rotating the outside key or c
   opened.splice(opened.indexOf(store), 1)
   const reopened = await openTestStore(path, undefined, { vaultKeyFile: keyPath })
   opened.push(reopened)
-  expect(await withSecret(reopened, credential.id, async (value) => value)).toBe('FAKE-legacy-workspace-secret')
+  expect(await withSecret(reopened, credential.id, async (value) => value)).toBe(
+    'FAKE-legacy-workspace-secret',
+  )
   expect(await reopened.secrets.get('integrations.linearApiKey')).toBe('FAKE-workspace-rotation')
 })
 

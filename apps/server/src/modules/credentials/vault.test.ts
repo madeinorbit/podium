@@ -118,13 +118,17 @@ describe('Vault', () => {
     expect(() => vault.open({ ...bound, version: 2 }, sealed)).toThrow()
   })
 
-  it.each([false, true])('refuses a wrapped key and sealed credential row transplanted from another workspace (key rebound: %s)', async (rebound) => {
+  it.each([
+    false,
+    true,
+  ])('refuses a wrapped key and sealed credential row transplanted from another workspace (key rebound: %s)', async (rebound) => {
     const { store: source, credential, deps, keyPath } = await setup()
     await sealCredentialSecret(deps, credential, CANARY, 0)
     const original = await source.credentials.readVaultKey()
     const secret = await source.credentials.latestSecret(credential.id)
     expect(original).not.toBeNull()
     expect(secret).not.toBeNull()
+    if (!original || !secret) throw new Error('expected source vault rows')
     expect(await withSecret(deps, credential.id, async (value) => value)).toBe(CANARY)
 
     const targetId = asWorkspaceId('ws_transplant_target')
@@ -136,20 +140,21 @@ describe('Vault', () => {
       label: 'Copied credential',
       type: credential.type,
     })
-    const dataKey = source.vault.exportDataKey()!
+    const dataKey = source.vault.exportDataKey()
+    if (!dataKey) throw new Error('expected a source data key')
     try {
       const wrapped = rebound
         ? await (await fileKeyProvider(keyPath)).wrap(dataKey, targetId)
-        : original!.wrapped
-      await target.credentials.insertVaultKeyIfAbsent(original!.keyId, wrapped)
+        : original.wrapped
+      await target.credentials.insertVaultKeyIfAbsent(original.keyId, wrapped)
     } finally {
       dataKey.fill(0)
     }
     await transplantSecret(workspaceQueries(source.database.queries, targetId).db).run({
       credentialId: credential.id,
-      keyId: secret!.sealed.keyId,
-      ciphertext: secret!.sealed.ciphertext.toString('base64'),
-      nonce: secret!.sealed.nonce.toString('base64'),
+      keyId: secret.sealed.keyId,
+      ciphertext: secret.sealed.ciphertext.toString('base64'),
+      nonce: secret.sealed.nonce.toString('base64'),
     })
     await target.openVault(keyPath, false)
     const use = vi.fn(async () => 'delivered')
@@ -386,7 +391,7 @@ describe('Vault', () => {
         keyPath,
         provider: () => fileKeyProvider(keyPath),
         store: s.credentials,
-      workspaceId: s.workspaceId,
+        workspaceId: s.workspaceId,
       })
       await peer.reset()
       expect(vault.state()).toBe('locked')

@@ -9,6 +9,8 @@
  *
  * A stored server secret is kept as one text value, the envelope
  * `vault:v1:<data key id>:<nonce, base64>:<ciphertext and tag, base64>`, bound to its key name.
+ * The container stays v1; a workspace payload carries byte 2 before its 12-byte nonce.
+ * Install payloads and legacy workspace payloads have an unprefixed 12-byte nonce.
  */
 
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
@@ -84,7 +86,7 @@ export function openWithDataKey(
     throw new Error('The sealed secret format is invalid.')
   const nonce = workspaceBound ? sealed.nonce.subarray(1) : sealed.nonce
   const decipher = createDecipheriv('aes-256-gcm', dataKey, nonce)
-  // LEGACY(remove-after: 2027-05): opens v1 payloads not yet resealed; removing it ends direct upgrades of unbound secrets. Never retry v2 authentication as v1.
+  // LEGACY(remove-after: 2027-05): accepts workspace v1 payloads not yet resealed; removing it ends direct upgrades of unbound secrets. Install payloads retain v1. Never retry v2 as v1.
   decipher.setAAD(aadOf(bound, workspaceBound))
   decipher.setAuthTag(tag)
   return Buffer.concat([decipher.update(body), decipher.final()])

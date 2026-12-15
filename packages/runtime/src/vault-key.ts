@@ -62,8 +62,9 @@ export function resolveVaultKeyPath(env: NodeJS.ProcessEnv, instance: string): s
 export interface KeyProvider {
   /** The current outside key, used for every new wrap. Not secret. */
   readonly keyId: string
+  /** Authenticate the workspace; omit only for the install vault. */
   wrap(k: Buffer, workspaceId?: string): Promise<Buffer>
-  /** Select the outside key by the persisted id; omitted only for a new wrap. */
+  /** Select the persisted outside key and authenticate v2's workspace. Never retry v2 as v1. */
   unwrap(w: Buffer, keyId?: string, workspaceId?: string): Promise<Buffer>
 }
 
@@ -220,15 +221,18 @@ function unseal(key: Buffer, wrapped: Buffer, workspaceId?: string): Buffer {
   const workspaceBound = isWorkspaceWrappedDataKey(wrapped)
   if (!workspaceBound && wrapped.length !== WRAPPED_KEY_BYTES)
     throw new Error('the wrapped data key format is invalid')
-  if (workspaceBound && workspaceId === undefined)
-    throw new Error('the wrapped data key requires a workspace')
+  // LEGACY(remove-after: 2027-05): accepts unbound workspace rows until vault.rewrap upgrades them; install wraps retain their workspace-independent v1 format.
+  let aad = WRAP_AAD
+  if (workspaceBound) {
+    if (workspaceId === undefined) throw new Error('the wrapped data key requires a workspace')
+    aad = workspaceWrapAad(workspaceId)
+  }
   const offset = workspaceBound ? 1 : 0
   const nonce = wrapped.subarray(offset, offset + NONCE_BYTES)
   const tag = wrapped.subarray(wrapped.length - TAG_BYTES)
   const body = wrapped.subarray(offset + NONCE_BYTES, wrapped.length - TAG_BYTES)
   const decipher = createDecipheriv('aes-256-gcm', key, nonce)
-  // LEGACY(remove-after: 2027-05): opens v1 rows until vault.rewrap upgrades them; removing it ends direct upgrades of unbound data keys.
-  decipher.setAAD(workspaceBound ? workspaceWrapAad(workspaceId!) : WRAP_AAD)
+  decipher.setAAD(aad)
   decipher.setAuthTag(tag)
   return Buffer.concat([decipher.update(body), decipher.final()])
 }
