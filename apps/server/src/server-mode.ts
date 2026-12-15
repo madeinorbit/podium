@@ -82,6 +82,8 @@ export interface ServerCapabilities {
    * installation holds many, and only the request's bound workspace names one.
    */
   readonly installationNamesWorkspace: boolean
+  /** Read and migrate plaintext secret rows from a self-hosted install predating the vault. */
+  readonly legacyPlaintextSecrets: boolean
 }
 
 /**
@@ -115,6 +117,7 @@ export function serverCapabilities(
       instanceSigningKey: false,
       serverTransfer: false,
       installationNamesWorkspace: false,
+      legacyPlaintextSecrets: false,
     }
   }
   const hostMachine = input.hostMachine !== false
@@ -134,6 +137,7 @@ export function serverCapabilities(
     instanceSigningKey: true,
     serverTransfer: true,
     installationNamesWorkspace: true,
+    legacyPlaintextSecrets: true,
   }
 }
 

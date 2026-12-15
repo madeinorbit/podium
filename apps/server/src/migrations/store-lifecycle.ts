@@ -81,6 +81,8 @@ export type StoreLifecycleSinks = Pick<
 export interface StoreLifecycleOptions {
   /** A store that must not be written (a recovery-only boot): no capture switch-off. */
   readonly queryOnly: boolean
+  /** Hosted has no legacy secret files; its first installation key is minted by the vault. */
+  readonly legacyPlaintextSecrets?: boolean
   /**
    * The workspace the boot imports write into (the self-hosted install's). A SQLite file's
    * boot needs it; a Postgres store opened for many workspaces names none (POD-8089).
@@ -252,14 +254,17 @@ export async function openSqliteStoreLifecycle(
       const directory = memory ? undefined : dirname(path)
       // The settings blob and the fingerprint key are the boot workspace's
       // (POD-7013); the import receipts stay the install's.
-      if (bootWorkspace !== undefined) {
-        importConfigSettings(database, bootWorkspace, directory)
-        importFingerprintKey(database, bootWorkspace, directory)
-      }
-      importInstallationIdentity(database, directory)
-      if (directory !== undefined) {
-        if (bootWorkspace !== undefined) importEnrollmentLedger(database, directory, bootWorkspace)
-        importUpdateSigningKey(database, directory)
+      if (options.legacyPlaintextSecrets !== false) {
+        if (bootWorkspace !== undefined) {
+          importConfigSettings(database, bootWorkspace, directory)
+          importFingerprintKey(database, bootWorkspace, directory)
+        }
+        importInstallationIdentity(database, directory)
+        if (directory !== undefined) {
+          if (bootWorkspace !== undefined)
+            importEnrollmentLedger(database, directory, bootWorkspace)
+          importUpdateSigningKey(database, directory)
+        }
       }
       // Before anything else opens the file: the sweep checkpoints the WAL.
       if (!options.queryOnly) sweepOldNativeLoginTransfers(database)

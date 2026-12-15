@@ -19,7 +19,7 @@ import { VaultLockedError } from '../modules/credentials/vault'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import { serverCapabilities, type ServerMode } from '../server-mode'
+import { type ServerMode, serverCapabilities } from '../server-mode'
 import type { SessionStore } from '../store'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
@@ -193,15 +193,18 @@ describe('the Linear secret in the vault', () => {
 
 describe('the remaining plaintext secrets sealed (POD-8454)', () => {
   const open: SessionStore[] = []
+  const directories: string[] = []
   const kinds = createJobKinds()
   defineSecretsSealJob(kinds)
 
   afterEach(async () => {
     for (const store of open.splice(0)) await store.close()
+    for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
   function place() {
     const dir = mkdtempSync(join(tmpdir(), 'secrets-sealed-'))
+    directories.push(dir)
     return { dbPath: join(dir, 'podium.db'), keyPath: join(dir, 'config', 'vault.key') }
   }
 
@@ -327,6 +330,31 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     'identity.signingSecret': 'FAKE-identity-signing-secret',
   }
 
+  it('hosted first writes are sealed and still read after reopening', async () => {
+    const { dbPath, keyPath } = place()
+    const store = await openAt(dbPath, keyPath, 'hosted')
+    const identity = await store.database.installationIdentity()
+    const signingSecret = await store.secrets.identitySigningSecret()
+    const fingerprint = await store.secrets.fingerprintKey()
+    const tokenKey = await store.secrets.sessionToolTokenKey()
+    await store.secrets.set('integrations.linearApiKey', LINEAR, OLD_STAMP)
+    const workspaceRows = await rows(dbPath, 'workspace_secrets')
+    const installRows = await rows(dbPath, 'server_secrets')
+    for (const key of SEALED_WORKSPACE_SECRET_KEYS) {
+      expect(workspaceRows.find((r) => r.key === key)?.value).toMatch(/^vault:v1:/)
+    }
+    for (const key of [INSTALLATION_PRIVATE_KEY, 'identity.signingSecret']) {
+      expect(installRows.find((r) => r.key === key)?.value).toMatch(/^vault:v1:/)
+    }
+    await close(store)
+    const reopened = await openAt(dbPath, keyPath, 'hosted')
+    expect(await reopened.database.installationIdentity()).toEqual(identity)
+    expect(await reopened.secrets.identitySigningSecret({ create: false })).toBe(signingSecret)
+    expect(await reopened.secrets.fingerprintKey()).toEqual(fingerprint)
+    expect(await reopened.secrets.sessionToolTokenKey()).toEqual(tokenKey)
+    expect(await reopened.secrets.get('integrations.linearApiKey')).toBe(LINEAR)
+  })
+
   it('hosted readers reject every plaintext workspace secret', async () => {
     const { dbPath, keyPath } = place()
     const store = await openAt(dbPath, keyPath, 'hosted')
@@ -355,9 +383,9 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     )
     const codec = await store.database.installSecrets.codec()
     for (const key of SEALED_INSTALL_SECRET_KEYS) {
-      await expect(store.database.installSecrets.open(key, installPlain[key])).rejects.toBeInstanceOf(
-        SealedSecretUnavailableError,
-      )
+      await expect(
+        store.database.installSecrets.open(key, installPlain[key]),
+      ).rejects.toBeInstanceOf(SealedSecretUnavailableError)
       expect(() => codec.open(key, installPlain[key])).toThrow(SealedSecretUnavailableError)
     }
     // The public anchor is intentionally outside the sealed vocabulary.

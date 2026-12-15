@@ -498,6 +498,8 @@ export class StoreDatabase {
     // store-lifecycle port is the engine's; nothing below asks again.
     const lifecycle = await openStoreLifecycle(location, {
       queryOnly: options.queryOnly === true,
+      legacyPlaintextSecrets: (options.capabilities ?? SELF_HOSTED_CAPABILITIES)
+        .legacyPlaintextSecrets,
       ...(options.bootWorkspace === undefined ? {} : { bootWorkspace: options.bootWorkspace }),
       sinks,
       snapshotVerifier: options,
@@ -634,7 +636,7 @@ export class StoreDatabase {
       transport = this.localWakeUps
     }
     this.jobs = new JobsRepository(this.queries)
-    this.installSecrets = new InstallSecrets(this.queries)
+    this.installSecrets = new InstallSecrets(this.queries, capabilities)
     this.countedLimits = createCountedLimits(this.identityCodesDatabase())
     this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
@@ -884,6 +886,7 @@ export class StoreDatabase {
       })
     }
     if (queryOnly) return
+    await this.installSecrets.ensureInstallationIdentity()
     await scheduleJob(this, VAULT_REWRAP, { payload: undefined })
     if (await this.installSecrets.hasPlaintext()) {
       await scheduleJob(this, SECRETS_SEAL, { payload: undefined })
@@ -1692,7 +1695,11 @@ export class SessionStore {
     // The same ownership cell as the handle's: a write this store opens is fenced as theirs.
     this.liveOwnership = this.queries.ownership
     this.context = workspaceContext(workspaceId, this.liveOwnership)
-    this.secrets = new ServerSecretsRepository(this.queries, () => database.installSecrets)
+    this.secrets = new ServerSecretsRepository(
+      this.queries,
+      () => database.installSecrets,
+      database.capabilities,
+    )
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are
     // injected as late-bound lambdas, bound WITHIN the set being built: sessions

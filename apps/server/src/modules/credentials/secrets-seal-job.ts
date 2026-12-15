@@ -3,7 +3,8 @@
  *
  * SAFE TO REPEAT: `sealInPlace` skips a sealed row and replaces a plain one only while it still
  * holds the value read. A vault that cannot seal (locked, or its key file missing) fails the
- * run; the row is retried and then parked, and the plain rows stay readable meanwhile.
+ * run; the row is retried and then parked, and self-hosted plain rows stay readable meanwhile.
+ * Hosted never adopts plaintext: the scan leaves it untouched and warns with its key name.
  */
 import { type JobKinds, jobKinds } from '../jobs/kinds'
 import { SECRETS_SEAL } from './secrets-seal'

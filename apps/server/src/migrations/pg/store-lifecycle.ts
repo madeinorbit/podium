@@ -18,11 +18,9 @@
  * 2.9, so its three steps refuse), and no one-time imports of legacy files (a Postgres
  * install has none).
  *
- * WHAT IT DOES THAT SQLITE DOES ANOTHER WAY. A SQLite store's installation identity is
- * minted by its boot import when there is no legacy file to import
- * (`installation-identity-import.ts`); a Postgres store mints it on its first open
- * ({@link ensureInstallationIdentity}). It is the install's (`meta` and `server_secrets`,
- * the global context's tables), not a workspace's, so no provisioning step owns it.
+ * A fresh installation identity is minted by `InstallSecrets` after the install vault opens,
+ * so its private key is sealed from its first write. SQLite's legacy boot import may already
+ * have one; hosted has no legacy imports and never adopts an existing plaintext key.
  *
  * THE CAPTURE SWITCH (`store/executor/pg-capture-detached.ts`). Until the store attaches
  * its change capture, a write transaction drops its own capture rows just before COMMIT,
@@ -31,11 +29,6 @@
  */
 
 import type { InstallSecretCodec } from '@podium/runtime/install-vault'
-import {
-  INSTALLATION_META_KEY,
-  INSTALLATION_PRIVATE_KEY,
-  mintInstallationIdentity,
-} from '@podium/runtime/installation-identity'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import {
   decideUpdateSigningKey,
@@ -89,32 +82,6 @@ function pgConnectionKey(): SqlDatabase {
       )
     },
   }) as unknown as SqlDatabase
-}
-
-/**
- * Mint the installation identity when the database has none, as a fresh SQLite store's
- * boot import does. Both halves go in together, and a server booting beside another
- * keeps the pair the first one wrote (`ON CONFLICT DO NOTHING` waits for its commit).
- */
-export async function ensureInstallationIdentity(
-  executor: RootStoreExecutor<QueryClient>,
-): Promise<void> {
-  await executor.transact(async (tx) => {
-    const held = await tx.drizzle.all('SELECT 1 FROM meta WHERE key = $1', INSTALLATION_META_KEY)
-    if (held.length > 0) return
-    const { privateKey, ...metadata } = mintInstallationIdentity()
-    await tx.drizzle.run(
-      'INSERT INTO meta (key, value) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-      INSTALLATION_META_KEY,
-      JSON.stringify(metadata),
-    )
-    await tx.drizzle.run(
-      'INSERT INTO server_secrets (key, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
-      INSTALLATION_PRIVATE_KEY,
-      privateKey,
-      metadata.createdAt,
-    )
-  }, GLOBAL_CONTEXT)
 }
 
 /**
@@ -221,14 +188,6 @@ export async function openPgStoreLifecycle(
       : {}),
   })
   options.stage('store open', openStarted)
-  if (!options.queryOnly && options.readOnly !== true) {
-    try {
-      await ensureInstallationIdentity(executor)
-    } catch (error) {
-      await executor.close()
-      throw error
-    }
-  }
   return {
     executor,
     connection,

@@ -27,6 +27,7 @@ describe('serverCapabilities', () => {
       instanceSigningKey: true,
       serverTransfer: true,
       installationNamesWorkspace: true,
+      legacyPlaintextSecrets: true,
     })
     expect(serverCapabilities({ mode: 'self-hosted' })).toEqual(serverCapabilities())
   })
@@ -48,6 +49,7 @@ describe('serverCapabilities', () => {
       instanceSigningKey: true,
       serverTransfer: true,
       installationNamesWorkspace: true,
+      legacyPlaintextSecrets: true,
     })
   })
 

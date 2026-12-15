@@ -53,6 +53,7 @@ import {
   INSTALLATION_META_KEY,
   INSTALLATION_PRIVATE_KEY,
   type InstallationIdentity,
+  mintInstallationIdentity,
   parseInstallationIdentity,
 } from '@podium/runtime/installation-identity'
 import { UPDATE_SIGNING_KEY_SECRETS } from '@podium/runtime/update-signing-key'
@@ -67,6 +68,7 @@ import { TRPCError } from '@trpc/server'
 import { and, eq, sql } from 'drizzle-orm'
 import { FINGERPRINT_SECRET_KEY } from '../fingerprint-key-import'
 import { type Vault, VaultLockedError, type VaultState } from '../modules/credentials/vault'
+import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from '../server-mode'
 import type { StoredVaultKey } from './credentials'
 import type {
   GlobalQueries,
@@ -114,7 +116,8 @@ const isVaultSealedKey = (key: string): boolean =>
 
 /**
  * A sealed secret the server needs cannot be opened: the vault is locked, has no data key, or
- * its key was reset. Names the vault's state and never carries the value.
+ * its key was reset, or the stored value is plaintext where an envelope is required.
+ * Names the vault's state and never carries the value.
  */
 export class SealedSecretUnavailableError extends VaultLockedError {
   constructor(
@@ -127,6 +130,16 @@ export class SealedSecretUnavailableError extends VaultLockedError {
     )
     this.name = 'SealedSecretUnavailableError'
   }
+}
+
+/** Hosted has no legacy secret rows: neither a read nor the seal job may adopt plaintext. */
+function requireSecretEnvelope(key: string, stored: string, vault: Vault | undefined): void {
+  if (parseEnvelope(stored)) return
+  throw new SealedSecretUnavailableError(
+    key,
+    vault?.state() ?? 'empty',
+    'An authenticated vault envelope is required; plaintext secrets are not allowed.',
+  )
 }
 
 /** The binding for a sealed server secret: the key name, so two rows cannot swap. */
@@ -304,6 +317,36 @@ const replaceInstallVaultKeyWrap = preparedGlobal((db, t) =>
     .prepare(),
 )
 
+const installationMetadata = preparedGlobal((db, t) =>
+  db
+    .select({ key: t.meta.key })
+    .from(t.meta)
+    .where(eq(t.meta.key, INSTALLATION_META_KEY))
+    .prepare(),
+)
+
+const insertInstallationMetadataIfAbsent = preparedGlobal((db, t) =>
+  db
+    .insert(t.meta)
+    .values({ key: INSTALLATION_META_KEY, value: sql.placeholder('metadata') })
+    .onConflictDoNothing({ target: t.meta.key })
+    .returning({ key: t.meta.key })
+    .prepare(),
+)
+
+const insertInstallationKeyIfAbsent = preparedGlobal((db, t) =>
+  db
+    .insert(t.serverSecrets)
+    .values({
+      key: INSTALLATION_PRIVATE_KEY,
+      value: sql.placeholder('value'),
+      updatedAt: sql.placeholder('updatedAt'),
+    })
+    .onConflictDoNothing({ target: t.serverSecrets.key })
+    .returning({ key: t.serverSecrets.key })
+    .prepare(),
+)
+
 // Both tables call the column `value`; explicit aliases keep the executor's
 // named-row adapter from collapsing them before Drizzle decodes the result.
 export const installationRow = preparedGlobal((db, t) =>
@@ -352,13 +395,20 @@ export const SEALED_INSTALL_SECRET_KEYS = [
  * install vault, a {@link Vault} over `install_vault_key` wrapped by the same outside key as
  * the workspaces' data keys. One per database, built by `StoreDatabase`. A value stored before
  * its key was sealed (plain text: a mint on the migration connection, an upgraded database)
- * reads as it is until the job `secrets.seal` seals it. A sealed value that cannot be opened is
- * never returned: {@link SealedSecretUnavailableError} names the vault's state.
+ * reads as it is on self-hosted installs until the job `secrets.seal` seals it. Hosted refuses
+ * plaintext. A sealed value that cannot be opened is never returned:
+ * {@link SealedSecretUnavailableError} names the vault's state.
  */
 export class InstallSecrets {
   private vault: Vault | undefined
 
-  constructor(private readonly queries: GlobalQueries) {}
+  constructor(
+    private readonly queries: GlobalQueries,
+    private readonly capabilities: Pick<
+      ServerCapabilities,
+      'legacyPlaintextSecrets'
+    > = SELF_HOSTED_CAPABILITIES,
+  ) {}
 
   private get db(): StoreDb {
     return this.queries.db
@@ -412,8 +462,51 @@ export class InstallSecrets {
     return this.vault
   }
 
+  /**
+   * Mint a fresh install's identity only after its vault is open, storing the key sealed.
+   * SQLite's legacy import already has one. Existing rows are never adopted or replaced;
+   * concurrent mints keep the first committed pair through the metadata's unique key.
+   */
+  async ensureInstallationIdentity(): Promise<void> {
+    if (await installationMetadata(this.db).get()) return
+    const { privateKey, ...metadata } = mintInstallationIdentity()
+    let value: string
+    try {
+      value = await this.seal(INSTALLATION_PRIVATE_KEY, privateKey)
+    } catch (error) {
+      if (
+        !this.capabilities.legacyPlaintextSecrets ||
+        !(error instanceof VaultLockedError) ||
+        this.installVault.state() !== 'empty'
+      )
+        throw error
+      log.warn('minted the installation key in plain text: the install vault cannot seal yet')
+      value = privateKey
+    }
+    await this.queries.createOrJoinTransaction(async () => {
+      const inserted = await insertInstallationMetadataIfAbsent(this.db).all({
+        metadata: JSON.stringify(metadata),
+      })
+      if (inserted.length === 0) return
+      const key = await insertInstallationKeyIfAbsent(this.db).all({
+        value,
+        updatedAt: metadata.createdAt,
+      })
+      if (key.length === 0) throw new Error('an installation key exists without its metadata')
+    })
+  }
+
+  private requireStoredEnvelope(key: string, stored: string): void {
+    if (
+      !this.capabilities.legacyPlaintextSecrets &&
+      (SEALED_INSTALL_SECRET_KEYS as readonly string[]).includes(key)
+    )
+      requireSecretEnvelope(key, stored, this.vault)
+  }
+
   /** A stored value's plaintext; see the class comment. */
   async open(key: string, stored: string): Promise<string> {
+    this.requireStoredEnvelope(key, stored)
     const sealed = parseEnvelope(stored)
     if (!sealed) {
       if (stored.startsWith(ENVELOPE_PREFIX)) {
@@ -468,12 +561,15 @@ export class InstallSecrets {
     const status = vault.loadedStatus()
     return {
       state: status.state,
-      open: (key, stored) => openInstallValue(dataKey, status.state, status.problem, key, stored),
+      open: (key, stored) => {
+        this.requireStoredEnvelope(key, stored)
+        return openInstallValue(dataKey, status.state, status.problem, key, stored)
+      },
       seal: (key, plaintext) => {
         if (dataKey) return sealInstallValue(dataKey, key, plaintext)
         // An empty vault that cannot seal keeps the value plain, for the seal job to seal at the
         // next start that can (as `identitySigningSecret` does); a locked one refuses.
-        if (status.state !== 'empty') {
+        if (!this.capabilities.legacyPlaintextSecrets || status.state !== 'empty') {
           throw new SealedSecretUnavailableError(key, status.state, status.problem)
         }
         log.warn('wrote an install secret in plain text: the install vault cannot seal yet', {
@@ -509,7 +605,12 @@ export class InstallSecrets {
     try {
       value = await this.seal(IDENTITY_SIGNING_SECRET_KEY, plaintext)
     } catch (error) {
-      if (!(error instanceof VaultLockedError) || this.installVault.state() !== 'empty') throw error
+      if (
+        !this.capabilities.legacyPlaintextSecrets ||
+        !(error instanceof VaultLockedError) ||
+        this.installVault.state() !== 'empty'
+      )
+        throw error
       log.warn(
         'minted the sign-in signing secret in plain text: the install vault cannot seal yet',
         {
@@ -542,13 +643,18 @@ export class InstallSecrets {
   /**
    * Seal, in place, every row of {@link SEALED_INSTALL_SECRET_KEYS} still in plain text: the
    * install job `secrets.seal`'s work. A row is replaced only while it still holds the plain
-   * value read; each is read back before it counts. Safe to repeat. Returns how many it sealed.
+   * value read; each is read back before it counts. Hosted leaves plaintext rows untouched
+   * and warns with their key names only. Safe to repeat. Returns how many it sealed.
    */
   async sealInPlace(): Promise<number> {
     let count = 0
     for (const key of SEALED_INSTALL_SECRET_KEYS) {
       const row = await installSecretValue(this.db).get({ key })
       if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
+      if (!this.capabilities.legacyPlaintextSecrets) {
+        log.warn('refused to seal a plaintext server secret: an envelope is required', { key })
+        continue
+      }
       const plain = row.value
       const envelope = await this.seal(key, plain)
       const written = await this.queries.createOrJoinTransaction(async () => {
@@ -578,6 +684,10 @@ export class ServerSecretsRepository {
   constructor(
     queries: WorkspaceQueries,
     private readonly install: () => InstallSecrets,
+    private readonly capabilities: Pick<
+      ServerCapabilities,
+      'legacyPlaintextSecrets'
+    > = SELF_HOSTED_CAPABILITIES,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -628,7 +738,8 @@ export class ServerSecretsRepository {
    * A 32-byte internal key of the workspace, sealed by the vault (POD-8454): opened from its row,
    * or minted sealed on first use. The seal runs outside the writer; the insert keeps a row a
    * concurrent first use wrote, and the key read back from the row is the one returned. A row
-   * written before the vault sealed it (plain hex) reads as it is until the seal job seals it.
+   * written before the vault sealed it (plain hex) reads as it is on self-hosted installs
+   * until the seal job seals it. Hosted refuses plaintext.
    * Throws {@link SealedSecretUnavailableError} when the row cannot be opened, and the vault's
    * refusal when a locked vault cannot seal a new key.
    *
@@ -651,7 +762,12 @@ export class ServerSecretsRepository {
         }),
       )
     } catch (error) {
-      if (!(error instanceof VaultLockedError) || vault.state() !== 'empty') throw error
+      if (
+        !this.capabilities.legacyPlaintextSecrets ||
+        !(error instanceof VaultLockedError) ||
+        vault.state() !== 'empty'
+      )
+        throw error
       log.warn('minted an internal key in plain text: the vault cannot seal yet', {
         key,
         problem: vault.loadedStatus().problem,
@@ -667,10 +783,12 @@ export class ServerSecretsRepository {
 
   /**
    * The plaintext of a sealed row the server cannot do without. A plain row (from before the
-   * seal job) is returned as it is. A sealed row is opened under the data key it names, after
+   * seal job) is returned as it is only on self-hosted installs. Hosted refuses plaintext.
+   * A sealed row is opened under the data key it names, after
    * reading the key again if another process created it since this one opened its vault.
    */
   private async openRequired(key: string, value: string): Promise<string> {
+    if (!this.capabilities.legacyPlaintextSecrets) requireSecretEnvelope(key, value, this.vault)
     const sealed = parseEnvelope(value)
     if (!sealed) {
       if (value.startsWith(ENVELOPE_PREFIX)) {
@@ -737,11 +855,13 @@ export class ServerSecretsRepository {
 
   /**
    * A sealed key's plaintext. A row from before the vault (plain text) is
-   * returned as it is until the job `secrets.seal` seals it. A sealed row the vault cannot open
+   * returned as it is on self-hosted installs until the job `secrets.seal` seals it. Hosted
+   * refuses plaintext. A sealed row the vault cannot open
    * (locked, or reset) reads as absent, which every caller already treats as "not
    * configured"; it is reported once, without the value.
    */
   private async openSealed(key: string, value: string): Promise<string | undefined> {
+    if (!this.capabilities.legacyPlaintextSecrets) requireSecretEnvelope(key, value, this.vault)
     const sealed = parseEnvelope(value)
     if (!sealed) return value.startsWith(ENVELOPE_PREFIX) ? undefined : value
     try {
@@ -785,13 +905,18 @@ export class ServerSecretsRepository {
    * legacy step's before it compacts the file. Keeps each row's value bytes and `updated_at`.
    * A row is replaced only while it still holds the plain value read, so a write in between
    * wins; each sealed row is read back through the vault before it counts. Safe to repeat.
-   * Returns how many rows it sealed.
+   * Hosted leaves plaintext rows untouched and warns with their key names only. Returns how
+   * many rows it sealed.
    */
   async sealInPlace(): Promise<number> {
     let count = 0
     for (const key of SEALED_WORKSPACE_SECRET_KEYS) {
       const row = await secretValue(this.db).get({ key })
       if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
+      if (!this.capabilities.legacyPlaintextSecrets) {
+        log.warn('refused to seal a plaintext server secret: an envelope is required', { key })
+        continue
+      }
       const vault = this.requireVault()
       const plain = row.value
       // The envelope this run wrote, or undefined when another write replaced the row first.
