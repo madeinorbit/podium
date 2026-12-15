@@ -790,7 +790,7 @@ export function ConfirmInline({
           .finally(() => setSubmitting(false))
       }}
     >
-      <p className="settings-prose">{sentence}</p>
+      <div className="settings-prose">{sentence}</div>
       {hasPassword && (
         <label className="settings-label mt-3 block" htmlFor={`${id}-password`}>
           Your password

@@ -768,8 +768,7 @@ test('an admin sees open support grants with their expiry and ends one at once',
 })
 
 test.each([
-  1,
-  2,
+  1, 2,
 ])('letting support in uses valid selector groups and confirms with the password (%s staff)', async (staffCount) => {
   const fetchMock = mockApi({
     support: {
