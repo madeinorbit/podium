@@ -280,7 +280,7 @@ describe('server process roles', () => {
           name: 'worker-workspace-hold',
           jobKinds: (kinds) => {
             workspaceJob = kinds.define({
-              kind: 'test.workerWorkspaceHold',
+              kind: 'worker-workspace-hold.workspace',
               payload: NO_PAYLOAD,
               maxItems: 1,
               run: async () => {
@@ -292,7 +292,7 @@ describe('server process roles', () => {
           },
           register: async ({ jobs }) => {
             await jobs.schedule(workspaceJob, {
-            key: 'held-workspace',
+              key: 'held-workspace',
               workspaceId: asWorkspaceId('local'),
               payload: undefined,
             })
