@@ -1174,9 +1174,8 @@ describe('hosted edge, two workspaces in one database', () => {
         body: JSON.stringify(body),
       })
 
-    it.each(['workspace_suspended', 'workspace_deleted'] as const)(
-      'keeps credential refusals private for %s without hiding the state from members',
-      async (code) => {
+    it('keeps credential refusals private across lifecycle states', async () => {
+      for (const code of ['workspace_suspended', 'workspace_deleted'] as const) {
         edge = createWorkspaceEdge({
           mode: 'hosted',
           host: {
@@ -1206,8 +1205,8 @@ describe('hosted edge, two workspaces in one database', () => {
           const member = await post(path, 'ws_a', {}, { cookie: aliceCookie })
           expect(member.status).toBe(code === 'workspace_deleted' ? 410 : 403)
         }
-      },
-    )
+      }
+    })
 
     it('uses the real login refusals for a missing workspace, including invalid input and passwords', async () => {
       for (const [body, headers] of [

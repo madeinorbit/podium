@@ -1079,7 +1079,8 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   const middleware: MiddlewareHandler = async (c: Context, next) => {
     const request = c.req.raw
     const answer = await bind(request)
-    if (answer.entry.binding === 'credential') c.header('cache-control', 'no-store')
+    if (answer.entry.path === '/mcp' || answer.entry.path === '/auth/login')
+      c.header('cache-control', 'no-store')
     if (answer.kind === 'answered')
       return answer.answer instanceof Response ? answer.answer : await respond(c, answer.answer)
     if (answer.kind === 'refused' || answer.kind === 'suspended') {
