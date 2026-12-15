@@ -127,6 +127,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const [first, ...rest] = IDS as [WorkspaceId, ...WorkspaceId[]]
       const provisioning = await StoreDatabase.open(storeLocation(), null, { bootWorkspace: first })
       for (const id of rest) await provisioning.provisionWorkspace(id)
+      // SQLite migrations and the PG test template contain legacy install secrets.
+      // A hosted process requires envelopes before it starts; this provisioner owns them.
+      await provisioning.sealInstallSecrets()
       await provisioning.close()
       server = await startServer({
         port: 0,

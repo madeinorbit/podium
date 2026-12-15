@@ -465,6 +465,60 @@ describe('WorkspaceHost: a live host over a data host', () => {
     request.release()
   })
 
+  it('waits for an evicted live composition to release its data hold before loading its replacement', async () => {
+    const clock = new ManualClock()
+    const world = fakeWorld(clock)
+    const closing = deferred()
+    const data = new WorkspaceHost<Fake>({ ...world.options, maxLoaded: 1 })
+    const live = new WorkspaceHost<LiveFake>({
+      clock,
+      maxLoaded: 1,
+      loadWaitMs: 40,
+      exists: async () => true,
+      compose: async (id) => {
+        const hold = await data.acquire(id, 'live')
+        return {
+          id,
+          data: hold.workspace,
+          close: async () => {
+            if (id === A) await closing.promise
+            hold.release()
+          },
+        }
+      },
+    })
+    const first = await live.acquire(A, 'client-socket')
+    first.release()
+    const waiting = live.acquire(B, 'client-socket').catch((error: unknown) => error)
+    try {
+      await settle()
+      // The replacement reserves its place while the old live hold still fills the data host.
+      expect(data.loaded(A)).toBe(first.workspace.data)
+      expect(data.loaded(B)).toBeUndefined()
+      expect(live.counts()).toMatchObject({ loading: 1, draining: 1 })
+      await expect(live.acquire(asWorkspaceId('c'), 'client-socket')).rejects.toMatchObject({
+        code: 'server_at_capacity',
+      })
+      await clock.advance(40)
+      expect(await waiting).toMatchObject({ code: 'workspace_loading' })
+      // A timed-out caller leaves the same replacement queued, with no failed-load backoff.
+      closing.resolve()
+      await settle()
+      const next = await live.acquire(B, 'client-socket')
+      expect(live.loaded(A)).toBeUndefined()
+      expect(data.loaded(A)).toBeUndefined()
+      expect(live.loadedIds()).toEqual([B])
+      expect(data.loadedIds()).toEqual([B])
+      expect(world.composed).toEqual([A, B])
+      expect(live.counts().loads).toBe(2)
+      next.release({ linger: false })
+    } finally {
+      closing.resolve()
+      await live.close()
+      await data.close()
+    }
+  })
+
   it('knows nothing of roles, the registry or the store (its imports)', () => {
     const source = readFileSync(new URL('./workspace-host.ts', import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^import .* from '([^']+)'/gm)].map((match) => match[1])
