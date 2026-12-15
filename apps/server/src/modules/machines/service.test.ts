@@ -1,3 +1,4 @@
+import { CAP_TERMINAL_INPUT_RECEIPTS_V1 } from '@podium/protocol'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -2389,4 +2390,21 @@ describe('disclosedBindingFacts: handoff history retirement (POD-7534)', () => {
     ).toEqual({ theirs: UNKNOWN, inFlight: UNKNOWN })
     expect(disclosedBindingFacts({ orphaned: moved }, here, null)).toEqual({ orphaned: UNKNOWN })
   })
+})
+
+
+test('refuses receipt-bearing input while offline or on an old daemon, and forwards it only to a deduplicating peer', async () => {
+  const svc = makeService()
+  const sendInput = vi.fn()
+  const input: DaemonPtyInputBatch = {
+    sessionId: asSessionId('s1'), inputOrigin: 'human', bytes: Buffer.from('once\r'),
+    input: { stream: 'client', seq: 1, clientId: 'authenticated-connection' },
+  }
+  expect(svc.toPtyInput(MACHINE, input)).toBe('retry')
+  await svc.attach(MACHINE, { send: vi.fn(), sendInput })
+  expect(svc.toPtyInput(MACHINE, input)).toBe('legacy')
+  expect(sendInput).not.toHaveBeenCalled()
+  await svc.attach(MACHINE, { send: vi.fn(), sendInput }, [CAP_TERMINAL_INPUT_RECEIPTS_V1])
+  expect(svc.toPtyInput(MACHINE, input)).toBe('sent')
+  expect(sendInput).toHaveBeenCalledExactlyOnceWith(input)
 })

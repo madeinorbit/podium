@@ -17,13 +17,13 @@ export const TerminalInputResultMessage = z.object({
   type: z.literal('terminalInputResult'),
   sessionId: SessionIdField,
   input: TerminalInputReceipt,
-  outcome: z.enum(['accepted', 'retry', 'rejected']),
+  outcome: z.enum(['accepted', 'retry', 'rejected', 'legacy']),
 })
 export type TerminalInputResultMessage = z.infer<typeof TerminalInputResultMessage>
 export const DaemonTerminalInputResultMessage = TerminalInputResultMessage.extend({
   clientId: z.string().min(1).max(4096),
 })
-export type TerminalInputSendOutcome = 'sent' | 'retry' | 'rejected'
+export type TerminalInputSendOutcome = 'sent' | 'retry' | 'rejected' | 'legacy'
 
 /** Per live daemon session. Never evict a watermark and risk retyping old bytes. */
 export class TerminalInputReceipts {

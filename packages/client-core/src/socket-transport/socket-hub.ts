@@ -1579,10 +1579,12 @@ export class SocketHub {
    *  reconnect so a blip doesn't silently drop keystrokes. */
   _sendInput(msg: InputIntent): void {
     this.inputQueue.push(msg.sessionId, msg.data)
+    if (this.connections.get(msg.sessionId)?._isInputSpectator()) this.inputQueue.refuse(msg.sessionId)
   }
 
   /** @internal An attach or controller reply can release waiting input. */
   _flushInput(): void { this.inputQueue.flush() }
+  _refuseInput(sessionId: SessionId): void { this.inputQueue.refuse(sessionId) }
 
   private encodeInput(msg: InputIntent): InputWire {
     const payload = utf8Encoder.encode(msg.data)
@@ -2162,7 +2164,8 @@ export class SessionConnection {
       if (msg.resumed !== true) this.cb.onReset?.()
       this.emit()
       this.cb.onAttached?.()
-      if (this.restoreControl && this.controllerId !== this.hub.clientId) this.requestControl()
+      if (this.restoreControl && this.controllerId === null) this.requestControl()
+      if (this._isInputSpectator()) this.hub._refuseInput(this.sessionId)
       this.hub._flushInput()
     },
     outputFrame: (msg) => {
@@ -2174,6 +2177,7 @@ export class SessionConnection {
       this.cols = msg.geometry.cols
       this.rows = msg.geometry.rows
       this.restoreControl = false
+      if (this._isInputSpectator()) this.hub._refuseInput(this.sessionId)
       this.emit()
       this.hub._flushInput()
     },
@@ -2204,6 +2208,10 @@ export class SessionConnection {
   }
 
   /** @internal Hub-internal: connection/clientId changed → recompute role. */
+  _isInputSpectator(): boolean {
+    return this.inputAttached && this.controllerId !== null && this.controllerId !== this.hub.clientId
+  }
+
   _canSendInput(): boolean {
     return this.inputAttached && this.hub.clientId !== '' && this.controllerId === this.hub.clientId
   }

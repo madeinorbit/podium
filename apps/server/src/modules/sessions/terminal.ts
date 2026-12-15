@@ -467,7 +467,7 @@ export class SessionTerminal {
 
   handleInputBytes(clientId: string, bytes: Uint8Array, attribution?: Attribution, receipt?: TerminalInputReceipt): void {
     if (bytes.byteLength === 0) return
-    const answer = (outcome: 'retry' | 'rejected') => {
+    const answer = (outcome: 'retry' | 'rejected' | 'legacy') => {
       if (receipt) this.inputResult(clientId, { type: 'terminalInputResult', sessionId: this.init.sessionId, input: receipt, outcome })
     }
     if (clientId !== this.controllerId) { answer('rejected'); return }
@@ -483,7 +483,7 @@ export class SessionTerminal {
     }
     if (this.init.sendInput) {
       const outcome = this.init.sendInput(input)
-      if (outcome === 'retry' || outcome === 'rejected') answer(outcome)
+      if (outcome === 'retry' || outcome === 'rejected' || outcome === 'legacy') answer(outcome)
       return
     }
     this.init.toDaemon({

@@ -739,3 +739,20 @@ it('attaches, transfers control, and delivers input through the real async owner
     reg.dispose()
   }
 })
+
+
+it('stamps receipt routing from the controlling connection and explicitly refuses a spectator', () => {
+  const daemon = vi.fn()
+  const session = makeSession(daemon)
+  const owner = makeClient('authenticated-connection')
+  const spectator = makeClient('spectator')
+  session.terminal.attachClient(owner)
+  session.terminal.attachClient(spectator)
+  const receipt = { stream: 'device', seq: 1, clientId: 'forged-connection' }
+  session.terminal.handleInputBytes(owner.id, Buffer.from('once\r'), undefined, receipt)
+  expect(daemon).toHaveBeenCalledWith(expect.objectContaining({ input: { stream: 'device', seq: 1, clientId: owner.id } }))
+  daemon.mockClear()
+  session.terminal.handleInputBytes(spectator.id, Buffer.from('never\r'), undefined, receipt)
+  expect(daemon).not.toHaveBeenCalled()
+  expect(spectator.sent).toContainEqual(expect.objectContaining({ type: 'terminalInputResult', outcome: 'rejected' }))
+})

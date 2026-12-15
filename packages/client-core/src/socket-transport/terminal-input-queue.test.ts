@@ -64,3 +64,19 @@ it('surfaces refusal and capacity overflow, and never replays to a peer without 
   queue.push(A, 'x'.repeat(1024 * 1024 + 1))
   expect(ports.refused).toHaveBeenCalledTimes(2)
 })
+
+it('falls back for a definite first-attempt refusal from an older daemon, but never after an uncertain write', () => {
+  const { queue, ports } = world()
+  queue.transport('receipts')
+  queue.push(A, 'old-daemon')
+  const first = ports.send.mock.calls[0]![0]
+  queue.result({ type: 'terminalInputResult', sessionId: A, input: first.input, outcome: 'legacy' })
+  expect(ports.send.mock.calls[1]![0]).toEqual({ sessionId: A, data: 'old-daemon' })
+  expect(ports.refused).not.toHaveBeenCalled()
+  queue.push(B, 'uncertain\r')
+  const other = ports.send.mock.calls[2]![0]
+  vi.advanceTimersByTime(1000)
+  queue.result({ type: 'terminalInputResult', sessionId: B, input: other.input, outcome: 'legacy' })
+  expect(ports.send).toHaveBeenCalledTimes(4)
+  expect(ports.refused).toHaveBeenCalledWith(B)
+})
