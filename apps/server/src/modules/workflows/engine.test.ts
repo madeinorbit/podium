@@ -647,7 +647,8 @@ describe('POD-730 workflow mutation characterization', () => {
         kind: 'conflict',
         message: "an active workflow named 'Same name' already exists in this scope",
       })
-      expect(await h.store.listWorkflows()).toHaveLength(1)
+      expect(await h.store.workflows.listWorkflows()).toHaveLength(1)
+      expect(await h.store.workflows.allRevisionsForBootReconcile()).toHaveLength(1)
       expect(kinds(h.store)).toEqual(['workflow.created'])
     })
 
