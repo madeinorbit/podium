@@ -1351,7 +1351,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           {
             store,
             now,
-            withdrawn: async (messageId) => await messages.onQueuedInputWithdrawn(messageId, writer),
+            withdrawn: async (messageId) =>
+              await messages.onQueuedInputWithdrawn(messageId, writer),
           },
           sessionId,
           sourceMessageId,
