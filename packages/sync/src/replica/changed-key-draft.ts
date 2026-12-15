@@ -5,9 +5,11 @@
  * copies or mutates the published map while staging.
  */
 export class ChangedKeyDraft<T, M extends Map<string, T> = Map<string, T>> {
+  // side-state: scratch: one transaction's pending writes, discarded or published after commit
   private readonly changes = new Map<string, T | undefined>()
   // A remove followed by an upsert must reinsert the key at the end, just as
   // applying the feed operations to a Map in order would.
+  // side-state: scratch: one transaction's removed keys, retained only until its draft publishes
   private readonly removed = new Set<string>()
 
   constructor(private readonly replacement?: M) {}
