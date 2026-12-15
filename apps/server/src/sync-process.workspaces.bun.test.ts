@@ -219,6 +219,45 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     }
   }
 
+  test('anonymous version and unauthorized diagnostic probes execute no statements', async () => {
+    // No feed followers are running in this window; count only the probe's own work.
+    for (const [path, token, status] of [
+      ['/version', undefined, 200],
+      ['/version', undefined, 200],
+      ['/operator/version', undefined, 401],
+      ['/operator/version', 'wrong', 401],
+    ] as const) {
+      const statements: string[] = []
+      const detach = probeStatements(sync.database, (observation) =>
+        statements.push(observation.key),
+      )
+      try {
+        const response = await fetch(`http://127.0.0.1:${sync.port}${path}`, {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        })
+        expect(response.status).toBe(status)
+        const body = await response.json()
+        for (const field of [
+          'process',
+          'runtime',
+          'components',
+          'sockets',
+          'compositions',
+          'tails',
+        ])
+          expect(body).not.toHaveProperty(field)
+        if (status === 200) {
+          expect(typeof body.wireVersion).toBe('number')
+          expect(typeof body.wireSchemaDigest).toBe('string')
+          expect(typeof body.appVersion).toBe('string')
+        }
+      } finally {
+        detach()
+      }
+      expect(statements).toEqual([])
+    }
+  })
+
   test('one sync process serves two workspaces of one database, each socket only its own changes', async () => {
     const alpha = await feedOf(ALPHA)
     const secondAlpha = await feedOf(ALPHA)
@@ -228,14 +267,13 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await alpha.frame('feedResume')
     await beta.frame('feedResume')
     expect(status().compositions).toBe(2)
-    // Anonymous probes do no database work even while two workspaces are held.
+    // Loaded workspaces still do not make an anonymous probe sample their command queues.
+    // Feed followers may read concurrently, so those unrelated statements are not counted here.
     expect(Object.keys(sync.status().tails).sort()).toEqual([ALPHA, BETA].sort())
-    for (let request = 0; request < 2; request++) {
-      const statements: string[] = []
-      const detach = probeStatements(sync.database, (observation) =>
-        statements.push(observation.key),
-      )
-      try {
+    const commandAge = spyOn(sync.database, 'runtimeCommandAge')
+    const diagnosticsUrl = `http://127.0.0.1:${sync.port}/operator/version`
+    try {
+      for (let request = 0; request < 2; request++) {
         const response = await fetch(`http://127.0.0.1:${sync.port}/version`)
         expect(response.status).toBe(200)
         const body = await response.json()
@@ -248,30 +286,17 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
           'tails',
         ])
           expect(body).not.toHaveProperty(field)
-        expect(typeof body.wireVersion).toBe('number')
-        expect(typeof body.wireSchemaDigest).toBe('string')
-        expect(typeof body.appVersion).toBe('string')
-      } finally {
-        detach()
       }
-      expect(statements).toEqual([])
-    }
-    const diagnosticsUrl = `http://127.0.0.1:${sync.port}/operator/version`
-    for (const token of [undefined, 'wrong']) {
-      const statements: string[] = []
-      const detach = probeStatements(sync.database, (observation) =>
-        statements.push(observation.key),
-      )
-      try {
+      for (const token of [undefined, 'wrong']) {
         const response = await fetch(diagnosticsUrl, {
           headers: token ? { authorization: `Bearer ${token}` } : {},
         })
         expect(response.status).toBe(401)
         await response.text()
-      } finally {
-        detach()
       }
-      expect(statements).toEqual([])
+      expect(commandAge).not.toHaveBeenCalled()
+    } finally {
+      commandAge.mockRestore()
     }
     const version = await fetch(diagnosticsUrl, {
       headers: { authorization: `Bearer ${operatorToken}` },
