@@ -373,6 +373,33 @@ const deleteDone = preparedGlobal((db, t) =>
 
 const cancelJob = preparedGlobal((db, t) => db.delete(j(t)).where(keyIs(t)).prepare())
 
+/** Wake parked reasons of one workspace/kind, fencing a run that has not parked yet. */
+const wakeKind = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  const held = sql`${j(t).holder} IS NOT NULL`
+  return db
+    .update(j(t))
+    .set({
+      dueAt: sql`CASE WHEN ${held} THEN ${j(t).dueAt} ELSE ${now} END`,
+      pendingDueAt: sql`CASE WHEN ${held}
+        THEN COALESCE(${least(db, j(t).pendingDueAt, now)}, ${now}) ELSE NULL END`,
+      parkedAt: sql`NULL`,
+      attempt: sql`CASE WHEN ${held} THEN ${j(t).attempt} ELSE 0 END`,
+      lastError: sql`NULL`,
+      revision: sql`${j(t).revision} + 1`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(j(t).workspaceId, P('workspace')),
+        eq(j(t).kind, P('kind')),
+        sql`(${j(t).parkedAt} IS NOT NULL OR ${held})`,
+      ),
+    )
+    .returning({ key: j(t).jobKey })
+    .prepare()
+})
+
 /** DONE with a pending reason, or AGAIN: release to the earlier of `next` and the pending time. */
 const releaseTo = preparedGlobal((db, t) => {
   const now = dbNow(db)
@@ -396,7 +423,7 @@ const releaseTo = preparedGlobal((db, t) => {
     .prepare()
 })
 
-/** AT THE LIMIT, nothing pending: `park` keeps the row, marked and not due. */
+/** WAITING OR AT THE LIMIT, nothing pending: keep the row, marked and not due. */
 const parkJob = preparedGlobal((db, t) => {
   const now = dbNow(db)
   return db
@@ -814,7 +841,7 @@ export type JobFinish =
       readonly failed?: boolean
       readonly lastError?: string | null
     }
-  /** At the retry limit: kept, marked and not due. */
+  /** Kept, marked and not due until an explicit wake or new reason. */
   | { readonly kind: 'park'; readonly lastError: string }
   /** At the retry limit: the row leaves. */
   | { readonly kind: 'drop' }
@@ -843,6 +870,14 @@ export class JobsRepository {
   /** Remove a job with its reason in the caller's transaction; a held runner then aborts. */
   async cancel(workspace: string, kind: string, key = ''): Promise<void> {
     await cancelJob(this.db).run({ workspace, kind, key })
+  }
+
+  /**
+   * Wake parked rows without replacing their payloads. A held run gets a pending reason,
+   * so a wake that races its park or finish cannot be lost. Joins the caller's transaction.
+   */
+  async wake(workspace: string, kind: string): Promise<number> {
+    return (await wakeKind(this.db).all({ workspace, kind })).length
   }
 
   /** Insert or update a job row; in the caller's transaction when one is open. */

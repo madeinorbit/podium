@@ -45,7 +45,8 @@ import {
   scheduleUploadExpiry,
 } from './modules/files/cleanup-refs'
 import { scheduleHousekeeping } from './modules/housekeeping/schedule'
-import { scheduleJob } from './modules/jobs/schedule'
+import { scheduleJob, wakeJobKind } from './modules/jobs/schedule'
+import { MACHINE_DIAGNOSTIC_JOB } from './modules/machines/diagnostic-job-ref'
 import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
 import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { OperationStore } from './modules/operations/store'
@@ -1719,6 +1720,7 @@ export class SessionStore {
       this.queries,
       async (repoId, repoPath) => await this.issues.assignRepoIdToIssuesUnder(repoId, repoPath),
       this.tableWrites,
+      async () => await wakeJobKind(database, workspaceId, MACHINE_DIAGNOSTIC_JOB),
     )
     this.checkouts = new CheckoutsRepository(this.queries)
     this.cloudMachines = new CloudMachinesRepository(this.queries)

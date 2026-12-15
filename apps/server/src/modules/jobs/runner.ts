@@ -912,6 +912,11 @@ export class JobRunner {
     if (outcome === 'done' || outcome === 'drop') {
       return kind.recurring ? { kind: 'again', delayMs: kind.recurring.everyMs } : { kind: outcome }
     }
+    if ('park' in outcome) {
+      return kind.recurring
+        ? { kind: 'again', delayMs: kind.recurring.everyMs, lastError: outcome.park }
+        : { kind: 'park', lastError: outcome.park }
+    }
     return {
       kind: 'again',
       ...(outcome.again.at === undefined ? {} : { dueAt: outcome.again.at }),

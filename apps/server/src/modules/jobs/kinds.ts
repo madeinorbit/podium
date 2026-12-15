@@ -10,7 +10,8 @@
  * A HANDLER is one function, safe to run twice. It keeps its write transactions short: slow work
  * outside a transaction, at most `maxItems` per run, and its LAST transaction finishes the row
  * too (`ctx.commit`), so the finish commits or rolls back with the work. When work is left it
- * returns `more` and runs again at once.
+ * returns `more` and runs again at once. A missing prerequisite returns `{ park: reason }`; the write
+ * that supplies it calls `wakeJobKind` in its transaction.
  *
  * WHAT A JOB CHANGES reaches others through the database only: devices by the log tail, machines
  * by a machine command, other server logic by a job scheduled in the same transaction.
@@ -52,6 +53,8 @@ export type JobOutcome =
   | 'drop'
   /** Work is left: run again at once. */
   | 'more'
+  /** Keep the reason without a due time until an explicit wake or new schedule. */
+  | { readonly park: string }
   /** Run again at `at` (epoch milliseconds) or after `delayMs`. */
   | { readonly again: { readonly at?: number; readonly delayMs?: number } }
 

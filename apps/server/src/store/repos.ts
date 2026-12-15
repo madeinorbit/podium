@@ -352,6 +352,8 @@ export class ReposRepository {
     /** The store's per-table write announcement, for the writers that never reach
      *  this class. */
     tableWrites: TableWrites,
+    /** A new repository can unblock saved work; joins the registration transaction. */
+    private readonly registered?: () => Promise<void>,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -831,6 +833,7 @@ export class ReposRepository {
         await this.ensurePrefixForRepoId(repoId, repoName ?? normalizedPath)
       }
     }
+    if (inserted.length > 0) await this.registered?.()
     return inserted.length > 0
   }
 

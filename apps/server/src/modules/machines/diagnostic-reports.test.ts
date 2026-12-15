@@ -3,7 +3,7 @@ import type { ControlMessage, MachineReportKindSpec } from '@podium/protocol/dae
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeWorkspaceLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
-import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobTwice, testJobRunner } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { createJobKinds } from '../jobs/kinds'
@@ -88,9 +88,10 @@ async function fixture(withRepository = true) {
   }
   const push = vi.fn()
   const registry = createJobKinds()
+  const routerDeps = { ...machineDiagnosticRouterDeps(store), notify: push }
   const kind = defineMachineDiagnosticJob(registry, {
     holdMs: 1_000,
-    deps: (store) => ({ ...machineDiagnosticRouterDeps(store), notify: push }),
+    deps: () => routerDeps,
   })
   const key = machineDiagnosticJobKey({ machineId: MACHINE, diagnostic })
   const target = { kind: kind.kind, workspace: store.workspaceId, key }
@@ -101,6 +102,7 @@ async function fixture(withRepository = true) {
     batch,
     push,
     registry,
+    routerDeps,
     target,
     owner,
     stop: () => {
@@ -125,25 +127,45 @@ async function expectEffects(store: SessionStore) {
 }
 
 describe('saved diagnostic reports', () => {
-  it('keeps the job pending without notices until a repository is registered', async () => {
+  it('parks without a due time, then registration wakes the saved job transactionally', async () => {
     const f = await fixture(false)
     await f.reports.onBatch(MACHINE, f.batch)
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const started = Date.now()
-      const result = await runJobNow(f.store.database, f.registry, f.target)
-      expect(result?.outcome).toBe('again')
-      const pending = await f.store.database.jobs.get(
-        f.store.workspaceId,
-        f.target.kind,
-        f.target.key,
-      )
-      expect(pending?.payloadJson).toBeDefined()
-      expect(pending?.dueAt).toBeGreaterThanOrEqual(started + 60_000)
-      expect(pending?.parkedAt).toBeNull()
-      expect(f.push).not.toHaveBeenCalled()
-      expect(await f.store.issues.listIssueRows()).toHaveLength(0)
-    }
+    const runner = testJobRunner(f.store.database, f.registry)
+    closers.push(() => runner.close(0))
+    const run = () => runner.runNow(f.target.kind, f.target.workspace, f.target.key)
+    expect((await run())?.outcome).toBe('parked')
+    const parked = await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key)
+    expect(parked).toMatchObject({ dueAt: null, holder: null, pendingDueAt: null })
+    expect(parked?.parkedAt).toEqual(expect.any(Number))
+    expect(await run()).toBeUndefined()
+    expect(f.push).not.toHaveBeenCalled()
+    expect(await f.store.issues.listIssueRows()).toHaveLength(0)
+
+    await f.store.effectsSettled()
+    const publish = vi.spyOn(f.store.database.wakeUps, 'publishJob')
+    await expect(
+      f.store.transact(async () => {
+        await f.store.repos.addRepo('/repo', MACHINE)
+        expect(
+          await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key),
+        ).toMatchObject({ parkedAt: null, dueAt: expect.any(Number) })
+        expect(publish).not.toHaveBeenCalled()
+        throw new Error('registration rolled back')
+      }),
+    ).rejects.toThrow('registration rolled back')
+    await f.store.effectsSettled()
+    expect(publish).not.toHaveBeenCalled()
+    expect(await f.store.repos.listRepoPaths()).toEqual([])
+    expect(
+      await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key),
+    ).toMatchObject({ dueAt: null, parkedAt: parked?.parkedAt })
+
     await f.store.repos.addRepo('/repo', MACHINE)
+    await f.store.effectsSettled()
+    expect(publish).toHaveBeenCalledWith(f.store.workspaceId)
+    expect(
+      await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key),
+    ).toMatchObject({ parkedAt: null, dueAt: expect.any(Number), payloadJson: parked?.payloadJson })
     const result = await crashBetweenEffectAndFinish(f.store.database, f.registry, f.target)
     expect(result?.outcome).toBe('done')
     await expectEffects(f.store)
@@ -151,6 +173,29 @@ describe('saved diagnostic reports', () => {
     expect(
       await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key),
     ).toBeUndefined()
+  })
+
+  it('keeps a registration wake that races the running diagnostic before its park', async () => {
+    const f = await fixture(false)
+    await f.reports.onBatch(MACHINE, f.batch)
+    const repoPath = f.routerDeps.repoPath
+    f.routerDeps.repoPath = async (machineId) => {
+      const path = await repoPath(machineId)
+      await f.store.repos.addRepo('/repo', MACHINE)
+      return path
+    }
+    const runner = testJobRunner(f.store.database, f.registry)
+    closers.push(() => runner.close(0))
+    const run = () => runner.runNow(f.target.kind, f.target.workspace, f.target.key)
+    await run()
+    expect(f.push).not.toHaveBeenCalled()
+    expect(
+      await f.store.database.jobs.get(f.store.workspaceId, f.target.kind, f.target.key),
+    ).toMatchObject({ parkedAt: null, dueAt: expect.any(Number), holder: null })
+    f.routerDeps.repoPath = repoPath
+    expect((await run())?.outcome).toBe('done')
+    await expectEffects(f.store)
+    expect(f.push).toHaveBeenCalledTimes(2)
   })
 
   it('a duplicate batch and two job runs create each recipient issue, mail and notice once', async () => {

@@ -75,9 +75,11 @@ export function defineMachineDiagnosticJob(
         { machineId: ctx.payload.machineId, ...ctx.payload.diagnostic },
         (options.deps ?? machineDiagnosticRouterDeps)(ctx.store),
       )
-      // Keep the saved diagnostic until a repository can hold its recipient receipts.
-      // A completed run finds each deterministic issue on retry and skips it.
-      return await ctx.commit(async () => {}, routed ? 'done' : { again: { delayMs: 60_000 } })
+      // Registration wakes this workspace's parked diagnostics in its own transaction.
+      return await ctx.commit(
+        async () => {},
+        routed ? 'done' : { park: 'waiting for a registered repository' },
+      )
     },
   })
 }

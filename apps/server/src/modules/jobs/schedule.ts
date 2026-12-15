@@ -59,3 +59,13 @@ export async function scheduleJob<Payload>(
   afterCommit(() => database.wakeUps.publishJob(workspace), `job wake-up ${kind.kind}`)
   return dueAt
 }
+
+/** Wake saved reasons in the transaction that removes what they were waiting for. */
+export async function wakeJobKind(
+  database: StoreDatabase,
+  workspaceId: WorkspaceId,
+  kind: JobKindRef,
+): Promise<void> {
+  if ((await database.jobs.wake(workspaceId, kind.kind)) === 0) return
+  afterCommit(() => database.wakeUps.publishJob(workspaceId), `job wake-up ${kind.kind}`)
+}

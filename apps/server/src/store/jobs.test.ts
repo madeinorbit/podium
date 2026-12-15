@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
 import { JobRunner, type JobRunResult } from '../modules/jobs/runner'
-import { scheduleJob } from '../modules/jobs/schedule'
+import { scheduleJob, wakeJobKind } from '../modules/jobs/schedule'
 import { currentReaction, type ReactionScope, runInsideReaction } from '../modules/reactions/depth'
 import type { SessionStore, StoreDatabase } from '../store'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
@@ -77,6 +77,140 @@ afterEach(async () => {
 })
 
 describe('scheduling', () => {
+  for (const finish of ['return', 'commit'] as const) {
+    it(`parks a waiting handler via ${finish} until an explicit wake`, async () => {
+      const kind = kinds.define({
+        kind: 'test.waiting',
+        payload: NO_PAYLOAD,
+        maxItems: 1,
+        run: async (ctx) => {
+          const outcome = { park: 'waiting for a prerequisite' }
+          if (finish === 'commit') return await ctx.commit(() => writeMarker('waiting'), outcome)
+          return outcome
+        },
+      })
+      await scheduleJob(database, kind, { workspaceId: store.workspaceId, payload: undefined })
+      const runner = new JobRunner({ database, kinds, lane: 'worker' })
+      try {
+        expect(await runner.runNow(kind.kind, store.workspaceId, '')).toMatchObject({
+          outcome: 'parked',
+          attempt: 1,
+        })
+        expect(await database.jobs.get(store.workspaceId, kind.kind, '')).toMatchObject({
+          dueAt: null,
+          parkedAt: expect.any(Number),
+          lastError: 'waiting for a prerequisite',
+        })
+        expect(await runner.runNow(kind.kind, store.workspaceId, '')).toBeUndefined()
+        await wakeJobKind(database, store.workspaceId, kind)
+        expect(await database.jobs.get(store.workspaceId, kind.kind, '')).toMatchObject({
+          dueAt: expect.any(Number),
+          parkedAt: null,
+          attempt: 0,
+        })
+        if (finish === 'commit') expect(await markerOf('waiting')).toBeDefined()
+      } finally {
+        await runner.close(0)
+      }
+    })
+  }
+
+  it('keeps a recurring kind at its cadence when its handler asks to park', async () => {
+    const kind = kinds.define({
+      kind: 'test.recurring-wait',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      recurring: { everyMs: 60_000 },
+      run: async () => ({ park: 'waiting' }),
+    })
+    expect(await runJobNow(database, kinds, { kind: kind.kind })).toMatchObject({
+      outcome: 'again',
+    })
+    const row = await database.jobs.get('', kind.kind, '')
+    expect(row).toMatchObject({ parkedAt: null, lastError: 'waiting' })
+    expect((row?.dueAt ?? 0) - (row?.updatedAt ?? 0)).toBe(60_000)
+  })
+
+  it('wakes only the named workspace and kind, without replacing saved payloads', async () => {
+    const rows = [
+      { workspace: store.workspaceId, kind: 'test.waiting', key: 'target' },
+      { workspace: asWorkspaceId('other-workspace'), kind: 'test.waiting', key: 'other-workspace' },
+      { workspace: store.workspaceId, kind: 'test.unrelated', key: 'other-kind' },
+    ]
+    for (const row of rows) {
+      await database.jobs.schedule({ ...row, lane: 'worker', dueAt: 0, payloadJson: '{"saved":1}' })
+      const claim = await database.jobs.claim({
+        ...row,
+        lane: 'worker',
+        holder: 'test',
+        holdMs: 60_000,
+      })
+      if (!claim) throw new Error('the fixture job was not claimed')
+      await database.jobs.finish(
+        {
+          workspaceId: row.workspace,
+          kind: row.kind,
+          key: row.key,
+          holder: 'test',
+          attempt: claim.attempt,
+        },
+        { kind: 'park', lastError: 'waiting' },
+      )
+    }
+    expect(await database.jobs.wake(store.workspaceId, 'test.waiting')).toBe(1)
+    expect(await database.jobs.get(store.workspaceId, 'test.waiting', 'target')).toMatchObject({
+      dueAt: expect.any(Number),
+      parkedAt: null,
+      payloadJson: '{"saved":1}',
+    })
+    for (const row of rows.slice(1)) {
+      expect(await database.jobs.get(row.workspace, row.kind, row.key)).toMatchObject({
+        dueAt: null,
+        parkedAt: expect.any(Number),
+        payloadJson: '{"saved":1}',
+      })
+    }
+  })
+
+  it('wakes any number of parked jobs in one indexed statement', async () => {
+    await expectConstantStatements(
+      {
+        name: 'wake a workspace job kind',
+        async setup(size) {
+          const kind = `test.wake-${size}`
+          for (let i = 0; i < size; i++) {
+            const row = { workspace: store.workspaceId, kind, key: String(i) }
+            await database.jobs.schedule({ ...row, lane: 'worker', dueAt: 0, payloadJson: null })
+            const claim = await database.jobs.claim({
+              ...row,
+              lane: 'worker',
+              holder: 'test',
+              holdMs: 60_000,
+            })
+            if (!claim) throw new Error('the fixture job was not claimed')
+            await database.jobs.finish(
+              {
+                workspaceId: row.workspace,
+                kind,
+                key: row.key,
+                holder: 'test',
+                attempt: claim.attempt,
+              },
+              { kind: 'park', lastError: 'waiting' },
+            )
+          }
+          return kind
+        },
+        target: () => store,
+        run: async (kind) => await database.jobs.wake(store.workspaceId, kind),
+        check: async (woken, _kind, size) => {
+          expect(woken).toBe(size)
+        },
+      },
+      1,
+    )
+  })
+
   it('inserts, then keeps the earlier due time and replaces the payload', async () => {
     const kind = kinds.define({
       kind: 'test.upsert',

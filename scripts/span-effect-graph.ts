@@ -1734,6 +1734,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: 'The repository supplies its own prepared SQL write factories with returning rows in this file; their bodies are analysed where declared and their statements use the enclosing workspace transaction.',
   },
+  'apps/server/src/store/repos.ts#ReposRepository.registered': {
+    kind: 'contained',
+    why: 'The store injects wakeJobKind, which updates saved diagnostic jobs in the registration transaction and publishes the worker wake only after commit, so rollback exposes neither a newly runnable job nor a wake.',
+  },
   'apps/server/src/store/repos.ts#ReposRepository.assignRepoIdToIssuesUnder': {
     kind: 'contained',
     why: 'The store injects IssuesRepository.assignRepoIdToIssuesUnder, which reads and updates issue identity through the same workspace handle and write funnel; it contacts no machine, provider or file store.',
