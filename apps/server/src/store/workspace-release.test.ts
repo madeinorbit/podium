@@ -359,10 +359,11 @@ describe.runIf(testStoreEngine() === 'pg')(
       return { database, statements }
     }
 
-    const provisions = (sql: string) => /insert into "(sync_feed|jobs)"/i.test(sql)
+    const provisions = (sql: string) => /insert into "sync_feed"/i.test(sql)
+    const schedulesJob = (sql: string) => /insert into "jobs"/i.test(sql)
     const readsSettings = (sql: string) => /^\s*select\b[\s\S]*\bfrom "workspace_meta"/i.test(sql)
 
-    it('provisions nothing and reads no settings row', async () => {
+    it('provisions no workspace and reads no workspace settings row', async () => {
       // The probe sees the boot: with a boot workspace it provisions and reads its settings.
       const booted = await openProbed(asWorkspaceId('ws_probe_boot'))
       expect(booted.statements.some(provisions)).toBe(true)
@@ -372,6 +373,13 @@ describe.runIf(testStoreEngine() === 'pg')(
       const { database, statements } = await openProbed(undefined)
       expect(statements.filter(provisions)).toEqual([])
       expect(statements.filter(readsSettings)).toEqual([])
+      // Opening the install vault schedules sealing of the template's plain
+      // install secrets (POD-8454). This is one install job, not a workspace load.
+      expect(statements.filter(schedulesJob)).toHaveLength(1)
+      expect(await database.jobs.get('', 'secrets.seal', '')).toMatchObject({
+        workspaceId: '',
+        kind: 'secrets.seal',
+      })
       expect(database.searchIndexEnabled).toBe(false)
       expect(database.workspaceDiagnostics.stores).toBe(0)
       // A workspace opens on demand once someone provisioned it.
