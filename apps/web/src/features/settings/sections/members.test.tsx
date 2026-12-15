@@ -1,3 +1,4 @@
+import type { MemberDirectoryAnswer } from '@podium/client-graph/member-directory'
 import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-request-pool.test.fixture'
@@ -71,10 +72,12 @@ function mockApi(
     /** `GET /auth/members/support`'s answer; absent: the server has no support (404). */
     support?: SupportAnswer
     member?: Partial<MemberView>
+    invites?: MemberDirectoryAnswer['invites']
     actions?: string[]
   } = {},
 ) {
-  const data = structuredClone(base)
+  const invites: MemberDirectoryAnswer['invites'] = structuredClone(options.invites ?? base.invites)
+  const data = { ...structuredClone(base), invites }
   const member = data.members.find((person) => person.id === 'anna')
   if (!member) throw new Error('Expected the Anna fixture')
   Object.assign(member, options.member)
@@ -95,8 +98,26 @@ function mockApi(
       const member = data.members.find((member) => member.id === body.id)
       if (member) member.role = body.role
     }
-    if (!refusal && url.endsWith('/revoke'))
+    if (!refusal && url.endsWith('/invite') && body.memberId) {
+      // The membership API replaces the link in the same transaction that creates it.
+      data.invites = data.invites.filter((invite) => invite.memberId !== body.memberId)
+      data.invites.push({
+        id: 'inv_replacement',
+        memberId: body.memberId,
+        email: body.email ?? null,
+        role: body.role,
+        expiresAt: '2099-01-01T00:00:00.000Z',
+      })
+    }
+    if (!refusal && url.endsWith('/revoke')) {
+      if (!data.invites.some((invite) => invite.id === body.id))
+        return {
+          ok: false,
+          status: 400,
+          json: async () => ({ error: 'Link is invalid or no longer available' }),
+        }
       data.invites = data.invites.filter((invite) => invite.id !== body.id)
+    }
     if (url.endsWith('/members/support')) {
       const support = options.support
       return support
@@ -598,6 +619,42 @@ test('new link creates the replacement before revoking and keeps the link copyab
     'https://workspace.example/#invite=new-secret',
   )
 })
+
+test.each([false, true])(
+  'membership replacement succeeds without revoking an already replaced link (hosted %s)',
+  async (hosted) => {
+    const request = mockApi({
+      account: hosted,
+      invites: [{ ...base.invites[0], memberId: 'mem_pending' }],
+    })
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    render(<MembersSection />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New link' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create new link' }))
+    await waitFor(() => expect(frame.openTakeover).toHaveBeenCalled())
+    expect(request).toHaveBeenCalledWith(
+      expect.stringMatching(/\/invite$/),
+      expect.objectContaining({
+        body: JSON.stringify({
+          memberId: 'mem_pending',
+          email: 'pending@example.com',
+          role: 'member',
+          current: '',
+        }),
+      }),
+    )
+    expect(request.mock.calls.some(([url]) => url.endsWith('/revoke'))).toBe(false)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(writeText).toHaveBeenCalledWith('https://workspace.example/#invite=new-secret')
+    render(frame.openTakeover.mock.calls.at(-1)?.[0].content)
+    expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveProperty(
+      'value',
+      'https://workspace.example/#invite=new-secret',
+    )
+    expect(screen.getByText('New link copied. The old link no longer works.')).toBeTruthy()
+  },
+)
 
 test('a plan refusal in the invite dialog includes current usage and an Upgrade link', async () => {
   mockApi({
