@@ -46,17 +46,31 @@ const UNWATCHED_WRITES = new Map([
   // not instancePreferences. The applied SQL stays frozen; its exact statement
   // admission below prevents another workspace_meta write from using this row.
   ['20261211134313_workspace-update-keys', new Set(['workspace_meta'])],
+  // POD-8469 moves the private live-holder mark to the lock row. Neither the
+  // old key nor sync_feed is an instancePreferences value or reaction source.
+  ['20261212171026_live-owner-fence', new Set(['workspace_meta'])],
 ])
 
 const UPDATE_KEYS_MIGRATION = '20261211134313_workspace-update-keys'
 const UPDATE_KEYS_SQL =
   "INSERT INTO `workspace_meta` (`workspace_id`, `key`, `value`) SELECT 'local', `key`, `value` FROM `meta` WHERE `key` IN ('updates.execution.v1', 'machines.fleet-channel.v1'); DELETE FROM `meta` WHERE `key` IN ('updates.execution.v1', 'machines.fleet-channel.v1');"
+const LIVE_OWNER_MIGRATION = '20261212171026_live-owner-fence'
+const LIVE_OWNER_SQL =
+  'ALTER TABLE `sync_feed` ADD `live_holder` text; ALTER TABLE `sync_feed` ADD `live_address` text; ALTER TABLE `sync_feed` ADD `live_epoch` integer DEFAULT 0 NOT NULL; ' +
+  "UPDATE `sync_feed` SET `live_holder` = ( SELECT json_extract(`value`, '$.holder') FROM `workspace_meta` WHERE `workspace_meta`.`workspace_id` = `sync_feed`.`workspace_id` AND `key` = 'live-holder.v1' AND json_valid(`value`) ), " +
+  "`live_address` = ( SELECT json_extract(`value`, '$.address') FROM `workspace_meta` WHERE `workspace_meta`.`workspace_id` = `sync_feed`.`workspace_id` AND `key` = 'live-holder.v1' AND json_valid(`value`) ) " +
+  "WHERE EXISTS ( SELECT 1 FROM `workspace_meta` WHERE `workspace_meta`.`workspace_id` = `sync_feed`.`workspace_id` AND `key` = 'live-holder.v1' AND json_valid(`value`) ); DELETE FROM `workspace_meta` WHERE `key` = 'live-holder.v1';"
+const FROZEN_PRIVATE_METADATA_SQL = new Map([
+  [UPDATE_KEYS_MIGRATION, UPDATE_KEYS_SQL],
+  [LIVE_OWNER_MIGRATION, LIVE_OWNER_SQL],
+])
 
 function unwatchedWrite(migration: { name: string; sql: string }, table: string): boolean {
   if (!UNWATCHED_WRITES.get(migration.name)?.has(table)) return false
-  if (migration.name !== UPDATE_KEYS_MIGRATION) return true
+  const expected = FROZEN_PRIVATE_METADATA_SQL.get(migration.name)
+  if (expected === undefined) return true
   const statements = migration.sql.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()
-  return statements === UPDATE_KEYS_SQL
+  return statements === expected
 }
 
 /** The tables a migration's SQL inserts into, updates or deletes from. */
@@ -121,13 +135,16 @@ describe('migrations that write a table a reaction watches', () => {
     expect(migration!.sql).toContain("'data_migration:runtime-board-fast-forward-v1'")
   })
 
-  it('admits only the frozen private update-key move, not settings or an extra write', () => {
-    const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === UPDATE_KEYS_MIGRATION)
+  it.each([
+    { name: UPDATE_KEYS_MIGRATION, key: 'updates.execution.v1' },
+    { name: LIVE_OWNER_MIGRATION, key: 'live-holder.v1' },
+  ])('admits only the frozen private move $name, not settings or an extra write', ({ name, key }) => {
+    const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === name)
     expect(migration).toBeDefined()
     const watched = new Set(['workspace_meta'])
     expect(missingReactionsLine([migration!], BASELINE.sqlite, watched)).toEqual([])
     for (const changed of [
-      { ...migration!, sql: migration!.sql.replaceAll('updates.execution.v1', 'settings') },
+      { ...migration!, sql: migration!.sql.replaceAll(key, 'settings') },
       { ...migration!, sql: `${migration!.sql}\nDELETE FROM workspace_meta;` },
       { ...migration!, name: '20991231000000_another-key-move' },
     ]) {
