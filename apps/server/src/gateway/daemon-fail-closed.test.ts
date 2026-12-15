@@ -13,11 +13,13 @@
  */
 
 import { createHash } from 'node:crypto'
-import { asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
-import { describe, expect, it, vi } from 'vitest'
+import { asMachineId, asSessionId, firstAdminMemberId, type MachineId } from '@podium/model'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { wireDaemonSocket } from '../live/gateway/daemon-socket'
 import { SessionRegistry } from '../live/relay'
 import { openTestStore } from '../test-support/open-test-store'
+import { DEFAULT_WORKSPACE_RATES, WorkspaceRateLimiter } from '../workspace-rates'
+import { DaemonFrameMeter } from './daemon-frame-meter'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -29,7 +31,9 @@ function fakeWs() {
     readyState: 1,
     send: (s: string) => sent.push(s),
     on: (ev: string, cb: (...a: unknown[]) => void) => {
-      ;(handlers[ev] ??= []).push(cb)
+      const listeners = handlers[ev] ?? []
+      listeners.push(cb)
+      handlers[ev] = listeners
     },
     emit: async (ev: string, ...a: unknown[]) => {
       for (const handler of handlers[ev] ?? []) await handler(...a)
@@ -56,8 +60,8 @@ const A_ROUTABLE_FRAME = {
 }
 
 /** A registry with `machines` rows and spies on the gateway's two entry points. */
-async function harness(machines: { id: string; token: string }[]) {
-  const store = await openTestStore(':memory:')
+async function harness(machines: { id: string; token: string }[], hostMachineId?: MachineId) {
+  const store = await openTestStore(':memory:', hostMachineId)
   for (const m of machines) {
     await store.machines.upsertMachine({
       id: m.id,
@@ -168,10 +172,11 @@ describe('a daemon that cannot prove who it is', () => {
 describe('the local socket confers no more than a remote pairing', () => {
   it('refuses the local machine with a bad credential, exactly as it refuses a remote', async () => {
     // M4, the all-in-one case: the local daemon has no bootstrap special case.
-    const local = await harness([{ id: 'local', token: 'sekret' }])
+    const hostMachineId = asMachineId('test-host')
+    const local = await harness([{ id: hostMachineId, token: 'sekret' }], hostMachineId)
     await local.ws.emit(
       'message',
-      frame({ type: 'hello', machineId: 'local', token: 'wrong', hostname: 'thishost' }),
+      frame({ type: 'hello', machineId: hostMachineId, token: 'wrong', hostname: 'thishost' }),
     )
     const remote = await harness([{ id: 'm1', token: 'sekret' }])
     await remote.ws.emit(
@@ -188,10 +193,11 @@ describe('the local socket confers no more than a remote pairing', () => {
   it('gives the local machine the same principal SHAPE a remote one gets', async () => {
     // Same kind, same capability form, a per-connection device: nothing about
     // being local widens what the principal carries.
-    const local = await harness([{ id: 'local', token: 'sekret' }])
+    const hostMachineId = asMachineId('test-host')
+    const local = await harness([{ id: hostMachineId, token: 'sekret' }], hostMachineId)
     await local.ws.emit(
       'message',
-      frame({ type: 'hello', machineId: 'local', token: 'sekret', hostname: 'thishost' }),
+      frame({ type: 'hello', machineId: hostMachineId, token: 'sekret', hostname: 'thishost' }),
     )
     const remote = await harness([{ id: 'm1', token: 'tok' }])
     await remote.ws.emit(
@@ -204,7 +210,7 @@ describe('the local socket confers no more than a remote pairing', () => {
     expect(Object.keys(localPrincipal).sort()).toEqual(Object.keys(remotePrincipal).sort())
     expect(localPrincipal.kind).toBe('machine')
     expect(remotePrincipal.kind).toBe('machine')
-    expect(localPrincipal.capability).toBe('cap:machine:local')
+    expect(localPrincipal.capability).toBe(`cap:machine:${hostMachineId}`)
     expect(remotePrincipal.capability).toBe('cap:machine:m1')
     expect(localPrincipal.device).toMatch(/^daemon-\d+$/)
   })
@@ -239,50 +245,147 @@ describe('two hello frames arriving in one tick', () => {
 })
 
 describe('open agent relay calls on one daemon link', () => {
+  let h: Awaited<ReturnType<typeof harness>>
+  let pending: ReturnType<typeof deferred>
+  function deferred() {
+    let resolve!: () => void
+    const promise = new Promise<void>((done) => {
+      resolve = done
+    })
+    return { promise, resolve }
+  }
+  const relay = (requestId: string, input?: unknown) =>
+    frame({
+      type: 'agentRelayRequest',
+      requestId,
+      sessionId: asSessionId('s1'),
+      router: 'lock',
+      proc: 'acquire',
+      input,
+    })
+  const results = (ws = h.ws) =>
+    ws.sent.map((raw) => JSON.parse(raw)).filter((m) => m.type === 'agentRelayResult')
+  const fill = async (count: number) => {
+    const deliveries: unknown[] = []
+    for (let n = 0; n < count; n++)
+      deliveries.push(...h.ws.emitConcurrently('message', relay(`relay-${n}`)))
+    await Promise.all(deliveries)
+  }
+
+  beforeEach(async () => {
+    h = await harness([
+      { id: 'm1', token: 'tok' },
+      { id: 'm2', token: 'other' },
+    ])
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }),
+    )
+    pending = deferred()
+    h.route.mockReturnValue(pending.promise)
+  })
+
+  afterEach(async () => {
+    pending.resolve()
+    await h.reg.dispose()
+    await h.store.close()
+    vi.restoreAllMocks()
+  })
+
   it('refuses excess relay calls before starting their handlers', async () => {
-    const h = await harness([{ id: 'm1', token: 'tok' }])
-    let finish!: () => void
-    const pending = new Promise<void>((resolve) => {
-      finish = resolve
+    // These handlers may wait minutes for frames that arrive later on THIS link. A frame
+    // rate alone still admits arbitrarily many of them while earlier calls remain open.
+    await fill(65)
+    expect(h.route).toHaveBeenCalledTimes(64)
+    expect(results()).toEqual([
+      {
+        type: 'agentRelayResult',
+        requestId: 'relay-64',
+        ok: false,
+        error: 'too many open agent relay calls on this connection',
+      },
+    ])
+    await h.ws.emit('message', relay('still-full'))
+    expect(h.route).toHaveBeenCalledTimes(64)
+    expect(results().map((m) => m.requestId)).toEqual(['relay-64', 'still-full'])
+  })
+
+  it('lets later frames through the frame meter to complete a full set of open relays', async () => {
+    h.route.mockImplementation((_principal, message) => {
+      if (message.type === 'agentRelayRequest') return pending.promise
+      pending.resolve()
+      return Promise.resolve()
+    })
+    const limiter = new WorkspaceRateLimiter({ rates: DEFAULT_WORKSPACE_RATES, now: () => 0 })
+    const overflow = vi.fn()
+    const meter = new DaemonFrameMeter({
+      limiter,
+      ledger: limiter.links,
+      workspaceId: h.reg.workspaceId,
+      timers: { setTimeout, clearTimeout: (handle) => clearTimeout(handle as never) },
+      elapsed: () => 0,
+      handle: (raw) => h.ws.emit('message', raw),
+      overflow,
     })
     try {
-      await h.ws.emit(
-        'message',
-        frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }),
-      )
-      h.route.mockReturnValue(pending)
-      const deliveries: unknown[] = []
-      // These handlers may wait minutes for frames that arrive later on THIS link. A frame
-      // rate alone still admits arbitrarily many of them while earlier calls remain open.
-      for (let n = 0; n < 65; n++) {
-        deliveries.push(
-          ...h.ws.emitConcurrently(
-            'message',
-            frame({
-              type: 'agentRelayRequest',
-              requestId: `relay-${n}`,
-              sessionId: asSessionId('s1'),
-              router: 'locks',
-              proc: 'acquire',
-            }),
-          ),
-        )
-      }
-      await Promise.all(deliveries)
+      for (let n = 0; n < 64; n++) meter.offer(relay(`relay-${n}`))
+      // The relay handlers are all still waiting, but do not hold frame-meter slots.
+      await vi.waitFor(() => expect(meter.inFlightFrames).toBe(0))
       expect(h.route).toHaveBeenCalledTimes(64)
-      expect(h.ws.sent.map((raw) => JSON.parse(raw)).filter((m) => m.type === 'agentRelayResult'))
-        .toEqual([
-          {
-            type: 'agentRelayResult',
-            requestId: 'relay-64',
-            ok: false,
-            error: 'too many open agent relay calls on this connection',
-          },
-        ])
+      meter.offer(frame(A_ROUTABLE_FRAME))
+      await pending.promise
+      await h.ws.emit('message', relay('after-completion'))
+      expect(h.route).toHaveBeenCalledTimes(66)
+      expect(results()).toEqual([])
+      expect(overflow).not.toHaveBeenCalled()
     } finally {
-      finish()
-      await h.reg.dispose()
-      await h.store.close()
+      meter.dispose()
     }
+  })
+
+  it.each([
+    'resolve',
+    'reject',
+    'throw',
+  ] as const)('reclaims a relay slot after %s', async (end) => {
+    await fill(63)
+    h.route.mockImplementationOnce(() => {
+      if (end === 'throw') throw new Error('test handler failed before returning')
+      return end === 'reject' ? Promise.reject(new Error('test handler failed')) : Promise.resolve()
+    })
+    await h.ws.emit('message', relay('ending'))
+    await h.ws.emit('message', relay('replacement'))
+    expect(h.route).toHaveBeenCalledTimes(65)
+    await h.ws.emit('message', relay('full-again'))
+    expect(h.route).toHaveBeenCalledTimes(65)
+    expect(results().map((m) => m.requestId)).toEqual(['full-again'])
+  })
+
+  it('bounds retained request bytes after inflate using UTF-8 bytes and reclaims them on settle', async () => {
+    const input = 'é'.repeat(4 * 1024 * 1024)
+    // Each request is just over 8 MiB in UTF-8; two are under 16 MiB in JS characters.
+    await h.ws.emit('message', relay('large-1', input))
+    await h.ws.emit('message', relay('large-2', input))
+    expect(h.route).toHaveBeenCalledTimes(1)
+    expect(results()).toEqual([expect.objectContaining({ requestId: 'large-2', ok: false })])
+    pending.resolve()
+    await pending.promise
+    await h.ws.emit('message', relay('large-3', input))
+    expect(h.route).toHaveBeenCalledTimes(2)
+    expect(results()).toHaveLength(1)
+  })
+
+  it('gives another link its own relay capacity', async () => {
+    await fill(65)
+    const other = fakeWs()
+    wireDaemonSocket(other as never, h.reg, h.reg.workspaceId)
+    await other.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm2', token: 'other', hostname: 'other-box' }),
+    )
+    await other.emit('message', relay('other-link'))
+    expect(h.route).toHaveBeenCalledTimes(65)
+    expect(results(other)).toEqual([])
+    expect(results()).toHaveLength(1)
   })
 })

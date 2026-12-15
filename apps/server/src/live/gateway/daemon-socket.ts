@@ -59,7 +59,6 @@ import {
   prepareDaemonFrame,
   receiveDaemonFrame,
   receiveEstablishedDaemonFrame,
-  recordHelloBuild,
 } from '../../gateway/peer-handshake'
 import { DAEMON_PLANE_LIVENESS } from '../../gateway/plane-liveness'
 import { CLIENT_MESSAGE_BYTES, daemonFrameSizeFits } from '../../gateway/socket-limits'
@@ -77,6 +76,11 @@ const log = createLogger('server:gateway:daemon')
 
 /** At most one frame may wait behind the credential frame on an unauthenticated socket. */
 export const MAX_QUEUED_PREAUTH_FRAMES = 1
+
+/** Separate from the frame meter: a relay may wait for later frames of its own link. */
+export const MAX_OPEN_AGENT_RELAY_CALLS = 64
+/** Request bytes after inflate retained by those open relay handlers. */
+export const MAX_OPEN_AGENT_RELAY_BYTES = 16 * 1024 * 1024
 
 /** The socket plane reserves an authenticated link only after the handshake proves its peer. */
 export interface DaemonHandshakeAdmission {
@@ -191,6 +195,8 @@ export function wireDaemonSocket(
   let acceptedCaps = new Set<string>()
   let send: ((msg: ControlMessage) => void) | undefined
   let failed = false
+  let openRelayCalls = 0
+  let openRelayBytes = 0
   let transport: DaemonControlTransport | undefined
   const failBinary = (
     failure: BinaryProtocolFailure,
@@ -494,16 +500,40 @@ export function wireDaemonSocket(
         registry.gateway.routeDaemonOutput(principal, output)
         return
       }
-      // AWAITED (POD-8714): the socket plane holds the frame in flight until its
-      // handler settled, so one link cannot pile up unfinished work. Not an agent's
-      // command: one may wait minutes (`--wait`, an awaited agent) for what later
-      // frames of this same link bring, and its link must not stop behind it.
-      const routing = registry.gateway.routeDaemonFrame(principal, message, boundWorkspace)
       if (message.type === 'agentRelayRequest') {
-        void routing
+        // A relay may wait minutes for later frames of THIS link. Holding its frame-meter
+        // slot or queueing excess relays can block those frames, so reserve a separate budget
+        // before starting the handler and answer excess calls immediately (POD-8756).
+        const bytes = Buffer.byteLength(raw)
+        if (
+          openRelayCalls >= MAX_OPEN_AGENT_RELAY_CALLS ||
+          openRelayBytes + bytes > MAX_OPEN_AGENT_RELAY_BYTES
+        ) {
+          send?.({
+            type: 'agentRelayResult',
+            requestId: message.requestId,
+            ok: false,
+            error: 'too many open agent relay calls on this connection',
+          })
+          return
+        }
+        openRelayCalls += 1
+        openRelayBytes += bytes
+        const release = (): void => {
+          openRelayCalls -= 1
+          openRelayBytes -= bytes
+        }
+        try {
+          const routing = registry.gateway.routeDaemonFrame(principal, message, boundWorkspace)
+          void routing.then(release, release)
+        } catch (error) {
+          release()
+          throw error
+        }
         return
       }
-      return routing
+      // Other handlers hold their frame-meter slot until they settle (POD-8714).
+      return registry.gateway.routeDaemonFrame(principal, message, boundWorkspace)
     } catch (err) {
       // Drop the malformed frame (don't let it tear down the connection) — but
       // never silently: a silent drop here hides protocol drift / poison frames.
