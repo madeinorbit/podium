@@ -278,7 +278,7 @@ it('Carol, disabled, cannot sign in and her open cookie and feed see nothing', a
 
   expect((await get(inst, '/auth/members/directory', dave.cookie)).status).toBe(401)
   const trpc = await fetch(new URL('/trpc/sessions.list', inst.origin), {
-    headers: { cookie: dave.cookie },
+    headers: { 'content-type': 'application/json', cookie: dave.cookie },
   })
   expect(trpc.status).toBe(401)
   expect((await signIn(inst, dave.email, dave.password)).status).toBe(401)

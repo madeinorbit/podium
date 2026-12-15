@@ -194,8 +194,11 @@ it("signing Bob out closes that device's connection; ending all his sign-ins ref
   await agentEdit('after device sign-out')
   expect(await dispatch(inst, inst.sessions.bob, queuedBy(bob.id), queuedAt)).toEqual({ ok: true })
   expect(
-    (await fetch(`${inst.origin}/trpc/machines.list`, { headers: { cookie: secondCookie } }))
-      .status,
+    (
+      await fetch(`${inst.origin}/trpc/machines.list`, {
+        headers: { 'content-type': 'application/json', cookie: secondCookie },
+      })
+    ).status,
   ).toBe(200)
   await expect(inst.feedWith(first.cookie)).rejects.toThrow()
   await tick()
