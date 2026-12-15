@@ -7,8 +7,17 @@ export const MAX_BROWSER_OPEN_TTL_MS = 10 * 60 * 1_000
 export const MAX_PENDING_BROWSER_OPENS = 64
 export const MAX_PENDING_BROWSER_OPENS_PER_SESSION = 8
 
+interface BrowserOpenDestination {
+  protocol: string
+  href: string
+  origin: string
+}
+
+/** WHATWG URL comes from the runtime; protocol deliberately has no DOM types. */
+declare const URL: { new (input: string): BrowserOpenDestination }
+
 /** Shared by wire admission and the browser's final navigation boundary. */
-export function parseBrowserOpenUrl(rawUrl: string): URL | undefined {
+export function parseBrowserOpenUrl(rawUrl: string): BrowserOpenDestination | undefined {
   if (rawUrl.length > MAX_BROWSER_OPEN_URL_LENGTH) return undefined
   try {
     const url = new URL(rawUrl)
