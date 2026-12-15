@@ -311,8 +311,10 @@ export interface StormBudget {
   readonly fixed: number
 }
 
-/** Frame types that carry a message toward the agent. */
-export const DELIVERY_DOWN_TYPES = new Set(['runtimeDurableSendRequest', 'runtimeSendRequest'])
+/** Messages reach the daemon as delivery commands, not the retired runtime RPCs. */
+export function isDeliveryFrame(frame: Pick<LinkFrame, 'type' | 'body'>): boolean {
+  return frame.type === 'machineCommand' && frame.body?.kind === 'session.deliver'
+}
 
 /**
  * The storm check: after a reconnect, how many delivery frames went down the
@@ -328,7 +330,7 @@ export function stormViolations(
       frame.dir === 'down' &&
       !frame.dropped &&
       frame.at >= since &&
-      DELIVERY_DOWN_TYPES.has(frame.type),
+      isDeliveryFrame(frame),
   )
   const allowed = budget.backlog * budget.perMessage + budget.fixed
   if (down.length <= allowed) return []

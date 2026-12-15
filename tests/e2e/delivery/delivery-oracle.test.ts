@@ -248,7 +248,8 @@ describe('delivery oracle', () => {
   it('storm: delivery frames after a reconnect are bounded by the backlog', () => {
     const frame = (at: number): LinkFrame => ({
       dir: 'down',
-      type: 'runtimeDurableSendRequest',
+      type: 'machineCommand',
+      body: { type: 'machineCommand', kind: 'session.deliver' },
       at,
       conn: 2,
     })
@@ -257,10 +258,13 @@ describe('delivery oracle', () => {
     expect(kindsOf(stormViolations(frames, 10, { backlog: 1, perMessage: 2, fixed: 0 }))).toEqual([
       'storm',
     ])
-    // Dropped frames never crossed, and upward frames are not delivery pushes.
+    // Dropped/upward frames and other command kinds are not delivery pushes.
     const quiet = [
       { ...frame(11), dropped: true },
       { ...frame(12), dir: 'up' as const },
+      { ...frame(13), body: { type: 'machineCommand', kind: 'session.run' } },
+      { ...frame(14), body: undefined },
+      { ...frame(15), type: 'runtimeDurableSendRequest' },
     ]
     expect(stormViolations(quiet, 10, { backlog: 0, perMessage: 1, fixed: 0 })).toEqual([])
   })
