@@ -692,7 +692,9 @@ export class SessionDaemonLifecycle {
       })
       return undefined
     }
-    const prev = session.agentState
+    // A failed enclosing report batch can leave a provisional install on the live object.
+    // Freshen it before equality and transition tests, or the retry looks already saved.
+    const prev = this.ports.draft(session).agentState
     const next = report.state as AgentRuntimeState
     if (sameAgentState(prev, next)) return undefined
     // Bound to the offer and input evidence present at ingress: a later offer must not be
