@@ -7,10 +7,13 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { type AddressInfo, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asWorkspaceId } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { asMachineId, asUserId, asWorkspaceId } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../fleet/dir-browse'
 import { runtimeCounters } from '../../runtime-health'
 import { resetWorkspaceActivity, workspaceActivityFigures } from '../../workspace-activity'
+import { MachineQueryService } from './service'
 import {
   HOLDS_PIPE_PATH,
   type HoldsAnswer,
@@ -377,6 +380,41 @@ describe('the network adapter', () => {
     await pipe.listen(query, notHeld('network'))
     return pipe
   }
+
+  it('refuses a relayed member who may not use the machine at the holder', async () => {
+    const machineId = asMachineId('laptop')
+    const member = asUserId('member:pipe')
+    const link = {}
+    const mayUseMachine = vi.fn(async () => false)
+    const send = vi.fn(() => false)
+    const service = new MachineQueryService({
+      store: {} as never,
+      link: (id) => (id === machineId ? link : undefined),
+      linkSupports: () => true,
+      send,
+      links: { of: async () => undefined, release: async () => {} },
+      secretLinkUnsafe: async () => undefined,
+      access: {
+        machines: {
+          capabilityRejection: async () => undefined,
+          machineName: async () => 'laptop',
+        },
+        mayUseMachine,
+      },
+    })
+    cleanups.push(() => service.close())
+    const holder = await listening((call, signal) => service.answerRelayed(call, signal))
+    const caller = networkLinkHolderPipe({ secret: SECRET, encrypted: false })
+    await expect(
+      caller.call(
+        holder.address as string,
+        { ...CALL, machineId, member, kind: MACHINE_QUERY_KINDS.dirBrowse.kind, request: {} },
+        { signal: new AbortController().signal },
+      ),
+    ).resolves.toMatchObject({ ok: false, reason: 'forbidden' })
+    expect(mayUseMachine).toHaveBeenCalledWith(member, machineId)
+    expect(send).not.toHaveBeenCalled()
+  })
 
   /** Fill exactly eight slots per workspace. The test decides when the slow calls finish. */
   async function holding(count: number) {
