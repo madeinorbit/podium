@@ -351,6 +351,44 @@ describe('workspace.purge', () => {
     expect(heldBefore.size).toBeGreaterThan(60)
   })
 
+  it.each(['active', 'scheduled', 'purging', 'cancelled', 'unprovisioned'] as const)(
+    'drops a blob purge for an unpurged workspace (%s) without deleting files',
+    async (state) => {
+      const { b, database, kinds, files } = await openSeeded(undefined)
+      const id = state === 'unprovisioned' ? asWorkspaceId('ws_unknown') : A
+      if (state === 'unprovisioned') {
+        await files.forWorkspace(id).put(blobKey('artifacts/kept'), new Uint8Array([1]))
+      } else if (state !== 'active') {
+        const key = await scheduleDeletion(database, id)
+        if (state === 'purging') await database.workspaceLifecycle.startPurge(id, key)
+        if (state === 'cancelled') await database.workspaceLifecycle.cancelDeletion(id, 'test')
+      }
+      const before = await database.workspaceLifecycle.stateOf(id)
+      expect(before.deletedAt).toBeNull()
+      const blobs = await blobKeysOf(files, id)
+      const blobsOfB = await blobKeysOf(files, B)
+      expect(blobs.length).toBeGreaterThan(0)
+      const events = await eventsOf(b, id)
+      await database.jobs.schedule({
+        workspace: '',
+        kind: 'workspace.purge-blobs',
+        key: id,
+        lane: 'worker',
+        dueAt: 0,
+        payloadJson: JSON.stringify({ workspaceId: id }),
+      })
+
+      const result = await runJobNow(database, kinds, { kind: 'workspace.purge-blobs', key: id })
+
+      expect(await blobKeysOf(files, id)).toEqual(blobs)
+      expect(await blobKeysOf(files, B)).toEqual(blobsOfB)
+      expect(result?.outcome).toBe('dropped')
+      expect(await database.jobs.get('', 'workspace.purge-blobs', id)).toBeUndefined()
+      expect(await database.workspaceLifecycle.stateOf(id)).toEqual(before)
+      expect(await eventsOf(b, id)).toEqual(events)
+    },
+  )
+
   it('blobs outlive the purge until the delay, then the file job deletes them', async () => {
     const seeded = await openSeeded(undefined)
     const { b, database, files } = seeded
