@@ -301,6 +301,8 @@ export async function mintReplacementPairingCode(
   // The plan's machine limit (POD-8439), read before the transaction: the revoked machine
   // made live again is one more live machine.
   const limit = await machineLimit(host)
+  const pairing = host.deps.pairing
+  const prepared = await pairing?.prepareMint()
   // The row and incarnation read, the decision and the code's insert are one write
   // transaction (`machine_pairing_codes` is a workspace table): a revoke or replacement
   // that commits first is read here; one that commits after changes the incarnation the
@@ -333,7 +335,12 @@ export async function mintReplacementPairingCode(
         message: 'replacement credential is absent',
       })
     await requireMachineRoom(host, limit)
-    return await mintCode(host, {
+    if (!pairing || !prepared)
+      throw new TRPCError({
+        code: 'PRECONDITION_FAILED',
+        message: 'inbound pairing is disabled on this server',
+      })
+    return await pairing.mintPrepared(prepared, {
       ...grant,
       replaceMachineId: id,
       replaceIncarnation: incarnation,

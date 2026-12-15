@@ -156,6 +156,12 @@ export class MachinePairingCodesRepository {
     return this.queries.db
   }
 
+  /** Prepare bounded mint candidates before a caller opens its enrollment transaction. */
+  async prepareCodes(codes: readonly string[]): Promise<{ code: string; codeHash: string }[]> {
+    const key = await this.secrets.fingerprintKey()
+    return codes.map((code) => ({ code, codeHash: pairingCodeHash(code, key) }))
+  }
+
   /**
    * Save a minted code and schedule its expiry in one transaction. `false` when the code's hash
    * is already saved in this workspace (a collision): nothing was written.
@@ -168,6 +174,16 @@ export class MachinePairingCodesRepository {
   ): Promise<boolean> {
     // Resolve the sealed key before opening the writer: a first use may have to seal it.
     const codeHash = pairingCodeHash(code, await this.secrets.fingerprintKey())
+    return await this.issueHashed(codeHash, grantJson, createdAt, expiresAt)
+  }
+
+  /** Insert a prepared HMAC and its expiry job in the caller's transaction; no vault access. */
+  async issueHashed(
+    codeHash: string,
+    grantJson: string,
+    createdAt: number,
+    expiresAt: number,
+  ): Promise<boolean> {
     return await this.createOrJoinTransaction(async () => {
       const inserted = await insertCode(this.db).all({
         codeHash,

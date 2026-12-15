@@ -194,7 +194,7 @@ describe('machine pairing codes (store/machine-pairing-codes.ts)', () => {
 
   it.each(TAGS)('peek and earliestExpiry in %s read only its own codes', async (tag) => {
     const store = stores[tag]
-    // The same code, so the same hash, in both: each reads its own grant.
+    // The same code, with workspace-keyed hashes: each reads its own grant.
     expect(owner(await store.machinePairingCodes.peek(PAIRING_CODE, SEEN))).toBe(`${tag}-owner`)
     expect(await store.machinePairingCodes.peek(EXPIRED_PAIRING_CODE, SEEN)).toBeUndefined()
     expect(await store.machinePairingCodes.earliestExpiry()).toBe(SEEN - 10 * 60_000)
@@ -227,12 +227,26 @@ describe('machine pairing codes (store/machine-pairing-codes.ts)', () => {
 
   it.each(TAGS)('issue in %s of a code the other holds makes a row of its own', async (tag) => {
     await leavesOtherUnchanged(tag, async (store) => {
-      // The other workspace's row of the same hash is no collision here.
+      // The other workspace's row of the same code is no collision here.
       expect(await store.machinePairingCodes.redeem(PAIRING_CODE)).toBeDefined()
       expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(true)
       // Its own row is.
       expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(false)
     })
+  })
+
+  it.each(TAGS)('prepares and inserts a keyed candidate only in %s', async (tag) => {
+    const code = 'PREP-CODE'
+    const [own] = await stores[tag].machinePairingCodes.prepareCodes([code])
+    const [foreign] = await stores[other(tag)].machinePairingCodes.prepareCodes([code])
+    expect(own?.codeHash).not.toBe(foreign?.codeHash)
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.machinePairingCodes.issueHashed(own!.codeHash, '{}', SEEN, SEEN + 1)).toBe(
+        true,
+      )
+    })
+    expect(await stores[tag].machinePairingCodes.peek(code, SEEN)).toBe('{}')
+    expect(await stores[other(tag)].machinePairingCodes.peek(code, SEEN)).toBeUndefined()
   })
 })
 

@@ -799,6 +799,11 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
           codes.set('code-1', { ...grant, installationId: 'installation-test' })
           return 'code-1'
         },
+        prepareMint: async () => ({ workspaceId: store.workspaceId, candidates: [] }),
+        mintPrepared: async (_prepared, grant = {}) => {
+          codes.set('code-1', { ...grant, installationId: 'installation-test' })
+          return 'code-1'
+        },
         peek: async (code) => codes.get(code),
         redeem: async (code) => {
           const grant = codes.get(code)
@@ -1924,6 +1929,12 @@ describe('retained revocation and explicit replacement', () => {
           codes.set(code, { ...grant, installationId: 'installation-test' })
           return code
         },
+        prepareMint: async () => ({ workspaceId: store.workspaceId, candidates: [] }),
+        mintPrepared: async (_prepared, grant = {}) => {
+          const code = `code-${++serial}`
+          codes.set(code, { ...grant, installationId: 'installation-test' })
+          return code
+        },
         peek: async (code) => codes.get(code),
         redeem: async (code) => {
           const grant = codes.get(code)
@@ -2244,9 +2255,9 @@ describe('administrator client registration recovery', () => {
         await f.store.close()
       },
     }
-    // The decision's two reads, then the code's row and its expiry job (POD-7998).
-    await expectConstantStatements(pin, 4)
-    await expectArmed(pin, 4, (f, size) => {
+    // Two decision reads, counter, code and job, plus six first-use key/vault statements.
+    await expectConstantStatements(pin, 11)
+    await expectArmed(pin, 11, (f, size) => {
       const read = f.store.machines.getMachine.bind(f.store.machines)
       const spy = vi.spyOn(f.store.machines, 'getMachine').mockImplementation(async (id) => {
         for (let i = 0; i < size; i++) await read(asMachineId(`other-${i}`))

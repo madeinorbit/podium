@@ -105,6 +105,7 @@ describe('the saved row', () => {
     expect(await a.redeem(code, 1_001)).toBeUndefined()
     expect(await b.peek(code, 1_001)).toEqual({ ownerUserId: 'member-b' })
     expect(await b.redeem(code, 1_001)).toEqual({ ownerUserId: 'member-b' })
+    await expect(b.mintPrepared(await a.prepareMint())).rejects.toThrow('another workspace')
   })
 
   it('holds only the workspace-keyed HMAC of the code, the grant and the times', async () => {
@@ -170,8 +171,29 @@ describe('the saved row', () => {
     expect(await codeRows()).toEqual([])
   })
 
+  it('prepares hashes before enrollment and rolls the code and expiry job back together', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+    const prepared = await p.prepareMint()
+    const key = vi
+      .spyOn(store.secrets, 'fingerprintKey')
+      .mockRejectedValue(new Error('vault in writer'))
+    await expect(
+      store.transact(async () => {
+        await p.mintPrepared(prepared, {}, 1_000)
+        throw new Error('enrollment rolled back')
+      }),
+    ).rejects.toThrow('enrollment rolled back')
+    expect(await codeRows()).toEqual([])
+    expect(await expiryJob()).toBeUndefined()
+    const code = await store.transact(async () => await p.mintPrepared(prepared, {}, 1_000))
+    expect(await codeRows()).toHaveLength(1)
+    expect(await expiryJob()).toMatchObject({ dueAt: 1_000 + PAIR_CODE_TTL_MS })
+    key.mockRestore()
+    expect(await p.redeem(code, 1_001)).toEqual({})
+  })
+
   it('mints another code once on a collision, and refuses after a second', async () => {
-    const codes = ['SAME-CODE', 'SAME-CODE', 'NEXT-CODE', 'SAME-CODE', 'SAME-CODE']
+    const codes = ['SAME-CODE', 'UNUSED00', 'SAME-CODE', 'NEXT-CODE', 'SAME-CODE', 'SAME-CODE']
     const p = new PairingManager({ store, randomCode: () => codes.shift() ?? 'LAST-CODE' })
     expect(await p.mint({}, 0)).toBe('SAME-CODE')
     expect(await p.mint({}, 0)).toBe('NEXT-CODE')

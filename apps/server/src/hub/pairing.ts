@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { CountedLimits } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import type { PairingGrant } from '../modules/machines/service'
+import type { PairingGrant, PreparedPairingMint } from '../modules/machines/service'
 import type { MachinePairingCodesRepository } from '../store/machine-pairing-codes'
 
 export type { PairingGrant } from '../modules/machines/service'
@@ -58,6 +58,26 @@ export class PairingManager {
   }
   /** Save a new code with its grant and schedule its expiry, in one transaction. */
   async mint(grant: PairingGrant = {}, nowMs = this.now()): Promise<string> {
+    return await this.mintPrepared(await this.prepareMint(), grant, nowMs)
+  }
+  /** Resolve the workspace key and two collision candidates before opening a caller's writer. */
+  async prepareMint(): Promise<PreparedPairingMint> {
+    return {
+      workspaceId: this.store.workspaceId,
+      candidates: await this.store.machinePairingCodes.prepareCodes([
+        this.randomCode(),
+        this.randomCode(),
+      ]),
+    }
+  }
+  /** Only database work: the grant decision, code and expiry can join one enrollment unit. */
+  async mintPrepared(
+    prepared: PreparedPairingMint,
+    grant: PairingGrant = {},
+    nowMs = this.now(),
+  ): Promise<string> {
+    if (prepared.workspaceId !== this.store.workspaceId)
+      throw new Error('pairing mint belongs to another workspace')
     const [budget] = await this.store.database.countedLimits.count(
       [
         {
@@ -84,9 +104,15 @@ export class PairingManager {
       ...(installationId === undefined ? {} : { installationId }),
     })
     // A collision with a saved code (40 bits, ten minutes) gets one more code.
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const code = this.randomCode()
-      if (await this.store.machinePairingCodes.issue(code, grantJson, nowMs, nowMs + this.ttlMs))
+    for (const { code, codeHash } of prepared.candidates.slice(0, 2)) {
+      if (
+        await this.store.machinePairingCodes.issueHashed(
+          codeHash,
+          grantJson,
+          nowMs,
+          nowMs + this.ttlMs,
+        )
+      )
         return code
     }
     throw new Error('pairing code collision')

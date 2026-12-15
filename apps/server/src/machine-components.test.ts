@@ -106,6 +106,8 @@ describe('desired assignment and observed availability', () => {
         installationId,
         pairing: {
           mint: async () => 'valid',
+          prepareMint: async () => ({ workspaceId: store.workspaceId, candidates: [] }),
+          mintPrepared: async () => 'valid',
           redeem: async () => ({ ownerUserId, installationId }),
         },
       })

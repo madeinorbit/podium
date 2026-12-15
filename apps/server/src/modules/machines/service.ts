@@ -21,6 +21,7 @@ import {
   type SyncedServiceReport,
   type UpdateChannel,
   type UserId,
+  type WorkspaceId,
 } from '@podium/model'
 import type {
   BindingConfirmation,
@@ -265,8 +266,16 @@ export { deriveVersionState } from './version-state'
  */
 export interface PairingCodes {
   mint(grant?: PairingGrant): Promise<string>
+  prepareMint(): Promise<PreparedPairingMint>
+  mintPrepared(prepared: PreparedPairingMint, grant?: PairingGrant): Promise<string>
   peek?(code: string): Promise<PairingGrant | undefined>
   redeem(code: string): Promise<PairingGrant | undefined>
+}
+
+/** One mint's candidates, prepared outside its write transaction; contains no fingerprint key. */
+export interface PreparedPairingMint {
+  readonly workspaceId: WorkspaceId
+  readonly candidates: readonly { readonly code: string; readonly codeHash: string }[]
 }
 
 export interface PairingGrant {

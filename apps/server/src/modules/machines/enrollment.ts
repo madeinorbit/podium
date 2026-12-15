@@ -482,6 +482,8 @@ export async function mintClientRegistrationCode(
 ): Promise<string> {
   // The plan's machine limit (POD-8439), read before the transaction; compared in it below.
   const limit = await machineLimit(host)
+  const pairing = host.deps.pairing
+  const prepared = await pairing?.prepareMint()
   return await host.deps.store.transact(async () => {
     if ((await host.deps.store.users.roleOf(actor)) !== 'admin')
       throw new TRPCError({
@@ -515,7 +517,7 @@ export async function mintClientRegistrationCode(
         message:
           'automatic client registration requires the current custodian; use explicit replacement',
       })
-    if (!host.deps.pairing)
+    if (!pairing || !prepared)
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
         message: 'inbound pairing is disabled on this server',
@@ -523,7 +525,7 @@ export async function mintClientRegistrationCode(
     // A new identity, or a revoked one made live again: one more live machine.
     await requireMachineRoom(host, limit)
     // The code's row joins this transaction (`machine_pairing_codes` is a workspace table).
-    return await host.deps.pairing.mint({
+    return await pairing.mintPrepared(prepared, {
       ownerUserId: actor,
       podiumManaged: row?.podiumManaged ?? true,
       copyAgentCredentials: false,

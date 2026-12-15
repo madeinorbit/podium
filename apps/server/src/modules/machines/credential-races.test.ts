@@ -116,6 +116,8 @@ function instance(store: SessionStore, name: string, gate: { beforeRedeem?: () =
     hostMachine: store.hostMachine ? { id: store.hostMachine.id } : null,
     pairing: {
       mint: async (grant) => await manager.mint(grant),
+      prepareMint: async () => await manager.prepareMint(),
+      mintPrepared: async (prepared, grant) => await manager.mintPrepared(prepared, grant),
       peek: async (code) => await manager.peek(code),
       redeem: async (code) => {
         await gate.beforeRedeem?.()

@@ -2007,9 +2007,9 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "the pairing manager's code generator (`defaultCode`: eight characters from `randomBytes`, unless a test injects one), called by `mint` before the code's row is inserted in the caller's unit. It returns a string and touches nothing; a rolled-back code was never saved and is never shown.",
   },
-  'apps/server/src/modules/machines/service.ts#PairingCodes.mint': {
+  'apps/server/src/modules/machines/service.ts#PairingCodes.mintPrepared': {
     kind: 'contained',
-    why: "a pairing code's mint, called inside the transaction that reads the machine row it is bound to (POD-8107: `mintReplacementPairingCode`, `mintClientRegistrationCode`). The composition root injects `PairingManager` (hub/pairing.ts): its `mint` inserts the code's row into the workspace table `machine_pairing_codes` and schedules the expiry job through `createOrJoinTransaction`, so both join the caller's unit and roll back with it; the job's wake-up waits for the outer commit. The per-owner rate-limit counter it bumps is this process's memory. Nothing is sent and nobody is told until the caller returns the code.",
+    why: "The enrollment callers prepare workspace-keyed HMAC candidates before opening their transaction. PairingManager.mintPrepared only reads the clock and installation identity, counts the mint in the database, and inserts the chosen hash, grant and expiry job in the caller's unit. Vault access stays in prepareMint; the job's wake-up waits for commit, and rollback publishes no code or grant.",
   },
   'packages/protocol/src/schema-digest.ts#<module>.<anonymous>': {
     kind: 'contained',
