@@ -511,14 +511,15 @@ describe('checkout reach batch writes', () => {
   it('retains a loss on conflict and inserts losses after removing found paths', async () => {
     const store = await reachStore()
     const row = { userId: LATE, machineId: MACHINE, path: ROOT, root: true }
+    const later = new Date(Date.parse(AT) + 1_000).toISOString()
     await store.checkouts.applyReach({ reach: [], lost: [row] }, AT)
-    await store.checkouts.applyReach({ reach: [], lost: [{ ...row, root: false }] }, 'later')
+    await store.checkouts.applyReach({ reach: [], lost: [{ ...row, root: false }] }, later)
     expect((await store.checkouts.lostOfMachines([MACHINE])).get(MACHINE)?.get(LATE)).toEqual([
       { path: ROOT, root: true },
     ])
     await store.checkouts.applyReach(
       { reach: [], found: [row], lost: [{ ...row, root: false }] },
-      'later',
+      later,
     )
     expect((await store.checkouts.lostOfMachines([MACHINE])).get(MACHINE)?.get(LATE)).toEqual([
       { path: ROOT, root: false },

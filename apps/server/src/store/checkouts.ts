@@ -451,10 +451,7 @@ export class CheckoutsRepository {
         await deleteReach(this.db, size).run(values)
       for (const { size, values } of reachBatches(found, at))
         await deleteLost(this.db, size).run(values)
-      for (const { size, values } of reachBatches(
-        lost.map((row) => ({ ...row, root: row.root ? 1 : 0 })),
-        at,
-      ))
+      for (const { size, values } of reachBatches(lost, at))
         await insertLost(this.db, size).run(values)
     })
   }
