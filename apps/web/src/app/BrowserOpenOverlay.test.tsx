@@ -126,7 +126,10 @@ describe('BrowserOpenOverlay', () => {
     vi.useFakeTimers()
     try {
       render(<BrowserOpenOverlay />)
-      emit('openUrl', { ...request, url: `https://auth.example/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}` })
+      emit('openUrl', {
+        ...request,
+        url: `https://auth.example/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}`,
+      })
       expect(screen.queryByLabelText('Pending agent browser requests')).toBeNull()
       expect(h.toast).not.toHaveBeenCalled()
       expect(vi.getTimerCount()).toBe(0)
@@ -137,7 +140,10 @@ describe('BrowserOpenOverlay', () => {
 
   it.each([
     ['http://auth.example:8080/authorize', 'http://auth.example:8080'],
-    ['https://trusted.example@destination.example:8443/authorize', 'https://destination.example:8443'],
+    [
+      'https://trusted.example@destination.example:8443/authorize',
+      'https://destination.example:8443',
+    ],
   ])('shows the full destination origin for %s', (url, origin) => {
     render(<BrowserOpenOverlay />)
     emit('openUrl', { ...request, url })
@@ -166,7 +172,10 @@ describe('BrowserOpenOverlay', () => {
       }
       expect(h.toast).toHaveBeenCalledTimes(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
       expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS_PER_SESSION)
-      expect(h.hub.dismissOpenUrl).toHaveBeenCalledWith('s1', `open-${MAX_PENDING_BROWSER_OPENS_PER_SESSION}`)
+      expect(h.hub.dismissOpenUrl).toHaveBeenCalledWith(
+        's1',
+        `open-${MAX_PENDING_BROWSER_OPENS_PER_SESSION}`,
+      )
 
       emit('openUrlResult', { ...request, requestId: 'open-0', status: 'completed' })
       emit('openUrl', { ...link, requestId: 'replacement' })
@@ -182,7 +191,12 @@ describe('BrowserOpenOverlay', () => {
     try {
       const { unmount } = render(<BrowserOpenOverlay />)
       for (let i = 0; i <= MAX_PENDING_BROWSER_OPENS; i++) {
-        emit('openUrl', { ...request, sessionId: asSessionId(`s${i}`), intent: 'link', callbackTarget: undefined })
+        emit('openUrl', {
+          ...request,
+          sessionId: asSessionId(`s${i}`),
+          intent: 'link',
+          callbackTarget: undefined,
+        })
       }
       expect(h.toast).toHaveBeenCalledTimes(MAX_PENDING_BROWSER_OPENS)
       expect(vi.getTimerCount()).toBe(MAX_PENDING_BROWSER_OPENS)
@@ -324,7 +338,10 @@ describe('BrowserOpenOverlay', () => {
     emit('openUrl', link)
 
     expect(screen.queryByLabelText('Pending agent browser requests')).toBeNull()
-    expect(h.toast).toHaveBeenCalledWith('Remote Codex wants to open https://claude.ai', expect.anything())
+    expect(h.toast).toHaveBeenCalledWith(
+      'Remote Codex wants to open https://claude.ai',
+      expect.anything(),
+    )
 
     clickToastButton('Open')
     expect(opened).toEqual([{ href: link.url, target: '_blank', rel: 'noopener noreferrer' }])

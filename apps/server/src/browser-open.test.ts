@@ -102,7 +102,7 @@ describe('remote browser-open routing', () => {
       room: { kind: 'session', id: sessionId },
     })
     messages.length = 0
-    registry.gateway.routeDaemonFrame('m1', {
+    await registry.gateway.routeDaemonFrame('m1', {
       ...request(sessionId, 'unsafe'),
       url: 'vscode://extensions/install',
     })
@@ -126,7 +126,7 @@ describe('remote browser-open routing', () => {
     first.length = 0
     second.length = 0
 
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-parked'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-parked'))
     expect(first).not.toContainEqual(expect.objectContaining({ type: 'sessionOpenUrl' }))
     expect(second).not.toContainEqual(expect.objectContaining({ type: 'sessionOpenUrl' }))
 
@@ -147,7 +147,7 @@ describe('remote browser-open routing', () => {
     })
     first.length = 0
     second.length = 0
-    registry.gateway.routeDaemonFrame('m1', {
+    await registry.gateway.routeDaemonFrame('m1', {
       type: 'sessionOpenUrlResult',
       sessionId,
       requestId: 'open-parked',
@@ -166,7 +166,7 @@ describe('remote browser-open routing', () => {
     })
     first.length = 0
     second.length = 0
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-room-only'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-room-only'))
     expect(first).not.toContainEqual(
       expect.objectContaining({ type: 'sessionOpenUrl', requestId: 'open-room-only' }),
     )
@@ -221,7 +221,7 @@ describe('remote browser-open routing', () => {
     grantee.length = 0
     unrelated.length = 0
 
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-scoped'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-scoped'))
 
     expect(owner).toContainEqual(
       expect.objectContaining({ type: 'sessionOpenUrl', requestId: 'open-scoped' }),
@@ -237,7 +237,7 @@ describe('remote browser-open routing', () => {
 
   it('parks an intent until the next successful session-room join', async () => {
     const { registry, sessionId } = await setup()
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-parked'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-parked'))
 
     const messages: ServerMessage[] = []
     const clientId = attachTestClient(registry.clientGateway, (message) => messages.push(message))
@@ -261,7 +261,7 @@ describe('remote browser-open routing', () => {
       room: { kind: 'session', id: sessionId },
     })
     messages.length = 0
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-callback'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-callback'))
 
     await registry.clientGateway.routeClientFrame(clientId, {
       type: 'sessionOpenUrlCallback',
@@ -279,7 +279,7 @@ describe('remote browser-open routing', () => {
     })
     expect(m2).toHaveLength(0)
 
-    registry.gateway.routeDaemonFrame('m1', {
+    await registry.gateway.routeDaemonFrame('m1', {
       type: 'sessionOpenUrlResult',
       sessionId,
       requestId: 'open-callback',
@@ -294,7 +294,7 @@ describe('remote browser-open routing', () => {
       resolvedBy: RESOLVER,
     })
 
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-dismiss'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-dismiss'))
     await registry.clientGateway.routeClientFrame(clientId, {
       type: 'sessionOpenUrlDismiss',
       sessionId,
@@ -324,7 +324,7 @@ describe('remote browser-open routing', () => {
       type: 'presenceSubscribe',
       room: { kind: 'session', id: sessionId },
     })
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-offline'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-offline'))
     registry.gateway.detachDaemon('m1')
     messages.length = 0
 
@@ -359,7 +359,7 @@ describe('remote browser-open routing', () => {
     // must still revoke, or the X does nothing and the request is re-offered on
     // the next room join.
     const { registry, sessionId, m1 } = await setup()
-    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-elsewhere'))
+    await registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-elsewhere'))
 
     const unrelated: ServerMessage[] = []
     const unrelatedId = attachTestClient(registry.clientGateway, {
@@ -419,7 +419,7 @@ describe('remote browser-open routing', () => {
     })
     messages.length = 0
 
-    registry.gateway.routeDaemonFrame('m2', request(sessionId, 'open-forged'))
+    await registry.gateway.routeDaemonFrame('m2', request(sessionId, 'open-forged'))
     expect(messages).not.toContainEqual(expect.objectContaining({ type: 'sessionOpenUrl' }))
   })
 })
@@ -461,7 +461,16 @@ describe('browser-open gateway admission', () => {
     ['script scheme', { url: 'javascript:alert(1)' }],
     ['oversized URL', { url: `https://auth.example/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}` }],
     ['oversized ID', { requestId: 'a'.repeat(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH + 1) }],
-    ['oversized callback path', { callbackTarget: { host: 'localhost', port: 1455, path: `/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}` } }],
+    [
+      'oversized callback path',
+      {
+        callbackTarget: {
+          host: 'localhost',
+          port: 1455,
+          path: `/${'a'.repeat(MAX_BROWSER_OPEN_URL_LENGTH)}`,
+        },
+      },
+    ],
     ['infinite deadline', { expiresAt: Number.POSITIVE_INFINITY }],
     ['invalid deadline', { expiresAt: Number.NaN }],
     ['expired deadline', { expiresAt: 1 }],
@@ -484,7 +493,10 @@ describe('browser-open gateway admission', () => {
     expect(replay()).toHaveLength(MAX_PENDING_BROWSER_OPENS_PER_SESSION + 1)
 
     gateway.onOpenUrlResult(asMachineId('m1'), {
-      type: 'sessionOpenUrlResult', sessionId, requestId: 'open-0', status: 'completed',
+      type: 'sessionOpenUrlResult',
+      sessionId,
+      requestId: 'open-0',
+      status: 'completed',
     })
     gateway.onOpenUrl(request(sessionId, 'replacement'))
     expect(replay()).toContainEqual(expect.objectContaining({ requestId: 'replacement' }))
@@ -515,8 +527,12 @@ describe('browser-open gateway admission', () => {
     vi.advanceTimersByTime(1)
     expect(replay()).toEqual([])
     expect(vi.getTimerCount()).toBe(0)
-    expect(toMachine).toHaveBeenCalledWith(asMachineId('m1'), expect.objectContaining({
-      type: 'sessionOpenUrlDismiss', requestId: 'open-1',
-    }))
+    expect(toMachine).toHaveBeenCalledWith(
+      asMachineId('m1'),
+      expect.objectContaining({
+        type: 'sessionOpenUrlDismiss',
+        requestId: 'open-1',
+      }),
+    )
   })
 })

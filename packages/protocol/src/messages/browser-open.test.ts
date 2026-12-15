@@ -58,7 +58,9 @@ describe('browser-open URL admission', () => {
     const requestId = 'a'.repeat(MAX_BROWSER_OPEN_REQUEST_ID_LENGTH)
     expect(SessionOpenUrlMessage.safeParse({ ...request, requestId }).success).toBe(true)
     for (const invalid of ['', `${requestId}a`]) {
-      expect(SessionOpenUrlMessage.safeParse({ ...request, requestId: invalid }).success).toBe(false)
+      expect(SessionOpenUrlMessage.safeParse({ ...request, requestId: invalid }).success).toBe(
+        false,
+      )
     }
     const callbackTarget = {
       host: 'localhost',
