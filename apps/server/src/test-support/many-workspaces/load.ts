@@ -22,6 +22,8 @@
  * data on a disk volume, `pg_stat_statements` loaded and lock waits logged, so that its restart
  * touches nothing else on the host and its CPU is its own (the container's cgroup). The container
  * and its volume are removed at the end. `--pg-url=<admin url>` uses a server you started.
+ * `--keep-pg` preserves the measured database (and the harness logs) for investigation after
+ * every harness process has stopped; without it cleanup removes both.
  *
  * CPU. By default (`--no-pin` turns it off) the Postgres container gets cores 0-3, the server processes
  * 4-11 and the harness (router and driver threads) 12-15; `--cpus-*` change them.
@@ -86,6 +88,7 @@ const BURST_WRITERS = intFlag('burst-writers', 2 * ACTIVE)
 const SETTLE_S = intFlag('settle-s', 120)
 const SERVED_TIMEOUT_S = intFlag('served-timeout-s', 300)
 const SKIP_DISRUPTIONS = process.argv.includes('--skip-disruptions')
+const KEEP_PG = process.argv.includes('--keep-pg')
 const PIN = !process.argv.includes('--no-pin')
 const CPUS = {
   pg: flag('cpus-pg') ?? '0-3',
@@ -1613,13 +1616,22 @@ async function main(): Promise<boolean> {
   } finally {
     await sampler?.stop().catch(() => undefined)
     if (rig)
-      await stopRig(rig).catch((error: Error) => check('end', false, `stop: ${error.message}`))
-    if (pg && !process.argv.includes('--keep-pg')) await pg.remove()
+      await stopRig(rig, { retainDatabase: KEEP_PG }).catch((error: Error) =>
+        check('end', false, `stop: ${error.message}`),
+      )
+    if (pg && !KEEP_PG) await pg.remove()
+  }
+  if (KEEP_PG) {
+    number('kept_database', {
+      name: rig ? new URL(rig.database.url).pathname.slice(1) : null,
+      container: pg ? PG_CONTAINER : null,
+      logs: root,
+    })
   }
   number('run_ms', Date.now() - started)
   const passed = writeResult(out, 'load')
   const ok = crashed === undefined && passed
-  if (ok) rmSync(root, { recursive: true, force: true })
+  if (ok && !KEEP_PG) rmSync(root, { recursive: true, force: true })
   else console.log(`logs kept in ${root}`)
   console.log(`${ok ? 'ALL PASSED' : 'FAILED'}: load run; result in ${join(out, 'result.json')}`)
   return ok

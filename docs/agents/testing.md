@@ -598,7 +598,9 @@ The shape and phases can be changed: `--active`, `--idle`, `--threads`, `--warmu
 docker's `--cpuset-cpus`: Postgres gets cores 0-3, the server processes 4-11 and the harness
 12-15. Use `--no-pin` on a VM with fewer cores, or change the sets with `--cpus-pg`,
 `--cpus-servers` and `--cpus-harness`. `--pg-url=<admin url>` uses a Postgres server you
-started instead of the container.
+started instead of the container. `--keep-pg` stops every harness process but keeps the
+measured database (and its harness logs) for inspection; without it the run drops the database
+and removes its container and logs.
 
 ### The api process proof
 

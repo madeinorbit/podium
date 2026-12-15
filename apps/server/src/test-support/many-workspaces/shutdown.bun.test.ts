@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Cluster } from './cluster'
 import { checkShutdown, checks, numbers, writeResult } from './figures'
+import { type Rig, stopRig } from './proof'
 
 let root: string
 let cluster: Cluster
@@ -128,4 +129,23 @@ test('leftover processes fail even when every tracked process stopped cleanly', 
   expect(checkShutdown('end', stops, [123])).toBe(false)
   expect(writeResult(root, 'shutdown')).toBe(false)
   expect(numbers.shutdown).toEqual({ stops, leftovers: [123] })
+})
+
+test('stopRig retains the database only when asked', async () => {
+  const drops: unknown[] = []
+  const makeRig = () =>
+    ({
+      drivers: [],
+      router: { close: async () => undefined, stats: () => ({}) },
+      cluster: { processes: [], stopAll: async () => [], leftovers: () => [] },
+      audit: { close: async () => undefined },
+      database: {
+        drop: async (options?: unknown) => {
+          drops.push(options)
+        },
+      },
+    }) as unknown as Rig
+  await stopRig(makeRig())
+  await stopRig(makeRig(), { retainDatabase: true })
+  expect(drops).toEqual([{ retain: false }, { retain: true }])
 })

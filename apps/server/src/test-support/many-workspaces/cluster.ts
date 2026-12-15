@@ -151,7 +151,11 @@ export interface HarnessDatabase {
   readonly migrateMs: number
   /** Connections open on the database now (`pg_stat_activity`). */
   connections(): Promise<number>
-  drop(): Promise<void>
+  /**
+   * Close the harness's observer and drop the database. With `retain`, keep the database and its
+   * rows for inspection (the load run's `--keep-pg`); the run's processes have already stopped.
+   */
+  drop(options?: { readonly retain?: boolean }): Promise<void>
 }
 
 export async function startDatabase(): Promise<HarnessDatabase> {
@@ -192,6 +196,7 @@ export async function startDatabase(): Promise<HarnessDatabase> {
   }
   const migrateMs = performance.now() - started
   const watcher = connectPgTest(prepared.adminUrl)
+  let watcherClosed = false
   return {
     url,
     migrateMs,
@@ -202,8 +207,12 @@ export async function startDatabase(): Promise<HarnessDatabase> {
       )
       return Number(rows[0]?.n ?? 0)
     },
-    async drop() {
-      await watcher.close({ timeout: 5 })
+    async drop(options) {
+      if (!watcherClosed) {
+        watcherClosed = true
+        await watcher.close({ timeout: 5 })
+      }
+      if (options?.retain === true) return
       await prepared.drop()
     },
   }

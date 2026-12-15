@@ -233,7 +233,12 @@ export async function visitAll(
   return results.filter((entry): entry is { id: string; error: string } => entry !== undefined)
 }
 
-export async function stopRig(rig: Rig): Promise<void> {
+export interface StopRigOptions {
+  /** Keep the run's database (the load run's `--keep-pg`) after every process has stopped. */
+  readonly retainDatabase?: boolean
+}
+
+export async function stopRig(rig: Rig, options: StopRigOptions = {}): Promise<void> {
   for (const driver of rig.drivers) {
     driver.daemon.keepLinked = false
     driver.client.keepOpen = false
@@ -247,7 +252,7 @@ export async function stopRig(rig: Rig): Promise<void> {
   checkShutdown('end', stops, left)
   number('router_end', rig.router.stats())
   await rig.audit.close()
-  await rig.database.drop()
+  await rig.database.drop({ retain: options.retainDatabase === true })
 }
 
 /** Where each workspace is live now, by the machine processes' operator routes. */
