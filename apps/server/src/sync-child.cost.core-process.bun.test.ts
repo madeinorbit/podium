@@ -91,6 +91,7 @@ test.skipIf(!MEASURE).each([['sqlite'], ['pg']] as const)(
   'the Sync child cost table (%s)',
   async (engine) => {
     const cluster = await startCoreTestCluster(engine, {
+      selfHosted: true,
       postgresProcesses: 1,
       sqliteProcesses: 1,
       syncChild: { 0: true },
@@ -188,6 +189,7 @@ test.skipIf(!MEASURE).each([['sqlite'], ['pg']] as const)(
   'the 50-socket catch-up with the writes made in another process (%s)',
   async (engine) => {
     const cluster = await startCoreTestCluster(engine, {
+      selfHosted: true,
       postgresProcesses: 2,
       sqliteProcesses: 2,
       roles: { 1: 'worker' },
