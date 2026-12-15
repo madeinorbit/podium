@@ -287,55 +287,55 @@ Verified constructor declarations: 126. Forward dependencies: 0. Deferred servic
 | 75 | `stopFollowingSuspensions` | `dataHost`, `database`, `liveHost` | 1535 |
 | 76 | `permanent` | — | 1544 |
 | 77 | `factsOf` | `asMachineChild`, `hostMachine`, `trustedProxyHops` | 1556 |
-| 78 | `workspaceEdge` | `admission`, `capabilities`, `cors`, `dataHost`, `database`, `factsOf` | 1559 |
-| 79 | `memberOfRequest` | `capabilities`, `factsOf`, `permanent` | 1581 |
-| 80 | `installation` | — | 1593 |
-| 81 | `live` | — | 1594 |
-| 82 | `api` | `permanent` | 1606 |
-| 83 | `machine` | `permanent` | 1607 |
-| 84 | `installationIdentity` | `database`, `installation` | 1609 |
-| 85 | `installationPublicKey` | `installation`, `installationIdentity` | 1610 |
-| 86 | `cloud` | `serverProcess` | 1612 |
-| 87 | `credentialsRequiredOf` | — | 1616 |
-| 88 | `loginPolicyOf` | `capabilities`, `credentialsRequiredOf` | 1621 |
-| 89 | `configuredReadiness` | `config`, `envMode` | 1633 |
-| 90 | `readiness` | `configuredReadiness`, `dataPlane` | 1640 |
-| 91 | `clientReadiness` | `dataHost`, `readiness` | 1650 |
-| 92 | `targetsResolvedOnBoot` | `recoveryOnly` | 1657 |
-| 93 | `app` | — | 1658 |
-| 94 | `metrics` | `app`, `asMachineChild` | 1659 |
-| 95 | `supportStaff` | — | 1712 |
-| 96 | `operatorToken` | `capabilities` | 1713 |
-| 97 | `cloudCallbackTokenList` | — | 1753 |
-| 98 | `syncWorker` | — | 1803 |
-| 99 | `syncWorkerClosing` | — | 1804 |
-| 100 | `syncWorkerStarting` | — | 1805 |
-| 101 | `jobRunners` | — | 1807 |
-| 102 | `runtimeHealth` | `dataHost`, `database`, `jobRunners`, `liveHost` | 1808 |
-| 103 | `jobsStarting` | — | 1820 |
-| 104 | `jobsClosing` | — | 1821 |
-| 105 | `memberIdOfRequest` | `memberOfRequest`, `readiness` | 1910 |
-| 106 | `principalOfRequest` | `memberOfRequest` | 1916 |
-| 107 | `guard` | `memberOfRequest` | 1921 |
-| 108 | `boundary` | `isHostLocal`, `readiness` | 1926 |
-| 109 | `desktopStreamsByLive` | — | 1929 |
-| 110 | `desktopStreamsOf` | `allowedOrigins`, `desktopStreamsByLive`, `memberOfRequest`, `observedRequest`, `role` | 1930 |
-| 111 | `loopAccounting` | — | 1994 |
-| 112 | `dropLoopAccounting` | — | 1995 |
-| 113 | `signInEndedFor` | `serverProcess` | 2053 |
-| 114 | `memberInvites` | `api`, `serverProcess` | 2171 |
-| 115 | `assetQueriesWithoutLinks` | — | 2195 |
-| 116 | `assetQueriesOf` | `answerLinkedHere`, `assetQueriesWithoutLinks`, `machineQueryPipe` | 2196 |
-| 117 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2281 |
-| 118 | `jobs` | `database`, `kinds` | 2428 |
-| 119 | `pluginHooks` | `app`, `capabilities`, `config`, `database`, `jobs`, `role` | 2430 |
-| 120 | `mobileWebDir` | — | 2451 |
-| 121 | `mobileIndex` | `mobileWebDir` | 2455 |
-| 122 | `expoMobilePresent` | `mobileIndex` | 2456 |
-| 123 | `webDir` | — | 2497 |
-| 124 | `requestedPort` | — | 2516 |
-| 125 | `servesHttpPath` | `asMachineChild`, `cloudCallbackTokenList`, `daemonRelease`, `live`, `liveHost`, `operatorToken`, `runs` | 2525 |
-| 126 | `listen` | `admission`, `allowedOrigins`, `api`, `app`, `appVersion`, `asMachineChild`, `boundPort`, `capabilities`, `children`, `claimedPublicUrl`, `config`, `daemonRelease`, `dataHost`, `dataPlane`, `database`, `databaseLocation`, `desktopStreamsOf`, `detachActivityProbe`, `dropLoopAccounting`, `fileStorage`, `host`, `hostMachine`, `installation`, `installationIdentity`, `instanceId`, `jobQueries`, `jobRunners`, `jobsClosing`, `jobsStarting`, `kinds`, `live`, `liveHost`, `loopAccounting`, `machine`, `machineQueryPipe`, `memberInvites`, `memberOfRequest`, `metrics`, `observedRequest`, `observedRequests`, `ownershipRecheck`, `permanent`, `processReadiness`, `processStateSizes`, `readiness`, `recoveryOnly`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `role`, `roles`, `rolesNamed`, `runs`, `runtimeHealth`, `serverProcess`, `servesHttpPath`, `socketLimitCloses`, `started`, `stopFollowingSuspensions`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `workspaceEdge`, `workspaceLimits` | 2548 |
+| 78 | `workspaceEdge` | `admission`, `capabilities`, `cors`, `dataHost`, `database`, `factsOf`, `runs`, `workspaceLimits` | 1559 |
+| 79 | `memberOfRequest` | `capabilities`, `factsOf`, `permanent` | 1582 |
+| 80 | `installation` | — | 1594 |
+| 81 | `live` | — | 1595 |
+| 82 | `api` | `permanent` | 1607 |
+| 83 | `machine` | `permanent` | 1608 |
+| 84 | `installationIdentity` | `database`, `installation` | 1610 |
+| 85 | `installationPublicKey` | `installation`, `installationIdentity` | 1611 |
+| 86 | `cloud` | `serverProcess` | 1613 |
+| 87 | `credentialsRequiredOf` | — | 1617 |
+| 88 | `loginPolicyOf` | `capabilities`, `credentialsRequiredOf` | 1622 |
+| 89 | `configuredReadiness` | `config`, `envMode` | 1634 |
+| 90 | `readiness` | `configuredReadiness`, `dataPlane` | 1641 |
+| 91 | `clientReadiness` | `dataHost`, `readiness` | 1651 |
+| 92 | `targetsResolvedOnBoot` | `recoveryOnly` | 1658 |
+| 93 | `app` | — | 1659 |
+| 94 | `metrics` | `app`, `asMachineChild` | 1660 |
+| 95 | `supportStaff` | — | 1713 |
+| 96 | `operatorToken` | `capabilities` | 1714 |
+| 97 | `cloudCallbackTokenList` | — | 1754 |
+| 98 | `syncWorker` | — | 1804 |
+| 99 | `syncWorkerClosing` | — | 1805 |
+| 100 | `syncWorkerStarting` | — | 1806 |
+| 101 | `jobRunners` | — | 1808 |
+| 102 | `runtimeHealth` | `dataHost`, `database`, `jobRunners`, `liveHost` | 1809 |
+| 103 | `jobsStarting` | — | 1821 |
+| 104 | `jobsClosing` | — | 1822 |
+| 105 | `memberIdOfRequest` | `memberOfRequest`, `readiness` | 1911 |
+| 106 | `principalOfRequest` | `memberOfRequest` | 1917 |
+| 107 | `guard` | `memberOfRequest` | 1922 |
+| 108 | `boundary` | `isHostLocal`, `readiness` | 1927 |
+| 109 | `desktopStreamsByLive` | — | 1930 |
+| 110 | `desktopStreamsOf` | `allowedOrigins`, `desktopStreamsByLive`, `memberOfRequest`, `observedRequest`, `role` | 1931 |
+| 111 | `loopAccounting` | — | 1995 |
+| 112 | `dropLoopAccounting` | — | 1996 |
+| 113 | `signInEndedFor` | `serverProcess` | 2054 |
+| 114 | `memberInvites` | `api`, `serverProcess` | 2172 |
+| 115 | `assetQueriesWithoutLinks` | — | 2196 |
+| 116 | `assetQueriesOf` | `answerLinkedHere`, `assetQueriesWithoutLinks`, `machineQueryPipe` | 2197 |
+| 117 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2282 |
+| 118 | `jobs` | `database`, `kinds` | 2429 |
+| 119 | `pluginHooks` | `app`, `capabilities`, `config`, `database`, `jobs`, `role` | 2431 |
+| 120 | `mobileWebDir` | — | 2452 |
+| 121 | `mobileIndex` | `mobileWebDir` | 2456 |
+| 122 | `expoMobilePresent` | `mobileIndex` | 2457 |
+| 123 | `webDir` | — | 2498 |
+| 124 | `requestedPort` | — | 2517 |
+| 125 | `servesHttpPath` | `asMachineChild`, `cloudCallbackTokenList`, `daemonRelease`, `live`, `liveHost`, `operatorToken`, `runs` | 2526 |
+| 126 | `listen` | `admission`, `allowedOrigins`, `api`, `app`, `appVersion`, `asMachineChild`, `boundPort`, `capabilities`, `children`, `claimedPublicUrl`, `config`, `daemonRelease`, `dataHost`, `dataPlane`, `database`, `databaseLocation`, `desktopStreamsOf`, `detachActivityProbe`, `dropLoopAccounting`, `fileStorage`, `host`, `hostMachine`, `installation`, `installationIdentity`, `instanceId`, `jobQueries`, `jobRunners`, `jobsClosing`, `jobsStarting`, `kinds`, `live`, `liveHost`, `loopAccounting`, `machine`, `machineQueryPipe`, `memberInvites`, `memberOfRequest`, `metrics`, `observedRequest`, `observedRequests`, `ownershipRecheck`, `permanent`, `processReadiness`, `processStateSizes`, `readiness`, `recoveryOnly`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `role`, `roles`, `rolesNamed`, `runs`, `runtimeHealth`, `serverProcess`, `servesHttpPath`, `socketLimitCloses`, `started`, `stopFollowingSuspensions`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `workspaceEdge`, `workspaceLimits` | 2549 |
 
 ## composeApiServices — `apps/server/src/api-services.ts`
 
