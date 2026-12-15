@@ -214,6 +214,10 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/credentials.ts:vaultRotationPage',
+    'The install rewrap worker seeks after its workspace cursor in the vault_key primary key, in that same order, and stops at LIMIT maxItems (50 in production). It reads at most one bounded page even when every vault uses the current outside key; no secret history is scanned (POD-8743).',
+  ],
+  [
     'apps/server/src/store/workspace-usage.ts:currentUsage',
     "The on-open plan report (POD-8443) counts the workspace's live machines, the same fleet-sized aggregate as machines.liveCount. SQLite may scan that small fleet; the sync_feed anchor and saved workspace_usage row are both single-workspace primary-key lookups. No session or file history is read.",
   ],
