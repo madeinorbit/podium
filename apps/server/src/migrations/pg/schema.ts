@@ -4217,6 +4217,10 @@ export const workspaceUsage = pgTable(
       .notNull()
       .default(0)
       .$type<SqliteRow<'workspaceUsage'>['acceptedUploadBytes']>(),
+    releasedUploadBytes: int8('released_upload_bytes')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'workspaceUsage'>['releasedUploadBytes']>(),
     measuredAt: isoTimestamp('measured_at')
       .notNull()
       .$type<SqliteRow<'workspaceUsage'>['measuredAt']>(),

@@ -143,6 +143,7 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
       after: 'artifacts/1',
       blobBytes: 3,
       acceptedAtStart: 0,
+      releasedAtStart: 0,
     })
     await f.run()
     expect(await f.saved()).toBeUndefined()
@@ -162,6 +163,7 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(await f.lifecycle.reserveUploadBytes(WS, 60, 1000)).toEqual({ ok: true })
     await f.lifecycle.releaseUploadBytes(WS, 5000)
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(900)
+    expect((await f.saved())?.releasedUploadBytes).toBe(110)
   })
 
   it('uses three reservation statements and one release statement regardless of accepted bytes', async () => {
@@ -214,28 +216,42 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect((await f.saved())?.acceptedUploadBytes).toBe(0)
   })
 
-  it('retains a newer reservation when the starting upload is deleted between pages', async () => {
+  it.each([
+    { earlierRelease: 0, release: 70 },
+    { earlierRelease: 20, release: 20 },
+    { earlierRelease: 20, release: 70 },
+    { earlierRelease: 20, release: 1000 },
+  ])('retains a newer reservation after releases $earlierRelease / $release', async ({
+    earlierRelease,
+    release,
+  }) => {
     const f = await fixture(1)
+    if (earlierRelease > 0) {
+      await f.lifecycle.reserveUploadBytes(WS, earlierRelease, null)
+      await f.lifecycle.releaseUploadBytes(WS, earlierRelease)
+    }
     await f.put('artifacts/a', 11)
     await f.put('transcripts/z', 70)
     await f.lifecycle.reserveUploadBytes(WS, 70, null)
     await f.run()
-    expect(JSON.parse((await f.job())!.payloadJson!)).toEqual({
+    expect(JSON.parse((await f.job())?.payloadJson ?? '{}')).toEqual({
       after: 'artifacts/a',
       blobBytes: 11,
       acceptedAtStart: 70,
+      releasedAtStart: earlierRelease,
     })
 
     await f.files.delete(blobKey('transcripts/z'))
-    await f.lifecycle.releaseUploadBytes(WS, 70)
+    await f.lifecycle.releaseUploadBytes(WS, release)
     // This completed upload falls behind the listing cursor, so its reservation
     // must survive the pass even though the old baseline was larger.
     await f.put('artifacts/0', 30)
     await f.lifecycle.reserveUploadBytes(WS, 30, null)
     await f.run()
     const saved = await f.saved()
+    if (!saved) throw new Error('measurement did not save usage')
     expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 30 })
-    const current = 41 + saved!.storedRowBytes
+    const current = 41 + saved.storedRowBytes
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(current)
     expect(await f.lifecycle.reserveUploadBytes(WS, 1, current)).toEqual({
       ok: false,
@@ -243,6 +259,40 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     })
 
     await f.run()
+    await f.run()
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+  })
+
+  it('restarts an older checkpoint without a release baseline', async () => {
+    const f = await fixture(1)
+    await f.put('artifacts/a', 11)
+    await f.put('transcripts/z', 70)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null)
+    // The previous build has already listed artifacts/a and saved this payload.
+    await f.store.database.jobs.schedule({
+      workspace: WS,
+      kind: f.kind.kind,
+      key: WS,
+      lane: f.kind.lane,
+      dueAt: 0,
+      payloadJson: JSON.stringify({
+        after: 'artifacts/a',
+        blobBytes: 11,
+        acceptedAtStart: 70,
+      }),
+    })
+    await f.files.delete(blobKey('transcripts/z'))
+    await f.lifecycle.releaseUploadBytes(WS, 70)
+    await f.put('artifacts/0', 30)
+    await f.lifecycle.reserveUploadBytes(WS, 30, null)
+    await f.run()
+    expect(JSON.parse((await f.job())?.payloadJson ?? '{}')).toEqual({
+      after: 'artifacts/0',
+      blobBytes: 30,
+      acceptedAtStart: 30,
+      releasedAtStart: 70,
+    })
     await f.run()
     await f.run()
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })

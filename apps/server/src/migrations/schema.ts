@@ -4987,6 +4987,8 @@ export const workspaceUsage = sqliteTable(
     storedBlobBytes: integer('stored_blob_bytes').notNull(),
     storedRowBytes: integer('stored_row_bytes').notNull(),
     acceptedUploadBytes: integer('accepted_upload_bytes').notNull().default(0),
+    /** Cumulative reservation bytes released; never reset by measurement. */
+    releasedUploadBytes: integer('released_upload_bytes').notNull().default(0),
     measuredAt: text('measured_at').notNull(),
   },
   (table) => [

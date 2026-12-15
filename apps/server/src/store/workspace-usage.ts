@@ -16,6 +16,8 @@ import { classifyTable } from './workspace-manifest'
 const P = (name: string) => sql.placeholder(name)
 const nonnegative = (expression: ReturnType<typeof sql>) =>
   sql`CASE WHEN ${expression} < 0 THEN 0 ELSE ${expression} END`
+const minimum = (left: ReturnType<typeof sql>, right: ReturnType<typeof sql>) =>
+  sql`CASE WHEN ${left} < ${right} THEN ${left} ELSE ${right} END`
 
 const readUsage = preparedGlobal((db, t) =>
   db
@@ -85,6 +87,9 @@ const releaseUploadBytes = preparedGlobal((db, t) =>
   db
     .update(t.workspaceUsage)
     .set({
+      // Count only bytes this release actually removes. This high-water mark lets
+      // a paged measurement distinguish a released baseline from newer uploads.
+      releasedUploadBytes: sql`${t.workspaceUsage.releasedUploadBytes} + ${minimum(sql`${t.workspaceUsage.acceptedUploadBytes}`, sql`${P('bytes')}`)}`,
       acceptedUploadBytes: nonnegative(
         sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('bytes')}`,
       ),
@@ -93,8 +98,11 @@ const releaseUploadBytes = preparedGlobal((db, t) =>
     .prepare(),
 )
 
-const writeMeasurement = preparedGlobal((db, t) =>
-  db
+const writeMeasurement = preparedGlobal((db, t) => {
+  const survivingBaseline = nonnegative(
+    sql`${P('baseline')} - (${t.workspaceUsage.releasedUploadBytes} - ${P('releasedAtStart')})`,
+  )
+  return db
     .insert(t.workspaceUsage)
     .values({
       workspaceId: P('workspace'),
@@ -108,14 +116,16 @@ const writeMeasurement = preparedGlobal((db, t) =>
       set: {
         storedBlobBytes: sql`excluded.stored_blob_bytes`,
         storedRowBytes: sql`excluded.stored_row_bytes`,
+        // Releases consume the old baseline first. Any ambiguity conservatively
+        // retains newer reservations until the next complete measurement.
         acceptedUploadBytes: nonnegative(
-          sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('baseline')}`,
+          sql`${t.workspaceUsage.acceptedUploadBytes} - ${survivingBaseline}`,
         ),
         measuredAt: sql`excluded.measured_at`,
       },
     })
-    .prepare(),
-)
+    .prepare()
+})
 
 /**
  * One count per workspace table, all in one statement, using workspace-leading indexes.
@@ -163,6 +173,7 @@ export interface StoredWorkspaceUsage {
   readonly storedBlobBytes: number
   readonly storedRowBytes: number
   readonly acceptedUploadBytes: number
+  readonly releasedUploadBytes: number
   readonly measuredAt: string
 }
 
@@ -211,7 +222,8 @@ export class WorkspaceUsageStatements {
     rows: number,
     baseline: number,
     at: string,
+    releasedAtStart = 0,
   ): Promise<void> {
-    await writeMeasurement(this.db).run({ workspace, blobs, rows, baseline, at })
+    await writeMeasurement(this.db).run({ workspace, blobs, rows, baseline, releasedAtStart, at })
   }
 }

@@ -25,11 +25,15 @@ export async function runUsageMeasure(
   const queries = systemWriteQueries(ctx.database.queries, workspace, systemWrite)
   const commit: typeof ctx.commit = async (write, outcome) =>
     await queries.createOrJoinTransaction(async () => await ctx.commit(write, outcome))
-  const acceptedAtStart =
-    ctx.payload?.acceptedAtStart ?? (await statements.read(workspace))?.acceptedUploadBytes ?? 0
-  let blobBytes = ctx.payload?.blobBytes ?? 0
-  let after: BlobKey | undefined =
-    ctx.payload === undefined ? undefined : blobKey(ctx.payload.after)
+  // LEGACY(remove-after: 2027-03): restart checkpoints without a release baseline; removing this drops older workers' pages.
+  // Restart the listing so
+  // releases before this run cannot silently consume reservations behind its cursor.
+  const state = ctx.payload?.releasedAtStart === undefined ? undefined : ctx.payload
+  const startingUsage = state === undefined ? await statements.read(workspace) : undefined
+  const acceptedAtStart = state?.acceptedAtStart ?? startingUsage?.acceptedUploadBytes ?? 0
+  const releasedAtStart = state?.releasedAtStart ?? startingUsage?.releasedUploadBytes ?? 0
+  let blobBytes = state?.blobBytes ?? 0
+  let after: BlobKey | undefined = state === undefined ? undefined : blobKey(state.after)
   let listed = 0
   ctx.signal.throwIfAborted()
   const files = fileJobStorage(ctx.database).files.forWorkspace(workspace)
@@ -41,7 +45,7 @@ export async function runUsageMeasure(
     if (listed === ctx.maxItems) break
   }
   if (listed === ctx.maxItems && after !== undefined) {
-    const payload = { after, blobBytes, acceptedAtStart }
+    const payload = { after, blobBytes, acceptedAtStart, releasedAtStart }
     return await commit(async () => {
       await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
         workspaceId: workspace,
@@ -63,6 +67,7 @@ export async function runUsageMeasure(
       rowBytes,
       acceptedAtStart,
       new Date(now()).toISOString(),
+      releasedAtStart,
     )
     await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
       workspaceId: workspace,

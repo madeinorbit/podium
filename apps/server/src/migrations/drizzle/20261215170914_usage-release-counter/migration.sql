@@ -1,0 +1,1 @@
+ALTER TABLE `workspace_usage` ADD `released_upload_bytes` integer DEFAULT 0 NOT NULL;

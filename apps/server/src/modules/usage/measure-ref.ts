@@ -8,6 +8,8 @@ export const UsageMeasureState = z
     after: z.string().refine((value): boolean => isBlobKey(value)),
     blobBytes: z.number().int().nonnegative().safe(),
     acceptedAtStart: z.number().int().nonnegative().safe(),
+    // LEGACY(remove-after: 2027-03): accept checkpoints from before the release counter; removing this requires their restart path to retire too.
+    releasedAtStart: z.number().int().nonnegative().safe().optional(),
   })
   .optional()
 export type UsageMeasureState = z.infer<typeof UsageMeasureState>
