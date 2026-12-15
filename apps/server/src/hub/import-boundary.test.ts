@@ -33,7 +33,7 @@ describe('core→hub import boundary', () => {
     expect(findCoreToHubImports(dir)).toEqual(['relay.ts imports ./hub/pairing'])
   })
 
-  it('exempts composition roots and test files (roles.ts manifest)', () => {
+  it('exempts composition roots, test files and test-support directories', () => {
     const dir = mkdtempSync(join(tmpdir(), 'podium-hub-boundary-'))
     fixtures.push(dir)
     mkdirSync(join(dir, 'hub'))
@@ -42,7 +42,21 @@ describe('core→hub import boundary', () => {
     writeFileSync(join(dir, 'server.ts'), "import { x } from './hub/pairing'\nexport const y = x\n")
     // A core-located test may construct hub modules to inject them.
     writeFileSync(join(dir, 'relay.test.ts'), "import { x } from './hub/pairing'\nvoid x\n")
+    mkdirSync(join(dir, 'test-support'))
+    writeFileSync(
+      join(dir, 'test-support', 'provision.ts'),
+      "import { x } from '../hub/pairing'\nvoid x\n",
+    )
     expect(findCoreToHubImports(dir)).toEqual([])
+    // A similar production directory name does not gain a fixture exemption.
+    mkdirSync(join(dir, 'test-support-service'))
+    writeFileSync(
+      join(dir, 'test-support-service', 'index.ts'),
+      "import { x } from '../hub/pairing'\nvoid x\n",
+    )
+    expect(findCoreToHubImports(dir)).toEqual([
+      'test-support-service/index.ts imports ../hub/pairing',
+    ])
   })
 
   it('catches re-exports and dynamic imports too', () => {

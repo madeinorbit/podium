@@ -8,7 +8,7 @@ import { isCompositionRoot, serverRoleOf } from '../roles'
  * reports any import/re-export that resolves into a hub-role path — the boundary
  * rule is "core never imports hub". Exemptions come from the manifest:
  * composition roots (server.ts/router.ts/index.ts — they ACTIVATE hub surfaces)
- * and test files (they may construct hub modules to inject them).
+ * and test files/support directories (they may construct hub modules to inject them).
  *
  * The repo-wide lint (`scripts/check-boundaries.ts`) enforces the same rule —
  * plus the cloud tier — from the same manifest; this in-tree walker keeps the
@@ -35,6 +35,8 @@ export function findCoreToHubImports(srcDir: string): string[] {
       if (!/\.(ts|tsx|mts|cts)$/.test(name)) continue
       if (isCompositionRoot(rel)) continue // assembly may bridge roles
       if (/\.(test|spec)\.(ts|tsx|mts|cts)$/.test(name)) continue // tests may inject hub modules
+      // Match the test/support directory convention of the repo-wide boundary lint.
+      if (/(^|\/)(test|tests|__tests__|fixtures|test-support)\//.test(rel)) continue
       const text = readFileSync(path, 'utf8')
       specifierRe.lastIndex = 0
       for (const m of text.matchAll(specifierRe)) {
