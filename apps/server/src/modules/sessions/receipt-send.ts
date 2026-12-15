@@ -259,7 +259,7 @@ export class ReceiptSender {
         sourceMessageId: input.sourceMessageId,
         via,
         outcome: receipt.outcome,
-        error,
+        err: error,
         recovery:
           'Inspect the message ledger before retrying reconciliation; delivery may already have occurred.',
       })

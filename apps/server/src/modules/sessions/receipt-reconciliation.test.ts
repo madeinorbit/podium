@@ -1,3 +1,4 @@
+import { toNdjson } from '@podium/logger'
 import { asSessionId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { captureLogs } from '../../test-support/capture-logs'
@@ -94,19 +95,33 @@ describe('detached receipt reconciliation', () => {
         })
         await new Promise<void>((resolve) => setImmediate(resolve))
         expect(called).toBe(true)
-        const failure = new Error('reconciliation storage unavailable')
+        const failure = new Error('reconciliation storage unavailable', {
+          cause: new Error('store connection closed'),
+        })
         reconciliation.reject(failure)
         await new Promise<void>((resolve) => setImmediate(resolve))
-        const errors = captured.at('error')
+        // Assert what survives the production NDJSON boundary, including the cause.
+        const errors = captured.at('error').map((record) => JSON.parse(toNdjson(record)))
         expect(errors).toHaveLength(1)
         expect(errors[0]?.msg).toBe('reconciliation failed')
         expect(errors[0]).toMatchObject({
+          operationId: input.sourceMessageId,
           sessionId: input.sessionId,
           sourceMessageId: input.sourceMessageId,
           via: branch.via,
-          error: failure,
+          err: {
+            name: 'Error',
+            message: failure.message,
+            stack: expect.stringContaining(failure.message),
+            cause: {
+              name: 'Error',
+              message: 'store connection closed',
+              stack: expect.stringContaining('store connection closed'),
+            },
+          },
         })
         expect(errors[0]).not.toHaveProperty('text')
+        expect(JSON.stringify(errors)).not.toContain(input.text)
       } finally {
         captured.restore()
       }
@@ -127,13 +142,18 @@ describe('detached receipt reconciliation', () => {
         ),
       ).toEqual({ ok: true, queued: true, position: 1 })
       await new Promise<void>((resolve) => setImmediate(resolve))
-      const errors = captured.at('error')
+      const errors = captured.at('error').map((record) => JSON.parse(toNdjson(record)))
       expect(errors).toHaveLength(1)
       expect(errors[0]?.msg).toBe('reconciliation failed')
       expect(errors[0]).toMatchObject({
         operationId: expect.any(String),
-        error: failure,
+        err: {
+          name: 'Error',
+          message: failure.message,
+          stack: expect.stringContaining(failure.message),
+        },
       })
+      expect(errors[0]).not.toHaveProperty('text')
     } finally {
       captured.restore()
     }
