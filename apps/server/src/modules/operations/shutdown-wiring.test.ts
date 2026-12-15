@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
  * stall against it.
  *
  * Read from the source rather than by booting a server: the claim is about the
- * ORDER of the persist list, which is a fact about that list, and the
+ * ORDER of the live and data closes, which is a fact about their composition, and the
  * alternative (start a real server, kill it, catch the throw) makes a
  * shutdown-ordering regression show up as a flake in an integration lane.
  */
@@ -41,7 +41,7 @@ const failListenBody = (): string => {
 }
 
 describe('operation timers in the shutdown path', () => {
-  it('are stopped, by name, in the persist list', () => {
+  it('are stopped, by name, in the live composition close steps', () => {
     expect(liveCompositionSource()).toContain('operations.stopTimers')
   })
 
@@ -50,19 +50,30 @@ describe('operation timers in the shutdown path', () => {
   // order, and engine.test.ts proves stop fences pending timer work.
   it('are stopped through the module seam, not a captured local', () => {
     // A local reference would silently keep pointing at a replaced engine.
-    expect(serverSource()).toContain('registry.live.operations.engine.stop()')
+    expect(liveCompositionSource()).toContain(
+      "['operations.stopTimers', () => registry.live.operations.engine.stop()]",
+    )
+  })
+
+  it('awaits those steps before releasing the data hold', () => {
+    const source = liveCompositionSource()
+    const close = source.slice(source.indexOf('close: () => {'))
+    const stop = close.indexOf('await runPersistenceSteps(closing)')
+    const release = close.indexOf('holds.releaseData()')
+    expect(stop).toBeGreaterThan(-1)
+    expect(release).toBeGreaterThan(stop)
   })
 })
 
 describe('the listen-failure close path (POD-2148)', () => {
-  it('stops the engine', () => {
-    expect(failListenBody()).toContain('registry.live.operations.engine.stop()')
+  it('awaits the live compositions that stop their engines', () => {
+    expect(failListenBody()).toContain('await liveHost?.close()')
   })
 
   it('stops it BEFORE closing the store', () => {
     const body = failListenBody()
-    const stop = body.indexOf('registry.live.operations.engine.stop()')
-    const close = body.indexOf('store.close()')
+    const stop = body.indexOf('await liveHost?.close()')
+    const close = body.indexOf('await dataHost.close()')
     expect(stop).toBeGreaterThan(-1)
     expect(close).toBeGreaterThan(-1)
     expect(stop).toBeLessThan(close)
