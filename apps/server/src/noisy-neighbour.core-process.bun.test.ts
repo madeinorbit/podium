@@ -130,10 +130,11 @@ async function startRig(): Promise<Rig> {
   const cluster = new Cluster({ root, operatorToken }, database.url)
   const router = new TestRouter({ callerHeader: CALLER_HEADER })
   const run = Date.now().toString(36)
-  const [workspaceA, workspaceB] = (await provisionWorkspaces(database.url, [
-    `nn_${run}_a`,
-    `nn_${run}_b`,
-  ])) as [ProvisionedWorkspace, ProvisionedWorkspace]
+  const [workspaceA, workspaceB] = (await provisionWorkspaces(
+    database.url,
+    [`nn_${run}_a`, `nn_${run}_b`],
+    { vaultKeyFile: cluster.vaultKeyFile },
+  )) as [ProvisionedWorkspace, ProvisionedWorkspace]
   const machine = await cluster.start('machine', { env: RATES_ENV })
   const api = await cluster.start('api', { env: RATES_ENV })
   const sync = await cluster.start('sync')
@@ -321,7 +322,7 @@ describe('a self-hosted server (SQLite)', () => {
       const [workspace] = (await provisionWorkspaces(
         join(stateDir, 'podium.db'),
         [SELF_HOSTED_WORKSPACE_ID],
-        { selfHosted: true },
+        { selfHosted: true, vaultKeyFile: cluster.vaultKeyFile },
       )) as [ProvisionedWorkspace]
       // The test isolation guard wants it set for the whole case: put the one it had back.
       process.env.PODIUM_STATE_DIR = stateDirBefore ?? stateDir
