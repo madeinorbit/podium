@@ -1048,25 +1048,16 @@ if (process.env.PODIUM_E2E_HANDOFF === '1') {
     machineId: hostMachineId(),
   })
 }
-// TWO SESSIONS UNDER ONE ISSUE WHOSE ATTRIBUTION PAIRS DIFFER IN SHAPE (POD-1526).
-//
-// The DELEGATED one is the whole point of the fixture. Both sessions here are
-// created through the real `createSession`, so the server stamps `createdBy`
-// itself from the binding principal (ADR 3 D7) rather than the fixture asserting
-// a pair — a hand-set field would make the browser spec a test of this file.
-//
-// The parent takes the default USER principal, which stamps the same human into
-// both halves. That case CANNOT prove the pair survives: a renderer that printed
-// the actor twice would satisfy it. So the child is bound to an AGENT principal
-// whose `parentBindingId` is the parent session, which stamps actor=<agent> and
-// onBehalfOf=<the delegating human> — two DIFFERENT values, which is the only
-// arrangement in which a collapsed renderer is visibly wrong.
+// A DELEGATED HUMAN ASK, STAMPED BY THE REAL COMMAND PATH (POD-1526, POD-8348).
+// Sessions are created through their real bindings, then the child asks through
+// agent relay. Neither createdBy nor asked.attribution is supplied by the fixture.
+// The browser reads the pair from NeedsHumanBanner, the current visible surface.
 if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
   const issue = await server.registry.services.issues.crud.create(
     server.registry.services.issues.reports.store.serverWriter,
     {
       repoPath: REPO_ROOT,
-      title: 'Session attribution rows',
+      title: 'Delegated human ask',
       startNow: false,
     },
   )
@@ -1160,6 +1151,27 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
     sessionId: childId,
     name: 'Delegated worker',
   })
+  await server.registry.gateway.routeDaemonFrame(inProcessMachinePrincipal(hostMachineId()), {
+    type: 'agentRelayRequest',
+    requestId: 'fixture-delegated-human-ask',
+    sessionId: childId,
+    router: 'issues',
+    proc: 'setNeedsHuman',
+    input: { id: issue.id, question: 'Ship the delegated change?' },
+  })
+  const question = await server.registry.sessionStore.issues.getIssue(issue.id)
+  const attribution = question?.humanQuestionAttribution
+  const child = await server.registry.sessionStore.sessions.getSession(childId)
+  if (
+    question?.humanQuestionAskedBy !== childId ||
+    attribution?.actor.kind !== 'agent' ||
+    attribution.actor.id !== childId ||
+    !child?.ownerUserId ||
+    attribution.onBehalfOf !== child.ownerUserId ||
+    String(attribution.actor.id) === String(attribution.onBehalfOf)
+  ) {
+    throw new Error('PODIUM_E2E_SESSION_ATTRIBUTION: the delegated ask lacks its server-stamped agent and distinct human')
+  }
 }
 console.log(
   `harness relay on ws://localhost:${server.port} (shell=real, else=keyecho); state=${stateDir}`,
