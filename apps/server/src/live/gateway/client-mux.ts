@@ -324,10 +324,10 @@ export class ClientMux {
     // stores hosts separately from saved data and dispatches drafts by session
     // id. Each task owns its rejection.
     void this.deps.ports.sessions.onClientAttached(conn.principal, conn).catch((error: unknown) => {
-      log.error('client session bootstrap failed', { clientId: id, error })
+      log.error('client session bootstrap failed', { clientId: id, err: error })
     })
     void this.deps.bootstrap(conn).catch((error: unknown) => {
-      log.error('client non-session bootstrap failed', { clientId: id, error })
+      log.error('client non-session bootstrap failed', { clientId: id, err: error })
     })
     return id
   }

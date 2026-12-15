@@ -377,12 +377,20 @@ describe('the connection lifecycle', () => {
           expect.objectContaining({
             msg: 'client session bootstrap failed',
             clientId: id,
-            error: sessionError,
+            err: expect.objectContaining({
+              name: 'Error',
+              message: sessionError.message,
+              stack: expect.any(String),
+            }),
           }),
           expect.objectContaining({
             msg: 'client non-session bootstrap failed',
             clientId: id,
-            error: bootstrapError,
+            err: expect.objectContaining({
+              name: 'Error',
+              message: bootstrapError.message,
+              stack: expect.any(String),
+            }),
           }),
         ]),
       )
