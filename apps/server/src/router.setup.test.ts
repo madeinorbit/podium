@@ -8,7 +8,7 @@ import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { type ParentRequest, setParentControlLink } from '@podium/runtime/parent-control'
 import { confirmSetupEnrollment, prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import { desktopUpdaterEndpoint, InstanceService } from './modules/instance/service'
 import { appRouter } from './router'
@@ -54,12 +54,14 @@ function installSetupParent() {
 
 /**
  * Every registry a test here made. They keep timers of their own (machine availability,
- * among others), so they are disposed when the file ends, before its stores close; a
- * timer over a closed store would reject with nobody awaiting it (POD-6994).
+ * among others), so each test disposes them before closing its stores. Keeping
+ * them until file end exhausted the shared Postgres connection budget.
  */
 const opened: SessionRegistry[] = []
-afterAll(async () => {
+const openedStores: Awaited<ReturnType<typeof openTestStore>>[] = []
+afterEach(async () => {
   for (const registry of opened.splice(0)) await registry.dispose()
+  for (const store of openedStores.splice(0)) await store.close()
 })
 
 async function makeHarness(
@@ -75,6 +77,7 @@ async function makeHarness(
     ':memory:',
     capabilities.hostMachine ? readOrCreateLocalMachineId() : null,
   )
+  openedStores.push(store)
   const { credentials } = await openTestIdentity(store)
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
@@ -124,6 +127,7 @@ async function activationHarness(opts: {
   handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
 }) {
   const store = await openTestStore(':memory:', readOrCreateLocalMachineId())
+  openedStores.push(store)
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     installationId: 'setup-test-installation',
@@ -284,6 +288,7 @@ describe('setup tRPC', () => {
   it('a URL written by setup.complete prods the Connect publisher, and only when it changed (POD-4640)', async () => {
     installSetupParent()
     const store = await openTestStore(':memory:', readOrCreateLocalMachineId())
+    openedStores.push(store)
     const registry = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       installationId: 'setup-test-installation',
