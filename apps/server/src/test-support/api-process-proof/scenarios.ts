@@ -79,6 +79,7 @@ import {
   WorkspaceDriver,
 } from '../many-workspaces/driver'
 import {
+  checkShutdown,
   hardware,
   inBatches,
   check as recordCheck,
@@ -482,7 +483,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
   }
 }
 
-async function stopRig(rig: Rig): Promise<void> {
+export async function stopRig(rig: Rig): Promise<void> {
   for (const driver of rig.drivers) {
     driver.daemon.keepLinked = false
     driver.client.keepOpen = false
@@ -492,9 +493,9 @@ async function stopRig(rig: Rig): Promise<void> {
   await rig.secondDaemon?.disconnect().catch(() => undefined)
   await rig.router.close()
   for (const entry of rig.cluster.processes) entry.signal('SIGCONT')
-  await rig.cluster.stopAll()
+  const stops = await rig.cluster.stopAll()
   const left = rig.cluster.leftovers()
-  check('end', left.length === 0, `processes left: ${left.length}`)
+  checkShutdown(`${enginePrefix}end`, stops, left)
   await (rig as { close?: () => Promise<void> }).close?.()
   if (rig.database) {
     if (rig.copy) await dropPg(rig.copy).catch(() => undefined)
@@ -1142,7 +1143,7 @@ async function scenario3(rig: Rig): Promise<void> {
       for (const write of chain) {
         sent += 1
         if (sent === 100) {
-          victim.signal('SIGKILL')
+          victim.killIntentionally('API proof 3: API process failure under load')
           void victim.exited.then(() => rig.refreshPools())
         }
         await send(write)
@@ -1253,7 +1254,7 @@ async function scenario4(rig: Rig): Promise<void> {
     }),
   )
   await delay(1_000)
-  victim.signal('SIGKILL')
+  victim.killIntentionally('API proof 4: machine process failover under load')
   await victim.exited
   await rig.refreshPools()
   // While no machine process holds it: reads (a), stops that create commands (c), a machine
@@ -1432,7 +1433,8 @@ async function scenario5(rig: Rig): Promise<void> {
   // Everything at once: SIGKILL, as a host losing power does, to every process of the run (the
   // self-hosted server's children too).
   for (const process of rig.cluster.processes.filter((entry) => entry.running()))
-    process.signal('SIGKILL')
+    process.killIntentionally('API proof 5: whole-deployment crash')
+  // Self-hosted children are not separate Cluster entries; their parent records this crash.
   for (const pid of rig.cluster.leftovers()) {
     try {
       globalThis.process.kill(pid, 'SIGKILL')
@@ -1621,7 +1623,8 @@ async function scenario7(rig: Rig, root: string): Promise<void> {
   } finally {
     await refDriver.client.disconnect().catch(() => undefined)
     await refRouter.close()
-    await refCluster.stopAll()
+    const stops = await refCluster.stopAll()
+    checkShutdown(`${enginePrefix}7_reference_end`, stops, refCluster.leftovers())
   }
 }
 
