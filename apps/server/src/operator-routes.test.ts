@@ -6,7 +6,7 @@ import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { PerfSnapshot } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { perfSnapshot } from './modules/perf/queries'
 import { PerfRegistry } from './modules/perf/registry'
@@ -95,6 +95,41 @@ function app(events: string[] = [], lifecycle = NO_LIFECYCLE): Hono {
 }
 
 describe('the operator routes', () => {
+  it('reads process diagnostics only after operator authentication', async () => {
+    for (const legacy of [false, true]) {
+      const diagnostics = vi.fn(async () => ({
+        process: { holderId: 'private-holder' },
+        components: { backgroundWorker: { state: 'running' } },
+      }))
+      const routes = new Hono()
+      registerOperatorRoutes(routes, {
+        ...(legacy ? { token: TOKEN } : { tokens: [{ id: 'op_1', token: TOKEN }] }),
+        holderId: 'private-holder',
+        hosts: hosts([]),
+        lifecycle: NO_LIFECYCLE,
+        diagnostics,
+      })
+      for (const token of [undefined, 'wrong']) {
+        const response = await routes.request('/operator/version', {
+          headers: token ? { authorization: `Bearer ${token}` } : {},
+        })
+        expect(response.status).toBe(401)
+        expect(response.headers.get('cache-control')).toBe('no-store')
+      }
+      expect(diagnostics).not.toHaveBeenCalled()
+      const response = await routes.request('/operator/version', {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      expect(await response.json()).toEqual({
+        process: { holderId: 'private-holder' },
+        components: { backgroundWorker: { state: 'running' } },
+      })
+      expect(diagnostics).toHaveBeenCalledTimes(1)
+    }
+  })
+
   it('keeps the old shared token read-only', async () => {
     const routes = new Hono()
     registerOperatorRoutes(routes, {

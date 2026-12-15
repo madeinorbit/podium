@@ -179,8 +179,34 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(server.hosts.data.loaded(A)).toBeDefined()
     })
 
+    it('serves process and runtime diagnostics only to the operator', async () => {
+      expect((await operator('/operator/version', {}, null)).status).toBe(401)
+      expect((await operator('/operator/version', {}, 'wrong')).status).toBe(401)
+      const response = await operator('/operator/version')
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('no-store')
+      const body = await response.json()
+      expect(typeof body.process.holderId).toBe('string')
+      expect(body.runtime).toBeDefined()
+      expect(body.components).toBeDefined()
+    })
+
     it('keeps the figures off /version', async () => {
-      const text = await (await fetch(`${origin()}/version`)).text()
+      const response = await fetch(`${origin()}/version`)
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      expect(
+        Object.keys(body)
+          .filter((key) => !['web', 'mobileWeb', 'sourceDigest', 'appUrl'].includes(key))
+          .sort(),
+      ).toEqual([
+        'appVersion',
+        'instanceId',
+        'minSupportedVersion',
+        'wireSchemaDigest',
+        'wireVersion',
+      ])
+      const text = JSON.stringify(body)
       for (const absent of [A, B, 'statementsLastMinute', 'entries', 'wallMs'])
         expect(text).not.toContain(absent)
     })

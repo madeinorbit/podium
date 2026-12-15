@@ -194,7 +194,12 @@ import {
 } from './modules/updates/prebuilt-daemon-release'
 import { DEV_FEED_ROUTE } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
-import { operatorTokenFor, operatorTokensFor, registerOperatorRoutes } from './operator-routes'
+import {
+  operatorTokenFor,
+  operatorTokensFor,
+  type ProcessDiagnostics,
+  registerOperatorRoutes,
+} from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import { pluginJobs } from './plugin-jobs'
@@ -457,6 +462,8 @@ export function shouldAdvertiseLocalSetupDefault(
 export function registerVersionRoute(
   app: Hono,
   deps: {
+    /** Hosted anonymous probes expose build identity only. */
+    hosted?: boolean
     /** Deployment identity resolved once by the process entry point. */
     instanceId: string
     /** Process-only runtime figures, computed on demand. */
@@ -464,7 +471,7 @@ export function registerVersionRoute(
     /**
      * THIS PROCESS'S TOTALS (POD-8102, design point 19): its holder id, its data and live hosts'
      * counts (live null without the `machine` role) and how many registries it has built since
-     * it started. Never a workspace id: `/version` is unbound and unauthenticated.
+     * it started. Hosted processes expose these only through the operator routes.
      */
     processTotals?: () => {
       readonly holderId: string
@@ -592,7 +599,7 @@ export function registerVersionRoute(
      */
     liveVersion?: () => Promise<RelayedLiveVersion | undefined>
   },
-): void {
+): () => Promise<ProcessDiagnostics> {
   /**
    * WHAT THIS SERVER IS SERVING, LOGGED WHEN IT MOVES (POD-3224, question 11).
    *
@@ -636,14 +643,37 @@ export function registerVersionRoute(
     })
   }
 
-  app.get('/version', async (c) => {
-    const relayed = deps.liveVersion ? await deps.liveVersion() : undefined
-    let target: UpdateTarget | undefined
-    try {
-      target = deps.liveVersion ? relayed?.target : await deps.updateTarget?.()
-    } catch {
-      target = undefined
+  const diagnostics = async (
+    daemonConnected = deps.daemonConnected?.(),
+  ): Promise<ProcessDiagnostics> => {
+    const backgroundWorker = deps.backgroundWorker?.()
+    const sync = deps.sync?.()
+    const machine = deps.machine?.()
+    const health = await deps.runtimeHealth?.()
+    return {
+      ...(deps.processTotals
+        ? { process: { ...deps.processTotals(), ...(health ? { load: health.load } : {}) } }
+        : {}),
+      ...(health ? { runtime: health.runtime } : {}),
+      components: {
+        // Named as the operator reads it: "background worker", with its state and restarts.
+        ...(backgroundWorker ? { backgroundWorker } : {}),
+        // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
+        ...(sync ? { sync } : {}),
+        // The machine child: its state, restarts and the live sockets relayed to it.
+        ...(machine ? { machine } : {}),
+        ...(daemonConnected === undefined
+          ? {}
+          : {
+              daemon: {
+                state: daemonConnected ? ('connected' as const) : ('disconnected' as const),
+              },
+            }),
+      },
     }
+  }
+
+  app.get('/version', async (c) => {
     let mobileWeb: MobileWebIdentity | undefined
     try {
       mobileWeb = deps.mobileWeb?.()
@@ -656,56 +686,49 @@ export function registerVersionRoute(
     } catch {
       web = undefined
     }
+    const appVersion = deps.appVersion?.() ?? process.env.PODIUM_APP_VERSION ?? 'dev'
+    const build = {
+      wireVersion: CLIENT_WIRE_VERSION,
+      minSupportedVersion: MIN_CLIENT_WIRE_VERSION,
+      wireSchemaDigest: wireSchemaDigest(),
+      appVersion,
+      ...(mobileWeb?.present ? { mobileWeb } : {}),
+      ...(web ? { web } : {}),
+    }
+    if (deps.hosted) {
+      const sourceDigest = deps.sourceDigest?.()
+      const appUrl = deps.appUrl?.()
+      noteServed(appVersion, sourceDigest, web, mobileWeb)
+      return c.json({
+        ...build,
+        // Pairing and mobile handoff require this public identity before sign-in.
+        instanceId: deps.instanceId,
+        // Keep served-asset repair and split-host startup metadata anonymous.
+        ...(sourceDigest ? { sourceDigest } : {}),
+        ...(appUrl ? { appUrl } : {}),
+      })
+    }
+    const relayed = deps.liveVersion ? await deps.liveVersion() : undefined
+    let target: UpdateTarget | undefined
+    try {
+      target = deps.liveVersion ? relayed?.target : await deps.updateTarget?.()
+    } catch {
+      target = undefined
+    }
     const sourceDigest = deps.sourceDigest?.()
     const stableLink = await deps.stableLink?.()
-    noteServed(
-      deps.appVersion?.() ?? process.env.PODIUM_APP_VERSION ?? 'dev',
-      sourceDigest,
-      web,
-      mobileWeb,
-    )
+    noteServed(appVersion, sourceDigest, web, mobileWeb)
     const daemonConnected = deps.liveVersion
       ? relayed?.daemonConnected === true
       : deps.daemonConnected
         ? deps.daemonConnected() === true
         : undefined
     const feedScoping = deps.visibilityGrade?.()
-    const backgroundWorker = deps.backgroundWorker?.()
-    const sync = deps.sync?.()
-    const machine = deps.machine?.()
-    const health = await deps.runtimeHealth?.()
-    const components = {
-      // Named as the operator reads it: "background worker", with its state and restarts.
-      ...(backgroundWorker ? { backgroundWorker } : {}),
-      // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
-      ...(sync ? { sync } : {}),
-      // The machine child: its state, restarts and the live sockets relayed to it.
-      ...(machine ? { machine } : {}),
-      ...(daemonConnected === undefined
-        ? {}
-        : {
-            daemon: {
-              state: daemonConnected ? ('connected' as const) : ('disconnected' as const),
-            },
-          }),
-    }
     return c.json({
-      wireVersion: CLIENT_WIRE_VERSION,
-      minSupportedVersion: MIN_CLIENT_WIRE_VERSION,
-      /**
-       * Structural fingerprint of this server's message schemas. Alongside the
-       * wire version, it lets clients report build drift without treating it as
-       * a hard compatibility decision.
-       */
-      wireSchemaDigest: wireSchemaDigest(),
-      appVersion: deps.appVersion?.() ?? process.env.PODIUM_APP_VERSION ?? 'dev',
+      ...build,
       ...(sourceDigest ? { sourceDigest } : {}),
       ...(deps.installKind ? { installKind: deps.installKind() } : {}),
       instanceId: deps.instanceId,
-      ...(deps.processTotals
-        ? { process: { ...deps.processTotals(), ...(health ? { load: health.load } : {}) } }
-        : {}),
-      ...(health ? { runtime: health.runtime } : {}),
       ...(deps.installationId ? { installationId: deps.installationId } : {}),
       ...(deps.installationId && deps.installationPublicKey
         ? { installationPublicKey: deps.installationPublicKey }
@@ -714,12 +737,11 @@ export function registerVersionRoute(
       ...(stableLink ? { stableLink } : {}),
       ...(feedScoping ? { feedScoping } : {}),
       ...(daemonConnected === undefined ? {} : { daemonConnected }),
-      components,
+      ...(await diagnostics(daemonConnected)),
       ...(target ? { target } : {}),
-      ...(mobileWeb?.present ? { mobileWeb } : {}),
-      ...(web ? { web } : {}),
     })
   })
+  return () => diagnostics()
 }
 
 /**
@@ -1721,43 +1743,6 @@ async function bootServer(
   const supportStaff = supportStaffOf(opts.plugins)
   const operatorToken = operatorTokenFor(capabilities.mode, process.env)
   const operatorTokens = operatorTokensFor(capabilities.mode, process.env)
-  if (operatorToken !== undefined || operatorTokens.length > 0) {
-    registerOperatorRoutes(app, {
-      token: operatorToken,
-      tokens: operatorTokens,
-      holderId,
-      lifecycle: database.workspaceLifecycle,
-      // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
-      supportGrants: operatorSupportGrants(process.env, dataHost, supportStaff),
-      lifecycleHealth: {
-        figures: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
-        diagnostics: () => database.lifecycleHealthDiagnostics(),
-      },
-      hosts: {
-        data: dataHost,
-        ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
-        ...(liveHost
-          ? {
-              live: {
-                figures: () => liveHost.figures(),
-                drain: (id, reason) => liveHost.drain(id, reason),
-                liveFigures: (id) => {
-                  const loaded = liveHost.loaded(id)
-                  if (!loaded) return undefined
-                  const sockets = loaded.sockets.counts()
-                  return {
-                    clientSockets: sockets.clients,
-                    daemonLinks: sockets.daemons,
-                    sessionsInMemory: loaded.registry.sessionsInMemory(),
-                  }
-                },
-              },
-            }
-          : {}),
-      },
-    })
-    started.add('operator.routes')
-  }
   // THE CLOUD CONTROL PLANE'S END REPORTS (POD-8516, modules/cloud/operation-ended-route.ts):
   // only with a callback token; unbound (the edge's `/internal/` row), the report names its
   // workspace.
@@ -1837,9 +1822,10 @@ async function bootServer(
   // the one being served (apps/web/src/lib/served-assets.ts). With the UI on its
   // own host that question crosses an origin, so the answer needs CORS.
   app.use('/version', cors())
-  registerVersionRoute(app, {
+  const versionDiagnostics = registerVersionRoute(app, {
+    hosted,
     runtimeHealth: async () => {
-      const snapshot = await runtimeHealth.snapshot()
+      const snapshot = hosted ? await runtimeHealth.diagnostics() : await runtimeHealth.snapshot()
       await runtimeHealth.summary(snapshot)
       return snapshot
     },
@@ -1904,6 +1890,44 @@ async function bootServer(
           ...(api ? { visibilityGrade: () => api.services.funnel.visibilityGrade() } : {}),
         }),
   })
+  if (operatorToken !== undefined || operatorTokens.length > 0) {
+    registerOperatorRoutes(app, {
+      token: operatorToken,
+      tokens: operatorTokens,
+      holderId,
+      diagnostics: versionDiagnostics,
+      lifecycle: database.workspaceLifecycle,
+      // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
+      supportGrants: operatorSupportGrants(process.env, dataHost, supportStaff),
+      lifecycleHealth: {
+        figures: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
+        diagnostics: () => database.lifecycleHealthDiagnostics(),
+      },
+      hosts: {
+        data: dataHost,
+        ...(machineQueryPipe ? { pipeInFlight: machineQueryPipe.pipe.inFlight } : {}),
+        ...(liveHost
+          ? {
+              live: {
+                figures: () => liveHost.figures(),
+                drain: (id, reason) => liveHost.drain(id, reason),
+                liveFigures: (id) => {
+                  const loaded = liveHost.loaded(id)
+                  if (!loaded) return undefined
+                  const sockets = loaded.sockets.counts()
+                  return {
+                    clientSockets: sockets.clients,
+                    daemonLinks: sockets.daemons,
+                    sessionsInMemory: loaded.registry.sessionsInMemory(),
+                  }
+                },
+              },
+            }
+          : {}),
+      },
+    })
+    started.add('operator.routes')
+  }
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)
   // differs from the local server — same cross-origin case as /trpc. Without CORS the fetch is
   // blocked and SetupGate's catch() silently skips onboarding. Must precede the route handler.

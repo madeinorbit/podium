@@ -1,6 +1,8 @@
 /**
  * THE DEPLOYMENT OPERATOR'S VIEW OF ONE PROCESS (POD-8104; design POD-8084, task 5b, DESIGN 6).
  *
+ * - `GET /operator/version`: process totals, runtime health (sampled at most every 5 s) and
+ *   component health. Anonymous hosted `/version` contains build identity only.
  * - `GET /operator/workspaces`: per workspace this process has loaded (live or data) or did work
  *   for, what it holds and what it did: client sockets, daemon links, holds by reason, sessions
  *   held in memory, load duration, calls in flight and busy answers on the internal pipe,
@@ -48,6 +50,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createLogger } from '@podium/logger'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { Hono } from 'hono'
+import type { RuntimeHealthSnapshot } from './runtime-health'
 import type { StoreDatabase } from './store'
 import {
   type EntryFigures,
@@ -170,11 +173,19 @@ export interface OperatorHosts {
   }
 }
 
+export interface ProcessDiagnostics {
+  readonly process?: object
+  readonly runtime?: RuntimeHealthSnapshot['runtime']
+  readonly components: object
+}
+
 export interface OperatorRouteDeps {
   readonly token?: string | undefined
   readonly tokens?: readonly OperatorToken[] | undefined
   readonly hosts: OperatorHosts
-  /** The process's holder id, as `/version` reports it. */
+  /** Process-only diagnostics, read after operator authentication. */
+  readonly diagnostics?: () => Promise<ProcessDiagnostics>
+  /** The process's holder id. */
   readonly holderId: string
   readonly lifecycleHealth?: {
     figures(): ReturnType<StoreDatabase['lifecycleHealthFigures']>
@@ -321,6 +332,10 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     }
     return await next()
   })
+  if (deps.diagnostics) {
+    const diagnostics = deps.diagnostics
+    app.get('/operator/version', async (c) => c.json(await diagnostics()))
+  }
   app.get('/operator/workspaces', async (c) => {
     const figures = operatorWorkspaceFigures(deps.hosts)
     const states = await deps.lifecycle.statesOf?.(figures.map((entry) => entry.workspaceId))

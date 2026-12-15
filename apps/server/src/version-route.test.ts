@@ -1,7 +1,7 @@
 import type { MobileWebIdentity } from '@podium/protocol'
-import { MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { Hono } from 'hono'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { liveCensus } from './live/live-census'
 import { ProcessRuntimeHealth } from './runtime-health'
 import { registerVersionRoute } from './server'
@@ -71,8 +71,14 @@ describe('GET /version', () => {
       processTotals: () => ({
         holderId: 'private-holder',
         dataHost: {
-          loaded: 1, loading: 0, draining: 0, loadsRunning: 0,
-          loadsQueued: 0, loads: 1, drops: 0, refusals: {},
+          loaded: 1,
+          loading: 0,
+          draining: 0,
+          loadsRunning: 0,
+          loadsQueued: 0,
+          loads: 1,
+          drops: 0,
+          refusals: {},
         },
         liveHost: null,
         registriesConstructed: 1,
@@ -94,6 +100,9 @@ describe('GET /version', () => {
           minSupportedVersion: MIN_CLIENT_WIRE_VERSION,
           wireSchemaDigest: expect.any(String),
           appVersion: '1.2.3',
+          instanceId: 'private-instance',
+          sourceDigest: 'private-source',
+          appUrl: 'https://app.example.com',
           web: { present: true, digest: 'web-build' },
           mobileWeb: { present: true, digest: 'phone-build' },
         })
@@ -101,6 +110,84 @@ describe('GET /version', () => {
     } finally {
       health.close()
       await store.close()
+    }
+  })
+
+  it('never evaluates private providers for hosted build probes', async () => {
+    const privateRead = vi.fn(() => {
+      throw new Error('private provider called')
+    })
+    const app = new Hono()
+    registerVersionRoute(app, {
+      hosted: true,
+      instanceId: 'private-instance',
+      runtimeHealth: privateRead,
+      processTotals: privateRead,
+      stableLink: privateRead,
+      visibilityGrade: privateRead,
+      updateTarget: privateRead,
+      installKind: privateRead,
+      daemonConnected: privateRead,
+      backgroundWorker: privateRead,
+      sync: privateRead,
+      machine: privateRead,
+      liveVersion: privateRead,
+    })
+    const response = await app.request('/version')
+    expect(response.status).toBe(200)
+    expect(Object.keys(await response.json()).sort()).toEqual([
+      'appVersion',
+      'instanceId',
+      'minSupportedVersion',
+      'wireSchemaDigest',
+      'wireVersion',
+    ])
+    expect(privateRead).not.toHaveBeenCalled()
+  })
+
+  it('coalesces operator runtime samples for five seconds and refreshes on expiry', async () => {
+    let now = 0
+    const jobLag = vi.fn(async () => [])
+    const commandAge = vi.fn(async () => [])
+    const health = new ProcessRuntimeHealth({
+      jobLag,
+      commandAge,
+      now: () => now,
+      live: () => ({ liveWorkspaces: 1, sessionsInMemory: 2 }),
+    })
+    try {
+      const [first, concurrent] = await Promise.all([health.diagnostics(), health.diagnostics()])
+      expect(concurrent).toBe(first)
+      now = 4999
+      expect(await health.diagnostics()).toBe(first)
+      expect(jobLag).toHaveBeenCalledTimes(1)
+      expect(commandAge).toHaveBeenCalledTimes(1)
+      now = 5000
+      expect(await health.diagnostics()).not.toBe(first)
+      expect(jobLag).toHaveBeenCalledTimes(2)
+      expect(commandAge).toHaveBeenCalledTimes(2)
+    } finally {
+      health.close()
+    }
+  })
+
+  it('retries an operator sample after a failed fill', async () => {
+    const live = vi
+      .fn(() => ({ liveWorkspaces: 0, sessionsInMemory: 0 }))
+      .mockImplementationOnce(() => {
+        throw new Error('sample failed')
+      })
+    const health = new ProcessRuntimeHealth({
+      jobLag: async () => [],
+      commandAge: async () => [],
+      live,
+    })
+    try {
+      await expect(health.diagnostics()).rejects.toThrow('sample failed')
+      expect((await health.diagnostics()).load.liveWorkspaces).toBe(0)
+      expect(live).toHaveBeenCalledTimes(2)
+    } finally {
+      health.close()
     }
   })
 

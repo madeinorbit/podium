@@ -171,6 +171,8 @@ export interface RuntimeHealthSources {
  * no JavaScript timer. Summary calls from multiple runners and reads coalesce per process.
  */
 export class ProcessRuntimeHealth {
+  /** One process-wide diagnostic sample; no workspace keys or stored rows. Expires after 5 s. */
+  private diagnosticSample?: { until: number; value: Promise<RuntimeHealthSnapshot> }
   private elapsed = new DurationHistogram()
   private readonly delay = monitorEventLoopDelay({ resolution: 20 })
   private readonly now: () => number
@@ -229,6 +231,22 @@ export class ProcessRuntimeHealth {
     }
   }
 
+  /** Reuse the expensive aggregate reads for operator probes, including simultaneous reads. */
+  async diagnostics(): Promise<RuntimeHealthSnapshot> {
+    if (this.diagnosticSample && this.now() < this.diagnosticSample.until)
+      return await this.diagnosticSample.value
+    const sample = { until: Number.POSITIVE_INFINITY, value: this.snapshot() }
+    this.diagnosticSample = sample
+    try {
+      const answer = await sample.value
+      sample.until = this.now() + 5000
+      return answer
+    } catch (error) {
+      this.diagnosticSample = undefined
+      throw error
+    }
+  }
+
   /** Called by an existing process cadence; never starts a timer. */
   async summary(snapshot?: RuntimeHealthSnapshot): Promise<void> {
     const now = this.now()
@@ -248,6 +266,7 @@ export class ProcessRuntimeHealth {
   }
 
   close(): void {
+    this.diagnosticSample = undefined
     this.delay.disable()
   }
 
