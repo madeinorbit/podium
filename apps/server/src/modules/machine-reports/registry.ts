@@ -14,7 +14,7 @@
  * - `afterCommit(result, body, ctx)`: what follows from the saved report (broadcasts, reactions,
  *   events), once the transaction committed. Not run for a report whose apply failed.
  *
- * A VALUE kind may further give (POD-8012), each run in the batch's transaction:
+ * A VALUE kind declares (POD-8012, POD-8225), each run in the batch's transaction:
  * - `key(body)`: required; the daemon's value key, for both values and removals. The mechanism
  *   records the last successfully applied report per key so a parked replay cannot replace it.
  * - `applyMany(bodies, ctx)` INSTEAD of `apply`: the mechanism hands it the longest run of

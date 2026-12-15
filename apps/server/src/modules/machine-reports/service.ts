@@ -32,7 +32,10 @@
  *   mark) is applied in number order and gets the machine's epoch in its context. When the batch
  *   transaction fails, each unit gets its own transaction, and a failing run is parked whole. A
  *   parked removal or mark keeps its mark in the parked body (`{"$mark": …}`); a parked mark is
- *   applied again only in the epoch it was made in.
+ *   applied again only in the epoch it was made in. Every successful value or removal also
+ *   stamps its key with the report epoch and number in the same transaction. A parked value or
+ *   removal is dropped if that key has a newer stamp or the machine started a new epoch;
+ *   event reports remain owed. Every replay rechecks its parked row under the write lock.
  * - THE SESSIONS of a batch are made resident and their write turns held around its
  *   transaction (`SessionMachineReports.hold`), so a session write queued elsewhere cannot wait
  *   for the batch while the batch waits for it.

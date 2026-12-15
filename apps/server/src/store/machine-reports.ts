@@ -1,7 +1,8 @@
 // workspace-scoped (POD-6959)
 /**
  * Machine reports (POD-7725; ADR 15 D4, D6): each machine's report epoch and "saved through" in
- * `machine_report_heads`, and the reports whose apply failed in `machine_reports_parked`. Pure
+ * `machine_report_heads`, the last applied value per key in `machine_report_values`, and the
+ * reports whose apply failed in `machine_reports_parked`. Pure
  * persistence; the handshake, the batch apply and the kinds live in `modules/machine-reports/`.
  */
 
