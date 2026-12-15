@@ -21,6 +21,7 @@
  */
 
 import { z } from 'zod'
+import { MachineIdField } from '../ids/brands'
 import { deviceIdSchema } from '../ids/device-id'
 import { defineMachine } from '../state-machine'
 import type { AutomationRunWire } from './automation'
@@ -169,7 +170,7 @@ export const EffectRecordWire = z.object({
    * status. Absent: a server executor does it. A client app derives "waiting for <machine>
    * (offline)" from this machine's online value while the record is `pending`.
    */
-  machineId: z.string().optional(),
+  machineId: MachineIdField.optional(),
   createdBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
