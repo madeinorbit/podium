@@ -148,7 +148,7 @@ it('uses constant indexed reads and writes regardless of the number of sealed cr
   const changed = await countStatements(store, () => rewrapWorkspaceVaultKey(queries, provider))
   expect(changed.result).toBe(true)
   expect(changed.statements).toBe(2)
-  await store.vault.load()
+  await store.vault.status()
   for (let i = 0; i < 25; i++) {
     const credential = await store.credentials.insert({
       ownerUserId: asUserId('user:rotation'),
