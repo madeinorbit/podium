@@ -170,3 +170,83 @@ describe('podiumCors with an allowed origin', () => {
     expect(refusals).toEqual([])
   })
 })
+
+
+describe('hosted HTTP origins', () => {
+  const allowed = new Set(['https://app.example'])
+  const localOrigins = [
+    'http://localhost:5173',
+    'https://localhost:9',
+    'http://127.0.0.1:5173',
+    'http://[::1]:5173',
+    'tauri://localhost',
+    'http://tauri.localhost',
+  ]
+
+  test.each(localOrigins)('refuses implicit local trust for %s', (origin) => {
+    expect(httpOriginVerdict(origin, 'api.example', allowed, 'hosted')).toBe('not-allowed')
+    expect(isAllowedHttpOrigin(origin, 'api.example', allowed, 'hosted')).toBe(false)
+  })
+
+  test('keeps explicit allowed origins and the same host', () => {
+    expect(httpOriginVerdict('https://app.example', 'api.example', allowed, 'hosted')).toBe(
+      'allowed',
+    )
+    expect(httpOriginVerdict('https://api.example', 'api.example:8080', allowed, 'hosted')).toBe(
+      'allowed',
+    )
+    expect(
+      httpOriginVerdict(
+        'http://localhost:5173',
+        'api.example',
+        new Set(['http://localhost:5173']),
+        'hosted',
+      ),
+    ).toBe('allowed')
+    expect(httpOriginVerdict('http://app.example', 'api.example', allowed, 'hosted')).toBe(
+      'not-allowed',
+    )
+  })
+
+  test.each(['POST', 'OPTIONS'])('%s does not reflect loopback or Tauri origins', async (method) => {
+    const refusals: string[] = []
+    const app = new Hono()
+    app.use(
+      '/trpc/*',
+      podiumCors({
+        mode: 'hosted',
+        allowed,
+        onRefused: ({ origin }) => refusals.push(origin ?? ''),
+      }),
+    )
+    app.post('/trpc/x', (c) => c.json({ ok: true }))
+    for (const origin of localOrigins) {
+      const res = await app.request('https://api.example/trpc/x', {
+        method,
+        headers: {
+          host: 'api.example',
+          origin,
+          'access-control-request-method': 'POST',
+        },
+      })
+      expect(res.headers.get('access-control-allow-origin'), origin).toBeNull()
+    }
+    expect(refusals).toEqual(localOrigins)
+  })
+
+  test.each(['POST', 'OPTIONS'])('%s reflects the configured app with credentials', async (method) => {
+    const app = new Hono()
+    app.use('/trpc/*', podiumCors({ mode: 'hosted', allowed }))
+    app.post('/trpc/x', (c) => c.json({ ok: true }))
+    const res = await app.request('https://api.example/trpc/x', {
+      method,
+      headers: {
+        host: 'api.example',
+        origin: 'https://app.example',
+        'access-control-request-method': 'POST',
+      },
+    })
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://app.example')
+    expect(res.headers.get('access-control-allow-credentials')).toBe('true')
+  })
+})
