@@ -12,12 +12,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gateOpencodeVersion, OPENCODE_VERSION_PROBE_TIMEOUT_MS } from '@podium/harness/driver/host'
 import { asMachineId, asMutationId, firstAdminMemberId } from '@podium/model'
-import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { startDaemon } from '../../apps/daemon/src/daemon'
 import { getMachineCommand } from '../../apps/server/src/modules/machine-commands'
 import { createInterruptCommand } from '../../apps/server/src/modules/sessions/interrupt-command'
+import type { DeliveryOutcomeEvent } from '../../apps/server/src/modules/sessions/inbox'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 import { seedOpencodeLogin } from './opencode-login'
@@ -153,11 +153,15 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
     })
 
     const sessions = srv.registry.live.sessions
-    const gateway = sessions.runtimeGateway
-    const deliveries: Extract<RuntimeEvent, { t: 'delivery' }>[] = []
-    const stopEvents = gateway.onEvent((_sessionId, event) => {
-      if (event.t === 'delivery') deliveries.push(event)
-    })
+    // Delivery reports settle inbox rows outside the activity stream (POD-4796).
+    const deliveries: DeliveryOutcomeEvent[] = []
+    const applyDelivery = sessions.inbox.deliveryOutcome.bind(sessions.inbox)
+    const deliveryObserver = vi
+      .spyOn(sessions.inbox, 'deliveryOutcome')
+      .mockImplementation(async (sessionId, event) => {
+        await applyDelivery(sessionId, event)
+        deliveries.push(event)
+      })
     const interactions = srv.registry.services.interactions
 
     try {
@@ -251,7 +255,7 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
         'park command result',
       )
     } finally {
-      stopEvents()
+      deliveryObserver.mockRestore()
       await daemon.close({ reapSessions: true })
       await srv.close()
       rmSync(tmp, { recursive: true, force: true })
