@@ -34,7 +34,7 @@ describe('outbox write path e2e (live server)', () => {
       skipSyncWorkerForTests: true,
       port: 0,
     })
-    await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'] })
+    await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'], linkRows: 'process' })
     trpc = createTRPCClient<AppRouter>({
       links: [
         httpBatchLink({
@@ -54,7 +54,7 @@ describe('outbox write path e2e (live server)', () => {
     const mutationId = `msg_${randomUUID()}`
     const cwd = mkdtempSync(join(tmpdir(), 'podium-outbox-e2e-cwd-'))
     tmpDirs.push(cwd)
-    await attachHostDaemon(server.registry, () => {}, { repos: [cwd, '/repo'] })
+    await attachHostDaemon(server.registry, () => {}, { repos: [cwd, '/repo'], linkRows: 'process' })
     // The create answers before its start runs (POD-8365): follow it to the spawned session.
     const { sessionId } = await followStart(
       server.registry,

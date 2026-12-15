@@ -18,7 +18,7 @@ import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../live/relay'
-import { holdInProcessLink, withSessionRuns } from './host-daemon'
+import { holdInProcessLink, waitForProcessLinkRow, withSessionRuns } from './host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from './machine-reports'
 
 /**
@@ -98,13 +98,7 @@ export async function attachDaemonWithInventory(
   registry.daemonLinks.connected(asMachineId(machineId), opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
   if (opts.linkRows === 'process') {
-    const deadline = Date.now() + 5_000
-    for (;;) {
-      const row = await registry.sessionStore.machineLinks.of(asMachineId(machineId))
-      if (row && row.address !== 'in-process') break
-      if (Date.now() >= deadline) throw new Error('the server never published its daemon link row')
-      await new Promise((resolve) => setTimeout(resolve, 10))
-    }
+    await waitForProcessLinkRow(registry, asMachineId(machineId))
   } else {
     await holdInProcessLink(registry, asMachineId(machineId))
   }

@@ -74,6 +74,20 @@ export async function holdInProcessLink(
   await links.hold(machineId, IN_PROCESS_HOLDER, IN_PROCESS_HOLDER, Date.now())
 }
 
+/** A booted server publishes its routable pipe address after a link attaches. */
+export async function waitForProcessLinkRow(
+  registry: SessionRegistry,
+  machineId: MachineId,
+): Promise<void> {
+  const deadline = Date.now() + 5_000
+  for (;;) {
+    const row = await registry.sessionStore.machineLinks.of(machineId)
+    if (row && row.address !== IN_PROCESS_HOLDER) return
+    if (Date.now() >= deadline) throw new Error('the server never published its daemon link row')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
 /** Delete the rows of every in-process link, as a clean stop of their server would. */
 export async function releaseInProcessLinks(store: SessionStore): Promise<void> {
   await store.machineLinks.releaseAll(IN_PROCESS_HOLDER)
@@ -91,6 +105,8 @@ export async function attachHostDaemon(
     caps?: readonly string[]
     /** How the server judged its connection. Default: never leaves the computer. */
     link?: DaemonLink
+    /** A booted server owns its routable link row; a lone registry needs a fixture row. */
+    linkRows?: 'process'
     /**
      * The daemon runs every `session.run` command it is handed (POD-7680), its process start
      * reaching `transport` as `spawn`. `false`: the test plays each run itself.
@@ -130,7 +146,8 @@ export async function attachHostDaemon(
   // The socket accept path records the link before the attach; so does this.
   registry.daemonLinks.connected(machineId, opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
-  await holdInProcessLink(registry, machineId)
+  if (opts.linkRows === 'process') await waitForProcessLinkRow(registry, machineId)
+  else await holdInProcessLink(registry, machineId)
   // A daemon that runs machine commands states its mark, so the server hands them over.
   if (caps.includes(CAP_MACHINE_COMMANDS_V1)) {
     await registry.gateway.routeDaemonFrame(machineId, {
