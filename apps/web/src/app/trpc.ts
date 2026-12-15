@@ -13,6 +13,7 @@ import {
   type ServerConfig,
   type ServerOrigin,
 } from '@podium/client-core/transport'
+import { workspaceCapacityLink } from '@podium/client-core/workspace-capacity'
 import { createLogger } from '@podium/logger'
 import { TRPC_MAX_BATCH_SIZE, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
@@ -83,6 +84,7 @@ export function makeTrpc(httpOrigin: string, options: MakeTrpcOptions = {}): Trp
   // grants full authority to any authenticated /trpc caller (no separate issue credential).
   return createTRPCClient<AppRouter>({
     links: [
+      workspaceCapacityLink<AppRouter>(),
       restartRecoveryLink<AppRouter>({
         base: cookieFetch(base),
         httpOrigin,

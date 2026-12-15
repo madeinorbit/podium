@@ -47,6 +47,35 @@ describe('trpcProcedurePath', () => {
 })
 
 describe('reportingFetch', () => {
+  it('retries a readable workspace capacity refusal through the web client', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          [
+            {
+              error: {
+                message: 'Workspace busy',
+                code: -32029,
+                data: {
+                  code: 'TOO_MANY_REQUESTS',
+                  httpStatus: 429,
+                  refusalCode: 'workspace_http_limit',
+                  retryAfterMs: 1_000,
+                },
+              },
+            },
+          ],
+          { status: 429, headers: { 'Retry-After': '1' } },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json([{ result: { data: {} } }]))
+    await expect(
+      makeTrpc('https://relay.test', { fetch }).settings.viewer.query(),
+    ).resolves.toEqual({})
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('sends a preflighted JSON header on GET queries', async () => {
     const base = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
       Response.json([{ result: { data: {} } }]),

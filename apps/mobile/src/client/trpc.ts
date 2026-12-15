@@ -13,6 +13,7 @@ import {
   type WorkspaceSelector,
   workspaceRequestInit,
 } from '@podium/client-core/transport'
+import { workspaceCapacityLink } from '@podium/client-core/workspace-capacity'
 import { TRPC_MAX_BATCH_SIZE, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink, TRPCClientError } from '@trpc/client'
 import { Platform } from 'react-native'
@@ -196,6 +197,7 @@ export function makeMobileTrpc(
         )
   return createTRPCClient<AppRouter>({
     links: [
+      workspaceCapacityLink<AppRouter>(),
       restartRecoveryLink<AppRouter>({
         base,
         httpOrigin,

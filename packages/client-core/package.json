@@ -5,6 +5,11 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./workspace-capacity": {
+      "@podium/source": "./src/workspace-capacity.ts",
+      "types": "./src/workspace-capacity.ts",
+      "import": "./src/workspace-capacity.ts"
+    },
     "./sync-stream": {
       "@podium/source": "./src/sync-stream/index.ts",
       "types": "./src/sync-stream/index.ts",

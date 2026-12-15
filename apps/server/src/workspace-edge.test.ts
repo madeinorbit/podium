@@ -10,6 +10,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { workspaceCapacityLink } from '@podium/client-core/workspace-capacity'
 import { createIdentityCore, type WorkspaceIdentity } from '@podium/identity'
 import { asSessionId, asUserId, newMemberId, type WorkspaceId } from '@podium/model'
 import {
@@ -19,8 +20,11 @@ import {
 } from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { createTRPCUntypedClient, httpBatchLink } from '@trpc/client'
+import { initTRPC } from '@trpc/server'
+import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import {
   ADMISSION_REFUSALS_BEFORE_BLOCK,
   AdmissionRefusals,
@@ -338,6 +342,7 @@ describe('hosted edge, two workspaces in one database', () => {
       }
       return c.json({ workspace })
     })
+    hono.post('/sync/probe', (c) => c.json({ reached: true }))
     const send = (workspace: 'ws_a' | 'ws_b', hold = false) =>
       hono.request(`${ORIGIN}/trpc/probe${hold ? '?hold=1' : ''}`, {
         method: 'POST',
@@ -355,7 +360,15 @@ describe('hosted edge, two workspaces in one database', () => {
         reached: 8,
       })
       expect(overflow.headers.get('retry-after')).toBe('1')
-      expect(await overflow.json()).toMatchObject({ error: 'workspace_http_limit' })
+      expect(await overflow.json()).toMatchObject({
+        error: { code: -32029, data: { code: 'TOO_MANY_REQUESTS', retryAfterMs: 1_000 } },
+      })
+      const plain = await hono.request(`${ORIGIN}/sync/probe`, {
+        method: 'POST',
+        headers: { 'Podium-Workspace-Id': 'ws_a', cookie: aliceCookie },
+      })
+      expect(plain.status).toBe(429)
+      expect(await plain.json()).toMatchObject({ error: 'workspace_http_limit' })
       const client = createTRPCUntypedClient({
         links: [
           httpBatchLink({
@@ -373,8 +386,18 @@ describe('hosted edge, two workspaces in one database', () => {
         ],
       })
       await expect(client.query('probe')).rejects.toMatchObject({
-        message: 'Unable to transform response from server',
+        message: 'Too many workspace HTTP requests; retry shortly.',
+        data: {
+          code: 'TOO_MANY_REQUESTS',
+          refusalCode: 'workspace_http_limit',
+          retryAfterMs: 1_000,
+        },
       })
+      const batch = await Promise.allSettled([client.query('probe'), client.query('other')])
+      expect(batch).toMatchObject([
+        { status: 'rejected', reason: { data: { path: 'probe', code: 'TOO_MANY_REQUESTS' } } },
+        { status: 'rejected', reason: { data: { path: 'other', code: 'TOO_MANY_REQUESTS' } } },
+      ])
       const other = await send('ws_b')
       expect(other.status).toBe(200)
       expect(await other.json()).toEqual({ workspace: 'ws_b' })
@@ -386,6 +409,78 @@ describe('hosted edge, two workspaces in one database', () => {
     expect(recovered.status).toBe(200)
     await recovered.arrayBuffer()
   })
+
+  it.each([
+    'query',
+    'mutation',
+  ] as const)('retries a burst of 50 real tRPC %s calls without losing or duplicating work', async (kind) => {
+    let active = 0
+    let peak = 0
+    let refused = 0
+    const reached: number[] = []
+    const inputs: unknown[] = []
+    const t = initTRPC.create()
+    const schema = z.object({ id: z.number(), mutationId: z.string() })
+    const handle = async ({ input }: { input: z.infer<typeof schema> }) => {
+      peak = Math.max(peak, ++active)
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        reached.push(input.id)
+        return input.id
+      } finally {
+        active--
+      }
+    }
+    const router = t.router({
+      read: t.procedure.input(schema).query(handle),
+      write: t.procedure.input(schema).mutation(handle),
+    })
+    const hono = new Hono()
+    hono.use('*', edge.middleware)
+    hono.all('/trpc/*', (c) =>
+      fetchRequestHandler({
+        endpoint: '/trpc',
+        req: c.req.raw,
+        router,
+        createContext: () => ({}),
+      }),
+    )
+    const client = createTRPCUntypedClient<typeof router>({
+      links: [
+        workspaceCapacityLink(),
+        httpBatchLink({
+          url: `${ORIGIN}/trpc`,
+          maxItems: 1,
+          headers: { 'Podium-Workspace-Id': 'ws_a', cookie: aliceCookie },
+          fetch: async (url, init) => {
+            if (kind === 'mutation') inputs.push(JSON.parse(String(init?.body)))
+            const response = await hono.request(String(url), init)
+            if (response.status === 429) {
+              refused++
+              expect(response.headers.get('retry-after')).toBe('1')
+            }
+            return response
+          },
+        }),
+      ],
+    })
+    const ids = Array.from({ length: 50 }, (_, id) => id)
+    const results = await Promise.all(
+      ids.map((id) =>
+        kind === 'query'
+          ? client.query('read', { id, mutationId: `mut_${id}` })
+          : client.mutation('write', { id, mutationId: `mut_${id}` }),
+      ),
+    )
+    expect(results).toEqual(ids)
+    expect(reached.sort((a, b) => a - b)).toEqual(ids)
+    expect(refused).toBeGreaterThan(0)
+    expect(peak).toBe(DEFAULT_WORKSPACE_HTTP_REQUESTS)
+    expect(DEFAULT_WORKSPACE_HTTP_REQUESTS).toBe(8)
+    for (const body of inputs)
+      for (const sent of Object.values(body as Record<string, { id: number; mutationId: string }>))
+        expect(sent.mutationId).toBe(`mut_${sent.id}`)
+  }, 30_000)
 
   it.each([
     'finish',

@@ -1,3 +1,4 @@
+import { workspaceCapacityLink } from '@podium/client-core/workspace-capacity'
 import {
   clientSendsThroughSubmit,
   type IssueContractName,
@@ -214,6 +215,7 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
   return sendWritesThroughSubmit(
     createTRPCClient({
       links: [
+        workspaceCapacityLink(),
         httpBatchLink({
           url: `${baseUrl}/trpc`,
           maxItems: TRPC_MAX_BATCH_SIZE,

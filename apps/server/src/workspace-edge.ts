@@ -30,6 +30,7 @@
 import type { IdentityCore } from '@podium/identity'
 import { asWorkspaceId, type ServerReadiness, type WorkspaceId } from '@podium/model'
 import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
+import { TRPC_ERROR_CODES_BY_KEY, type TRPCErrorResponse } from '@trpc/server/rpc'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getPath } from 'hono/utils/url'
 import { authStatusPrompt } from './auth-route'
@@ -548,6 +549,43 @@ export interface EdgeRefusal {
   readonly retryAfter?: number
 }
 
+interface TrpcCapacityRefusal {
+  readonly status: 429
+  readonly body: TRPCErrorResponse | TRPCErrorResponse[]
+  readonly retryAfter: number
+}
+
+/** Refused before dispatch: one ordinary tRPC error per procedure in the request. */
+function httpCapacityRefusal(request: Request): EdgeRefusal | TrpcCapacityRefusal {
+  const message = 'Too many workspace HTTP requests; retry shortly.'
+  const path = routedPath(request)
+  if (!path.startsWith('/trpc/'))
+    return { status: 429, retryAfter: 1, body: { error: 'workspace_http_limit', message } }
+  const url = new URL(request.url)
+  const errorFor = (procedure: string): TRPCErrorResponse => ({
+    error: {
+      message,
+      code: TRPC_ERROR_CODES_BY_KEY.TOO_MANY_REQUESTS,
+      data: {
+        code: 'TOO_MANY_REQUESTS',
+        httpStatus: 429,
+        path: procedure,
+        refusalCode: 'workspace_http_limit',
+        retryAfterMs: 1_000,
+      },
+    },
+  })
+  const procedures = path.slice('/trpc/'.length)
+  return {
+    status: 429,
+    retryAfter: 1,
+    body:
+      url.searchParams.get('batch') === '1'
+        ? procedures.split(',').map(errorFor)
+        : errorFor(procedures),
+  }
+}
+
 /** A public status probe answered from shared identity, with no data host hold. */
 interface AnonymousStatusAnswer {
   readonly status: 200
@@ -639,7 +677,7 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
    */
   readonly respond?: (
     c: Context,
-    answer: EdgeRefusal | AnonymousStatusAnswer,
+    answer: EdgeRefusal | AnonymousStatusAnswer | TrpcCapacityRefusal,
   ) => Response | Promise<Response>
   /**
    * The entry points plugins declare for the routes they register
@@ -1067,7 +1105,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
 
   const respond = async (
     c: Context,
-    refused: EdgeRefusal | AnonymousStatusAnswer,
+    refused: EdgeRefusal | AnonymousStatusAnswer | TrpcCapacityRefusal,
   ): Promise<Response> => {
     c.header('cache-control', 'no-store')
     if (refused.retryAfter !== undefined) c.header('retry-after', String(refused.retryAfter))
@@ -1102,14 +1140,7 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
       const inFlight = httpInFlight.get(workspaceId) ?? 0
       if (inFlight >= httpRequests) {
         release(request, { linger: false })
-        return await respond(c, {
-          status: 429,
-          retryAfter: 1,
-          body: {
-            error: 'workspace_http_limit',
-            message: 'Too many workspace HTTP requests; retry shortly.',
-          },
-        })
+        return await respond(c, httpCapacityRefusal(request))
       }
       httpInFlight.set(workspaceId, inFlight + 1)
     }

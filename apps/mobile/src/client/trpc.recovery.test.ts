@@ -5,6 +5,34 @@ import { makeMobileTrpc } from './trpc'
 
 afterEach(() => vi.unstubAllGlobals())
 describe('mobile shared server-call recovery', () => {
+  it('retries a readable workspace capacity refusal through the mobile client', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          [
+            {
+              error: {
+                message: 'Workspace busy',
+                code: -32029,
+                data: {
+                  code: 'TOO_MANY_REQUESTS',
+                  httpStatus: 429,
+                  refusalCode: 'workspace_http_limit',
+                  retryAfterMs: 1_000,
+                },
+              },
+            },
+          ],
+          { status: 429, headers: { 'Retry-After': '1' } },
+        ),
+      )
+      .mockResolvedValueOnce(Response.json([{ result: { data: {} } }]))
+    const client = makeMobileTrpc('https://relay.test', null, undefined, undefined, { fetch })
+    await expect(client.settings.viewer.query()).resolves.toEqual({})
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('probes readiness with the same bearer and workspace before replaying a query once', async () => {
     const fetch = vi
       .fn()
