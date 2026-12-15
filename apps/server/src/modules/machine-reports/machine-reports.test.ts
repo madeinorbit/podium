@@ -961,13 +961,19 @@ const plainItems = async (f: Marked) =>
   (await testItems(f.store, f.machineId)).map(({ key, v }) => ({ key, v }))
 
 describe('parked value replay', () => {
-  it('saves a parked context reading for a live owned session on manual replay', async () => {
+  it.each([
+    { status: 'live', saved: true },
+    { status: 'starting', saved: true },
+    { status: 'hibernated', saved: false },
+    { status: 'exited', saved: false },
+  ] as const)('replays a parked reading for a $status session', async ({ status, saved }) => {
     const store = await openTestStore(':memory:')
     closers.push(() => store.close())
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     closers.push(() => registry.dispose())
     await attachHostDaemon(registry, () => {}, { caps: [CAP_MACHINE_REPORTS_V1] })
-    const machineId = store.hostMachine!.id
+    const machineId = store.hostMachine?.id
+    if (!machineId) throw new Error('the test store has no host machine')
     const sessionId = 's-parked-context' as SessionId
     await seedRows(store, () =>
       seedSessionRow(store, fixtureWriteScope(), {
@@ -1020,7 +1026,13 @@ describe('parked value replay', () => {
     ])
     expect(await store.savedReadings.sessionContextUses([sessionId])).toEqual(new Map())
 
-    // No newer value arrives: manual replay must save the reading before removing its report.
+    await seedRows(store, () =>
+      store.sessions.updateColumns(fixtureWriteScope(), sessionId, { status }),
+    )
+    expect(await registry.live.sessions.machineReports.owned(machineId, [sessionId])).toEqual(
+      new Map([[sessionId, { status }]]),
+    )
+    // No newer value arrives: replay saves readings only for sessions that still run.
     const replay = await registry.machineReports.reapplyParked('sessionContextUse')
     expect({
       replay,
@@ -1029,7 +1041,7 @@ describe('parked value replay', () => {
     }).toMatchObject({
       replay: { applied: 1, failed: 0, dropped: 0 },
       parked: [],
-      reading: { sessionId, machineId, observedAt, value },
+      reading: saved ? { sessionId, machineId, observedAt, value } : undefined,
     })
   })
 

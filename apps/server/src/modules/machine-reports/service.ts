@@ -86,7 +86,7 @@ export interface MachineReportSessions {
   owned(
     machineId: MachineId,
     sessionIds: readonly SessionId[],
-  ): Promise<Map<SessionId, { readonly status: string }>>
+  ): Promise<Map<SessionId, { readonly status: SessionStatus }>>
   hold<T>(
     load: readonly SessionId[],
     write: readonly SessionId[],
@@ -338,7 +338,7 @@ export class MachineReportService<Ports> {
           outcome.dropped += 1
           return
         }
-        const item: Checked = {
+        let item: Checked = {
           seq: parked.seq,
           kind,
           body,
@@ -350,13 +350,15 @@ export class MachineReportService<Ports> {
         }
         if (item.sessionId !== undefined) {
           const owned = await this.deps.sessions.owned(parked.machineId, [item.sessionId])
-          if (!owned.has(item.sessionId)) {
+          const row = owned.get(item.sessionId)
+          if (!row) {
             await this.store.transact(() =>
               this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq),
             )
             outcome.dropped += 1
             return
           }
+          item = { ...item, status: row.status }
         }
         const ids = item.sessionId !== undefined ? [item.sessionId] : []
         await this.deps.sessions.hold(
