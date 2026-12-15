@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto'
 import { createIdentityCore, type WorkspaceIdentity } from '@podium/identity'
-import { asSessionId, asUserId, newMemberId } from '@podium/model'
+import { asSessionId, asUserId, newMemberId, type WorkspaceId } from '@podium/model'
 import {
   decodePairingEnvelope,
   WORKSPACE_DELETED_CLOSE,
@@ -1088,23 +1088,25 @@ describe('hosted edge, two workspaces in one database', () => {
     const CLAIM_HASH = createHash('sha256').update(SECRET).digest('hex')
     const SESSION_TOKEN = { ws_a: 'mcp-session-of-a', ws_b: 'mcp-session-of-b' } as const
 
+    const credentialNotFound = (request: Request, workspaceId: WorkspaceId) =>
+      unresolvedCredentialResponse(request, workspaceId, {
+        core: identityA.core,
+        factsOf: memberOfRequest.factsOf,
+        allowedOrigins: new Set(),
+        publicUrl: () => ORIGIN,
+        readiness: () => ({
+          state: 'ready',
+          reason: null,
+          dataPlane: 'available',
+          controlPlane: 'available',
+        }),
+      })
+
     beforeEach(() => {
       edge = createWorkspaceEdge({
         mode: 'hosted',
         host: fixedHost([servedA, servedB]),
-        credentialNotFound: (request, workspaceId) =>
-          unresolvedCredentialResponse(request, workspaceId, {
-            core: identityA.core,
-            factsOf: memberOfRequest.factsOf,
-            allowedOrigins: new Set(),
-            publicUrl: () => ORIGIN,
-            readiness: () => ({
-              state: 'ready',
-              reason: null,
-              dataPlane: 'available',
-              controlPlane: 'available',
-            }),
-          }),
+        credentialNotFound,
       })
     })
 
@@ -1171,6 +1173,41 @@ describe('hosted edge, two workspaces in one database', () => {
         headers: { 'content-type': 'application/json', 'Podium-Workspace-Id': naming, ...headers },
         body: JSON.stringify(body),
       })
+
+    it.each(['workspace_suspended', 'workspace_deleted'] as const)(
+      'keeps credential refusals private for %s without hiding the state from members',
+      async (code) => {
+        edge = createWorkspaceEdge({
+          mode: 'hosted',
+          host: {
+            async acquire(id) {
+              throw new HostRefusal(id === servedA.id ? code : 'workspace_not_served', id)
+            },
+          },
+          accountMember: accountMemberTest({
+            credentials: identityA.core.credentials,
+            factsOf: memberOfRequest.factsOf,
+            activeMemberOfAccount: (id, accountId) => A.database.activeMemberOfAccount(id, accountId),
+          }),
+          credentialNotFound,
+        })
+        for (const path of ['/mcp', '/auth/login']) {
+          for (const cookie of ['', beaCookie]) {
+            const answers = []
+            for (const id of ['ws_a', '__unresolved_workspace__']) {
+              const response = await post(path, id, {}, {
+                cookie,
+                origin: 'https://untrusted.example.com',
+              })
+              answers.push({ status: response.status, body: await response.text() })
+            }
+            expect(answers[1]).toEqual(answers[0])
+          }
+          const member = await post(path, 'ws_a', {}, { cookie: aliceCookie })
+          expect(member.status).toBe(code === 'workspace_deleted' ? 410 : 403)
+        }
+      },
+    )
 
     it('uses the real login refusals for a missing workspace, including invalid input and passwords', async () => {
       for (const [body, headers] of [
