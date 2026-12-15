@@ -31,7 +31,17 @@ import {
 import type { MetadataEntityKind } from '@podium/protocol'
 import type { CapturedRow } from '@podium/sync'
 import { pgSyncTables } from '@podium/sync/adapters/pg/schema'
-import { and, type Column, eq, getTableColumns, getTableName, is, sql, Table } from 'drizzle-orm'
+import {
+  and,
+  type Column,
+  eq,
+  getTableColumns,
+  getTableName,
+  is,
+  or,
+  sql,
+  Table,
+} from 'drizzle-orm'
 import { PgTable } from 'drizzle-orm/pg-core'
 import { getTableConfig, SQLiteDialect, type SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { drizzle as sqliteProxy } from 'drizzle-orm/sqlite-proxy'
@@ -43,7 +53,7 @@ import * as schema from '../migrations/schema'
 import { SYSTEM_EFFECT_KINDS_OFF_FEED } from '../modules/effects/published-input'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore } from '../store'
-import { GUARD_TEXTS } from '../store/append-only'
+import { GUARD_TEXTS, GUARDED_TABLES } from '../store/append-only'
 import { RUNTIME_EVENT_LOG_KIND } from '../store/events'
 import { bindingFor } from '../store/executor/binding'
 import type { DriverSession, QueryClient } from '../store/executor/driver'
@@ -1084,12 +1094,102 @@ describe.runIf(ENGINE === 'pg')('the cross-engine corpus (Postgres leg)', () => 
       else differences.push(line)
     }
     console.log(
-      `corpus: ${writes.length} writes, ${compared} compared, ${accepted.length} accepted differences, ${guarded} refused by the receipt guard on both engines`,
+      `corpus: ${writes.length} writes, ${compared} compared, ${accepted.length} accepted differences, ${guarded} refused by an append-only guard on both engines`,
     )
     expect(differences).toEqual([])
     expect(compared).toBeGreaterThan(500)
-    expect(guarded).toBeGreaterThan(0)
+    // The remaining append-only audit/lifecycle tables are not synced sources,
+    // so this corpus contains no guarded write.
+    expect([...GUARDED_TABLES].filter((table) => sourcesByTable().has(table))).toEqual([])
+    expect(guarded).toBe(0)
   }, 600_000)
+
+  it.each([
+    SELF_HOSTED_WORKSPACE_ID,
+    OTHER_WORKSPACE,
+  ])('captures overlapping cascade deletes once in workspace %s', async (workspace) => {
+    const db = store.database.queries.rootDb
+    const [issue] = await db
+      .select()
+      .from(SQLITE_TABLES.issues)
+      .where(eq(SQLITE_TABLES.issues.workspaceId, asWorkspaceId(workspace)))
+    const [selfEdge] = await db
+      .select()
+      .from(SQLITE_TABLES.issueDeps)
+      .where(eq(SQLITE_TABLES.issueDeps.workspaceId, asWorkspaceId(workspace)))
+    if (!issue || !selfEdge) throw new Error(`missing issue/self-edge in ${workspace}`)
+    expect(selfEdge.fromId).toBe(issue.id)
+    expect(selfEdge.toId).toBe(issue.id)
+    const peerId = `${issue.id}:peer` as IssueId
+    const added = [
+      { fromId: issue.id, toId: issue.id, type: 'duplicates' },
+      { fromId: issue.id, toId: peerId, type: 'blocked-by' },
+      { fromId: peerId, toId: issue.id, type: 'blocked-by' },
+      { fromId: peerId, toId: peerId, type: 'blocked-by' },
+    ].map((edge) => ({ workspaceId: issue.workspaceId, ...edge }))
+    const otherWorkspace =
+      workspace === OTHER_WORKSPACE ? SELF_HOSTED_WORKSPACE_ID : OTHER_WORKSPACE
+    for (const mode of ['delete', 'delete and reinsert', 'delete both endpoints']) {
+      const batch = mode === 'delete both endpoints'
+      const write: CorpusWrite = {
+        label: `${workspace}: ${mode}`,
+        table: 'issues',
+        workspace,
+        run: async (d, tables, capture) => {
+          const t = tables as unknown as typeof SQLITE_TABLES
+          const otherEdges = await d
+            .select()
+            .from(t.issueDeps)
+            .where(eq(t.issueDeps.workspaceId, asWorkspaceId(otherWorkspace)))
+          expect(otherEdges.length).toBeGreaterThan(0)
+          await capture(
+            d.insert(t.issues).values({ ...issue, id: peerId, seq: issue.seq + 10_000 }),
+          )
+          await capture(d.insert(t.issueDeps).values(added))
+          await capture(
+            d
+              .delete(t.issues)
+              .where(
+                and(
+                  eq(t.issues.workspaceId, issue.workspaceId),
+                  batch
+                    ? or(eq(t.issues.id, issue.id), eq(t.issues.id, peerId))
+                    : eq(t.issues.id, issue.id),
+                ),
+              ),
+          )
+          if (mode === 'delete and reinsert') await capture(d.insert(t.issues).values(issue))
+          expect(
+            await d
+              .select()
+              .from(t.issueDeps)
+              .where(eq(t.issueDeps.workspaceId, issue.workspaceId)),
+          ).toEqual(batch ? [] : [added[3]])
+          expect(
+            await d
+              .select()
+              .from(t.issueDeps)
+              .where(eq(t.issueDeps.workspaceId, asWorkspaceId(otherWorkspace))),
+          ).toEqual(otherEdges)
+        },
+      }
+      const differences: string[] = []
+      const sqlite = await onSqlite(store, write)
+      const pg = await onPostgres(executor, write, differences)
+      if ('refused' in sqlite || 'refused' in pg) {
+        throw new Error(`${write.label}: ${JSON.stringify({ sqlite, pg })}`)
+      }
+      expect(differences, write.label).toEqual([])
+      expect(captureDifference(sqlite.rows, pg.rows), write.label).toEqual([])
+      const expected = [selfEdge, ...added.slice(0, batch ? 4 : 3)]
+        .map(({ workspaceId, fromId, toId, type }) =>
+          JSON.stringify([workspaceId, fromId, toId, type]),
+        )
+        .sort()
+      const deleted = pg.rows.filter((row) => row.kind === 'issueDep' && row.op === 'd')
+      expect(deleted.map((row) => JSON.stringify(row.oldKey)).sort(), write.label).toEqual(expected)
+    }
+  })
 
   it('the oracle reports a write that bypassed its capture form', async () => {
     const db = executor.queries.rootDb

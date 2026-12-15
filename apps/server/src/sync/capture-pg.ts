@@ -549,6 +549,7 @@ function cascadeParts(
   const ctes: string[] = []
   const selects: CaptureSelect[] = []
   const byTable = sourcesByTable(sources)
+  const deletedByTable = new Map<string, string[]>()
   cascadesReachingSources(sources)
     .filter((edge) => edge.parent === parent.name)
     .forEach((edge, i) => {
@@ -565,12 +566,25 @@ function cascadeParts(
               .map(quote)
               .join(', ')} from ${WRITE_CTE})`
           : ''
+      // Several foreign keys can delete the same child row: a self-edge, or an edge
+      // whose two endpoints are deleted together. Keep each foreign-key lookup, but
+      // exclude rows already selected for deletion through an earlier path. Use the
+      // whole primary key so distinct rows and workspaces keep their own captures.
+      const previous = edge.action === 'cascade' ? (deletedByTable.get(child.name) ?? []) : []
+      const primaryKey = child.primaryKey.map(quote).join(', ')
+      const alreadyDeleted =
+        previous.length === 0
+          ? ''
+          : ` and (${primaryKey}) not in (${previous
+              .map((cte) => `select ${primaryKey} from ${cte}`)
+              .join(' union all ')})`
       ctes.push(
-        `${alias} as (select ${columns} from ${quote(child.name)} where (${fk}) in (select ${referenced} from ${WRITE_CTE})${self})`,
+        `${alias} as (select ${columns} from ${quote(child.name)} where (${fk}) in (select ${referenced} from ${WRITE_CTE})${self}${alreadyDeleted})`,
       )
       const old = refIn(alias)
       const childSources = byTable.get(child.name) ?? []
       if (edge.action === 'cascade') {
+        deletedByTable.set(child.name, [...previous, alias])
         selects.push(...branchSelects(child, childSources, { op: 'd', from: alias, old }, named))
       } else {
         // The same row with its referencing columns NULL, typed as the columns are.
