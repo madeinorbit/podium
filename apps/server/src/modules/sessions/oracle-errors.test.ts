@@ -53,10 +53,8 @@ const SESSION_STATE_CLOSED_DEFAULT = provisional(
   'POD-1070',
   'durable session state defaults closed; the ownership matrix may later revisit the product policy',
 )
-const DURABLE_HANDOFF = provisional(
-  'POD-8072',
-  'moves wait for their target; its daemon checks the harness when the import runs',
-)
+// POD-8072 has landed: preserve queued moves and the target import's own harness check.
+const DURABLE_HANDOFF = MUST_NOT_CHANGE
 
 /** Use the durable request surface: the compatibility route waits for the entire move. */
 async function queueHandoff(o: Oracle, sessionId: SessionId, machineId: MachineId) {

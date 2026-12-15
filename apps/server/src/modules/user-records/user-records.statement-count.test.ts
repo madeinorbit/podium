@@ -21,8 +21,8 @@ import {
   expectArmed,
   expectConstantStatements,
   quietBackgroundWork,
-  settledCommand,
   type StatementPin,
+  settledCommand,
 } from '../../test-support/statement-count'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
@@ -93,8 +93,8 @@ const write = (name: string, envelopeOf: (f: Fixture, n: number) => ReturnType<t
     setup: fixture,
     target: (f) => f.o.store,
     run: async (f) =>
-      await settledCommand(async () =>
-        await delivered(f, appliedReply(await submit(f.o, envelopeOf(f, ++seq)))),
+      await settledCommand(
+        async () => await delivered(f, appliedReply(await submit(f.o, envelopeOf(f, ++seq)))),
       ),
     check: (reply) => expect((reply as ReturnType<typeof appliedReply>).replayed).toBe(false),
   }) satisfies StatementPin<Fixture>

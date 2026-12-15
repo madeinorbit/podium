@@ -307,10 +307,14 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
           message: { role: 'user', content: 'first turn through the contract' },
         })}\n`,
       )
-      await waitFor(() =>
-        deliveries.some((event) => event.rowId === firstId && event.outcome === 'delivered'),
-      15_000,
-      () => ({ waitingFor: 'transcript confirmation', deliveries, transcript: readFileSync(transcriptPath, 'utf8') }),
+      await waitFor(
+        () => deliveries.some((event) => event.rowId === firstId && event.outcome === 'delivered'),
+        15_000,
+        () => ({
+          waitingFor: 'transcript confirmation',
+          deliveries,
+          transcript: readFileSync(transcriptPath, 'utf8'),
+        }),
       )
       expect(
         deliveries.find((event) => event.rowId === firstId && event.outcome === 'delivered'),

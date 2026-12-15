@@ -168,7 +168,11 @@ describe('outbox write path e2e (live server)', () => {
     const command = await nextDeliverCommand(sent, sessionId)
     expect(deliverBody(command)).toMatchObject({ rowId: queued[0]!.id, sessionId })
     expect(
-      await deliveredText(server.registry, server.registry.sessionStore.hostMachine!.id, command.id),
+      await deliveredText(
+        server.registry,
+        server.registry.sessionStore.hostMachine!.id,
+        command.id,
+      ),
     ).toBe('queued while offline')
     await endCommandAsMachine(server.registry.sessionStore, command.id, {
       state: 'succeeded',

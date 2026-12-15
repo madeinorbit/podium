@@ -798,8 +798,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       expect(
         [...tally.byQuery].reduce(
           // Postgres wraps the same row update in its change-capture CTE.
-          (n, [sql, count]) =>
-            (/\b(?:insert into|update) "sessions"/i.test(sql) ? n + count : n),
+          (n, [sql, count]) => (/\b(?:insert into|update) "sessions"/i.test(sql) ? n + count : n),
           0,
         ),
       ).toBe(1)
