@@ -2373,6 +2373,26 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected clock for message and audit timestamps; it writes nothing and publishes nothing.',
   },
+  'apps/server/src/modules/messages/mailbox.ts#MessageMailboxDeps.sessionById': {
+    kind: 'contained',
+    why: 'The API composition reads the sender session record to route a stored failure notice; this lookup neither enqueues nor delivers a turn.',
+  },
+  'apps/server/src/modules/issues/service/reads.ts#IssueReader.viewer': {
+    kind: 'contained',
+    why: 'Returns the report reader user id, or null for a server read; it selects per-user markers and publishes nothing.',
+  },
+  'apps/server/src/modules/issues/service/reads.ts#IssueReportBatch.prefixOf': {
+    kind: 'contained',
+    why: 'Resolves an issue label from the repository prefixes read for this report batch; it only computes text.',
+  },
+  'apps/server/src/modules/issues/service/reads.ts#<module>.key': {
+    kind: 'opaque',
+    why: 'The groupBy key selector is supplied at each call site; its literal row-to-key callback body is checked where it is written.',
+  },
+  'apps/server/src/modules/issues/service/reads.ts#<module>.value': {
+    kind: 'opaque',
+    why: 'The groupBy value selector is supplied at each call site; its literal row projection callback body is checked where it is written.',
+  },
   'apps/server/src/modules/credentials/sign-in.ts#<module>.now': {
     kind: 'contained',
     why: 'Reads the injected clock for the home login verification timestamp saved in its workspace transaction; it writes nothing and publishes nothing.',

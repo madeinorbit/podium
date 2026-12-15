@@ -428,6 +428,45 @@ describe('a pending wake launch (POD-8401)', () => {
     expect(spawns(o, sessionId)).toEqual([])
   })
 
+  it('rolling back cancellation keeps the launch and wake pending and delivers no failure notice', async () => {
+    const { o, messageId, sessionId, launch } = await pendingWake()
+    const messages = o.reg.services.messages as unknown as {
+      attemptDelivery: (...args: unknown[]) => Promise<unknown>
+    }
+    const delivery = vi.spyOn(messages, 'attemptDelivery')
+    const writer = o.reg.live.sessions.serverWriter
+    await expect(
+      writer.commit({
+        write: async (scope) => {
+          await o.store.effects.requestCancel(scope, launch.id, Date.now())
+          await o.reg.services.messages.onWakeSpawnFailed(
+            messageId,
+            sessionId,
+            'its start was cancelled',
+            writer,
+          )
+          throw new Error('roll back cancellation')
+        },
+      }),
+    ).rejects.toThrow('roll back cancellation')
+    expect(await effectOf(o, launch.id)).toMatchObject({
+      status: 'pending',
+      cancelRequested: false,
+    })
+    expect(await o.store.messages.getMessage(messageId)).toMatchObject({
+      deliveryStatus: 'dispatched',
+    })
+    expect(await o.store.messages.getMessage(failureNoticeId(messageId))).toBeNull()
+    expect(
+      await o.store.events.listEventsSince(0, {
+        kinds: ['message.dead_letter', 'message.needs_attention'],
+        subject: messageId,
+        limit: 10,
+      }),
+    ).toEqual([])
+    expect(delivery).not.toHaveBeenCalled()
+  })
+
   it('a retract after the executor starts still prevents the first turn and session from committing', async () => {
     const { o, messageId, sessionId, launch } = await pendingWake()
     const create = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
