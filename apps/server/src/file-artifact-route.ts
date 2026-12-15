@@ -89,6 +89,7 @@ export function registerArtifactRoute(
   app: Hono,
   artifactsOf: WorkspaceArtifacts,
   binding: RequestWorkspaceBinding,
+  allowedOrigins?: ReadonlySet<string>,
 ): void {
   const serve = async (c: Context, relStart: number): Promise<Response> => {
     const issueId = c.req.param('issueId')
@@ -164,6 +165,7 @@ export function registerArtifactRoute(
         contentType: r.contentType,
         cacheControl: 'private, max-age=31536000, immutable',
         download: downloadName(c.req.query('download'), rel),
+        allowedOrigins,
       }),
       'accept-ranges': 'bytes',
       ...(range

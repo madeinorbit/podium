@@ -23,12 +23,17 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { bindRequestsTo } from './test-support/workspace-binding'
 
 /** A self-hosted server's route: every request bound to its one workspace by the edge. */
-function selfHostedRoute(app: Hono, store: ArtifactStreamReader): void {
+function selfHostedRoute(
+  app: Hono,
+  store: ArtifactStreamReader,
+  allowedOrigins?: ReadonlySet<string>,
+): void {
   bindRequestsTo(app, SELF_HOSTED_WORKSPACE_ID)
   registerArtifactRoute(
     app,
     (workspaceId) => (workspaceId === SELF_HOSTED_WORKSPACE_ID ? store : undefined),
     edgeWorkspaceBinding('self-hosted'),
+    allowedOrigins,
   )
 }
 
@@ -42,11 +47,14 @@ async function put(files: BlobStore, rel: string, bytes: string | Uint8Array): P
 }
 
 /** A self-hosted app whose one workspace holds `members`. */
-async function selfHostedApp(members: Record<string, string | Uint8Array>): Promise<Hono> {
+async function selfHostedApp(
+  members: Record<string, string | Uint8Array>,
+  allowedOrigins?: ReadonlySet<string>,
+): Promise<Hono> {
   const files = new MemoryBlobStorage().forWorkspace(SELF_HOSTED_WORKSPACE_ID)
   for (const [rel, bytes] of Object.entries(members)) await put(files, rel, bytes)
   const app = new Hono()
-  selfHostedRoute(app, storeOver(files))
+  selfHostedRoute(app, storeOver(files), allowedOrigins)
   return app
 }
 
@@ -67,6 +75,8 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
       for (const download of ['', '?download=1']) {
         for (const path of [url(name), `/files/artifact/workspace/local/iss_1/abc123/${name}`]) {
           const headers = new Headers()
+          headers.set('origin', 'https://other.example.com')
+          headers.set('referer', 'https://other.example.com/page')
           if (range) headers.set('range', range)
           if (dest) headers.set('sec-fetch-dest', dest)
           const res = await app.request(`${path}${download}`, { headers })
@@ -78,6 +88,21 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
         }
       }
     }
+  })
+
+  it('lets the configured app frame artifacts without trusting the requesting origin', async () => {
+    const app = await selfHostedApp(
+      { 'file.pdf': '%PDF-1.4' },
+      new Set(['https://app.example.com:8443']),
+    )
+    const res = await app.request(url('file.pdf?preview=pdf'), {
+      headers: { origin: 'https://other.example.com', range: 'bytes=0-' },
+    })
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-security-policy')).toBe(
+      "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost https://app.example.com:8443",
+    )
+    await res.arrayBuffer()
   })
 
   it('streams a whole member with its type, length and immutable cache-control', async () => {
@@ -245,7 +270,7 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     const svg = await app.request(url('site/a.svg'), ranged('bytes=0-'))
     expect(svg.status).toBe(206)
     expect(svg.headers.get('content-type')).toBe('image/svg+xml')
-    expect(svg.headers.get('content-security-policy')).toBe('sandbox')
+    expect(svg.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
     expect(svg.headers.get('x-content-type-options')).toBe('nosniff')
     expect((await app.request(url('site/a.svg?preview=pdf'))).status).toBe(415)
     expect((await app.request(url('site/a.pdf?preview=pdf'))).status).toBe(200)
@@ -274,7 +299,7 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     const res = await app.request(url('site/index.html?download=1'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
-    expect(res.headers.get('content-security-policy')).toBe('sandbox')
+    expect(res.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
   })
 })
 

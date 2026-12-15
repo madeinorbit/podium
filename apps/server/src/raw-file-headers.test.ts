@@ -52,7 +52,7 @@ describe('rawFileHeaders', () => {
   ])('blocks scripts for %s without needing fetch metadata', (contentType, expected) => {
     const h = rawFileHeaders({ contentType, cacheControl: 'no-cache' })
     expect(h['content-type']).toBe(expected)
-    expect(h['content-security-policy']).toBe('sandbox')
+    expect(h['content-security-policy']?.split('; ')).toContain('sandbox')
     expect(h['x-content-type-options']).toBe('nosniff')
   })
 
@@ -67,7 +67,9 @@ describe('rawFileHeaders', () => {
       cacheControl: 'private',
     })
     expect(h['content-type']).toBe(type)
-    expect(h['content-security-policy']).toBeUndefined()
+    expect(h['content-security-policy']).toBe(
+      "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
+    )
     expect(h['x-content-type-options']).toBe('nosniff')
   })
 
@@ -85,13 +87,41 @@ describe('rawFileHeaders', () => {
       download: 'mock "v2".html',
     })
     expect(h['content-disposition']).toBe('attachment; filename="mock \\"v2\\".html"')
-    expect(h['content-security-policy']).toBe('sandbox')
+    expect(h['content-security-policy']?.split('; ')).toContain('sandbox')
     expect(h['content-type']).toBe('text/html; charset=utf-8')
   })
 
   it('serves inline when no download name is given', () => {
     const h = rawFileHeaders({ contentType: 'image/png', cacheControl: 'no-cache' })
     expect(h['content-disposition']).toBeUndefined()
+  })
+
+  it('allows only exact configured app origins in addition to the local UI', () => {
+    const h = rawFileHeaders({
+      contentType: 'application/pdf',
+      cacheControl: 'private',
+      allowedOrigins: new Set(['https://app.example.com:8443', 'http://localhost:5173']),
+    })
+    expect(h['content-security-policy']).toBe(
+      "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost https://app.example.com:8443 http://localhost:5173",
+    )
+  })
+
+  it('cannot inject CSP directives or wildcards through the configured origin list', () => {
+    const h = rawFileHeaders({
+      contentType: 'application/pdf',
+      cacheControl: 'private',
+      allowedOrigins: new Set([
+        '*',
+        'https://*.example.com',
+        'https://bad.example; frame-ancestors *',
+        'data:text/html;frame-ancestors *',
+        'not-an-origin',
+      ]),
+    })
+    expect(h['content-security-policy']).toBe(
+      "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
+    )
   })
 })
 

@@ -224,6 +224,8 @@ describe('GET /files/asset: preview isolation', () => {
     for (const range of [undefined, 'bytes=0-']) {
       for (const download of ['', '&download=1']) {
         const headers = new Headers()
+        headers.set('origin', 'https://other.example.com')
+        headers.set('referer', 'https://other.example.com/page')
         if (range) headers.set('range', range)
         if (dest) headers.set('sec-fetch-dest', dest)
         const res = await server.request(`${url}${download}`, { headers })
@@ -234,6 +236,24 @@ describe('GET /files/asset: preview isolation', () => {
         await res.arrayBuffer()
       }
     }
+  })
+
+  it('lets the configured app frame assets without trusting the requesting origin', async () => {
+    const server = new Hono()
+    const { readSlice } = machineWith(Buffer.from('%PDF-1.4'), 'application/pdf')
+    registerAssetRoute(
+      server,
+      () => reader({ readSlice }),
+      new Set(['https://app.example.com:8443']),
+    )
+    const res = await server.request(`${url}&preview=pdf`, {
+      headers: { origin: 'https://other.example.com', range: 'bytes=0-' },
+    })
+    expect(res.status).toBe(206)
+    expect(res.headers.get('content-security-policy')).toBe(
+      "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost https://app.example.com:8443",
+    )
+    await res.arrayBuffer()
   })
 
   it.each([
@@ -249,7 +269,7 @@ describe('GET /files/asset: preview isolation', () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toBe(svg)
     expect(res.headers.get('content-type')).toBe('image/svg+xml')
-    expect(res.headers.get('content-security-policy')).toBe('sandbox')
+    expect(res.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
   })
 
@@ -258,7 +278,7 @@ describe('GET /files/asset: preview isolation', () => {
     const headers = { range: 'bytes=0-', 'sec-fetch-dest': 'iframe' }
     const raw = await server.request(url, { headers })
     expect(raw.status).toBe(206)
-    expect(raw.headers.get('content-security-policy')).toBe('sandbox')
+    expect(raw.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
     const refused = await server.request(`${url}&preview=pdf`, { headers })
     expect(refused.status).toBe(415)
     expect(await refused.text()).not.toContain(svg)
@@ -295,7 +315,9 @@ describe('GET /files/asset: who may read', () => {
     const res = await app({ readSlice }).request('/files/asset?root=/w&path=/w/a.png', {
       headers: { 'sec-fetch-dest': 'image' },
     })
-    expect(res.headers.get('content-security-policy')).toBeNull()
+    expect(res.headers.get('content-security-policy')).toBe(
+      "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
+    )
   })
 
   it('refuses a session the caller does not own exactly like a missing one, with no query', async () => {
@@ -412,7 +434,7 @@ describe('GET /files/asset: who may read', () => {
     )
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
-    expect(res.headers.get('content-security-policy')).toBe('sandbox')
+    expect(res.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
   })
 })
 

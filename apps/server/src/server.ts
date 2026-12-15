@@ -201,6 +201,7 @@ import { pluginJobs } from './plugin-jobs'
 import { pluginHooksFor } from './plugins'
 import { privateResourceAccess } from './private-resources'
 import { openProcessLogWriters } from './process-log-writers'
+import { fileFrameAncestors } from './raw-file-headers'
 import {
   authReadinessBoundary,
   isHostLocalRequest,
@@ -1658,6 +1659,13 @@ async function bootServer(
   })
   let targetsResolvedOnBoot = recoveryOnly
   const app = new Hono()
+  // Apply before the workspace edge and auth, so refusals and preflights carry
+  // the same framing restriction as successful full, ranged and downloaded files.
+  const fileFraming = fileFrameAncestors(allowedOrigins)
+  app.use('/files/*', async (c, next) => {
+    c.header('content-security-policy', fileFraming)
+    await next()
+  })
   const metrics = processMetrics(process.env.PODIUM_METRICS === '1' && !asMachineChild, app)
   registerReadyRoute(app, processReadiness.status)
   // The dev resolver pulls this server's own feed. A self-hosted listener must therefore
@@ -2215,40 +2223,44 @@ async function bootServer(
     }
     return relayed
   }
-  registerAssetRoute(app, (request) => {
-    const data = workspaceOf<DataComposition>(request)
-    return {
-      // The one private-resource rule, over the rows: the session's owner, and the machine rows
-      // and grant edges as stored.
-      mayRead: async (request, target) => {
-        const access = privateResourceAccess(
-          {
-            sessionOwnerUserId: async (sessionId) =>
-              (await data.store.sessions.getSession(sessionId))?.ownerUserId,
-            machines: storedMachineRows(data.store),
-          },
-          await principalOfRequest(request),
-        )
-        return 'sessionId' in target
-          ? await access.ownsSession(target.sessionId)
-          : await access.mayReadMachineFiles(target.machineId)
-      },
-      // The registered repository roots of the machine, as `RepoRegistry.inferFromPath` reads them.
-      allowsRoot: async (root, machineId) =>
-        inferRepoFromRoots(await data.store.repos.listRepoPaths(machineId), root) !== undefined,
-      // Rows only (POD-8194): the root's machine, the session's machine and cwd, then a
-      // `file.asset` query.
-      rootMachine: async (root) => await assetRootMachine(data.store, root),
-      readSlice: async (target, offset, length, signal) =>
-        await readAssetSlice(
-          { queries: assetQueriesOf(data), store: data.store },
-          target,
-          offset,
-          length,
-          signal,
-        ),
-    }
-  })
+  registerAssetRoute(
+    app,
+    (request) => {
+      const data = workspaceOf<DataComposition>(request)
+      return {
+        // The one private-resource rule, over the rows: the session's owner, and the machine rows
+        // and grant edges as stored.
+        mayRead: async (request, target) => {
+          const access = privateResourceAccess(
+            {
+              sessionOwnerUserId: async (sessionId) =>
+                (await data.store.sessions.getSession(sessionId))?.ownerUserId,
+              machines: storedMachineRows(data.store),
+            },
+            await principalOfRequest(request),
+          )
+          return 'sessionId' in target
+            ? await access.ownsSession(target.sessionId)
+            : await access.mayReadMachineFiles(target.machineId)
+        },
+        // The registered repository roots of the machine, as `RepoRegistry.inferFromPath` reads them.
+        allowsRoot: async (root, machineId) =>
+          inferRepoFromRoots(await data.store.repos.listRepoPaths(machineId), root) !== undefined,
+        // Rows only (POD-8194): the root's machine, the session's machine and cwd, then a
+        // `file.asset` query.
+        rootMachine: async (root) => await assetRootMachine(data.store, root),
+        readSlice: async (target, offset, length, signal) =>
+          await readAssetSlice(
+            { queries: assetQueriesOf(data), store: data.store },
+            target,
+            offset,
+            length,
+            signal,
+          ),
+      }
+    },
+    allowedOrigins,
+  )
   // Permanent artifact snapshots (#441): read from the request's workspace's files and upload
   // rows, with no machine (an artifact added from a machine path is the live composition's).
   registerArtifactRoute(
@@ -2264,6 +2276,7 @@ async function bootServer(
         : undefined
     },
     edgeWorkspaceBinding(capabilities.mode),
+    allowedOrigins,
   )
 
   // Session callers authenticate with their stored tool token, a row of the request's workspace.

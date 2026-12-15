@@ -20,6 +20,28 @@ const INERT_TYPES = new Set([
   'application/octet-stream',
 ])
 
+/** Trusted pages that may embed files, including a separately hosted app. Never
+ * infer this list from Origin, Referer, or fetch metadata on an untrusted request. */
+export function fileFrameAncestors(allowedOrigins?: ReadonlySet<string>): string {
+  const sources = new Set([
+    "'self'",
+    'tauri://localhost',
+    'http://tauri.localhost',
+    'https://tauri.localhost',
+  ])
+  for (const origin of allowedOrigins ?? []) {
+    const target = URL.parse(origin)
+    if (
+      target &&
+      ['https:', 'http:'].includes(target.protocol) &&
+      /^[\w.\-:[\]]+$/.test(target.host)
+    ) {
+      sources.add(target.origin)
+    }
+  }
+  return `frame-ancestors ${[...sources].join(' ')}`
+}
+
 /**
  * Apply the same policy for frames, direct navigation, subresources and ranges.
  * Fetch metadata can be missing and cached responses can serve different uses.
@@ -30,6 +52,7 @@ export function rawFileHeaders(args: {
   contentType: string
   cacheControl: string
   download?: string | undefined
+  allowedOrigins?: ReadonlySet<string> | undefined
 }): Record<string, string> {
   const { cacheControl, download } = args
   const type = canonicalAssetType(args.contentType)
@@ -40,7 +63,10 @@ export function rawFileHeaders(args: {
     'content-type': type ?? 'text/plain; charset=utf-8',
     'cache-control': cacheControl,
     'x-content-type-options': 'nosniff',
-    ...(inert ? {} : { 'content-security-policy': interactive ? HTML_SANDBOX : 'sandbox' }),
+    'content-security-policy': [
+      ...(inert ? [] : [interactive ? HTML_SANDBOX : 'sandbox']),
+      fileFrameAncestors(args.allowedOrigins),
+    ].join('; '),
     ...(download ? { 'content-disposition': attachmentDisposition(download) } : {}),
   }
 }

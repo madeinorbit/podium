@@ -159,6 +159,28 @@ describe('a same-site app host talking to an API on another host', () => {
     const res = await preflight('/files/asset', APP_ORIGIN, 'GET')
     expect(res.headers.get('access-control-allow-origin')).toBe(APP_ORIGIN)
     expect(res.headers.get('access-control-allow-credentials')).toBe('true')
+    expect(res.headers.get('content-security-policy')).toBe(
+      `frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost ${APP_ORIGIN}`,
+    )
+  })
+
+  it('restricts framing even when file authentication or routing refuses the request', async () => {
+    for (const [path, status] of [
+      ['/files/asset', 400],
+      ['/files/artifact/iss_none/art_none/file.html', 404],
+      ['/files/artifact/workspace/local/iss_none/art_none/file.html', 404],
+    ] as const) {
+      for (const signedIn of [false, true]) {
+        const res = await request(path, {
+          headers: { origin: FOREIGN_ORIGIN, ...(signedIn ? { cookie } : {}) },
+        })
+        expect(res.status).toBe(signedIn ? status : 401)
+        expect(res.headers.get('content-security-policy')).toBe(
+          `frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost ${APP_ORIGIN}`,
+        )
+        await res.arrayBuffer()
+      }
+    }
   })
 
   it('answers /version across the origin, so a page can check its own build', async () => {

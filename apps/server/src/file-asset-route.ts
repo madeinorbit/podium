@@ -61,7 +61,11 @@ const MAX_WHOLE_BYTES = 10 * 1024 * 1024
  *  first answer gives the size and the content type, so the status and the headers are
  *  decided before a byte is sent; a slice that fails after that ends the response (the
  *  browser sees a cut download, as on a dropped link). Nothing is saved or retried. */
-export function registerAssetRoute(app: Hono, readerOf: (request: Request) => AssetReader): void {
+export function registerAssetRoute(
+  app: Hono,
+  readerOf: (request: Request) => AssetReader,
+  allowedOrigins?: ReadonlySet<string>,
+): void {
   app.get('/files/asset', async (c) => {
     // The request's own workspace (design POD-8084 section 1, point 1): never kept past it.
     const registry = readerOf(c.req.raw)
@@ -190,6 +194,7 @@ export function registerAssetRoute(app: Hono, readerOf: (request: Request) => As
         contentType: first.contentType,
         cacheControl: 'no-cache',
         download: downloadName(c.req.query('download'), path),
+        allowedOrigins,
       }),
       'accept-ranges': 'bytes',
       'content-length': String(total),
