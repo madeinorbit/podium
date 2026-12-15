@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { settledEffects } from '../../test-support/effects'
+import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
 import { SERVED_EFFECT_KINDS } from '../effects/published-input'
 import { SERVER_MOVE_EFFECT_KIND } from '../fleet/server-move-effect'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
@@ -135,8 +136,8 @@ describe('an update record', () => {
 
     effects.bindPorts(
       updateStartPortsOf({
-        registry: o.reg,
-        live: o.reg.live,
+        ...requestPartsOf(o.reg),
+        ...selfHostedRolloutOf(o.reg),
         capability: { role: 'admin' },
         principal: userCommandPrincipal(
           SELF_HOSTED_WORKSPACE_ID,
