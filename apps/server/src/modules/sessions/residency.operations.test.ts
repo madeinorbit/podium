@@ -12,7 +12,10 @@
  * arm also checks that nothing parked stayed resident after a step.
  */
 import { asMachineId, asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import { type ControlMessage, parseDaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
+import { DaemonMux } from '../../live/gateway/daemon-mux'
 import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
@@ -20,6 +23,11 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { sessionColumns } from '../../test-support/session-columns'
 import { agentNameRow, nameSessionRow } from '../../test-support/session-name'
+import {
+  countStatements,
+  quietBackgroundWork,
+  settledOperation,
+} from '../../test-support/statement-count'
 import { durableView, isRunningStatus } from './records'
 
 const registries: SessionRegistry[] = []
@@ -28,6 +36,128 @@ afterEach(async () => {
 })
 
 const at = '2026-10-16T12:00:00.000Z'
+
+/** Samples are compile-total; the exercised inventory comes from the real DISPATCH table. */
+function foreignFrames(sessionId: SessionId, durableLabel: string, requestId: string) {
+  const item = {
+    id: 'foreign-item',
+    role: 'assistant' as const,
+    text: 'foreign transcript',
+    ts: at,
+  }
+  const envelope = {
+    at,
+    provenance: 'live' as const,
+    observerGeneration: 1,
+    turnEpoch: 1,
+    cursor: { segmentId: 'foreign-segment', components: { seq: 1 } },
+  }
+  return {
+    driverSelected: { type: 'driverSelected', sessionId, driverId: 'foreign-driver' },
+    geometryApplied: {
+      type: 'geometryApplied',
+      sessionId,
+      geometry: { cols: 123, rows: 45 },
+      cause: 'request',
+      birth: true,
+      pictures: true,
+    },
+    bind: {
+      type: 'bind',
+      sessionId,
+      cmd: 'foreign-command',
+      cwd: '/foreign',
+      agentKind: 'shell',
+      driverId: 'foreign-driver',
+      configureFields: ['model'],
+      attachKinds: ['engine'],
+      geometry: { cols: 123, rows: 45 },
+      pictures: true,
+    },
+    agentFrame: { type: 'agentFrame', sessionId, seq: 1, data: 'Zm9yZWlnbg==' },
+    agentFrameBatch: { type: 'agentFrameBatch', sessionId, frames: ['Zm9yZWlnbg=='] },
+    agentExit: { type: 'agentExit', sessionId, code: 23 },
+    spawnError: { type: 'spawnError', sessionId, message: 'foreign spawn error' },
+    reattachFailed: { type: 'reattachFailed', sessionId, reason: 'foreign reattach error' },
+    sessionKillResult: {
+      type: 'sessionKillResult',
+      sessionId,
+      durableLabel,
+      killed: false,
+      reason: 'foreign kill error',
+    },
+    machineSessionsHeld: {
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions: [
+        {
+          sessionId,
+          durableLabel,
+          state: 'running',
+          observerGeneration: 100,
+          bind: { cmd: 'foreign-command', cwd: '/foreign', agentKind: 'shell' },
+        },
+      ],
+      otherDurableLabels: [],
+    },
+    transcriptDelta: { type: 'transcriptDelta', sessionId, items: [item], reset: true },
+    agentContext: { type: 'agentContext', sessionId, percent: 73 },
+    sessionResumeRef: {
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: { kind: 'claude-session', value: 'foreign-resume' },
+    },
+    sessionOpenUrl: {
+      type: 'sessionOpenUrl',
+      sessionId,
+      requestId,
+      url: 'https://example.com/foreign',
+      expiresAt: 9999999999999,
+    },
+    sessionOpenUrlResult: {
+      type: 'sessionOpenUrlResult',
+      sessionId,
+      requestId,
+      status: 'failed',
+      error: 'foreign result',
+    },
+    runtimeEvent: {
+      type: 'runtimeEvent',
+      sessionId,
+      deliveryId: 'foreign-delivery',
+      event: { ...envelope, t: 'item', item: { kind: 'complete', item } },
+    },
+    runtimeFineEvent: {
+      type: 'runtimeFineEvent',
+      sessionId,
+      event: {
+        ...envelope,
+        t: 'item',
+        item: { kind: 'delta', itemId: item.id, textDelta: 'foreign fragment' },
+      },
+    },
+    runtimeQueueDrainAbandoned: {
+      type: 'runtimeQueueDrainAbandoned',
+      sessionId,
+      reportId: 'foreign-report',
+      turnIds: ['foreign-turn'],
+      reason: 'teardown',
+    },
+    runtimeInteractionAsked: {
+      type: 'runtimeInteractionAsked',
+      sessionId,
+      interaction: {
+        id: 'foreign-interaction',
+        sessionId,
+        kind: 'permission',
+        payload: { v: 1, toolName: 'Bash', canAlwaysAllow: false },
+        askedAt: at,
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    },
+  } satisfies { [K in SessionsDaemonFrame['type']]: Extract<SessionsDaemonFrame, { type: K }> }
+}
 
 async function plantTranscript(store: SessionStore, sessionId: SessionId) {
   await store.events.appendEvent({
@@ -240,4 +370,111 @@ describe('operations on a parked session (POD-6160 D2f)', () => {
     expect(resident.answers).toContainEqual(['transcript', ['parked words']])
     expect(asSessionId('x')).toBe('x')
   }, 60_000)
+})
+
+describe('foreign session daemon frames (POD-8727)', () => {
+  for (const mode of ['live', 'parked-resident', 'parked-evicted'] as const) {
+    describe(mode, () => {
+      it.each(DaemonMux.sessionFrameTypes())('%s leaves the victim untouched', async (type) => {
+        const store = await openTestStore(':memory:')
+        const reg = await SessionRegistry.create(store, undefined, {
+          instanceId: 'default',
+          sessionResidency: { evictParked: mode === 'parked-evicted', sweepIntervalMs: 0 },
+        })
+        registries.push(reg)
+        const sent: ControlMessage[] = []
+        await attachHostDaemon(reg)
+        const foreign = asMachineId('foreign-machine')
+        await attachHostDaemon(
+          reg,
+          (message) => {
+            sent.push(message)
+          },
+          {
+            machine: { id: foreign, owner: firstAdminMemberId() },
+          },
+        )
+        const request = sent.find((message) => message.type === 'machineSessionsHeldRequest')
+        if (request?.type !== 'machineSessionsHeldRequest') throw new Error('no held request')
+        const sessions = reg.live.sessions
+        const { sessionId } = await sessions.createSession({
+          agentKind: 'shell',
+          cwd: '/r',
+          machineId: store.hostMachine!.id,
+        })
+        await settledOperation(() =>
+          reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+            type: 'bind',
+            sessionId,
+            cmd: 'sh',
+            cwd: '/r',
+            agentKind: 'shell',
+            geometry: { cols: 80, rows: 24 },
+          }),
+        )
+        await settledOperation(() =>
+          reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+            type: 'transcriptDelta',
+            sessionId,
+            items: [{ id: 'original', role: 'assistant', text: 'original transcript' }],
+          }),
+        )
+        await plantTranscript(store, sessionId)
+        if (mode !== 'live') {
+          await settledOperation(() =>
+            reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+              type: 'agentExit',
+              sessionId,
+              code: 0,
+            }),
+          )
+        }
+        await quietBackgroundWork(reg)
+        await reg.changeLedger.authority.settled()
+        await settledOperation(() => sessions.flushBroadcasts())
+        await reg.changeLedger.authority.settled()
+        await store.database.effectsSettled()
+        sessions.residency.sweep()
+        const resident = sessions.sessions.get(sessionId)
+        expect(resident !== undefined).toBe(mode !== 'parked-evicted')
+        const before = {
+          row: await store.sessions.getSession(sessionId),
+          lease: await store.observationCheckpoints.get(sessionId),
+          events: await store.events.listEventsSince(0),
+          durable: resident?.captureDurableState(),
+          transcript: resident?.terminal.transcriptItems(),
+          geometry: resident ? { ...resident.terminal.geometry } : undefined,
+          context: resident?.contextUsagePercent,
+        }
+        expect(before.row?.status).toBe(mode === 'live' ? 'live' : 'exited')
+        const frame = foreignFrames(sessionId, before.row!.durableLabel, request.requestId)[type]
+        // The socket would parse these; an invalid sample must not make a negative test pass.
+        expect(parseDaemonMessage(JSON.stringify(frame))).toMatchObject({ type })
+        const acquire = vi.spyOn(sessions.residency, 'acquire')
+        const materialize = vi.spyOn(sessions.repository, 'materializeStoredSession')
+        const bus = [
+          vi.spyOn(reg.live.bus, 'emit'),
+          vi.spyOn(reg.live.bus, 'emitSettled'),
+          vi.spyOn(reg.live.bus, 'emitDurable'),
+        ]
+        const counts = await countStatements(store, () =>
+          settledOperation(() => reg.gateway.routeDaemonFrame(foreign, frame)),
+        )
+        if (type !== 'machineSessionsHeld') {
+          expect(counts.statements).toBe(mode === 'parked-evicted' ? 1 : 0)
+        }
+        expect(acquire).not.toHaveBeenCalled()
+        expect(materialize).not.toHaveBeenCalled()
+        for (const emit of bus) expect(emit).not.toHaveBeenCalled()
+        expect(sessions.sessions.get(sessionId)).toBe(resident)
+        expect(await store.sessions.getSession(sessionId)).toEqual(before.row)
+        expect(await store.observationCheckpoints.get(sessionId)).toEqual(before.lease)
+        expect(await store.events.listEventsSince(0)).toEqual(before.events)
+        expect(resident?.captureDurableState()).toEqual(before.durable)
+        expect(resident?.terminal.transcriptItems()).toEqual(before.transcript)
+        expect(resident?.terminal.geometry).toEqual(before.geometry)
+        expect(resident?.contextUsagePercent).toBe(before.context)
+      })
+    })
+  }
 })

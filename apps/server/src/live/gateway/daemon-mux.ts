@@ -326,4 +326,11 @@ export class DaemonMux {
   static portsFor(type: string): readonly DaemonPortId[] | null {
     return daemonPortsFor(type)
   }
+
+  /** The actual session dispatch inventory, for exhaustive ingress audits. */
+  static sessionFrameTypes(): SessionsDaemonFrame['type'][] {
+    return (Object.keys(DISPATCH) as DaemonMessage['type'][]).filter(
+      (type) => DISPATCH[type] === toSessions,
+    ) as SessionsDaemonFrame['type'][]
+  }
 }

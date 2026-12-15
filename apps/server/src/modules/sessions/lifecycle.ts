@@ -1001,6 +1001,20 @@ export class SessionLifecycle {
     return this.sessionClientPlane.onSessionClientInput(...args)
   }
   async onSessionDaemonFrame(principal: MachinePrincipal, msg: SessionsDaemonFrame): Promise<void> {
+    // Authorize before any handler or residency lease: a foreign daemon must
+    // not mutate a resident session or materialize a parked one (POD-8727).
+    // machineSessionsHeld has no single session; its reconciler scopes each
+    // entry to the authenticated machine's stored sessions.
+    if ('sessionId' in msg) {
+      const owner =
+        this.sessions.get(msg.sessionId) ?? (await this.store.sessions.loadSession(msg.sessionId))
+      if (
+        !owner ||
+        owner.machineId !== principal.machine ||
+        ('deletedAt' in owner && owner.deletedAt)
+      )
+        return
+    }
     // A frame that can concern a parked session holds it while it is handled
     // (POD-6160 D2f): a late exit, a reattach or kill result, a bind reviving
     // it. Runtime events acquire only after admission (POD-6713). A resident one
