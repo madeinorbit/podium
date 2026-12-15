@@ -24,15 +24,20 @@ import {
   asMutationId,
   asUserId,
   firstAdminMemberId,
+  type MachineId,
+  mintDeviceId,
+  type SessionId,
 } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { openParkCommands } from '../../test-support/park-commands'
 import { accepted, runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
   MUST_NOT_CHANGE,
   makeOracle,
   messageOf,
+  type Oracle,
   provisional,
   willChange,
 } from './oracle-support'
@@ -48,6 +53,43 @@ const SESSION_STATE_CLOSED_DEFAULT = provisional(
   'POD-1070',
   'durable session state defaults closed; the ownership matrix may later revisit the product policy',
 )
+const DURABLE_HANDOFF = provisional(
+  'POD-8072',
+  'moves wait for their target; its daemon checks the harness when the import runs',
+)
+
+/** Use the durable request surface: the compatibility route waits for the entire move. */
+async function queueHandoff(o: Oracle, sessionId: SessionId, machineId: MachineId) {
+  const id = mintDeviceId('eff_')
+  await expect(
+    o.call.sync.submit({
+      mutationId: asMutationId(`m-${id}`),
+      command: 'effects.create',
+      version: 1,
+      input: {
+        id,
+        kind: 'session.handoff',
+        target: { kind: 'session', id: sessionId },
+        input: { machineId },
+      },
+    }),
+  ).resolves.toMatchObject({ outcome: 'applied' })
+  await vi.waitFor(async () => {
+    expect(await o.store.effects.get(id)).toMatchObject({ status: 'running' })
+    expect(await o.store.machineMoves.openOf(sessionId)).toMatchObject({
+      effectId: id,
+      targetMachineId: machineId,
+      step: 'cloning',
+    })
+  })
+  expect(await o.store.sessions.getSession(sessionId)).toMatchObject({
+    machineId: o.store.hostMachine!.id,
+    status: 'live',
+    handoffTargetMachineId: machineId,
+  })
+  expect(await openParkCommands(o.store, sessionId)).toEqual([])
+  expect(await o.store.machineCommands.openOfKind(machineId, 'repo.clone')).toHaveLength(1)
+}
 
 describe('oracle: not-found shape, per write', () => {
   it(`${EXISTENCE_ORACLE}: rename gives the Outbox a normalized refusal while the remaining session-state writes stay silent`, async () => {
@@ -211,11 +253,6 @@ describe('oracle: not-found shape, per write', () => {
 describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguishable from "unauthorized")', () => {
   /** A paired machine that reported an inventory and then went away. */
   const OFFLINE = [{ id: asMachineId('gone'), name: 'Gone' }]
-  const INVENTORY_PENDING = provisional(
-    'POD-2631',
-    'the machines service words this state differently, and handoff refuses here where spawn waits',
-  )
-
   // RE-PINNED BY POD-8365. A start for an offline machine used to throw "machine '<name>' is
   // offline" (and, once starts became records, to hang the request on the record). It answers at
   // once with its pending record, which waits for the machine; a reader says it waits for it.
@@ -306,7 +343,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     ).toBe("unknown machine 'never-paired'")
   })
 
-  it(`${MUST_NOT_CHANGE}: handoff to an offline machine is refused BEFORE anything is stopped or moved`, async () => {
+  it(`${DURABLE_HANDOFF}: an offline target keeps the move queued without stopping the source`, async () => {
     const o = await makeOracle({ offlineMachines: OFFLINE })
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id, 'git@github.com:example/r.git')
     const { sessionId } = await o.call.sessions.resume({
@@ -317,25 +354,16 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     })
     await runStarted(o.reg, sessionId)
 
-    expect(await messageOf(() => o.call.sessions.handoff({ sessionId, machineId: 'gone' }))).toBe(
-      'target machine is offline',
-    )
-    // Nothing moved, nothing parked, and no handover overlay was ever painted.
-    expect(await o.meta(sessionId)).toMatchObject({
-      machineId: o.store.hostMachine!.id,
-      status: 'live',
-    })
-    expect((await o.meta(sessionId)).handoffTargetMachineId).toBeUndefined()
+    await queueHandoff(o, sessionId, asMachineId('gone'))
   })
 
   /**
-   * TWO INCONCLUSIVE STATES, ONE CLASS (POD-2830, POD-8005).
+   * TWO INCONCLUSIVE REPORTS, BOTH DEFERRED TO THE IMPORT (POD-8072).
    *
-   * Both refusals here are the same class, and that class is the property worth guarding: a
-   * retryable 412, never a 500, and never a claim that the harness is absent. A machine's saved
-   * inventory is its own last report and holds across connections (POD-8005), so a stored
-   * timed-out probe is what the target says until it reports again; a target that has never
-   * reported has its own wording.
+   * Opening a move is row-only; it no longer probes the target's harness. A saved timed-out
+   * report and a missing report therefore both accept intent while the source stays live.
+   * The target's import/run supplies its actual result. Keep both report fixtures so neither
+   * becomes a false absence refusal before that command runs.
    */
   const TIMED_OUT_PROBE = {
     kind: 'claude-code',
@@ -348,9 +376,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
    * A session on this host, plus an online `Loaded` target: its saved report is a timed-out probe,
    * or, `neverReported`, it has none.
    */
-  async function handoffToLoadedTarget(opts: { neverReported?: true }): Promise<{
-    handoff: () => Promise<unknown>
-  }> {
+  async function handoffToLoadedTarget(opts: { neverReported?: true }) {
     const target = asMachineId('loaded')
     const o = await makeOracle({
       offlineMachines: [
@@ -373,27 +399,20 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
       conversationId: 'n1',
     })
     await runStarted(o.reg, sessionId)
-    return { handoff: () => o.call.sessions.handoff({ sessionId, machineId: target }) }
+    return { o, sessionId, target }
   }
 
-  it(`${MUST_NOT_CHANGE}: a timed-out target inventory probe is a retryable 412, not a 500 or an absence claim`, async () => {
-    // The saved report is the machine's own, across connections (POD-8005).
-    const { handoff } = await handoffToLoadedTarget({})
-
-    await expect(handoff()).rejects.toMatchObject({
-      code: 'PRECONDITION_FAILED',
-      message:
-        "could not determine whether claude-code is installed on target machine 'Loaded' (probe timed out after 60s); retry",
+  it(`${DURABLE_HANDOFF}: a timed-out inventory report does not refuse the move before its import`, async () => {
+    const { o, sessionId, target } = await handoffToLoadedTarget({})
+    expect(JSON.parse((await o.store.machines.inventoryJson(target))!)).toMatchObject({
+      agents: [TIMED_OUT_PROBE],
     })
+    await queueHandoff(o, sessionId, target)
   })
 
-  it(`${INVENTORY_PENDING}: a target whose daemon has never reported refuses in the same class, with a message that does not borrow the timeout`, async () => {
-    const { handoff } = await handoffToLoadedTarget({ neverReported: true })
-
-    await expect(handoff()).rejects.toMatchObject({
-      code: 'PRECONDITION_FAILED',
-      message:
-        "could not determine whether claude-code is installed on target machine 'Loaded' (inventory not reported yet); retry shortly",
-    })
+  it(`${DURABLE_HANDOFF}: a target that has never reported keeps its inventory unknown until its import`, async () => {
+    const { o, sessionId, target } = await handoffToLoadedTarget({ neverReported: true })
+    expect(await o.store.machines.inventoryJson(target)).toBeNull()
+    await queueHandoff(o, sessionId, target)
   })
 })
