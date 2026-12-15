@@ -16,6 +16,8 @@ export async function detachedMembersIdentity(
       dialect: 'pg',
       db,
       transaction: (run) => db.transaction(async (tx) => await run(tx)),
+      // This fixture applies memberships explicitly through its test's catch-up.
+      membershipChanged: async () => {},
     },
     secret: 'detached-members-test-secret-with-no-production-use',
     loginMethods: { password: true },

@@ -1346,16 +1346,21 @@ export class StoreDatabase {
   /** Account-level one-time codes have no workspace. Only the cleanup worker uses this port. */
   identityCodesDatabase(): IdentityDatabase {
     const db = this.queries.db.drizzle
+    const membershipChanged: IdentityDatabase['membershipChanged'] = async () => {
+      throw new Error('identity: membership writes need a workspace database port')
+    }
     if (dialectOf(db) === 'pg')
       return {
         dialect: 'pg',
         db: db as unknown as PgDb,
+        membershipChanged,
         transaction: (fn) =>
           this.transactFor(GLOBAL_CONTEXT, async () => await fn(db as unknown as PgDb)),
       }
     return {
       dialect: 'sqlite',
       db: db as unknown as SqliteDb,
+      membershipChanged,
       transaction: (fn) =>
         this.transactFor(GLOBAL_CONTEXT, async () => await fn(db as unknown as SqliteDb)),
     }
@@ -2113,6 +2118,8 @@ export class SessionStore {
     )
     const drizzle = this.identityDrizzle
     const { createOrJoinTransaction } = this.queries
+    // The self-hosted member rows already follow inside the membership transaction.
+    const membershipChanged: IdentityDatabase['membershipChanged'] = async () => {}
     const expiryCreated: NonNullable<IdentityDatabase['expiryCreated']> = async (expiry) => {
       if (expiry.workspaceId !== undefined && expiry.workspaceId !== this.workspaceId)
         throw new Error('identity expiry belongs to another workspace')
@@ -2134,6 +2141,7 @@ export class SessionStore {
         dialect: 'pg',
         countedLimits: this.database.countedLimits,
         expiryCreated,
+        membershipChanged,
         db,
         transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
       }
@@ -2143,6 +2151,7 @@ export class SessionStore {
       dialect: 'sqlite',
       countedLimits: this.database.countedLimits,
       expiryCreated,
+      membershipChanged,
       db,
       transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
     }

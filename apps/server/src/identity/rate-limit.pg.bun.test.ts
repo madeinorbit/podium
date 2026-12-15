@@ -38,6 +38,7 @@ beforeAll(async () => {
           dialect: 'pg',
           db,
           transaction: (run) => db.transaction(async (tx) => await run(tx)),
+          membershipChanged: async () => {},
         },
         secret: 'concurrent-limiter-test-secret-with-no-production-use',
         loginMethods: { password: true },

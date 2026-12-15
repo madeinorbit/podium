@@ -190,9 +190,9 @@ export type IdentityDatabase = (
    * even when no member-row binding or change listener is loaded. The hosted root supplies
    * this when identity and jobs share a database; use the transaction port's active handle
    * and wake the worker only after commit. A failure must reject the membership write.
-   * Omit when member rows already change in the membership transaction (self-hosted).
+   * Explicitly do nothing when member rows already change in that transaction (self-hosted).
    */
-  membershipChanged?(change: { workspaceId: string }): Promise<void>
+  membershipChanged(change: { workspaceId: string }): Promise<void>
 }
 
 /** Runs fn in one transaction and hands it the handle its statements must use. */

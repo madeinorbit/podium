@@ -274,7 +274,10 @@ async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: I
 
 /** A hosted root's scheduling port over the membership transaction, with no loaded binding. */
 async function transactionalMemberships() {
-  const [other, target] = await openWorkspaceStores(['ws_membership_other', 'ws_membership_target'])
+  const [other, target] = await openWorkspaceStores(
+    ['ws_membership_other', 'ws_membership_target'],
+    { path: ':memory:' },
+  )
   stores.push(other)
   const base = target.identityDatabase()
   const expiryCreated = vi.fn(async (expiry: { workspaceId?: string; expiresAt: Date }) => {

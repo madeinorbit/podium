@@ -719,7 +719,7 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       // A job, deadline or notice outside its reason's transaction could outlive a rollback.
       if (!handle) throw new Error(`identity: a ${change.kind} change outside its transaction`)
       if (change.kind === 'membership') {
-        await config.database.membershipChanged?.({ workspaceId: change.workspaceId })
+        await config.database.membershipChanged({ workspaceId: change.workspaceId })
       } else {
         await config.database.expiryCreated?.({
           ...(change.kind === 'invitation' ? { workspaceId: change.workspaceId } : {}),

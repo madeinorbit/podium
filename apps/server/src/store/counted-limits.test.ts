@@ -67,7 +67,12 @@ describe('shared counted limits', () => {
       const [first, second, observer] = clients
       if (!first || !second || !observer) throw new Error('three test connections are required')
       const port = (db: PgDb) =>
-        createCountedLimits({ dialect: 'pg', db, transaction: async (fn) => await fn(db) })
+        createCountedLimits({
+          dialect: 'pg',
+          db,
+          transaction: async (fn) => await fn(db),
+          membershipChanged: async () => {},
+        })
       const firstDb = drizzle({ client: first }) as unknown as PgDb
       const secondDb = drizzle({ client: second })
       const [firstBackend] = await first<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`
