@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { types } from 'node:util'
 import { asSessionId } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
@@ -64,20 +64,11 @@ describe('issue tracker capability composition', () => {
   })
 
   it('has zero IssueService class-inheritance layers and constructs one store', () => {
-    const files = [
-      'core.ts',
-      'reads.ts',
-      'crud.ts',
-      'hierarchy.ts',
-      'mail.ts',
-      'attention.ts',
-      'workflow.ts',
-      // The collaborators workflow.ts was decomposed into (POD-1606, POD-417) are
-      // held to the same no-inheritance/one-store rule as the capabilities.
-      'assistant.ts',
-      'integration.ts',
-      'index.ts',
-    ]
+    // Include every capability and collaborator, so a moved or added file
+    // cannot silently leave the no-inheritance/one-store rule's coverage.
+    const files = readdirSync(new URL('.', import.meta.url)).filter(
+      (file) => file.endsWith('.ts') && !file.includes('.test.') && !file.includes('.typecheck.'),
+    )
     const service = files.map((file) => source(file)).join('\n')
     expect(service).not.toMatch(/class\s+\w+\s+extends\s+Issue/)
     expect(service.match(/new IssueStore\(/g)).toHaveLength(1)
