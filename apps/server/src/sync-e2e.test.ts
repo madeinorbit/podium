@@ -20,10 +20,10 @@ describe('metadata oplog e2e (live server)', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-sync-e2e-'))
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
-    // The deployed shape (POD-8168): `/client` is the machine child's, through the parent's pipe.
+    // The deployed feed belongs to the Sync child; the machine child serves /client.
     server = await startServer({
       machineChild: 'child',
-      skipSyncWorkerForTests: true,
+      syncChild: 'child',
       port: 0,
     })
   })
@@ -36,7 +36,7 @@ describe('metadata oplog e2e (live server)', () => {
 
   function connect(caps?: string[]): { inbox: ServerMessage[]; ready: Promise<void> } {
     const ws = new WebSocket(
-      `ws://127.0.0.1:${server.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+      `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
     )
     sockets.push(ws)
     const inbox: ServerMessage[] = []
