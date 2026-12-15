@@ -549,7 +549,7 @@ export class ReposRepository {
     //     derived by `derivePrefixFor` here and validated by `isValidPrefix` on
     //     the other path, so neither can be null by the time it arrives.
     //   CHECK: none on this table. Foreign keys: none, and they would not count.
-    const insertPrefix = (this.repoWrites.insertPrefixIfAbsent ??= prepared((db, t) =>
+    this.repoWrites.insertPrefixIfAbsent ??= prepared((db, t) =>
       captureWrite(
         db
           .insert(t.repoPrefixes)
@@ -560,7 +560,8 @@ export class ReposRepository {
           })
           .onConflictDoNothing(),
       ).prepare(),
-    ))
+    )
+    const insertPrefix = this.repoWrites.insertPrefixIfAbsent
     await insertPrefix(this.db).run({ repoId, prefix })
     return (await this.prefixForRepoId(repoId)) ?? prefix
   }
@@ -587,7 +588,7 @@ export class ReposRepository {
       })
     }
     await this.invalidateRegistry()
-    const upsertPrefix = (this.repoWrites.upsertPrefix ??= prepared((db, t) =>
+    this.repoWrites.upsertPrefix ??= prepared((db, t) =>
       captureWrite(
         db
           .insert(t.repoPrefixes)
@@ -601,7 +602,8 @@ export class ReposRepository {
             set: { prefix: sql`excluded.prefix` },
           }),
       ).prepare(),
-    ))
+    )
+    const upsertPrefix = this.repoWrites.upsertPrefix
     await upsertPrefix(this.db).run({ repoId, prefix })
   }
 
@@ -667,7 +669,7 @@ export class ReposRepository {
       )
     }
     await this.invalidateRegistry()
-    const setBaseBranch = (this.repoWrites.setBaseBranch ??= prepared((db, t) =>
+    this.repoWrites.setBaseBranch ??= prepared((db, t) =>
       captureWrite(
         db
           .update(t.repoPrefixes)
@@ -679,7 +681,8 @@ export class ReposRepository {
             ),
           ),
       ).prepare(),
-    ))
+    )
+    const setBaseBranch = this.repoWrites.setBaseBranch
     await setBaseBranch(this.db).run({ branch, repoId })
   }
 
@@ -757,7 +760,7 @@ export class ReposRepository {
     //   Foreign keys: none, and they would not count in any case.
     // What stays reachable is the (machine_id, path) primary-key conflict, which
     // is the reason the statement is OR IGNORE and which both forms swallow.
-    const insertRepo = (this.repoWrites.insertRepoIfAbsent ??= prepared((db, t) =>
+    this.repoWrites.insertRepoIfAbsent ??= prepared((db, t) =>
       captureWrite(
         db
           .insert(t.repos)
@@ -773,7 +776,8 @@ export class ReposRepository {
           .onConflictDoNothing()
           .returning({ path: t.repos.path }),
       ).prepare(),
-    ))
+    )
+    const insertRepo = this.repoWrites.insertRepoIfAbsent
     const inserted = await insertRepo(this.db).all({
       machineId,
       path: normalizedPath,
@@ -803,7 +807,7 @@ export class ReposRepository {
         await this.invalidateRegistry()
         // Same statement and the same enumeration as `ensurePrefixForRepoId`;
         // `prefix` reached here through `isValidPrefix` above.
-        const insertPrefix = (this.repoWrites.insertPrefixIfAbsent ??= prepared((db, t) =>
+        this.repoWrites.insertPrefixIfAbsent ??= prepared((db, t) =>
           captureWrite(
             db
               .insert(t.repoPrefixes)
@@ -814,7 +818,8 @@ export class ReposRepository {
               })
               .onConflictDoNothing(),
           ).prepare(),
-        ))
+        )
+        const insertPrefix = this.repoWrites.insertPrefixIfAbsent
         await insertPrefix(this.db).run({ repoId, prefix })
       } else {
         await this.ensurePrefixForRepoId(repoId, repoName ?? normalizedPath)
@@ -859,9 +864,10 @@ export class ReposRepository {
       isPathFallbackRepoId(row.repoId, machineId, normalizedPath)
     const repoId = upgrade ? newId : row.repoId
 
-    const deleteRow = (this.repoWrites.deleteRow ??= prepared((db, t) =>
+    this.repoWrites.deleteRow ??= prepared((db, t) =>
       captureWrite(db.delete(t.repos).where(repoRowAt(t))).prepare(),
-    ))
+    )
+    const deleteRow = this.repoWrites.deleteRow
     let targetPath = row.path
     if (row.path !== normalizedPath) {
       // Nothing, when the destination path already has a row: the rename then
@@ -870,7 +876,7 @@ export class ReposRepository {
       // own NOT EXISTS is the conflict test, as SQLite's `UPDATE OR IGNORE` was
       // (POD-3406), which Postgres has no form of; a pre-read in another
       // statement would leave a window between the test and the write.
-      const renamePath = (this.repoWrites.renamePath ??= prepared((db, t) => {
+      this.repoWrites.renamePath ??= prepared((db, t) => {
         const taken = alias(t.repos, 'taken')
         return captureWrite(
           db
@@ -898,7 +904,8 @@ export class ReposRepository {
               ),
             ),
         ).prepare()
-      }))
+      })
+      const renamePath = this.repoWrites.renamePath
       // The run result counts the rows written, on both engines.
       const result = (await renamePath(this.db).run({
         toPath: normalizedPath,
@@ -913,14 +920,15 @@ export class ReposRepository {
       }
     }
 
-    const setOrigin = (this.repoWrites.setOrigin ??= prepared((db, t) =>
+    this.repoWrites.setOrigin ??= prepared((db, t) =>
       captureWrite(
         db
           .update(t.repos)
           .set({ originUrl: sql.placeholder('originUrl'), repoId: sql.placeholder('repoId') })
           .where(repoRowAt(t)),
       ).prepare(),
-    ))
+    )
+    const setOrigin = this.repoWrites.setOrigin
     await setOrigin(this.db).run({ originUrl, repoId, machineId, path: targetPath })
     for (const duplicate of rows) {
       if (
@@ -944,7 +952,7 @@ export class ReposRepository {
         // The same rule as the rename above: the target may already own a prefix
         // row, and then this re-key must do nothing rather than throw, so its own
         // NOT EXISTS is the conflict test.
-        const rekeyPrefix = (this.repoWrites.rekeyPrefix ??= prepared((db, t) => {
+        this.repoWrites.rekeyPrefix ??= prepared((db, t) => {
           const taken = alias(t.repoPrefixes, 'taken')
           return captureWrite(
             db
@@ -965,7 +973,8 @@ export class ReposRepository {
                 ),
               ),
           ).prepare()
-        }))
+        })
+        const rekeyPrefix = this.repoWrites.rekeyPrefix
         await rekeyPrefix(this.db).run({ newId, oldId: row.repoId })
       } else if (row.repoId && row.repoId !== newId) {
         await this.carryBaseBranch(row.repoId, newId)
@@ -991,7 +1000,7 @@ export class ReposRepository {
     const source = (await this.registry()).baseBranches.get(from)
     if (!source) return
     await this.invalidateRegistry()
-    const carry = (this.repoWrites.carryBaseBranch ??= prepared((db, t) =>
+    this.repoWrites.carryBaseBranch ??= prepared((db, t) =>
       captureWrite(
         db
           .update(t.repoPrefixes)
@@ -1005,7 +1014,8 @@ export class ReposRepository {
           )
           .returning({ repoId: t.repoPrefixes.repoId }),
       ).prepare(),
-    ))
+    )
+    const carry = this.repoWrites.carryBaseBranch
     if ((await carry(this.db).all({ branch: source, repoId: to })).length > 0) return
     const kept = await this.defaultParentBranchForRepoId(to)
     if (kept && kept !== source) {
@@ -1212,9 +1222,10 @@ export class ReposRepository {
     const normalizedPath = normalizeRepoPath(path)
     const rows = await repoPathsOnMachine(this.db).all({ machineId })
     await this.invalidateRegistry()
-    const deleteRow = (this.repoWrites.deleteRow ??= prepared((db, t) =>
+    this.repoWrites.deleteRow ??= prepared((db, t) =>
       captureWrite(db.delete(t.repos).where(repoRowAt(t))).prepare(),
-    ))
+    )
+    const deleteRow = this.repoWrites.deleteRow
     for (const row of rows) {
       if (machinePathKey(normalizeRepoPath(row.path)) === machinePathKey(normalizedPath)) {
         await deleteRow(this.db).run({ machineId, path: row.path })
