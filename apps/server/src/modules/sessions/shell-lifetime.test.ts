@@ -189,6 +189,16 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
     })
     await runStarted(reg, sessionId)
 
+    // Complete the spawned shell's run before testing its park and the subsequent free.
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'bash',
+      cwd: '/r/.worktrees/closed',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)

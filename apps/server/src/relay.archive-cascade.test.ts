@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { endCommandAsMachine } from './test-support/machine-command-end'
+import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { runStarted } from './test-support/session-run'
 
@@ -16,7 +17,8 @@ afterEach(async () => {
 })
 
 async function regWithDaemon() {
-  const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+  const store = await openTestStore(':memory:')
+  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
   return reg
@@ -92,6 +94,16 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
       })
     ).sessionId
     await runStarted(reg, s)
+
+    // The fixture daemon has spawned; bind it so its run ends before the park/free sequence.
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      type: 'bind',
+      sessionId: s,
+      cmd: 'claude',
+      cwd: '/repo/wt',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
 
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
     expect((await reg.sessionStore.sessions.getSession(s))?.archived).toBe(true)
