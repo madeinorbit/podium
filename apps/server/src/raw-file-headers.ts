@@ -2,9 +2,10 @@
 import { machinePathBasename, machinePathSeparator } from '@podium/model'
 import { canonicalAssetType } from '@podium/protocol'
 
-// Open-in-browser HTML mockups are interactive, but must have an opaque origin.
+// Open-in-browser HTML mockups stay interactive in an opaque origin, without
+// form submissions, script connections or popups on the trusted API hostname.
 const HTML_SANDBOX =
-  'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads allow-top-navigation-by-user-activation'
+  "sandbox allow-scripts allow-modals allow-downloads allow-top-navigation-by-user-activation; form-action 'none'; connect-src 'none'"
 
 const INERT_TYPES = new Set([
   'application/pdf',

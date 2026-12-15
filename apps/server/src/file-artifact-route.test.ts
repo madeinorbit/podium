@@ -225,13 +225,20 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     expect((await app.request(url('site/a.pdf?preview=pdf'))).status).toBe(200)
   })
 
-  it('sandboxes an HTML member rendered as a page', async () => {
+  it.each([
+    undefined,
+    'bytes=0-',
+  ])('sandboxes an HTML member rendered as a page (%s)', async (range) => {
     const app = await selfHostedApp({ 'site/index.html': '<h1>hi</h1>' })
-    const res = await app.request(url('site/index.html'))
-    expect(res.status).toBe(200)
+    const res = await app.request(url('site/index.html'), range ? ranged(range) : undefined)
+    expect(res.status).toBe(range ? 206 : 200)
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
     expect(res.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts/)
     expect(res.headers.get('content-security-policy')).not.toContain('allow-same-origin')
+    expect(res.headers.get('content-security-policy')).toContain("form-action 'none'")
+    expect(res.headers.get('content-security-policy')).toContain("connect-src 'none'")
+    expect(res.headers.get('content-security-policy')).not.toContain('allow-forms')
+    expect(res.headers.get('content-security-policy')).not.toContain('allow-popups')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     expect(await res.text()).toBe('<h1>hi</h1>')
   })

@@ -247,11 +247,22 @@ describe('GET /files/asset: preview isolation', () => {
 })
 
 describe('GET /files/asset: who may read', () => {
-  it('sandboxes HTML so a repo page cannot ride the session cookie', async () => {
+  it.each([
+    undefined,
+    'bytes=0-',
+  ])('sandboxes HTML so a repo page cannot ride the session cookie (%s)', async (range) => {
     const { readSlice } = machineWith(Buffer.from('<h1>hi</h1>'), 'text/html; charset=utf-8')
-    const res = await app({ readSlice }).request('/files/asset?root=/w&path=/w/mock.html')
+    const res = await app({ readSlice }).request(
+      '/files/asset?root=/w&path=/w/mock.html',
+      range ? { headers: { range } } : undefined,
+    )
+    expect(res.status).toBe(range ? 206 : 200)
     expect(res.headers.get('content-security-policy')).toContain('sandbox')
     expect(res.headers.get('content-security-policy')).not.toContain('allow-same-origin')
+    expect(res.headers.get('content-security-policy')).toContain("form-action 'none'")
+    expect(res.headers.get('content-security-policy')).toContain("connect-src 'none'")
+    expect(res.headers.get('content-security-policy')).not.toContain('allow-forms')
+    expect(res.headers.get('content-security-policy')).not.toContain('allow-popups')
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
   })
 
