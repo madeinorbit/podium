@@ -29,11 +29,9 @@
 import {
   DRAFT_ISSUE_TITLE,
   type IssueProjection,
-  issueStatusOf,
-  issueStatusOutcome,
   machinePathBasename,
 } from '@podium/model'
-import { isClosed, isFinished, unmergedDeliveryOf } from '@podium/model/browser'
+import { isClosed, isFinished, issueAbandoned, unmergedDeliveryOf } from '@podium/model/browser'
 import { type SessionView, sessionActivityAt } from '../../session-values'
 import type { IssueViewModel } from '../issue-type'
 import {
@@ -354,11 +352,7 @@ export function isClosedTopLevelIssue(
  * (and the legacy `wontfix` spellings) all answer here without this file
  * holding a second opinion about which words are endings.
  */
-export function issueAbandoned(
-  issue: Pick<IssueNavigationModel, 'stage' | 'closedReason'>,
-): boolean {
-  return issueStatusOutcome(issueStatusOf(issue)) === 'cancelled'
-}
+export { issueAbandoned }
 
 /** A private issue branch holding work that never landed on its parent branch.
  *  The explicit ahead check keeps a never-moved/empty branch out, while
