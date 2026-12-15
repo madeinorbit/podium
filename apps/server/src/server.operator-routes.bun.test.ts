@@ -68,20 +68,36 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const hold = await server.hosts.data.acquire(asWorkspaceId(workspaceId), 'request')
       try {
         if (memberCookie === undefined) {
-          const identity = hold.workspace.identity
+          const identity = hold.workspace.identity.workspace
           await identity.memberships.adopt({
-            by: 'setup', role: 'admin', status: 'active',
-            account: { kind: 'new', name: 'Member', email: 'person@example.com', password: 'operator route member password' },
+            by: 'setup',
+            role: 'admin',
+            status: 'active',
+            account: {
+              kind: 'new',
+              name: 'Member',
+              email: 'person@example.com',
+              password: 'operator route member password',
+            },
           })
-          const issued = await identity.core.signIn.password({
-            email: 'person@example.com', password: 'operator route member password',
-            device: { kind: 'browser' }, delivery: 'cookie',
-          }, httpsFacts())
+          const issued = await identity.core.signIn.password(
+            {
+              email: 'person@example.com',
+              password: 'operator route member password',
+              device: { kind: 'browser' },
+              delivery: 'cookie',
+            },
+            httpsFacts(),
+          )
           if ('refused' in issued) throw new Error(`sign-in refused: ${issued.refused}`)
           memberCookie = cookieOf(issued)
         }
         const response = await fetch(`${origin()}/auth/status`, {
-          headers: { 'x-forwarded-proto': 'https', 'Podium-Workspace-Id': workspaceId, cookie: memberCookie },
+          headers: {
+            'x-forwarded-proto': 'https',
+            'Podium-Workspace-Id': workspaceId,
+            cookie: memberCookie,
+          },
         })
         await response.text()
         expect(response.status).toBe(200)
