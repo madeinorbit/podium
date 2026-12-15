@@ -132,7 +132,7 @@ export class NotifyService {
    * delivery behind a subscription's "Notify" switch (#470), which
    * until now wrote a `steward.notify` event nobody read.
    *
-   * Two deliberate differences from notifyAttention:
+   * Two deliberate differences from a session state notice:
    *  - No visibility gate. The attention path suppresses the phone push while a
    *    Podium window is visible (a heuristic about where you are looking). A
    *    subscription's Notify is an EXPLICIT standing request for an external

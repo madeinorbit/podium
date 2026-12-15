@@ -26,6 +26,7 @@ import { ObservationDedupe } from './observation-dedupe'
 export const SESSION_PHASE_EVENT = 'session.phase_sample'
 /** Matches the waterfall's maximum lookback; older history is clipped anyway. */
 export const SESSION_ACTIVITY_WINDOW_MS = 48 * 60 * 60 * 1_000
+const PHASE_DEDUPE_LIMIT = 4_096
 
 export interface SessionPhaseSample {
   /** ISO timestamp of the transition. */
@@ -102,8 +103,13 @@ export class SessionActivityHistory {
     let lastRecorded = this.lastRecorded.get(sessionId)
     if (!lastRecorded) {
       lastRecorded = new ObservationDedupe<AgentPhase>('session phase observation')
-      this.lastRecorded.set(sessionId, lastRecorded)
+      if (this.lastRecorded.size >= PHASE_DEDUPE_LIMIT) {
+        const oldest = this.lastRecorded.keys().next().value
+        if (oldest !== undefined) this.lastRecorded.delete(oldest)
+      }
     }
+    this.lastRecorded.delete(sessionId)
+    this.lastRecorded.set(sessionId, lastRecorded)
     const known = this.recording.get(sessionId)?.phase ?? lastRecorded.read() ?? prev
     if (known === phase) return
     const recording = { phase }

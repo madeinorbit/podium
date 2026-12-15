@@ -1273,11 +1273,10 @@ export class EventsRepository {
    * WHY. Outside a transaction an insert is its own commit, and a commit in WAL
    * mode with `synchronous=FULL` syncs the WAL to disk: 1.3 ms against 0.08 ms
    * for the same insert inside a transaction (POD-6232, measured on the polaris
-   * VM). The phase recorders append from bus listeners, after the commit that
-   * changed the state, so every phase transition paid that twice or three times:
-   * `session.phase` (notify), `session.phase_sample` (activity history) and the
-   * fleet concurrency count, one listener each on the same
-   * `session.stateChanged` emit.
+   * VM). Observations emitted together outside a write, such as a session exit's
+   * concurrency sample, share that cost through a group. State reports already
+   * await their phase recorders inside the report's transaction (POD-8665), so
+   * those rows take the in-span path below and add no commit.
    *
    * HOW, like the board drain: one drain at a time. The first append schedules
    * it for the next macrotask, so the sibling listeners of the same emit (which
