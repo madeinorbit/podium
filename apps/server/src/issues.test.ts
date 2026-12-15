@@ -5569,6 +5569,7 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
       root: '/wt/issue-1',
       sourcePath: 'shots/a.png',
       machineId: store.hostMachine!.id,
+      memberStarted: true,
     })
     const a = wire.panel?.artifacts[0]
     expect(a).toMatchObject({
@@ -5764,6 +5765,7 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
       root: '/home/mgw/review-2602',
       machineId: asMachineId('machine-under-test'),
       sourcePath: 'artifacts/POD-2602/resume-before.png',
+      memberStarted: false,
     })
     expect(wire.panel?.artifacts[0]).toMatchObject({
       path: 'artifacts/POD-2602/resume-before.png',
@@ -5826,7 +5828,7 @@ describe('IssueService panelArtifactAdd/Remove (permanent snapshots)', () => {
         { actorSessionId: asSessionId('/wt') },
       ),
     ).rejects.toThrow(/raster image files only.*raw terminal text and scrollback/)
-    expect(remove).toHaveBeenCalledWith(w.id, 'art-dir')
+    expect(remove).toHaveBeenCalledWith(w.id, 'art-dir', 3)
     expect((await svc.reports.get(w.id))?.panel?.artifacts ?? []).toEqual([])
   })
 
