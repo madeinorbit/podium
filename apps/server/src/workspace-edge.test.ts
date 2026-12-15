@@ -316,8 +316,14 @@ describe('hosted edge, two workspaces in one database', () => {
   }
 
   it('enforces the workspace HTTP admission limit while another workspace is served', async () => {
-    const waiting = Promise.withResolvers<void>()
-    const started = Promise.withResolvers<void>()
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let allStarted!: () => void
+    const started = new Promise<void>((resolve) => {
+      allStarted = resolve
+    })
     const reached: string[] = []
     const hono = new Hono()
     hono.use('*', edge.middleware)
@@ -325,8 +331,8 @@ describe('hosted edge, two workspaces in one database', () => {
       const workspace = boundWorkspaceOf(c.req.raw)
       reached.push(workspace)
       if (c.req.query('hold') === '1') {
-        if (reached.length === 8) started.resolve()
-        await waiting.promise
+        if (reached.length === 8) allStarted()
+        await waiting
       }
       return c.json({ workspace })
     })
@@ -338,9 +344,9 @@ describe('hosted edge, two workspaces in one database', () => {
           cookie: workspace === 'ws_a' ? aliceCookie : beaCookie,
         },
       })
-    const pending = Array.from({ length: 8 }, () => send('ws_a', true).then((r) => r.json()))
+    const pending = Array.from({ length: 8 }, async () => (await send('ws_a', true)).json())
     try {
-      await started.promise
+      await started
       const overflow = await send('ws_a')
       expect({ status: overflow.status, reached: reached.length }).toEqual({
         status: 429,
@@ -352,7 +358,7 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(other.status).toBe(200)
       expect(await other.json()).toEqual({ workspace: 'ws_b' })
     } finally {
-      waiting.resolve()
+      release()
       await Promise.all(pending)
     }
     const recovered = await send('ws_a')
