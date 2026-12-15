@@ -271,9 +271,12 @@ describe('workflow views keep sessions private, including from admins', () => {
 
 it('filters machine.processes for a real admin socket using production session visibility', async () => {
   const { cookie } = await f.as('alice')
-  const ws = new WebSocket(`${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`, {
-    headers: { cookie },
-  })
+  const ws = new WebSocket(
+    `${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+    {
+      headers: { cookie },
+    },
+  )
   const frames: ServerMessage[] = []
   ws.on('message', (data) => frames.push(JSON.parse(String(data)) as ServerMessage))
   const key = topicKey('machine.processes', f.machines.alice)
@@ -314,8 +317,11 @@ it('filters machine.processes for a real admin socket using production session v
     })
     const updates = () =>
       frames.flatMap((frame) =>
-        frame.type === 'topicUpdate' && frame.key === key && frame.payload !== undefined &&
-        (frame.payload as TopicPayload<'machine.processes'>).breakdown.sampledAt === '2026-12-01T00:00:00.000Z'
+        frame.type === 'topicUpdate' &&
+        frame.key === key &&
+        frame.payload !== undefined &&
+        (frame.payload as TopicPayload<'machine.processes'>).breakdown.sampledAt ===
+          '2026-12-01T00:00:00.000Z'
           ? [frame.payload as TopicPayload<'machine.processes'>]
           : [],
       )
