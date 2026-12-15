@@ -262,7 +262,7 @@ describe('S1 session companion records', () => {
     'enroll',
     'revoke',
     'inventory',
-  ] as const)('compares machine records and never recaptures sessions on %s', async (verb) => {
+  ] as const)('compares machine records without rebuilding live session projections on %s', async (verb) => {
     const f = await fixture()
     const id = f.store.hostMachine!.id
     await f.sessions.flushBroadcasts()
@@ -283,7 +283,22 @@ describe('S1 session companion records', () => {
     expect(dirty).not.toHaveBeenCalled()
     expect(project).not.toHaveBeenCalled()
     const changes = (await f.reg.changeLedger.changesSince(before)) ?? []
-    expect(changes.filter((change) => change.entity === 'session')).toEqual([])
+    const sessionChanges = changes.filter((change) => change.entity === 'session')
+    if (verb === 'revoke') {
+      // Revoke ends starts that the removed machine never bound (POD-7688).
+      // These are durable row changes, without a volatile projection rebuild.
+      expect(sessionChanges.map((change) => change.id).sort()).toEqual(
+        [f.sessionId, f.aSessionId].sort(),
+      )
+      for (const change of sessionChanges) {
+        expect(change.op).toBe('upsert')
+        expect(change.value).toMatchObject({
+          status: 'exited',
+          neverBound: true,
+          lifecycleFailure: { reason: 'The machine was removed from the workspace before it reported back.' },
+        })
+      }
+    } else expect(sessionChanges).toEqual([])
     const machines = changes.filter((change) => change.entity === 'machine')
     if (verb === 'rename' || verb === 'enroll') {
       expect(machines).toMatchObject([
