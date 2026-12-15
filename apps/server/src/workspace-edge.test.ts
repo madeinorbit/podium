@@ -1186,7 +1186,8 @@ describe('hosted edge, two workspaces in one database', () => {
           accountMember: accountMemberTest({
             credentials: identityA.core.credentials,
             factsOf: memberOfRequest.factsOf,
-            activeMemberOfAccount: (id, accountId) => A.database.activeMemberOfAccount(id, accountId),
+            activeMemberOfAccount: (id, accountId) =>
+              A.database.activeMemberOfAccount(id, accountId),
           }),
           credentialNotFound,
         })
@@ -1194,10 +1195,15 @@ describe('hosted edge, two workspaces in one database', () => {
           for (const cookie of ['', beaCookie]) {
             const answers = []
             for (const id of ['ws_a', '__unresolved_workspace__']) {
-              const response = await post(path, id, {}, {
-                cookie,
-                origin: 'https://untrusted.example.com',
-              })
+              const response = await post(
+                path,
+                id,
+                {},
+                {
+                  cookie,
+                  origin: 'https://untrusted.example.com',
+                },
+              )
               answers.push({ status: response.status, body: await response.text() })
             }
             expect(answers[1]).toEqual(answers[0])
