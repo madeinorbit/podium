@@ -1174,6 +1174,37 @@ describe('hosted edge, two workspaces in one database', () => {
       }
     })
 
+    it('answers anonymous member requests identically for existing and unresolved workspaces', async () => {
+      const host = dataHost()
+      edge = createWorkspaceEdge({
+        mode: 'hosted',
+        host,
+        sharedIdentity: { core: identityA.core, factsOf: memberOfRequest.factsOf },
+      })
+      try {
+        const anonymousCredentials: Record<string, string>[] = [
+          {},
+          { authorization: 'Bearer invalid' },
+          { cookie: 'unrelated=1' },
+        ]
+        for (const credentials of anonymousCredentials) {
+          for (const id of [servedA.id, servedB.id, '__unresolved_workspace__']) {
+            const response = await call('/trpc/issues.list', {
+              ...credentials,
+              'Podium-Workspace-Id': id,
+            })
+            expect({ status: response.status, body: await response.text() }).toEqual({
+              status: 401,
+              body: '{"error":"unauthorized"}',
+            })
+          }
+        }
+        expect(host.counts()).toMatchObject({ loaded: 0, loads: 0 })
+      } finally {
+        await host.close()
+      }
+    })
+
     it("refuses A's password at B's login, and signs in at A's", async () => {
       const login = { email: 'alice@example.test', password: PASSWORDS.alice }
       const inB = await post('/auth/login', 'ws_b', login)
