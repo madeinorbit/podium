@@ -215,6 +215,7 @@ Each rule has the reason for it and an example from this repository.
 7. **Short transactions.** One operation is one short transaction with as few round trips as possible. Nothing inside it waits on the outside world.
    - Why: writes run one at a time, so a long transaction holds up every other write; on a remote database each round trip costs a network trip.
    - Example: `Authority.commit` (`packages/sync/src/authority/authority.ts:227`) authorizes, writes and appends the change in one transaction, and broadcasts only after the commit. On Turso a round trip was about 95 ms, and 371 statements sent one by one took 37 s against 0.22–0.88 s sent together (POD-3251).
+   - Message commands to a running session admit the message, durable turn, delivery command and receipt in the same write (POD-8335). Only the explicit database-only admission port may run there; context providers that may contact a machine prepare after commit, and parked-session wake/spawn keeps that boundary too. The server never waits on its view of the agent's phase.
 8. **Statement counts are pinned.** Tests fix how many statements each operation runs, so the count cannot grow with the amount of data.
    - Why: a query added inside a loop is invisible in review and on small test data; a pinned count fails at once.
    - Example: `apps/server/src/store/prepared-loop-scaling.test.ts` counts query construction and execution at drizzle's prepare step, so a rebuilt query or a per-row query fails the test. `view.projection-pass.test.ts` (rule 2) pins a count across sizes.

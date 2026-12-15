@@ -247,50 +247,80 @@ describe('send transaction admission', () => {
   }
 
   for (const door of ['tRPC', 'relay'] as const) {
-    it.each(['shell', 'claude-code'] as const)(
-      `${door} admits a %s turn with its message and replays it once`,
-      async (kind) => {
-        const f = await fixture(0, false, false, ':memory:', kind, false)
-        const id = 'msg_atomic_send'
-        const enqueue = f.store.sync.enqueueMessage.bind(f.store.sync)
-        const admissions: boolean[] = []
-        const framesBefore = f.frames.length
-        const spy = vi.spyOn(f.store.sync, 'enqueueMessage').mockImplementation(async (row) => {
-          if (row.id === id) {
-            admissions.push(spanOpen())
-            expect(await f.store.messages.getMessage(id)).toMatchObject({ deliveredTo: f.target })
-            expect(f.frames).toHaveLength(framesBefore)
-          }
-          return await enqueue(row)
-        })
-        try {
-          const first = await send(f, door, id)
-          await send(f, door, id)
-          expect(first).toMatchObject({ id, ok: true, queued: true, disposition: 'queued' })
-          expect(admissions).toEqual([true])
-          const rows = await f.store.sync.listQueuedMessages(f.target)
-          expect(rows.filter((row) => row.sourceMessageId === id)).toHaveLength(1)
-          const command = await f.store.machineCommands.openOfKindInPartition(
-            sessionPartition(f.target),
-            'session.deliver',
-          )
-          expect(command).toBeDefined()
-          expect(await f.store.events.listEventsSince(0, { kinds: ['session.inbox.send'], subject: f.target }))
-            .toHaveLength(1)
-          expect(await f.store.events.listEventsSince(0, { kinds: ['message.receipt'], subject: id }))
-            .toHaveLength(1)
-          expect((await f.store.messages.getMessage(id))?.deliveryStatus).toBe('dispatched')
-        } finally {
-          spy.mockRestore()
-          await f.reg.dispose()
-          await f.store.close()
+    it.each([
+      'shell',
+      'claude-code',
+    ] as const)(`${door} admits a %s turn with its message and replays it once`, async (kind) => {
+      const f = await fixture(0, false, false, ':memory:', kind, false)
+      const id = 'msg_00000000-0000-4000-8000-000000008335'
+      const enqueue = f.store.sync.enqueueMessage.bind(f.store.sync)
+      const admissions: boolean[] = []
+      const deps = (f.reg.services.messages as unknown as { deps: MessageDeliveryDeps }).deps
+      const byId = deps.sessions.sessionById.bind(deps.sessions)
+      const state = vi.spyOn(deps.sessions, 'sessionById').mockImplementation(async (sessionId) => {
+        const session = await byId(sessionId)
+        return session
+          ? {
+              ...session,
+              agentState: {
+                phase: 'working',
+                since: new Date().toISOString(),
+                nativeSubagentCount: 0,
+              },
+            }
+          : undefined
+      })
+      const framesBefore = f.frames.length
+      const spy = vi.spyOn(f.store.sync, 'enqueueMessage').mockImplementation(async (row) => {
+        if (row.id === id) {
+          admissions.push(spanOpen())
+          expect(await f.store.messages.getMessage(id)).toMatchObject({ deliveredTo: f.target })
+          expect(f.frames).toHaveLength(framesBefore)
         }
-      },
-    )
+        return await enqueue(row)
+      })
+      try {
+        const first = await send(f, door, id)
+        await send(f, door, id)
+        expect(first).toMatchObject({ id, ok: true, queued: true, disposition: 'queued' })
+        expect(admissions).toEqual([true])
+        const rows = await f.store.sync.listQueuedMessages(f.target)
+        expect(rows.filter((row) => row.sourceMessageId === id)).toHaveLength(1)
+        const command = await f.store.machineCommands.openOfKindInPartition(
+          sessionPartition(f.target),
+          'session.deliver',
+        )
+        expect(command).toBeDefined()
+        expect(
+          await f.store.events.listEventsSince(0, {
+            kinds: ['session.inbox.send'],
+            subject: f.target,
+          }),
+        ).toHaveLength(1)
+        expect(
+          await f.store.events.listEventsSince(0, { kinds: ['message.receipt'], subject: id }),
+        ).toHaveLength(1)
+        expect((await f.store.messages.getMessage(id))?.deliveryStatus).toBe('dispatched')
+        const next = 'msg_00000000-0000-4000-8000-000000008338'
+        await send(f, door, next)
+        expect(
+          (await f.store.sync.listQueuedMessages(f.target)).map((row) => row.sourceMessageId),
+        ).toEqual([id, next])
+        expect(JSON.parse(command!.bodyJson)).toMatchObject({ rowId: id })
+      } finally {
+        state.mockRestore()
+        spy.mockRestore()
+        await f.reg.dispose()
+        await f.store.close()
+      }
+    })
 
-    it.each(['queue', 'receipt'] as const)(`${door} rolls back a failed %s write`, async (fault) => {
+    it.each([
+      'queue',
+      'receipt',
+    ] as const)(`${door} rolls back a failed %s write`, async (fault) => {
       const f = await fixture(0, false, false, ':memory:', 'shell', false)
-      const id = 'msg_atomic_rollback'
+      const id = 'msg_00000000-0000-4000-8000-000000008336'
       const enqueue = f.store.sync.enqueueMessage.bind(f.store.sync)
       const append = f.store.events.appendEvent.bind(f.store.events)
       let failed = false
@@ -302,22 +332,39 @@ describe('send transaction admission', () => {
         }
         return result
       })
-      const receiptSpy = vi.spyOn(f.store.events, 'appendEvent').mockImplementation(async (event) => {
-        const result = await append(event)
-        if (fault === 'receipt' && event.kind === 'message.receipt' && event.subject === id) {
-          failed = true
-          throw new Error('injected receipt failure')
-        }
-        return result
-      })
+      const receiptSpy = vi
+        .spyOn(f.store.events, 'appendEvent')
+        .mockImplementation(async (event) => {
+          const result = await append(event)
+          if (fault === 'receipt' && event.kind === 'message.receipt' && event.subject === id) {
+            failed = true
+            throw new Error('injected receipt failure')
+          }
+          return result
+        })
       try {
         await expect(send(f, door, id)).rejects.toThrow()
         await settle(f.reg)
         expect(failed).toBe(true)
         expect(await f.store.messages.getMessage(id)).toBeNull()
-        expect((await f.store.sync.listQueuedMessages(f.target)).some((row) => row.id === id)).toBe(false)
-        expect(await f.store.events.listEventsSince(0, { kinds: ['message.receipt'], subject: id }))
-          .toEqual([])
+        expect(
+          await f.store.machineCommands.openOfKindInPartition(
+            sessionPartition(f.target),
+            'session.deliver',
+          ),
+        ).toBeUndefined()
+        expect(
+          await f.store.events.listEventsSince(0, {
+            kinds: ['session.inbox.send'],
+            subject: f.target,
+          }),
+        ).toEqual([])
+        expect((await f.store.sync.listQueuedMessages(f.target)).some((row) => row.id === id)).toBe(
+          false,
+        )
+        expect(
+          await f.store.events.listEventsSince(0, { kinds: ['message.receipt'], subject: id }),
+        ).toEqual([])
       } finally {
         queueSpy.mockRestore()
         receiptSpy.mockRestore()
@@ -329,7 +376,7 @@ describe('send transaction admission', () => {
 
   it('prepares machine context after commit and before database admission', async () => {
     const f = await fixture(0, false, false, ':memory:', 'claude-code', false)
-    const id = 'msg_external_context'
+    const id = 'msg_00000000-0000-4000-8000-000000008337'
     const deps = (f.reg.services.messages as unknown as { deps: MessageDeliveryDeps }).deps
     const prepared: boolean[] = []
     deps.messageContext!.register({
@@ -337,10 +384,14 @@ describe('send transaction admission', () => {
       prepare: async () => {
         prepared.push(spanOpen())
         expect(await f.store.messages.getMessage(id)).toMatchObject({ deliveryStatus: 'stored' })
-        expect((await f.store.sync.listQueuedMessages(f.target)).some((row) => row.id === id)).toBe(false)
+        expect((await f.store.sync.listQueuedMessages(f.target)).some((row) => row.id === id)).toBe(
+          false,
+        )
         return {
           content: 'from the machine',
-          afterStored: async () => { prepared.push(spanOpen()) },
+          afterStored: async () => {
+            prepared.push(spanOpen())
+          },
         }
       },
     })
@@ -592,7 +643,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-8378: the repo registry read (+2): 188 -> 190.
       // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 138; with POD-8378 140. 190 -> 140.
       // POD-7808: the saved outcome and atomic admission add six fixed round trips.
-      146,
+      // POD-8335: one unit shares the registry and apply check: 146 -> 141.
+      141,
     )
   })
 
@@ -781,7 +833,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-8378: the repo registry read (+2): 170 -> 172.
     // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 127; with POD-8378 129. 172 -> 129.
     // POD-7808: five fixed round trips for the saved outcome and atomic admission.
-    await expectConstantRoundTrips(relayToSession, 134)
+    // POD-8335: one unit shares the registry and apply check: 134 -> 129.
+    await expectConstantRoundTrips(relayToSession, 129)
   })
 
   it('through the agent relay, to its own issue', async () => {
