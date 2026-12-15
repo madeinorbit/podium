@@ -855,12 +855,20 @@ describe('Check again now', () => {
   it('keeps the query pending until the probe finishes and reports unchanged', async () => {
     client()
     let answer!: (result: unknown) => void
-    const ask = vi.fn(
+    const refresh = vi.fn(
       () =>
         new Promise((resolve) => {
           answer = resolve
         }),
     )
+    const ask = vi.fn((request: { kind: string }) => {
+      // The detail also reads browser sign-ins on open. Only the inventory
+      // refresh is held by this test's pending response.
+      if (request.kind === MACHINE_QUERY_KINDS.desktopSignInSummary.kind)
+        return Promise.resolve({ ok: true, answer: { state: 'not-installed' } })
+      expect(request.kind).toBe(MACHINE_QUERY_KINDS.machineRefresh.kind)
+      return refresh()
+    })
     Object.assign(state.trpc, { machineQueries: { ask: { query: ask } } })
     state.machines = [machine()]
     render()
@@ -869,6 +877,6 @@ describe('Check again now', () => {
     expect(detail().getByRole('button', { name: 'Checking…' }).hasAttribute('disabled')).toBe(true)
     await act(async () => answer({ ok: true, answer: { changed: false } }))
     expect(detail().getByText('Everything is up to date.')).toBeTruthy()
-    expect(ask).toHaveBeenCalledOnce()
+    expect(refresh).toHaveBeenCalledOnce()
   })
 })
