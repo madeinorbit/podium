@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { asUserId, type UserId } from '@podium/model'
 import type { Hono } from 'hono'
+import { html } from 'hono/html'
 import { z } from 'zod'
 import type { AttentionNotice } from '../../notify'
 import type { SessionStore } from '../../store'
@@ -14,7 +15,7 @@ export interface NoticeMailPort {
     to: string
     subject: string
     text: string
-    headers: { 'List-Unsubscribe': string }
+    headers: { 'List-Unsubscribe': string; 'List-Unsubscribe-Post': string }
   }): Promise<void>
 }
 
@@ -30,8 +31,9 @@ export const mailKind = z.enum([
   'agent-attention',
 ])
 export type MailKind = z.infer<typeof mailKind>
-const claims = z.tuple([z.string(), z.string(), mailKind, z.number().int()])
+const claims = z.tuple([z.string(), z.string(), mailKind, z.number().int().nonnegative()])
 const path = '/notifications/unsubscribe'
+const MAX_LINK_AGE_MS = 60 * 24 * 60 * 60_000
 
 /** Only workspace identity, member, kind and issuance time. No account data. */
 export async function unsubscribeUrl(
@@ -60,20 +62,54 @@ async function verified(store: SessionStore, token: string) {
     !timingSafeEqual(Buffer.from(mac.toString('base64url')), Buffer.from(token.slice(-43)))
   )
     return
-  const [workspace, user, kind] = claims.parse(
-    JSON.parse(Buffer.from(payload, 'base64url').toString()),
-  )
-  if (workspace === store.workspaceId) return { user: asUserId(user), kind }
+  let value: unknown
+  try {
+    value = JSON.parse(Buffer.from(payload, 'base64url').toString())
+  } catch {
+    return
+  }
+  const parsed = claims.safeParse(value)
+  if (!parsed.success) return
+  const [workspace, user, kind, issuedAt] = parsed.data
+  const age = Date.now() - issuedAt
+  if (workspace === store.workspaceId && age >= 0 && age <= MAX_LINK_AGE_MS)
+    return { user: asUserId(user), kind }
 }
 
 export function registerUnsubscribe(app: Hono, storeOf: (req: Request) => SessionStore) {
-  app.get(path, async (c) => {
+  app.on(['GET', 'POST'], path, async (c) => {
     c.header('Cache-Control', 'no-store')
     c.header('Referrer-Policy', 'no-referrer')
-    if (c.req.method !== 'GET') return c.body(null, 405)
+    c.header(
+      'Content-Security-Policy',
+      "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    )
+    if (c.req.method !== 'GET' && c.req.method !== 'POST') return c.body(null, 405)
     const store = storeOf(c.req.raw)
-    const target = await verified(store, c.req.query('t') ?? '')
+    const token = c.req.query('t') ?? ''
+    const target = await verified(store, token)
     if (!target) return c.text('Invalid unsubscribe link.', 400)
+    if (c.req.method === 'GET') {
+      const action = path + '?' + new URLSearchParams({ t: token, workspace: store.workspaceId })
+      return c.html(html`<!doctype html>
+        <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <title>Unsubscribe | Podium</title>
+          </head>
+          <body>
+            <main>
+              <h1>Unsubscribe from this type of email?</h1>
+              <p>This applies to this workspace. You can resubscribe in Settings → Notifications.</p>
+              <form method="post" action="${action}">
+                <input type="hidden" name="List-Unsubscribe" value="One-Click" />
+                <button type="submit">Unsubscribe</button>
+              </form>
+            </main>
+          </body>
+        </html>`)
+    }
     const { user, kind } = target
     await store.transact(async () => {
       const muted = (await store.settings.getSettingsFor(user)).notifications.emailMuted ?? []
@@ -106,6 +142,9 @@ export function noticeMessage(
       'Open Podium: ' + workspace,
       'Unsubscribe: ' + unsubscribe,
     ].join('\n\n'),
-    headers: { 'List-Unsubscribe': '<' + unsubscribe + '>' },
+    headers: {
+      'List-Unsubscribe': '<' + unsubscribe + '>',
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
   }
 }

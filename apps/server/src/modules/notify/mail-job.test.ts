@@ -164,9 +164,11 @@ describe('away email', () => {
     const html = await response.text()
     expect(html).toMatch(/<form[^>]+method="post"/)
     expect(html).toContain('<button type="submit">Unsubscribe</button>')
+    const action = html.match(/<form[^>]+action="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&')
+    expect(action).toBe(new URL(url).pathname + new URL(url).search)
     expect((await app.request(url, { method: 'HEAD' })).status).toBe(405)
     expect((await store.settings.getSettingsFor(owner)).notifications).toEqual(before)
-    const posted = await app.request(url, {
+    const posted = await app.request(new URL(action ?? '', url).href, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'List-Unsubscribe=One-Click',
@@ -190,6 +192,65 @@ describe('away email', () => {
     const before = (await store.settings.getSettingsFor(owner)).notifications
     expect((await app.request(url)).status).toBe(400)
     expect((await app.request(url, { method: 'POST' })).status).toBe(400)
+    expect((await store.settings.getSettingsFor(owner)).notifications).toEqual(before)
+  })
+  it('accepts a one-click POST without cookies or a browser origin', async () => {
+    const url = await unsubscribeUrl(store, mail.port.apiOrigin, owner, 'concertmaster-ask')
+    const app = new Hono()
+    registerUnsubscribe(app, () => store)
+    for (const body of [
+      new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }),
+      (() => {
+        const form = new FormData()
+        form.set('List-Unsubscribe', 'One-Click')
+        return form
+      })(),
+    ]) {
+      expect((await app.request(url, { method: 'POST', body })).status).toBe(200)
+    }
+    expect((await store.settings.getSettingsFor(owner)).notifications.emailMuted).toEqual([
+      'concertmaster-ask',
+    ])
+  })
+  it('accepts a link at the 60-day boundary and refuses it one millisecond later', async () => {
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      const url = await unsubscribeUrl(store, mail.port.apiOrigin, owner, 'mention')
+      const app = new Hono()
+      registerUnsubscribe(app, () => store)
+      clock.mockReturnValue(now + 60 * 24 * 60 * 60_000)
+      expect((await app.request(url)).status).toBe(200)
+      clock.mockReturnValue(now + 60 * 24 * 60 * 60_000 + 1)
+      expect((await app.request(url)).status).toBe(400)
+      expect((await app.request(url, { method: 'POST' })).status).toBe(400)
+      expect((await store.settings.getSettingsFor(owner)).notifications.emailMuted ?? []).toEqual(
+        [],
+      )
+    } finally {
+      clock.mockRestore()
+    }
+  })
+  it('refuses malformed, future and other-workspace claims even with a valid MAC', async () => {
+    const url = new URL(await unsubscribeUrl(store, mail.port.apiOrigin, owner, 'mention'))
+    const app = new Hono()
+    registerUnsubscribe(app, () => store)
+    const before = (await store.settings.getSettingsFor(owner)).notifications
+    const now = Date.now()
+    for (const value of [
+      'not JSON',
+      JSON.stringify([store.workspaceId, owner, 'mention']),
+      JSON.stringify([store.workspaceId, owner, 'mention', -1]),
+      JSON.stringify([store.workspaceId, owner, 'mention', now + 60_000]),
+      JSON.stringify(['ws_other', owner, 'mention', now]),
+    ]) {
+      const payload = Buffer.from(value).toString('base64url')
+      const mac = await store.vault.unsubscribeMac(payload, false)
+      if (!mac) throw Error('missing notification signing key')
+      url.searchParams.set('t', payload + '.' + mac.toString('base64url'))
+      expect((await app.request(url.href)).status).toBe(400)
+      expect((await app.request(url.href, { method: 'POST' })).status).toBe(400)
+    }
     expect((await store.settings.getSettingsFor(owner)).notifications).toEqual(before)
   })
   it('honors both switches, exclusions and missing identity', async () => {
