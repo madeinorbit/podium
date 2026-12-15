@@ -735,6 +735,7 @@ function createSession(
     statements = 0,
     lockAt = -1,
   ) => {
+    if (lost) throw lost
     if (!write) return await sendPipeline(connection, steps, timing, statements, lockAt)
     // The lock precedes every budgeted step, so its pipeline index stays fixed.
     let wire = steps
