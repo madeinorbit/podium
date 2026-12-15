@@ -21,6 +21,7 @@ import { ISSUE_START_SCENARIOS } from './issue-start-scenarios'
 import { LIFECYCLE_PASS_SCENARIOS } from './lifecycle-pass-scenarios'
 import { MESSAGE_DUPLICATE_GUARD_SCENARIOS } from './message-duplicate-guards'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
+import { MESSAGE_RETRACT_SCENARIOS } from './message-retract-scenarios'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 import { MUTATION_RECEIPT_SCENARIOS } from './mutation-receipt-scenarios'
@@ -165,6 +166,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
   ...UPLOAD_MOVE_SCENARIOS,
   ...MESSAGE_DUPLICATE_GUARD_SCENARIOS,
+  ...MESSAGE_RETRACT_SCENARIOS,
   ...MESSAGE_HOP_SCENARIOS,
   ...MESSAGE_WAKE_COOLDOWN_SCENARIOS,
   ...QUEUED_WAKE_SCENARIOS,

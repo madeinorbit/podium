@@ -1,0 +1,115 @@
+/** Crash-window probes through the request-side message service, with no resident session. */
+import { asSessionId, asUserId, type MachineId } from '@podium/model'
+import type { ApiServices } from '../api-services'
+import { composedLedgerOf } from '../ledger-composition'
+import { afterCommit } from '../store/executor/executor'
+import type { SessionStore } from '../store'
+import type { EffectOnceScenario } from './effect-once-scenarios'
+import { seedSessionRow } from './session-row-seed'
+
+export const RETRACT_SESSION = asSessionId('retract-crash-session')
+export const RETRACT_MESSAGE = 'msg_retract_crash'
+export const RETRACT_COMMITTED = 'retract-crash-committed'
+const AT = '2026-12-15T00:00:00.000Z'
+
+function writer(store: SessionStore) {
+  const composition = composedLedgerOf(store)
+  if (!composition) throw new Error('the retract fixture needs its writing composition')
+  return composition.writes.system('boot.reconcile')
+}
+
+async function seed(store: SessionStore, machineId: MachineId): Promise<void> {
+  const owner = await store.users.earliestAdmin()
+  if (!owner) throw new Error('the retract fixture needs an administrator')
+  await writer(store).commit({
+    write: async (scope) =>
+      await seedSessionRow(store, scope, {
+        id: RETRACT_SESSION,
+        ownerUserId: asUserId(owner.id),
+        agentKind: 'claude-code',
+        cwd: '/retract-crash',
+        issueId: null,
+        title: 'Retract recovery',
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'live',
+        exitCode: null,
+        durableLabel: 'podium-retract-crash',
+        createdAt: AT,
+        lastActiveAt: AT,
+        lastResumedAt: null,
+        archived: false,
+        workState: null,
+        machineId,
+        agentState: { phase: 'working', since: AT, nativeSubagentCount: 0 },
+      }),
+  })
+}
+
+type Step = (store: SessionStore, services: ApiServices) => Promise<unknown>
+
+function scenario(step: Step): EffectOnceScenario {
+  return {
+    data: {
+      seed: async (store, { machineId }) => await seed(store, machineId),
+      trigger: async (store, { services }) => {
+        if (!services) throw new Error('the retract fixture needs data services')
+        return await step(store, services)
+      },
+      count: async () => 0,
+    },
+    seed: async (registry, { machineId }) => await seed(registry.sessionStore, machineId),
+    trigger: async (registry) => await step(registry.sessionStore, registry.services),
+    count: async () => 0,
+  }
+}
+
+export const MESSAGE_RETRACT_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
+  'messages.retract-send': scenario(async (store, services) => {
+    const sent = await services.messages.send(
+      writer(store),
+      { kind: 'system', name: 'retract-crash-test' },
+      {
+        messageId: RETRACT_MESSAGE,
+        to: { kind: 'session', id: RETRACT_SESSION },
+        body: 'Withdraw before typing',
+        urgency: 'next-turn',
+      },
+    )
+    return { ok: sent.ok, status: sent.message.deliveryStatus }
+  }),
+  'messages.retract-crash': scenario(async (store, services) => {
+    await writer(store).commit({
+      write: async () => {
+        // Register before cancel's old callback. SIGSTOP is synchronous, so no external
+        // effect can withdraw the row before the parent observes the marker and kills us.
+        afterCommit(() => {
+          console.log(RETRACT_COMMITTED)
+          process.kill(process.pid, 'SIGSTOP')
+        }, 'test-retract-committed')
+        await services.messages.cancel(writer(store), RETRACT_MESSAGE)
+      },
+    })
+    return null
+  }),
+  'messages.retract-state': scenario(async (store) => ({
+    message: await store.messages.getMessage(RETRACT_MESSAGE),
+    queued: (await store.sync.listQueuedMessages(RETRACT_SESSION)).map((row) => row.id),
+    deliveries: (
+      await store.machineCommands.ofKindInPartitionWithIdPrefix(
+        `session:${RETRACT_SESSION}`,
+        'session.deliver',
+        `deliver:${RETRACT_MESSAGE}:`,
+      )
+    ).map((row) => ({ id: row.id, state: row.state })),
+    cancellations: (
+      await store.events.listEventsSince(0, {
+        kinds: ['message.cancelled'],
+        subject: RETRACT_MESSAGE,
+      })
+    ).length,
+  })),
+}
