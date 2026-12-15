@@ -126,11 +126,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
   },
   {
-    file: 'modules/jobs/runner.ts',
-    name: 'startLoopProbe:timer',
-    reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
-  },
-  {
     file: 'modules/local-refresh/index.ts',
     name: 'LocalRefreshFeed.pass:following.retry',
     reason: 'stays: retry the local-refresh tail consumed by this process.',
