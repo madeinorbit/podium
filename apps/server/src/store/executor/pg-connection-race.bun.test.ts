@@ -162,7 +162,11 @@ for (const [build, factory] of [
             )
             first.socket.emit(
               'data',
-              Buffer.concat([Buffer.from([67, 0, 0, 0, 10]), Buffer.from('BEGIN\0'), transactionReady]),
+              Buffer.concat([
+                Buffer.from([67, 0, 0, 0, 10]),
+                Buffer.from('BEGIN\0'),
+                transactionReady,
+              ]),
             )
           }
           await until(
