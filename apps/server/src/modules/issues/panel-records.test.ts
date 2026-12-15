@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { asIssueId, asIssuePanelItemId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { type RecordReads, serverRecordBuilders } from '../../sync/record-builders'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
@@ -11,6 +11,33 @@ import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, rowsOf, submit } from '../sync-write/outbox-test-support'
 
 afterEach(() => disposeOracles())
+it.each([
+  ['trpc', 'todo-add'],
+  ['trpc', 'deferred-add'],
+  ['sync', 'todo-add'],
+  ['sync', 'deferred-add'],
+] as const)('rejects %s %s without text before the panel write begins', async (transport, op) => {
+  const o = await makeOracle()
+  await o.store.repos.addRepo('/r', o.machineId)
+  const issue = await o.call.issues.create({ repoPath: '/r', title: 'Task', startNow: false })
+  await o.call.issues.panelApply({ id: issue.id, op: 'todo-add', text: 'Kept' })
+  const before = await o.store.issues.panel.read(issue.id)
+  const write = vi.spyOn(o.reg.issues.crud, 'panelApply')
+  const input = { id: issue.id, op }
+  const mutationId = `missing-text-${transport}-${op}`
+
+  if (transport === 'trpc') {
+    await expect(o.call.issues.panelApply(input)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  } else {
+    await expect(
+      submit(o, envelope('issues.panelApply', input, mutationId)),
+    ).resolves.toMatchObject({ outcome: 'rejected', refusal: { kind: 'invalid' } })
+  }
+
+  expect(write).not.toHaveBeenCalled()
+  expect(await o.store.issues.panel.read(issue.id)).toEqual(before)
+  expect(await rowsOf(o, mutationId)).toEqual([])
+})
 it('ticks just its stable todo record; position selectors resolve the current ordered list and an absent ID never retargets', async () => {
   const o = await makeOracle()
   await o.store.repos.addRepo('/r', o.machineId)
