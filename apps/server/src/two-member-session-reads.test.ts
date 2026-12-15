@@ -18,8 +18,10 @@
 
 import { randomUUID } from 'node:crypto'
 import type { SessionId, UserId } from '@podium/model'
+import { CLIENT_WIRE_VERSION, type ServerMessage, type TopicPayload, topicKey } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import WebSocket from 'ws'
 import { userCommandPrincipal } from './command-principal'
 import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
 import {
@@ -260,4 +262,33 @@ describe('workflow views keep sessions private, including from admins', () => {
         .map((binding) => binding.targetId),
     ).toEqual([f.sessions.alice])
   })
+})
+
+
+it('filters machine.processes for a real admin socket using production session visibility', async () => {
+  const { cookie } = await f.as('alice')
+  const ws = new WebSocket(`${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}`, { headers: { cookie } })
+  const frames: ServerMessage[] = []
+  ws.on('message', (data) => frames.push(JSON.parse(String(data)) as ServerMessage))
+  const key = topicKey('machine.processes', f.machines.alice)
+  try {
+    await new Promise<void>((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject) })
+    ws.send(JSON.stringify({ type: 'hello', clientId: '', viewport: { cols: 80, rows: 24, dpr: 1 }, wireVersion: CLIENT_WIRE_VERSION, caps: ['sync.http.v1', 'metadataDelta'] }))
+    ws.send(JSON.stringify({ type: 'topicSubscribe', key }))
+    await expect.poll(() => frames.some((frame) => frame.type === 'topicSnapshot' && frame.key === key)).toBe(true)
+    f.handle.registry.bus.emit('machine.processesChanged', { id: f.machines.alice, value: { breakdown: {
+      hostname: 'shared-host', sampledAt: '2026-12-01T00:00:00.000Z', supported: true,
+      memory: { totalBytes: 100, availableBytes: 10, swapTotalBytes: 0, swapFreeBytes: 0 },
+      agents: [
+        { sessionId: f.sessions.alice, bytes: 20, processCount: 1 },
+        { sessionId: f.sessions.bob, bytes: 30, processCount: 2 },
+      ], projects: [], otherBytes: 40,
+    } } })
+    const updates = () => frames.flatMap((frame) => frame.type === 'topicUpdate' && frame.key === key && frame.payload !== undefined ? [frame.payload as TopicPayload<'machine.processes'>] : [])
+    await expect.poll(() => updates().length).toBeGreaterThan(0)
+    const received = updates().at(-1)
+    expect(received?.breakdown.agents.map((agent) => agent.sessionId)).toEqual([f.sessions.alice])
+    expect(received?.breakdown.otherBytes).toBe(70)
+    expect(JSON.stringify(received)).not.toContain(f.sessions.bob)
+  } finally { ws.close() }
 })

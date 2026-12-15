@@ -930,7 +930,9 @@ describe('workflow responses apply private session reach', () => {
         revisionId: created.revision.id,
       })
       policy.own(run.id, ALICE)
-      await h.store.workflows.assignStep(run.id, 'work', asSessionId('b1'))
+      const step = run.steps[0]
+      if (!step) throw new Error('fixture has no workflow step')
+      await h.store.workflows.updateStep({ ...step, runId: run.id, assignedSessionId: asSessionId('b1'), observation: { cwd: '/private-worker', worktree: '/private-worker', branch: 'private-branch', head: 'private-head', dirty: false, ahead: 0, behind: 0, observedAt: NOW } })
       await h.store.workflows.appendEvent({
         runId: run.id,
         kind: 'workflow.step_active',
@@ -946,12 +948,13 @@ describe('workflow responses apply private session reach', () => {
         const answer = await read()
         expect(answer).toMatchObject({
           coordinatorSessionId: 'a1',
-          steps: [{ assignedSessionId: null }],
+          steps: [{ assignedSessionId: null, observation: null }],
           history: expect.arrayContaining([
             expect.objectContaining({ actorKind: 'session', actorId: null }),
           ]),
         })
         expect(JSON.stringify(answer)).not.toContain(JSON.stringify('b1'))
+        expect(JSON.stringify(answer)).not.toContain('/private-worker')
         expect(batches).toHaveLength(1)
         expect(batches[0]).toEqual(expect.arrayContaining(['a1', 'b1']))
       }

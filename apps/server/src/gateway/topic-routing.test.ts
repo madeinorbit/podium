@@ -426,8 +426,8 @@ describe('machine.processes session privacy', () => {
     expect(sent).toEqual([])
     if (outcome === 'unsubscribe') {
       await f.topics.route(conn, { type: 'topicUnsubscribe', key })
-      pending.resolve({ canSee: () => true })
-    } else pending.reject(new Error('owner read unavailable'))
+      resolve({ canSee: () => true })
+    } else reject(new Error('owner read unavailable'))
     for (let i = 0; i < 30; i++) await Promise.resolve()
     if (outcome === 'unsubscribe') expect(sent).toEqual([])
     else expect(sent).toEqual([expect.objectContaining({ type: 'topicSnapshot' })])
