@@ -46,6 +46,7 @@ export const MEMBERSHIP_SUITE_CASES = [
   'imports legacy links by hash, redeems each once and refuses expired links',
   'accountOfActiveMember names the account of an active member and of nobody else',
   'a support grant admits its staff account until it expires or is ended, holds no seat on the roster, and only the grant operations change it',
+  'a removed member id cannot be invited to another address or an unbound invitation',
 ] as const
 
 const WORKSPACE = 'local'
@@ -659,6 +660,45 @@ export function membershipCases(context: MembershipCasesContext): void {
       ]
       for (const attempt of attempts) expect(await refusedWith(attempt)).toBe('admin-required')
       expect((await viewOf(bob.memberId)).role).toBe('member')
+      await aliceUnchanged()
+    })
+
+    test(14, async () => {
+      const bob = await join()
+      await workspace.memberships.remove({ actor: asAlice(), memberId: bob.memberId })
+      const removed = await viewOf(bob.memberId)
+      const row = await rowOf(bob.memberId)
+      const before = await revision()
+      const invitations = await opened.stored('invitation', 'token_hash')
+
+      expect(
+        await refusedWith(() =>
+          invite({ memberId: bob.memberId, email: 'mallory@example.test' }),
+        ),
+      ).toBe('not-allowed')
+      expect(
+        await refusedWith(() =>
+          workspace.memberships.invite({
+            actor: asAlice(),
+            role: 'member',
+            memberId: bob.memberId,
+          }),
+        ),
+      ).toBe('not-allowed')
+      expect(await viewOf(bob.memberId)).toEqual(removed)
+      expect(await rowOf(bob.memberId)).toEqual(row)
+      expect(await revision()).toBe(before)
+      expect(await opened.stored('invitation', 'token_hash')).toEqual(invitations)
+
+      // Inviting another person without a member id gives them their own history.
+      const fresh = await invite({ email: 'mallory@example.test' })
+      const mallory = await workspace.memberships.accept({
+        token: fresh.invitation.token,
+        account: await accountFor('Mallory', MALLORY_PASSWORD),
+      })
+      expect(mallory.memberId === bob.memberId).toBe(false)
+      expect((await rowOf(mallory.memberId))?.accountId).toBe(mallory.accountId)
+      expect(await rowOf(bob.memberId)).toEqual(row)
       await aliceUnchanged()
     })
 
