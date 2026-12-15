@@ -1346,12 +1346,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
         await sessionRecords.factsByWorktree(worktreePath),
       // A queued message taken back, from its rows (POD-8408): withdrawn here while no machine
       // holds it, else a `session.retract` asks the machine (POD-8062).
-      retractQueuedMessage: async (sessionId, sourceMessageId) =>
+      retractQueuedMessage: async (sessionId, sourceMessageId, writer) =>
         await retractTurnOnRows(
           {
             store,
             now,
-            withdrawn: async (messageId) => await messages.onQueuedInputWithdrawn(messageId),
+            withdrawn: async (messageId) => await messages.onQueuedInputWithdrawn(messageId, writer),
           },
           sessionId,
           sourceMessageId,

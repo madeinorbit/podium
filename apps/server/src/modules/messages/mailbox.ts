@@ -90,7 +90,7 @@ export interface MessageMailboxDeps {
   ): MessageSendResult | Promise<MessageSendResult>
   /** Ask the session holding the message to withdraw its queued row; see
    *  {@link QueuedRetract}. `not-queued` when no session queue holds it. */
-  retractQueuedInput(message: MessageRow): Promise<QueuedRetract>
+  retractQueuedInput(message: MessageRow, writer: MessageWriter): Promise<QueuedRetract>
   /** The transition ledger — a read is a status transition like any other. */
   emitTransition(
     message: MessageRow,
@@ -458,7 +458,7 @@ export class MessageMailbox {
   /** Withdraw through the session's rows in the retract's write, or settle a
    *  message nothing past the server ever held. A machine-held row waits on its command. */
   async finishRetract(writer: MessageWriter, message: MessageRow): Promise<MessageRow> {
-    const outcome = await this.deps.retractQueuedInput(message)
+    const outcome = await this.deps.retractQueuedInput(message, writer)
     if (outcome === 'not-queued') return await this.cancelStoredRetract(writer, message)
     return (await this.deps.messages.getMessage(message.id)) ?? message
   }

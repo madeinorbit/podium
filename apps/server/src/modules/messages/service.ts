@@ -316,7 +316,11 @@ export interface MessageDeliveryDeps {
       position?: number
     }>
     /** Database-only withdrawal: the queued row and any session.retract join the caller's write. */
-    retractQueuedMessage?(sessionId: SessionId, sourceMessageId: string): Promise<QueuedRetract>
+    retractQueuedMessage?(
+      sessionId: SessionId,
+      sourceMessageId: string,
+      writer: MessageWriter,
+    ): Promise<QueuedRetract>
     hasQueuedMessage?(sessionId: SessionId, sourceMessageId: string): Promise<boolean>
     /** Cut the running turn and type this next (#237 hard interrupt): for an
      *  agent, a durable row in the interrupt delivery mode (POD-4795). */
@@ -697,11 +701,11 @@ export class MessageDeliveryService {
           }
         : {}),
       send: async (writer, from, input) => await this.send(writer, from, input),
-      retractQueuedInput: async (message) => {
+      retractQueuedInput: async (message, writer) => {
         const sessionId =
           message.deliveredTo ?? (message.toKind === 'session' ? message.toId : null)
         if (!sessionId || !deps.sessions.retractQueuedMessage) return 'not-queued'
-        return await deps.sessions.retractQueuedMessage(asSessionId(sessionId), message.id)
+        return await deps.sessions.retractQueuedMessage(asSessionId(sessionId), message.id, writer)
       },
       emitTransition: async (message, kind, extra) =>
         await this.emitTransition(message, kind, extra),

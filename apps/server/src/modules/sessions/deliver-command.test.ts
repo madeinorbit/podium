@@ -358,7 +358,12 @@ describe('ensureDeliverCommands, on the store', () => {
       counts.push(statements)
     }
     expect(counts[0]).toBe(counts[1])
-    expect(counts).toMatchInlineSnapshot()
+    expect(counts).toMatchInlineSnapshot(`
+      [
+        8,
+        8,
+      ]
+    `)
   })
 
   it('a withdraw the server cannot ask of the machine could not be withdrawn', async () => {

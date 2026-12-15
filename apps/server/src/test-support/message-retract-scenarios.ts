@@ -4,7 +4,7 @@ import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionStore } from '../store'
 import { afterCommit } from '../store/executor/executor'
-import type { EffectOnceScenario } from './effect-once-scenarios'
+import type { EffectOnceDataContext, EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 
 export const RETRACT_SESSION = asSessionId('retract-crash-session')
@@ -49,20 +49,25 @@ async function seed(store: SessionStore, machineId: MachineId): Promise<void> {
   })
 }
 
-type Step = (store: SessionStore, services: ApiServices) => Promise<unknown>
+type Step = (
+  store: SessionStore,
+  services: ApiServices,
+  context: EffectOnceDataContext,
+) => Promise<unknown>
 
 function scenario(step: Step): EffectOnceScenario {
   return {
     data: {
       seed: async (store, { machineId }) => await seed(store, machineId),
-      trigger: async (store, { services }) => {
+      trigger: async (store, context) => {
+        const { services } = context
         if (!services) throw new Error('the retract fixture needs data services')
-        return await step(store, services)
+        return await step(store, services, context)
       },
       count: async () => 0,
     },
     seed: async (registry, { machineId }) => await seed(registry.sessionStore, machineId),
-    trigger: async (registry) => await step(registry.sessionStore, registry.services),
+    trigger: async (registry) => await step(registry.sessionStore, registry.services, {}),
     count: async () => 0,
   }
 }
@@ -81,19 +86,33 @@ export const MESSAGE_RETRACT_SCENARIOS: Readonly<Record<string, EffectOnceScenar
     )
     return { ok: sent.ok, status: sent.message.deliveryStatus }
   }),
-  'messages.retract-crash': scenario(async (store, services) => {
-    await writer(store).commit({
-      write: async () => {
-        // Register before cancel's old callback. SIGSTOP is synchronous, so no external
-        // effect can withdraw the row before the parent observes the marker and kills us.
+  'messages.retract-crash': scenario(async (store, _services, context) => {
+    if (!context.request) throw new Error('the retract crash needs an API process')
+    const requestRetract = store.messages.requestRetract.bind(store.messages)
+    store.messages.requestRetract = async (...args) => {
+      const result = await requestRetract(...args)
+      if (args[1] === RETRACT_MESSAGE) {
+        // The real RPC has stamped the row. Stop after its commit, ahead of the old
+        // cancellation callback, and let the parent kill the API process at that boundary.
         afterCommit(() => {
           console.log(RETRACT_COMMITTED)
           process.kill(process.pid, 'SIGSTOP')
         }, 'test-retract-committed')
-        await services.messages.cancel(writer(store), RETRACT_MESSAGE)
-      },
-    })
-    return null
+      }
+      return result
+    }
+    try {
+      const response = await fetch(`${context.request.url}/trpc/messages.cancel`, {
+        method: 'POST',
+        headers: { ...context.request.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: RETRACT_MESSAGE }),
+      })
+      const text = await response.text()
+      if (!response.ok) throw new Error(`messages.cancel answered ${response.status}: ${text}`)
+      return text
+    } finally {
+      store.messages.requestRetract = requestRetract
+    }
   }),
   'messages.retract-rollback': scenario(async (store, services) => {
     await writer(store).commit({
