@@ -31,6 +31,7 @@ import { attachTestClient } from './test-support/client-transport'
 import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { pinMachineChannel } from './test-support/machine-records'
+import { requestPartsOf } from './test-support/request-parts'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 
 const counted = vi.hoisted(() => ({ logs: 0, fleetLogs: 0, mobileVersions: 0 }))
@@ -207,12 +208,12 @@ describe('a registry built without the installation’s services', () => {
     vi.spyOn(registry.live.updates.targets, 'refreshTarget').mockResolvedValue(true)
     await registry.live.updates.targets.setTarget('dev', target())
     const caller = appRouter.createCaller({
+      ...requestPartsOf(registry),
       serverPlacement: { kind: 'external' },
-      registry,
       repos: registry.services.repos,
       capability: OPERATOR,
       principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
-    } as unknown as Parameters<typeof appRouter.createCaller>[0])
+    })
     await pinMachineChannel(caller, 'shared', 'dev')
 
     const { outcome } = await caller.machines.applyUpdate({ id: 'shared' })
