@@ -16,6 +16,7 @@ import { SERVED_EFFECT_KINDS } from '../effects/published-input'
 import { SERVER_MOVE_EFFECT_KIND } from '../fleet/server-move-effect'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
+import { ChannelTargets } from '../updates/channel-targets'
 import { updateStartPortsOf } from '../updates/trpc'
 import { UPDATE_EFFECT_KIND, updateEffectTarget } from '../updates/update-effect'
 import { operationIdForEffect } from './effects'
@@ -24,8 +25,11 @@ afterEach(() => disposeOracles())
 
 const OTHER = asMachineId('other-box')
 
-async function oracle(): Promise<Oracle> {
-  return await makeOracle({ offlineMachines: [{ id: OTHER, name: 'Other box' }] })
+async function oracle(channelTargets?: ChannelTargets): Promise<Oracle> {
+  return await makeOracle({
+    offlineMachines: [{ id: OTHER, name: 'Other box' }],
+    ...(channelTargets ? { channelTargets } : {}),
+  })
 }
 
 const updateCreate = (o: Oracle, id: string, target = o.store.hostMachine!.id) =>
@@ -124,7 +128,9 @@ describe('who may ask', () => {
 
 describe('an update record', () => {
   it('waits pending for the server’s ports, then fails with the old route’s sentence when nothing is published', async () => {
-    const o = await oracle()
+    // A direct publisher with no target exercises the publication precondition.
+    // The default registry resolves a feed, which fixtures deliberately disable.
+    const o = await oracle(new ChannelTargets({ now: Date.now }))
     const effects = o.reg.live.updateEffects
     if (effects === undefined) throw new Error('no update effects on the composed server')
     const id = mintDeviceId('eff_')

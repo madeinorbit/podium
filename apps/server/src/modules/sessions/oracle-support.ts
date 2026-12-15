@@ -71,6 +71,7 @@ import {
   runningSessionRuns,
 } from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
+import type { ChannelTargets } from '../updates/channel-targets'
 
 // ---------------------------------------------------------------------------
 // Tags
@@ -217,6 +218,8 @@ export async function makeOracle(
     portableStateFence?: PortableStateFence
     /** A workspace file store supplied by focused file-flow tests. */
     files?: BlobStore
+    /** Process targets supplied by an update fixture instead of a release-feed resolver. */
+    channelTargets?: ChannelTargets
     /**
      * The registry's clock, when a test needs to age something rather than wait
      * for it (POD-2836). The composer-readiness window is measured from the
@@ -293,6 +296,7 @@ export async function makeOracle(
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     ...(opts.files ? { files: opts.files } : {}),
+    ...(opts.channelTargets ? { channelTargets: opts.channelTargets } : {}),
     ...(opts.portableStateFence ? { portableStateFence: opts.portableStateFence } : {}),
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.mailAwait ? { mailAwait: opts.mailAwait } : {}),
