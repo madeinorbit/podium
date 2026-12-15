@@ -65,6 +65,7 @@ import type { MachineQueryResult } from '../../modules/machine-queries/queries'
 import { scopedMutationId } from '../../modules/sync-write/legacy-receipt'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
+import { DEFAULT_WORKSPACE_HTTP_REQUESTS } from '../../workspace-limits'
 import { firstDifference, normalize } from '../api-alone'
 import {
   Cluster,
@@ -117,6 +118,8 @@ interface RigOptions {
   readonly corpus?: boolean
   /** Keep a copy of the starting database (scenario 2's replay, scenario 7's reference). */
   readonly copy?: boolean
+  /** Correctness-load scenarios admit every session chain, even with one surviving api. */
+  readonly apiHttpRequests?: number
 }
 
 /** The second machine of the workspace, and which sessions each machine holds. */
@@ -140,6 +143,7 @@ interface Rig {
   /** The second machine's daemon of the first workspace (with `sessions`). */
   readonly secondDaemon: FakeDaemon | undefined
   readonly fleet: Fleet | undefined
+  readonly apiHttpRequests: number
   /** The copy of the starting database: a Postgres URL, or a SQLite state folder. */
   readonly copy: string | undefined
   refreshPools(): Promise<void>
@@ -328,6 +332,8 @@ function holding(daemon: FakeDaemon, sessions: readonly SessionId[] | undefined)
 async function startRig(options: RigOptions): Promise<Rig> {
   const token = randomBytes(24).toString('hex')
   const selfHosted = options.engine === 'sqlite'
+  const apiHttpRequests = options.apiHttpRequests ?? DEFAULT_WORKSPACE_HTTP_REQUESTS
+  const apiEnv = { ...heapEnv, PODIUM_WORKSPACE_HTTP_REQUESTS: String(apiHttpRequests) }
   const database = selfHosted ? undefined : await startDatabase()
   const cluster = new Cluster({ root: options.root, operatorToken: token }, database?.url)
   const router = selfHosted ? undefined : new TestRouter({ callerHeader: CALLER_HEADER })
@@ -373,8 +379,8 @@ async function startRig(options: RigOptions): Promise<Rig> {
     } else {
       await cluster.start('machine', { env: heapEnv })
       await cluster.start('machine', { env: heapEnv })
-      await cluster.start('api', { env: heapEnv })
-      await cluster.start('api', { env: heapEnv })
+      await cluster.start('api', { env: apiEnv })
+      await cluster.start('api', { env: apiEnv })
       await cluster.start('sync')
       await cluster.start('worker')
     }
@@ -419,6 +425,7 @@ async function startRig(options: RigOptions): Promise<Rig> {
     const pg = database ? connectPgTest(database.url, 2) : undefined
     const rig: Rig = {
       engine: options.engine,
+      apiHttpRequests,
       token,
       database,
       location,
@@ -906,6 +913,7 @@ async function scenario2(rig: Rig, root: string): Promise<void> {
   }
   number('2_concurrent', {
     engine: rig.engine,
+    apiHttpRequests: rig.apiHttpRequests,
     requests: requests.length,
     ms: round(concurrentMs),
     unsettledWishes: unsettled,
@@ -1019,7 +1027,9 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
     await cluster.start('self-hosted', { stateName })
   } else {
     await cluster.start('machine')
-    await cluster.start('api')
+    await cluster.start('api', {
+      env: { PODIUM_WORKSPACE_HTTP_REQUESTS: String(rig.apiHttpRequests) },
+    })
   }
   const target = selfHosted ? cluster.of('self-hosted')[0] : undefined
   const router = new TestRouter({
@@ -1073,6 +1083,7 @@ async function startReplay(rig: Rig, root: string): Promise<Rig> {
   const sqlite = selfHosted ? openDatabase(location, { readOnly: true }) : undefined
   const replay: Rig = {
     engine: rig.engine,
+    apiHttpRequests: rig.apiHttpRequests,
     token,
     database: undefined,
     location,
@@ -1176,6 +1187,7 @@ async function scenario3(rig: Rig): Promise<void> {
   const lost = [...last].filter(([id, name]) => rows.get(id)?.name !== name)
   number('3_figures', {
     writes: writes.length,
+    apiHttpRequests: rig.apiHttpRequests,
     retried,
     receipts,
     receiptKeyFormat: 'actor-scoped-v1',
@@ -1201,7 +1213,9 @@ async function scenario3(rig: Rig): Promise<void> {
     `no write lost: each session's final name is its last write's (${last.size - lost.length}/${last.size})`,
   )
   // Bring the pool back for the next scenario.
-  await rig.cluster.start('api', { env: heapEnv })
+  await rig.cluster.start('api', {
+    env: { ...heapEnv, PODIUM_WORKSPACE_HTTP_REQUESTS: String(rig.apiHttpRequests) },
+  })
   await rig.refreshPools()
 }
 
@@ -1638,7 +1652,17 @@ async function runScenario(name: string, engine: Engine, out: string): Promise<v
       ? { engine, root, sessions: 100 }
       : name === '7'
         ? { engine, root, corpus: true, copy: true }
-        : { engine, root, sessions: 50, copy: name === '2' }
+        : {
+            engine,
+            root,
+            sessions: 50,
+            copy: name === '2',
+            // These scenarios prove accepted concurrent writes and failover, not
+            // admission refusal. Keep 50 chains in flight without retries in C2
+            // or throttling them down to the default eight-request cap. C3 must
+            // admit all 50 through its one surviving api too.
+            ...(name === '2' || name === '3' ? { apiHttpRequests: 50 } : {}),
+          }
   const started = performance.now()
   let rig: Rig | undefined
   try {

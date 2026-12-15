@@ -93,7 +93,13 @@ async function run(name: string, command: string[], env: Record<string, string>)
 
 await run(
   'sender-policy',
-  ['run', 'test:file', '--', 'apps/server/src/api-process-proof-reports.bun.test.ts'],
+  [
+    'run',
+    'test:file',
+    '--',
+    'apps/server/src/api-process-proof-reports.bun.test.ts',
+    'apps/server/src/api-process-proof-http.bun.test.ts',
+  ],
   {},
 )
 

@@ -22,7 +22,11 @@ async function call(response: Response) {
     { foreignRecords: 0, foreignBytes: 0, foreignDaemonFrames: 0 },
   )
   try {
-    return await client.call('sessions.rename', { sessionId: client.sessionId, name: 'renamed' }, 'mutation')
+    return await client.call(
+      'sessions.rename',
+      { sessionId: client.sessionId, name: 'renamed' },
+      'mutation',
+    )
   } finally {
     await server.stop(true)
   }
@@ -30,14 +34,16 @@ async function call(response: Response) {
 
 test('harness retains workspace admission refusals before tRPC without retrying them', async () => {
   const body = { error: 'workspace_http_limit', message: 'mwmark-001-refused' }
-  expect(await call(Response.json(body, { status: 429, headers: { 'retry-after': '1' } }))).toEqual({
-    ok: false,
-    status: 429,
-    code: 'workspace_http_limit',
-    text: JSON.stringify(body),
-    full: JSON.stringify(body),
-    foreign: 1,
-  })
+  expect(await call(Response.json(body, { status: 429, headers: { 'retry-after': '1' } }))).toEqual(
+    {
+      ok: false,
+      status: 429,
+      code: 'workspace_http_limit',
+      text: JSON.stringify(body),
+      full: JSON.stringify(body),
+      foreign: 1,
+    },
+  )
 })
 
 test('harness retains an unreachable upstream answer from the router', async () => {
@@ -52,7 +58,20 @@ test('harness retains an unreachable upstream answer from the router', async () 
 
 test('harness preserves a tRPC refusal and a successful answer', async () => {
   expect(
-    await call(Response.json([{ error: { message: 'Access refused', code: -32003, data: { code: 'FORBIDDEN', httpStatus: 403 } } }], { status: 403 })),
+    await call(
+      Response.json(
+        [
+          {
+            error: {
+              message: 'Access refused',
+              code: -32003,
+              data: { code: 'FORBIDDEN', httpStatus: 403 },
+            },
+          },
+        ],
+        { status: 403 },
+      ),
+    ),
   ).toMatchObject({ ok: false, status: 403, code: 'FORBIDDEN', text: 'Access refused' })
   expect(await call(Response.json([{ result: { data: { name: 'renamed' } } }]))).toMatchObject({
     ok: true,

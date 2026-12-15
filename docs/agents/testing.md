@@ -668,6 +668,13 @@ evidence, and the deliberately broken boundary fixture, are recorded separately 
    and 5 run on the self-hosted shape on SQLite too. After each scenario every api process is
    checked as in step 1.
 
+   C2 and C3 keep fifty session chains in flight. Their hosted api fixtures set
+   `PODIUM_WORKSPACE_HTTP_REQUESTS=50`, including C3's replacement api and C2's replay,
+   so every chain can reach the write path even through one surviving api. This
+   correctness workload has an explicit admission budget; other scenarios retain
+   the production default of eight. HTTP refusals before tRPC are recorded with
+   their actual status, error code and JSON body rather than a transform error.
+
    Scenario 1 offers twenty agent-state changes per second for sixty seconds, with the real
    daemon's sending shape: one batch in flight and only the newest waiting value per session.
    Every rename must survive, the newest state must be saved within the acknowledgment

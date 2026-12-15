@@ -31,7 +31,6 @@ import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
-  type ClientPtyInputMetadata,
   createHandshakeDialer,
   DaemonPtyInputMetadata,
   type DialerDeps,
@@ -1259,7 +1258,10 @@ export class FakeClient {
       // The workspace edge and router can refuse before tRPC runs. Its client calls
       // that a transform failure; keep the HTTP answer instead of reporting status 0.
       const refusal =
-        !data && body !== null && typeof body === 'object' && 'error' in body &&
+        !data &&
+        body !== null &&
+        typeof body === 'object' &&
+        'error' in body &&
         typeof body.error === 'string'
           ? body.error
           : undefined
