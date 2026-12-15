@@ -429,7 +429,11 @@ describe('the disk index draft', () => {
     expect(retainedComesWith('session', { issueId: 'Y' }, [holder], [], index)).toEqual([])
     // X's comes-with complete through every via: the rule decides (`brought`).
     const done = new DiskIndexDraft(index)
-    done.setComesWith('issueProjection\u0000X', ['issueProjection.sidebar', 'issueProjection.tree'])
+    done.setComesWith('issueProjection\u0000X', [
+      'issueProjection.sidebar',
+      'issueProjection.tree',
+      'issueProjection.treeArchive',
+    ])
     index.publish(done)
     expect(retainedComesWith('session', { issueId: 'X' }, [holder], [], index)).toEqual([])
     expect(retainedComesWith('session', { issueId: 'X' }, [holder], [holder], index)).toEqual([

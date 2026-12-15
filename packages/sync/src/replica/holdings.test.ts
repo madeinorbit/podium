@@ -317,6 +317,9 @@ describe('the held index by key (POD-7119)', () => {
 })
 
 describe('a record whose collection comes-with is settled (POD-7181)', () => {
+  // Both deck views have argument-dependent companions (POD-7580). A record's
+  // complete bits must cover the normal tree and the archive tree independently.
+  const trees = ['issueProjection.tree', 'issueProjection.treeArchive']
   const closed = issue('c1', { stage: 'done', closedReason: 'completed', parentId: 'r1' })
   const open = issue('o1', { stage: 'in_progress', parentId: 'r1' })
   it('needs no instance lookup when every collection that brings things is complete or cannot hold it', () => {
@@ -327,16 +330,17 @@ describe('a record whose collection comes-with is settled (POD-7181)', () => {
     // The sidebar's rule reads no argument: a closed issue is no member.
     expect(
       collectionComesWithSettled('issueProjection', closed, ['issueProjection.tree'], WORLD_NOW),
-    ).toBe(true)
+    ).toBe(false)
+    expect(collectionComesWithSettled('issueProjection', closed, trees, WORLD_NOW)).toBe(true)
     // An open issue is one, so the sidebar's comes-with must be complete too.
     expect(
-      collectionComesWithSettled('issueProjection', open, ['issueProjection.tree'], WORLD_NOW),
+      collectionComesWithSettled('issueProjection', open, trees, WORLD_NOW),
     ).toBe(false)
     expect(
       collectionComesWithSettled(
         'issueProjection',
         open,
-        ['issueProjection.tree', 'issueProjection.sidebar'],
+        [...trees, 'issueProjection.sidebar'],
         WORLD_NOW,
       ),
     ).toBe(true)
@@ -346,8 +350,8 @@ describe('a record whose collection comes-with is settled (POD-7181)', () => {
     const rows: HeldRows = { readRow: () => undefined }
     for (const [kind, value, cw] of [
       ['session', session('s1', { issueId: 'o1' }), []],
-      ['issueProjection', closed, ['issueProjection.tree']],
-      ['issueProjection', open, ['issueProjection.tree', 'issueProjection.sidebar']],
+      ['issueProjection', closed, trees],
+      ['issueProjection', open, [...trees, 'issueProjection.sidebar']],
     ] as const) {
       expect(collectionComesWithSettled(kind, value, cw, WORLD_NOW)).toBe(true)
       // Every instance of the kind's collections the record belongs to (a tree under its parent).
