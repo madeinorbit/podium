@@ -6,6 +6,7 @@ import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
 import {
   ownedSessionIds,
+  type SessionReach,
   type PrivateResourceAccess,
   privateResourceAccess,
 } from '../private-resources'
@@ -463,14 +464,7 @@ export const familyState = (ctx: Context): FamilyState => ({
  * `mayReachPrivate` decides everywhere else; a missing session answers false, like somebody
  * else's, so a refusal reads as absence.
  */
-export interface SessionReach {
-  /** The person whose sessions the caller reaches: the user, or an agent's delegating human. */
-  readonly owner: UserId
-  /** The caller may reach this session. */
-  reaches(sessionId: SessionId): Promise<boolean>
-  /** Which of these sessions the caller may reach, in one batched owner read. */
-  reachable(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
-}
+export type { SessionReach } from '../private-resources'
 
 /** What the builder hands a query beside its input. */
 export interface DerivedQueryOptions {

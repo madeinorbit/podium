@@ -19,6 +19,16 @@ export function isPrivateOwner(
   return mayReachPrivate(human, { id: 'session', owner })
 }
 
+/** Owner-only reach to private sessions, independent of transport and account role. */
+export interface SessionReach {
+  /** The person whose sessions the caller reaches: the user, or an agent's delegating human. */
+  readonly owner: UserId
+  /** The caller may reach this session. */
+  reaches(sessionId: SessionId): Promise<boolean>
+  /** Which of these sessions the caller may reach, in one batched owner read. */
+  reachable(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
+}
+
 /** The SessionReach batch rule, also used by views outside the derived query builder. */
 export async function ownedSessionIds(
   sessions: Pick<SessionsRepository, 'getSessions'>,

@@ -26,7 +26,7 @@ import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import type { Capability } from '../../issue-authz'
-import type { SessionReach } from '../derived-family'
+import type { SessionReach } from '../../private-resources'
 import type { IssueRow } from '../../store/types'
 import type {
   WorkflowActor,

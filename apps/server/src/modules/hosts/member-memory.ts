@@ -1,5 +1,5 @@
 import type { HostMemoryBreakdown } from '@podium/protocol'
-import type { SessionReach } from '../derived-family'
+import type { SessionReach } from '../../private-resources'
 
 /** Machine use does not grant session reach. Preserve the totals without naming private agents. */
 export async function memberMemoryBreakdown(
