@@ -287,12 +287,29 @@ export function readSitesOf(
   const keysOf = (symbol: ts.Symbol | undefined): string[] => {
     if (!symbol) return []
     const keys = new Set<string>()
-    for (const root of [symbol, ...checker.getRootSymbols(symbol)]) {
-      const key = wanted.get(
-        root.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(root) : root,
-      )
-      if (key !== undefined) keys.add(key)
+    const seen = new Set<ts.Symbol>()
+    const visit = (candidate: ts.Symbol): void => {
+      if (seen.has(candidate)) return
+      seen.add(candidate)
+      for (const root of [candidate, ...checker.getRootSymbols(candidate)]) {
+        const resolved = root.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(root) : root
+        const key = wanted.get(resolved)
+        if (key !== undefined) keys.add(key)
+        // `satisfies` keeps a literal's own property symbol. A later read still
+        // consumes its explicitly checked contract; a bare structural lookalike does not.
+        for (const declaration of resolved.declarations ?? []) {
+          if (
+            (ts.isPropertyAssignment(declaration) || ts.isShorthandPropertyAssignment(declaration)) &&
+            ts.isObjectLiteralExpression(declaration.parent)
+          ) {
+            const contextual = checker.getContextualType(declaration.parent)
+            const declared = contextual?.getProperty(resolved.getName())
+            if (declared) visit(declared)
+          }
+        }
+      }
     }
+    visit(symbol)
     return [...keys]
   }
   /** Property name → the target keys declaring it, for shadow detection. */

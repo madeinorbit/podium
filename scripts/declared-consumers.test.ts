@@ -155,6 +155,25 @@ describe('declared-consumers: the classifier can say YES', () => {
     expect(field?.productReads).toHaveLength(1)
     expect(field?.shadowedReads).toHaveLength(1)
   })
+
+  it('finds a read of a literal checked with satisfies without crediting an unchecked copy', () => {
+    const fields = analyseSources({
+      'consumer.ts': `import type { CommandPolicy } from './decl'
+        const checked = { roleFloor: 'admin', confirmation: 'none' } as const satisfies CommandPolicy
+        const unchecked = { roleFloor: 'admin', confirmation: 'none' } as const
+        export const f = () => checked.roleFloor === unchecked.roleFloor`,
+    })
+    const field = fields.find((f) => f.key === KEY_ROLE_FLOOR)
+    expect(field?.productReads).toHaveLength(1)
+    expect(field?.shadowedReads).toHaveLength(1)
+  })
+
+  it('does not count an unread satisfies literal as a consumer', () => {
+    expect(productReadCount({
+      'consumer.ts': `import type { CommandPolicy } from './decl'
+        export const checked = { roleFloor: 'admin', confirmation: 'none' } as const satisfies CommandPolicy`,
+    }, KEY_ROLE_FLOOR)).toBe(0)
+  })
 })
 
 describe('declared-consumers: the classifier can say NO', () => {
