@@ -195,14 +195,22 @@ test('mission actions reopen the same live terminal with its input and picture',
       .getByRole('button', { name: 'Mission actions', exact: true })
       .click({ timeout: 30_000 })
     const openedAt = performance.now()
-    const remaining = () => Math.max(1, (visit > 1 ? 5_500 : 30_000) - (performance.now() - openedAt))
+    const remaining = () =>
+      Math.max(1, (visit > 1 ? 5_500 : 30_000) - (performance.now() - openedAt))
     let inputReadyMs: number | undefined
     let pictureReadyMs: number | undefined
     let scroll: { before: number; after: number; maximum: number } | undefined
-    await page.getByRole('button', { name: 'Open Native CLI', exact: true }).click({ timeout: remaining() })
+    await page
+      .getByRole('button', { name: 'Open Native CLI', exact: true })
+      .click({ timeout: remaining() })
     try {
-      await expect(page).toHaveURL(new RegExp(`/session/${session.sessionId}/terminal`), { timeout: remaining() })
-      await expect(page.getByRole('textbox', { name: 'Terminal input', exact: true })).toHaveCount(1, { timeout: remaining() })
+      await expect(page).toHaveURL(new RegExp(`/session/${session.sessionId}/terminal`), {
+        timeout: remaining(),
+      })
+      await expect(page.getByRole('textbox', { name: 'Terminal input', exact: true })).toHaveCount(
+        1,
+        { timeout: remaining() },
+      )
       inputReadyMs = performance.now() - openedAt
       // The scrolling phone uses xterm's DOM renderer. Read the actual painted
       // rows: route pushes need not retain the opt-in terminal test query.
@@ -248,9 +256,15 @@ test('mission actions reopen the same live terminal with its input and picture',
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
         await cdp.detach()
         if (historyScroll) {
-          await expect.poll(() => terminalViewport.evaluate((el) => el.scrollTop)).toBeLessThan(before.top)
+          await expect
+            .poll(() => terminalViewport.evaluate((el) => el.scrollTop))
+            .toBeLessThan(before.top)
         }
-        scroll = { before: before.top, after: await terminalViewport.evaluate((el) => el.scrollTop), maximum: before.maximum }
+        scroll = {
+          before: before.top,
+          after: await terminalViewport.evaluate((el) => el.scrollTop),
+          maximum: before.maximum,
+        }
       }
     } finally {
       const evidence = await page.evaluate(() => ({
@@ -264,7 +278,11 @@ test('mission actions reopen the same live terminal with its input and picture',
           }
         ).__podiumTerminalDiagnostics?.snapshot(),
       }))
-      const body = JSON.stringify({ ...evidence, frames, errors, historyScroll, inputReadyMs, pictureReadyMs, scroll }, null, 2)
+      const body = JSON.stringify(
+        { ...evidence, frames, errors, historyScroll, inputReadyMs, pictureReadyMs, scroll },
+        null,
+        2,
+      )
       await writeFile(info.outputPath(`visit-${visit}.json`), body)
       await info.attach(`visit-${visit}`, { body, contentType: 'application/json' })
       await page.screenshot({ path: info.outputPath(`phone-terminal-visit-${visit}.png`) })
