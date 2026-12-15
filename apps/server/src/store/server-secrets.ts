@@ -725,10 +725,13 @@ export class ServerSecretsRepository {
    * settings presence. The boot workspace's is imported at boot
    * (`fingerprint-key-import.ts`, which keeps a legacy key file's bytes); any
    * other workspace's is minted here on first use, once: a concurrent first use
-   * keeps the row the other wrote.
+   * keeps the row the other wrote. Authentication passes `create: false` to read
+   * only: without a key no keyed pairing code could have been minted.
    */
-  async fingerprintKey(): Promise<Buffer> {
-    return await this.internalKey(FINGERPRINT_SECRET_KEY)
+  async fingerprintKey(opts: { create: false }): Promise<Buffer | undefined>
+  async fingerprintKey(opts?: { create?: true }): Promise<Buffer>
+  async fingerprintKey(opts: { create?: boolean } = {}): Promise<Buffer | undefined> {
+    return await this.internalKey(FINGERPRINT_SECRET_KEY, opts.create !== false)
   }
 
   /**
@@ -755,9 +758,12 @@ export class ServerSecretsRepository {
    * server starts whatever state its key file is in (POD-6889). Nothing sealed exists to
    * conflict with it, and the seal job seals it at the next start that can.
    */
-  private async internalKey(key: string): Promise<Buffer> {
+  private async internalKey(key: string): Promise<Buffer>
+  private async internalKey(key: string, create: boolean): Promise<Buffer | undefined>
+  private async internalKey(key: string, create = true): Promise<Buffer | undefined> {
     const row = await secretValue(this.db).get({ key })
     if (row) return Buffer.from(await this.openRequired(key, row.value), 'hex')
+    if (!create) return undefined
     const vault = this.requireVault()
     const updatedAt = new Date().toISOString()
     const plaintext = randomBytes(32).toString('hex')

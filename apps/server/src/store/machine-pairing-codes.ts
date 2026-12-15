@@ -205,7 +205,9 @@ export class MachinePairingCodesRepository {
 
   /** The saved grant of a live code, without using it. Reads the key and then the code. */
   async peek(code: string, now: number): Promise<string | undefined> {
-    const codeHash = pairingCodeHash(code, await this.secrets.fingerprintKey())
+    const key = await this.secrets.fingerprintKey({ create: false })
+    if (!key) return undefined
+    const codeHash = pairingCodeHash(code, key)
     return (await peekCode(this.db).get({ codeHash, now }))?.grantJson
   }
 
@@ -215,7 +217,9 @@ export class MachinePairingCodesRepository {
    * redeem already took.
    */
   async redeem(code: string): Promise<RedeemedPairingCode | undefined> {
-    const codeHash = pairingCodeHash(code, await this.secrets.fingerprintKey())
+    const key = await this.secrets.fingerprintKey({ create: false })
+    if (!key) return undefined
+    const codeHash = pairingCodeHash(code, key)
     const [row] = await redeemCode(this.db).all({ codeHash })
     return row
   }

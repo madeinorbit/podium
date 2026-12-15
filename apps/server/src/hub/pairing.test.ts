@@ -79,6 +79,43 @@ describe('PairingManager', () => {
   })
 })
 
+describe('before the first mint', () => {
+  it.each([
+    'peek',
+    'redeem',
+  ] as const)('%s refuses without creating workspace secrets', async (operation) => {
+    await store.close()
+    const [boot, unused] = await openWorkspaceStores(['ws_pair_boot', 'ws_pair_unused'], {
+      path: ':memory:',
+    })
+    store = boot
+    const secrets = () => workspaceRows(unused, 'workspace_secrets', unused.workspaceId)
+    const vaultKeys = () => workspaceRows(unused, 'vault_key', unused.workspaceId)
+    expect((await secrets()).length).toBe(0)
+    expect((await vaultKeys()).length).toBe(0)
+
+    const refused = await countStatements(unused, async () =>
+      operation === 'peek'
+        ? await unused.machinePairingCodes.peek('NO-SUCH-CODE', 1_001)
+        : await unused.machinePairingCodes.redeem('NO-SUCH-CODE'),
+    )
+    expect(refused.result).toBeUndefined()
+    expect(refused.statements).toBe(1)
+    expect([...refused.byQuery.keys()].every((query) => /^select\b/i.test(query))).toBe(true)
+    expect((await secrets()).length).toBe(0)
+    expect((await vaultKeys()).length).toBe(0)
+
+    // Refusal must not poison a later first mint or cache the missing key.
+    const pairing = new PairingManager({ store: unused, randomCode: () => 'ABCD-EFGH' })
+    const code = await pairing.mint({}, 1_000)
+    expect((await secrets()).length).toBe(1)
+    expect((await vaultKeys()).length).toBe(1)
+    expect(await pairing.peek(code, 1_001)).toEqual({})
+    expect(await pairing.redeem(code, 1_001)).toEqual({})
+    expect(await pairing.redeem(code, 1_001)).toBeUndefined()
+  })
+})
+
 describe('the saved row', () => {
   it('cannot be guessed from an unkeyed SHA-256 digest', async () => {
     const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
