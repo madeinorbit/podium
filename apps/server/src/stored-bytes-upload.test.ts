@@ -177,13 +177,31 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(1300)
   })
 
-  it('releases a failed blob write so the next upload can use its room', async () => {
+  it('leaves room available after a failed blob write', async () => {
     const f = await fixture()
     f.put.mockRejectedValueOnce(new Error('storage unavailable'))
     await expect(f.upload(100)).rejects.toThrow('storage unavailable')
     expect(await f.current()).toBe(900)
     await f.upload(100)
     expect(await f.current()).toBe(1000)
+  })
+
+  it('deletes an unpublished blob when another upload takes the prechecked room', async () => {
+    const f = await fixture()
+    const put = f.put.getMockImplementation()
+    if (!put) throw new Error('upload fixture has no blob writer')
+    f.put.mockImplementationOnce(async (...args) => {
+      await f.upload(100)
+      return await put(...args)
+    })
+    await expect(f.upload(50)).rejects.toMatchObject({
+      code: 'plan_limit_reached',
+      allowed: 1000,
+      current: 1000,
+    })
+    expect(await f.current()).toBe(1000)
+    expect(f.bucket.names()).toHaveLength(1)
+    expect(f.put).toHaveBeenCalledTimes(2)
   })
 
   it('releases and deletes a held blob if its row cannot be recorded', async () => {
@@ -416,12 +434,15 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(900)
   })
 
-  it('uses the same reservation statement count at small and larger upload sizes', async () => {
-    const f = await fixture(false)
+  it.each([
+    false,
+    true,
+  ])('uses a constant upload statement count with limits %s', async (limited) => {
+    const f = await fixture(limited)
     const small = await countStatements(f.store, () => f.upload(1))
-    const large = await countStatements(f.store, () => f.upload(1000))
+    const large = await countStatements(f.store, () => f.upload(50))
     expect(small.statements).toBe(large.statements)
-    // Three reservation statements, one pending row and its expiry job.
-    expect(small.statements).toBe(5)
+    // Three reservation statements, one pending row and its expiry job, plus a limited precheck.
+    expect(small.statements).toBe(limited ? 6 : 5)
   })
 })

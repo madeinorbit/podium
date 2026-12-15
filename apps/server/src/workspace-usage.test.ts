@@ -191,14 +191,14 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
 
   it('subtracts exactly the starting reservation and retains bytes reserved during all pages', async () => {
     const f = await fixture(1)
-    await f.lifecycle.reserveUploadBytes(WS, 70, null)
     await f.put('artifacts/a', 70)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null)
     let started = false
     f.duringList(async () => {
       if (started) return
       started = true
-      await f.lifecycle.reserveUploadBytes(WS, 30, null)
       await f.put('transcripts/new', 30)
+      await f.lifecycle.reserveUploadBytes(WS, 30, null)
     })
     await f.run()
     expect(JSON.parse((await f.job())!.payloadJson!).acceptedAtStart).toBe(70)
@@ -214,8 +214,10 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect((await f.saved())?.acceptedUploadBytes).toBe(0)
   })
 
-  it('retains the reservation of an upload still being written during measurement', async () => {
-    const f = await fixture()
+  it.each([
+    1, 1000,
+  ])('retains an in-flight upload across measurement with page limit %i', async (maxItems) => {
+    const f = await fixture(maxItems)
     await f.put('artifacts/existing', 11)
     let writing!: () => void
     let finish!: () => void
@@ -243,18 +245,24 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await started
     try {
       await f.run()
+      if (maxItems === 1) await f.run()
     } finally {
       finish()
       await upload
     }
     const saved = await f.saved()
+    if (!saved) throw new Error('measurement did not save usage')
     expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 70 })
-    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(81 + saved!.storedRowBytes)
-    expect(await f.lifecycle.reserveUploadBytes(WS, 1, 81 + saved!.storedRowBytes)).toEqual({
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(81 + saved.storedRowBytes)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 1, 81 + saved.storedRowBytes)).toEqual({
       ok: false,
-      current: 81 + saved!.storedRowBytes,
+      current: 81 + saved.storedRowBytes,
     })
     await f.run()
+    if (maxItems === 1) {
+      await f.run()
+      await f.run()
+    }
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 81, acceptedUploadBytes: 0 })
   })
 

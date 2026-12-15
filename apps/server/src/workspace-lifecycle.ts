@@ -528,7 +528,7 @@ export class WorkspaceLifecycle {
     return await this.usage.current(workspaceQueries(this.database.queries, id).db)
   }
 
-  /** Reserve before accepting an upload. The check and increment share the row lock. */
+  /** Reserve after blob storage succeeds, before publishing a ref. Check and increment share the row lock. */
   async reserveUploadBytes(
     id: WorkspaceId,
     bytes: number,

@@ -6,23 +6,37 @@ import type { WorkspaceLifecycle } from '../../workspace-lifecycle'
 
 /** Reservations belong to uploads, never to the shared blob store or transcript writer. */
 export interface UploadBytes {
-  checkStoredBytes(bytes: number, memberStarted?: boolean): Promise<void>
+  /** Precheck known bytes, then reserve the actual size after storage succeeds. */
+  prepareUpload(
+    bytes: number | undefined,
+    memberStarted?: boolean,
+  ): Promise<(storedBytes: number) => Promise<void>>
   releaseUploadBytes(bytes: number): Promise<void>
 }
 
 export function storedByteUploads(
   workspaceId: WorkspaceId,
-  lifecycle: Pick<WorkspaceLifecycle, 'reserveUploadBytes' | 'releaseUploadBytes'>,
+  lifecycle: Pick<WorkspaceLifecycle, 'usageOf' | 'reserveUploadBytes' | 'releaseUploadBytes'>,
   limitsOf?: WorkspaceLimitsOf,
 ): UploadBytes {
   return {
-    async checkStoredBytes(bytes, memberStarted = true) {
+    async prepareUpload(bytes, memberStarted = true) {
       // An agent's output is accounted for, but never asks a billing plugin or refuses its limit.
       const limits = memberStarted ? await limitsOf?.() : null
       const allowed = limits?.storedBytes ?? null
-      const answer = await lifecycle.reserveUploadBytes(workspaceId, bytes, allowed)
-      if (!answer.ok && allowed !== null) {
-        throw new PlanLimitReached('storedBytes', allowed, answer.current, limits?.upgradeUrl)
+      if (bytes !== undefined && allowed !== null) {
+        const current = (await lifecycle.usageOf(workspaceId)).storedBytes
+        if (bytes > allowed - current) {
+          throw new PlanLimitReached('storedBytes', allowed, current, limits?.upgradeUrl)
+        }
+      }
+      return async (storedBytes) => {
+        // A measurement may consume every reservation present before its listing. The blob
+        // must already be visible before its bytes can join that baseline.
+        const answer = await lifecycle.reserveUploadBytes(workspaceId, storedBytes, allowed)
+        if (!answer.ok && allowed !== null) {
+          throw new PlanLimitReached('storedBytes', allowed, answer.current, limits?.upgradeUrl)
+        }
       }
     },
     async releaseUploadBytes(bytes) {
@@ -37,8 +51,8 @@ export function storedByteUploads(
 }
 
 /**
- * Known bytes reserve before storage. A stream without a declared length reserves its actual
- * size after storage, before the caller can publish a ref; a refusal removes the object.
+ * Known bytes get an early quota precheck. Every upload reserves its actual size after storage,
+ * before the caller can publish a ref; a refusal removes the unpublished object.
  * File storage is always outside a database transaction.
  */
 export async function putUpload(
@@ -51,18 +65,17 @@ export async function putUpload(
 ): ReturnType<BlobStore['put']> {
   if (spanOpen()) throw new Error('an upload cannot write files inside a transaction')
   const known = body instanceof Uint8Array ? body.byteLength : undefined
-  if (known !== undefined) await uploadBytes?.checkStoredBytes(known, memberStarted)
+  const accept = await uploadBytes?.prepareUpload(known, memberStarted)
   let written = false
   try {
     const result = await files.put(key, body, options)
     written = true
-    if (known === undefined) await uploadBytes?.checkStoredBytes(result.size, memberStarted)
+    await accept?.(result.size)
     return result
   } catch (error) {
-    if (known !== undefined) await uploadBytes?.releaseUploadBytes(known)
     // Keep the plan refusal if immediate cleanup fails. The snapshot's prefix cleanup and
     // the already-scheduled orphan audit still owe deletion of these unpublished bytes.
-    else if (written) await files.delete(key).catch(() => {})
+    if (written) await files.delete(key).catch(() => {})
     throw error
   }
 }
