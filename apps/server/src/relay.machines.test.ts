@@ -191,7 +191,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     // never selects it, since logging in there would replace the colleague's
     // login. The pass still reads the grants once.
     await expect(
-      reg.live.nativeLogin.start({
+      reg.services.nativeLogin.start({
         harness: 'codex',
         ownerUserId: firstAdminMemberId(),
       }),
@@ -199,7 +199,7 @@ describe('rule 46 grant snapshots at relay composition', () => {
     expect(grantReads()).toBe(1)
 
     await expect(
-      reg.live.nativeLogin.start({
+      reg.services.nativeLogin.start({
         harness: 'claude-code',
         machineId: SHARED_MACHINE,
         ownerUserId: firstAdminMemberId(),
