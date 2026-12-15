@@ -2,6 +2,7 @@
  * THE OPERATOR ROUTES (POD-8104, acceptance 5): the token, the figures, the drain's order, and
  * when they exist at all. The hosted process's own answers are `server.operator-routes.bun.test.ts`.
  */
+import { addSink, createRingBufferSink } from '@podium/logger'
 import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { PerfSnapshot } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
@@ -20,6 +21,7 @@ import {
   operatorTokensFor,
   registerOperatorRoutes,
 } from './operator-routes'
+import { ProcessRuntimeHealth } from './runtime-health'
 import type { SessionStore } from './store'
 import { executeRaw } from './store/executor/sync-drizzle'
 import { openTestStore } from './test-support/open-test-store'
@@ -95,6 +97,59 @@ function app(events: string[] = [], lifecycle = NO_LIFECYCLE): Hono {
 }
 
 describe('the operator routes', () => {
+  it('reports immediate-job waiting time in operator diagnostics and the minute log', async () => {
+    const store = await openTestStore(':memory:')
+    let now = Date.now()
+    const health = new ProcessRuntimeHealth({
+      jobLag: () => store.database.jobs.lag('worker'),
+      commandAge: async () => [],
+      live: () => ({ liveWorkspaces: 0, sessionsInMemory: 0 }),
+      now: () => now,
+    })
+    const ring = createRingBufferSink({ capacity: 8 })
+    const removeSink = addSink(ring)
+    const routes = new Hono()
+    registerOperatorRoutes(routes, {
+      tokens: [{ id: 'op_1', token: TOKEN }],
+      holderId: 'holder-1',
+      hosts: hosts([]),
+      lifecycle: NO_LIFECYCLE,
+      diagnostics: async () => ({ ...(await health.diagnostics()), components: {} }),
+    })
+    try {
+      await store.database.jobs.schedule({
+        workspace: store.workspaceId,
+        lane: 'worker',
+        kind: 'test.immediate',
+        key: '',
+        dueAt: 0,
+        payloadJson: null,
+      })
+      const response = await routes.request('/operator/version', {
+        headers: { authorization: `Bearer ${TOKEN}` },
+      })
+      expect(response.status).toBe(200)
+      const body = await response.json()
+      const lag = body.runtime.jobLag.find(
+        (row: { kind: string }) => row.kind === 'test.immediate',
+      )
+      expect(lag).toMatchObject({ lane: 'worker', depth: 1 })
+      expect.soft(lag.lagMs, 'authenticated operator immediate-job lag (ms)').toBeLessThan(10_000)
+      expect(lag.lagMs).toBeGreaterThanOrEqual(0)
+      const snapshot = await health.diagnostics()
+      now += 60_000
+      await health.summary(snapshot)
+      const record = ring
+        .snapshot()
+        .find((entry) => entry.ns === 'server:runtime' && entry.msg === 'runtime health')
+      expect(record?.runtime).toEqual(body.runtime)
+    } finally {
+      removeSink()
+      health.close()
+      await store.close()
+    }
+  })
+
   it('reads process diagnostics only after operator authentication', async () => {
     for (const legacy of [false, true]) {
       const diagnostics = vi.fn(async () => ({
