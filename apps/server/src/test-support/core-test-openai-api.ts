@@ -7,8 +7,14 @@ if (origin) {
   const outbound = globalThis.fetch
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (typeof input === 'string' && input.startsWith('https://auth.openai.com/')) {
-        return await outbound(input.replace('https://auth.openai.com', origin), init)
+      if (typeof input === 'string' && URL.canParse(input)) {
+        const url = new URL(input)
+        // Hosted provider requests pin a checked public address while retaining
+        // the authority in Host. Redirect that form to the same fake endpoint.
+        const host = new Headers(init?.headers).get('host')
+        if (url.origin === 'https://auth.openai.com' || (url.protocol === 'https:' && host === 'auth.openai.com')) {
+          return await outbound(`${origin}${url.pathname}${url.search}`, init)
+        }
       }
       return await outbound(input, init)
     },
