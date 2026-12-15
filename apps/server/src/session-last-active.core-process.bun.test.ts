@@ -105,7 +105,7 @@ test.each([
   // Process 0 relays `/feed` to its Sync child, as a self-hosted server does (POD-7769).
   const cluster = await startCoreTestCluster(
     engine,
-    engine === 'pg' ? { syncChild: { 0: true } } : {},
+    { selfHosted: true, ...(engine === 'pg' ? { syncChild: { 0: true } } : {}) },
   )
   let app: Awaited<ReturnType<typeof openClientApp>> | undefined
   try {
