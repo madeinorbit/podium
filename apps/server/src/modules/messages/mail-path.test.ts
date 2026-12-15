@@ -142,7 +142,7 @@ describe('the mail writes are on the sync write entry point', () => {
     expect(await messagesWithBody(f, body)).toHaveLength(1)
   })
 
-  it("a mail command's message rows carry its mutationId; the hand-on after the commit is the server's own (POD-6602)", async () => {
+  it("a mail command's admission carries its mutationId; later machine settlement is separate", async () => {
     const f = await makeFixture()
     const id = newMessageId()
     // The operator's chat message into the agent's session: on the feed.
@@ -156,11 +156,14 @@ describe('the mail writes are on the sync write entry point', () => {
         (row) => row.entity === 'message' && row.entityId.includes(id),
       )
     const sent = await rowsFor()
-    // The store's row is the command's write; the hand-on that moved it on
-    // after the commit wrote under the delivery service's own account.
-    expect(sent[0]?.mutationId).toBe(id)
+    // POD-8335: storing and admitting this turn share the command's write and
+    // receipt. Only the machine's later settlement uses its own account.
     expect(sent.length).toBeGreaterThan(1)
-    expect(sent.slice(1).every((row) => row.mutationId === undefined)).toBe(true)
+    expect(sent.every((row) => row.mutationId === id)).toBe(true)
+    await f.o.reg.services.messages.onQueuedInputApplied(id, f.agent)
+    const settled = (await rowsFor()).slice(sent.length)
+    expect(settled.length).toBeGreaterThan(0)
+    expect(settled.every((row) => row.mutationId === undefined)).toBe(true)
 
     // A dead letter answered in the write is the send's own write, and the
     // dismissal of its notice is the dismissing command's.
