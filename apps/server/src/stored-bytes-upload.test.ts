@@ -382,6 +382,73 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     await expect(f.upload(1)).rejects.toBeInstanceOf(PlanLimitReached)
   })
 
+  it('charges a replay before advancing a chunk whose writer has not returned', async () => {
+    const f = await fixture()
+    const uploadId = randomUUID()
+    await f.artifacts.transfer(ISSUE, {
+      action: 'begin',
+      uploadId,
+      path: 'report',
+      entry: 'report.md',
+      files: [{ path: 'report.md', size: 100 }],
+    })
+    const chunk = {
+      action: 'chunk' as const,
+      uploadId,
+      file: 'report.md',
+      offset: 0,
+      dataBase64: Buffer.alloc(100).toString('base64'),
+    }
+    const put = f.put.getMockImplementation()
+    if (!put) throw new Error('upload fixture has no blob writer')
+    f.put.mockImplementationOnce(async (...args) => {
+      const result = await put(...args)
+      await f.artifacts.transfer(ISSUE, chunk)
+      expect(await f.current()).toBe(1000)
+      await expect(f.upload(1)).rejects.toBeInstanceOf(PlanLimitReached)
+      return result
+    })
+    await f.artifacts.transfer(ISSUE, chunk)
+    expect(await f.current()).toBe(1000)
+    const published = await f.artifacts.transfer(ISSUE, { action: 'commit', uploadId })
+    expect(published?.snapshot.files).toEqual([{ path: 'report.md', size: 100 }])
+  })
+
+  it('rolls back a refused chunk cursor so its stored bytes can be retried', async () => {
+    const f = await fixture()
+    const uploadId = randomUUID()
+    await f.artifacts.transfer(ISSUE, {
+      action: 'begin',
+      uploadId,
+      path: 'report',
+      entry: 'report.md',
+      files: [{ path: 'report.md', size: 50 }],
+    })
+    const chunk = {
+      action: 'chunk' as const,
+      uploadId,
+      file: 'report.md',
+      offset: 0,
+      dataBase64: Buffer.alloc(50).toString('base64'),
+    }
+    const put = f.put.getMockImplementation()
+    if (!put) throw new Error('upload fixture has no blob writer')
+    let other!: Awaited<ReturnType<typeof f.upload>>
+    f.put.mockImplementationOnce(async (...args) => {
+      other = await f.upload(100)
+      return await put(...args)
+    })
+    await expect(f.artifacts.transfer(ISSUE, chunk)).rejects.toBeInstanceOf(PlanLimitReached)
+    expect((await f.store.artifactUploads.get(ISSUE, uploadId))?.received).toEqual([0])
+    expect(await f.current()).toBe(1000)
+    await f.pending.discard(other.id, OWNER)
+    await f.artifacts.transfer(ISSUE, chunk)
+    expect((await f.store.artifactUploads.get(ISSUE, uploadId))?.received).toEqual([50])
+    expect(await f.current()).toBe(950)
+    await f.artifacts.transfer(ISSUE, { action: 'abort', uploadId })
+    expect(await f.current()).toBe(900)
+  })
+
   it('releases expired unclaimed uploads through the background worker on both engines', async () => {
     const f = await fixture()
     bindFileJobStorage(
@@ -444,5 +511,36 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     expect(small.statements).toBe(large.statements)
     // Three reservation statements, one pending row and its expiry job, plus a limited precheck.
     expect(small.statements).toBe(limited ? 6 : 5)
+  })
+
+  it.each([
+    false,
+    true,
+  ])('uses a constant chunk admission count with limits %s', async (limited) => {
+    const f = await fixture(limited)
+    const accept = async (size: number) => {
+      const uploadId = randomUUID()
+      await f.artifacts.transfer(ISSUE, {
+        action: 'begin',
+        uploadId,
+        path: 'report',
+        entry: 'report.md',
+        files: [{ path: 'report.md', size }],
+      })
+      return await countStatements(f.store, () =>
+        f.artifacts.transfer(ISSUE, {
+          action: 'chunk',
+          uploadId,
+          file: 'report.md',
+          offset: 0,
+          dataBase64: Buffer.alloc(size).toString('base64'),
+        }),
+      )
+    }
+    const small = await accept(1)
+    const large = await accept(50)
+    expect(await f.current()).toBe(951)
+    expect(small.statements).toBe(limited ? 6 : 5)
+    expect(large.statements).toBe(small.statements)
   })
 })

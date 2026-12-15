@@ -233,21 +233,28 @@ export class ArtifactUploadsRepository {
   /**
    * Replace the received counts with `next` where the row still holds
    * `previous`. False when it does not (another packet was accepted since the
-   * caller read, or the upload is gone): the caller reads again.
+   * caller read, or the upload is gone): the caller reads again. The winner's
+   * optional database-only acceptance shares the commit, so a replay cannot
+   * advance received bytes without charging them, or charge a second time.
    */
   async advance(
     issueId: IssueId,
     uploadId: string,
     previous: readonly number[],
     next: readonly number[],
+    accept?: () => Promise<void>,
   ): Promise<boolean> {
-    const result = await advanceReceived(this.db).run({
-      issueId,
-      uploadId,
-      previous: encodeReceived(previous),
-      next: encodeReceived(next),
+    return await this.createOrJoinTransaction(async () => {
+      const result = await advanceReceived(this.db).run({
+        issueId,
+        uploadId,
+        previous: encodeReceived(previous),
+        next: encodeReceived(next),
+      })
+      if (Number(result.changes) !== 1) return false
+      await accept?.()
+      return true
     })
-    return Number(result.changes) === 1
   }
 
   /** Forget one upload (published, aborted or swept); a missing row is fine. */

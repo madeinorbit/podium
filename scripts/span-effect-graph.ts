@@ -1072,6 +1072,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'The workspace-store hook saves the earliest artifact-upload expiry in the upload creation transaction; it performs no file I/O and registers its worker wake-up after the outer commit.',
   },
+  'apps/server/src/store/artifact-uploads.ts#ArtifactUploadsRepository.accept': {
+    kind: 'contained',
+    why: 'The chunk cursor winner reserves completed blob bytes through WorkspaceLifecycle in the same transaction; plan lookup and file storage already finished, and rollback undoes both the reservation and cursor without an external effect.',
+  },
   'apps/server/src/modules/sessions/inbox.ts#SessionInboxDeps.enqueueWithWake': {
     kind: 'contained',
     why: 'The parked queue port (POD-7919) checks authorization, then writes the queued row and session.run command through one SessionStore.transact. Nested queue, command and machine-nudge writes join it; the run broadcast and nudge signal register with afterCommit. It awaits no machine link, command reply or network effect.',

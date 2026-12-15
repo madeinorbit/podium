@@ -423,10 +423,18 @@ export class IssueArtifactStore {
         return
       }
       if (bytes.length === 0) return
-      await this.putChunk(key, bytes, memberStarted)
+      const accept = await this.uploadBytes?.prepareUpload(bytes.length, memberStarted)
+      await this.putChunk(key, bytes)
       const next = [...row.received]
       next[member] = packet.offset + bytes.length
-      if (await this.uploads.advance(issueId, packet.uploadId, row.received, next)) return
+      // The cursor is the receipt for a chunk's quota admission. An existing blob may
+      // belong to a writer still awaiting admission, or a crash before this commit.
+      if (
+        await this.uploads.advance(issueId, packet.uploadId, row.received, next, async () => {
+          await accept?.(bytes.length)
+        })
+      )
+        return
       // Another packet of this upload was accepted since the read: read again.
     }
     throw new TRPCError({
@@ -435,18 +443,18 @@ export class IssueArtifactStore {
     })
   }
 
-  private async putChunk(key: BlobKey, bytes: Buffer, memberStarted: boolean): Promise<void> {
+  private async putChunk(key: BlobKey, bytes: Buffer): Promise<void> {
     // A replay at the limit needs no room and makes no second reservation.
     if (await this.files.head(key)) {
       await this.assertSameChunk(key, bytes)
       return
     }
     if (!this.files.conditionalWrites) {
-      await putUpload(this.files, this.uploadBytes, key, bytes, undefined, memberStarted)
+      await putUpload(this.files, undefined, key, bytes)
       return
     }
     try {
-      await putUpload(this.files, this.uploadBytes, key, bytes, { ifAbsent: true }, memberStarted)
+      await putUpload(this.files, undefined, key, bytes, { ifAbsent: true })
     } catch (error) {
       // Another process kept the chunk's key busy past the store's wait: nothing
       // was written, so the packet is sent again, as after a lost row advance.
