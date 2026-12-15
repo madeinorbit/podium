@@ -228,6 +228,75 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
     expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 70, acceptedUploadBytes: 30 })
   })
 
+  it('reserves only the actual bytes beyond the same key’s published charge', async () => {
+    const f = await fixture()
+    const key = blobKey('artifacts/growing')
+    await f.files.put(key, new Uint8Array(40))
+    await f.run()
+    const current = await f.current()
+    await f.files.put(key, new Uint8Array(100))
+    await expect(f.lifecycle.reserveUploadBytes(WS, 100, current + 59, key)).resolves.toEqual({
+      ok: false,
+      current,
+    })
+    expect(await f.current()).toBe(current)
+    await expect(f.lifecycle.reserveUploadBytes(WS, 100, current + 60, key)).resolves.toEqual({
+      ok: true,
+    })
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 40, acceptedUploadBytes: 60 })
+    expect(await f.current()).toBe(current + 60)
+    await f.remove([key], 100)
+    expect(await f.current()).toBe(current - 40)
+    await f.remove([key], 100)
+    expect(await f.current()).toBe(current - 40)
+  })
+
+  it.each([
+    'unfinished',
+    'stale',
+  ] as const)('does not grant credit for %s measurement charges', async (state) => {
+    const f = await fixture(1)
+    const key = blobKey('artifacts/observed')
+    await f.files.put(key, new Uint8Array(100))
+    await f.run()
+    if (state === 'stale') {
+      await f.files.delete(key)
+      // Abandon the observed page and publish a fresh empty generation. The
+      // old ownership row remains until the independently scheduled prune job.
+      await f.lifecycle.releaseUploadBytes(WS, 0, [blobKey('artifacts/unknown')])
+      await f.run()
+    }
+    expect(await f.charges.credits(WS, 1, [key])).toMatchObject({ measured: 100 })
+    expect(await f.usage.read(WS)).toMatchObject({
+      measuredUploadGeneration: state === 'stale' ? 2 : 0,
+    })
+    const current = await f.current()
+    await expect(f.lifecycle.reserveUploadBytes(WS, 100, current + 99, key)).resolves.toEqual({
+      ok: false,
+      current,
+    })
+    expect(await f.current()).toBe(current)
+  })
+
+  it('does not borrow published admission credit from another key or workspace', async () => {
+    const f = await fixture()
+    const key = blobKey('artifacts/measured')
+    const other = asWorkspaceId('ws_charge_admission_other')
+    await f.lifecycle.provision(other)
+    await f.files.put(key, new Uint8Array(100))
+    await f.run()
+    const current = await f.current()
+    await expect(
+      f.lifecycle.reserveUploadBytes(WS, 100, current + 99, blobKey('artifacts/new')),
+    ).resolves.toEqual({ ok: false, current })
+    await expect(f.lifecycle.reserveUploadBytes(other, 100, 99, key)).resolves.toEqual({
+      ok: false,
+      current: 0,
+    })
+    expect(await f.current()).toBe(current)
+    expect((await f.lifecycle.usageOf(other)).storedBytes).toBe(0)
+  })
+
   it('prunes old snapshots in bounded batches without removing live charge ownership', async () => {
     const f = await fixture()
     const old = blobKey('artifacts/measured')
@@ -262,7 +331,7 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
       const admitted = await countStatements(f.store, () =>
         f.upload(blobKey(`artifacts/${size}/0`), 1),
       )
-      expect(admitted.statements).toBe(4)
+      expect(admitted.statements).toBe(5)
       for (let file = 1; file < size; file++)
         await f.upload(blobKey(`artifacts/${size}/${file}`), 1)
       const released = await countStatements(f.store, () =>

@@ -175,14 +175,14 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 900, acceptedUploadBytes: 0 })
   })
 
-  it('uses four reservation statements and five release statements regardless of accepted bytes', async () => {
+  it('uses five reservation statements and five release statements regardless of accepted bytes', async () => {
     const f = await fixture()
     for (const bytes of [1, 1000]) {
       const reserved = await countStatements(f.store, () =>
         f.lifecycle.reserveUploadBytes(WS, bytes, null, blobKey('artifacts/reservation')),
       )
       expect(reserved.result).toEqual({ ok: true })
-      expect(reserved.statements).toBe(4)
+      expect(reserved.statements).toBe(5)
       const released = await countStatements(f.store, () =>
         f.lifecycle.releaseUploadBytes(WS, bytes, [blobKey('artifacts/reservation')]),
       )
@@ -424,8 +424,16 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 48, acceptedUploadBytes: 0 })
   })
 
-  it('accepts a 100-byte upload at a 100-byte quota when measurement finishes before put returns', async () => {
-    const f = await fixture()
+  it.each([
+    { maxItems: 1, streamed: false },
+    { maxItems: 1000, streamed: false },
+    { maxItems: 1, streamed: true },
+    { maxItems: 1000, streamed: true },
+  ])('accepts a 100-byte upload at a 100-byte quota when measurement finishes before put returns ($maxItems items, streamed=$streamed)', async ({
+    maxItems,
+    streamed,
+  }) => {
+    const f = await fixture(maxItems)
     // Isolate blob admission from Postgres's separate estimate of row storage.
     const rows = vi.spyOn(WorkspaceUsageStatements.prototype, 'measureRows').mockResolvedValue(0)
     let visible!: () => void
@@ -450,12 +458,20 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
       files,
       storedByteUploads(WS, f.lifecycle, async () => ({ storedBytes: 100 })),
       key,
-      new Uint8Array(100),
+      streamed
+        ? new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(100))
+              controller.close()
+            },
+          })
+        : new Uint8Array(100),
       { durable: false },
     )
     try {
       await written
       await f.run()
+      if (maxItems === 1) await f.run()
       expect(await f.saved()).toMatchObject({ storedBlobBytes: 100, acceptedUploadBytes: 0 })
     } finally {
       finish()
@@ -464,6 +480,8 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await expect(upload).resolves.toMatchObject({ size: 100 })
     expect(await f.files.head(key)).toMatchObject({ size: 100 })
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(100)
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 100, acceptedUploadBytes: 0 })
+    await f.files.delete(key)
     await f.lifecycle.releaseUploadBytes(WS, 100, [key])
     expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(0)
   })

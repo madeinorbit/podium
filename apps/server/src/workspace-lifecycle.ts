@@ -547,9 +547,14 @@ export class WorkspaceLifecycle {
       await this.usage.ensure(id, new Date(this.clock()).toISOString())
       const row = await this.usage.lock(id)
       const current = storedBytesOf(row)
-      if (limit !== null && bytes > limit - current) return { ok: false, current }
-      await this.usage.reserve(id, bytes)
-      await this.uploadCharges.reserve(id, key, row.uploadGeneration, bytes)
+      // Storage can expose the blob before put returns. Only its charge in the
+      // published generation is already in `current`; an unfinished or stale
+      // measurement must not grant admission credit.
+      const { measured } = await this.uploadCharges.credits(id, row.measuredUploadGeneration, [key])
+      const additional = Math.max(0, bytes - measured)
+      if (limit !== null && additional > limit - current) return { ok: false, current }
+      await this.usage.reserve(id, additional)
+      await this.uploadCharges.reserve(id, key, row.uploadGeneration, additional)
       return { ok: true }
     })
   }

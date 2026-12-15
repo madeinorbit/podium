@@ -37,8 +37,8 @@ export function storedByteUploads(
         }
       }
       return async (storedBytes) => {
-        // A measurement may consume every reservation present before its listing. The blob
-        // must already be visible before its bytes can join that baseline.
+        // The blob must be visible before a measurement can consume its reservation.
+        // If that pass already published it, admission reserves only the missing bytes.
         const answer = await lifecycle.reserveUploadBytes(workspaceId, storedBytes, allowed, key)
         if (!answer.ok && allowed !== null) {
           throw new PlanLimitReached('storedBytes', allowed, answer.current, limits?.upgradeUrl)

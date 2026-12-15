@@ -584,8 +584,8 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     const small = await countStatements(f.store, () => f.upload(1))
     const large = await countStatements(f.store, () => f.upload(50))
     expect(small.statements).toBe(large.statements)
-    // Four reservation statements, one pending row and its expiry job, plus a limited precheck.
-    expect(small.statements).toBe(limited ? 7 : 6)
+    // Five reservation statements, one pending row and its expiry job, plus a limited precheck.
+    expect(small.statements).toBe(limited ? 8 : 7)
   })
 
   it.each([
@@ -615,7 +615,7 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
     const small = await accept(1)
     const large = await accept(50)
     expect(await f.current()).toBe(951)
-    expect(small.statements).toBe(limited ? 7 : 6)
+    expect(small.statements).toBe(limited ? 8 : 7)
     expect(large.statements).toBe(small.statements)
   })
 })
