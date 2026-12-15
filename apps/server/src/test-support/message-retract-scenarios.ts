@@ -95,14 +95,34 @@ export const MESSAGE_RETRACT_SCENARIOS: Readonly<Record<string, EffectOnceScenar
     })
     return null
   }),
+  'messages.retract-rollback': scenario(async (store, services) => {
+    await writer(store).commit({
+      write: async () => {
+        await services.messages.cancel(writer(store), RETRACT_MESSAGE)
+        throw new Error('roll back the retract')
+      },
+    })
+  }),
+  'messages.retract-cancel': scenario(
+    async (store, services) => await services.messages.cancel(writer(store), RETRACT_MESSAGE),
+  ),
   'messages.retract-state': scenario(async (store) => ({
-    message: await store.messages.getMessage(RETRACT_MESSAGE),
+    message: await store.messages.getMessage(RETRACT_MESSAGE).then((row) =>
+      row ? { deliveryStatus: row.deliveryStatus, retractRequestedAt: row.retractRequestedAt } : null,
+    ),
     queued: (await store.sync.listQueuedMessages(RETRACT_SESSION)).map((row) => row.id),
     deliveries: (
       await store.machineCommands.ofKindInPartitionWithIdPrefix(
         `session:${RETRACT_SESSION}`,
         'session.deliver',
         `deliver:${RETRACT_MESSAGE}:`,
+      )
+    ).map((row) => ({ id: row.id, state: row.state })),
+    retracts: (
+      await store.machineCommands.ofKindInPartitionWithIdPrefix(
+        `session:${RETRACT_SESSION}`,
+        'session.retract',
+        `retract:${RETRACT_MESSAGE}:`,
       )
     ).map((row) => ({ id: row.id, state: row.state })),
     cancellations: (

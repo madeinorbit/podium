@@ -455,8 +455,8 @@ export class MessageMailbox {
     return (await this.deps.messages.getMessage(message.id)) ?? message
   }
 
-  /** The retract's answer: the session holding the message withdraws it, or
-   *  nothing past the server ever held it (POD-6525: after a write's commit). */
+  /** Withdraw through the session's rows in the retract's write, or settle a
+   *  message nothing past the server ever held. A machine-held row waits on its command. */
   async finishRetract(writer: MessageWriter, message: MessageRow): Promise<MessageRow> {
     const outcome = await this.deps.retractQueuedInput(message)
     if (outcome === 'not-queued') return await this.cancelStoredRetract(writer, message)

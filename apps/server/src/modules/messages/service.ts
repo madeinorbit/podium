@@ -315,6 +315,7 @@ export interface MessageDeliveryDeps {
       reason?: string
       position?: number
     }>
+    /** Database-only withdrawal: the queued row and any session.retract join the caller's write. */
     retractQueuedMessage?(sessionId: SessionId, sourceMessageId: string): Promise<QueuedRetract>
     hasQueuedMessage?(sessionId: SessionId, sourceMessageId: string): Promise<boolean>
     /** Cut the running turn and type this next (#237 hard interrupt): for an
@@ -2913,29 +2914,15 @@ export class MessageDeliveryService {
 
   /**
    * The sender retracts a pending message ({@link MessageMailbox.cancel}).
-   * Inside a unit of work (POD-6525) the write is the request: the stamp on
-   * the row, in the unit. Asking the machine that holds it to withdraw it is a
-   * follow-up after the commit; {@link retractOf} reads its saved state.
+   * The stamp and the queued row's withdrawal share one write. A row held by a
+   * machine gets its durable session.retract in that write; a row still here is
+   * cancelled with its waiting delivery. No continuation is kept after commit.
    */
   async cancel(writer: MessageWriter, messageId: string): Promise<MessageRow> {
-    if (!spanOpen()) return await this.mailbox.cancel(writer, messageId)
-    const stamped = await this.mailbox.requestRetract(writer, messageId)
-    afterCommit(
-      () =>
-        outsideWriteProvenance(async () => {
-          await this.mailbox
-            .finishRetract(this.deps.writers.delivery, stamped)
-            .catch((error: unknown) => {
-              log.warn('message retract after commit failed; the stamp stays on the row', {
-                err: error,
-                messageId,
-              })
-              return undefined
-            })
-        }),
-      'message-retract',
+    return await commitMessages(
+      writer,
+      async () => await this.mailbox.cancel(writer, messageId),
     )
-    return stamped
   }
 
   /** The saved retract state, including a pending request, in any process (POD-7808). */

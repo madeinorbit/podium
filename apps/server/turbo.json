@@ -3190,6 +3190,7 @@
         "src/test-support/message-delivery-jobs.ts",
         "src/test-support/message-duplicate-guards.ts",
         "src/test-support/message-hop.ts",
+        "src/test-support/message-retract-scenarios.ts",
         "src/test-support/message-spawn-scenarios.ts",
         "src/test-support/message-spawn.ts",
         "src/test-support/message-store-slice.ts",
