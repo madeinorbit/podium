@@ -1,15 +1,19 @@
 import { createHash } from 'node:crypto'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
-import { DAEMON_WIRE_VERSION, type MachineChallenge, machineHelloTranscript } from '@podium/protocol'
+import {
+  DAEMON_WIRE_VERSION,
+  type MachineChallenge,
+  machineHelloTranscript,
+} from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair } from '@podium/runtime/signing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NativeServerWebSocket } from '../../gateway/native-socket'
 import { MAX_PENDING_DAEMONS_PER_WORKSPACE } from '../../gateway/pending-daemon-admissions'
-import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { bindToRegistry, registryHosts } from '../../test-support/ws-binding'
+import { SessionRegistry } from '../relay'
 import { attachWebSockets, type WsHandle } from './ws-server'
 
 const MACHINE = asMachineId('admission-machine')
@@ -25,6 +29,11 @@ const hello = (credential: unknown) =>
   })
 
 type SocketData = WsHandle['websocket']['data']
+type TestLink = {
+  native: NativeServerWebSocket<SocketData>
+  sent: Record<string, unknown>[]
+  send(raw: string): void
+}
 let store: SessionStore | undefined
 let registry: SessionRegistry | undefined
 let handle: WsHandle | undefined
@@ -44,27 +53,36 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
     id: MACHINE,
     name: 'box',
     hostname: 'box',
-    tokenHash: createHash('sha256').update(TOKEN).digest('hex'),
+    tokenHash: options.keypair ? '' : createHash('sha256').update(TOKEN).digest('hex'),
     ownerUserId: firstAdminMemberId(),
     podiumManaged: true,
     assignment: { server: false, agentExecution: true },
     assignmentEvidence: { version: 1, source: 'test', requestId: 'admission-test' },
-    ...(options.keypair ? { credentialKind: 'ed25519' as const, publicKey: machinePublicKeyWire(key) } : {}),
+    ...(options.keypair
+      ? { credentialKind: 'ed25519' as const, publicKey: machinePublicKeyWire(key) }
+      : {}),
   })
-  registry = await SessionRegistry.create(store, undefined, { instanceId: 'default', installationId: 'admission-installation' })
+  registry = await SessionRegistry.create(store, undefined, {
+    instanceId: 'default',
+    installationId: 'admission-installation',
+  })
   const hosts = registryHosts(registry)
   const liveAcquire = vi.spyOn(hosts.live, 'acquire')
   const dataAcquire = vi.spyOn(hosts.data, 'acquire')
   const refusal = vi.fn()
-  handle = attachWebSockets(hosts, { bindWorkspace: bindToRegistry(registry) }, {
-    timers: { setInterval: () => 0, clearInterval: () => {} },
-    limits: { clientSockets: 2, daemonLinks: options.daemonLinks ?? 2 },
-    admission: { record: refusal },
-  })
+  handle = attachWebSockets(
+    hosts,
+    { bindWorkspace: bindToRegistry(registry) },
+    {
+      timers: { setInterval: () => 0, clearInterval: () => {} },
+      limits: { clientSockets: 2, daemonLinks: options.daemonLinks ?? 2 },
+      admission: { record: refusal },
+    },
+  )
   const ws = handle
   const daemons = hosts.live.loaded(store.workspaceId)!.sockets.daemons
   const nativeServer = { port: 0, stop() {}, upgrade: vi.fn(() => true) }
-  async function dial(path: string, address = '192.0.2.1') {
+  async function dial(path: string, address = '192.0.2.1'): Promise<TestLink | { response: Response }> {
     const sent: Record<string, unknown>[] = []
     let data: SocketData | undefined
     const result = await ws.handleRequest(new Request(`https://podium.example${path}`), {
@@ -75,13 +93,17 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
         return nativeServer.upgrade()
       },
     })
-    if (result !== undefined) return { response: result } as const
+    if (result === null) throw new Error('not a socket path')
+    if (result !== undefined) return { response: result }
     if (!data) throw new Error('socket was not upgraded')
     const native: NativeServerWebSocket<SocketData> = {
       data,
       readyState: 1,
       getBufferedAmount: () => 0,
-      sendText(raw) { sent.push(JSON.parse(raw)); return raw.length },
+      sendText(raw) {
+        sent.push(JSON.parse(raw))
+        return raw.length
+      },
       sendBinary: () => 1,
       ping: () => 1,
       close: vi.fn((code, reason) => ws.websocket.close(native, code, reason)),
@@ -90,55 +112,67 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
     ws.websocket.open(native)
     return { native, sent, send: (raw: string) => ws.websocket.message(native, raw) } as const
   }
-  async function open(path: string, address?: string) {
+  async function open(path: string, address?: string): Promise<TestLink> {
     const result = await dial(path, address)
-    if ('response' in result) throw new Error(`unexpected upgrade refusal: ${result.response.status}`)
+    if ('response' in result)
+      throw new Error(`unexpected upgrade refusal: ${result.response.status}`)
     return result
   }
-  const prove = (link: Awaited<ReturnType<typeof open>>, challenge: MachineChallenge, valid = true) =>
-    link.send(hello({
-      kind: 'machineKey', machineHint: MACHINE,
-      proof: {
-        nonce: challenge.nonce,
-        installationId: challenge.installationId,
-        connectionId: challenge.connectionId,
-        signature: signWithMachine(valid ? key : mintSigningKeyPair(), machineHelloTranscript(challenge)),
-      },
-    }))
+  const prove = (
+    link: Awaited<ReturnType<typeof open>>,
+    challenge: MachineChallenge,
+    valid = true,
+  ) =>
+    link.send(
+      hello({
+        kind: 'machineKey',
+        machineHint: MACHINE,
+        proof: {
+          nonce: challenge.nonce,
+          installationId: challenge.installationId,
+          connectionId: challenge.connectionId,
+          signature: signWithMachine(
+            valid ? key : mintSigningKeyPair(),
+            machineHelloTranscript(challenge),
+          ),
+        },
+      }),
+    )
   return { dial, open, prove, daemons, liveAcquire, dataAcquire, refusal, nativeServer }
 }
 
 describe('daemon socket admission', () => {
-  it.each(['/daemon', '/machine'])(
-    '%s refuses unknown credentials without consuming authenticated machine links',
-    async (path) => {
-      const { open, daemons, liveAcquire, refusal } = await start()
-      const attackers = []
-      for (let i = 0; i < 2; i++) {
-        const link = await open(path)
-        link.send(hello({ kind: 'unknown' }))
-        attackers.push(link)
-        await vi.waitFor(() =>
-          expect(link.native.data.closed || link.native.data.admission === undefined).toBe(true),
-        )
-      }
-      const valid = await open(path)
-      valid.send(hello({ kind: 'machineToken', machineHint: MACHINE, token: TOKEN }))
+  it.each([
+    '/daemon',
+    '/machine',
+  ])('%s refuses unknown credentials without consuming authenticated machine links', async (path) => {
+    const { open, daemons, liveAcquire, refusal } = await start()
+    const attackers = []
+    for (let i = 0; i < 2; i++) {
+      const link = await open(path)
+      link.send(hello({ kind: 'unknown' }))
+      attackers.push(link)
       await vi.waitFor(() =>
-        expect(valid.native.data.closed || valid.sent.some((f) => f.type === 'peerHelloOk')).toBe(true),
+        expect(link.native.data.closed || link.native.data.admission === undefined).toBe(true),
       )
-      expect(valid.native.close).not.toHaveBeenCalled()
-      expect(valid.sent).toContainEqual(expect.objectContaining({ type: 'peerHelloOk' }))
-      for (const link of attackers)
-        expect(link.native.close).toHaveBeenCalledWith(1008, 'handshake refused')
-      expect(refusal).toHaveBeenCalledTimes(2)
-      expect(liveAcquire).toHaveBeenCalledTimes(1)
-      expect(daemons.size).toBe(1)
-      valid.native.close()
-    },
-  )
+    }
+    const valid = await open(path)
+    valid.send(hello({ kind: 'machineToken', machineHint: MACHINE, token: TOKEN }))
+    await vi.waitFor(() =>
+      expect(valid.native.data.closed || valid.sent.some((f) => f.type === 'peerHelloOk')).toBe(
+        true,
+      ),
+    )
+    expect(valid.native.close).not.toHaveBeenCalled()
+    expect(valid.sent).toContainEqual(expect.objectContaining({ type: 'peerHelloOk' }))
+    for (const link of attackers)
+      expect(link.native.close).toHaveBeenCalledWith(1008, 'handshake refused')
+    expect(refusal).toHaveBeenCalledTimes(2)
+    expect(liveAcquire).toHaveBeenCalledTimes(1)
+    expect(daemons.size).toBe(1)
+    valid.native.close()
+  })
 })
-
 
 describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
   it('keeps abandoned key challenges out of authenticated capacity and closes a refused proof', async () => {
@@ -172,17 +206,24 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
     link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
     await vi.waitFor(() => expect(link.sent[0]?.type).toBe('machineChallenge'))
     link.send(JSON.stringify({ type: 'ping' }))
-    await vi.waitFor(() => expect(link.native.close).toHaveBeenCalledWith(1008, 'handshake refused'))
+    await vi.waitFor(() =>
+      expect(link.native.close).toHaveBeenCalledWith(1008, 'handshake refused'),
+    )
     expect(refusal).toHaveBeenCalledTimes(1)
     expect(daemons.size).toBe(0)
   })
 
   it('records a credential refused after the early read-only check', async () => {
     const { open, refusal, daemons } = await start()
-    vi.spyOn(registry!.live.machines, 'authenticateDaemon').mockResolvedValue({ ok: false, reason: 'denied' })
+    vi.spyOn(registry!.live.machines, 'authenticateDaemon').mockResolvedValue({
+      ok: false,
+      reason: 'denied',
+    })
     const link = await open(path)
     link.send(hello({ kind: 'machineToken', machineHint: MACHINE, token: TOKEN }))
-    await vi.waitFor(() => expect(link.native.close).toHaveBeenCalledWith(1008, 'handshake refused'))
+    await vi.waitFor(() =>
+      expect(link.native.close).toHaveBeenCalledWith(1008, 'handshake refused'),
+    )
     expect(refusal).toHaveBeenCalledTimes(1)
     expect(daemons.size).toBe(0)
   })
@@ -190,7 +231,9 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
   it('checks authenticated capacity atomically when concurrent handshakes finish', async () => {
     const { open, daemons, refusal } = await start({ daemonLinks: 1 })
     let release!: () => void
-    const waiting = new Promise<void>((resolve) => { release = resolve })
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
     const machines = registry!.live.machines
     const authenticate = machines.authenticateDaemon.bind(machines)
     let reached = 0
@@ -200,7 +243,8 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
       return authenticate(...args)
     })
     const links = [await open(path), await open(path)]
-    for (const link of links) link.send(hello({ kind: 'machineToken', machineHint: MACHINE, token: TOKEN }))
+    for (const link of links)
+      link.send(hello({ kind: 'machineToken', machineHint: MACHINE, token: TOKEN }))
     await vi.waitFor(() => expect(reached).toBe(2))
     expect(daemons.size).toBe(0)
     release()
@@ -214,7 +258,9 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
   it('does not attach a socket that closed while authentication was pending', async () => {
     const { open, daemons } = await start()
     let release!: () => void
-    const waiting = new Promise<void>((resolve) => { release = resolve })
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
     const machines = registry!.live.machines
     const authenticate = machines.authenticateDaemon.bind(machines)
     let reached = false

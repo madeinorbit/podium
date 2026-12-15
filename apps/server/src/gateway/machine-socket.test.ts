@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { firstAdminMemberId } from '@podium/model'
-import type { PeerBuild } from '@podium/protocol'
+import { DAEMON_WIRE_VERSION, type PeerBuild } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { wireMachineSocket } from '../live/gateway/daemon-socket'
 import { SessionRegistry } from '../live/relay'
@@ -41,7 +41,7 @@ const frame = (value: unknown): string => JSON.stringify(value)
 const hello = (build: PeerBuild) =>
   frame({
     type: 'peerHello',
-    v: 1,
+    v: DAEMON_WIRE_VERSION,
     peerRole: 'machine',
     caps: [],
     build,

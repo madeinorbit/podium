@@ -610,6 +610,7 @@ describe('the socket limits of one workspace (POD-8093)', () => {
     expect(handle?.limitCloses()).toEqual({
       workspace_connection_limit: 1,
       workspace_machine_limit: 0,
+      workspace_rate_limited: 0,
     })
     // One of the two leaves: the next socket is served.
     first.ws.close()
@@ -633,13 +634,19 @@ describe('the socket limits of one workspace (POD-8093)', () => {
     clientsOf().daemons.add(standIn)
     try {
       await store!.machines.upsertMachine({
-        id: 'limited-machine', name: 'box', hostname: 'box',
+        id: 'limited-machine',
+        name: 'box',
+        hostname: 'box',
         tokenHash: createHash('sha256').update('limited-token').digest('hex'),
         ownerUserId: firstAdminMemberId(),
       })
       const daemon = dial(`${base}/daemon`, {
         type: 'peerHello',
-        credential: { kind: 'machineToken', machineHint: 'limited-machine', token: 'limited-token' },
+        credential: {
+          kind: 'machineToken',
+          machineHint: 'limited-machine',
+          token: 'limited-token',
+        },
       })
       expect(await daemon.opened).toBe(true)
       expect(await daemon.closed).toEqual({ code: 4430, reason: 'workspace_machine_limit' })

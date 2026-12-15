@@ -5,7 +5,11 @@
 import { asWorkspaceId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { admitDaemonFrame, type DaemonAdmissionStore } from './daemon-admission'
-import { MAX_PENDING_DAEMONS_PER_ADDRESS, MAX_PENDING_DAEMONS_PER_WORKSPACE, PendingDaemonAdmissions } from './pending-daemon-admissions'
+import {
+  MAX_PENDING_DAEMONS_PER_ADDRESS,
+  MAX_PENDING_DAEMONS_PER_WORKSPACE,
+  PendingDaemonAdmissions,
+} from './pending-daemon-admissions'
 
 function storeWith(rows: {
   codes?: readonly string[]
@@ -123,7 +127,6 @@ describe('admitDaemonFrame', () => {
     expect(store.reads).toEqual([])
   })
 })
-
 
 describe('pending daemon reservations', () => {
   it('bounds one workspace across caller addresses and releases a reservation only once', () => {

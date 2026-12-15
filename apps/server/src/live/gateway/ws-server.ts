@@ -74,13 +74,13 @@ import {
   type PreparedDaemonAcceptor,
   prepareDaemonFrame,
 } from '../../gateway/peer-handshake'
+import { PendingDaemonAdmissions } from '../../gateway/pending-daemon-admissions'
 import {
   CLIENT_PLANE_LIVENESS,
   DAEMON_PLANE_LIVENESS,
   type HeartbeatSocket,
   type SweepTimers,
 } from '../../gateway/plane-liveness'
-import { PendingDaemonAdmissions } from '../../gateway/pending-daemon-admissions'
 import { realTimers } from '../../gateway/rate-gate'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
@@ -1196,7 +1196,8 @@ export function attachWebSockets(
         return binding.refused
       }
       const workspaceId = binding.workspaceId
-      const address = deps.admission?.addressOf?.(request) ?? server.requestIP?.(request)?.address ?? 'unknown'
+      const address =
+        deps.admission?.addressOf?.(request) ?? server.requestIP?.(request)?.address ?? 'unknown'
       const releasePending =
         deps.limits === undefined || hosts.live.permanent(workspaceId)
           ? () => {}
@@ -1210,88 +1211,88 @@ export function attachWebSockets(
       }
       let upgraded = false
       try {
-      // A SUSPENDED OR DELETED WORKSPACE (POD-8491): upgraded with nothing held; the socket
-      // proves the machine's key on its one row and is closed with the state's code.
-      if (binding.suspended) {
-        auth.releaseBinding?.(request, { linger: false })
-        const machines = deps.suspendedMachines?.(workspaceId)
-        if (!machines) return jsonRefusal(404, { error: 'workspace_not_found' })
-        const link = deps.daemonLink?.(request)
-        // No trusted network is read for it: a plain link is refused as it would be anywhere.
-        if (link !== undefined && (await daemonLinkKind(link, async () => [])) === 'plain') {
-          return new Response(PLAIN_DAEMON_LINK_REFUSAL, {
-            status: 403,
-            headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
-          })
-        }
-        const result = upgradeOr400(server, request, {
-          releasePending,
-          kind: pathname === '/machine' ? 'machine' : 'daemon',
-          url: request.url,
-          workspaceId,
-          suspended: {
-            close: binding.suspended,
-            proof: createDaemonAcceptor({
-              machines,
-              mode: deps.mode ?? 'self-hosted',
-              connectionId: `daemon-suspended-${++suspendedSerial}`,
-              verifyOnly: true,
-            }),
-            frames: 0,
-            chain: Promise.resolve(),
-          },
-          ...(deps.admission
-            ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
-            : {}),
-        })
-        upgraded = result === undefined
-        return result
-      }
-      // The rest of the upgrade is the workspace's work: its records name it (POD-8104).
-      return await runInWorkspaceLog(workspaceId, async () => {
-        const dataHold = await holdIn(hosts.data, workspaceId, 'daemon-socket')
-        auth.releaseBinding?.(request, { linger: false })
-        if (dataHold instanceof Response) return dataHold
-        const link = deps.daemonLink?.(request)
-        // Judged with the bound workspace's trusted networks as they are now, from its rows.
-        if (
-          link !== undefined &&
-          (await daemonLinkKind(
-            link,
-            async () =>
-              (
-                await dataHold.workspace.store.settings.getSettings()
-              ).daemonLink.trustedNetworks,
-          )) === 'plain'
-        ) {
-          // LEGACY(remove-after: 2027-02): accepts a plain ws daemon connection from another computer so local-network installs survive the upgrade; removing it refuses such a daemon at connect
-          const accepted = deps.acceptPlainDaemonLinks ?? ACCEPT_PLAIN_DAEMON_LINKS
-          if (!accepted) {
-            dataHold.release({ linger: false })
+        // A SUSPENDED OR DELETED WORKSPACE (POD-8491): upgraded with nothing held; the socket
+        // proves the machine's key on its one row and is closed with the state's code.
+        if (binding.suspended) {
+          auth.releaseBinding?.(request, { linger: false })
+          const machines = deps.suspendedMachines?.(workspaceId)
+          if (!machines) return jsonRefusal(404, { error: 'workspace_not_found' })
+          const link = deps.daemonLink?.(request)
+          // No trusted network is read for it: a plain link is refused as it would be anywhere.
+          if (link !== undefined && (await daemonLinkKind(link, async () => [])) === 'plain') {
             return new Response(PLAIN_DAEMON_LINK_REFUSAL, {
               status: 403,
               headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
             })
           }
-          log.warn('accepted a daemon connection that is not encrypted', {
-            path: pathname,
-            clientAddress: link.clientAddress,
+          const result = upgradeOr400(server, request, {
+            releasePending,
+            kind: pathname === '/machine' ? 'machine' : 'daemon',
+            url: request.url,
+            workspaceId,
+            suspended: {
+              close: binding.suspended,
+              proof: createDaemonAcceptor({
+                machines,
+                mode: deps.mode ?? 'self-hosted',
+                connectionId: `daemon-suspended-${++suspendedSerial}`,
+                verifyOnly: true,
+              }),
+              frames: 0,
+              chain: Promise.resolve(),
+            },
+            ...(deps.admission
+              ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
+              : {}),
           })
+          upgraded = result === undefined
+          return result
         }
-        const result = upgradeOr400(server, request, {
-          releasePending,
-          kind: pathname === '/machine' ? 'machine' : 'daemon',
-          url: request.url,
-          workspaceId,
-          dataHold,
-          ...(link !== undefined ? { link } : {}),
-          ...(deps.admission
-            ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
-            : {}),
+        // The rest of the upgrade is the workspace's work: its records name it (POD-8104).
+        return await runInWorkspaceLog(workspaceId, async () => {
+          const dataHold = await holdIn(hosts.data, workspaceId, 'daemon-socket')
+          auth.releaseBinding?.(request, { linger: false })
+          if (dataHold instanceof Response) return dataHold
+          const link = deps.daemonLink?.(request)
+          // Judged with the bound workspace's trusted networks as they are now, from its rows.
+          if (
+            link !== undefined &&
+            (await daemonLinkKind(
+              link,
+              async () =>
+                (
+                  await dataHold.workspace.store.settings.getSettings()
+                ).daemonLink.trustedNetworks,
+            )) === 'plain'
+          ) {
+            // LEGACY(remove-after: 2027-02): accepts a plain ws daemon connection from another computer so local-network installs survive the upgrade; removing it refuses such a daemon at connect
+            const accepted = deps.acceptPlainDaemonLinks ?? ACCEPT_PLAIN_DAEMON_LINKS
+            if (!accepted) {
+              dataHold.release({ linger: false })
+              return new Response(PLAIN_DAEMON_LINK_REFUSAL, {
+                status: 403,
+                headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
+              })
+            }
+            log.warn('accepted a daemon connection that is not encrypted', {
+              path: pathname,
+              clientAddress: link.clientAddress,
+            })
+          }
+          const result = upgradeOr400(server, request, {
+            releasePending,
+            kind: pathname === '/machine' ? 'machine' : 'daemon',
+            url: request.url,
+            workspaceId,
+            dataHold,
+            ...(link !== undefined ? { link } : {}),
+            ...(deps.admission
+              ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
+              : {}),
+          })
+          upgraded = result === undefined
+          return result
         })
-        upgraded = result === undefined
-        return result
-      })
       } finally {
         if (!upgraded) {
           releasePending()
