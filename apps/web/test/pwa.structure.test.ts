@@ -56,6 +56,21 @@ describe('installable PWA wiring', () => {
     }
   })
 
+  it('lets hosted workspace invitations reach the account shell in installed apps', () => {
+    // Workbox matches pathname + search, without the secret in the fragment.
+    // A cached desktop shell probes membership before the invitee can accept.
+    for (const url of [
+      '/workspace-invitation',
+      '/workspace-invitation?workspace=ws_team',
+      '/workspace-invitation/',
+      '/workspace-invitation/?workspace=ws_team',
+    ]) {
+      expect(denied(url), url).toBe(true)
+    }
+    expect(denied('/workspace-invitations')).toBe(false)
+    expect(denied('/workspace-invitation-notes')).toBe(false)
+  })
+
   it('still falls back to the cached shell for SPA deep links', () => {
     for (const url of ['/workspace', '/session/s1', '/settings/machines', '/desktops']) {
       expect(denied(url)).toBe(false)
