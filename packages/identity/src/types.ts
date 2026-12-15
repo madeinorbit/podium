@@ -622,6 +622,12 @@ export interface AppliedCursor {
 export interface DeviceSignInOperations {
   listForAccount(accountId: string, current?: string): Promise<DeviceSignIn[]>
   /**
+   * This live sign-in belongs to the account and its person proved who they are
+   * in the last ten minutes. Unknown authentication times are never fresh;
+   * renewal and hand-over do not provide a new proof.
+   */
+  isFresh(id: string, accountId: string): Promise<boolean>
+  /**
    * Ends one sign-in. byAccount: only when it belongs to that account.
    * Without the guard it is an admin's act; a route may call it so only when
    * the capability adminEndDeviceSignIn is true.

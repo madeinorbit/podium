@@ -9,6 +9,7 @@ import { asUserId, LoginEmail, type UserId } from '@podium/model'
 import { type Context, Hono } from 'hono'
 import { z } from 'zod'
 import { isAllowedHttpOrigin } from './http-cors'
+import type { MemberOfRequest } from './identity/member-of-request'
 import { CreateMemberInvite, InvitePassword, memberLinks } from './member-links'
 import {
   LimitsUnavailable,
@@ -89,6 +90,8 @@ export function registerMemberRoutes(
     users: UsersRepository
     identity: WorkspaceIdentity
     resolveUserId: (request: Request) => Promise<UserId | undefined>
+    /** The hosted caller's sign-in for re-confirmation; absent means it cannot be confirmed. */
+    memberOfRequest?: MemberOfRequest
     appUrl: () => string | undefined
     allowedOrigins?: ReadonlySet<string>
     mode?: ServerMode
@@ -184,20 +187,51 @@ export function registerMemberRoutes(
     const member = await actorMembership(request)
     return member?.role === 'admin' ? member : undefined
   }
-  const confirmed = async (request: Request, member: MembershipView, current: string | undefined) =>
-    !member.hasPassword ||
-    Boolean(
+  const confirmed = async (
+    request: Request,
+    member: MembershipView,
+    current: string | undefined,
+  ) => {
+    const options = deps(request)
+    if (!member.hasPassword) {
+      // Local setup may rely on the same-machine rule without a sign-in. Hosted
+      // accounts must instead prove identity as recently as other account changes.
+      if (!options.identity.core.capabilities().accountUrl) return true
+      const caller = await options.memberOfRequest?.(request)
+      return Boolean(
+        member.account &&
+          caller?.kind === 'member' &&
+          caller.memberId === member.memberId &&
+          caller.accountId === member.account.id &&
+          caller.deviceSignIn &&
+          (await options.identity.core.deviceSignIns.isFresh(
+            caller.deviceSignIn.id,
+            caller.accountId,
+          )),
+      )
+    }
+    return Boolean(
       member.account &&
         current !== undefined &&
-        (await deps(request).identity.core.accounts.verifyPassword(member.account.id, current)),
+        (await options.identity.core.accounts.verifyPassword(member.account.id, current)),
     )
-  const reauthRequired = (c: Context) =>
-    c.json({ error: 'Confirm with your current password', code: REAUTH_REQUIRED }, 403)
+  }
+  const reauthRequired = (c: Context, member: MembershipView) =>
+    c.json(
+      {
+        error: member.hasPassword
+          ? 'Confirm with your current password'
+          : 'Sign in again to confirm this change',
+        code: REAUTH_REQUIRED,
+      },
+      403,
+    )
   const confirmedAdmin = async (c: Context) => {
     const actor = await admin(c.req.raw)
     if (!actor) return { refusal: c.json({ error: 'Administrator required' }, 403) }
     const body = MemberTarget.passthrough().parse(await c.req.json())
-    if (!(await confirmed(c.req.raw, actor, body.current))) return { refusal: reauthRequired(c) }
+    if (!(await confirmed(c.req.raw, actor, body.current)))
+      return { refusal: reauthRequired(c, actor) }
     return { actor: { memberId: actor.memberId }, body, target: body.id }
   }
   routes.get('/list', async (c) => {
@@ -262,7 +296,7 @@ export function registerMemberRoutes(
     if (options.identity.core.capabilities().accountUrl && !data.email)
       return c.json({ error: 'Enter the email address of the account you want to invite.' }, 400)
     if (data.role === 'admin' && !(await confirmed(c.req.raw, actor, current)))
-      return reauthRequired(c)
+      return reauthRequired(c, actor)
     const result = await memberships.invite({ actor: { memberId: actor.memberId }, ...data })
     // A FIRST INVITATION MUST NOT SIGN ITS ADMIN OUT (POD-7838). An admin who
     // never set a password is served by the same-machine rule, which holds no
@@ -443,7 +477,7 @@ export function registerMemberRoutes(
     if (!(SUPPORT_CONSENT_HOURS as readonly number[]).includes(body.hours))
       throw new MembershipRefused('support-invalid')
     // Letting someone into the workspace is confirmed like the other admin changes.
-    if (!(await confirmed(c.req.raw, actor, body.current))) return reauthRequired(c)
+    if (!(await confirmed(c.req.raw, actor, body.current))) return reauthRequired(c, actor)
     const staff = await options.supportStaff()
     // With one staff account there is nothing to choose: it is that one.
     const accountId = body.accountId ?? (staff.length === 1 ? staff[0]?.accountId : undefined)

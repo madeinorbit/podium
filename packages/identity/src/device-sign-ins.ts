@@ -11,6 +11,7 @@ import {
   deleteSignInsOfAccountExcept,
   detachSignIn,
   type SignInRow,
+  signInById,
   signInsOfAccount,
 } from './statements'
 import {
@@ -39,6 +40,16 @@ export function deviceSignInOperations(runtime: Runtime): DeviceSignInOperations
     async listForAccount(accountId, current) {
       const rows = await signInsOfAccount(runtime.db()).run({ accountId, now: runtime.now() })
       return rows.map((row) => toDeviceSignIn(row, current))
+    },
+
+    async isFresh(id, accountId) {
+      const now = runtime.now()
+      const [row] = await signInById(runtime.db()).run({ id, now })
+      return Boolean(
+        row?.accountId === accountId &&
+          row.authenticatedAt &&
+          now.getTime() - row.authenticatedAt.getTime() < 10 * 60_000,
+      )
     },
 
     async revoke(id, guard) {

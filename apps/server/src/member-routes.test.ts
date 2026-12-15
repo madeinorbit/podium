@@ -3,12 +3,19 @@ import { asUserId, firstAdminMemberId, newMemberId } from '@podium/model'
 import { hashPassword, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
 import { openServerIdentity } from './identity/server-identity'
-import { registerMemberRoutes } from './member-routes'
+import { REAUTH_REQUIRED, registerMemberRoutes } from './member-routes'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
+import type { SupportStaffOf } from './support-access'
 import { openTestStore } from './test-support/open-test-store'
-import { openTestIdentity, type TestIdentity } from './test-support/test-identity'
+import {
+  cookieOf,
+  httpsFacts,
+  openTestIdentity,
+  type TestIdentity,
+} from './test-support/test-identity'
 
 let store: SessionStore
 let identity: TestIdentity
@@ -19,23 +26,242 @@ beforeEach(async () => {
 afterEach(async () => {
   await store.close()
 })
-function app(options: { admin?: boolean; workspace?: WorkspaceIdentity } = {}) {
+function app(
+  options: {
+    admin?: boolean
+    workspace?: WorkspaceIdentity
+    memberOfRequest?: MemberOfRequest
+    supportStaff?: SupportStaffOf
+  } = {},
+) {
   const hono = new Hono()
   registerMemberRoutes(hono, () => ({
     users: store.users,
     identity: options.workspace ?? identity.workspace,
+    memberOfRequest: options.memberOfRequest,
+    supportStaff: options.supportStaff,
     resolveUserId: async () => (options.admin ? firstAdminMemberId() : undefined),
     appUrl: () => 'https://workspace.example/',
   }))
   return hono
 }
-function post(hono: Hono, action: string, body: unknown, origin?: string) {
+function post(hono: Hono, action: string, body: unknown, origin?: string, cookie?: string) {
   return hono.request(`https://workspace.example/auth/members/${action}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(origin ? { origin } : {}) },
+    headers: {
+      'content-type': 'application/json',
+      ...(origin ? { origin } : {}),
+      ...(cookie ? { cookie } : {}),
+    },
     body: JSON.stringify(body),
   })
 }
+
+async function hostedAdmin(ageMs: number | null = 11 * 60_000) {
+  const now = new Date()
+  const core = await createIdentityCore({
+    database: store.identityDatabase(),
+    secret: 'test-secret-at-least-thirty-two-characters',
+    accounts: 'shared',
+    loginMethods: { password: true },
+    mail: null,
+    selfSignUp: false,
+    hosts: {
+      kind: 'fixed',
+      authUrl: 'https://workspace.example',
+      appOrigin: 'https://accounts.example',
+    },
+    sameMachine: null,
+    rateLimit: { storage: 'memory' },
+    newMemberId,
+    now: () => now,
+  })
+  const workspace = core.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
+  try {
+    const accountId = (await store.users.get(firstAdminMemberId()))?.accountId
+    if (!accountId) throw new Error('Expected an admin account')
+    await memberFacts(store).verifyAccountEmail(accountId)
+    const bob = await identity.addMember({
+      name: 'Bob',
+      email: 'bob@example.com',
+      password: 'bob-password',
+    })
+    const issued = await core.deviceSignIns.create(
+      accountId,
+      { kind: 'browser' },
+      'cookie',
+      httpsFacts(),
+      undefined,
+      { authenticatedAt: ageMs === null ? null : new Date(now.getTime() - ageMs) },
+    )
+    const memberOfRequest = createMemberOfRequest({
+      workspaceId: store.workspaceId,
+      identity: workspace,
+      users: store.users,
+      trustedProxyHops: 0,
+      hostMachine: null,
+    })
+    const hono = app({
+      admin: true,
+      workspace,
+      memberOfRequest,
+      supportStaff: async () => [{ accountId: 'support-account', label: 'Podium support' }],
+    })
+    return { core, workspace, bob, accountId, issued, hono }
+  } catch (error) {
+    workspace.release()
+    throw error
+  }
+}
+
+test('hosted passwordless admin needs a fresh sign-in to change a role', async () => {
+  const { workspace, bob, issued, hono } = await hostedAdmin()
+  try {
+    const before = await workspace.memberships.list()
+    const response = await post(
+      hono,
+      'role',
+      { id: bob, role: 'admin' },
+      undefined,
+      cookieOf(issued),
+    )
+    expect(response.status).toBe(403)
+    expect(await response.json()).toEqual({
+      error: 'Sign in again to confirm this change',
+      code: REAUTH_REQUIRED,
+    })
+    expect(await workspace.memberships.list()).toEqual(before)
+  } finally {
+    workspace.release()
+  }
+})
+
+test.each([
+  'remove',
+  'disable',
+  'enable',
+  'recovery',
+  'invite',
+  'support/grant',
+])('hosted passwordless admin needs a fresh sign-in for %s', async (action) => {
+  const { workspace, core, bob, issued, hono } = await hostedAdmin()
+  try {
+    if (action === 'enable')
+      await workspace.memberships.disable({
+        actor: { memberId: firstAdminMemberId() },
+        memberId: bob,
+      })
+    const before = await workspace.memberships.list()
+    const codes = vi.spyOn(core.codes, 'issue')
+    const body =
+      action === 'invite'
+        ? { email: 'carol@example.com', role: 'admin' }
+        : action === 'support/grant'
+          ? { hours: 4 }
+          : { id: bob }
+    const response = await post(hono, action, body, undefined, cookieOf(issued))
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: REAUTH_REQUIRED })
+    expect(await workspace.memberships.list()).toEqual(before)
+    expect(await workspace.memberships.supportGrants()).toEqual([])
+    expect(codes).not.toHaveBeenCalled()
+  } finally {
+    workspace.release()
+  }
+})
+
+test.each([
+  { ageMs: 0, status: 200 },
+  { ageMs: 10 * 60_000 - 1, status: 200 },
+  { ageMs: 10 * 60_000, status: 403 },
+  { ageMs: null, status: 403 },
+])('hosted admin authentication age $ageMs yields $status', async ({ ageMs, status }) => {
+  const { workspace, bob, issued, hono } = await hostedAdmin(ageMs)
+  try {
+    const response = await post(
+      hono,
+      'role',
+      { id: bob, role: 'admin' },
+      undefined,
+      cookieOf(issued),
+    )
+    expect(response.status).toBe(status)
+    const target = (await workspace.memberships.list()).find((m) => m.memberId === bob)
+    expect(target?.role).toBe(status === 200 ? 'admin' : 'member')
+    if (status === 403) expect(await response.json()).toMatchObject({ code: REAUTH_REQUIRED })
+  } finally {
+    workspace.release()
+  }
+})
+
+test('hosted passwordless confirmation fails closed without a resolved sign-in', async () => {
+  const { workspace, core, bob, issued, hono } = await hostedAdmin(0)
+  try {
+    const body = { id: bob, role: 'admin', current: 'arbitrary-password' }
+    const noResolver = app({ admin: true, workspace })
+    for (const response of [
+      await post(noResolver, 'role', body, undefined, cookieOf(issued)),
+      await post(hono, 'role', body),
+    ]) {
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({ code: REAUTH_REQUIRED })
+    }
+    await core.deviceSignIns.revoke(issued.deviceSignInId)
+    expect((await post(hono, 'role', body, undefined, cookieOf(issued))).status).toBe(403)
+    expect((await workspace.memberships.list()).find((m) => m.memberId === bob)?.role).toBe(
+      'member',
+    )
+  } finally {
+    workspace.release()
+  }
+})
+
+test('hosted password admins still confirm with their current password', async () => {
+  const { workspace, core, accountId, bob, issued, hono } = await hostedAdmin()
+  try {
+    await core.accounts.setPassword(accountId, 'admin-password')
+    for (const current of [undefined, 'wrong-password']) {
+      const response = await post(
+        hono,
+        'role',
+        { id: bob, role: 'admin', current },
+        undefined,
+        cookieOf(issued),
+      )
+      expect(response.status).toBe(403)
+      expect(await response.json()).toEqual({
+        error: 'Confirm with your current password',
+        code: REAUTH_REQUIRED,
+      })
+    }
+    const response = await post(
+      hono,
+      'role',
+      { id: bob, role: 'admin', current: 'admin-password' },
+      undefined,
+      cookieOf(issued),
+    )
+    expect(response.status).toBe(200)
+  } finally {
+    workspace.release()
+  }
+})
+
+test('ordinary hosted invitations do not need admin re-confirmation', async () => {
+  const { workspace, issued, hono } = await hostedAdmin()
+  try {
+    const response = await post(
+      hono,
+      'invite',
+      { email: 'carol@example.com', role: 'member' },
+      undefined,
+      cookieOf(issued),
+    )
+    expect(response.status).toBe(200)
+  } finally {
+    workspace.release()
+  }
+})
 
 test('admin creates a copyable link; unauthenticated invitee completes and cannot reuse it', async () => {
   const hono = app({ admin: true })

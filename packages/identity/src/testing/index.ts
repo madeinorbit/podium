@@ -1792,6 +1792,17 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const signedIn = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
         const fresh = await row(signedIn.deviceSignInId)
         expect(fresh?.authenticatedAt?.getTime()).toBe(fresh?.createdAt.getTime())
+        expect(await core.deviceSignIns.isFresh(signedIn.deviceSignInId, alice.id)).toBe(true)
+        expect(await core.deviceSignIns.isFresh(signedIn.deviceSignInId, bob.id)).toBe(false)
+        expect(await core.deviceSignIns.isFresh('missing-sign-in', alice.id)).toBe(false)
+        const expired = await core.deviceSignIns.create(
+          alice.id,
+          { kind: 'browser' },
+          'cookie',
+          https(),
+          { expiresAt: new Date(clock().getTime() - 1), fixed: true },
+        )
+        expect(await core.deviceSignIns.isFresh(expired.deviceSignInId, alice.id)).toBe(false)
 
         // A hand-over from a sign-in authenticated two hours ago is just as old,
         // although its own row is created now; so is a hand-over from that one.
@@ -1807,6 +1818,8 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const handed = await handOver(alice.id, source.deviceSignInId)
         const handedRow = await row(handed.deviceSignInId)
         expect(handedRow?.authenticatedAt?.getTime()).toBe(twoHoursAgo.getTime())
+        expect(await core.deviceSignIns.isFresh(source.deviceSignInId, alice.id)).toBe(false)
+        expect(await core.deviceSignIns.isFresh(handed.deviceSignInId, alice.id)).toBe(false)
         expect((handedRow?.createdAt.getTime() ?? 0) > twoHoursAgo.getTime() + 3_500_000).toBe(true)
         const again = await handOver(alice.id, handed.deviceSignInId)
         expect((await row(again.deviceSignInId))?.authenticatedAt?.getTime()).toBe(
@@ -1823,12 +1836,14 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         )
         const fromCarried = await handOver(alice.id, carried.deviceSignInId)
         expect((await row(fromCarried.deviceSignInId))?.authenticatedAt).toBe(null)
+        expect(await core.deviceSignIns.isFresh(fromCarried.deviceSignInId, alice.id)).toBe(false)
 
         // Revoking the source ends every sign-in handed over from it, transitively.
         expect(await resolved(again)).toBe(alice.id)
         await core.deviceSignIns.revoke(source.deviceSignInId, { byAccount: alice.id })
         expect(await resolved(handed)).not.toBe(alice.id)
         expect(await resolved(again)).not.toBe(alice.id)
+        expect(await core.deviceSignIns.isFresh(handed.deviceSignInId, alice.id)).toBe(false)
         expect(await resolved(signedIn)).toBe(alice.id)
 
         // Signing the source out ends it too.
@@ -1889,6 +1904,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const paired = issued(await pairing.redeem())
         const pairedRow = await row(paired.deviceSignInId)
         expect(pairedRow?.authenticatedAt?.getTime()).toBe(twoHoursAgo.getTime())
+        expect(await core.deviceSignIns.isFresh(paired.deviceSignInId, alice.id)).toBe(false)
         expect(await resolved(paired)).toBe(alice.id)
         await core.deviceSignIns.revoke(oldBrowser.deviceSignInId, { byAccount: alice.id })
         expect(await resolved(paired)).not.toBe(alice.id)

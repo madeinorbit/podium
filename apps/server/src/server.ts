@@ -2101,6 +2101,7 @@ async function bootServer(
       onSignedOutEverywhere: (memberId) =>
         data.store.database.wakeUps.publishMemberAccess(data.id, memberId),
       resolveUserId: memberIdOfRequest,
+      memberOfRequest,
       // A caller admitted by the same-machine rule takes a sign-in before the first invite
       // ends that rule (POD-7838). Its identity is the request's workspace's.
       signInOfOwn: async (request, desktop) => {
