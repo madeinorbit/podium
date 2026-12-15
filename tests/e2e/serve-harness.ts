@@ -37,6 +37,7 @@ import { ensurePodiumCodexHooks } from '@podium/harness/adapters/codex/instrumen
 import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
 import {
   type AgentKind,
+  agentIdentityFromSessionId,
   asMachineId,
   firstAdminMemberId,
   type MachineId,
@@ -1165,7 +1166,7 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
   if (
     question?.humanQuestionAskedBy !== childId ||
     attribution?.actor.kind !== 'agent' ||
-    attribution.actor.id !== childId ||
+    attribution.actor.id !== agentIdentityFromSessionId(childId) ||
     !child?.ownerUserId ||
     attribution.onBehalfOf !== child.ownerUserId ||
     String(attribution.actor.id) === String(attribution.onBehalfOf)
