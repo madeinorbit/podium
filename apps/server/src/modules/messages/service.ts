@@ -325,6 +325,10 @@ export interface MessageDeliveryDeps {
       reason?: string
       position?: number
     }>
+    /** Database-only turn admission, including its receipt. The served port writes the
+     * FIFO row and session.deliver command; it never contacts a machine or reads agent
+     * readiness. This is the only send port permitted inside the mail write. */
+    admitTurn?: NonNullable<MessageDeliveryDeps['sessions']['receiptSend']>
     /**
      * THE RECEIPT PATH (POD-1761 W4), and the ONLY send port delivery uses when
      * it is wired.
@@ -342,14 +346,10 @@ export interface MessageDeliveryDeps {
      * `ReceiptSender` decides per session whether a receipt is coming at all; a
      * legacy-driven session gets none, and no reconciliation fires.
      */
-    /** Database-only turn admission, including its receipt. The served port writes the
-     * FIFO row and session.deliver command; it never contacts a machine or reads agent
-     * readiness. This is the only send port permitted inside the mail write. */
-    admitTurn?: NonNullable<MessageDeliveryDeps['sessions']['receiptSend']>
     receiptSend?(
       via: 'now' | 'queue' | 'interrupt',
       input: InboxDeliveryInput,
-      onReceipt?: (receipt: TurnReceipt) => void,
+      onReceipt?: (receipt: TurnReceipt) => void | Promise<void>,
     ):
       | { ok: boolean; queued?: boolean; reason?: string; position?: number }
       | Promise<{ ok: boolean; queued?: boolean; reason?: string; position?: number }>
@@ -1291,7 +1291,7 @@ export class MessageDeliveryService {
     }
   }
 
-  /** The existing send's in-unit result, including its optional terminal checks. */
+  /** The send's terminal checks and database-only admission, in its own write. */
   private async finishInTransaction(
     writer: MessageWriter,
     message: MessageRow,
@@ -1458,8 +1458,8 @@ export class MessageDeliveryService {
    * commit) leaves the row `stored`, and the boot reconcile and the delivery
    * sweep hand it on.
    *
-   * With no span open the send keeps attempting inline and answering with the
-   * outcome, which is every caller today.
+   * With no span open the send attempts inline. A command's database-only turn
+   * admission can instead share its write; external preparation always waits for commit.
    */
   private deliverAfterCommit(
     message: MessageRow,
@@ -3201,7 +3201,8 @@ export class MessageDeliveryService {
   ): Promise<void> {
     const message = await this.deps.messages.getMessage(messageId)
     if (!message) return
-    await this.emitTransition({ ...message, deliveredTo: sessionId }, 'message.receipt', {
+    const record = spanOpen() ? this.appendTransition.bind(this) : this.emitTransition.bind(this)
+    await record({ ...message, deliveredTo: sessionId }, 'message.receipt', {
       outcome: receipt.outcome,
       ...('deliveredAs' in receipt ? { deliveredAs: receipt.deliveredAs } : {}),
       ...(receipt.outcome === 'queued' ? { position: receipt.position } : {}),

@@ -19,10 +19,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './live/relay'
 import { CONFIRMED_PER_SESSION } from './modules/message-feed/feed'
+import type { MessageDeliveryDeps } from './modules/messages/service'
+import { sessionPartition } from './modules/sessions/run-command'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { runAtRoot } from './store/executor/context'
+import { spanOpen } from './store/executor/executor'
 import { probeStatements } from './store/executor/statement-probe'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -54,6 +57,7 @@ interface Fixture {
 
   call: ReturnType<typeof appRouter.createCaller>
   replies: Map<string, (reply: RelayResult) => void>
+  frames: ControlMessage[]
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
@@ -76,6 +80,8 @@ async function fixture(
   issueMail = true,
   liveLoops = true,
   path = ':memory:',
+  targetKind: 'shell' | 'claude-code' = 'shell',
+  warmMailbox = true,
 ): Promise<Fixture> {
   const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, {
@@ -83,9 +89,11 @@ async function fixture(
     liveLoops,
   })
   const replies = new Map<string, (reply: RelayResult) => void>()
+  const frames: ControlMessage[] = []
   await attachHostDaemon(
     reg,
     (msg) => {
+      frames.push(msg)
       if (msg.type !== 'agentRelayResult') return
       replies.get(msg.requestId)?.(msg)
       replies.delete(msg.requestId)
@@ -101,24 +109,28 @@ async function fixture(
   await reg.issues.crud.update(reg.issues.reports.store.serverWriter, issue.id, {
     worktreePath: '/repo/.worktrees/mail',
   })
-  const start = async (cwd: string, issueId?: IssueId): Promise<SessionId> => {
+  const start = async (
+    cwd: string,
+    issueId?: IssueId,
+    agentKind: 'shell' | 'claude-code' = 'shell',
+  ): Promise<SessionId> => {
     const { sessionId } = await reg.live.sessions.createSession({
-      agentKind: 'shell',
+      agentKind,
       cwd,
       ...(issueId ? { issueId } : {}),
     })
     await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
       type: 'bind',
       sessionId,
-      cmd: 'sh',
+      cmd: agentKind === 'shell' ? 'sh' : 'claude',
       cwd,
-      agentKind: 'shell',
+      agentKind,
       geometry: { cols: 80, rows: 24 },
     } as never)
     return sessionId
   }
   const sender = await start('/repo/.worktrees/mail', issue.id)
-  const target = await start('/repo/.worktrees/mail', issue.id)
+  const target = await start('/repo/.worktrees/mail', issue.id, targetKind)
   const others: SessionId[] = []
   for (let i = 0; i < size; i++) others.push(await start(`/other/w${i}`))
   const repos = reg.services.repos
@@ -129,7 +141,7 @@ async function fixture(
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   })
-  for (let i = 0; i < size + CONFIRMED_PER_SESSION; i++) {
+  for (let i = 0; i < (warmMailbox ? size + CONFIRMED_PER_SESSION : 0); i++) {
     await call.messages.send({ to: target, body: `earlier ${i}` })
     if (issueMail && i < size)
       await call.messages.send({ to: issue.id, body: `earlier to the issue ${i}` })
@@ -149,6 +161,7 @@ async function fixture(
     others,
     call,
     replies,
+    frames,
   }
 }
 
@@ -223,6 +236,127 @@ function expectTransactionRegistryReads(tally: StatementTally): void {
     ).toBe(1)
   }
 }
+
+describe('send transaction admission', () => {
+  const send = async (f: Fixture, door: 'tRPC' | 'relay', messageId: string) => {
+    const input = { to: f.target, body: 'atomic turn', messageId }
+    if (door === 'tRPC') return await f.call.messages.send(input)
+    const reply = await relay(f, 'send', input)
+    if (!reply.ok) throw new Error(JSON.stringify(reply.error))
+    return reply.result
+  }
+
+  for (const door of ['tRPC', 'relay'] as const) {
+    it.each(['shell', 'claude-code'] as const)(
+      `${door} admits a %s turn with its message and replays it once`,
+      async (kind) => {
+        const f = await fixture(0, false, false, ':memory:', kind, false)
+        const id = 'msg_atomic_send'
+        const enqueue = f.store.sync.enqueueMessage.bind(f.store.sync)
+        const admissions: boolean[] = []
+        const framesBefore = f.frames.length
+        const spy = vi.spyOn(f.store.sync, 'enqueueMessage').mockImplementation(async (row) => {
+          if (row.id === id) {
+            admissions.push(spanOpen())
+            expect(await f.store.messages.getMessage(id)).toMatchObject({ deliveredTo: f.target })
+            expect(f.frames).toHaveLength(framesBefore)
+          }
+          return await enqueue(row)
+        })
+        try {
+          const first = await send(f, door, id)
+          await send(f, door, id)
+          expect(first).toMatchObject({ id, ok: true, queued: true, disposition: 'queued' })
+          expect(admissions).toEqual([true])
+          const rows = await f.store.sync.listQueuedMessages(f.target)
+          expect(rows.filter((row) => row.sourceMessageId === id)).toHaveLength(1)
+          const command = await f.store.machineCommands.openOfKindInPartition(
+            sessionPartition(f.target),
+            'session.deliver',
+          )
+          expect(command).toBeDefined()
+          expect(await f.store.events.listEventsSince(0, { kinds: ['session.inbox.send'], subject: f.target }))
+            .toHaveLength(1)
+          expect(await f.store.events.listEventsSince(0, { kinds: ['message.receipt'], subject: id }))
+            .toHaveLength(1)
+          expect((await f.store.messages.getMessage(id))?.deliveryStatus).toBe('dispatched')
+        } finally {
+          spy.mockRestore()
+          await f.reg.dispose()
+          await f.store.close()
+        }
+      },
+    )
+
+    it.each(['queue', 'receipt'] as const)(`${door} rolls back a failed %s write`, async (fault) => {
+      const f = await fixture(0, false, false, ':memory:', 'shell', false)
+      const id = 'msg_atomic_rollback'
+      const enqueue = f.store.sync.enqueueMessage.bind(f.store.sync)
+      const append = f.store.events.appendEvent.bind(f.store.events)
+      let failed = false
+      const queueSpy = vi.spyOn(f.store.sync, 'enqueueMessage').mockImplementation(async (row) => {
+        const result = await enqueue(row)
+        if (fault === 'queue' && row.id === id) {
+          failed = true
+          throw new Error('injected queue failure')
+        }
+        return result
+      })
+      const receiptSpy = vi.spyOn(f.store.events, 'appendEvent').mockImplementation(async (event) => {
+        const result = await append(event)
+        if (fault === 'receipt' && event.kind === 'message.receipt' && event.subject === id) {
+          failed = true
+          throw new Error('injected receipt failure')
+        }
+        return result
+      })
+      try {
+        await expect(send(f, door, id)).rejects.toThrow()
+        await settle(f.reg)
+        expect(failed).toBe(true)
+        expect(await f.store.messages.getMessage(id)).toBeNull()
+        expect((await f.store.sync.listQueuedMessages(f.target)).some((row) => row.id === id)).toBe(false)
+        expect(await f.store.events.listEventsSince(0, { kinds: ['message.receipt'], subject: id }))
+          .toEqual([])
+      } finally {
+        queueSpy.mockRestore()
+        receiptSpy.mockRestore()
+        await f.reg.dispose()
+        await f.store.close()
+      }
+    })
+  }
+
+  it('prepares machine context after commit and before database admission', async () => {
+    const f = await fixture(0, false, false, ':memory:', 'claude-code', false)
+    const id = 'msg_external_context'
+    const deps = (f.reg.services.messages as unknown as { deps: MessageDeliveryDeps }).deps
+    const prepared: boolean[] = []
+    deps.messageContext!.register({
+      source: 'test:external-context',
+      prepare: async () => {
+        prepared.push(spanOpen())
+        expect(await f.store.messages.getMessage(id)).toMatchObject({ deliveryStatus: 'stored' })
+        expect((await f.store.sync.listQueuedMessages(f.target)).some((row) => row.id === id)).toBe(false)
+        return {
+          content: 'from the machine',
+          afterStored: async () => { prepared.push(spanOpen()) },
+        }
+      },
+    })
+    try {
+      await send(f, 'tRPC', id)
+      await settle(f.reg)
+      expect(prepared).toEqual([false, false])
+      const row = (await f.store.sync.listQueuedMessages(f.target)).find((row) => row.id === id)
+      expect(row?.text).toContain('from the machine')
+      expect((await f.store.messages.getMessage(id))?.deliveryStatus).toBe('dispatched')
+    } finally {
+      await f.reg.dispose()
+      await f.store.close()
+    }
+  })
+})
 
 // These are work budgets, not latency budgets: each case also builds hundreds of
 // sessions and messages before counting. That setup takes 15–22 seconds on a shared
@@ -374,7 +508,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 102; with POD-8378 104. 142 -> 104.
   // POD-7808: read the saved outcome instead of a local promise, and commit admission with
   // its queue row. Measured on the agents VM at both sizes: 104 -> 110, still fixed.
-  const trpcSessionStatements = 110
+  // POD-8335: one unit for the message, turn and receipt removes four registry
+  // reads and the separate apply check: 110 -> 105, measured at both sizes on the VM.
+  const trpcSessionStatements = 105
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -605,7 +741,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // a read held between operations answered: +2. 128 -> 130.
   // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 97; with POD-8378 99. 130 -> 99.
   // POD-7808: the saved outcome and atomic admission cost five fixed statements: 99 -> 104.
-  const relaySessionStatements = 104
+  // POD-8335: the same shared unit removes five statements: 104 -> 99.
+  const relaySessionStatements = 99
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
