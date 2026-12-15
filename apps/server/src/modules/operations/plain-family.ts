@@ -7,8 +7,8 @@
  * because they had no declaration before; their routes keep their schemas and
  * their answers (`trpc.ts`).
  *
- * THE ADMIN GATE stays the handler's, in the engine's own words: recovery
- * actions need an admin account, and a target machine named in the operation's
+ * THE ADMIN GATE stays the handler's, in the engine's own words: cancellation
+ * and recovery need an admin account, and a target machine named in the operation's
  * details must be one the caller can manage.
  *
  * THE ENGINE'S WORK IS THE SERVER'S OWN. A cancel, an answered ask or a recovery
@@ -86,7 +86,7 @@ function operationEngine(source: PlainCallSource, ctx: PlainContext) {
   return rollout.operations.engine
 }
 
-/** Recovery needs an admin; a named target machine must be one the caller manages. */
+/** Cancellation and recovery need an admin; a named target must be one the caller manages. */
 export async function assertActionAuthorized(
   machines: FleetAuthzMachines,
   principal: CommandPrincipal,
@@ -146,6 +146,7 @@ export const OPERATION_PLAIN_REGISTRATIONS: readonly PlainDefRegistration[] = [
     handle: async (ctx, input, source): Promise<CancelResult> => {
       const { id } = input as z.infer<typeof operationRef>
       const row = await operationRow(source, ctx, id)
+      await assertActionAuthorized(source.services.machines, ctx.principal, row)
       if (!row) return { canceled: false, refused: 'not-found' }
       if (isTerminalOperationState(row.state))
         return { canceled: false, refused: 'already-finished' }

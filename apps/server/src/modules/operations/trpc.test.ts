@@ -248,8 +248,9 @@ describe('operations.history', () => {
   })
 })
 
-describe('operations action authorization', () => {
+describe('operations mutation authorization', () => {
   it.each([
+    'cancel',
     'settleAsk',
     'action',
   ] as const)('%s authorizes a managed target through the real machines ownership adapter', async (procedure) => {
@@ -270,6 +271,14 @@ describe('operations action authorization', () => {
     const started = await operations.engine.start('test')
     if (!started.started) throw new Error('expected a live operation')
 
+    if (procedure === 'cancel') {
+      expect(await caller.operations.cancel({ id: started.operation.id })).toMatchObject({
+        canceled: true,
+      })
+      expect(onAction).not.toHaveBeenCalled()
+      return
+    }
+
     const input = { id: started.operation.id, actionId: 'recover' }
     const result =
       procedure === 'settleAsk'
@@ -284,37 +293,38 @@ describe('operations action authorization', () => {
 })
 
 describe('operations.cancel', () => {
-  it.each(['running', 'finished', 'missing'] as const)(
-    'requires an admin account even when the operation is %s',
-    async (state) => {
-      const { member, operations, registry } = await harness()
-      let id = 'op_nope'
-      if (state !== 'missing') {
-        operations.kinds.register(
-          testKind({
-            plan: () => ({ steps: [{ id: 'first' }] }),
-            runners: {
-              first: { ensure: state === 'finished' ? done : blocks, reversible: true },
-            },
-          }),
-        )
-        const started = await operations.engine.start('test')
-        if (!started.started) throw new Error('expected an operation')
-        id = started.operation.id
-        await operations.engine.whenSettled(id)
-      }
-      const before = await registry.sessionStore.operations.get(id)
-      const cancel = vi.spyOn(operations.engine, 'cancel')
+  it.each([
+    'running',
+    'finished',
+    'missing',
+  ] as const)('requires an admin account even when the operation is %s', async (state) => {
+    const { member, operations, registry } = await harness()
+    let id = 'op_nope'
+    if (state !== 'missing') {
+      operations.kinds.register(
+        testKind({
+          plan: () => ({ steps: [{ id: 'first' }] }),
+          runners: {
+            first: { ensure: state === 'finished' ? done : blocks, reversible: true },
+          },
+        }),
+      )
+      const started = await operations.engine.start('test')
+      if (!started.started) throw new Error('expected an operation')
+      id = started.operation.id
+      await operations.engine.whenSettled(id)
+    }
+    const before = await registry.sessionStore.operations.get(id)
+    const cancel = vi.spyOn(operations.engine, 'cancel')
 
-      await expect(member.operations.cancel({ id })).rejects.toMatchObject({
-        code: 'FORBIDDEN',
-        message: 'operation recovery requires an admin account',
-      })
+    await expect(member.operations.cancel({ id })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      message: 'operation recovery requires an admin account',
+    })
 
-      expect(cancel).not.toHaveBeenCalled()
-      expect(await registry.sessionStore.operations.get(id)).toEqual(before)
-    },
-  )
+    expect(cancel).not.toHaveBeenCalled()
+    expect(await registry.sessionStore.operations.get(id)).toEqual(before)
+  })
 
   it('cancels while the step in flight says it is safe', async () => {
     const { caller, operations } = await harness()
