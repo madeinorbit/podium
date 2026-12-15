@@ -449,6 +449,7 @@ describe('loadHarnessLiterals', () => {
       'opencode',
       'cursor',
       'pi',
+      'antigravity',
     ])
   })
 
