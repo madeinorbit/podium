@@ -103,10 +103,12 @@ describe('folded Flight Deck', () => {
     const count = screen.getByTestId('flight-deck-gauge')
     expect(count.textContent).toBe('1/5')
     // The gauge's full sentence survives on the count's label and tooltip.
+    // Both in-progress children have no crew: the root's crew belongs to the root,
+    // so the task state words correctly classify those children as waiting.
     expect(count.getAttribute('aria-label')).toContain(
-      '1 of 5 tasks done, 2 working, 0 waiting, 2 to do',
+      '1 of 5 tasks done, 0 working, 2 waiting, 2 to do',
     )
-    expect(count.getAttribute('title')).toBe('1 of 5 tasks done, 2 working, 0 waiting, 2 to do')
+    expect(count.getAttribute('title')).toBe('1 of 5 tasks done, 0 working, 2 waiting, 2 to do')
 
     // No identity chip, tick gauge or foot stacks on the closed rail.
     expect(screen.queryByTestId('issue-id-square')).toBeNull()
