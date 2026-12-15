@@ -694,6 +694,20 @@ describe('queued projections for a principal', () => {
     expect((await messages.latestPendingOperatorForSession(READER))?.id).toBe('aaa-newer')
   })
 
+  it.each([
+    ['zzz-tie', 'aaa-tie'],
+    ['aaa-tie', 'zzz-tie'],
+  ])(
+    'latestPendingOperatorForSession has engine parity for a timestamp tie inserted %s then %s',
+    async (first, second) => {
+      const to = { toKind: 'session' as const, toId: String(READER), fromKind: 'operator' as const }
+      await add({ id: first, createdAt: T[1], ...to })
+      await add({ id: second, createdAt: T[1], ...to })
+
+      expect((await messages.latestPendingOperatorForSession(READER))?.id).toBe('zzz-tie')
+    },
+  )
+
   it('latestPendingOperatorForSession ignores non-operator senders', async () => {
     await add({
       id: 'agent-send',
