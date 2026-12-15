@@ -2,6 +2,7 @@ import { asMachineId, asUserId, type UserId, type UserRole } from '@podium/model
 import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { appRouter } from '../../router'
+import { SELF_HOSTED_CAPABILITIES } from '../../server-mode'
 import type { SessionStore } from '../../store'
 import { addMachine, addMember } from '../../test-support/member-machine-fixture'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -30,7 +31,7 @@ function caller(store: SessionStore, member: UserId, role: UserRole = 'member') 
       id: store.workspaceId,
       store,
       services: { machines: storedMachineRows(store) } as Context['workspace']['services'],
-      capabilities: undefined,
+      capabilities: SELF_HOSTED_CAPABILITIES,
       planUsage: undefined,
     },
     repos: undefined as never,
