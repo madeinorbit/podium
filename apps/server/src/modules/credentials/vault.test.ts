@@ -179,6 +179,8 @@ describe('Vault', () => {
 
   it('reloads a newly seen envelope key once, without ever creating one on that path', async () => {
     const { vault, credential, store: s, keyPath } = await setup()
+    // Postgres may already have provisioned this shared file for its install vault.
+    const keyBefore = existsSync(keyPath) ? readFileSync(keyPath) : null
     const peer = await Vault.open({
       keyPath,
       provider: () => fileKeyProvider(keyPath),
@@ -190,7 +192,7 @@ describe('Vault', () => {
       await peer.refreshForKey('dk_unknown')
       await peer.refreshForKey('dk_unknown')
       expect(read).toHaveBeenCalledTimes(1)
-      expect(existsSync(keyPath)).toBe(false)
+      expect(existsSync(keyPath) ? readFileSync(keyPath) : null).toEqual(keyBefore)
       expect(peer.state()).toBe('empty')
       const bound = { credentialId: credential.id, type: credential.type, version: 1 }
       const sealed = await vault.seal(bound, Buffer.from(CANARY))

@@ -222,7 +222,7 @@ function unseal(key: Buffer, wrapped: Buffer, workspaceId?: string): Buffer {
   if (!workspaceBound && wrapped.length !== WRAPPED_KEY_BYTES)
     throw new Error('the wrapped data key format is invalid')
   // LEGACY(remove-after: 2027-05): accepts unbound workspace rows until vault.rewrap upgrades them; install wraps retain their workspace-independent v1 format.
-  let aad = WRAP_AAD
+  let aad: Buffer = WRAP_AAD
   if (workspaceBound) {
     if (workspaceId === undefined) throw new Error('the wrapped data key requires a workspace')
     aad = workspaceWrapAad(workspaceId)

@@ -213,6 +213,10 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/credentials.ts:vaultRotationPage',
+    'The install rewrap worker seeks after its workspace cursor in vault_key_pk, in that same order, and stops at LIMIT maxItems (50 in production). It reads one bounded page of wraps to distinguish legacy workspace formats even when the outside key is current; no secret history is scanned (POD-8746).',
+  ],
   ...[
     'apps/server/src/store/workspace-purge.ts:purgeBatch',
     'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
