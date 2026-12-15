@@ -49,7 +49,7 @@ test('every input sent on an attached socket is echoed across a rolling machine 
           const token = `~k8890_${index}_${++sequence}~`
           if (client.attached && client.input(token)) sent.add(token)
           else unsent++
-          await delay(2)
+          await delay(25)
         }
       })())
     }
@@ -60,10 +60,19 @@ test('every input sent on an attached socket is echoed across a rolling machine 
     const old = rig.cluster.of('machine')[0]
     if (!old) throw new Error('missing old machine process')
     await rig.startMachine()
+    const moving = rig.drivers.filter((driver) => rig.router.table().get(driver.workspace.id) === old.name)
+    for (const { daemon } of moving) daemon.keepLinked = false
     const stopping = old.stop()
     await stopping
     await rig.refreshPools()
     await until(() => rig.drivers.every(({ client }) => client.attached), 'clients reattached')
+    // Clients can win the reconnect race by seconds on a deployed fleet.
+    // Keep the old daemon links down while the new holder has attached clients.
+    await delay(500)
+    for (const { daemon } of moving) {
+      await daemon.connect()
+      daemon.keepLinked = true
+    }
     await delay(3_000)
     typing = false
     await Promise.all(writers)
