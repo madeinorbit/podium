@@ -390,7 +390,13 @@ describe('deliverEndAction: what each end of a delivery does with its row', () =
 describe('a delivery through the machine', () => {
   const registries: SessionRegistry[] = []
   afterEach(async () => {
-    for (const reg of registries.splice(0)) await reg.dispose()
+    for (const reg of registries.splice(0)) {
+      try {
+        await reg.dispose()
+      } finally {
+        await reg.sessionStore.close()
+      }
+    }
   })
 
   const bind = (sessionId: SessionId) =>
@@ -405,9 +411,9 @@ describe('a delivery through the machine', () => {
 
   /** A live agent on the host machine, its daemon recording every frame and answering nothing. */
   async function live() {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const store = await openTestStore(':memory:')
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     registries.push(reg)
-    const store = reg.sessionStore
     const machineId = store.hostMachine!.id
     const frames: ControlMessage[] = []
     await attachHostDaemon(reg, (message) => frames.push(message))

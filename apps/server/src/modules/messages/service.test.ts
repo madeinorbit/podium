@@ -15,7 +15,7 @@ import {
   firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Capability } from '../../issue-authz'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
@@ -49,6 +49,23 @@ import { HOP_LIMIT, MessageDeliveryService, senderFromCapability } from './servi
 /** A sweep long after a push: the old echo window (90s) and more. Nothing
  *  re-pushes on a timer any more [POD-4661]; tests use this to prove it. */
 const LONG_AFTER_MS = 90_000
+
+/** Canonical store timestamps, ordered like the events they stand for on both engines. */
+function timestamp(seconds = 0): string {
+  return new Date(Date.parse('2026-07-13T00:00:00.000Z') + seconds * 1_000).toISOString()
+}
+
+const stores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of stores.splice(0)) await store.close()
+})
+
+/** Close pools before the Postgres harness reclaims each test's database clone. */
+async function openStore(): Promise<SessionStore> {
+  const store = await openTestStore(':memory:')
+  stores.push(store)
+  return store
+}
 
 /** The writer a test call writes with (POD-6602): a command's, as the service sees it. */
 const w = messageTestWriter()
@@ -100,7 +117,7 @@ function fakeIssues(
         return {
           ...base,
           archived: archivedIds?.has(id) ?? false,
-          deletedAt: deletedIds?.has(id) ? 't' : null,
+          deletedAt: deletedIds?.has(id) ? timestamp() : null,
           ...(coord ? { coordinatorSessionId: coord } : {}),
         }
       },
@@ -114,7 +131,7 @@ function fakeIssues(
         return {
           ...base,
           archived: archivedIds?.has(id) ?? false,
-          deletedAt: deletedIds?.has(id) ? 't' : null,
+          deletedAt: deletedIds?.has(id) ? timestamp() : null,
           ...(coord ? { coordinatorSessionId: coord } : {}),
         }
       },
@@ -140,8 +157,8 @@ function session(over: Partial<SessionMetaInput>): SessionMeta {
     cwd: '/wt/a',
     agentKind: 'claude-code',
     status: 'live',
-    createdAt: 't',
-    agentState: { phase: 'idle', since: 't', nativeSubagentCount: 0 },
+    createdAt: timestamp(),
+    agentState: { phase: 'idle', since: timestamp(), nativeSubagentCount: 0 },
     ...over,
   } as SessionMeta
 }
@@ -174,8 +191,8 @@ function issueRow(over: Partial<IssueRow>): IssueRow {
     blockedBy: [],
     dependencyNote: null,
     prUrl: null,
-    createdAt: 't',
-    updatedAt: 't',
+    createdAt: timestamp(),
+    updatedAt: timestamp(),
     archived: false,
     priority: 2,
     type: 'task',
@@ -250,7 +267,7 @@ interface HarnessOpts {
 }
 
 async function harness(sessions: SessionMeta[] = [], opts?: HarnessOpts) {
-  const store = opts?.store ?? (await openTestStore(':memory:'))
+  const store = opts?.store ?? (await openStore())
   // Issues are placed on a machine that reported their repo (2b803efb5 refuses
   // implicit placement), so the fixture's repo is reported by the host machine.
   await store.repos.addRepo('/r', store.hostMachine!.id)
@@ -343,11 +360,16 @@ async function harness(sessions: SessionMeta[] = [], opts?: HarnessOpts) {
       ? async (issueId, ids) => {
           await store.transact(
             async () =>
-              await store.issues.markIssueMessagesRead(firstAdminMemberId(), issueId, ids, 'tr'),
+              await store.issues.markIssueMessagesRead(
+                firstAdminMemberId(),
+                issueId,
+                ids,
+                timestamp(1),
+              ),
           )
         }
       : async (issueId, ids) => {
-          await store.issues.markIssueMessagesRead(firstAdminMemberId(), issueId, ids, 'tr')
+          await store.issues.markIssueMessagesRead(firstAdminMemberId(), issueId, ids, timestamp(1))
         },
     ...(opts?.spawnOnWake ? { spawnOnWake: opts.spawnOnWake } : {}),
     notifyOperator: async (i) => {
@@ -395,20 +417,24 @@ async function runAllDelivery(svc: MessageDeliveryService) {
   return await runDeliveryJobs(storeOf(svc), svc, { which: 'all' })
 }
 
-const IDLE = { phase: 'idle', since: 't', nativeSubagentCount: 0 } as SessionMeta['agentState']
+const IDLE = {
+  phase: 'idle',
+  since: timestamp(),
+  nativeSubagentCount: 0,
+} as SessionMeta['agentState']
 const UNKNOWN = {
   phase: 'unknown',
-  since: 't',
+  since: timestamp(),
   nativeSubagentCount: 0,
 } as SessionMeta['agentState']
 const WORKING = {
   phase: 'working',
-  since: 't',
+  since: timestamp(),
   nativeSubagentCount: 0,
 } as SessionMeta['agentState']
 const NEEDS_USER = {
   phase: 'needs_user',
-  since: 't',
+  since: timestamp(),
   nativeSubagentCount: 0,
 } as SessionMeta['agentState']
 
@@ -456,7 +482,7 @@ function queuedRow(id: string): MessageRow {
     lifecycle: 'wait',
     body: 'hello',
     expiresAt: null,
-    createdAt: 't0',
+    createdAt: timestamp(),
     deliveryStatus: 'stored',
     deliveredAt: null,
     deliveredTo: null,
@@ -478,7 +504,7 @@ function queuedRow(id: string): MessageRow {
 
 describe('MessagesRepository (store CRUD)', () => {
   it('stores an id once: a repeat insert changes nothing and says so [POD-4763]', async () => {
-    const store = await openTestStore(':memory:')
+    const store = await openStore()
     expect(await store.messages.addMessage(fixtureWriteScope(), queuedRow('msg_1'))).toBe(true)
     expect(
       await store.messages.addMessage(fixtureWriteScope(), {
@@ -493,7 +519,7 @@ describe('MessagesRepository (store CRUD)', () => {
   })
 
   it('round-trips a row and walks the ledger', async () => {
-    const store = await openTestStore(':memory:')
+    const store = await openStore()
     const m = {
       ...queuedRow('msg_1'),
       attachments: [
@@ -513,16 +539,16 @@ describe('MessagesRepository (store CRUD)', () => {
     expect(await store.messages.countPending({ kind: 'issue', id: 'iss_a' })).toBe(1)
 
     expect(
-      (await store.messages.markDelivered(fixtureWriteScope(), 'msg_1', 's1', 't1')).kind,
+      (await store.messages.markDelivered(fixtureWriteScope(), 'msg_1', 's1', timestamp(1))).kind,
     ).toBe('applied')
     // duplicate delivery attempt is a no-op
     expect(
-      (await store.messages.markDelivered(fixtureWriteScope(), 'msg_1', 's2', 't2')).kind,
+      (await store.messages.markDelivered(fixtureWriteScope(), 'msg_1', 's2', timestamp(2))).kind,
     ).toBe('already-there')
     const delivered = (await store.messages.getMessage('msg_1'))!
     expect(delivered).toMatchObject({
       deliveryStatus: 'confirmed',
-      deliveredAt: 't1',
+      deliveredAt: timestamp(1),
       deliveredTo: 's1',
     })
     expect(await store.messages.countPending({ kind: 'issue', id: 'iss_a' })).toBe(0)
@@ -533,7 +559,7 @@ describe('MessagesRepository (store CRUD)', () => {
   })
 
   it('an abandoned drain writes a TERMINAL row, and the second report changes nothing', async () => {
-    const store = await openTestStore(':memory:')
+    const store = await openStore()
     await seedMessage(store.messages, queuedRow('msg_abandoned'))
     expect(await store.messages.countPending({ kind: 'issue', id: 'iss_a' })).toBe(1)
 
@@ -543,7 +569,7 @@ describe('MessagesRepository (store CRUD)', () => {
           fixtureWriteScope(),
           'msg_abandoned',
           asSessionId('s1'),
-          't-abandoned',
+          timestamp(1),
           'never-live',
         )
       ).kind,
@@ -551,8 +577,8 @@ describe('MessagesRepository (store CRUD)', () => {
     // Read the row back: `queued` is gone, and the reason sits beside the status.
     expect(await store.messages.getMessage('msg_abandoned')).toMatchObject({
       deliveryStatus: 'failed',
-      deadLetteredAt: 't-abandoned',
-      deliveryDeferredAt: 't-abandoned',
+      deadLetteredAt: timestamp(1),
+      deliveryDeferredAt: timestamp(1),
       deliveryDeferredReason: 'never-live',
       deliveredTo: 's1',
     })
@@ -568,13 +594,13 @@ describe('MessagesRepository (store CRUD)', () => {
           fixtureWriteScope(),
           'msg_abandoned',
           asSessionId('s2'),
-          'later',
+          timestamp(2),
           'teardown',
         )
       ).kind,
     ).toBe('already-there')
     expect(await store.messages.getMessage('msg_abandoned')).toMatchObject({
-      deadLetteredAt: 't-abandoned',
+      deadLetteredAt: timestamp(1),
       deliveryDeferredReason: 'never-live',
       deliveredTo: 's1',
     })
@@ -585,12 +611,12 @@ describe('MessagesRepository (store CRUD)', () => {
           fixtureWriteScope(),
           'msg_abandoned',
           asSessionId('s1'),
-          't-inject',
+          timestamp(3),
         )
       ).kind,
     ).toBe('refused')
     expect(
-      (await store.messages.markDelivered(fixtureWriteScope(), 'msg_abandoned', 's1', 't-late'))
+      (await store.messages.markDelivered(fixtureWriteScope(), 'msg_abandoned', 's1', timestamp(4)))
         .kind,
     ).toBe('refused')
   })
@@ -855,13 +881,13 @@ describe('MessageDeliveryService.send', () => {
     const busy = [
       session({
         sessionId: asSessionId('sOld'),
-        agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
-        lastActiveAt: 't1',
+        agentState: { phase: 'working', since: timestamp(), nativeSubagentCount: 0 },
+        lastActiveAt: timestamp(1),
       }),
       session({
         sessionId: asSessionId('sNew'),
-        agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
-        lastActiveAt: 't9',
+        agentState: { phase: 'working', since: timestamp(), nativeSubagentCount: 0 },
+        lastActiveAt: timestamp(9),
       }),
     ]
     const h2 = await harness(busy)
@@ -893,19 +919,19 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sOld'),
         agentState: WORKING,
-        lastActiveAt: 't1',
+        lastActiveAt: timestamp(1),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sNew'),
         agentState: WORKING,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sCoord'),
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
     ]
@@ -927,13 +953,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sCoord'),
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sOther'),
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -953,14 +979,14 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: asSessionId('sNew'),
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: asSessionId('sCoord'),
         status: 'exited',
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
     ]
@@ -988,13 +1014,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: 'sCoord',
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1019,13 +1045,13 @@ describe('MessageDeliveryService.send', () => {
       session({
         sessionId: 'sCoord',
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
     ]
@@ -1052,8 +1078,18 @@ describe('MessageDeliveryService.send', () => {
   it('hands issue mail to a busy coordinator at once instead of draining it to a peer', async () => {
     const members = [
       // The coordinator is mid-turn — the normal state of a fan-out coordinator.
-      session({ sessionId: 'sCoord', agentState: WORKING, lastActiveAt: 't0', issueId: ISSUE.id }),
-      session({ sessionId: 'sWorker', agentState: IDLE, lastActiveAt: 't9', issueId: ISSUE.id }),
+      session({
+        sessionId: 'sCoord',
+        agentState: WORKING,
+        lastActiveAt: timestamp(),
+        issueId: ISSUE.id,
+      }),
+      session({
+        sessionId: 'sWorker',
+        agentState: IDLE,
+        lastActiveAt: timestamp(9),
+        issueId: ISSUE.id,
+      }),
     ]
     const { svc, store, queued } = await harness(members, {
       coordinatorByIssue: new Map([[ISSUE.id, 'sCoord']]),
@@ -1093,14 +1129,14 @@ describe('MessageDeliveryService.send', () => {
         sessionId: 'sCoord',
         status: status as SessionMeta['status'],
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
       // A live, more-recently-active peer — what recency would pick.
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1143,13 +1179,13 @@ describe('MessageDeliveryService.send', () => {
         sessionId: 'sCoord',
         status: 'hibernated',
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1181,13 +1217,13 @@ describe('MessageDeliveryService.send', () => {
         sessionId: 'sCoord',
         status: 'hibernated',
         agentState: IDLE,
-        lastActiveAt: 't0',
+        lastActiveAt: timestamp(),
         issueId: ISSUE.id,
       }),
       session({
         sessionId: 'sWorker',
         agentState: IDLE,
-        lastActiveAt: 't9',
+        lastActiveAt: timestamp(9),
         issueId: ISSUE.id,
       }),
     ]
@@ -1454,8 +1490,8 @@ describe('self-delivery suppression (§09-H)', () => {
 
   it('a message to an issue with OTHER sessions still reaches them, skipping the sender', async () => {
     // s1 = sender, s2 = another idle member of ISSUE. Delivery goes to s2 only.
-    const sender = session({ sessionId: asSessionId('s1'), lastActiveAt: 't9' })
-    const other = session({ sessionId: asSessionId('s2'), lastActiveAt: 't1' })
+    const sender = session({ sessionId: asSessionId('s1'), lastActiveAt: timestamp(9) })
+    const other = session({ sessionId: asSessionId('s2'), lastActiveAt: timestamp(1) })
     const { svc, queued, store } = await harness([sender, other])
     const r = await svc.send(
       w,
@@ -1478,9 +1514,13 @@ describe('self-delivery suppression (§09-H)', () => {
     const sender = session({
       sessionId: asSessionId('s1'),
       agentState: WORKING,
-      lastActiveAt: 't9',
+      lastActiveAt: timestamp(9),
     })
-    const other = session({ sessionId: asSessionId('s2'), agentState: WORKING, lastActiveAt: 't1' })
+    const other = session({
+      sessionId: asSessionId('s2'),
+      agentState: WORKING,
+      lastActiveAt: timestamp(1),
+    })
     const { svc, queued, store } = await harness([sender, other])
     const r = await svc.send(
       w,
@@ -1985,16 +2025,22 @@ describe('delivery table (state × urgency × lifecycle)', () => {
 
   it('native interrupt fallback cancels the newest held operator chat message', async () => {
     const target = session({ sessionId: asSessionId('s1'), agentState: WORKING })
-    const { svc, store } = await harness([target], { retractQueued: withdrawnByDaemon() })
+    let clock = 0
+    const { svc, store } = await harness([target], {
+      now: () => timestamp(clock),
+      retractQueued: withdrawnByDaemon(),
+    })
     const first = await svc.send(
       w,
       { kind: 'operator' },
-      { to: { kind: 'session', id: target.sessionId }, body: 'older' },
+      { to: { kind: 'session', id: target.sessionId }, body: 'older', messageId: 'msg_z_older' },
     )
+    // Newest means creation time; same-tick ties have different engine-specific ordering.
+    clock += 1
     const latest = await svc.send(
       w,
       { kind: 'operator' },
-      { to: { kind: 'session', id: target.sessionId }, body: 'newer' },
+      { to: { kind: 'session', id: target.sessionId }, body: 'newer', messageId: 'msg_a_newer' },
     )
 
     expect((await svc.cancelPendingOperatorMessage(w, target.sessionId))?.id).toBe(
@@ -2026,8 +2072,8 @@ describe('delivery table (state × urgency × lifecycle)', () => {
 
   it('issue-addressed wake with no live member resurrects the most recent parked agent', async () => {
     const { svc, queued } = await harness([
-      session({ sessionId: asSessionId('sOld'), status: 'exited', lastActiveAt: 't1' }),
-      session({ sessionId: asSessionId('sNew'), status: 'hibernated', lastActiveAt: 't9' }),
+      session({ sessionId: asSessionId('sOld'), status: 'exited', lastActiveAt: timestamp(1) }),
+      session({ sessionId: asSessionId('sNew'), status: 'hibernated', lastActiveAt: timestamp(9) }),
     ])
     const r = await svc.send(
       w,
@@ -2229,7 +2275,7 @@ describe('containment brakes', () => {
       lifecycle: 'wait',
       body: 'deep',
       expiresAt: null,
-      createdAt: 't',
+      createdAt: timestamp(),
       deliveryStatus: 'stored',
       deliveredAt: null,
       deliveredTo: null,
@@ -2689,9 +2735,9 @@ describe('acks', () => {
       lifecycle: 'wait',
       body: 'pre-#237 mail',
       expiresAt: null,
-      createdAt: 't0',
+      createdAt: timestamp(),
       deliveryStatus: 'confirmed',
-      deliveredAt: 't1',
+      deliveredAt: timestamp(1),
       deliveredTo: asSessionId('s1'),
       ackedBy: null,
       hop: 0,
@@ -5362,11 +5408,11 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     // Waiting mail of both kinds, so the change names its targets at all.
     await seedMessage(
       store.messages,
-      queuedDeliveryRow('msg_nested_s', { kind: 'session', id: 'nested' }, '2026-07-13T00:00:00Z'),
+      queuedDeliveryRow('msg_nested_s', { kind: 'session', id: 'nested' }, timestamp()),
     )
     await seedMessage(
       store.messages,
-      queuedDeliveryRow('msg_nested_i', { kind: 'issue', id: ISSUE.id }, '2026-07-13T00:00:01Z'),
+      queuedDeliveryRow('msg_nested_i', { kind: 'issue', id: ISSUE.id }, timestamp(1)),
     )
     const queuedTargets: string[] = []
     const waitingTargets = store.messages.waitingTargets.bind(store.messages)
@@ -5622,7 +5668,7 @@ describe('MessageDeliveryService under the async store (POD-3806)', () => {
   })
 
   it('the needs-attention notify runs after the commit, not inside the sweep span', async () => {
-    const store = await openTestStore(':memory:')
+    const store = await openStore()
     const { svc, attention } = await harness(
       [session({ sessionId: asSessionId('s1'), status: 'exited' })],
       {
