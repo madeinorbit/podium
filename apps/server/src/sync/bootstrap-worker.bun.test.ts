@@ -337,15 +337,21 @@ it('changes only the token whose generation was bumped, on the first download an
     }
     const full = await records('/sync/bootstrap')
     const before = full[0].kindTokens
-    expect(before.issuePanelState).toMatch(/:1$/)
-    expect(before.issueProjection).toMatch(/:1$/)
+    // Migrations already bump these generations. This test owns one further
+    // bump, not the current migration chain's starting generation.
+    expect(before.issuePanelState).toMatch(/:\d+$/)
+    expect(before.issueProjection).toMatch(/:\d+$/)
+    const generation = Number(before.issuePanelState.split(':').at(-1))
     // A kind generation bump below the repositories, in SQL both engines run.
     await f.store.database.queries.rootDb.run(
       sql.raw(
         "INSERT INTO sync_kind (workspace_id, kind, generation) VALUES ('local', 'issuePanelState', 1) ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = sync_kind.generation + 1",
       ),
     )
-    const bumped = { ...before, issuePanelState: before.issuePanelState.replace(/:1$/, ':2') }
+    const bumped = {
+      ...before,
+      issuePanelState: before.issuePanelState.replace(/:\d+$/, `:${generation + 1}`),
+    }
     const again = await records('/sync/bootstrap')
     expect(again[0]).toMatchObject({ seq: full[0].seq })
     expect(again[0]).not.toHaveProperty('kinds')
