@@ -92,7 +92,7 @@ describe('repo base branches (POD-2065)', () => {
       },
       repoWrites: {
         serverWriter: composition.writes.system('repos.registry'),
-        commitRepoWrite: async (writer, write) => await writer.commit({ write }),
+        commitRepoWrite: async (writer, write) => (await writer.commit({ write })).value,
       },
     })
     return { repos, asked }
