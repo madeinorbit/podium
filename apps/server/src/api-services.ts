@@ -1,4 +1,3 @@
-import { ownedSessionIds } from './private-resources'
 /**
  * THE SERVICES A REQUEST MAY REACH (design "API without session objects", POD-8105, section
  * 3.1). Database only: every member reads and writes rows, creates a machine command or asks a
@@ -21,6 +20,7 @@ import { ownedSessionIds } from './private-resources'
  */
 
 import { randomUUID } from 'node:crypto'
+import { ownedSessionIds } from './private-resources'
 import type { BlobStore } from '@podium/blob-store'
 import { type HumanCeiling, workflowAssignInput } from '@podium/commands'
 import { createLogger } from '@podium/logger'

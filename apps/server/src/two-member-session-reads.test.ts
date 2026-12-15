@@ -164,6 +164,7 @@ describe('workflow views keep sessions private, including from admins', () => {
   let bobRun: string
   beforeAll(async () => {
     const alice = (await f.as('alice')).trpc
+    await (await f.as('bob')).trpc.machines.share.mutate({ id: f.machines.bob, grantee: f.members.alice.id, verb: 'use', acknowledgeSharedMachine: true })
     const created = await alice.workflows.create.mutate({ name: 'Shared workflow', scope: 'global', instructions: '', steps: [] })
     const revisionId = created.revision.id
     for (const member of ['alice', 'bob'] as const) {

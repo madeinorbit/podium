@@ -308,9 +308,7 @@ export class WorkflowService implements WorkflowEngine {
   }
 
   async get(input: { id: string }, caller: WorkflowCaller) {
-    // ONE site, ONE message for both "no such workflow" and "not yours"
-    // (ADR 3 Amendment 1 D20.2) — `assertWorkflowRead` is where that lives, so
-    // this no longer resolves the row and then refuses it with a second string.
+    // Both workflow-policy and private-session refusals use the unknown-id answer.
     const workflow = (await this.memberWorkflows(caller, [await this.access.assertWorkflowRead(caller, input.id)]))[0]
     if (!workflow) throw new WorkflowRefusal('not-found', unknownWorkflow(input.id))
     return {
