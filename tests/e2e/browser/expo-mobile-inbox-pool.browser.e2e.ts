@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /** Reachable readers in the actual Metro export. InboxScreen is retained source
@@ -120,5 +121,3 @@ test('seeded proposals, live health and addressed references survive the pool-on
   await expect(page.getByLabel('MobX pilot', { exact: true })).toHaveCount(0)
   expect(errors).toEqual([])
 })
-
-import { TRPC_REQUEST_HEADERS } from '@podium/protocol'

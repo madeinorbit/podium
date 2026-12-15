@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 /**
  * Join a standing Podium with the real Linux Tauri shell, then prove its supervised daemon is
  * ONLINE while the WebKitGTK window signs in and renders the remote app. The optional reset mode
@@ -144,7 +143,10 @@ async function loginCookie(): Promise<string> {
 function trpc(cookie: string): ReturnType<typeof createTRPCClient<AppRouter>> {
   return createTRPCClient<AppRouter>({
     links: [
-      httpBatchLink({ url: `${remoteOrigin}/trpc`, headers: { ...TRPC_REQUEST_HEADERS, cookie } }),
+      httpBatchLink({
+        url: `${remoteOrigin}/trpc`,
+        headers: { 'content-type': 'application/json', cookie },
+      }),
     ],
   })
 }

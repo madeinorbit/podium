@@ -1,4 +1,5 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
 /**
@@ -221,5 +222,3 @@ test('issues hierarchy: nested children, epic badge + fraction, flatten toggle, 
 
   await rpc(request, 'sessions.kill', { sessionId: liveSession.sessionId })
 })
-
-import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
