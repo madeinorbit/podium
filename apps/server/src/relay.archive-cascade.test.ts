@@ -1,15 +1,23 @@
-import { asSessionId } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { endCommandAsMachine } from './test-support/machine-command-end'
+import { openParkCommands } from './test-support/park-commands'
+import { runStarted } from './test-support/session-run'
 
 // Issue archive → session cascade (issue #133), through the REAL relay wiring
 // (IssueService's setSessionArchived hook → SessionRegistry.setArchived). Archiving
 // an issue must archive its member sessions so the sidebar doesn't keep a bare,
 // session-less WORKTREE row where the issue used to be.
 
+const registries: SessionRegistry[] = []
+afterEach(async () => {
+  for (const reg of registries.splice(0)) await reg.dispose()
+})
+
 async function regWithDaemon() {
   const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+  registries.push(reg)
   await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
   return reg
 }
@@ -32,6 +40,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
         issueId: issue.id,
       })
     ).sessionId
+    await runStarted(reg, a)
     const b = (
       await reg.live.sessions.createSession({
         agentKind: 'claude-code',
@@ -39,6 +48,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
         issueId: issue.id,
       })
     ).sessionId
+    await runStarted(reg, b)
     expect(
       (await reg.live.sessions.listSessions(undefined, 'rpc')).filter((s) => s.archived),
     ).toHaveLength(0)
@@ -57,11 +67,9 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
   })
 
   it('frees the checkout too, after parking the agents standing in it (POD-567)', async () => {
-    // The ordering is the point, and only the real wiring can prove it: the
-    // cascade parks each member session SYNCHRONOUSLY (setArchived → onArchived →
-    // parkArchivedSession), so the free's "no live session in this path" gate sees
-    // them already parked instead of refusing against the very agents this call
-    // just stopped. A unit test whose setSessionArchived is a spy cannot show that.
+    // Archive parks the rows synchronously, then the machine must confirm its
+    // park before a worktree removal can be queued (POD-8069). The real end
+    // handler must ask for the free; a setSessionArchived spy cannot prove it.
     const reg = await regWithDaemon()
     const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
       repoPath: '/repo',
@@ -79,21 +87,27 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
         issueId: issue.id,
       })
     ).sessionId
+    await runStarted(reg, s)
 
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
-    await new Promise((resolve) => setTimeout(resolve, 0)) // the free is fire-and-forget
 
     const parked = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (x) => x.sessionId === s,
     )
     expect(parked?.archived).toBe(true)
     expect(parked?.status === 'hibernated' || parked?.status === 'exited').toBe(true)
-    // The free is one machine command for the worktree's machine (POD-8069); the server asks
-    // the machine nothing over a request of its own (POD-8067).
-    const frees = await reg.sessionStore.machineCommands.openOfKind(
+    const parks = await openParkCommands(reg.sessionStore, s)
+    expect(parks).toHaveLength(1)
+    const openFrees = () => reg.sessionStore.machineCommands.openOfKind(
       reg.sessionStore.hostMachine!.id,
       'worktree.free',
     )
+    expect(await openFrees()).toEqual([])
+    for (const id of parks) await endCommandAsMachine(reg.sessionStore, id, { state: 'succeeded' })
+    await vi.waitFor(async () => expect(await openFrees()).toHaveLength(1))
+    // The free is one machine command for the worktree's machine (POD-8069); the server asks
+    // the machine nothing over a request of its own (POD-8067).
+    const frees = await openFrees()
     expect(frees.map((free) => JSON.parse(free.bodyJson).worktreePath)).toEqual(['/repo/wt'])
     // The branch is what makes this reversible — resume rebuilds the checkout from it.
     expect((await reg.issues.reports.get(issue.id))?.branch).toBe('issue/real-work')
@@ -113,6 +127,7 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
         issueId: issue.id,
       })
     ).sessionId
+    await runStarted(reg, s)
     await reg.issues.attention.archive(reg.issues.reports.store.serverWriter, issue.id)
     await reg.issues.crud.update(reg.issues.reports.store.serverWriter, issue.id, {
       archived: false,
