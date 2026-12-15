@@ -327,15 +327,15 @@ Verified constructor declarations: 126. Forward dependencies: 0. Deferred servic
 | 115 | `assetQueriesWithoutLinks` | — | 2195 |
 | 116 | `assetQueriesOf` | `answerLinkedHere`, `assetQueriesWithoutLinks`, `machineQueryPipe` | 2196 |
 | 117 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2281 |
-| 118 | `jobs` | `database`, `kinds` | 2427 |
-| 119 | `pluginHooks` | `app`, `capabilities`, `config`, `database`, `jobs`, `role` | 2429 |
-| 120 | `mobileWebDir` | — | 2450 |
-| 121 | `mobileIndex` | `mobileWebDir` | 2454 |
-| 122 | `expoMobilePresent` | `mobileIndex` | 2455 |
-| 123 | `webDir` | — | 2496 |
-| 124 | `requestedPort` | — | 2515 |
-| 125 | `servesHttpPath` | `asMachineChild`, `cloudCallbackTokenList`, `daemonRelease`, `live`, `liveHost`, `operatorToken`, `runs` | 2524 |
-| 126 | `listen` | `admission`, `allowedOrigins`, `api`, `app`, `appVersion`, `asMachineChild`, `boundPort`, `capabilities`, `children`, `claimedPublicUrl`, `config`, `daemonRelease`, `dataHost`, `dataPlane`, `database`, `databaseLocation`, `desktopStreamsOf`, `detachActivityProbe`, `dropLoopAccounting`, `fileStorage`, `host`, `hostMachine`, `installation`, `installationIdentity`, `instanceId`, `jobQueries`, `jobRunners`, `jobsClosing`, `jobsStarting`, `kinds`, `live`, `liveHost`, `loopAccounting`, `machine`, `machineQueryPipe`, `memberInvites`, `memberOfRequest`, `metrics`, `observedRequest`, `observedRequests`, `ownershipRecheck`, `permanent`, `processReadiness`, `processStateSizes`, `readiness`, `recoveryOnly`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `role`, `roles`, `rolesNamed`, `runs`, `runtimeHealth`, `serverProcess`, `servesHttpPath`, `socketLimitCloses`, `started`, `stopFollowingSuspensions`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `workspaceEdge`, `workspaceLimits` | 2547 |
+| 118 | `jobs` | `database`, `kinds` | 2428 |
+| 119 | `pluginHooks` | `app`, `capabilities`, `config`, `database`, `jobs`, `role` | 2430 |
+| 120 | `mobileWebDir` | — | 2451 |
+| 121 | `mobileIndex` | `mobileWebDir` | 2455 |
+| 122 | `expoMobilePresent` | `mobileIndex` | 2456 |
+| 123 | `webDir` | — | 2497 |
+| 124 | `requestedPort` | — | 2516 |
+| 125 | `servesHttpPath` | `asMachineChild`, `cloudCallbackTokenList`, `daemonRelease`, `live`, `liveHost`, `operatorToken`, `runs` | 2525 |
+| 126 | `listen` | `admission`, `allowedOrigins`, `api`, `app`, `appVersion`, `asMachineChild`, `boundPort`, `capabilities`, `children`, `claimedPublicUrl`, `config`, `daemonRelease`, `dataHost`, `dataPlane`, `database`, `databaseLocation`, `desktopStreamsOf`, `detachActivityProbe`, `dropLoopAccounting`, `fileStorage`, `host`, `hostMachine`, `installation`, `installationIdentity`, `instanceId`, `jobQueries`, `jobRunners`, `jobsClosing`, `jobsStarting`, `kinds`, `live`, `liveHost`, `loopAccounting`, `machine`, `machineQueryPipe`, `memberInvites`, `memberOfRequest`, `metrics`, `observedRequest`, `observedRequests`, `ownershipRecheck`, `permanent`, `processReadiness`, `processStateSizes`, `readiness`, `recoveryOnly`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `role`, `roles`, `rolesNamed`, `runs`, `runtimeHealth`, `serverProcess`, `servesHttpPath`, `socketLimitCloses`, `started`, `stopFollowingSuspensions`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `workspaceEdge`, `workspaceLimits` | 2548 |
 
 ## composeApiServices — `apps/server/src/api-services.ts`
 
