@@ -142,9 +142,10 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
           expect(s.mayRead(reader, { entity: 'issueProjection', entityId: 'iss_0' })).toBe(true)
         },
       ),
-      // 7 table reads, plus the issue grants and the session grants in one
-      // read (POD-6217; one read per kind before: 9).
-      8,
+      // The current visibility projection needs one grants read, one issues
+      // read, two session batches, automations and automation runs. No session
+      // satellites are loaded here: six at both 5 and 200 rows on Postgres.
+      6,
     )
   })
 
@@ -233,8 +234,10 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
           return f
         },
       },
-      // Issue bodies, dependencies and live effects use one grouped read per kind.
-      27,
+      // Current anchors and record projection use three issue reads, two
+      // dependency reads, four panel reads, two effect reads, and one each for
+      // labels, git state, grant audiences and sessions: fifteen grouped reads.
+      15,
     )
   })
 })
