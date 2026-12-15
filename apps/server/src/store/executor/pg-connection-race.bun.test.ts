@@ -112,7 +112,7 @@ for (const [build, factory] of [
   })
 
   describe(`Postgres reserved batches (${build})`, () => {
-    it('keeps a dying connection out of the pool and an old release away from its successor', async () => {
+    it.each(['fatal', 'socket'] as const)('keeps a dying connection out of the pool after %s and an old release away from its successor', async (ending) => {
       const sockets: { socket: Socket; writes: Buffer[] }[] = []
       const sql = factory('postgres://test:test@localhost/test', {
         max: 1,
@@ -145,15 +145,22 @@ for (const [build, factory] of [
         const first = await reserving
         const query = first.unsafe('SELECT 1', [], { simple: true }).execute()
         void query.catch(() => {})
-        await until(() => peer.writes.some((wire) => wire.includes(Buffer.from('SELECT 1'))), 'query')
-        // Postgres reports FATAL before its socket close arrives. The caller's finally
+        await until(
+          () => peer.writes.some((wire) => wire.includes(Buffer.from('SELECT 1'))),
+          'query',
+        )
+        // A fatal response or socket error arrives before close. The caller's finally
         // releases in that gap, but this connection cannot serve another lease.
-        const body = Buffer.from('SFATAL\0VFATAL\0C57P01\0Mterminating connection\0\0')
-        const header = Buffer.alloc(5)
-        header[0] = 69
-        header.writeUInt32BE(body.length + 4, 1)
-        peer.socket.emit('data', Buffer.concat([header, body]))
-        await expect(query).rejects.toMatchObject({ code: '57P01' })
+        if (ending === 'fatal') {
+          const body = Buffer.from('SFATAL\0VFATAL\0C57P01\0Mterminating connection\0\0')
+          const header = Buffer.alloc(5)
+          header[0] = 69
+          header.writeUInt32BE(body.length + 4, 1)
+          peer.socket.emit('data', Buffer.concat([header, body]))
+        } else {
+          peer.socket.emit('error', Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }))
+        }
+        await expect(query).rejects.toMatchObject({ code: ending === 'fatal' ? '57P01' : 'ECONNRESET' })
         first.release()
         let nextGranted = false
         const nextReservation = sql.reserve().then((reserved) => {
@@ -162,7 +169,7 @@ for (const [build, factory] of [
         })
         await new Promise((resolve) => setTimeout(resolve, 5))
         expect(nextGranted).toBe(false)
-        peer.socket.emit('close', false)
+        peer.socket.emit('close', ending === 'socket')
         await connect(1)
         const second = await nextReservation
         // A late close of the old lease must not return the successor's connection.

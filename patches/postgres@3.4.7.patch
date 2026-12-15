@@ -1,14 +1,40 @@
 diff --git a/cjs/src/connection.js b/cjs/src/connection.js
 --- a/cjs/src/connection.js
 +++ b/cjs/src/connection.js
-@@ -249,5 +249,5 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+@@ -107,6 +107,7 @@
+ 
+   const connection = {
+     queue: queues.closed,
++    dead: false,
+     idleTimer,
+     connect(query) {
+       initial = query
+@@ -247,7 +248,7 @@
+   }
+ 
    function nextWrite(fn) {
 -    const x = socket.write(chunk, fn)
 +    const x = socket && chunk ? socket.write(chunk, fn) : false
      nextWriteTimer !== null && clearImmediate(nextWriteTimer)
      chunk = nextWriteTimer = null
      return x
-@@ -440,6 +440,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+@@ -325,6 +326,7 @@
+ 
+   async function connect() {
+     terminated = false
++    connection.dead = false
+     backendParameters = {}
+     socket || (socket = await createSocket())
+ 
+@@ -373,6 +375,7 @@
+     if (connection.queue === queues.connecting && options.host[retries + 1])
+       return
+ 
++    connection.dead = true
+     errored(err)
+     while (sent.length)
+       queryError(sent.shift(), err)
+@@ -429,6 +432,7 @@
      remaining = 0
      incomings = null
      clearImmediate(nextWriteTimer)
@@ -16,17 +42,52 @@ diff --git a/cjs/src/connection.js b/cjs/src/connection.js
      socket.removeListener('data', data)
      socket.removeListener('connect', connected)
      idleTimer.cancel()
+@@ -792,6 +796,8 @@
+   function ErrorResponse(x) {
+     query && (query.cursorFn || query.describeFirst) && write(Sync)
+     const error = Errors.postgres(parseError(x))
++    if (error.severity === 'FATAL' || error.severity === 'PANIC')
++      connection.dead = true
+     query && query.retried
+       ? errored(query.retried)
+       : query && query.prepared && retryRoutines.has(error.routine)
 diff --git a/src/connection.js b/src/connection.js
 --- a/src/connection.js
 +++ b/src/connection.js
-@@ -249,5 +249,5 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+@@ -107,6 +107,7 @@
+ 
+   const connection = {
+     queue: queues.closed,
++    dead: false,
+     idleTimer,
+     connect(query) {
+       initial = query
+@@ -247,7 +248,7 @@
+   }
+ 
    function nextWrite(fn) {
 -    const x = socket.write(chunk, fn)
 +    const x = socket && chunk ? socket.write(chunk, fn) : false
      nextWriteTimer !== null && clearImmediate(nextWriteTimer)
      chunk = nextWriteTimer = null
      return x
-@@ -440,6 +440,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+@@ -325,6 +326,7 @@
+ 
+   async function connect() {
+     terminated = false
++    connection.dead = false
+     backendParameters = {}
+     socket || (socket = await createSocket())
+ 
+@@ -373,6 +375,7 @@
+     if (connection.queue === queues.connecting && options.host[retries + 1])
+       return
+ 
++    connection.dead = true
+     errored(err)
+     while (sent.length)
+       queryError(sent.shift(), err)
+@@ -429,6 +432,7 @@
      remaining = 0
      incomings = null
      clearImmediate(nextWriteTimer)
@@ -34,21 +95,41 @@ diff --git a/src/connection.js b/src/connection.js
      socket.removeListener('data', data)
      socket.removeListener('connect', connected)
      idleTimer.cancel()
+@@ -792,6 +796,8 @@
+   function ErrorResponse(x) {
+     query && (query.cursorFn || query.describeFirst) && write(Sync)
+     const error = Errors.postgres(parseError(x))
++    if (error.severity === 'FATAL' || error.severity === 'PANIC')
++      connection.dead = true
+     query && query.retried
+       ? errored(query.retried)
+       : query && query.prepared && retryRoutines.has(error.routine)
 diff --git a/cjs/src/index.js b/cjs/src/index.js
 --- a/cjs/src/index.js
 +++ b/cjs/src/index.js
-@@ -215,6 +215,10 @@
+@@ -211,13 +211,19 @@
+       })
+ 
+     move(c, reserved)
+-    c.reserved = () => queue.length
++    const reservation = c.reserved = () => queue.length
        ? c.execute(queue.shift())
        : move(c, reserved)
-     c.reserved.release = true
-+    c.reserved.reject = err => {
+-    c.reserved.release = true
++    reservation.release = true
++    reservation.reject = err => {
 +      while (queue.length)
 +        queue.shift().reject(err)
 +    }
  
      const sql = Sql(handler)
      sql.release = () => {
-@@ -302,6 +306,10 @@
++      if (c.reserved !== reservation || c.dead)
++        return
+       c.reserved = null
+       onopen(c)
+     }
+@@ -302,6 +308,10 @@
        c.reserved = () => queries.length
          ? c.execute(queries.shift())
          : move(c, reserved)
@@ -59,7 +140,7 @@ diff --git a/cjs/src/index.js b/cjs/src/index.js
      }
    }
  
-@@ -420,6 +428,7 @@
+@@ -420,6 +430,7 @@
  
    function onclose(c, e) {
      move(c, closed)
@@ -70,18 +151,29 @@ diff --git a/cjs/src/index.js b/cjs/src/index.js
 diff --git a/src/index.js b/src/index.js
 --- a/src/index.js
 +++ b/src/index.js
-@@ -215,6 +215,10 @@
+@@ -211,13 +211,19 @@
+       })
+ 
+     move(c, reserved)
+-    c.reserved = () => queue.length
++    const reservation = c.reserved = () => queue.length
        ? c.execute(queue.shift())
        : move(c, reserved)
-     c.reserved.release = true
-+    c.reserved.reject = err => {
+-    c.reserved.release = true
++    reservation.release = true
++    reservation.reject = err => {
 +      while (queue.length)
 +        queue.shift().reject(err)
 +    }
  
      const sql = Sql(handler)
      sql.release = () => {
-@@ -302,6 +306,10 @@
++      if (c.reserved !== reservation || c.dead)
++        return
+       c.reserved = null
+       onopen(c)
+     }
+@@ -302,6 +308,10 @@
        c.reserved = () => queries.length
          ? c.execute(queries.shift())
          : move(c, reserved)
@@ -92,7 +184,7 @@ diff --git a/src/index.js b/src/index.js
      }
    }
  
-@@ -420,6 +428,7 @@
+@@ -420,6 +430,7 @@
  
    function onclose(c, e) {
      move(c, closed)
