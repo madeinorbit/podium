@@ -2014,7 +2014,7 @@ export class IssuesRepository {
     // The SHAPE is the set of keys this row actually sets: drizzle renders an
     // undefined `values` key as NULL and drops an undefined `set` key, so a
     // row with an undefined column is a different statement, as it always was.
-    const upsert = (this.issueWrites.upsert ??= preparedFamily((db, t, key: string) => {
+    this.issueWrites.upsert ??= preparedFamily((db, t, key: string) => {
       const reassign = key.startsWith(REASSIGN_SHAPE_PREFIX)
       const placeholders = placeholdersFor(reassign ? key.slice(REASSIGN_SHAPE_PREFIX.length) : key)
       const set: Record<string, Placeholder> = {}
@@ -2055,7 +2055,8 @@ export class IssuesRepository {
           })
           .returning(),
       ).prepare()
-    }))
+    })
+    const upsert = this.issueWrites.upsert
     const written = await this.writeRows(
       async () =>
         await upsert(
@@ -2100,7 +2101,7 @@ export class IssuesRepository {
     let saved: (typeof issues.$inferSelect)[] = []
     if (changing.length > 0) {
       await this.invalidateRowCache()
-      const statement = (this.issueWrites.worktreeEnd ??= preparedFamily((db, t, key: string) => {
+      this.issueWrites.worktreeEnd ??= preparedFamily((db, t, key: string) => {
         const columns = key.split(',') as WorktreeEndColumn[]
         const pg = dialectOf(db) === 'pg'
         const same = (column: WorktreeEndColumn) => {
@@ -2131,7 +2132,8 @@ export class IssuesRepository {
             )
             .returning(),
         ).prepare()
-      }))
+      })
+      const statement = this.issueWrites.worktreeEnd
       const params: Record<string, unknown> = { id, updatedAt }
       for (const column of changing) {
         params[`w_${column}`] = write[column]?.wrote ?? null
@@ -2766,14 +2768,15 @@ export class IssuesRepository {
     // covered.
     await deleteRefLettersOf(this.db).run({ issueId: asIssueId(id) })
     await this.invalidateRowCache()
-    const remove = (this.issueWrites.remove ??= prepared((db, t) =>
+    this.issueWrites.remove ??= prepared((db, t) =>
       captureWrite(
         db
           .delete(t.issues)
           .where(inWorkspace(t.issues, eq(t.issues.id, param(t.issues.id, 'id'))))
           .returning(),
       ).prepare(),
-    ))
+    )
+    const remove = this.issueWrites.remove
     await this.writeRows(async () => await remove(this.db).all({ id: asIssueId(id) }), 'delete', [
       asIssueId(id),
     ])
@@ -2850,7 +2853,7 @@ export class IssuesRepository {
     // The span covers the UPDATE loop only. The read and the planning above are
     // deliberately outside it, which is what keeps the write window short; a
     // conversion must not widen the span to cover them.
-    const setSeq = (this.issueWrites.seq ??= prepared((db, t) =>
+    this.issueWrites.seq ??= prepared((db, t) =>
       captureWrite(
         db
           .update(t.issues)
@@ -2858,7 +2861,8 @@ export class IssuesRepository {
           .where(inWorkspace(t.issues, eq(t.issues.id, param(t.issues.id, 'id'))))
           .returning(),
       ).prepare(),
-    ))
+    )
+    const setSeq = this.issueWrites.seq
     await this.createOrJoinTransaction(async () => {
       for (const u of updates) {
         await this.writeRows(
@@ -2891,7 +2895,7 @@ export class IssuesRepository {
     let next = (highest?.m ?? 0) + 1
     const taken = async (seq: number) => await issueIdAtSeq(this.db).get({ repoId, seq })
     await this.invalidateRowCache()
-    const setRepoIdAndSeq = (this.issueWrites.repoIdAndSeq ??= prepared((db, t) =>
+    this.issueWrites.repoIdAndSeq ??= prepared((db, t) =>
       captureWrite(
         db
           .update(t.issues)
@@ -2899,7 +2903,8 @@ export class IssuesRepository {
           .where(inWorkspace(t.issues, eq(t.issues.id, param(t.issues.id, 'id'))))
           .returning(),
       ).prepare(),
-    ))
+    )
+    const setRepoIdAndSeq = this.issueWrites.repoIdAndSeq
     await this.createOrJoinTransaction(async () => {
       for (const r of rows) {
         let seq = r.seq
@@ -2970,7 +2975,7 @@ export class IssuesRepository {
       // enforces: invalidating afterwards would still empty the map, but a read
       // taken in between would cache rows read inside this open transaction.
       await this.invalidateRowCache()
-      const backfill = (this.issueWrites.legacyMachine ??= prepared((db, t) => {
+      this.issueWrites.legacyMachine ??= prepared((db, t) => {
         const { legacyWorktreeRow, contradictorySession } = legacyWorktreeTerms(db)
         return captureWrite(
           db
@@ -2979,7 +2984,8 @@ export class IssuesRepository {
             .where(inWorkspace(t.issues, legacyWorktreeRow, not(contradictorySession)))
             .returning(),
         ).prepare()
-      }))
+      })
+      const backfill = this.issueWrites.legacyMachine
       const backfilled = Number(
         (await this.writeRows(async () => await backfill(this.db).all({ hostMachineId }), 'upsert'))
           .changes,
