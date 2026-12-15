@@ -10,14 +10,14 @@ type InputMetadata = Pick<
 >
 
 /**
- * Host attachment transport, not a turn-delivery API. Both negotiated binary
- * input and legacy base64 frames converge here. The server admits the current
+ * Host attachment transport, not a turn-delivery API. Binary and JSON/base64
+ * human input converge here with the same required receipt. The server admits the current
  * human controller; a headed client additionally requires a live Native request
  * and an accepting client generation. A stream descriptor alone grants no input.
  *
  * Bound agents accept automation through runtime send/answer/continue verbs.
  * Shell/login terminals use this same human path without any runtime handle.
- * Rollout compatibility belongs to legacy-terminal-input, never this boundary.
+ * Programmatic origin policy belongs to legacy-terminal-input, never this boundary.
  */
 export function dispatchNativeInputBytes(
   ctx: DaemonContext,

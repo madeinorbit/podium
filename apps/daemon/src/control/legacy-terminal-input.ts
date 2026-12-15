@@ -9,7 +9,7 @@ type InputMetadata = Pick<
 >
 
 /**
- * Mixed-peer adapter. The server sends automation bytes only for driverless
+ * Programmatic control adapter. The server sends automation bytes only for driverless
  * hosts now (POD-4279 deleted agent typing, interrupts, answers and sends):
  * a contracted session's turns, stops and answers arrive as runtime verbs,
  * never as input frames. Automation for a contracted session is therefore
