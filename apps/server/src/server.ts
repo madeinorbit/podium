@@ -144,7 +144,6 @@ import { registerLocateProofRoute } from './locate-proof-route'
 import { forwardToSupervisor, machineChildCommand } from './machine-child'
 import { runsInMachineChild } from './machine-child-procedures'
 import { registerMcpRoute } from './mcp-route'
-import { unresolvedCredentialResponse } from './unresolved-credential'
 import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
@@ -272,6 +271,7 @@ import { syncChildCommand as productionSyncChildCommand, type SyncChildAddress }
 import type { SyncWorkerClient } from './sync-worker/worker-client'
 import { contextPrincipal, logProcedureFailure } from './trpc'
 import { trpcHttp, trpcRequestGuard } from './trpc-http'
+import { unresolvedCredentialResponse } from './unresolved-credential'
 import {
   describeBundleDiagnostic,
   gradeWebBundle,
