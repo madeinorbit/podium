@@ -250,8 +250,13 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
           password: 'core-test-password',
         })
         accountId = created.id
+        // The identity package's Postgres schema calls this table `user`;
+        // SQLite uses `identity_user`. This is the shared core's global account.
+        const accountTable = sql.identifier(
+          held.workspace.store.identityDatabase().dialect === 'pg' ? 'user' : 'identity_user',
+        )
         await storeSql(held.workspace.store).run(
-          sql`UPDATE identity_user SET email_verified = true WHERE id = ${accountId}`,
+          sql`UPDATE ${accountTable} SET email_verified = true WHERE id = ${accountId}`,
         )
         if (!(await identity.core.accounts.isEmailVerified(accountId)))
           throw new Error('the shared account fixture must be verified')
