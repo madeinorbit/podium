@@ -961,6 +961,78 @@ const plainItems = async (f: Marked) =>
   (await testItems(f.store, f.machineId)).map(({ key, v }) => ({ key, v }))
 
 describe('parked value replay', () => {
+  it('saves a parked context reading for a live owned session on manual replay', async () => {
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    closers.push(() => registry.dispose())
+    await attachHostDaemon(registry, () => {}, { caps: [CAP_MACHINE_REPORTS_V1] })
+    const machineId = store.hostMachine!.id
+    const sessionId = 's-parked-context' as SessionId
+    await seedRows(store, () =>
+      seedSessionRow(store, fixtureWriteScope(), {
+        id: sessionId,
+        ownerUserId: asUserId('user-test-owner'),
+        agentKind: 'claude-code',
+        cwd: '/w',
+        title: 'session',
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'live',
+        exitCode: null,
+        durableLabel: `podium-${sessionId}`,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        lastResumedAt: null,
+        archived: false,
+        workState: null,
+        machineId,
+      }),
+    )
+    const observedAt = '2026-12-15T00:00:00.000Z'
+    const value = {
+      usedTokens: 42_000,
+      capacityTokens: 100_000,
+      percent: 42,
+      measuredAt: observedAt,
+    }
+    expect(await registry.live.sessions.machineReports.owned(machineId, [sessionId])).toEqual(
+      new Map([[sessionId, { status: 'live' }]]),
+    )
+    const save = vi
+      .spyOn(store.savedReadings, 'saveSessionContextUse')
+      .mockRejectedValueOnce(new Error('the reading store is unavailable'))
+      .mockRejectedValueOnce(new Error('the reading store is unavailable'))
+    expect(
+      await reportToServer(registry, machineId, 'sessionContextUse', {
+        sessionId,
+        ...value,
+        observedAt,
+      }),
+    ).toBeUndefined()
+    expect(save).toHaveBeenCalledTimes(2)
+    save.mockRestore()
+    expect(await store.machineReports.parkedOfKind('sessionContextUse', 10)).toMatchObject([
+      { machineId, epoch: 1, seq: 1 },
+    ])
+    expect(await store.savedReadings.sessionContextUses([sessionId])).toEqual(new Map())
+
+    // No newer value arrives: manual replay must save the reading before removing its report.
+    const replay = await registry.machineReports.reapplyParked('sessionContextUse')
+    expect({
+      replay,
+      parked: await store.machineReports.parkedOfKind('sessionContextUse', 10),
+      reading: (await store.savedReadings.sessionContextUses([sessionId])).get(sessionId),
+    }).toMatchObject({
+      replay: { applied: 1, failed: 0, dropped: 0 },
+      parked: [],
+      reading: { sessionId, machineId, observedAt, value },
+    })
+  })
+
   const parkItem = async (
     f: Marked,
     p: ServiceProbe,
