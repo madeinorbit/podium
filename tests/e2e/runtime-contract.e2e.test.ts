@@ -132,16 +132,18 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     const tmp = mkdtempSync(join(tmpdir(), 'podium-runtime-contract-'))
     const transcriptPath = join(tmp, 'session-transcript.jsonl')
     const inputPath = join(tmp, 'terminal-input')
+    const readyPath = join(tmp, 'terminal-ready')
     const recorder = join(tmp, 'record-tui.cjs')
     writeFileSync(inputPath, '')
     writeFileSync(
       recorder,
       `
-const { appendFileSync } = require('node:fs')
+const { appendFileSync, writeFileSync } = require('node:fs')
 process.stdout.write('> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()
 process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, bytes))
+writeFileSync(${JSON.stringify(readyPath)}, 'ready')
 `,
     )
     writeFileSync(transcriptPath, '')
@@ -173,12 +175,14 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
     const stopEvents = gateway.onEvent((_sessionId, event) => {
       if (event.t === 'delivery') deliveries.push(event)
     })
-    const postHook = (sessionId: string, payload: Record<string, unknown>): Promise<Response> =>
-      fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
+    const postHook = async (sessionId: string, payload: Record<string, unknown>): Promise<void> => {
+      const response = await fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(payload),
       })
+      expect(response.status).toBe(200)
+    }
 
     try {
       await waitClaudeReady(srv)
@@ -188,6 +192,7 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
       // for a shell by design — there are no turns to be honest about.
       const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: tmp })
       await waitForSessionStatus(srv, sessionId, 'live')
+      await waitFor(() => existsSync(readyPath))
 
       // ---- 0. hibernate REFUSES before the harness has minted a resume ref -
       //
@@ -214,6 +219,36 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
         cwd: tmp,
       })
 
+      // Claude declares confirmed-turn readiness. The fixture agent completes
+      // its opening turn before Podium may type into its composer.
+      await postHook(sessionId, {
+        hook_event_name: 'UserPromptSubmit',
+        session_id: 'native-runtime-contract',
+        transcript_path: transcriptPath,
+        cwd: tmp,
+        prompt: 'fixture opening turn',
+        prompt_id: 'u-opening-turn',
+      })
+      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'working')
+      for (const [type, uuid, content] of [
+        ['user', 'u-opening-turn', 'fixture opening turn'],
+        ['assistant', 'a-opening-turn', 'ready'],
+      ])
+        appendFileSync(transcriptPath, `${JSON.stringify({
+          type,
+          uuid,
+          sessionId: 'native-runtime-contract',
+          timestamp: new Date().toISOString(),
+          message: { role: type, content },
+        })}\n`)
+      await postHook(sessionId, {
+        hook_event_name: 'Stop',
+        session_id: 'native-runtime-contract',
+        transcript_path: transcriptPath,
+        cwd: tmp,
+      })
+      await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'idle')
+
       const queue = async (id: string, text: string) => {
         expect(
           await sessions.queueText({
@@ -231,7 +266,8 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
       const firstId = 'mut_runtime_contract_first'
       await queue(firstId, 'first turn through the contract')
       await waitFor(() =>
-        readFileSync(inputPath, 'utf8').includes('first turn through the contract'),
+        readFileSync(inputPath, 'utf8').includes('first turn through the contract') &&
+        readFileSync(inputPath, 'utf8').includes('\r'),
       )
       await postHook(sessionId, {
         hook_event_name: 'UserPromptSubmit',
@@ -239,6 +275,7 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
         transcript_path: transcriptPath,
         cwd: tmp,
         prompt: 'first turn through the contract',
+        prompt_id: 'u-first-turn',
       })
       appendFileSync(
         transcriptPath,
@@ -305,11 +342,12 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
         prompt: 'a turn to interrupt',
       })
       await waitFor(() => sessions.sessions.get(sessionId)?.agentState?.phase === 'working')
+      const beforeInterrupt = readFileSync(inputPath, 'utf8').length
       const stop = await createInterruptCommand(srv.registry.sessionStore, {
         sessionId,
         machineId: asMachineId(hostMachineId()),
       })
-      await waitFor(() => readFileSync(inputPath, 'utf8').includes('\u0003'))
+      await waitFor(() => readFileSync(inputPath, 'utf8').slice(beforeInterrupt).includes('\u001b'))
       await postHook(sessionId, {
         hook_event_name: 'Stop',
         session_id: 'native-runtime-contract',
