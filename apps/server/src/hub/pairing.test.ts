@@ -4,6 +4,7 @@
  * expiry job in the same transaction. Its limits count in the database (POD-7831).
  */
 
+import { createHash } from 'node:crypto'
 import { asMachineId, asUserId } from '@podium/model'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,6 +15,7 @@ import { pairingCodeHash } from '../store/machine-pairing-codes'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { workspaceRows } from '../test-support/store-sql'
+import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { PAIR_CODE_TTL_MS, PairingManager } from './pairing'
 
 let store: SessionStore
@@ -78,6 +80,33 @@ describe('PairingManager', () => {
 })
 
 describe('the saved row', () => {
+  it('cannot be guessed from an unkeyed SHA-256 digest', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+    const code = await p.mint({}, 1_000)
+    const [row] = await codeRows()
+    expect(row?.code_hash).not.toBe(createHash('sha256').update(code).digest('hex'))
+    expect(await p.redeem(code, 1_001)).toEqual({})
+  })
+
+  it('uses different hashes for the same code in two workspaces', async () => {
+    await store.close()
+    const [first, second] = await openWorkspaceStores(['ws_pair_a', 'ws_pair_b'])
+    store = first
+    const a = new PairingManager({ store: first, randomCode: () => 'ABCD-EFGH' })
+    const b = new PairingManager({ store: second, randomCode: () => 'ABCD-EFGH' })
+    const code = await a.mint({ ownerUserId: asUserId('member-a') }, 1_000)
+    expect(await b.mint({ ownerUserId: asUserId('member-b') }, 1_000)).toBe(code)
+    const [rowA] = await workspaceRows(first, 'machine_pairing_codes', first.workspaceId)
+    const [rowB] = await workspaceRows(second, 'machine_pairing_codes', second.workspaceId)
+    expect(rowA?.code_hash).toMatch(/^[a-f0-9]{64}$/)
+    expect(rowB?.code_hash).toMatch(/^[a-f0-9]{64}$/)
+    expect(rowA?.code_hash).not.toBe(rowB?.code_hash)
+    expect(await a.redeem(code, 1_001)).toEqual({ ownerUserId: 'member-a' })
+    expect(await a.redeem(code, 1_001)).toBeUndefined()
+    expect(await b.peek(code, 1_001)).toEqual({ ownerUserId: 'member-b' })
+    expect(await b.redeem(code, 1_001)).toEqual({ ownerUserId: 'member-b' })
+  })
+
   it('holds only the SHA-256 of the code, the grant and the times', async () => {
     const p = new PairingManager({
       store,
