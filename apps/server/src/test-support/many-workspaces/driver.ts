@@ -54,7 +54,7 @@ import {
   type SessionRunCommandBody,
 } from '@podium/protocol/daemon'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
-import { createTRPCClient, httpBatchLink } from '@trpc/client'
+import { createTRPCClient, httpBatchLink, type TRPCClientError } from '@trpc/client'
 import WebSocket from 'ws'
 import { TerminalInputQueue } from '../../../../../packages/client-core/src/socket-transport/terminal-input-queue'
 import type { AppRouter } from '../../router'
@@ -1252,12 +1252,22 @@ export class FakeClient {
         value: answer,
       }
     } catch (error) {
-      const data = (error as { data?: { code?: string; httpStatus?: number } }).data
-      const text = (error as Error).message
+      const failure = error as TRPCClientError<AppRouter>
+      const data = failure.data
+      const response = failure.meta?.response as Response | undefined
+      const body = failure.meta?.responseJSON
+      // The workspace edge and router can refuse before tRPC runs. Its client calls
+      // that a transform failure; keep the HTTP answer instead of reporting status 0.
+      const refusal =
+        !data && body !== null && typeof body === 'object' && 'error' in body &&
+        typeof body.error === 'string'
+          ? body.error
+          : undefined
+      const text = refusal === undefined ? failure.message : JSON.stringify(body)
       return {
         ok: false,
-        status: data?.httpStatus ?? 0,
-        code: data?.code ?? 'UNKNOWN',
+        status: data?.httpStatus ?? response?.status ?? 0,
+        code: data?.code ?? refusal ?? 'UNKNOWN',
         text: text.slice(0, 400),
         foreign: this.foreignIn(text, as.sent),
         full: text,
