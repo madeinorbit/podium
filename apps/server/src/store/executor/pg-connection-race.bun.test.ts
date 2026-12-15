@@ -135,35 +135,50 @@ for (const [build, factory] of [
         let settled = 0
         let batch: Promise<PromiseSettledResult<unknown>[]> | undefined
         const run = async (reserved: Pick<typeof sql, 'unsafe'>) => {
-          batch = Promise.allSettled([1, 2, 3].map((value) =>
-            reserved.unsafe(`SELECT $1::int AS value_${value}`, [value]).execute().finally(() => {
-              settled += 1
-            }),
-          ))
+          batch = Promise.allSettled(
+            [1, 2, 3].map((value) =>
+              reserved
+                .unsafe(`SELECT $1::int AS value_${value}`, [value], { prepare: true })
+                .execute()
+                .finally(() => {
+                  settled += 1
+                }),
+            ),
+          )
           return await batch
         }
         try {
-          const interrupted = kind === 'reserve'
-            ? sql.reserve().then(run)
-            : sql.begin(run)
+          const interrupted = kind === 'reserve' ? sql.reserve().then(run) : sql.begin(run)
           void interrupted.catch(() => {})
           await until(() => (sockets[0]?.writes.length ?? 0) > 0, 'the startup flush')
           const first = sockets[0] as (typeof sockets)[number]
           first.socket.emit('data', ready)
+          if (kind === 'reserve') first.socket.emit('drain')
           if (kind === 'begin') {
-            await until(() => first.writes.some((wire) => wire.includes(Buffer.from('begin '))), 'BEGIN')
-            first.socket.emit('data', Buffer.concat([
-              Buffer.from([67, 0, 0, 0, 10]), Buffer.from('BEGIN\0'), ready,
-            ]))
+            await until(
+              () => first.writes.some((wire) => wire.includes(Buffer.from('begin '))),
+              'BEGIN',
+            )
+            first.socket.emit(
+              'data',
+              Buffer.concat([Buffer.from([67, 0, 0, 0, 10]), Buffer.from('BEGIN\0'), ready]),
+            )
           }
-          await until(() => first.writes.some((wire) => wire.includes(Buffer.from('value_1'))), 'Prepare')
+          await until(
+            () => first.writes.some((wire) => wire.includes(Buffer.from('value_1'))),
+            'Prepare',
+          )
           expect(first.writes.some((wire) => wire.includes(Buffer.from('value_2')))).toBe(false)
           first.socket.emit('close', false)
           await until(() => settled === 3, 'all three reserved queries to reject')
-          expect(await batch).toEqual([1, 2, 3].map(() => ({
-            status: 'rejected', reason: expect.objectContaining({ code: 'CONNECTION_CLOSED' }),
-          })))
-          if (kind === 'begin') await expect(interrupted).rejects.toMatchObject({ code: 'CONNECTION_CLOSED' })
+          expect(await batch).toEqual(
+            [1, 2, 3].map(() => ({
+              status: 'rejected',
+              reason: expect.objectContaining({ code: 'CONNECTION_CLOSED' }),
+            })),
+          )
+          if (kind === 'begin')
+            await expect(interrupted).rejects.toMatchObject({ code: 'CONNECTION_CLOSED' })
           else await interrupted
         } finally {
           await sql.end({ timeout: 0 })

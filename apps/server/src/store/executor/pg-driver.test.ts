@@ -319,60 +319,77 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
   }
 
   describe('connection loss during a prepared batch', () => {
-    it.each(['read', 'write'] as const)(
-      'settles a %s transaction and returns its lease after the backend is terminated',
-      async (lane) => {
-        const driver = createPgStoreDriver({ url, poolSize: 1 })
-        const session = await driver.open(lane)
-        try {
-          const pid = (await session.execute({
+    it.each([
+      'read',
+      'write',
+    ] as const)('settles a %s transaction and returns its lease after the backend is terminated', async (lane) => {
+      const driver = createPgStoreDriver({ url, poolSize: 1 })
+      const session = await driver.open(lane)
+      try {
+        const pid = (
+          await session.execute({
             sql: 'SELECT pg_backend_pid() AS pid',
             params: [],
             method: 'get',
             intent: 'read',
-          })).rows[0]?.pid as number
-          await session.begin(lane)
-          let settled = false
-          const batch = session.executeBatch([
+          })
+        ).rows[0]?.pid as number
+        await session.begin(lane)
+        let settled = false
+        const batch = session
+          .executeBatch([
             // A new parameterized query pauses postgres.js's reserved queue for Prepare.
             // Its following statement stays in that private queue when the backend dies.
             { sql: 'SELECT pg_sleep($1)', params: [30], method: 'all', intent: 'read' },
             { sql: 'SELECT $1::int AS answer', params: [42], method: 'all', intent: 'read' },
-          ]).then(
-            () => { settled = true; return undefined },
-            (error: unknown) => { settled = true; return error },
+          ])
+          .then(
+            () => {
+              settled = true
+              return undefined
+            },
+            (error: unknown) => {
+              settled = true
+              return error
+            },
           )
-          const deadline = Date.now() + 5_000
-          for (;;) {
-            const [backend] = await admin.unsafe<{ sleeping: boolean }>(
-              "SELECT wait_event = 'PgSleep' AS sleeping FROM pg_stat_activity WHERE pid = $1",
-              [pid],
-            )
-            if (backend?.sleeping) break
-            if (Date.now() >= deadline) throw new Error('the prepared batch never reached Postgres')
-            await new Promise((resolve) => setTimeout(resolve, 5))
-          }
-          await admin.unsafe('SELECT pg_terminate_backend($1)', [pid])
-          expect(await eventually(() => settled)).toBe(true)
-          expect(await batch).toBeInstanceOf(Error)
-          await session.rollback()
-          await session.close()
-
-          // A lost reservation must neither keep shutdown waiting nor release a successor's.
-          const next = await driver.open('read')
-          try {
-            expect((await next.execute({
-              sql: 'SELECT 1 AS one', params: [], method: 'all', intent: 'read',
-            })).rows).toEqual([{ one: 1 }])
-          } finally {
-            await next.close()
-          }
-        } finally {
-          await session.close()
-          await driver.close()
+        const deadline = Date.now() + 5_000
+        for (;;) {
+          const [backend] = await admin.unsafe<{ sleeping: boolean }>(
+            "SELECT wait_event = 'PgSleep' AS sleeping FROM pg_stat_activity WHERE pid = $1",
+            [pid],
+          )
+          if (backend?.sleeping) break
+          if (Date.now() >= deadline) throw new Error('the prepared batch never reached Postgres')
+          await new Promise((resolve) => setTimeout(resolve, 5))
         }
-      },
-    )
+        await admin.unsafe('SELECT pg_terminate_backend($1)', [pid])
+        expect(await eventually(() => settled)).toBe(true)
+        expect(await batch).toBeInstanceOf(Error)
+        await session.rollback()
+        await session.close()
+
+        // A lost reservation must neither keep shutdown waiting nor release a successor's.
+        const next = await driver.open('read')
+        try {
+          expect(
+            (
+              await next.execute({
+                sql: 'SELECT 1 AS one',
+                params: [],
+                method: 'all',
+                intent: 'read',
+              })
+            ).rows,
+          ).toEqual([{ one: 1 }])
+        } finally {
+          await next.close()
+        }
+      } finally {
+        await session.close()
+        await driver.close()
+      }
+    })
   })
 
   describe('round trips', () => {

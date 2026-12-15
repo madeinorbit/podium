@@ -34,3 +34,69 @@ diff --git a/src/connection.js b/src/connection.js
      socket.removeListener('data', data)
      socket.removeListener('connect', connected)
      idleTimer.cancel()
+diff --git a/cjs/src/index.js b/cjs/src/index.js
+--- a/cjs/src/index.js
++++ b/cjs/src/index.js
+@@ -215,6 +215,10 @@
+       ? c.execute(queue.shift())
+       : move(c, reserved)
+     c.reserved.release = true
++    c.reserved.reject = err => {
++      while (queue.length)
++        queue.shift().reject(err)
++    }
+ 
+     const sql = Sql(handler)
+     sql.release = () => {
+@@ -302,6 +306,10 @@
+       c.reserved = () => queries.length
+         ? c.execute(queries.shift())
+         : move(c, reserved)
++      c.reserved.reject = err => {
++        while (queries.length)
++          queries.shift().reject(err)
++      }
+     }
+   }
+ 
+@@ -420,6 +428,7 @@
+ 
+   function onclose(c, e) {
+     move(c, closed)
++    c.reserved && c.reserved.reject(e)
+     c.reserved = null
+     c.onclose && (c.onclose(e), c.onclose = null)
+     options.onclose && options.onclose(c.id)
+diff --git a/src/index.js b/src/index.js
+--- a/src/index.js
++++ b/src/index.js
+@@ -215,6 +215,10 @@
+       ? c.execute(queue.shift())
+       : move(c, reserved)
+     c.reserved.release = true
++    c.reserved.reject = err => {
++      while (queue.length)
++        queue.shift().reject(err)
++    }
+ 
+     const sql = Sql(handler)
+     sql.release = () => {
+@@ -302,6 +306,10 @@
+       c.reserved = () => queries.length
+         ? c.execute(queries.shift())
+         : move(c, reserved)
++      c.reserved.reject = err => {
++        while (queries.length)
++          queries.shift().reject(err)
++      }
+     }
+   }
+ 
+@@ -420,6 +428,7 @@
+ 
+   function onclose(c, e) {
+     move(c, closed)
++    c.reserved && c.reserved.reject(e)
+     c.reserved = null
+     c.onclose && (c.onclose(e), c.onclose = null)
+     options.onclose && options.onclose(c.id)
