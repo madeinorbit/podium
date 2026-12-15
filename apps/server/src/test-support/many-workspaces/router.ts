@@ -14,9 +14,9 @@
  *   on first use with the least loaded process (fewest entries); a dial that is refused admission
  *   leaves no entry it made; an entry whose load is queued (`503 workspace_loading`) is kept.
  * - R6, the answers. `workspace_held_elsewhere` (503 body, or close code 4504) corrects the entry
- *   to the holder its body names (each process's holder id is read from its `/version`; for a
- *   4504 close, which names no holder, the router asks the same path as a plain request, whose
- *   503 body does); `workspace_moving` and close code 4503 reassign the workspace to another
+ *   to the holder its body or close reason names (each process's holder id is read from its
+ *   operator diagnostics); a bare 4504 from an older process is probed as a plain request.
+ *   `workspace_moving` and close code 4503 reassign the workspace to another
  *   process for its next dial; `server_at_capacity` assigns a NEW workspace elsewhere; every other
  *   answer is passed on as it is.
  * - Every other HTTP path goes to the `api` processes in round robin, never sticky; `/feed` goes
@@ -98,7 +98,7 @@ interface SocketData {
   /** Whether this dial made the table entry (and must remove it if it is refused). */
   madeEntry: boolean
   admitted: boolean
-  /** The dial as sent upstream (path, query, headers): a 4504 is asked again with it. */
+  /** The dial as sent upstream, for a bare 4504 from an older process. */
   dial: { url: string; headers: Record<string, string> }
   /** The table correction of a close that came before the caller's socket opened. */
   corrected?: Promise<void>
@@ -381,8 +381,28 @@ export class TestRouter {
       return
     }
     if (code === 4504) {
-      // The close names no holder: the same dial as a plain request (the caller's own
-      // credential, so it passes admission and reaches the live hold) answers with its id.
+      try {
+        const hint = JSON.parse(reason) as { reason?: unknown; holder?: unknown } | null
+        if (
+          hint &&
+          (hint.reason === 'workspace_held_elsewhere' || hint.reason === 'holder_not_answering') &&
+          typeof hint.holder === 'string' &&
+          hint.holder.length > 0
+        ) {
+          this.applyAnswer(
+            workspaceId,
+            target,
+            false,
+            503,
+            JSON.stringify({ error: 'workspace_held_elsewhere', holder: hint.holder }),
+          )
+          return
+        }
+      } catch {
+        // A bare close reason has no JSON holder hint.
+      }
+      // LEGACY(remove-after: 2027-01): probe servers predating holder hints in 4504 closes.
+      // A client credential in the same plain request reaches the hold; a daemon's cannot.
       const machine = this.machineByName(target)
       if (!machine) return
       const url = new URL(data.dial.url)

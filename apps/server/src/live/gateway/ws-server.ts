@@ -402,9 +402,12 @@ function stateCloseOf(response: Response): { code: number; reason: string } | un
   return undefined
 }
 
-/** The close of a socket whose workspace another process holds: 4504, with the reason. */
+/** 4504 names the holder even when admission required a daemon's first frame. */
 function heldElsewhereClose(held: HeldElsewhere): { code: number; reason: string } {
-  return { code: WORKSPACE_HELD_ELSEWHERE_CLOSE.code, reason: held.reason }
+  return {
+    code: WORKSPACE_HELD_ELSEWHERE_CLOSE.code,
+    reason: JSON.stringify({ reason: held.reason, holder: held.holder }),
+  }
 }
 
 async function holdIn<C>(

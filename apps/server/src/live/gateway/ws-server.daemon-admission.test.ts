@@ -14,6 +14,7 @@ import { MAX_PENDING_DAEMONS_PER_WORKSPACE } from '../../gateway/pending-daemon-
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { bindToRegistry, registryHosts } from '../../test-support/ws-binding'
+import { HostRefusal } from '../../workspace-host'
 import { SessionRegistry } from '../relay'
 import { attachWebSockets, type WsHandle } from './ws-server'
 
@@ -194,6 +195,29 @@ describe('daemon socket admission', () => {
 })
 
 describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
+  it.each([
+    'workspace_held_elsewhere',
+    'holder_not_answering',
+  ] as const)('names the holder on %s only after the machine proves its key', async (reason) => {
+    const { open, prove, liveAcquire } = await start({ keypair: true })
+    const holder = 'c0a49a66-1022-4c98-9fef-cdfac7e6fb7a'
+    const closeReason = JSON.stringify({ reason, holder })
+    liveAcquire.mockRejectedValue(
+      new HostRefusal('workspace_held_elsewhere', store!.workspaceId, {
+        heldElsewhere: { reason, holder },
+      }),
+    )
+    const link = await open(path)
+    link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
+    await vi.waitFor(() => expect(link.sent[0]?.type).toBe('machineChallenge'))
+    expect(liveAcquire).not.toHaveBeenCalled()
+    expect(link.native.close).not.toHaveBeenCalled()
+    prove(link, link.sent[0] as unknown as MachineChallenge)
+    await vi.waitFor(() => expect(link.native.close).toHaveBeenCalledWith(4504, closeReason))
+    expect(Buffer.byteLength(closeReason)).toBeLessThanOrEqual(123)
+    expect(link.sent.some((frame) => frame.type === 'peerHelloOk')).toBe(false)
+  })
+
   it('refuses a wrong key before any live hold and reuses a valid challenge without another round trip', async () => {
     const { open, prove, liveAcquire, refusal, daemons } = await start({ keypair: true })
     const bad = await open(path)

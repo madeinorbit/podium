@@ -334,7 +334,8 @@ test.each(
 
     // A client app's socket: accepted and closed with 4504.
     const client = await clientDial(cluster, M2, owner.cookie)
-    expect(client).toEqual({ closed: { code: 4504, reason: 'workspace_held_elsewhere' } })
+    const heldReason = JSON.stringify({ reason: 'workspace_held_elsewhere', holder: m1 })
+    expect(client).toEqual({ closed: { code: 4504, reason: heldReason } })
     // The same dial as a plain request: the 503 and its body.
     const route = cluster.routeIn(M2, A, owner.cookie)
     const plain = await fetch(route.clientSocketUrl.replace(/^ws/, 'http'), {
@@ -344,7 +345,7 @@ test.each(
     expect(await plain.json()).toEqual({ error: 'workspace_held_elsewhere', holder: m1 })
     // A daemon's dial: 4504 after its first frame was admitted.
     const dial = await daemonDial(cluster, M2, daemon)
-    expect('refused' in dial && dial.refused).toContain('(4504 workspace_held_elsewhere)')
+    expect('refused' in dial && dial.refused).toContain(`(4504 ${heldReason})`)
 
     const after = await processOf(cluster, M2)
     expect(after.liveHost?.loads).toBe(before?.loads)
@@ -447,7 +448,12 @@ test.each(
     const m1 = (await processOf(cluster, M1)).holderId
     // No `machine_links` row: the live-holder mark alone names M1 (design 5.3's second gap).
     const refused = await clientDial(cluster, M2, owner.cookie)
-    expect(refused).toEqual({ closed: { code: 4504, reason: 'workspace_held_elsewhere' } })
+    expect(refused).toEqual({
+      closed: {
+        code: 4504,
+        reason: JSON.stringify({ reason: 'workspace_held_elsewhere', holder: m1 }),
+      },
+    })
     const route = cluster.routeIn(M2, A, owner.cookie)
     const plain = await fetch(route.clientSocketUrl.replace(/^ws/, 'http'), {
       headers: route.clientHeaders,
@@ -542,6 +548,8 @@ test('pg: a stall: 10 s of SIGSTOP on M1 is refused 4504 holder_not_answering; 3
     const effect = await runningEffect(cluster, daemon.machineId)
     const m1 = (await processOf(cluster, M1)).holderId
     const m2Loads = (await processOf(cluster, M2)).liveHost?.loads ?? 0
+    const timeoutReason = JSON.stringify({ reason: 'holder_not_answering', holder: m1 })
+    const heldReason = JSON.stringify({ reason: 'workspace_held_elsewhere', holder: m1 })
 
     // A STALL OF 10 SECONDS: refused, nothing loaded on M2. M1 is stopped once its writes of the
     // run settled: a process stopped inside a transaction holds the workspace's write lock, and
@@ -556,18 +564,18 @@ test('pg: a stall: 10 s of SIGSTOP on M1 is refused 4504 holder_not_answering; 3
       if (!('refused' in dial)) throw new Error('M2 took A over during a 10 s stall')
       refusals.push(dial.refused)
       const client = await clientDial(cluster, M2, owner.cookie)
-      expect(client).toEqual({ closed: { code: 4504, reason: 'holder_not_answering' } })
+      expect(client).toEqual({ closed: { code: 4504, reason: timeoutReason } })
     }
     await delay(Math.max(0, 10_000 - (Date.now() - short)))
     process.kill(pid, 'SIGCONT')
     stopped = false
     console.log(`[POD-8180] stall 10 s: ${refusals.length} daemon dials: ${refusals.join(' | ')}`)
     expect(refusals.length).toBeGreaterThan(0)
-    for (const refusal of refusals) expect(refusal).toContain('(4504 holder_not_answering)')
+    for (const refusal of refusals) expect(refusal).toContain(`(4504 ${timeoutReason})`)
     // M1 answers again and still holds A: the next dial is refused as held, which also clears
     // M2's memory of the timeouts.
     const after = await daemonDial(cluster, M2, daemon)
-    expect('refused' in after && after.refused).toContain('(4504 workspace_held_elsewhere)')
+    expect('refused' in after && after.refused).toContain(`(4504 ${heldReason})`)
     expect((await hostsOf(cluster, M1)).live?.ids).toEqual([A])
     expect((await processOf(cluster, M2)).liveHost?.loads).toBe(m2Loads)
     // The run stayed M1's: one attempt (its scan may have timed out on M1 meanwhile).
@@ -594,7 +602,7 @@ test('pg: a stall: 10 s of SIGSTOP on M1 is refused 4504 holder_not_answering; 3
         dials.push({ start, end, outcome: 'linked' })
       } else {
         dials.push({ start, end, outcome: dial.refused })
-        if (!dial.refused.includes('(4504 holder_not_answering)'))
+        if (!dial.refused.includes(`(4504 ${timeoutReason})`))
           console.log(
             `[POD-8180] stall 35 s: a dial ended otherwise; M2's log:\n${cluster.output(M2)}`,
           )

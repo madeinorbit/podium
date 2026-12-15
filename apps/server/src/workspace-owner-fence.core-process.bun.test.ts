@@ -194,7 +194,13 @@ test.each(
     const winner = opened[0] as number
     const loser = winner === M1 ? M2 : M1
     expect(dials.flatMap((dial) => ('closed' in dial ? [dial.closed] : []))).toEqual([
-      { code: 4504, reason: 'workspace_held_elsewhere' },
+      {
+        code: 4504,
+        reason: JSON.stringify({
+          reason: 'workspace_held_elsewhere',
+          holder: await holderIdOf(cluster, winner),
+        }),
+      },
     ])
     expect((await hostsOf(cluster, winner)).live?.ids).toEqual([A])
     expect((await hostsOf(cluster, loser)).live?.ids).toEqual([])

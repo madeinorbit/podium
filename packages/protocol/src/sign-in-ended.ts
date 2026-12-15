@@ -24,7 +24,11 @@ export type SignInEndedClose = (typeof SIGN_IN_ENDED_CLOSE)[keyof typeof SIGN_IN
  */
 /** The process stopped serving the workspace (it stops, a limit, a move): redial. */
 export const WORKSPACE_MOVED_CLOSE = { code: 4503, reason: 'workspace_moved' } as const
-/** Another process holds the workspace's live traffic: redial, the router corrects itself. */
+/**
+ * Another process holds the workspace's live traffic: redial, the router corrects itself.
+ * The close reason is JSON `{ reason, holder }`: `reason` is `workspace_held_elsewhere` or
+ * `holder_not_answering`, and `holder` is the process's UUID. Both fit the 123-byte limit.
+ */
 export const WORKSPACE_HELD_ELSEWHERE_CLOSE = {
   code: 4504,
   reason: 'workspace_held_elsewhere',
