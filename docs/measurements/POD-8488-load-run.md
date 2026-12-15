@@ -13,8 +13,9 @@ before launch. Run on 2026-12-15 at `8dfd156288` (base `integrate/6951-cloud-hos
   prompts, 1,996 mails, 200 automations started, and 90,391 machine reports saved. 0 missing.
 - **Every active workspace was served again** after every disruption: both machines linked,
   three client apps attached, three feeds open. It took 0.02 s after an api deploy, 2 s after a
-  Sync deploy, 1 to 7 s after a machine deploy, 7 s after a `kill -9` and 10 s after the
-  Postgres restart.
+  Sync deploy, 1 to 7 s after a machine deploy, and 7 s after a `kill -9`. The Postgres
+  restart took 31.7 s from initiation to confirmed recovery, including detection and
+  replacement of crashed processes.
 - **Steady state, 50 active of 500 workspaces:** keystroke echo p50 6.3 / p95 24.6 / p99 184 ms;
   prompt accept to daemon receipt p50 190 / p95 507 ms; Sync delivery p50 5 / p95 13 / p99 35 ms
   from the api's answer. Each machine process carried 17 active workspaces at 43 % of a core.
@@ -82,9 +83,9 @@ random point of the timeline. Mean ≈ 1.2 KB/s per attached session.
 
 **Phases.** Setup, 2 min warm-up, **60 min steady state** (`pg_stat_statements` reset at its
 start), then a 2 min write burst through the api pool (100 closed-loop writers: issue writes
-and renames) with the wake-up signal on, then 2 min with it off (process-hooks.ts drops every
-`NOTIFY`; readers fall back to their polls), 1 min recovery, then the disruptions with 2 min of
-settling after each: a **rolling deploy** of the api, Sync, worker and machine pools in turn
+and renames) with the wake-up signal on, then 2 min with it off (process-hooks.ts suppresses
+wake-up sends and readers fall back to their polls), 1 min recovery, then the disruptions
+with 2 min of settling after each: a **rolling deploy** of the api, Sync, worker and machine pools in turn
 (a new process, then the old one stopped with SIGTERM and dropped from the router once gone),
 a **`kill -9`** of the machine process holding the most active workspaces (then a replacement),
 and a **Postgres restart** (`docker restart`: fast shutdown, every connection ends, as at a
@@ -117,7 +118,11 @@ would, and recorded.
 **The ledger.** Every write the driver had confirmed is read back from the database at the end:
 session names, issue titles and comment counts, each machine's saved report position
 (`machine_report_heads.saved_through`), the `messages` row of every prompt and mail, and an
-`automation_runs` row with outcome `spawned` for every automation due.
+`automation_runs` row with outcome `spawned` for each automation due at least two minutes
+before the run ended (all 200 scheduled for this run). The readback checks durable state at
+the end of the run. For mutable names and titles, it accepts the last confirmed value or a
+later attempted value that superseded it. Comments are checked by count per issue, and
+machine reports by the saved position per machine.
 
 ## Steady state (60 minutes, 50 active and 450 idle workspaces)
 
@@ -186,6 +191,9 @@ for 60 minutes):
 - **Per idle workspace: 4.3** (max 48). All 450 idle workspaces had some: housekeeping jobs.
 - Loop time per active workspace: 395 ms a minute.
 
+These are workspace-attributed statements from the operator route. The Postgres total above
+comes from the database-wide counter.
+
 **Where the statements go** (`pg_stat_statements` over the hour):
 
 | Statement | Calls | Total time | Mean |
@@ -197,22 +205,24 @@ for 60 minutes):
 | Machine row read (keystroke authorization) | 776,106 | 68 s | 0.09 ms |
 | `podium_events` insert | 25,018 | 14 s | 0.57 ms |
 
-Two statements per keystroke, about 512 a minute per active workspace, are **43 % of every
-statement**. They make up 6 % of statement time. The `sync_feed` fence is 85 % of statement
-time, and most of that is waiting for the workspace's row lock. Each write transaction of a
-workspace takes that lock, so a workspace's writes run one at a time (docs/workspace-write-lock.md).
-At a 14 ms mean hold, one workspace can commit about 70 write transactions a second. The
-active workspaces here used about 16.
+Two statements per keystroke, about 512 a minute per active workspace, are **43 % of the
+statements attributed to active workspaces**. They make up about 6 % of statement time.
+The `sync_feed` fence is 85 % of statement time. Each write transaction of a workspace takes
+that row lock, so a workspace's writes run one at a time (docs/workspace-write-lock.md).
+The active workspaces here averaged about 16 commits a second. The fence statement timing
+includes time waiting to acquire the lock. A throughput cap would require measuring lock hold time.
 
 ## Write throughput with the wake-up signal on and off
 
 For 120 s per arm, 100 closed-loop writers (issue writes and renames) ran through the api pool
-on top of the steady load. "Off" means no `NOTIFY` was sent at all: 20,219 sends were dropped,
-and readers relied on their polls (5 s for wake-ups, 3 s for the job runner).
+on top of the steady load. In the off arm, the harness dropped 20,219 wake-up sends at the
+transport. Readers relied on their polls (5 s for wake-ups, 3 s for the job runner). The
+database-wide sampled rate of statements calling `pg_notify` was 3.1/s during that phase.
 
 | Figure | Signal on | Signal off |
 | --- | --- | --- |
 | Confirmed writes a second | **114.6** | **133.4** |
+| Failed burst writes | 0 | 0 |
 | Write send → answer p50 / p95 (ms) | 857 / 1,258 | 742 / 1,092 |
 | Sync delivery from the answer p50 / p95 (ms) | 7 / 21 | 2,717 / 4,873 |
 | Prompt accept → daemon receipt p50 / p95 (ms) | 1,256 / 1,854 | 3,369 / 5,905 |
@@ -226,28 +236,34 @@ In both arms the ceiling was the **two api processes**, which were saturated. Po
 it used about half of its 4 cores. Turning the signal off raises throughput by 16 %, because
 nothing is sent and nothing reads after a wake-up. The price is delivery latency: Sync deliveries
 and prompts wait for the next poll, seconds instead of milliseconds. So the signal is worth
-keeping. Its loss degrades latency, not correctness: the ledger shows no write lost.
+keeping. The ledger found no missing confirmed writes for the run.
 
 ## The disruptions, and what each client app saw
 
-Every phase lasted until 2 minutes after its last step. The client view counts are for the 50
-workspaces' 150 client apps and 100 machines.
+Every phase lasted until 2 minutes after its last step. The client view counts aggregate socket,
+feed and API events across the 50 workspaces' 150 simulated client apps and 100 simulated machines.
 
 | Disruption | Steps | All served again | What the client apps saw |
 | --- | --- | --- | --- |
-| **Rolling deploy, api** | each: new process up in 1.8–2.0 s, old one stopped in 0.4 s | 9–20 ms | Nothing: no close, no failed call (472 calls). Echo p99 27 ms. |
+| **Rolling deploy, api** | each: new process up in 1.8–2.0 s, old one stopped in 0.4 s | 9–20 ms after old process stopped | Connections stayed open and all 472 API calls succeeded. Echo p99 27 ms. |
 | **Rolling deploy, Sync** | stop 10.0 s each (drain) | 2.0 s | 188 feed closes `1012 service_restart`, all 188 resumed by position (`feedResume`, no full reload) and healed over `/sync/delta`. 80 dials refused `503 server_stopping` meanwhile (the test router drops a process only once it has exited), retried. Sync p99 518 ms, max 3.1 s. No keystroke lost. |
-| **Rolling deploy, worker** | stop 0.2–0.3 s | 4 ms | Nothing. Job lag max 1.0 s. |
+| **Rolling deploy, worker** | stop 0.2–0.3 s | 4 ms | Connections stayed open and all 470 API calls succeeded. Job lag max 1.0 s. |
 | **Rolling deploy, machine** | stop 0.5–5.5 s each | 1.0–7.0 s | 153 client and 102 machine closes `4503 workspace_moved`, every one redialled and served by the new holder. **141 keystrokes lost** (sent, never echoed) and 748 not sent while detached (POD-8890). Echo p99 1.4 s. Prompt p99 5.4 s. No api failure. |
 | **`kill -9` of a machine process** (17 active workspaces on it) | then a replacement | 7.0 s | 51 client and 34 machine closes `1006`, all back on another process. **21 keystrokes lost**, 229 not sent. Echo p99 365 ms. No api failure, no ledger loss. |
-| **Postgres restart** (fast shutdown, 4.3 s) | 5 of 9 processes crashed and were started again (POD-8861) | 10.0 s | 150 client, 150 feed and 100 machine closes `1006`. 900 failed opens (`502 upstream_unreachable`) and 3,105 failed feed dials while the crashed processes were down. 52 api calls failed (Postgres down). Feeds resumed by position and healed (159 heals). **214 keystrokes lost**, 5,808 not sent. Prompt p95 16.7 s, max 30 s. Sync p95 10.3 s. No ledger loss. |
+| **Postgres restart** (fast shutdown, 4.3 s) | 5 of 9 processes crashed (1 api, 2 Sync, 2 machine) and were started again (POD-8861) | 31.7 s from restart initiation, including 10.0 s after the replacement processes were routed back in | 150 client, 150 feed and 100 machine closes `1006`. 900 failed opens (`502 upstream_unreachable`) and 3,105 failed feed dials while the crashed processes were down. 52 api calls failed during the phase. Feeds resumed by position and healed (159 heals). **214 keystrokes lost**, 5,808 not sent. Prompt p95 16.7 s, max 30 s. Sync p95 10.3 s. No ledger loss. |
 
-The Postgres restart crashed processes in every run: 7 of 9, 5 of 9, 4 of 9 and 5 of 9. Only
-the first smoke lost none. The cause is an uncaught `TypeError` in postgres.js 3.4.7 `nextWrite`
-after a connection closes (POD-8861). With the restart policy the platform has, every pool
-recovered within 10 s. Without it, the run's second smoke stayed down for good. A Postgres
-failover is the case where PlanetScale says connections drop on both ports
-(podium-cloud `docs/planetscale-postgres.md`).
+The missed Sync deliveries tracked in POD-8889 also occurred during each disruption phase.
+The driver counted 27 during the api deploy, 8 during the Sync deploy, 5 during the worker
+deploy, 12 during the machine deploy, 10 around the machine kill, and 14 around the Postgres
+restart. These are counts of deliveries to individual feeds.
+
+The Postgres restart crashed 7 of 9, 5 of 9, 4 of 9 and 5 of 9 processes in four runs. The
+first smoke recorded no process crashes. The cause is an uncaught `TypeError` in postgres.js
+3.4.7 `nextWrite` after a connection closes (POD-8861). The harness waited 10 s after the database restarted
+before replacing the crashed processes. Once the router included their replacements, every
+active workspace was served within about 10 s. Without process replacement, the run's second
+smoke stayed down. PlanetScale documents that connections drop on both ports during a
+Postgres failover (podium-cloud `docs/planetscale-postgres.md`).
 
 ## Recommended sizes
 
@@ -281,9 +297,10 @@ machine process at all.
   process. At these sizes 1,000 active workspaces need about 50 machine, 10 api, 6 Sync and 2–4
   worker processes, around 750 connections, so the pooled port (6432) is required. The
   `sync_feed` lock waits are per workspace and do not grow with the workspace count. Fixing
-  POD-8862 removes 43 % of statements, though only about 6 % of statement time, so it does not
-  change the core count much. Commit volume needs fast, durable disks (I/O was not measured
-  here). For scale: the configured `PS_5` (1/16 vCPU, podium-cloud `infra/platform.ts`) would
+  POD-8862 removes about 43 % of the statements attributed to active workspaces and about
+  6 % of statement time. The estimated core count is driven primarily by the remaining work.
+  Commit volume needs fast, durable disks. Disk I/O was outside the run's measurements.
+  At the measured CPU rate, the configured `PS_5` (1/16 vCPU, podium-cloud `infra/platform.ts`) would
   saturate before about 5 active workspaces.
 
 ## Cost per workspace (for the billing plan, POD-8430)
@@ -293,7 +310,7 @@ Per active workspace-hour at this load:
 | Resource | Use |
 | --- | --- |
 | Machine process CPU | 0.025 vCPU-hours (2.5 % of a core) |
-| Postgres CPU | 0.013 vCPU-hours, 71,000 statements, 59,000 commits |
+| Postgres CPU and activity | 0.013 vCPU-hours, 71,000 workspace-attributed statements, 59,000 commits |
 | Api CPU | 0.006 vCPU-hours |
 | Sync CPU | 0.002 vCPU-hours (3 feeds) |
 | Worker CPU | about 0.001 vCPU-hours |
@@ -315,7 +332,7 @@ provisioned workspaces.
 | About 0.5 % of changes never reach some open feeds within 60 s, and some arrive up to 63 s late | **POD-8889** (under POD-7696) |
 | Keystrokes typed during a machine handover are lost (141 per machine-pool deploy, 21 per kill, 214 per Postgres restart) | **POD-8890** (under POD-7696) |
 | Job lag reads about 1.8 × 10¹² ms for rows due at once (`due_at = 0`) | **POD-8891** (under POD-7696) |
-| 52 api calls failed during the Postgres restart | Explained: Postgres was down for 4.3 s. Each client app got an error answer, and nothing was confirmed and lost. |
+| 52 api calls failed during the Postgres restart | The phase included a 4.3 s Postgres restart and the crash and replacement of one api process. The driver recorded errors for these calls. The ledger found no missing confirmed writes. |
 | 80 feed dials refused `503 server_stopping` during the Sync deploy | Explained: the test router keeps a stopping process in its pool until it exits. Each dial was retried on the other process within the 2 s it took to serve every feed. |
 | 900 failed opens and 3,105 failed feed dials at the Postgres restart | Explained by POD-8861: the crashed processes were unreachable until started again. |
 | 4503 and 1006 closes in the machine disruptions | Expected: the workspace moved, or its process died. Every one was redialled and served. |
