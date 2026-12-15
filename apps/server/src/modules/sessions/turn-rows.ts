@@ -57,6 +57,7 @@ import { runCommandId } from './run-command'
 import { createRunCommand } from './run-request'
 import type { ColumnWriter, SessionColumnWrites } from './session-column-writes'
 import { liveSessionRow } from './session-gate-rows'
+import { SESSION_LAUNCH_KIND, SessionLaunchInput } from './session-launch-kind'
 
 const log = createLogger('server:turn-rows')
 
@@ -257,21 +258,45 @@ export async function retractTurnOnRows(
   sessionId: SessionId,
   sourceMessageId: string,
 ): Promise<QueuedRetract> {
-  const session = await liveSessionRow(parts.store, sessionId)
-  if (session === undefined) return 'not-queued'
-  const row = (await parts.store.sync.listQueuedMessages(sessionId)).find(
-    (entry) => entry.sourceMessageId === sourceMessageId,
-  )
-  if (row === undefined) return 'not-queued'
-  const outcome = await withdrawQueuedRow(
-    parts.store,
-    { id: sessionId, machineId: session.machineId },
-    inboxRowOf(row),
-    { now: parts.now() },
-  )
-  if (outcome === 'waiting') return 'waiting'
-  await parts.withdrawn(sourceMessageId)
-  return 'cancelled'
+  return await parts.store.transact(async (): Promise<QueuedRetract> => {
+    const session = await parts.store.sessions.getSession(sessionId)
+    if (session?.deletedAt) return 'not-queued'
+    if (session === undefined) {
+      // A wake's launch owns its message before the session and its first queue row
+      // exist. The launch, absence of the session, and withdrawal share the write lock:
+      // a concurrent start either sees the retract or commits its row before this read.
+      const launch = await parts.store.effects.newestOnTarget(
+        SESSION_LAUNCH_KIND,
+        { kind: 'session', id: sessionId },
+        'active',
+      )
+      const input = launch === undefined ? undefined : SessionLaunchInput.safeParse(launch.input)
+      if (!input?.success || input.data.spawnAgent?.wakeMessageId !== sourceMessageId)
+        return 'not-queued'
+      const message = await parts.store.messages.getMessage(sourceMessageId)
+      if (
+        message?.deliveryStatus !== 'dispatched' ||
+        message.deliveredTo !== sessionId ||
+        !message.retractRequestedAt
+      )
+        return 'not-queued'
+      await parts.withdrawn(sourceMessageId)
+      return 'cancelled'
+    }
+    const row = (await parts.store.sync.listQueuedMessages(sessionId)).find(
+      (entry) => entry.sourceMessageId === sourceMessageId,
+    )
+    if (row === undefined) return 'not-queued'
+    const outcome = await withdrawQueuedRow(
+      parts.store,
+      { id: sessionId, machineId: session.machineId },
+      inboxRowOf(row),
+      { now: parts.now() },
+    )
+    if (outcome === 'waiting') return 'waiting'
+    await parts.withdrawn(sourceMessageId)
+    return 'cancelled'
+  })
 }
 
 /**

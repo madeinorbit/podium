@@ -185,6 +185,28 @@ export const sessionLaunchKind = defineEffectKind<SessionLaunchInput>({
   deadlineMs: null,
   // A start waits for the machine it names; one that names none, for any (POD-8365).
   machine: (input) => input.machineId,
+  // A pending wake never reaches the executor. Its cancellation and the message's end
+  // therefore belong to the request's transaction, including on an API-only process.
+  cancel: async (sync, record, ctx) => {
+    const input = SessionLaunchInput.safeParse(record.input)
+    const messageId = input.success ? input.data.spawnAgent?.wakeMessageId : undefined
+    if (messageId === undefined) return undefined
+    const answer = await sync.ledger.commit({
+      write: async (scope) => {
+        const cancelled = await ctx.store.effects.requestCancel(scope, record.id, Date.now())
+        if (cancelled?.status === 'cancelled') {
+          await ctx.services.messages.onWakeSpawnFailed(
+            messageId,
+            record.target.id as SessionId,
+            'its start was cancelled',
+            sync.ledger,
+          )
+        }
+        return cancelled
+      },
+    })
+    return answer.result
+  },
   target: async (target, principal, ctx) => {
     if (principal.kind === 'system' || target.kind !== 'session') return undefined
     if (!NewSessionId.safeParse(target.id).success) return undefined

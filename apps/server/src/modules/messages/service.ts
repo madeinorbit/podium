@@ -2357,9 +2357,12 @@ export class MessageDeliveryService {
    *  typed — the daemon holding it said so, or no daemon ever had it
    *  (POD-4776). The only move to `cancelled` a queued message makes. A row
    *  that had already moved on (a late `dropped` replay) changes nothing. */
-  async onQueuedInputWithdrawn(messageId: string): Promise<void> {
+  async onQueuedInputWithdrawn(
+    messageId: string,
+    writer: MessageWriter = this.deps.writers.daemon,
+  ): Promise<void> {
     const outcome = await commitMessages(
-      this.deps.writers.daemon,
+      writer,
       async (scope) => await this.deps.messages.markCancelled(scope, messageId),
     )
     if (!moved(outcome)) return
@@ -2570,12 +2573,19 @@ export class MessageDeliveryService {
    * handed the message to the session it targets; its start calls this in its
    * own commit, after the session's row is written, and the message becomes the
    * session's first turn, rendered for it with its context, as any hand-on.
-   * A message handed elsewhere or ended meanwhile is left alone. Answers why the
+   * A message handed elsewhere, ended or retracted meanwhile refuses the start,
+   * so no session or run can commit without its waking turn. Answers why the
    * queue refused it, or undefined.
    */
   async handOnToSpawned(messageId: string, sessionId: SessionId): Promise<string | undefined> {
     const message = await this.deps.messages.getMessage(messageId)
-    if (message?.deliveryStatus !== 'dispatched' || message.deliveredTo !== sessionId) return
+    if (
+      message?.deliveryStatus !== 'dispatched' ||
+      message.deliveredTo !== sessionId ||
+      message.retractRequestedAt
+    ) {
+      return 'the waking message is no longer waiting for this session'
+    }
     const outcome = await this.injectAndMark(
       this.deps.writers.delivery,
       'queue',
@@ -2593,11 +2603,20 @@ export class MessageDeliveryService {
    * attention the in-request spawn's failure raised. A message no longer
    * handed to that session is left alone.
    */
-  async onWakeSpawnFailed(messageId: string, sessionId: SessionId, reason: string): Promise<void> {
+  async onWakeSpawnFailed(
+    messageId: string,
+    sessionId: SessionId,
+    reason: string,
+    writer: MessageWriter = this.deps.writers.delivery,
+  ): Promise<void> {
     const message = await this.deps.messages.getMessage(messageId)
     if (message?.deliveryStatus !== 'dispatched' || message.deliveredTo !== sessionId) return
+    if (message.retractRequestedAt) {
+      await this.onQueuedInputWithdrawn(messageId, writer)
+      return
+    }
     await this.needsAttention(message, `spawn-on-wake failed: ${reason}`)
-    await this.deadLetter(this.deps.writers.delivery, message, 'spawn-on-wake failed', {
+    await this.deadLetter(writer, message, 'spawn-on-wake failed', {
       notifySender: true,
       failure: {
         kind: 'never-typed',

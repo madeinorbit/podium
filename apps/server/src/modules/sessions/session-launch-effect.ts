@@ -128,6 +128,17 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     if (await sessionExists(sessionId)) {
       return { status: 'succeeded', result: { sessionId, output: 'already started' } }
     }
+    const wakeMessageId = input.spawnAgent?.wakeMessageId
+    if (wakeMessageId !== undefined) {
+      const message = await deps.services.messages.message(wakeMessageId)
+      if (
+        message?.deliveryStatus !== 'dispatched' ||
+        message.deliveredTo !== sessionId ||
+        message.retractRequestedAt
+      ) {
+        return { status: 'cancelled' }
+      }
+    }
     const writer = await writerOf(record)
     if (!writer) return refused(NO_LONGER_ALLOWED)
     if (input.machineId !== undefined && !(await mayUse(record, input.machineId, writer.role))) {

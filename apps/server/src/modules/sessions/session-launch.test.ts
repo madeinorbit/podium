@@ -24,6 +24,7 @@ import {
 import { commandStatusText } from '@podium/protocol/command-status'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { failureNoticeId } from '../../message-ids'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
@@ -391,8 +392,16 @@ describe('a pending wake launch (POD-8401)', () => {
     expect(await o.store.messages.getMessage(messageId)).toMatchObject({
       deliveryStatus: 'failed',
       deliveredTo: sessionId,
-      failure: { kind: 'never-typed' },
     })
+    expect(await o.store.messages.getMessage(failureNoticeId(messageId))).not.toBeNull()
+    appliedReply(await submit(o, envelope('effects.cancel', { id: launch.id }, 'cancel-again')))
+    expect(
+      await o.store.events.listEventsSince(0, {
+        kinds: ['message.dead_letter'],
+        subject: messageId,
+        limit: 10,
+      }),
+    ).toHaveLength(1)
     await reattach(o)
     await settledEffects(o.store, o.reg.live.effects.runner)
     expect(await o.store.sessions.getSession(sessionId)).toBeUndefined()
@@ -410,11 +419,42 @@ describe('a pending wake launch (POD-8401)', () => {
       deliveryStatus: 'cancelled',
     })
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
-    expect(
-      runCommandsSent(o.daemon, sessionId).some((frame) =>
-        JSON.stringify(frame).includes('Do not lose or requeue this wake'),
-      ),
-    ).toBe(false)
+    expect(await o.store.sessions.getSession(sessionId)).toBeUndefined()
+    expect(await o.store.machineCommands.get(firstStartRunId(sessionId))).toBeUndefined()
+    expect(spawns(o, sessionId)).toEqual([])
+  })
+
+  it('a retract after the executor starts still prevents the first turn and session from committing', async () => {
+    const { o, messageId, sessionId, launch } = await pendingWake()
+    const create = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => { release = resolve })
+    let reached!: () => void
+    const atStart = new Promise<void>((resolve) => { reached = resolve })
+    const paused = vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementation(async (input) => {
+      reached()
+      await waiting
+      return await create(input)
+    })
+    try {
+      await reattach(o)
+      await atStart
+      expect(await effectOf(o, launch.id)).toMatchObject({ status: 'running' })
+      expect(await o.call.messages.cancel({ id: messageId })).toMatchObject({
+        deliveryStatus: 'cancelled',
+      })
+    } finally {
+      release()
+      paused.mockRestore()
+    }
+    await settled(o, launch.id)
+    expect(await o.store.messages.getMessage(messageId)).toMatchObject({
+      deliveryStatus: 'cancelled',
+    })
+    expect(await o.store.sessions.getSession(sessionId)).toBeUndefined()
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(await o.store.machineCommands.get(firstStartRunId(sessionId))).toBeUndefined()
+    expect(spawns(o, sessionId)).toEqual([])
   })
 })
 
