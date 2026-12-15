@@ -15,10 +15,10 @@ const writer = { ...fixtureCommitWriter(), capture: async () => [] }
 const stamp = '2026-09-01T12:00:00.000Z'
 const offer = { message: 'Ready to review', actions: [], createdAt: stamp }
 const sessionId = asSessionId('offer-session')
-const cleanups: (() => void)[] = []
-afterEach(() => {
+const cleanups: (() => void | Promise<void>)[] = []
+afterEach(async () => {
   vi.restoreAllMocks()
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 async function fixture() {
@@ -86,9 +86,8 @@ describe('async offer persistence', () => {
   it('leaves a replacement offer intact when an old stamp is dismissed', async () => {
     const { store } = await fixture()
     await store.sessions.setOffer(fixtureWriteScope(), sessionId, offer)
-    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, 'old-stamp')).toBe(
-      false,
-    )
+    const oldStamp = '2026-09-01T11:59:59.000Z'
+    expect(await store.sessions.dismissOffer(fixtureWriteScope(), sessionId, oldStamp)).toBe(false)
     expect(await store.sessions.offerCreatedAt(sessionId)).toBe(stamp)
   })
 
