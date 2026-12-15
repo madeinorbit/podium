@@ -1,7 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import { buildRecord, describeError, RESERVED_KEYS, serializeError, toNdjson } from './record'
+import { useHostedLogging } from './scrub'
 
 describe('serializeError', () => {
+  it.each([
+    'error',
+    'forwarded',
+    'string',
+  ] as const)('drops bound parameters from a hosted %s and its stack', (shape) => {
+    const marker = 'private-logger-body-marker'
+    const message = `Failed query: insert into messages values ($1)\nparams: ${marker}\nmore content`
+    const error = new Error(message, { cause: new Error('unique constraint failed') })
+    const value =
+      shape === 'error'
+        ? error
+        : shape === 'string'
+          ? message
+          : { name: 'Error', message, stack: error.stack, cause: error.cause }
+    const release = useHostedLogging()
+    try {
+      expect(JSON.stringify(serializeError(value))).not.toContain(marker)
+      expect(describeError(new Error('job failed', { cause: value }))).not.toContain(marker)
+      if (shape !== 'string') {
+        expect(serializeError(value).cause?.message).toBe('unique constraint failed')
+      }
+    } finally {
+      release()
+    }
+  })
+
   it('keeps name, message and stack of a real Error', () => {
     const err = new TypeError('bad shape')
     const serialized = serializeError(err)

@@ -13,6 +13,8 @@
  * not a property and a green suite of happy paths would say exactly that.
  */
 
+import { describeError } from '@podium/logger'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testStoreEngine } from '../../test-support/pg-test-database'
 import { createBunSqliteDriver } from './bun-driver'
@@ -87,6 +89,29 @@ async function noteBodies(client: { all: (sql: string) => Promise<unknown[]> }):
   const rows = (await client.all(bodies)) as { body: string }[]
   return rows.map((row) => row.body)
 }
+
+describe('database error privacy', () => {
+  it.each([
+    'run',
+    'all',
+    'get',
+    'values',
+  ] as const)('keeps bound values out of a failing insert via %s', async (method) => {
+    const h = await open()
+    await h.db.run(placeholders('INSERT INTO notes (id, body) VALUES (?, ?)'), 1, 'kept')
+    const marker = 'private-database-body-marker'
+    const error: unknown = await h.executor.queries.rootDb[method](
+      sql`INSERT INTO notes (id, body) VALUES (${1}, ${marker}) RETURNING id`,
+    ).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(Error)
+    if (!(error instanceof Error)) throw new Error('the duplicate insert must fail')
+    expect(error.message).not.toContain(marker)
+    expect(error.stack).not.toContain(marker)
+    expect(describeError(error)).not.toContain(marker)
+    expect(describeError(error)).toMatch(/UNIQUE|duplicate key/i)
+    expect(await noteBodies(h.db)).toEqual(['kept'])
+  })
+})
 
 /**
  * Every transaction boundary in the log, checked for nesting. A second

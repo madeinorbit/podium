@@ -433,6 +433,34 @@ describe('a run', () => {
     expect(await database.jobs.due('worker', 10)).toEqual([])
   })
 
+  it.each([1, 2])('keeps bound values out of job errors with retry limit %s', async (limit) => {
+    const marker = 'private-job-body-marker'
+    await database.queries.rootDb.run(
+      sql`CREATE TABLE database_error_probe (id integer PRIMARY KEY, body text NOT NULL)`,
+    )
+    await database.queries.rootDb.run(
+      sql`INSERT INTO database_error_probe (id, body) VALUES (${1}, ${'kept'})`,
+    )
+    const kind = kinds.define({
+      kind: 'test.database-error',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      retry: { limit },
+      run: async () => {
+        await database.queries.rootDb.all(
+          sql`INSERT INTO database_error_probe (id, body) VALUES (${1}, ${marker}) RETURNING id`,
+        )
+        return 'done'
+      },
+    })
+    const result = await runJobNow(database, kinds, { kind: kind.kind })
+    expect(result?.outcome).toBe(limit === 1 ? 'parked' : 'failed')
+    const row = await database.jobs.get('', kind.kind, '')
+    expect(row?.lastError).toMatch(/UNIQUE|duplicate key/i)
+    expect(row?.lastError).not.toContain(marker)
+    expect(JSON.stringify(result)).not.toContain(marker)
+  })
+
   it('drops at its limit when the kind says so', async () => {
     kinds.define({
       kind: 'test.dropping',
