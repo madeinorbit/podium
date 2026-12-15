@@ -109,7 +109,10 @@ describe('repository query machine visibility', () => {
     })
   })
 
-  it.each(['use', 'manage'] as const)('a %s grant allows roots until it is revoked', async (verb) => {
+  it.each([
+    'use',
+    'manage',
+  ] as const)('a %s grant allows roots until it is revoked', async (verb) => {
     const { store, reader } = await fixture()
     await share(store, verb)
     await expectRoots(reader, [PRIVATE_PATH, READER_PATH])
@@ -145,10 +148,7 @@ describe('repository query machine visibility', () => {
       await store.repos.addRepo('/orphan/repository', asMachineId('unknown-machine'))
     })
     await expectRoots(caller(store, stranger), [])
-    expect(await caller(store, READER, 'admin').repos.list()).toEqual([
-      PRIVATE_PATH,
-      READER_PATH,
-    ])
+    expect(await caller(store, READER, 'admin').repos.list()).toEqual([PRIVATE_PATH, READER_PATH])
   })
 
   it('path inference chooses the longest authorized root', async () => {
@@ -162,36 +162,37 @@ describe('repository query machine visibility', () => {
     })
   })
 
-  it.each(['list', 'listDetailed', 'inferFromPath'] as const)(
-    '%s batches access reads as the machine and root counts grow',
-    async (query) => {
-      await expectConstantStatements(
-        {
-          name: `repos.${query}`,
-          sizes: [5, 50],
-          setup: async (size) => {
-            const f = await fixture()
-            await seedRows(f.store, async () => {
-              for (let i = 0; i < size; i++) {
-                const machine = asMachineId(`extra-machine-${i}`)
-                await addMachine(f.store, machine, i % 2 === 0 ? READER : OWNER)
-                await f.store.repos.addRepo(`/extra/repository-${i}`, machine)
-              }
-            })
-            return f
-          },
-          target: (f) => f.store,
-          run: async (f) =>
-            query === 'inferFromPath'
-              ? await f.reader.repos.inferFromPath({ path: `${READER_PATH}/src` })
-              : await f.reader.repos[query](),
-          check: (result, _f, size) => {
-            if (query === 'inferFromPath') expect(result).toEqual({ repoPath: READER_PATH })
-            else expect(result).toHaveLength(1 + Math.ceil(size / 2))
-          },
+  it.each([
+    'list',
+    'listDetailed',
+    'inferFromPath',
+  ] as const)('%s batches access reads as the machine and root counts grow', async (query) => {
+    await expectConstantStatements(
+      {
+        name: `repos.${query}`,
+        sizes: [5, 50],
+        setup: async (size) => {
+          const f = await fixture()
+          await seedRows(f.store, async () => {
+            for (let i = 0; i < size; i++) {
+              const machine = asMachineId(`extra-machine-${i}`)
+              await addMachine(f.store, machine, i % 2 === 0 ? READER : OWNER)
+              await f.store.repos.addRepo(`/extra/repository-${i}`, machine)
+            }
+          })
+          return f
         },
-        4,
-      )
-    },
-  )
+        target: (f) => f.store,
+        run: async (f) =>
+          query === 'inferFromPath'
+            ? await f.reader.repos.inferFromPath({ path: `${READER_PATH}/src` })
+            : await f.reader.repos[query](),
+        check: (result, _f, size) => {
+          if (query === 'inferFromPath') expect(result).toEqual({ repoPath: READER_PATH })
+          else expect(result).toHaveLength(1 + Math.ceil(size / 2))
+        },
+      },
+      4,
+    )
+  })
 })

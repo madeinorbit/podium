@@ -2033,6 +2033,7 @@
         "src/modules/fleet/folder-effects.ts",
         "src/modules/fleet/handlers.ts",
         "src/modules/fleet/plain-family.ts",
+        "src/modules/fleet/queries.test.ts",
         "src/modules/fleet/queries.ts",
         "src/modules/fleet/registry.ts",
         "src/modules/fleet/revoke-after-uninstall-job.ts",
