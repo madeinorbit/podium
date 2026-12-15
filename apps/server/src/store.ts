@@ -1789,7 +1789,7 @@ export class SessionStore {
       { database, workspaceId },
       this.grants.machineRecordWrites,
     )
-    this.machinePairingCodes = new MachinePairingCodesRepository(this.queries, {
+    this.machinePairingCodes = new MachinePairingCodesRepository(this.queries, this.secrets, {
       database,
       workspaceId,
     })

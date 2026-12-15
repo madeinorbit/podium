@@ -2,8 +2,9 @@
 /**
  * MACHINE PAIRING CODES, AS ROWS (POD-7998; design POD-7997 sections 2.2 to 2.4).
  *
- * A code a member minted for a new machine's join command. The row holds the SHA-256 of the code
- * (never the code), the grant it carries and its expiry, so any server process over this
+ * A code a member minted for a new machine's join command. The row holds the HMAC-SHA256 of the
+ * code under the workspace's sealed fingerprint key (never the code), its grant and expiry,
+ * so a database reader cannot guess the short code offline and any server process over this
  * database accepts the code, exactly once, and it outlives a restart.
  *
  * - **Single use** is one statement: the redeem deletes the row and returns it. Of two redeems
@@ -13,11 +14,13 @@
  * - **Expiry is checked on read** with the caller's clock: an expired row is never honoured,
  *   whether or not the background worker has deleted it yet. The worker deletes expired rows in
  *   bounded batches (`machines.pairing-code-expiry`), scheduled by the insert's transaction.
+ * - Unkeyed hashes from an older build are never accepted; they expire normally. Mint a new
+ *   code after upgrading rather than retaining an offline-guessable redemption path.
  *
  * Server-only: not a record source, never synced, no change-log row.
  */
 
-import { createHash } from 'node:crypto'
+import { createHmac } from 'node:crypto'
 import type { WorkspaceId } from '@podium/model'
 import { asc, eq, gt, lte, sql } from 'drizzle-orm'
 import { scheduleJob } from '../modules/jobs/schedule'
@@ -35,10 +38,11 @@ import {
   WORKSPACE,
   type WorkspaceQueries,
 } from './executor/sync-drizzle'
+import type { ServerSecretsRepository } from './server-secrets'
 
-/** The stored form of a code: SHA-256 hex of the code exactly as minted. */
-export function pairingCodeHash(code: string): string {
-  return createHash('sha256').update(code).digest('hex')
+/** The stored form: HMAC-SHA256 hex under the workspace's private fingerprint key. */
+export function pairingCodeHash(code: string, key: Uint8Array): string {
+  return createHmac('sha256', key).update(code).digest('hex')
 }
 
 /** The most rows one expiry batch deletes. */
@@ -138,6 +142,7 @@ export class MachinePairingCodesRepository {
 
   constructor(
     private readonly queries: WorkspaceQueries,
+    private readonly secrets: Pick<ServerSecretsRepository, 'fingerprintKey'>,
     /** Full stores schedule the expiry job; isolated repository slices omit the install queue. */
     private readonly jobScope?: {
       readonly database: StoreDatabase
@@ -161,9 +166,11 @@ export class MachinePairingCodesRepository {
     createdAt: number,
     expiresAt: number,
   ): Promise<boolean> {
+    // Resolve the sealed key before opening the writer: a first use may have to seal it.
+    const codeHash = pairingCodeHash(code, await this.secrets.fingerprintKey())
     return await this.createOrJoinTransaction(async () => {
       const inserted = await insertCode(this.db).all({
-        codeHash: pairingCodeHash(code),
+        codeHash,
         grantJson,
         createdAt,
         expiresAt,
@@ -180,17 +187,20 @@ export class MachinePairingCodesRepository {
     })
   }
 
-  /** The saved grant of a live code, without using it. One read. */
+  /** The saved grant of a live code, without using it. Reads the key and then the code. */
   async peek(code: string, now: number): Promise<string | undefined> {
-    return (await peekCode(this.db).get({ codeHash: pairingCodeHash(code), now }))?.grantJson
+    const codeHash = pairingCodeHash(code, await this.secrets.fingerprintKey())
+    return (await peekCode(this.db).get({ codeHash, now }))?.grantJson
   }
 
   /**
-   * Delete the code and return what it held. One statement. The caller honours the grant only
-   * when `expiresAt > now`; `undefined` is an unknown code or one another redeem already took.
+   * Read the key, then delete the code and return what it held in one statement. The caller
+   * honours the grant only when `expiresAt > now`; `undefined` is an unknown code or one another
+   * redeem already took.
    */
   async redeem(code: string): Promise<RedeemedPairingCode | undefined> {
-    const [row] = await redeemCode(this.db).all({ codeHash: pairingCodeHash(code) })
+    const codeHash = pairingCodeHash(code, await this.secrets.fingerprintKey())
+    const [row] = await redeemCode(this.db).all({ codeHash })
     return row
   }
 

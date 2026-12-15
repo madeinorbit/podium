@@ -313,8 +313,8 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     SEEN,
   )
 
-  // A live machine pairing code and an expired one, the same codes (so the same hashes) in both
-  // workspaces, each with a grant of its own (POD-7998).
+  // A live machine pairing code and an expired one, the same codes with workspace-keyed hashes,
+  // each with a grant of its own (POD-7998).
   await store.machinePairingCodes.issue(
     PAIRING_CODE,
     JSON.stringify({ ownerUserId: `${tag}-owner` }),

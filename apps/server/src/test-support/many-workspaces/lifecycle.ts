@@ -64,6 +64,8 @@ const SUSPENSION = { kind: 'billing', level: 'suspended', reason: 'billing proof
 const UNKNOWN_WORKSPACE = 'ws_nobody_lifecycle'
 /** The due job each workspace has: an expired pairing code's removal. */
 const PAIRING_EXPIRY_KIND = 'machines.pairing-code-expiry'
+/** Arbitrary test key: these expired fixture rows are never redeemed. */
+const EXPIRY_FIXTURE_KEY = Buffer.alloc(32)
 const COMMAND_EXPIRY_KIND = 'machine-commands.expire'
 /** How long after it is created A's stale command must be handed over (`start_by`). */
 const STALE_COMMAND_START_BY_MS = 1_500
@@ -286,7 +288,7 @@ async function dueJob(query: Query, id: string, code: string): Promise<void> {
   const now = Date.now()
   await query(
     'INSERT INTO machine_pairing_codes (workspace_id, code_hash, grant_json, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
-    [id, pairingCodeHash(code), '{}', now - 120_000, now - 60_000],
+    [id, pairingCodeHash(code, EXPIRY_FIXTURE_KEY), '{}', now - 120_000, now - 60_000],
   )
   await query(
     `INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, attempt, created_at, updated_at)
@@ -302,7 +304,7 @@ async function dueJob(query: Query, id: string, code: string): Promise<void> {
 async function codeLeft(query: Query, id: string, code: string): Promise<boolean> {
   const rows = await query<{ n: string | number }>(
     'SELECT count(*) AS n FROM machine_pairing_codes WHERE workspace_id = $1 AND code_hash = $2',
-    [id, pairingCodeHash(code)],
+    [id, pairingCodeHash(code, EXPIRY_FIXTURE_KEY)],
   )
   return Number(rows[0]?.n ?? 0) !== 0
 }

@@ -53,6 +53,8 @@ const FAULTS = { MANY_WORKSPACES_FAULTS: '1' } as const
 /** A workspace id nobody provisioned: what A's id must be answered as. */
 const UNKNOWN_WORKSPACE = 'ws_nobody_suspension'
 const PAIRING_EXPIRY_KIND = 'machines.pairing-code-expiry'
+/** Arbitrary test key: these expired fixture rows are never redeemed. */
+const EXPIRY_FIXTURE_KEY = Buffer.alloc(32)
 const USAGE_MEASURE_KIND = 'usage.measure'
 
 type Sql = ReturnType<typeof connectPgTest>
@@ -306,7 +308,7 @@ describe('a suspension drains a loaded workspace in every role (Postgres)', () =
     const now = Date.now()
     await sql.unsafe(
       'INSERT INTO machine_pairing_codes (workspace_id, code_hash, grant_json, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
-      [id, pairingCodeHash('SUSPENDEDCODE'), '{}', now - 120_000, now - 60_000],
+      [id, pairingCodeHash('SUSPENDEDCODE', EXPIRY_FIXTURE_KEY), '{}', now - 120_000, now - 60_000],
     )
     const usageBefore = await sql.unsafe<{ measured_at: string }>(
       'SELECT measured_at FROM workspace_usage WHERE workspace_id = $1',
@@ -331,7 +333,7 @@ describe('a suspension drains a loaded workspace in every role (Postgres)', () =
       (
         await sql.unsafe<{ n: string }>(
           'SELECT count(*) AS n FROM machine_pairing_codes WHERE workspace_id = $1 AND code_hash = $2',
-          [id, pairingCodeHash('SUSPENDEDCODE')],
+          [id, pairingCodeHash('SUSPENDEDCODE', EXPIRY_FIXTURE_KEY)],
         )
       )[0]?.n !== '0'
     const jobOf = async (kind: string) =>

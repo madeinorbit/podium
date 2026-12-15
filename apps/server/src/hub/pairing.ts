@@ -20,7 +20,8 @@ function defaultCode(): string {
 
 /**
  * Short-lived, single-use machine pairing codes, saved as database rows (POD-7998): the
- * workspace's `machine_pairing_codes` holds the SHA-256 of each code with its grant and expiry,
+ * workspace's `machine_pairing_codes` holds an HMAC-SHA256 under its fingerprint key with the
+ * code's grant and expiry,
  * so a code minted by one server process is redeemed, once, by any other, and survives a
  * restart. The mint and redemption budgets also count in the database (POD-7831).
  */

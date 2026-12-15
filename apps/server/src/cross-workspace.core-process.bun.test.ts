@@ -87,6 +87,8 @@ const NEVER_SESSION = asSessionId('mw-never-session')
 const UNKNOWN_WORKSPACE = 'xw_nobody_workspace'
 /** Pairing codes both workspaces hold: code 1 has expired in A, code 2 in B. */
 const SAME_CODES = ['XWSAMECODE1', 'XWSAMECODE2'] as const
+/** Expected hashes from each workspace's seed, keyed by workspace and code. */
+const seededCodeHashes = new Map<string, string>()
 const PAIRING_EXPIRY_KIND = 'machines.pairing-code-expiry'
 /** The request ids B's and A's api calls carry (`x-request-id`), to find their log lines. */
 const REQUEST_PREFIX = { a: 'xw-a-', b: 'xw-b-', crossed: 'xw-x-' } as const
@@ -329,6 +331,10 @@ async function seedSameIds(
             now - 120_000,
             expired ? now - 60_000 : now + 60 * 60_000,
           ),
+        )
+        seededCodeHashes.set(
+          `${workspace.id}:${code}`,
+          pairingCodeHash(code, await store.secrets.fingerprintKey()),
         )
       }
       await database.releaseWorkspace(workspace.id)
@@ -826,7 +832,9 @@ describe('cross-workspace isolation, same ids, separate processes (Postgres)', (
         code: string,
       ) =>
         rows.some(
-          (row) => row.workspace_id === workspace && row.code_hash === pairingCodeHash(code),
+          (row) =>
+            row.workspace_id === workspace &&
+            row.code_hash === seededCodeHashes.get(`${workspace}:${code}`),
         )
       // Each workspace's expiry job (one kind, key '') removes its own expired code and leaves
       // the code of the same name that lives on in the other workspace.

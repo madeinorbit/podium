@@ -1,20 +1,20 @@
 /**
  * Machine pairing codes over a real store, on both engines (POD-7998): the code is a row, saved
- * as its SHA-256, redeemed once, refused after its ten minutes, and its mint schedules the
+ * as its workspace-keyed HMAC-SHA256, redeemed once, refused after its ten minutes, and its mint schedules the
  * expiry job in the same transaction. Its limits count in the database (POD-7831).
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { asMachineId, asUserId } from '@podium/model'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
+import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MACHINE_PAIRING_CODE_EXPIRY } from '../modules/machines/pairing-code-expiry-refs'
 import { MachinesService } from '../modules/machines/service'
 import type { SessionStore } from '../store'
-import { pairingCodeHash } from '../store/machine-pairing-codes'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
-import { workspaceRows } from '../test-support/store-sql'
+import { storeSql, workspaceRows } from '../test-support/store-sql'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { PAIR_CODE_TTL_MS, PairingManager } from './pairing'
 
@@ -107,7 +107,7 @@ describe('the saved row', () => {
     expect(await b.redeem(code, 1_001)).toEqual({ ownerUserId: 'member-b' })
   })
 
-  it('holds only the SHA-256 of the code, the grant and the times', async () => {
+  it('holds only the workspace-keyed HMAC of the code, the grant and the times', async () => {
     const p = new PairingManager({
       store,
       installationId: 'installation-a',
@@ -117,13 +117,43 @@ describe('the saved row', () => {
     const rows = await codeRows()
     expect(rows).toHaveLength(1)
     const row = rows[0] as Record<string, unknown>
-    expect(row.code_hash).toBe(pairingCodeHash(code))
+    expect(row.code_hash).toBe(
+      createHmac('sha256', await store.secrets.fingerprintKey())
+        .update(code)
+        .digest('hex'),
+    )
     expect(Number(row.created_at)).toBe(1_000)
     expect(Number(row.expires_at)).toBe(1_000 + PAIR_CODE_TTL_MS)
     // The code appears nowhere in the row, in any spelling.
     const text = JSON.stringify(row)
     for (const spelling of [code, code.replace('-', ''), code.toLowerCase()])
       expect(text).not.toContain(spelling)
+  })
+
+  it('refuses old unkeyed hashes, which the expiry job can still remove', async () => {
+    const code = 'ABCD-EFGH'
+    const hash = createHash('sha256').update(code).digest('hex')
+    await storeSql(store).run(sql`INSERT INTO machine_pairing_codes
+      (workspace_id, code_hash, grant_json, created_at, expires_at)
+      VALUES (${store.workspaceId}, ${hash}, '{}', 1000, 2000)`)
+    const p = new PairingManager({ store })
+    expect(await p.peek(code, 1_001)).toBeUndefined()
+    expect(await p.redeem(code, 1_001)).toBeUndefined()
+    expect(await codeRows()).toHaveLength(1)
+    expect(await store.machinePairingCodes.removeExpired(2_000, 100)).toBe(1)
+    expect(await codeRows()).toEqual([])
+  })
+
+  it('fails closed when the fingerprint key cannot be opened, even after a successful mint', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+    const code = await p.mint({}, 1_000)
+    const key = vi.spyOn(store.secrets, 'fingerprintKey').mockRejectedValue(new Error('key locked'))
+    await expect(p.peek(code, 1_001)).rejects.toThrow('key locked')
+    await expect(p.redeem(code, 1_001)).rejects.toThrow('key locked')
+    await expect(p.mint({}, 1_001)).rejects.toThrow('key locked')
+    expect(await codeRows()).toHaveLength(1)
+    key.mockRestore()
+    expect(await p.redeem(code, 1_001)).toEqual({})
   })
 
   it('schedules the expiry job at the expiry, in the transaction that saves the code', async () => {
@@ -163,10 +193,12 @@ describe('two redeems of one code at the same moment', () => {
 })
 
 describe('statement counts', () => {
-  it('mint adds one counter statement; peek stays one read; redeem adds one counter statement', async () => {
+  it('mint, peek and redeem each add one key read to their existing statements', async () => {
+    // Provision the key before counting: first use can mint and seal it.
+    await store.secrets.fingerprintKey()
     const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
     const mint = await countStatements(store, () => p.mint({}, 0))
-    expect(mint.statements).toBe(3)
+    expect(mint.statements).toBe(4)
     const mintQueries = [...mint.byQuery.keys()]
     expect(mintQueries.filter((q) => /insert into "?machine_pairing_codes/i.test(q))).toHaveLength(
       1,
@@ -175,11 +207,11 @@ describe('statement counts', () => {
 
     const peek = await countStatements(store, () => p.peek('ABCD-EFGH', 1))
     expect(peek.result).toEqual({})
-    expect(peek.statements).toBe(1)
+    expect(peek.statements).toBe(2)
 
     const redeem = await countStatements(store, () => p.redeem('ABCD-EFGH', 1))
     expect(redeem.result).toEqual({})
-    expect(redeem.statements).toBe(2)
+    expect(redeem.statements).toBe(3)
     expect(
       [...redeem.byQuery.keys()].filter((q) => /^delete from "?machine_pairing_codes/i.test(q)),
     ).toHaveLength(1)
