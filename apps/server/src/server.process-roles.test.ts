@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs'
+import { type AddressInfo, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId } from '@podium/model'
 import { parseServerProcessRoles, type ServerProcessRole } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NO_PAYLOAD } from './modules/jobs/kinds'
-import { startServer } from './server'
+import { PortInUseError, startServer } from './server'
 
 /**
  * ONE BINARY, SEVERAL ROLES (POD-7332; POD-6954 design 4.1 and 4.12).
@@ -59,7 +60,12 @@ describe('server process roles', () => {
     roles?: readonly string[],
     extra: Pick<
       Parameters<typeof startServer>[0] & object,
-      'backgroundWorker' | 'plugins' | 'apiAndMachineInOneProcessForTests' | 'idleDropMs'
+      | 'backgroundWorker'
+      | 'plugins'
+      | 'apiAndMachineInOneProcessForTests'
+      | 'idleDropMs'
+      | 'port'
+      | 'host'
     > = {},
   ): Promise<NonNullable<typeof handle>> {
     handle = await startServer({
@@ -264,6 +270,37 @@ describe('server process roles', () => {
     expectOnlyRoles(server, ['machine'])
     // The loops run where the links are: the machine role's (POD-8102).
     expect(server.registry.liveLoops).toBe(true)
+  })
+
+  it('worker health honors a requested port even when the host requests a network listener', async () => {
+    const reservation = createServer()
+    await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve))
+    const port = (reservation.address() as AddressInfo).port
+    await new Promise<void>((resolve, reject) =>
+      reservation.close((error) => (error ? reject(error) : resolve())),
+    )
+    const server = await boot(['worker'], { port, host: '0.0.0.0' })
+    expect(server.port).toBe(port)
+    expect((await fetch(url('/ready'))).status).toBe(200)
+    expect(server.started()).toContain('listener.loopback')
+    expect(server.started()).not.toContain('listener')
+    expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
+  })
+
+  it('worker health refuses an occupied requested port instead of silently choosing another', async () => {
+    const reservation = createServer()
+    await new Promise<void>((resolve) => reservation.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (reservation.address() as AddressInfo).port
+      await expect(boot(['worker'], { port })).rejects.toMatchObject({
+        name: PortInUseError.name,
+        port,
+      })
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        reservation.close((error) => (error ? reject(error) : resolve())),
+      )
+    }
   })
 
   it('worker alone runs the sweeps and background jobs behind a loopback-only listener', async () => {

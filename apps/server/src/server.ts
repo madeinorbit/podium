@@ -2757,8 +2757,8 @@ async function bootServer(
     let server: Pick<NativeServer<never>, 'port' | 'stop'>
     const listenStarted = performance.now()
     // A process with neither `api` nor `machine` serves nobody from outside.
-    // A worker-only test process exposes only its loopback health listener
-    // on loopback alone, on a port of its own: no public port is opened.
+    // A worker-only process exposes health on loopback, honoring the requested port
+    // so a deployment can probe it. With no requested port it still gets one of its own.
     // A machine child listens on its PRIVATE listener only (POD-8168): its parent's port is the
     // server's.
     const servesNetwork = (runs.api || runs.machine) && !asMachineChild
@@ -2794,7 +2794,7 @@ async function bootServer(
         ...(privateListener && 'unix' in privateListener
           ? { unix: privateListener.unix }
           : {
-              port: servesNetwork ? requestedPort : 0,
+              port: asMachineChild ? 0 : requestedPort,
               hostname: servesNetwork ? host : '127.0.0.1',
             }),
         idleTimeout: HTTP_IDLE_TIMEOUT_S,
