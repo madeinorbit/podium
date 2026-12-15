@@ -904,6 +904,17 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
         },
       ] as const,
   ),
+  ...[1, 4].map(
+    (size) =>
+      [
+        `apps/server/src/store/workflows.ts:assignedSessionsOfRuns [${size}]`,
+        {
+          alsoReads: 'workflow_run_steps_workspace_id_run_id_position_unique',
+          reason:
+            'The assignments of the requested runs (POD-8914). SQLite uses the primary key (workspace, run, step); Postgres uses the unique (workspace, run, position). Both seek the same workspace and run prefix and read the same step rows.',
+        },
+      ] as const,
+  ),
   [
     'packages/sync/src/adapters/sqlite/sync-repository.ts:newestAgedSeq [undefined]',
     {

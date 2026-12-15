@@ -1,5 +1,5 @@
 // workspace-scoped (POD-6959)
-import { AgentProfileWire, type SessionId, type UserId } from '@podium/model'
+import { AgentProfileWire, asSessionId, type SessionId, type UserId } from '@podium/model'
 import {
   type WorkflowGitObservation as GitObservation,
   type WorkflowRunStepWire as RunStep,
@@ -712,6 +712,7 @@ const workflowOwnersOfIds = preparedFamily((db, t, size: number) =>
       id: t.workflows.id,
       ownerUserId: t.workflows.ownerUserId,
       scope: t.workflows.scope,
+      scopeRef: t.workflows.scopeRef,
     })
     .from(t.workflows)
     .where(inWorkspace(t.workflows, inListOf(t.workflows.id, size)))
@@ -727,6 +728,7 @@ const revisionWorkflowsOfIds = preparedFamily((db, t, size: number) =>
       workflowId: t.workflowRevisions.workflowId,
       ownerUserId: t.workflows.ownerUserId,
       scope: t.workflows.scope,
+      scopeRef: t.workflows.scopeRef,
     })
     .from(t.workflowRevisions)
     .innerJoin(
@@ -761,9 +763,24 @@ const bindingOwnersOfTargets = preparedFamily((db, t, size: number) =>
 
 const runOwnersOfIds = preparedFamily((db, t, size: number) =>
   db
-    .select({ id: t.workflowRuns.id, ownerUserId: t.workflowRuns.ownerUserId })
+    .select({
+      id: t.workflowRuns.id,
+      ownerUserId: t.workflowRuns.ownerUserId,
+      coordinatorSessionId: t.workflowRuns.coordinatorSessionId,
+      subjectKind: t.workflowRuns.subjectKind,
+      subjectId: t.workflowRuns.subjectId,
+    })
     .from(t.workflowRuns)
     .where(inWorkspace(t.workflowRuns, inListOf(t.workflowRuns.id, size)))
+    .prepare(),
+)
+
+/** Only the private pointers of the asked runs' steps, through the run-key prefix. */
+const assignedSessionsOfRuns = preparedFamily((db, t, size: number) =>
+  db
+    .select({ assignedSessionId: bareColumns(t.workflowRunSteps).assignedSessionId })
+    .from(throughIndex(db, t.workflowRunSteps, 'sqlite_autoindex_workflow_run_steps_1'))
+    .where(inWorkspace(t.workflowRunSteps, inListOf(t.workflowRunSteps.runId, size)))
     .prepare(),
 )
 
@@ -860,16 +877,28 @@ const stepsOfRuns = preparedFamily((db, t, size: number) =>
 /** The owner and scope the feed decides a workflow-family row by. */
 export interface WorkflowVisibilityFacts {
   /** workflow id → its owner (null for a row written before owners) and scope. */
-  readonly workflows: ReadonlyMap<string, { ownerUserId: string | null; scope: WorkflowScope }>
+  readonly workflows: ReadonlyMap<
+    string,
+    { ownerUserId: string | null; scope: WorkflowScope; scopeRef: string | null }
+  >
   /** revision id → its workflow. */
   readonly revisions: ReadonlyMap<
     string,
-    { workflowId: string; ownerUserId: string | null; scope: WorkflowScope }
+    {
+      workflowId: string
+      ownerUserId: string | null
+      scope: WorkflowScope
+      scopeRef: string | null
+    }
   >
   /** binding row id (`kind:id`) → its owner. */
   readonly bindings: ReadonlyMap<string, string | null>
   /** run id → its owner. */
-  readonly runs: ReadonlyMap<string, string | null>
+  readonly runs: ReadonlyMap<
+    string,
+    Pick<WorkflowRunRow, 'ownerUserId' | 'coordinatorSessionId' | 'subjectKind' | 'subjectId'>
+  >
+  readonly assignedSessionIds: ReadonlySet<string>
 }
 
 export class WorkflowsRepository {
@@ -945,19 +974,28 @@ export class WorkflowsRepository {
       const unique = [...new Set(ids)]
       for (let at = 0; at < unique.length; at += ID_CHUNK) yield unique.slice(at, at + ID_CHUNK)
     }
-    const workflows = new Map<string, { ownerUserId: string | null; scope: WorkflowScope }>()
+    const workflows = new Map<
+      string,
+      { ownerUserId: string | null; scope: WorkflowScope; scopeRef: string | null }
+    >()
     for (const chunk of chunks(asked.workflowIds)) {
       const size = inListSize(chunk.length)
       for (const row of await workflowOwnersOfIds(this.db, size).all(inListValues(chunk, size))) {
         workflows.set(row.id, {
           ownerUserId: row.ownerUserId ?? null,
           scope: row.scope as WorkflowScope,
+          scopeRef: row.scopeRef,
         })
       }
     }
     const revisions = new Map<
       string,
-      { workflowId: string; ownerUserId: string | null; scope: WorkflowScope }
+      {
+        workflowId: string
+        ownerUserId: string | null
+        scope: WorkflowScope
+        scopeRef: string | null
+      }
     >()
     for (const chunk of chunks(asked.revisionIds)) {
       const size = inListSize(chunk.length)
@@ -968,6 +1006,7 @@ export class WorkflowsRepository {
           workflowId: row.workflowId,
           ownerUserId: row.ownerUserId ?? null,
           scope: row.scope as WorkflowScope,
+          scopeRef: row.scopeRef,
         })
       }
     }
@@ -987,14 +1026,28 @@ export class WorkflowsRepository {
         }
       }
     }
-    const runs = new Map<string, string | null>()
+    const runs = new Map<
+      string,
+      Pick<WorkflowRunRow, 'ownerUserId' | 'coordinatorSessionId' | 'subjectKind' | 'subjectId'>
+    >()
+    const assignedSessionIds = new Set<string>()
     for (const chunk of chunks(asked.runIds)) {
       const size = inListSize(chunk.length)
       for (const row of await runOwnersOfIds(this.db, size).all(inListValues(chunk, size))) {
-        runs.set(row.id, row.ownerUserId ?? null)
+        runs.set(row.id, {
+          ownerUserId: row.ownerUserId ?? null,
+          coordinatorSessionId: asSessionId(row.coordinatorSessionId),
+          subjectKind: row.subjectKind as WorkflowRunRow['subjectKind'],
+          subjectId: row.subjectId,
+        })
+      }
+      for (const row of await assignedSessionsOfRuns(this.db, size).all(
+        inListValues(chunk, size),
+      )) {
+        if (row.assignedSessionId !== null) assignedSessionIds.add(row.assignedSessionId)
       }
     }
-    return { workflows, revisions, bindings, runs }
+    return { workflows, revisions, bindings, runs, assignedSessionIds }
   }
 
   /** Every workflow, archived ones too, for the boot reconcile. */

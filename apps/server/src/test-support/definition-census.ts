@@ -151,6 +151,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/workflows.ts:revisionsOfIds', SIZES],
   ['apps/server/src/store/workflows.ts:runsOfIds', SIZES],
   ['apps/server/src/store/workflows.ts:stepsOfRuns', SIZES],
+  ['apps/server/src/store/workflows.ts:assignedSessionsOfRuns', SIZES],
   ['apps/server/src/store/events.ts:subscriptionsOfIds', SIZES],
   ['apps/server/src/store/checkouts.ts:checkoutsOfMachines', SIZES],
   ['apps/server/src/store/cloud-machines.ts:byMachines', SIZES],

@@ -50,6 +50,13 @@ import {
   type WorkflowCommandWriter,
 } from './records'
 import { dispatchWorkflowCommand, type WORKFLOW_COMMANDS, type WorkflowProcName } from './registry'
+import {
+  mayReadWorkflowRun,
+  memberWorkflowRun,
+  memberWorkflowStep,
+  requiredRunSessionIds,
+  workflowRunSessionIds,
+} from './session-visibility'
 
 /**
  * THE INPUT TABLE IS GONE (POD-732).
@@ -490,36 +497,52 @@ export class WorkflowService implements WorkflowEngine {
     caller: WorkflowCaller,
     runs: readonly WorkflowRunWire[],
   ): Promise<WorkflowRunWire[]> {
-    const ids = runs.flatMap((run) => [
-      run.coordinatorSessionId,
-      ...(run.subjectKind === 'session' ? [asSessionId(run.subjectId)] : []),
-      ...run.steps.flatMap((step) => (step.assignedSessionId ? [step.assignedSessionId] : [])),
-      ...run.history.flatMap((event) =>
-        event.actorKind === 'session' && event.actorId ? [asSessionId(event.actorId)] : [],
+    const reachable = await this.deps
+      .sessionReach(caller)
+      .reachable(runs.flatMap(workflowRunSessionIds))
+    return runs.flatMap((run) => {
+      const visible = memberWorkflowRun(run, (id) => reachable.has(id))
+      return visible === undefined ? [] : [visible]
+    })
+  }
+
+  /** A command answer, including an old receipt, as this caller may receive it now. */
+  async memberCommandResult(
+    caller: WorkflowCaller,
+    proc: WorkflowProcName,
+    result: unknown,
+  ): Promise<unknown> {
+    if (proc === 'adopt') {
+      const run = (await this.memberRuns(caller, [result as WorkflowRunWire]))[0]
+      if (!run) throw new WorkflowRefusal('not-found', NO_RUN)
+      return run
+    }
+    if (proc !== 'checkpoint' && proc !== 'assignStep' && proc !== 'skip' && proc !== 'retry')
+      return result
+    const packet = result as WorkflowNextActionWire
+    // Packet pointers and an older assignment message can hold sessions not present in
+    // the embedded run. Resolve them in the same single owner read, never one per field.
+    const assigned =
+      proc === 'assignStep' ? /^Step assigned to (.+)\.$/.exec(packet.message)?.[1] : undefined
+    const ids = [
+      ...workflowRunSessionIds(packet.run),
+      ...[packet.currentStep, packet.nextStep].flatMap((step) =>
+        step?.assignedSessionId ? [step.assignedSessionId] : [],
       ),
-    ])
+      ...(assigned ? [asSessionId(assigned)] : []),
+    ]
     const reachable = await this.deps.sessionReach(caller).reachable(ids)
-    return runs
-      .filter(
-        (run) =>
-          reachable.has(run.coordinatorSessionId) &&
-          (run.subjectKind !== 'session' || reachable.has(asSessionId(run.subjectId))),
-      )
-      .map((run) => ({
-        ...run,
-        steps: run.steps.map((step) =>
-          step.assignedSessionId !== null && !reachable.has(step.assignedSessionId)
-            ? { ...step, assignedSessionId: null, observation: null }
-            : step,
-        ),
-        history: run.history.map((event) =>
-          event.actorKind === 'session' &&
-          event.actorId !== null &&
-          !reachable.has(asSessionId(event.actorId))
-            ? { ...event, actorId: null }
-            : event,
-        ),
-      }))
+    const reaches = (id: SessionId) => reachable.has(id)
+    const run = memberWorkflowRun(packet.run, reaches)
+    if (!run) throw new WorkflowRefusal('not-found', NO_RUN)
+    return {
+      ...packet,
+      run,
+      currentStep:
+        packet.currentStep === null ? null : memberWorkflowStep(packet.currentStep, reaches),
+      nextStep: packet.nextStep === null ? null : memberWorkflowStep(packet.nextStep, reaches),
+      message: assigned && !reaches(asSessionId(assigned)) ? 'Step assigned.' : packet.message,
+    }
   }
 
   async assertRevisionMatchesStart(
@@ -761,7 +784,10 @@ export class WorkflowService implements WorkflowEngine {
     }
   }
 
-  async runFor(caller: WorkflowCaller, requested?: string): Promise<WorkflowRunWire> {
+  private async workflowRunFor(
+    caller: WorkflowCaller,
+    requested?: string,
+  ): Promise<WorkflowRunWire> {
     const row = requested
       ? await this.deps.store.getRun(requested)
       : caller.actor.id
@@ -782,8 +808,18 @@ export class WorkflowService implements WorkflowEngine {
     return run
   }
 
+  async runFor(caller: WorkflowCaller, requested?: string): Promise<WorkflowRunWire> {
+    const run = await this.workflowRunFor(caller, requested)
+    // A workflow grant or admin role never grants private execution reach. Keep the
+    // raw run for handlers: optional pointers are needed to preserve assignments on write.
+    const reachable = await this.deps.sessionReach(caller).reachable(requiredRunSessionIds(run))
+    if (!mayReadWorkflowRun(run, (id) => reachable.has(id)))
+      throw new WorkflowRefusal('not-found', NO_RUN)
+    return run
+  }
+
   async status(input: { runId?: string | undefined }, caller: WorkflowCaller) {
-    const run = (await this.memberRuns(caller, [await this.runFor(caller, input.runId)]))[0]
+    const run = (await this.memberRuns(caller, [await this.workflowRunFor(caller, input.runId)]))[0]
     if (!run) throw new WorkflowRefusal('not-found', NO_RUN)
     return run
   }
@@ -906,11 +942,15 @@ export class WorkflowService implements WorkflowEngine {
     return this.committed(
       opts.writer,
       async () =>
-        await dispatchWorkflowCommand(
+        await this.memberCommandResult(
+          caller,
           proc,
-          ctx,
-          rawInput,
-          this.ledger ? { ledger: this.ledger } : {},
+          await dispatchWorkflowCommand(
+            proc,
+            ctx,
+            rawInput,
+            this.ledger ? { ledger: this.ledger } : {},
+          ),
         ),
     ) as ReturnType<(typeof WORKFLOW_COMMANDS)[N]['handler']>
   }

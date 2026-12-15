@@ -132,6 +132,12 @@ export interface SyncFamily<Svc, C extends Record<string, AnyDerivedCommand>> {
    * retries. The message, when set, is what the caller is shown.
    */
   refusalOf?(error: unknown): SyncSubmitRefusal | undefined
+  /** Current caller projection of fresh results and stored receipts alike. */
+  projectResult?(
+    contract: AnyCommandContract,
+    result: unknown,
+    ctx: SyncFamilyTargetContext,
+  ): Promise<unknown>
   /**
    * After a refused or failed write rolled back (`ContractRegistration.rolledBack`):
    * a family that keeps a trail of what it refused writes it here, outside the
@@ -169,6 +175,7 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
   deps: SyncFamilyDeps,
 ): void {
   for (const { contract, handler } of Object.values(family.commands)) {
+    const projectResult = family.projectResult
     registry.register({
       contract,
       target: async (input, ctx) => await family.target(contract, input, targetContext(ctx, deps)),
@@ -182,6 +189,19 @@ export function registerSyncFamily<Svc, C extends Record<string, AnyDerivedComma
           throw new SyncWriteRefused(refusal, { cause: error })
         }
       },
+      ...(projectResult === undefined
+        ? {}
+        : {
+            projectResult: async (ctx, result) => {
+              try {
+                return await projectResult(contract, result, targetContext(ctx, deps))
+              } catch (error) {
+                const refusal = family.refusalOf?.(error)
+                if (refusal === undefined) throw error
+                throw new SyncWriteRefused(refusal, { cause: error })
+              }
+            },
+          }),
       ...(family.rolledBack === undefined
         ? {}
         : {

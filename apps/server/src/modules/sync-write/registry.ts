@@ -144,6 +144,12 @@ type RolledBack<In> = (ctx: SyncTargetContext, input: In, error: unknown) => Pro
  */
 type Compaction<In> = (ctx: SyncWriteContext, input: In) => ReceiptCompaction | undefined
 
+/**
+ * Project a reply using current reach, after either a fresh commit or receipt replay.
+ * The stored result is immutable; this hook must only read and return a shaped value.
+ */
+type ProjectResult = (ctx: SyncTargetContext, result: unknown) => Promise<unknown>
+
 /** A registration over an ADR 3 `CommandContract`. */
 export interface ContractRegistration<C extends AnyCommandContract, Out> {
   readonly contract: C
@@ -152,6 +158,7 @@ export interface ContractRegistration<C extends AnyCommandContract, Out> {
   readonly beforeWrite?: BeforeWrite<z.infer<C['input']>>
   readonly rolledBack?: RolledBack<z.infer<C['input']>>
   readonly compaction?: Compaction<z.infer<C['input']>>
+  readonly projectResult?: ProjectResult
 }
 
 /** A registration over a `defineCommands` entry, which carries no name of its own. */
@@ -174,6 +181,7 @@ export interface SyncCommand extends FrontDoorCommand {
   beforeWrite?: BeforeWrite<unknown>
   rolledBack?(ctx: SyncTargetContext, input: unknown, error: unknown): Promise<void>
   compaction?(ctx: SyncWriteContext, input: unknown): ReceiptCompaction | undefined
+  projectResult?: ProjectResult
 }
 
 export class SyncWriteRegistry {
@@ -235,6 +243,9 @@ function normalise(
       ...beforeWrite,
       ...rolledBack,
       ...(compact === undefined ? {} : { compaction: compact }),
+      ...(registration.projectResult === undefined
+        ? {}
+        : { projectResult: registration.projectResult }),
     }
   }
   const { def, name } = registration

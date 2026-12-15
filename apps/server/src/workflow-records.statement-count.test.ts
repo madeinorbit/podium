@@ -2,8 +2,8 @@
  * Agent profiles, workflows and trigger subscriptions as synced records cost a
  * constant number of statements (POD-6676, rule 8 of docs/agents/server-data.md).
  *
- *  - The feed's visibility pass over a batch naming `size` workflows, revisions,
- *    bindings, runs and subscriptions reads each table once, whatever the size.
+ * The portable feed visibility pins live in workflow-session-visibility.statement-count.test.ts.
+ *
  *  - A profile edit, a binding edit and a subscription toggle on `sync.submit`,
  *    against a store holding `size` others of each, read and write their one row,
  *    and the change entry is the record they changed, never a scan.
@@ -18,25 +18,16 @@ import {
   subscriptionRowId,
   workflowBindingRowId,
 } from '@podium/model'
-import type { EntityRef } from '@podium/sync'
 import { afterEach, describe, expect, it } from 'vitest'
-import { makeFeedVisibility } from './feed-visibility'
 import { disposeOracles, makeOracle, type Oracle } from './modules/sessions/oracle-support'
 import { appliedReply, envelope, submit } from './modules/sync-write/outbox-test-support'
 import type { SessionStore } from './store'
-import { openTestStore } from './test-support/open-test-store'
-import { testStoreRecords } from './test-support/record-writer'
 import { seedRows } from './test-support/seed-rows'
-import {
-  expectArmed,
-  expectConstantStatements,
-  type StatementPin,
-} from './test-support/statement-count'
+import { expectConstantStatements, type StatementPin } from './test-support/statement-count'
 
 afterEach(() => disposeOracles())
 
 const owner = asUserId('owner')
-const stranger = asUserId('stranger')
 const AT = '2026-11-09T00:00:00.000Z'
 const actor = { kind: 'operator' as const, id: null }
 let seq = 0
@@ -103,34 +94,6 @@ async function seedWorkflows(store: SessionStore, size: number, who = owner): Pr
     )
   }
 }
-
-interface VisibilityFixture {
-  store: SessionStore
-  policy: ReturnType<typeof makeFeedVisibility>
-  size: number
-}
-
-async function visibilityFixture(size: number): Promise<VisibilityFixture> {
-  const store = await openTestStore(':memory:')
-  await seedWorkflows(store, size)
-  const policy = makeFeedVisibility({
-    store,
-    audiencesFor: (kind, ids) => store.grants.visibilityAudiencesFor(kind, ids),
-    authorizationRevision: () => store.grants.visibilityRevision(),
-    currentRecords: testStoreRecords(store).build,
-  })
-  return { store, policy, size }
-}
-
-const workflowRefs = (size: number): EntityRef[] =>
-  Array.from({ length: size }, (_, i): EntityRef[] => [
-    { entity: 'workflow', entityId: `wf_${i}` },
-    { entity: 'workflowRevision', entityId: `wfr_${i}` },
-    { entity: 'workflowBinding', entityId: workflowBindingRowId('issue', `iss_${i}`) },
-    { entity: 'workflowRun', entityId: `wrun_${i}` },
-    { entity: 'subscription', entityId: subscriptionRowId('session', `sess_${i}`, `sub_${i}`) },
-    { entity: 'agentProfile', entityId: `agp_${i}` },
-  ]).flat()
 
 interface WriteFixture {
   readonly o: Oracle
@@ -234,55 +197,6 @@ const write = (
 })
 
 describe('statement counts of the profile, workflow and subscription records', () => {
-  it("the feed's visibility pass reads each table once, whatever the batch", async () => {
-    await expectConstantStatements(
-      {
-        name: 'visibility forBatch (workflow family)',
-        setup: visibilityFixture,
-        target: (f) => f.store,
-        run: async (f) => await f.policy.state.forBatch!(workflowRefs(f.size)),
-        check: (state, f) => {
-          const s = state as Awaited<ReturnType<NonNullable<typeof f.policy.state.forBatch>>>
-          expect(s.mayRead(owner, { entity: 'workflowRun', entityId: 'wrun_0' })).toBe(true)
-          expect(s.mayRead(stranger, { entity: 'workflowRun', entityId: 'wrun_0' })).toBe(false)
-        },
-        teardown: async (f) => await f.store.close(),
-        // The grants loader reads 500 keys a statement (POD-6217): 120 rows of
-        // the four owned kinds stay inside one read, as a feed batch does.
-        sizes: [5, 120],
-      },
-      // The admins, the four owner reads, the subscribers' sessions and one
-      // grouped grant read.
-      7,
-    )
-  })
-
-  it('is armed: a facts read per row on the visibility path fails it', async () => {
-    await expectArmed(
-      {
-        name: 'visibility forBatch (armed)',
-        setup: visibilityFixture,
-        target: (f) => f.store,
-        run: async (f) => await f.policy.state.forBatch!(workflowRefs(f.size)),
-        check: () => {},
-        teardown: async (f) => await f.store.close(),
-        sizes: [5, 120],
-      },
-      7,
-      (f, size) => {
-        const repo = f.store.workflows
-        const original = repo.visibilityFacts.bind(repo)
-        repo.visibilityFacts = async (asked) => {
-          for (let i = 0; i < size; i++) await repo.getRun(`wrun_absent_${i}`)
-          return await original(asked)
-        }
-        return () => {
-          repo.visibilityFacts = original
-        }
-      },
-    )
-  })
-
   it('a profile edit does not grow with the profiles the table holds', async () => {
     await expectConstantStatements(
       write('records.agentProfile.edit', (_f, n) =>

@@ -397,6 +397,12 @@ jobs:
           PODIUM_TEST_STORE_ENGINE: pg
         run: bun run test:file -- apps/server/src/sync-worker/worker.bun.test.ts apps/server/src/sync/bootstrap-worker.bun.test.ts
 
+      - if: steps.scope.outputs.run == 'true'
+        name: workflow session privacy on Postgres
+        env:
+          PODIUM_TEST_STORE_ENGINE: pg
+        run: bun run test:file -- apps/server/src/workflow-session-privacy.bun.test.ts
+
   # The desktop shell's RUST tests — the native NDJSON log sink, its rotation
   # bound, the panic hook's payloads and the pending-crash queue. Nothing ran
   # them until POD-1906: inverting the rotation bound passed every lane in this

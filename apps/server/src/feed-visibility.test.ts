@@ -68,15 +68,33 @@ async function fixture() {
     // binding and a run, all the owner's.
     workflows: {
       visibilityFacts: async () => ({
-        workflows: new Map([['shared', { ownerUserId: owner, scope: 'repository' as const }]]),
+        workflows: new Map([
+          ['shared', { ownerUserId: owner, scope: 'repository' as const, scopeRef: 'repo' }],
+        ]),
         revisions: new Map([
           [
             'wfr_shared',
-            { workflowId: 'shared', ownerUserId: owner, scope: 'repository' as const },
+            {
+              workflowId: 'shared',
+              ownerUserId: owner,
+              scope: 'repository' as const,
+              scopeRef: 'repo',
+            },
           ],
         ]),
         bindings: new Map([['issue:shared', owner]]),
-        runs: new Map([['shared', owner]]),
+        runs: new Map([
+          [
+            'shared',
+            {
+              ownerUserId: owner,
+              coordinatorSessionId: session.id,
+              subjectKind: 'issue' as const,
+              subjectId: issue.id,
+            },
+          ],
+        ]),
+        assignedSessionIds: new Set(),
       }),
     },
     effects: {
@@ -428,7 +446,7 @@ describe('feed visibility grant semantics', () => {
       const readable = (user: typeof owner) =>
         rows.filter((ref) => state.mayRead(user, ref)).map((ref) => `${ref.entity}:${ref.entityId}`)
       expect(readable(owner)).toEqual(all)
-      expect(readable(firstAdmin)).toEqual(all)
+      expect(readable(firstAdmin)).toEqual(all.filter((ref) => ref !== 'workflowRun:shared'))
       // A read grant on the definition reaches it and its revisions, never the
       // runs or the bindings, which are owned in their own right.
       expect(readable(reader)).toEqual(['workflow:shared', 'workflowRevision:wfr_shared'])

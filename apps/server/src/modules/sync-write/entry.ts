@@ -292,10 +292,20 @@ export class SyncWriteEntry {
       throw error
     }
 
-    // 8. The reply; the head is read after the commit has completed.
+    // 8. Re-apply current read reach even when dedup returned an old result.
+    // Projection never edits the receipt: it is a view for this delivery alone.
+    let result = application.value
+    try {
+      if (command.projectResult)
+        result = await command.projectResult({ principal, confirmed }, result)
+    } catch (error) {
+      if (error instanceof SyncWriteRefused) return answer(rejected(error.refusal), error.cause)
+      throw error
+    }
+    // The receipt's head is read after the commit has completed.
     return answer({
       outcome: 'applied',
-      result: application.value,
+      result,
       receipt: await this.deps.receipt(),
       replayed: application.outcome === 'replayed',
     })

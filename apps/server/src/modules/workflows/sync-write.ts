@@ -27,7 +27,7 @@
  * did (`relay.ts` `workflowCallerForCapability`), never from the input.
  */
 
-import type { AnyCommandContract } from '@podium/commands'
+import { type AnyCommandContract, workflowAdvanceOf } from '@podium/commands'
 import type { UserRole } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
@@ -38,7 +38,7 @@ import {
   type SyncFamilyTargetContext,
 } from '../sync-write/family'
 import { NO_TARGET, refuseTarget, type SyncWriteTarget } from '../sync-write/registry'
-import { WorkflowRefusal } from './handlers/context'
+import { NO_RUN, WorkflowRefusal } from './handlers/context'
 import { WORKFLOW_COMMANDS, type WorkflowProcName } from './registry'
 import type { WorkflowCaller, WorkflowService } from './service'
 
@@ -151,4 +151,16 @@ export const WORKFLOW_SYNC_FAMILY: SyncFamily<WorkflowWriteState, WorkflowSyncCo
   commands: WORKFLOW_SYNC_COMMANDS,
   target: workflowTarget,
   refusalOf: workflowRefusalOf,
+  projectResult: async (contract, result, ctx) => {
+    const proc = procOf(contract)
+    if (workflowAdvanceOf(proc) === undefined) return result
+    if (ctx.principal.kind === 'system') throw new WorkflowRefusal('not-found', NO_RUN)
+    const human = onBehalfOfUser(ctx.principal)
+    const role = human === null ? undefined : await ctx.roleOf(human)
+    return await ctx.services.workflows.memberCommandResult(
+      workflowCallerForPrincipal(ctx.principal, role, ctx.confirmed),
+      proc,
+      result,
+    )
+  },
 }

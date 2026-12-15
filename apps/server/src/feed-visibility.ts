@@ -26,6 +26,7 @@ import { readIssue, readIssueAccess, readIssues } from './modules/issues/issue-r
 
 import {
   asIssueId,
+  asUserId,
   checkoutRowId,
   ISSUE_BODY_KINDS,
   ISSUE_PANEL_KINDS,
@@ -54,6 +55,7 @@ import {
   parseUserPreferencesRowId,
   parseWorkflowBindingRowId,
   type UserId,
+  type WorkflowRunRecord,
   withoutHiddenExecutionFields,
 } from '@podium/model'
 import type { MetadataEntityKind } from '@podium/protocol'
@@ -78,6 +80,12 @@ import type {
 
 import { custodianFromEdges, executionPointersOf } from './modules/issues/execution-visibility'
 import { INSTANCE_EFFECT_KINDS } from './modules/operations/instance-effect-kinds'
+import {
+  mayReadWorkflowRun,
+  memberWorkflowRun,
+  requiredRunSessionIds,
+} from './modules/workflows/session-visibility'
+import { isPrivateOwner } from './private-resources'
 
 /**
  * Rows the bootstrap pass already fetched in bulk. Present only on the state
@@ -143,6 +151,7 @@ const NO_WORKFLOW_FACTS: WorkflowVisibilityFacts = {
   revisions: new Map(),
   bindings: new Map(),
   runs: new Map(),
+  assignedSessionIds: new Set(),
 }
 
 type IssueDepSubject = {
@@ -241,6 +250,23 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
    * Workflow rows are never deleted (a workflow archives), so an absent row is
    * denied.
    */
+  const maySeePreparedSession = (
+    userId: string,
+    sessionId: string,
+    snapshot: BootstrapVisibilityPrefetch,
+  ): boolean =>
+    snapshot.sessionIds.has(sessionId) &&
+    isPrivateOwner(asUserId(userId), snapshot.sessions.get(sessionId)?.ownerUserId)
+
+  const mayReadTaskScope = (
+    userId: string,
+    row: { scope: string; scopeRef: string | null },
+    snapshot: BootstrapVisibilityPrefetch,
+  ): boolean =>
+    row.scope !== 'task' ||
+    (row.scopeRef !== null &&
+      (snapshot.issues.has(row.scopeRef) || maySeePreparedSession(userId, row.scopeRef, snapshot)))
+
   const mayReadWorkflowRow = (
     userId: string,
     entity: 'workflow' | 'workflowRevision' | 'workflowBinding' | 'workflowRun',
@@ -252,17 +278,29 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     let grant: string
     if (entity === 'workflow' || entity === 'workflowRevision') {
       const found = entity === 'workflow' ? facts.workflows.get(id) : facts.revisions.get(id)
-      if (found === undefined) return false
+      if (found === undefined || !mayReadTaskScope(userId, found, snapshot)) return false
       owner = found.ownerUserId
       const workflowId = 'workflowId' in found ? found.workflowId : id
       grant = `${workflowEntityKind(found.scope)}\u0000${workflowId}`
     } else if (entity === 'workflowBinding') {
       if (!facts.bindings.has(id)) return false
+      const target = parseWorkflowBindingRowId(id)
+      if (
+        target === undefined ||
+        (target.targetKind === 'session' &&
+          !maySeePreparedSession(userId, target.targetId, snapshot))
+      )
+        return false
       owner = facts.bindings.get(id)
       grant = `workflow-binding\u0000${id}`
     } else {
-      if (!facts.runs.has(id)) return false
-      owner = facts.runs.get(id)
+      const run = facts.runs.get(id)
+      if (
+        !run ||
+        !mayReadWorkflowRun(run, (sessionId) => maySeePreparedSession(userId, sessionId, snapshot))
+      )
+        return false
+      owner = run.ownerUserId
       grant = `workflow-run\u0000${id}`
     }
     if (owner != null && owner === userId) return true
@@ -287,8 +325,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
      *  about the session named in its row id, and two copies of a visibility rule
      *  is one copy that eventually says yes when the other says no. */
     const maySeeSession = (userId: string, sessionId: string): boolean => {
-      if (!prefetch?.sessionIds.has(sessionId)) return false
-      return prefetch.sessions.get(sessionId)?.ownerUserId === userId
+      return prefetch !== undefined && maySeePreparedSession(userId, sessionId, prefetch)
     }
     return {
       classOf: (entity) => {
@@ -564,6 +601,26 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
        */
       shapeFor: (userId, ref, value) => {
         if (!prefetch || value === null || typeof value !== 'object') return value
+        if (ref.entity === 'workflowRun') {
+          return memberWorkflowRun(value as WorkflowRunRecord, (id) => maySeeSession(userId, id))
+        }
+        // Historical deltas are shaped from their payload too: a row's old scope/target
+        // must never disclose a pointer that its current visibility facts did not prepare.
+        if (ref.entity === 'workflow') {
+          return mayReadTaskScope(
+            userId,
+            value as { scope: string; scopeRef: string | null },
+            prefetch,
+          )
+            ? value
+            : undefined
+        }
+        if (ref.entity === 'workflowBinding') {
+          const binding = value as { targetKind: string; targetId: string }
+          return binding.targetKind !== 'session' || maySeeSession(userId, binding.targetId)
+            ? value
+            : undefined
+        }
         if (ref.entity === 'issuePanelArtifact') {
           const parent = prefetch.panelParents.get(`${ref.entity}:${ref.entityId}`)
           const row = parent ? prefetch.issues.get(parent) : undefined
@@ -723,6 +780,38 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     )
       ? await store.users.activeAdminIds()
       : new Set()
+    // Resolve every workflow pointer before the shared issue/session owner reads.
+    // The workflow kinds (POD-6676): one read per kind for their owners, one
+    // grouped read of their READ grants, and the admins, only for a batch that
+    // holds a workflow-family row.
+    const anyWorkflowRow =
+      workflowIds.size + workflowRevisionIds.size + workflowBindingIds.size + workflowRunIds.size >
+      0
+    const workflowFacts: WorkflowVisibilityFacts = anyWorkflowRow
+      ? await store.workflows.visibilityFacts({
+          workflowIds: [...workflowIds],
+          revisionIds: [...workflowRevisionIds],
+          bindings: [...workflowBindingIds].flatMap((id) => {
+            const key = parseWorkflowBindingRowId(id)
+            return key === undefined ? [] : [key]
+          }),
+          runIds: [...workflowRunIds],
+        })
+      : NO_WORKFLOW_FACTS
+    for (const row of [...workflowFacts.workflows.values(), ...workflowFacts.revisions.values()]) {
+      if (row.scope === 'task' && row.scopeRef !== null) {
+        issueIds.add(row.scopeRef)
+        sessionIds.add(row.scopeRef)
+      }
+    }
+    for (const row of workflowFacts.runs.values()) {
+      for (const id of requiredRunSessionIds(row)) sessionIds.add(id)
+    }
+    for (const id of workflowFacts.assignedSessionIds) sessionIds.add(id)
+    for (const id of workflowBindingIds) {
+      const target = parseWorkflowBindingRowId(id)
+      if (target?.targetKind === 'session') sessionIds.add(target.targetId)
+    }
     const issues =
       issueIds.size === 0
         ? new Map<string, IssueAccessRow>()
@@ -758,23 +847,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     const automationRunOwners = await ownersOf(automationRunIds, (ids) =>
       store.automations.runOwnersOf(ids),
     )
-    // The workflow kinds (POD-6676): one read per kind for their owners, one
-    // grouped read of their READ grants, and the admins, only for a batch that
-    // holds a workflow-family row.
-    const anyWorkflowRow =
-      workflowIds.size + workflowRevisionIds.size + workflowBindingIds.size + workflowRunIds.size >
-      0
-    const workflowFacts: WorkflowVisibilityFacts = anyWorkflowRow
-      ? await store.workflows.visibilityFacts({
-          workflowIds: [...workflowIds],
-          revisionIds: [...workflowRevisionIds],
-          bindings: [...workflowBindingIds].flatMap((id) => {
-            const key = parseWorkflowBindingRowId(id)
-            return key === undefined ? [] : [key]
-          }),
-          runIds: [...workflowRunIds],
-        })
-      : NO_WORKFLOW_FACTS
     const workflowReadGrants = new Set<string>()
     let workflowAdminIds: ReadonlySet<string> = new Set()
     if (anyWorkflowRow) {
