@@ -49,14 +49,14 @@ import { WORKSPACE_RATE_SETTINGS } from './workspace-rates'
 
 /** The rates the test crosses in seconds; the client frame rate keeps its default (50/s). */
 const RATES_ENV: Record<string, string> = {
-  [WORKSPACE_RATE_SETTINGS.daemonFrames]: '50',
+  [WORKSPACE_RATE_SETTINGS.daemonFrames]: '10',
   [WORKSPACE_RATE_SETTINGS.terminalOutputBytes]: '128',
   [WORKSPACE_RATE_SETTINGS.terminalInputBytes]: '1024',
   [WORKSPACE_RATE_SETTINGS.machineQueries]: '2',
 }
 /** B's round trips in each window. */
 const PINGS = 400
-/** A's report burst: past the link's burst of 200, so the rest is held and released. */
+/** A's report burst: past the link's burst of 40, so the rest is held and released. */
 const REPORT_BURST = 400
 /** A's query burst, in waves of five: past the workspace's burst of 8 at 2 a second. */
 const QUERY_BURST = 30
@@ -343,16 +343,28 @@ describe('a self-hosted server (SQLite)', () => {
       }
       for (let i = 0; i < 100; i++) daemon.print()
       const reports = await Promise.all(Array.from({ length: 300 }, () => daemon.report()))
-      const queries = await Promise.all(
-        Array.from({ length: QUERY_BURST }, (_, n) =>
-          client.call('machineQueries.ask', browse(driver as WorkspaceDriver, n + 1), 'query'),
-        ),
-      )
+      // Stay below the pipe's eight calls in flight, as the hosted flood does. A pipe's
+      // `busy` refusal says nothing about whether this workspace is rate limited.
+      const queries: Awaited<ReturnType<FakeClient['call']>>[] = []
+      for (let first = 0; first < QUERY_BURST; first += 5) {
+        queries.push(
+          ...(await Promise.all(
+            Array.from({ length: Math.min(5, QUERY_BURST - first) }, (_, n) =>
+              client.call(
+                'machineQueries.ask',
+                browse(driver as WorkspaceDriver, first + n + 1),
+                'query',
+              ),
+            ),
+          )),
+        )
+      }
       await delay(500)
       const version = await versionOf(server)
       console.log(`[POD-8459] self-hosted: ${JSON.stringify(version.process.rateRefusals)}`)
       expect(reports).toHaveLength(300)
       expect(queries.filter((answer) => reasonOf(answer) === 'workspace-rate-limited')).toEqual([])
+      expect(queries.map(reasonOf)).toEqual(Array(QUERY_BURST).fill('unknown-kind'))
       expect(daemon.queries['dir.browse']).toBe(QUERY_BURST)
       expect(
         client.clientFrames.slice(from).filter((frame) => frame.type === 'rateLimited'),

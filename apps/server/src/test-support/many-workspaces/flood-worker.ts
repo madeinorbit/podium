@@ -130,7 +130,13 @@ async function flood(): Promise<void> {
   })
   const stopPrints = every(25, () => daemon.print())
   const burst = options?.reportBurst ?? 0
-  const reports = Promise.all(Array.from({ length: burst }, () => daemon.report()))
+  // Inventory is a value report: concurrent writes coalesce before the production sender
+  // reaches the wire. Await each saved value so this burst exercises distinct report frames.
+  const reports = (async () => {
+    const saved: Awaited<ReturnType<typeof daemon.report>>[] = []
+    for (let n = 0; n < burst; n++) saved.push(await daemon.report())
+    return saved
+  })()
   let closedAfterMs = -1
   try {
     await until(
