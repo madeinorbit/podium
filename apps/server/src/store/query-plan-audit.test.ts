@@ -346,10 +346,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "Sorts one issue's labels: the join reads only that issue's issue_labels rows, a handful per issue.",
   ],
   [
-    'apps/server/src/store/messages.ts:latestPendingOperator',
-    'Sorts only undelivered rows: the delivery_status IN list selects the pending queue, which empties as messages are delivered.',
-  ],
-  [
     'apps/server/src/store/sessions.ts:liveSessionByResumeValue',
     'Sorts the few live sessions that share one resume value.',
   ],
@@ -1096,6 +1092,19 @@ describe('POD-6148 — every repository query is served by an index', () => {
     // open chat rows instead of walking the whole index.
     expect(openChat.map((entry) => entry.plan)).toEqual([
       ['SEARCH messages USING INDEX idx_messages_open_chat (workspace_id=?)'],
+    ])
+  })
+
+  it('reads the newest pending operator message through the recipient time index without sorting', () => {
+    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+    const { audited } = auditDefinitions(keyed)
+    const latest = audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/messages.ts:latestPendingOperator',
+    )
+    expect(latest.map((entry) => entry.plan)).toEqual([
+      [
+        'SEARCH messages USING INDEX idx_messages_recipient_time (workspace_id=? AND to_kind=? AND to_id=?)',
+      ],
     ])
   })
 

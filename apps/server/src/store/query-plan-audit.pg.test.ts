@@ -2571,6 +2571,17 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     }
   })
 
+  it('reads the newest pending operator message through the recipient time index without sorting', () => {
+    const latest = audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/messages.ts:latestPendingOperator',
+    )
+    expect(latest).toHaveLength(1)
+    for (const entry of latest) {
+      expect(indexesInPlan(entry.plan)).toContain('idx_messages_recipient_time')
+      expect(entry.findings).toEqual([])
+    }
+  })
+
   it('reads numbered Concertmaster asks through the unique index without sorting', () => {
     const asks = audited.filter(
       (entry) => entry.key === 'apps/server/src/store/concertmaster.ts:asksOfSession',
