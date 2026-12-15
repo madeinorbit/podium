@@ -74,7 +74,12 @@ export async function attachDaemonWithInventory(
   machineId: MachineId | string,
   transport: DaemonControlPeer = () => {},
   inventory: Inventory = fixtureInventory(),
-  opts: { caps?: readonly string[]; link?: DaemonLink } = {},
+  opts: {
+    caps?: readonly string[]
+    link?: DaemonLink
+    /** A real server writes its own routable link row; a lone registry needs a fixture row. */
+    linkRows?: 'process'
+  } = {},
 ): Promise<void> {
   // A daemon of this build takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
   // against its repository (`CAP_REPO_ROOT_CHECK`) and runs machine commands: a session's
@@ -92,7 +97,17 @@ export async function attachDaemonWithInventory(
   // As the socket accept path does: the link first, then the attach.
   registry.daemonLinks.connected(asMachineId(machineId), opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
   await registry.gateway.attachDaemon(machineId, peer, caps)
-  await holdInProcessLink(registry, asMachineId(machineId))
+  if (opts.linkRows === 'process') {
+    const deadline = Date.now() + 5_000
+    for (;;) {
+      const row = await registry.sessionStore.machineLinks.of(asMachineId(machineId))
+      if (row && row.address !== 'in-process') break
+      if (Date.now() >= deadline) throw new Error('the server never published its daemon link row')
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+  } else {
+    await holdInProcessLink(registry, asMachineId(machineId))
+  }
   if (commands) {
     await registry.gateway.routeDaemonFrame(machineId, {
       type: 'machineCommandsReceived',

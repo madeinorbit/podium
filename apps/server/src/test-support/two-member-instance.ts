@@ -438,7 +438,7 @@ export async function startTwoMemberInstance(
         if (answer) queueMicrotask(() => void registry.gateway.routeDaemonFrame(machineId, answer))
       }
       daemonTransports.set(machineId, transport)
-      await attachDaemonWithInventory(registry, machineId, transport)
+      await attachDaemonWithInventory(registry, machineId, transport, undefined, { linkRows: 'process' })
       const relay = await startAgentRelayServer({ port: 0, relay: (req) => hub.relay(req) })
       relayServers.push(relay)
       relayFor.set(machineId, relay)
@@ -672,7 +672,7 @@ export async function startTwoMemberInstance(
         if (!transport) throw new Error(`no fake daemon for ${machineId}`)
         registry.gateway.detachDaemon(machineId)
         await whileAway?.()
-        await attachDaemonWithInventory(registry, machineId, transport)
+        await attachDaemonWithInventory(registry, machineId, transport, undefined, { linkRows: 'process' })
       },
       agent,
       legacyDeviceFeed,
