@@ -19,13 +19,13 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asMachineId, asMutationId, asSessionId, firstAdminMemberId } from '@podium/model'
-import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { readOrCreateLocalMachineId, stateDir } from '@podium/runtime/local-machine'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 import { type DaemonOptions, startDaemon } from '../../apps/daemon/src/daemon'
 import { getMachineCommand } from '../../apps/server/src/modules/machine-commands'
 import { createInterruptCommand } from '../../apps/server/src/modules/sessions/interrupt-command'
+import type { DeliveryOutcomeEvent } from '../../apps/server/src/modules/sessions/inbox'
 import type { AppRouter } from '../../apps/server/src/router'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { cookieOf } from '../../apps/server/src/test-support/test-identity'
@@ -172,11 +172,16 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
     })
 
     const sessions = srv.registry.live.sessions
-    const gateway = sessions.runtimeGateway
-    const deliveries: Extract<RuntimeEvent, { t: 'delivery' }>[] = []
-    const stopEvents = gateway.onEvent((_sessionId, event) => {
-      if (event.t === 'delivery') deliveries.push(event)
-    })
+    // POD-4796 applies delivery reports directly to the inbox, outside the activity stream
+    // and its gateway listeners. Observe the real handler after its durable settlement.
+    const deliveries: DeliveryOutcomeEvent[] = []
+    const applyDelivery = sessions.inbox.deliveryOutcome.bind(sessions.inbox)
+    const deliveryObserver = vi
+      .spyOn(sessions.inbox, 'deliveryOutcome')
+      .mockImplementation(async (sessionId, event) => {
+        await applyDelivery(sessionId, event)
+        deliveries.push(event)
+      })
     const postHook = async (sessionId: string, payload: Record<string, unknown>): Promise<void> => {
       const response = await fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
         method: 'POST',
@@ -320,6 +325,9 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         deliveries.find((event) => event.rowId === firstId && event.outcome === 'delivered'),
       ).toMatchObject({ transcriptItem: { id: 'u-first-turn' } })
       expect(
+        (await srv.registry.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0,
+      ).toBe(0)
+      expect(
         await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
           `session:${sessionId}`,
           'session.deliver',
@@ -405,7 +413,7 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         )
         .toBe('succeeded')
     } finally {
-      stopEvents()
+      deliveryObserver.mockRestore()
       await daemon.close({ reapSessions: true })
       await srv.close()
       restorePath()
