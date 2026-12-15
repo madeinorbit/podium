@@ -185,6 +185,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   machine_report_heads: {
     text: 'machine_id database_id workspace_id',
   },
+  machine_report_values: {
+    text: 'machine_id kind value_key workspace_id',
+  },
   machine_reports_parked: {
     text: 'machine_id kind body error workspace_id',
   },
