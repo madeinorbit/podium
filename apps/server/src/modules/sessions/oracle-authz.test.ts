@@ -504,6 +504,8 @@ describe('oracle: continue and stop ARE reachable by an agent, under different g
     }, 'the deferred park to be stored')
     expect(parks).toHaveLength(1)
     expect(o.daemon.some((m) => m.type === 'kill' && m.sessionId === agentSessionId)).toBe(false)
+    expect((await o.store.sessions.getSession(agentSessionId))?.status).toBe('hibernated')
+    await o.reg.sessionFollower.catchUp(agentSessionId)
 
     // A shell parks as 'hibernated' (a fresh spawn IS its recovery, so stop keeps
     // it resumable) — the row survives the self-stop.
