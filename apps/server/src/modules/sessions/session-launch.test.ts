@@ -436,8 +436,8 @@ describe('a pending wake launch (POD-8401)', () => {
       await waiting
       return await create(input)
     })
+    const attaching = reattach(o)
     try {
-      await reattach(o)
       await atStart
       expect(await effectOf(o, launch.id)).toMatchObject({ status: 'running' })
       expect(await o.call.messages.cancel({ id: messageId })).toMatchObject({
@@ -445,6 +445,7 @@ describe('a pending wake launch (POD-8401)', () => {
       })
     } finally {
       release()
+      await attaching
       paused.mockRestore()
     }
     await settled(o, launch.id)

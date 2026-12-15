@@ -30,6 +30,7 @@ import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import { addMachine } from '../../test-support/member-machine-fixture'
+import { spawnMessage } from '../../test-support/message-spawn'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
 import {
@@ -43,6 +44,7 @@ import {
   retractCommandsSent,
 } from '../../test-support/session-deliver'
 import { seedSessionRow } from '../../test-support/session-row-seed'
+import { countStatements } from '../../test-support/statement-count'
 import { runStarted } from '../../test-support/session-run'
 import { cancelMachineCommand, createMachineCommand } from '../machine-commands/commands'
 import { machineCommandKinds } from '../machine-commands/kinds'
@@ -55,6 +57,7 @@ import {
 } from './deliver-command'
 import { SYSTEM_INBOX_PRINCIPAL } from './inbox'
 import { inboxRowOf } from './queued-row'
+import { SESSION_LAUNCH_KIND } from './session-launch-kind'
 import { retractTurnOnRows } from './turn-rows'
 
 const realSetTimeout = globalThis.setTimeout
@@ -224,6 +227,46 @@ describe('ensureDeliverCommands, on the store', () => {
     expect(await withdrawQueuedRow(store, session, inboxRowOf(raw!))).toBe('waiting')
     expect((await store.machineCommands.get('retract:row-1:2'))?.state).toBe('waiting')
     expect(await delivery('row-1')).toMatchObject({ retractState: 'waiting' })
+  })
+
+  it('withdraws an unstarted wake with a fixed statement count at 5 and 200 launches', async () => {
+    for (const size of [5, 200]) {
+      for (let i = 0; i < size; i++) {
+        const messageId = `wake-${size}-${i}`
+        const sessionId = asSessionId(`future-${size}-${i}`)
+        await store.effects.insert(fixtureWriteScope(), {
+          id: `effect-${size}-${i}`,
+          kind: SESSION_LAUNCH_KIND,
+          target: { kind: 'session', id: sessionId },
+          input: {
+            cwd: '/wake',
+            agentKind: 'claude-code',
+            spawnAgent: {
+              ownerUserId: firstAdminMemberId(),
+              spawnedBy: 'user',
+              wakeMessageId: messageId,
+            },
+          },
+          deadlineAt: undefined,
+          createdBy: firstAdminMemberId(),
+        }, 1_000)
+        await seedMessage(store.messages, {
+          ...spawnMessage(messageId),
+          deliveryStatus: 'dispatched',
+          deliveredTo: sessionId,
+        })
+        await store.messages.requestRetract(fixtureWriteScope(), messageId, '2026-12-01T00:00:00.000Z')
+      }
+      const { result, statements } = await countStatements(store, async () => await retractTurnOnRows({
+        store,
+        now: () => 1_000,
+        withdrawn: async (id) => { await store.messages.markCancelled(fixtureWriteScope(), id) },
+      }, asSessionId(`future-${size}-0`), `wake-${size}-0`))
+      expect({ result, statements }).toEqual({ result: 'cancelled', statements: 4 })
+      expect(await store.messages.getMessage(`wake-${size}-0`)).toMatchObject({
+        deliveryStatus: 'cancelled',
+      })
+    }
   })
 
   it('takes a turn back by its message id, from rows (POD-8408): withdrawn here, held, or none', async () => {
