@@ -24,10 +24,12 @@ import { normaliseEmail, signToken } from './secrets'
 import { signInBudget } from './sign-in'
 import {
   accountForAuthentication,
+  createRateLimitBucket,
   deletePasswordMethod,
   deleteSignInsOfAccount,
   type IdentityTables,
   passwordOfAccount,
+  type RateLimitBucket,
   registerHandle,
   signInById,
   unverifiedPasswordAccount,
@@ -190,13 +192,30 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
     })
 
   /** The library's adapter bound to `db`, wrapped by the hashing layer. */
-  const adapterFor = (db: object, options: BetterAuthOptions): LibraryAdapter =>
+  const adapterFor = (db: object, options: BetterAuthOptions): LibraryAdapter => {
     // The adapter and the library each name the options type from their own
     // copy of the library's core; under stricter compiler settings (the cloud's)
     // the two do not unify, though they are the same shape.
-    hashedSessionTokens(baseAdapter(db)(options as never), (callback) =>
+    const inner = baseAdapter(db)(options as never)
+    const adapter: LibraryAdapter = {
+      ...inner,
+      async create(args: { model: string; data: Omit<RateLimitBucket, 'id'> & { id?: string } }) {
+        if (args.model !== 'rateLimit') return inner.create(args as never)
+        const [created] = await createRateLimitBucket(db).run({
+          ...args.data,
+          id: args.data.id ?? runtime.newId('rateLimit'),
+        })
+        // better-auth retries a failed create after reading the winning bucket.
+        // A unique violation would abort our request transaction before that read;
+        // ON CONFLICT keeps it usable. Never return the winner as a new allowance.
+        if (!created) throw new Error('identity: rate-limit bucket already exists')
+        return created
+      },
+    }
+    return hashedSessionTokens(adapter, (callback) =>
       transaction(() => callback(adapterOfCurrentHandle(options))),
     )
+  }
 
   /** The adapter bound to one handle, made once per handle. */
   const adapterOfHandle = (db: object, options: BetterAuthOptions): LibraryAdapter => {

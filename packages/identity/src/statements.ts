@@ -767,3 +767,28 @@ export const liveResetCode = prepared<
 export const deleteExpiredCodes = prepared<{ now: Date }>((db, t) =>
   db.delete(t.oneTimeCode).where(lt(t.oneTimeCode.expiresAt, p(t.oneTimeCode.expiresAt, 'now'))),
 )
+
+// ---------------------------------------------------------------------------
+// The library's shared request allowance
+// ---------------------------------------------------------------------------
+
+export interface RateLimitBucket {
+  id: string
+  key: string
+  count: number
+  lastRequest: number
+}
+
+/** A losing first request must not abort the surrounding Postgres transaction. */
+export const createRateLimitBucket = prepared<RateLimitBucket, RateLimitBucket>((db, t) =>
+  db
+    .insert(t.rateLimit)
+    .values({
+      id: sql.placeholder('id'),
+      key: sql.placeholder('key'),
+      count: sql.placeholder('count'),
+      lastRequest: sql.placeholder('lastRequest'),
+    })
+    .onConflictDoNothing({ target: t.rateLimit.key })
+    .returning(),
+)
