@@ -641,7 +641,9 @@ describe('a wake', () => {
     await vi.waitFor(async () =>
       expect(await getMachineCommand(store, answer.commandId!)).toMatchObject({
         state: 'failed',
-        reason: ACCESS_REFUSAL_MESSAGES.revoked,
+        // The journal stores the declared session.run reason (POD-8019).
+        // Immediate wake and start-material answers retain the access-refusal text.
+        reason: 'not-allowed',
       }),
     )
     expect(runCommandsSent(daemon, sessionId)).toEqual([])
