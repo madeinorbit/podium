@@ -15,6 +15,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
+import { localRefreshOf } from './modules/local-refresh'
 import { sha256 } from './modules/machines/enrollment'
 import { SessionAuthz } from './modules/sessions/session-authz'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
@@ -270,14 +271,29 @@ describe('authenticated daemon relay sender/session boundary', () => {
   it('rejects the stale sender after a committed placement change and accepts the new one', async () => {
     const sessions = f.handle.registry.live.sessions
     const store = f.handle.registry.sessionStore
-    const row = await store.sessions.getSession(sharedSession)
-    if (!row) throw new Error('missing shared session')
-    // A real repository write of placement, not a mocked lookup. Deliberately
-    // leave the resident object at its old placement to expose cache-based gates.
-    await seedSessionRow(store, fixtureWriteScope(), { ...row, machineId: f.machines.alice })
-    expect((await store.sessions.getSession(sharedSession))?.machineId).toBe(f.machines.alice)
-    expect(sessions.sessions.get(sharedSession)?.machineId).toBe(f.machines.bob)
-    refused(await writeFrom(f.machines.bob, sharedSession, f.tasks.alice))
-    allowed(await writeFrom(f.machines.alice, sharedSession, f.tasks.alice), sharedSession, 'alice')
+    const refresh = localRefreshOf(store)
+    // Hold a real residency lease and pause following, so the stale object is
+    // deliberate even after parked sessions stopped living in the map forever.
+    await refresh.stopReading()
+    await f.handle.registry.sessionFollower.settled()
+    try {
+      await sessions.residency.withSession(sharedSession, 'test.staleRelaySender', async (resident) => {
+        if (!resident) throw new Error('missing shared session')
+        expect(resident.machineId).toBe(f.machines.bob)
+        const row = await store.sessions.getSession(sharedSession)
+        if (!row) throw new Error('missing shared session row')
+        // A real placement write: neither sender authorization nor its row lookup is mocked.
+        await seedSessionRow(store, fixtureWriteScope(), { ...row, machineId: f.machines.alice })
+        expect((await store.sessions.getSession(sharedSession))?.machineId).toBe(f.machines.alice)
+        expect(sessions.sessions.get(sharedSession)).toBe(resident)
+        expect(resident.machineId).toBe(f.machines.bob)
+        refused(await writeFrom(f.machines.bob, sharedSession, f.tasks.alice))
+        allowed(await writeFrom(f.machines.alice, sharedSession, f.tasks.alice), sharedSession, 'alice')
+      })
+    } finally {
+      const off = refresh.on(['session'], () => {})
+      off()
+      await f.handle.registry.sessionFollower.catchUp(sharedSession)
+    }
   })
 })
