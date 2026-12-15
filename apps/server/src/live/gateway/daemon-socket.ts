@@ -20,7 +20,8 @@
  * back, and the acceptor refuses every later frame on the socket rather than
  * letting a peer retry into a usable connection. A pre-auth frame that is not a
  * handshake is dropped on the floor — it never reaches a port and no principal
- * exists. A self-hosted install's local daemon comes through this SAME path
+ * exists. Rejected or ignored handshakes close immediately. A self-hosted install's local
+ * daemon comes through this SAME path
  * (explicit setup enrollment supplies its credential), so connecting over the local
  * socket confers exactly what a remote pairing confers and nothing more.
  */
@@ -76,6 +77,19 @@ const log = createLogger('server:gateway:daemon')
 
 /** At most one frame may wait behind the credential frame on an unauthenticated socket. */
 export const MAX_QUEUED_PREAUTH_FRAMES = 1
+
+/** The socket plane reserves an authenticated link only after the handshake proves its peer. */
+export interface DaemonHandshakeAdmission {
+  established(): boolean
+  refused(): void
+}
+
+/** A refusal is terminal, including a frame the acceptor ignored before authentication. */
+function refuseHandshake(ws: GatewaySocket, admission?: DaemonHandshakeAdmission): void {
+  admission?.refused()
+  if (ws.end) ws.end(1008, 'handshake refused')
+  else ws.terminate()
+}
 
 // The DEVICE half of a machine principal is the connection it arrived on (ADR 3
 // Amendment 1 D14.1), so each daemon socket gets a process-local id. It is not
@@ -166,6 +180,7 @@ export function wireDaemonSocket(
    *  from it. */
   boundWorkspace: WorkspaceId,
   link?: DaemonLink,
+  admission?: DaemonHandshakeAdmission,
 ): void {
   // The AUTHENTICATED principal for this socket. Typed as the principal object,
   // not a machine id, so nothing on this path can substitute a payload value.
@@ -277,25 +292,25 @@ export function wireDaemonSocket(
       if (failed) return
       acceptor = prepared.acceptor
       const outcome = prepared.outcome
-      // A pre-auth frame that is not a handshake is dropped on the floor: it never
-      // reaches a port and no principal exists (unchanged behaviour).
+      // No unproven peer keeps a socket after a rejected or ignored handshake.
       if (outcome.kind === 'challenge') {
         ws.send(JSON.stringify(outcome.reply))
         return
       }
-      if (outcome.kind === 'ignored') return
-      if (outcome.kind === 'rejected') {
-        // Terminal at the daemon (`daemon.ts` treats helloRejected / pairRejected as
-        // blocked, with no reconnect loop), and terminal here: the acceptor refuses
-        // every later frame on this socket rather than letting a peer retry into a
-        // usable connection.
-        reply(outcome.reply)
+      if (outcome.kind === 'ignored' || outcome.kind === 'rejected') {
+        failed = true
+        if (outcome.kind === 'rejected') reply(outcome.reply)
+        refuseHandshake(ws, admission)
         return
       }
       if (outcome.kind !== 'established') return
       if (!credentialCurrent(outcome.principal.machine)) {
         failed = true
         ws.terminate()
+        return
+      }
+      if (admission?.established() === false) {
+        failed = true
         return
       }
       unregisterCredential = registry.live.machines.registerCredentialConnection(
@@ -536,6 +551,7 @@ export function wireDaemonSocket(
   const detach = (close?: SocketClose): void => {
     if (detached) return
     detached = true
+    failed = true
     registry.openDaemonLinks.delete(detach)
     unregisterCredential?.()
     acceptedCaps.clear()
@@ -557,7 +573,11 @@ export function wireDaemonSocket(
 }
 
 /** Parent-owned machine presence and update plane. */
-export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry): void {
+export function wireMachineSocket(
+  ws: GatewaySocket,
+  registry: SessionRegistry,
+  admission?: DaemonHandshakeAdmission,
+): void {
   const credentialCurrent = registry.live.machines.credentialFence()
   let unregisterCredential: (() => void) | undefined
   let principal: MachinePrincipal | undefined
@@ -602,6 +622,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
     const prepared = resolved
       ? { acceptor: resolved, outcome: receiveDaemonFrame(resolved, raw.toString()) }
       : await prepareDaemonFrame(acceptor, raw.toString())
+    if (failed) return
     resolved = prepared.acceptor ?? resolved
     const outcome = prepared.outcome
     if (principal === undefined) {
@@ -609,9 +630,10 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
         sendEncoded(outcome.reply)
         return
       }
-      if (outcome.kind === 'ignored') return
-      if (outcome.kind === 'rejected') {
-        sendEncoded(outcome.reply)
+      if (outcome.kind === 'ignored' || outcome.kind === 'rejected') {
+        failed = true
+        if (outcome.kind === 'rejected') sendEncoded(outcome.reply)
+        refuseHandshake(ws, admission)
         return
       }
       if (outcome.kind !== 'established') return
@@ -637,6 +659,10 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       if (!credentialCurrent(outcome.principal.machine)) {
         failed = true
         ws.terminate()
+        return
+      }
+      if (admission?.established() === false) {
+        failed = true
         return
       }
       unregisterCredential = registry.live.machines.registerCredentialConnection(
@@ -796,6 +822,7 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
   const detach = async (close?: SocketClose): Promise<void> => {
     if (detached) return
     detached = true
+    failed = true
     registry.openDaemonLinks.delete(detach)
     unregisterCredential?.()
     if (!principal || !send) return

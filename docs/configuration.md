@@ -502,8 +502,15 @@ every hosted workspace, including one held permanently.
 | `PODIUM_WORKSPACE_LOAD_CONCURRENCY` | 4 | Loads each data or live host runs at once. The others wait in one queue per host, in the order they were asked for; a caller waits at most 15 seconds and is then answered `503 workspace_loading` with `Retry-After: 2` (a client socket is accepted and closed with 4503, so the client app redials), while its load keeps its place and stays loaded for the idle time. Long writes are not limited here: five long writes in five workspaces can hold every Postgres write slot for up to the 60-second write budget. |
 | `PODIUM_WORKSPACE_MAX_LOADED` | 500 | Workspaces each data or live host holds. A new one past it takes the place of an idle one (no hold, waiting for its idle time), else is refused `503 server_at_capacity`. Also the number of workspaces whose write metrics a process keeps. |
 | `PODIUM_WORKSPACE_CLIENT_SOCKETS` | 200 | Open `/client` sockets of one workspace in one process. One more is accepted and closed at once with 4429 `workspace_connection_limit`. |
-| `PODIUM_WORKSPACE_DAEMON_LINKS` | 100 | Open daemon links (`/daemon`, `/machine`) of one workspace in one process. One more is closed after its first frame with 4430 `workspace_machine_limit`. |
+| `PODIUM_WORKSPACE_DAEMON_LINKS` | 100 | Authenticated daemon links (`/daemon`, `/machine`) of one workspace in one process. A link past the limit closes with 4430 `workspace_machine_limit`; challenge sockets do not count. |
 | `PODIUM_WORKSPACE_HTTP_REQUESTS` | 8 | In-flight HTTP requests of one hosted workspace in one api process, counted after the workspace edge admits the request and before body parsing or handlers. A slot lasts until the response body ends, fails or is cancelled. One more answers `429 workspace_http_limit` with `Retry-After: 1`; other workspaces retain their own slots. Unbound routes, preflights and socket upgrades use no HTTP slot. |
+
+Unproven `/daemon` and `/machine` sockets share a separate pending budget: eight per workspace
+and sixteen per caller address in each process. The reservation starts before the socket's data
+hold and ends on authentication or close. Excess upgrades receive `429 daemon_admission_limit`
+with `Retry-After: 1`. Suspended workspaces use the same pending budget. Permanently held
+workspaces are exempt. Rejected or ignored handshakes close immediately and count as admission
+refusals; the absolute hello deadline still bounds peers that stay silent.
 
 A tRPC HTTP request carries at most 10 procedures. A larger GET or POST batch answers 400
 before any procedure runs. The web, phone and CLI clients split larger bursts into batches

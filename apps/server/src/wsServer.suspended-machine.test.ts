@@ -2,7 +2,7 @@
  * A MACHINE LINK TO A SUSPENDED WORKSPACE (POD-8491; ws-server.ts, gateway/suspended-machine-
  * proof.ts), on a real Bun server: the upgrade is admitted with nothing held, the machine is
  * challenged, and once proven it is closed with the workspace's state (4451, or 4410). The socket
- * reads the hello and its proof and nothing more, counts against the workspace's machine links,
+ * reads the hello and its proof and nothing more, holds a separate pending reservation,
  * and acquires no composition. The proof itself (signature, one row, no write) is
  * `gateway/suspended-machine-proof.test.ts`'s; the whole path in every role is
  * `workspace-suspension.core-process.bun.test.ts`'s.
@@ -16,6 +16,7 @@ import {
 import { afterEach, describe, expect, test } from 'vitest'
 import { WebSocket } from 'ws'
 import type { MachineAuthenticator } from './gateway/machine-directory'
+import { MAX_PENDING_DAEMONS_PER_WORKSPACE } from './gateway/pending-daemon-admissions'
 import {
   attachWebSockets,
   type NativeServer,
@@ -171,27 +172,31 @@ describe('a machine link to a suspended workspace (POD-8491)', () => {
     const base = start(WORKSPACE_SUSPENDED_CLOSE)
     const link = dial(`${base}/daemon`)
     expect(await link.opened).toBe(true)
-    // Frames that are no handshake are ignored, up to two; the third ends the socket.
-    for (let i = 0; i < 3; i++) link.send({ type: 'ping', n: i })
+    // An ignored handshake is terminal, even for a suspended workspace.
+    link.send({ type: 'ping' })
     expect(await link.closed).toEqual({ code: 1008, reason: 'handshake refused' })
   })
 
-  test('its proving links count against the workspace’s machine links', async () => {
+  test('its proving links use pending capacity and leave authenticated machine slots free', async () => {
     const base = start(WORKSPACE_SUSPENDED_CLOSE, { limits: { clientSockets: 2, daemonLinks: 1 } })
-    const first = dial(`${base}/daemon`)
-    expect(await first.opened).toBe(true)
-    const second = dial(`${base}/daemon`)
-    expect(await second.opened).toBe(true)
-    expect(await second.closed).toEqual({ code: 4430, reason: 'workspace_machine_limit' })
-    expect(handle?.limitCloses().workspace_machine_limit).toBe(1)
-    // The first leaves: its place is free again.
-    first.ws.close()
-    await first.closed
-    const third = dial(`${base}/daemon`)
-    await prove(third)
-    expect(await third.closed).toEqual({
+    const links = []
+    for (let i = 0; i < MAX_PENDING_DAEMONS_PER_WORKSPACE; i++) {
+      const link = dial(`${base}/daemon`)
+      expect(await link.opened).toBe(true)
+      links.push(link)
+    }
+    const overflow = dial(`${base}/machine`)
+    expect(await overflow.opened).toBe(false)
+    expect(handle?.limitCloses().workspace_machine_limit).toBe(0)
+    links[0]!.ws.close()
+    await links[0]!.closed
+    const proven = dial(`${base}/machine`)
+    await prove(proven)
+    expect(await proven.closed).toEqual({
       code: WORKSPACE_SUSPENDED_CLOSE.code,
       reason: WORKSPACE_SUSPENDED_CLOSE.reason,
     })
+    for (const link of links.slice(1)) link.ws.close()
+    await Promise.all(links.slice(1).map((link) => link.closed))
   })
 })

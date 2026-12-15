@@ -108,10 +108,8 @@ export interface PreparedDaemonAcceptor {
 }
 
 /**
- * The `/daemon` acceptor. `preAuthNonHandshake: 'ignore'` preserves the semantics
- * this socket has shipped with — a pre-auth non-handshake frame is dropped on the
- * floor (never delivered, no principal) and the socket keeps waiting for a real
- * handshake, which `wsServer.daemon.test.ts` pins.
+ * The `/daemon` acceptor. `preAuthNonHandshake: 'ignore'` never delivers a frame before
+ * authentication; the socket transport treats that outcome as a terminal refusal.
  *
  * Console admission uses the shared identity boundary on `/client`. This
  * registry serves machine handshakes and refuses person credentials.

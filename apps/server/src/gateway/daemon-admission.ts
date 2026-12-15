@@ -50,9 +50,9 @@ const PAIR_CODE_REFUSED = 'invalid or expired code'
 const deniedCredential = (): DaemonAdmission => refused('auth-failed')
 
 /**
- * Check a daemon socket's first frame on the store, writing nothing. A credential kind this
- * check does not read (an operator channel, a delegation) is admitted: the full handshake
- * decides it.
+ * Check a daemon socket's first frame on the store, writing nothing. Only machine credentials
+ * accepted by the full handshake pass; a machine key still has to answer its challenge before
+ * it can take an authenticated link.
  */
 export async function admitDaemonFrame(
   store: DaemonAdmissionStore,
@@ -105,12 +105,12 @@ async function admitEnvelope(
     }
     case 'machineToken': {
       if (typeof credential.token !== 'string') return refused('malformed-hello', 'no token')
-      if (typeof credential.machineHint !== 'string') return { admitted: true }
+      if (typeof credential.machineHint !== 'string') return deniedCredential()
       return (await store.machines.getMachineByToken(credential.machineHint, credential.token))
         ? { admitted: true }
         : deniedCredential()
     }
     default:
-      return { admitted: true }
+      return deniedCredential()
   }
 }

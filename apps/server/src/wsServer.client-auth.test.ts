@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import { firstAdminMemberId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage, SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
@@ -632,10 +632,14 @@ describe('the socket limits of one workspace (POD-8093)', () => {
     const standIn = { terminate() {}, close() {} } as never
     clientsOf().daemons.add(standIn)
     try {
-      // A credential kind the read-only check does not read passes it: the limit is next.
+      await store!.machines.upsertMachine({
+        id: 'limited-machine', name: 'box', hostname: 'box',
+        tokenHash: createHash('sha256').update('limited-token').digest('hex'),
+        ownerUserId: firstAdminMemberId(),
+      })
       const daemon = dial(`${base}/daemon`, {
         type: 'peerHello',
-        credential: { kind: 'operatorChannel' },
+        credential: { kind: 'machineToken', machineHint: 'limited-machine', token: 'limited-token' },
       })
       expect(await daemon.opened).toBe(true)
       expect(await daemon.closed).toEqual({ code: 4430, reason: 'workspace_machine_limit' })

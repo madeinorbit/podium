@@ -80,6 +80,7 @@ import {
   type HeartbeatSocket,
   type SweepTimers,
 } from '../../gateway/plane-liveness'
+import { PendingDaemonAdmissions } from '../../gateway/pending-daemon-admissions'
 import { realTimers } from '../../gateway/rate-gate'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
@@ -205,7 +206,11 @@ export interface WsTransportDeps {
    * client upgrade refused for its credential or membership and every daemon first frame
    * refused for its credential or pairing code.
    */
-  admission?: { record(request: Request, workspaceId: WorkspaceId): void }
+  admission?: {
+    record(request: Request, workspaceId: WorkspaceId): void
+    /** The same trusted caller key as the failed-admission guard. */
+    addressOf?(request: Request): string
+  }
   /**
    * THE LIMITS PER WORKSPACE (POD-8093): open `/client` sockets and daemon links in this process.
    * Not applied to a workspace held permanently. Absent: none.
@@ -268,6 +273,8 @@ interface SocketData {
   closeAtOpen?: { readonly code: number; readonly reason: string }
   /** Records a refused first frame of a daemon socket for its caller (POD-8093). */
   recordRefusal?: () => void
+  /** A separate reservation held through the full handshake, including key proof. */
+  releasePending?: () => void
   /** The pending close of an outdated client's socket. */
   outdatedClose?: ReturnType<typeof setTimeout>
   /** The socket's hold on its workspace's data composition (POD-8102). */
@@ -284,15 +291,13 @@ interface SocketData {
   /**
    * A machine link to a suspended or deleted workspace (POD-8491): no composition holds it. Its
    * handshake runs as far as the key proof, verify-only; a proven machine is closed with
-   * `close`. At most the hello and its proof are read; it counts against the workspace's
-   * machine links while it is open.
+   * `close`. At most the hello and its proof are read; it holds a pending reservation.
    */
   suspended?: {
     readonly close: { readonly code: number; readonly reason: string }
     readonly proof: PreparedDaemonAcceptor
     frames: number
     chain: Promise<void>
-    counted: boolean
   }
   closed?: boolean
 }
@@ -457,8 +462,7 @@ export function attachWebSockets(
     workspace_machine_limit: 0,
     workspace_rate_limited: 0,
   }
-  /** The open machine links of each suspended workspace, proving their keys (POD-8491). */
-  const suspendedLinks = new Map<WorkspaceId, number>()
+  const pendingDaemons = new PendingDaemonAdmissions()
   let suspendedSerial = 0
   /**
    * Whether the workspace has its limit of client sockets (or daemon links) open in this process
@@ -476,6 +480,8 @@ export function attachWebSockets(
 
   /** End a socket's holds, once: after its close handler ran. */
   const releaseHolds = (data: SocketData, linger = true): void => {
+    data.releasePending?.()
+    data.releasePending = undefined
     const { dataHold, liveHold } = data
     data.dataHold = undefined
     data.liveHold = undefined
@@ -491,7 +497,6 @@ export function attachWebSockets(
     const data = native.data
     const live = data.liveHold?.workspace
     if (!live) return
-    live.sockets.daemons.add(socket)
     // THE LINK'S BUDGET (POD-8459, POD-8714): frames, bytes after inflate, handling time and
     // work in flight. Frames past it are held in order, never dropped while the link stays.
     const limiter = workspaceRates()
@@ -512,8 +517,30 @@ export function attachWebSockets(
         },
       })
     }
-    if (data.kind === 'machine') wireMachineSocket(socket, live.registry)
-    else wireDaemonSocket(socket, live.registry, data.workspaceId, data.link)
+    const admission = {
+      established: (): boolean => {
+        if (data.closed) return false
+        if (live.sockets.closing) {
+          socket.end(WORKSPACE_MOVED_CLOSE.code, WORKSPACE_MOVED_CLOSE.reason)
+          return false
+        }
+        // The check and insertion are synchronous: two proofs completing together cannot
+        // both take the last place. A key challenge alone never consumes one.
+        if (atLimit(data.workspaceId, 'daemons')) {
+          limitCloses.workspace_machine_limit += 1
+          socket.end(WORKSPACE_MACHINE_LIMIT_CLOSE.code, WORKSPACE_MACHINE_LIMIT_CLOSE.reason)
+          return false
+        }
+        live.sockets.daemons.add(socket)
+        admitting.delete(socket)
+        data.releasePending?.()
+        data.releasePending = undefined
+        return true
+      },
+      refused: () => data.recordRefusal?.(),
+    }
+    if (data.kind === 'machine') wireMachineSocket(socket, live.registry, admission)
+    else wireDaemonSocket(socket, live.registry, data.workspaceId, data.link, admission)
   }
 
   /**
@@ -534,7 +561,6 @@ export function attachWebSockets(
     })
     if (native.data.closed) return
     const outcome = prepared?.outcome
-    if (outcome?.kind === 'ignored') return
     if (outcome?.kind === 'challenge') {
       socket.send(JSON.stringify(outcome.reply))
       return
@@ -544,10 +570,9 @@ export function attachWebSockets(
       return
     }
     if (outcome?.kind === 'rejected') {
-      if (outcome.reply.type === 'peerHelloRejected' && outcome.reply.reason === 'auth-failed')
-        native.data.recordRefusal?.()
       socket.send(JSON.stringify(outcome.reply))
     }
+    native.data.recordRefusal?.()
     socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
   }
 
@@ -568,10 +593,8 @@ export function attachWebSockets(
     )
     if (data.closed) return
     if (!verdict?.admitted) {
+      data.recordRefusal?.()
       if (verdict) {
-        // A credential or a pairing code refused: counted for its caller (POD-8093).
-        if (verdict.reply.type === 'peerHelloRejected' && verdict.reply.reason === 'auth-failed')
-          data.recordRefusal?.()
         socket.send(JSON.stringify(verdict.reply))
       }
       socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
@@ -606,7 +629,6 @@ export function attachWebSockets(
     data.liveHold = liveHold
     const queued = data.admission?.queued ?? []
     data.admission = undefined
-    admitting.delete(socket)
     wireDaemon(native, socket)
     // THE SAME FRAMES AGAIN: the full handshake runs on the registry (it redeems the code).
     for (const frame of queued) socket.emit('message', frame)
@@ -704,18 +726,6 @@ export function attachWebSockets(
       return
     }
     const suspended = native.data.suspended
-    if (suspended) {
-      // ITS WORKSPACE'S MACHINE LINKS ARE FULL (POD-8093, POD-8459): the proving links count.
-      const id = native.data.workspaceId
-      const open = suspendedLinks.get(id) ?? 0
-      if (deps.limits !== undefined && open >= deps.limits.daemonLinks) {
-        limitCloses.workspace_machine_limit += 1
-        native.close(WORKSPACE_MACHINE_LIMIT_CLOSE.code, WORKSPACE_MACHINE_LIMIT_CLOSE.reason)
-        return
-      }
-      suspendedLinks.set(id, open + 1)
-      suspended.counted = true
-    }
     const socket = new NativeGatewaySocket(native, { relayedPressure: deps.piped === true })
     native.data.socket = socket
     if (suspended) {
@@ -929,6 +939,8 @@ export function attachWebSockets(
   ): void {
     if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
     native.data.closed = true
+    native.data.releasePending?.()
+    native.data.releasePending = undefined
     native.data.meter?.dispose()
     const socket = native.data.socket
     if (!socket) {
@@ -936,18 +948,8 @@ export function attachWebSockets(
       return
     }
     socket.helloComplete()
-    const suspended = native.data.suspended
-    if (suspended) {
-      admitting.delete(socket)
-      if (suspended.counted) {
-        suspended.counted = false
-        const id = native.data.workspaceId
-        const open = (suspendedLinks.get(id) ?? 1) - 1
-        if (open > 0) suspendedLinks.set(id, open)
-        else suspendedLinks.delete(id)
-      }
-      return
-    }
+    const unproven = admitting.delete(socket)
+    if (native.data.suspended) return
     const admission = native.data.admission
     if (admission) {
       // Closed before it was admitted: it admitted nobody, so no idle time.
@@ -961,7 +963,7 @@ export function attachWebSockets(
     live?.sockets.forget(socket, native.data.credentialId)
     // A composition that closed already ran this socket's detach work: nothing to do.
     if (!closing) socket.emit('close', { code, reason, heartbeat: reapedDaemons.has(socket) })
-    releaseHolds(native.data)
+    releaseHolds(native.data, !unproven)
   }
 
   const clientHeartbeat = CLIENT_PLANE_LIVENESS.startHeartbeat(
@@ -1194,6 +1196,20 @@ export function attachWebSockets(
         return binding.refused
       }
       const workspaceId = binding.workspaceId
+      const address = deps.admission?.addressOf?.(request) ?? server.requestIP?.(request)?.address ?? 'unknown'
+      const releasePending =
+        deps.limits === undefined || hosts.live.permanent(workspaceId)
+          ? () => {}
+          : pendingDaemons.take(workspaceId, address)
+      if (releasePending === undefined) {
+        auth.releaseBinding?.(request, { linger: false })
+        return new Response(JSON.stringify({ error: 'daemon_admission_limit' }), {
+          status: 429,
+          headers: { 'content-type': 'application/json', 'retry-after': '1' },
+        })
+      }
+      let upgraded = false
+      try {
       // A SUSPENDED OR DELETED WORKSPACE (POD-8491): upgraded with nothing held; the socket
       // proves the machine's key on its one row and is closed with the state's code.
       if (binding.suspended) {
@@ -1208,7 +1224,8 @@ export function attachWebSockets(
             headers: { connection: 'close', 'content-type': 'text/plain; charset=utf-8' },
           })
         }
-        return upgradeOr400(server, request, {
+        const result = upgradeOr400(server, request, {
+          releasePending,
           kind: pathname === '/machine' ? 'machine' : 'daemon',
           url: request.url,
           workspaceId,
@@ -1222,12 +1239,13 @@ export function attachWebSockets(
             }),
             frames: 0,
             chain: Promise.resolve(),
-            counted: false,
           },
           ...(deps.admission
             ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
             : {}),
         })
+        upgraded = result === undefined
+        return result
       }
       // The rest of the upgrade is the workspace's work: its records name it (POD-8104).
       return await runInWorkspaceLog(workspaceId, async () => {
@@ -1260,7 +1278,8 @@ export function attachWebSockets(
             clientAddress: link.clientAddress,
           })
         }
-        return upgradeOr400(server, request, {
+        const result = upgradeOr400(server, request, {
+          releasePending,
           kind: pathname === '/machine' ? 'machine' : 'daemon',
           url: request.url,
           workspaceId,
@@ -1270,7 +1289,15 @@ export function attachWebSockets(
             ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }
             : {}),
         })
+        upgraded = result === undefined
+        return result
       })
+      } finally {
+        if (!upgraded) {
+          releasePending()
+          auth.releaseBinding?.(request, { linger: false })
+        }
+      }
     },
     recheckMember(workspaceId, userId) {
       hosts.live.loaded(workspaceId)?.sockets.recheckMember(userId)

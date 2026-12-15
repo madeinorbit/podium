@@ -130,6 +130,8 @@ const pairKey = (workspaceId: WorkspaceId, address: string): string =>
 
 /** What the edges ask about a request: its caller's key. */
 export interface AdmissionGuard {
+  /** The trusted caller key, also used to bound sockets still proving a credential. */
+  addressOf(request: Request): string
   /** Whether the request's caller is refused for `workspaceId` now (before any load). */
   blocked(request: Request, workspaceId: WorkspaceId): boolean
   /** The request's admission was refused. */
@@ -216,6 +218,7 @@ export function admissionGuard(
     hostedCallerAddress(request, peerOf(request), options.routers)
   return {
     refusals,
+    addressOf,
     blocked: (request, workspaceId) =>
       !exempt(workspaceId) && refusals.blocked(addressOf(request), workspaceId),
     record: (request, workspaceId) => {

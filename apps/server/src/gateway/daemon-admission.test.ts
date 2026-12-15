@@ -2,8 +2,10 @@
  * THE READ-ONLY CHECK OF A DAEMON'S FIRST FRAME (POD-8102 acceptance 4, design point 5). It reads
  * rows only, and refuses with the handshake's own refusal frame, before any live load.
  */
+import { asWorkspaceId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { admitDaemonFrame, type DaemonAdmissionStore } from './daemon-admission'
+import { MAX_PENDING_DAEMONS_PER_ADDRESS, MAX_PENDING_DAEMONS_PER_WORKSPACE, PendingDaemonAdmissions } from './pending-daemon-admissions'
 
 function storeWith(rows: {
   codes?: readonly string[]
@@ -70,6 +72,23 @@ describe('admitDaemonFrame', () => {
     })
   })
 
+  it('refuses unsupported credential kinds and tokens with no machine hint without reading', async () => {
+    const store = storeWith({ machines: { m1: { token: 't1' } } })
+    for (const credential of [
+      { kind: 'unknown' },
+      { kind: 'operatorChannel' },
+      { kind: 'delegation' },
+      { kind: 'machineToken', token: 't1' },
+      { kind: 'machineToken', token: 't1', machineHint: null },
+    ]) {
+      expect(await admitDaemonFrame(store, hello(credential))).toMatchObject({
+        admitted: false,
+        reply: { type: 'peerHelloRejected', reason: 'auth-failed' },
+      })
+    }
+    expect(store.reads).toEqual([])
+  })
+
   it('tells a legacy pair or hello to update, in its own dialect, and reads nothing for it', async () => {
     const store = storeWith({ codes: ['good'], machines: { m1: { token: 't1' } } })
     const legacyHello = JSON.stringify({
@@ -102,5 +121,34 @@ describe('admitDaemonFrame', () => {
       reply: { reason: 'unexpected-frame' },
     })
     expect(store.reads).toEqual([])
+  })
+})
+
+
+describe('pending daemon reservations', () => {
+  it('bounds one workspace across caller addresses and releases a reservation only once', () => {
+    const pending = new PendingDaemonAdmissions()
+    const workspace = asWorkspaceId('ws_pending')
+    const reservations = []
+    for (let i = 0; i < MAX_PENDING_DAEMONS_PER_WORKSPACE; i++)
+      reservations.push(pending.take(workspace, `192.0.2.${i}`)!)
+    expect(pending.take(workspace, '198.51.100.1')).toBeUndefined()
+    reservations[0]!()
+    reservations[0]!()
+    expect(pending.take(workspace, '198.51.100.1')).toBeTypeOf('function')
+    expect(pending.take(workspace, '198.51.100.2')).toBeUndefined()
+    expect(pending.take(asWorkspaceId('ws_other'), '198.51.100.2')).toBeTypeOf('function')
+  })
+
+  it('bounds one caller across workspaces without consuming another caller’s budget', () => {
+    const pending = new PendingDaemonAdmissions()
+    const reservations = []
+    for (let i = 0; i < MAX_PENDING_DAEMONS_PER_ADDRESS; i++)
+      reservations.push(pending.take(asWorkspaceId(`ws_${i}`), '192.0.2.1')!)
+    const other = asWorkspaceId('ws_other')
+    expect(pending.take(other, '192.0.2.1')).toBeUndefined()
+    expect(pending.take(other, '192.0.2.2')).toBeTypeOf('function')
+    for (const release of reservations) release()
+    expect(pending.take(other, '192.0.2.1')).toBeTypeOf('function')
   })
 })

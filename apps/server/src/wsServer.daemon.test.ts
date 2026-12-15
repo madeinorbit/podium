@@ -153,7 +153,7 @@ describe('a dropped daemon frame that can carry a login file', () => {
 })
 
 describe('daemon socket auth', () => {
-  it('ignores a pre-auth non-handshake frame, then attaches on a valid hello', async () => {
+  it('closes a pre-auth non-handshake frame and cannot retry it into an authenticated socket', async () => {
     const store = await openTestStore(':memory:')
     await store.machines.upsertMachine({
       id: 'm1',
@@ -167,23 +167,21 @@ describe('daemon socket auth', () => {
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
 
-    // First frame is junk (not a handshake) → ignored, no attach.
+    // A non-handshake before authentication closes the socket.
     await ws.emit('message', frame({ type: 'input', sessionId: asSessionId('s'), data: '' }))
     expect(attach).not.toHaveBeenCalled()
 
-    // A valid hello whose token is in the store → attach + helloOk.
+    expect(ws.terminate).toHaveBeenCalledOnce()
+    // Even a valid credential cannot resurrect this socket.
     await ws.emit(
       'message',
       frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }),
     )
-    expect(attach).toHaveBeenCalledWith(
-      machinePrincipal('m1'),
-      expect.objectContaining({ send: expect.any(Function), sendInput: expect.any(Function) }),
-      // POD-3239: the caps THIS socket negotiated travel with the attach, so the
-      // machine registry's answer to "can this daemon do X" is the live one.
-      expect.any(Array),
-    )
-    expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
+    expect(attach).not.toHaveBeenCalled()
+    expect(ws.sent).toEqual([])
+    await ws.emit('close')
+    await reg.dispose()
+    await store.close()
   })
 
   it('the pre-registered local machine authenticates via the normal hello + routes control', async () => {
