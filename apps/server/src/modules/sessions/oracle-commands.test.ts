@@ -300,6 +300,7 @@ async function goLive(
     cmd: 'claude',
     cwd: '/p',
     agentKind: 'claude-code',
+    driverId: 'generic-pty',
     geometry: { cols: 80, rows: 24 },
   })
   await o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
