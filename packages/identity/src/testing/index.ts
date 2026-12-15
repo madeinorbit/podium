@@ -1918,6 +1918,95 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         expect(await orphaned.redeem()).toBe(undefined)
         expect(await pairPhone(byLater).then((next) => next.approve())).toBe(false)
       })
+
+      if (edition === 'cloud') {
+        for (const delivery of ['cookie', 'bearer'] as const) {
+          it(`unlinking a provider requires recent authentication of a handed-over ${delivery}`, async () => {
+            const aliceProvider = await runtime.library.internalAdapter.linkAccount({
+              userId: alice.id,
+              providerId: 'github',
+              accountId: 'alice-github',
+            })
+            const bobProvider = await runtime.library.internalAdapter.linkAccount({
+              userId: bob.id,
+              providerId: 'github',
+              accountId: 'bob-github',
+            })
+            const methods = async () => (await opened.stored('account', 'id')).sort()
+            const before = await methods()
+            const handOver = async (source: IssuedSignIn) => {
+              const verifier = randomBytes(32).toString('base64url')
+              const challenge = sha256Hex(verifier)
+              await core.codes.begin({ purpose: 'hand-over', challenge })
+              const authorised = await core.codes.authorise({
+                challenge,
+                accountId: source.accountId,
+                sourceSignInId: source.deviceSignInId,
+              })
+              if (typeof authorised !== 'object') throw new Error(`not authorised: ${authorised}`)
+              return issued(
+                await core.codes.redeem(
+                  { code: authorised.code, verifier, purpose: 'hand-over' },
+                  { kind: 'desktop' },
+                  delivery,
+                  https(),
+                ),
+              )
+            }
+            const unlink = (signIn: IssuedSignIn, path = '/unlink-account', form = false) => {
+              if (!core.libraryHandler) throw new Error('Missing cloud library routes')
+              const headers = new Headers(requestOf(signIn).headers)
+              headers.set('origin', 'https://app.podium.test')
+              headers.set(
+                'content-type',
+                form ? 'application/x-www-form-urlencoded' : 'application/json',
+              )
+              return core.libraryHandler(
+                new Request(`https://api.podium.test/platform/auth${path}`, {
+                  method: 'POST',
+                  headers,
+                  body: form
+                    ? new URLSearchParams({ accountId: aliceProvider.id })
+                    : JSON.stringify({ accountId: aliceProvider.id }),
+                }),
+                https(),
+              )
+            }
+
+            // Both rows are created now, but neither proves the person signed in recently.
+            for (const authenticatedAt of [new Date(Date.now() - 2 * 3_600_000), null]) {
+              const source = await core.deviceSignIns.create(
+                alice.id,
+                { kind: 'browser' },
+                'cookie',
+                https(),
+                undefined,
+                { authenticatedAt },
+              )
+              const handed = await handOver(source)
+              for (const path of [
+                '/unlink-account',
+                '/unlink-account/',
+                '/unlink-account?test=1',
+              ]) {
+                const response = await unlink(handed, path)
+                expect(response.status).toBe(403)
+                expect((await response.json()).code).toBe('SESSION_NOT_FRESH')
+                expect(await methods()).toEqual(before)
+              }
+              expect((await unlink(handed, '/unlink-account', true)).status).toBe(403)
+              expect(await methods()).toEqual(before)
+            }
+
+            // Recent password proof survives the hand-over and still permits unlinking.
+            const recent = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+            const handed = await handOver(recent)
+            expect((await unlink(handed)).status).toBe(200)
+            expect(await methods()).toEqual(before.filter((id) => id !== aliceProvider.id))
+            expect(await methods()).toContain(bobProvider.id)
+          })
+        }
+      }
     })
 
     membershipCases({
