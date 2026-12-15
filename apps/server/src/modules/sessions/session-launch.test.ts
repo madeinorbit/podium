@@ -428,14 +428,20 @@ describe('a pending wake launch (POD-8401)', () => {
     const { o, messageId, sessionId, launch } = await pendingWake()
     const create = o.reg.live.sessions.createSession.bind(o.reg.live.sessions)
     let release!: () => void
-    const waiting = new Promise<void>((resolve) => { release = resolve })
-    let reached!: () => void
-    const atStart = new Promise<void>((resolve) => { reached = resolve })
-    const paused = vi.spyOn(o.reg.live.sessions, 'createSession').mockImplementation(async (input) => {
-      reached()
-      await waiting
-      return await create(input)
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
     })
+    let reached!: () => void
+    const atStart = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    const paused = vi
+      .spyOn(o.reg.live.sessions, 'createSession')
+      .mockImplementation(async (input) => {
+        reached()
+        await waiting
+        return await create(input)
+      })
     const attaching = reattach(o)
     try {
       await atStart

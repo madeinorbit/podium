@@ -44,8 +44,8 @@ import {
   retractCommandsSent,
 } from '../../test-support/session-deliver'
 import { seedSessionRow } from '../../test-support/session-row-seed'
-import { countStatements } from '../../test-support/statement-count'
 import { runStarted } from '../../test-support/session-run'
+import { countStatements } from '../../test-support/statement-count'
 import { cancelMachineCommand, createMachineCommand } from '../machine-commands/commands'
 import { machineCommandKinds } from '../machine-commands/kinds'
 import {
@@ -234,34 +234,52 @@ describe('ensureDeliverCommands, on the store', () => {
       for (let i = 0; i < size; i++) {
         const messageId = `wake-${size}-${i}`
         const sessionId = asSessionId(`future-${size}-${i}`)
-        await store.effects.insert(fixtureWriteScope(), {
-          id: `effect-${size}-${i}`,
-          kind: SESSION_LAUNCH_KIND,
-          target: { kind: 'session', id: sessionId },
-          input: {
-            cwd: '/wake',
-            agentKind: 'claude-code',
-            spawnAgent: {
-              ownerUserId: firstAdminMemberId(),
-              spawnedBy: 'user',
-              wakeMessageId: messageId,
+        await store.effects.insert(
+          fixtureWriteScope(),
+          {
+            id: `effect-${size}-${i}`,
+            kind: SESSION_LAUNCH_KIND,
+            target: { kind: 'session', id: sessionId },
+            input: {
+              cwd: '/wake',
+              agentKind: 'claude-code',
+              spawnAgent: {
+                ownerUserId: firstAdminMemberId(),
+                spawnedBy: 'user',
+                wakeMessageId: messageId,
+              },
             },
+            deadlineAt: undefined,
+            createdBy: firstAdminMemberId(),
           },
-          deadlineAt: undefined,
-          createdBy: firstAdminMemberId(),
-        }, 1_000)
+          1_000,
+        )
         await seedMessage(store.messages, {
           ...spawnMessage(messageId),
           deliveryStatus: 'dispatched',
           deliveredTo: sessionId,
         })
-        await store.messages.requestRetract(fixtureWriteScope(), messageId, '2026-12-01T00:00:00.000Z')
+        await store.messages.requestRetract(
+          fixtureWriteScope(),
+          messageId,
+          '2026-12-01T00:00:00.000Z',
+        )
       }
-      const { result, statements } = await countStatements(store, async () => await retractTurnOnRows({
+      const { result, statements } = await countStatements(
         store,
-        now: () => 1_000,
-        withdrawn: async (id) => { await store.messages.markCancelled(fixtureWriteScope(), id) },
-      }, asSessionId(`future-${size}-0`), `wake-${size}-0`))
+        async () =>
+          await retractTurnOnRows(
+            {
+              store,
+              now: () => 1_000,
+              withdrawn: async (id) => {
+                await store.messages.markCancelled(fixtureWriteScope(), id)
+              },
+            },
+            asSessionId(`future-${size}-0`),
+            `wake-${size}-0`,
+          ),
+      )
       expect({ result, statements }).toEqual({ result: 'cancelled', statements: 4 })
       expect(await store.messages.getMessage(`wake-${size}-0`)).toMatchObject({
         deliveryStatus: 'cancelled',
