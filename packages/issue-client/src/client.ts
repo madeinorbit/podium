@@ -8,6 +8,7 @@ import {
   PlanLimitBody,
   readHttpsRequiredRefusal,
   type SyncSubmitTransport,
+  TRPC_MAX_BATCH_SIZE,
   TRPC_REQUEST_HEADERS,
   writesThroughSubmit,
 } from '@podium/protocol'
@@ -215,6 +216,7 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
       links: [
         httpBatchLink({
           url: `${baseUrl}/trpc`,
+          maxItems: TRPC_MAX_BATCH_SIZE,
           headers: TRPC_REQUEST_HEADERS,
           fetch: guardedFetch,
         }),

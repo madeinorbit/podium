@@ -16,6 +16,7 @@
  * middleware set on the context (CORS) stay on it.
  */
 
+import { TRPC_MAX_BATCH_SIZE } from '@podium/protocol'
 import {
   type FetchCreateContextFnOptions,
   type FetchHandlerRequestOptions,
@@ -91,6 +92,7 @@ export function trpcHttp(options: TrpcHttpOptions): MiddlewareHandler {
       : c.req.raw
     const response = await fetchRequestHandler({
       ...(rest as HandlerOptions),
+      maxBatchSize: TRPC_MAX_BATCH_SIZE,
       endpoint,
       req,
       createContext: async (opts) => await createContext(opts, c),

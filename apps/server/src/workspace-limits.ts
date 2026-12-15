@@ -3,10 +3,11 @@
  * section 5a): so that many workspaces in one process cannot starve each other.
  *
  * Process settings, read once at start: `PODIUM_WORKSPACE_LOAD_CONCURRENCY`,
- * `PODIUM_WORKSPACE_MAX_LOADED`, `PODIUM_WORKSPACE_CLIENT_SOCKETS` and
- * `PODIUM_WORKSPACE_DAEMON_LINKS` (docs/configuration.md). A start option overrides each. A
- * malformed value fails the start, naming the setting. None of them applies to a workspace held
- * permanently (a self-hosted server's one workspace).
+ * `PODIUM_WORKSPACE_MAX_LOADED`, `PODIUM_WORKSPACE_CLIENT_SOCKETS`,
+ * `PODIUM_WORKSPACE_DAEMON_LINKS` and `PODIUM_WORKSPACE_HTTP_REQUESTS` (docs/configuration.md).
+ * A start option overrides each. A malformed value fails the start, naming the setting.
+ * None applies to a self-hosted server's permanent workspace. The HTTP limit applies to
+ * every hosted workspace, including one held permanently.
  */
 import { DEFAULT_WORKSPACE_LOAD_CONCURRENCY, DEFAULT_WORKSPACE_MAX_LOADED } from './workspace-host'
 
@@ -19,16 +20,20 @@ export interface WorkspaceLimits {
   readonly clientSockets: number
   /** Daemon links (`/daemon`, `/machine`) one workspace may have open in the process. */
   readonly daemonLinks: number
+  /** HTTP requests one hosted workspace may have in flight, through response completion. */
+  readonly httpRequests: number
 }
 
 export const DEFAULT_WORKSPACE_CLIENT_SOCKETS = 200
 export const DEFAULT_WORKSPACE_DAEMON_LINKS = 100
+export const DEFAULT_WORKSPACE_HTTP_REQUESTS = 8
 
 export const DEFAULT_WORKSPACE_LIMITS: WorkspaceLimits = {
   loadConcurrency: DEFAULT_WORKSPACE_LOAD_CONCURRENCY,
   maxLoaded: DEFAULT_WORKSPACE_MAX_LOADED,
   clientSockets: DEFAULT_WORKSPACE_CLIENT_SOCKETS,
   daemonLinks: DEFAULT_WORKSPACE_DAEMON_LINKS,
+  httpRequests: DEFAULT_WORKSPACE_HTTP_REQUESTS,
 }
 
 const SETTINGS: Record<keyof WorkspaceLimits, string> = {
@@ -36,6 +41,7 @@ const SETTINGS: Record<keyof WorkspaceLimits, string> = {
   maxLoaded: 'PODIUM_WORKSPACE_MAX_LOADED',
   clientSockets: 'PODIUM_WORKSPACE_CLIENT_SOCKETS',
   daemonLinks: 'PODIUM_WORKSPACE_DAEMON_LINKS',
+  httpRequests: 'PODIUM_WORKSPACE_HTTP_REQUESTS',
 }
 
 function positive(name: string, raw: string | number): number {
@@ -62,5 +68,6 @@ export function resolveWorkspaceLimits(
     maxLoaded: resolve('maxLoaded'),
     clientSockets: resolve('clientSockets'),
     daemonLinks: resolve('daemonLinks'),
+    httpRequests: resolve('httpRequests'),
   }
 }

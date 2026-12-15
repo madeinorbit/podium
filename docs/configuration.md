@@ -494,7 +494,8 @@ workspace has its own folder, `workspaces/<id>/`, so one folder never holds two 
 
 **Limits per workspace and per process** (POD-8093), so that many workspaces in one process cannot
 starve each other. Each is a process setting read once at start; a malformed value fails the start,
-naming it. None applies to a workspace held permanently (a self-hosted server's one workspace).
+naming it. None applies to a self-hosted server's permanent workspace. The HTTP limit applies to
+every hosted workspace, including one held permanently.
 
 | Setting | Default | What it bounds |
 |---|---|---|
@@ -502,6 +503,11 @@ naming it. None applies to a workspace held permanently (a self-hosted server's 
 | `PODIUM_WORKSPACE_MAX_LOADED` | 500 | Workspaces each data or live host holds. A new one past it takes the place of an idle one (no hold, waiting for its idle time), else is refused `503 server_at_capacity`. Also the number of workspaces whose write metrics a process keeps. |
 | `PODIUM_WORKSPACE_CLIENT_SOCKETS` | 200 | Open `/client` sockets of one workspace in one process. One more is accepted and closed at once with 4429 `workspace_connection_limit`. |
 | `PODIUM_WORKSPACE_DAEMON_LINKS` | 100 | Open daemon links (`/daemon`, `/machine`) of one workspace in one process. One more is closed after its first frame with 4430 `workspace_machine_limit`. |
+| `PODIUM_WORKSPACE_HTTP_REQUESTS` | 8 | In-flight HTTP requests of one hosted workspace in one api process, counted after the workspace edge admits the request and before body parsing or handlers. A slot lasts until the response body ends, fails or is cancelled. One more answers `429 workspace_http_limit` with `Retry-After: 1`; other workspaces retain their own slots. Unbound routes, preflights and socket upgrades use no HTTP slot. |
+
+A tRPC HTTP request carries at most 10 procedures. A larger GET or POST batch answers 400
+before any procedure runs. The web, phone and CLI clients split larger bursts into batches
+of at most 10. This bounds calls per request; the workspace HTTP limit bounds requests at once.
 
 **Traffic rates per workspace and per socket** (POD-8459), so that one workspace's traffic cannot
 take a shared process's event loop from the others. Each is a token bucket in the process's memory

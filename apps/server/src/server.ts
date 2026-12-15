@@ -1558,6 +1558,7 @@ async function bootServer(
     : connectionFactsOf({ trustedProxyHops, hostMachine })
   const workspaceEdge = createWorkspaceEdge<DataComposition>({
     mode: capabilities.mode,
+    ...(runs.api ? { httpRequests: workspaceLimits.httpRequests } : {}),
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     host: dataHost,
     statusReadiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),

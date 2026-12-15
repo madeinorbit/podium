@@ -48,6 +48,7 @@ import { testWorkspaceId } from './test-support/workspace-binding'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 import {
   boundMemberOfRequest,
+  boundWorkspaceOf,
   createWorkspaceEdge,
   type EdgeHost,
   type EntryPoint,
@@ -60,6 +61,7 @@ import {
   type WorkspaceEdge,
 } from './workspace-edge'
 import { HostRefusal, WorkspaceHost } from './workspace-host'
+import { DEFAULT_WORKSPACE_HTTP_REQUESTS } from './workspace-limits'
 import { accountMemberTest } from './workspace-suspension'
 
 const ORIGIN = 'https://podium.test'
@@ -258,7 +260,11 @@ describe('hosted edge, two workspaces in one database', () => {
       })
     servedA = { id: A.workspaceId, slug: 'acme', memberOfRequest: resolver(identityA, A) }
     servedB = { id: B.workspaceId, slug: 'beta', memberOfRequest: resolver(identityB, B) }
-    edge = createWorkspaceEdge({ mode: 'hosted', host: fixedHost([servedA, servedB]) })
+    edge = createWorkspaceEdge({
+      mode: 'hosted',
+      host: fixedHost([servedA, servedB]),
+      httpRequests: DEFAULT_WORKSPACE_HTTP_REQUESTS,
+    })
     memberOfRequest = boundMemberOfRequest({
       mode: 'hosted',
       factsOf: connectionFactsOf({ trustedProxyHops: 0 }),
@@ -316,7 +322,7 @@ describe('hosted edge, two workspaces in one database', () => {
     const hono = new Hono()
     hono.use('*', edge.middleware)
     hono.post('/trpc/probe', async (c) => {
-      const workspace = maybeBoundWorkspaceOf(c.req.raw)!
+      const workspace = boundWorkspaceOf(c.req.raw)
       reached.push(workspace)
       if (c.req.query('hold') === '1') {
         if (reached.length === 8) started.resolve()
@@ -336,7 +342,10 @@ describe('hosted edge, two workspaces in one database', () => {
     try {
       await started.promise
       const overflow = await send('ws_a')
-      expect({ status: overflow.status, reached: reached.length }).toEqual({ status: 429, reached: 8 })
+      expect({ status: overflow.status, reached: reached.length }).toEqual({
+        status: 429,
+        reached: 8,
+      })
       expect(overflow.headers.get('retry-after')).toBe('1')
       expect(await overflow.json()).toMatchObject({ error: 'workspace_http_limit' })
       const other = await send('ws_b')
@@ -349,6 +358,81 @@ describe('hosted edge, two workspaces in one database', () => {
     const recovered = await send('ws_a')
     expect(recovered.status).toBe(200)
     await recovered.arrayBuffer()
+  })
+
+  it.each([
+    'finish',
+    'cancel',
+    'error',
+  ] as const)('holds an HTTP slot until the streamed body ends by %s', async (ending) => {
+    edge = createWorkspaceEdge({
+      mode: 'hosted',
+      host: fixedHost([servedA, servedB]),
+      httpRequests: 1,
+    })
+    let source!: ReadableStreamDefaultController<Uint8Array>
+    const hono = new Hono()
+    hono.use('*', edge.middleware)
+    hono.post(
+      '/trpc/stream',
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              source = controller
+            },
+          }),
+        ),
+    )
+    hono.post('/trpc/ok', (c) => c.text('ok'))
+    hono.post('/trpc/throw', () => {
+      throw new Error('handler failed')
+    })
+    hono.onError((_error, c) => c.text('failed', 500))
+    const send = (path: string, cookie = aliceCookie, workspace = 'ws_a') =>
+      hono.request(`${ORIGIN}/trpc/${path}?workspace=${workspace}`, {
+        method: 'POST',
+        headers: { cookie },
+      })
+    const streamed = await send('stream')
+    expect(streamed.status).toBe(200)
+    // Neither alternate workspace selectors nor another route create a new budget.
+    const refused = await call('/sync/bootstrap', {
+      cookie: aliceCookie,
+      'Podium-Workspace-Id': 'ws_a',
+    })
+    expect(refused.status).toBe(429)
+    await refused.arrayBuffer()
+    const other = await send('ok', beaCookie, 'ws_b')
+    expect(other.status).toBe(200)
+    await other.arrayBuffer()
+    const preflight = await hono.request(`${ORIGIN}/trpc/ok`, { method: 'OPTIONS' })
+    expect(preflight.status).toBe(404)
+    const health = await app().request(`${ORIGIN}/health`)
+    expect(await health.json()).toEqual({ bound: null })
+    const socket = await upgrade('/client?workspace=ws_a', { cookie: aliceCookie })
+    expect(socket.kind).toBe('bound')
+    if (ending === 'finish') {
+      source.close()
+      await streamed.text()
+    } else if (ending === 'cancel') {
+      await streamed.body?.cancel()
+    } else {
+      source.error(new Error('stream failed'))
+      await expect(streamed.text()).rejects.toThrow('stream failed')
+    }
+    // Handler failures release their slot too. Repeating also catches a double release.
+    for (let i = 0; i < 2; i++) {
+      const failed = await send('throw')
+      expect(failed.status).toBe(500)
+      await failed.arrayBuffer()
+      const accepted = await send('ok')
+      expect(accepted.status).toBe(200)
+      const overflow = await send('ok')
+      expect(overflow.status).toBe(429)
+      await overflow.arrayBuffer()
+      await accepted.arrayBuffer()
+    }
   })
 
   it('refuses every bound entry point a request without a selector', async () => {
@@ -1245,5 +1329,23 @@ describe('self-hosted edge', () => {
       kind: 'bound',
       workspace: { id: SELF_HOSTED_WORKSPACE_ID },
     })
+  })
+
+  it('exempts self-hosted requests from the hosted HTTP concurrency limit', async () => {
+    const edge = createWorkspaceEdge({
+      mode: 'self-hosted',
+      host: fixedHost([served]),
+      httpRequests: 1,
+    })
+    const hono = new Hono()
+    hono.use('*', edge.middleware)
+    hono.post('/trpc/probe', (c) => c.text('ok'))
+    const responses = await Promise.all(
+      Array.from({ length: 9 }, () => hono.request(`${ORIGIN}/trpc/probe`, { method: 'POST' })),
+    )
+    for (const response of responses) {
+      expect(response.status).toBe(200)
+      await response.arrayBuffer()
+    }
   })
 })

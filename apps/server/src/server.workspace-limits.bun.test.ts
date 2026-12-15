@@ -37,7 +37,13 @@ const { probeStatements } = await import('./store/executor/statement-probe')
 const IDS: readonly WorkspaceId[] = Array.from({ length: 12 }, (_, i) =>
   asWorkspaceId(`ws_limits_${String(i).padStart(2, '0')}`),
 )
-const LIMITS = { loadConcurrency: 2, maxLoaded: 6, clientSockets: 200, daemonLinks: 100 }
+const LIMITS = {
+  loadConcurrency: 2,
+  maxLoaded: 6,
+  clientSockets: 200,
+  daemonLinks: 100,
+  httpRequests: 8,
+}
 /** Short, so that callers of a queued load are refused and retry within the test. */
 const LOAD_WAIT_MS = 40
 

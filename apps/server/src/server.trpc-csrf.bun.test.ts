@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId } from '@podium/model'
-import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
+import { TRPC_MAX_BATCH_SIZE, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import * as phoneWebCredentials from '../../mobile/src/client/profile-credentials.web'
 import type { AppRouter } from './router'
@@ -258,6 +258,29 @@ describe('hosted tRPC CSRF boundary', () => {
     await expect(clients.web.settings.viewer.query()).resolves.toBeDefined()
     await expect(clients.phoneWeb.settings.viewer.query()).resolves.toBeDefined()
     await expect(clients.cli.issues.list.query({})).resolves.toBeDefined()
+  })
+
+  it('splits a large query burst in the production web, phone and CLI clients', async () => {
+    const sizes: number[] = []
+    const browserFetch: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      sizes.push(url.pathname.slice('/trpc/'.length).split(',').length)
+      return fetch(input, {
+        ...init,
+        headers: { ...member, ...Object.fromEntries(new Headers(init?.headers)) },
+      })
+    }
+    const clients = await appClients(origin(), browserFetch)
+    for (const query of [
+      () => clients.web.settings.viewer.query(),
+      () => clients.phoneWeb.settings.viewer.query(),
+      () => clients.cli.issues.list.query({}),
+    ]) {
+      sizes.length = 0
+      const results = await Promise.all(Array.from({ length: TRPC_MAX_BATCH_SIZE * 2 + 1 }, query))
+      expect(results).toHaveLength(TRPC_MAX_BATCH_SIZE * 2 + 1)
+      expect(sizes).toEqual([TRPC_MAX_BATCH_SIZE, TRPC_MAX_BATCH_SIZE, 1])
+    }
   })
 })
 

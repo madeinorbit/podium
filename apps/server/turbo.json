@@ -4793,6 +4793,7 @@
         "src/title-filter.ts",
         "src/transcript-indexer.test.ts",
         "src/transfer-machine-assignment.ts",
+        "src/trpc-batch-limit.test.ts",
         "src/trpc-http.ts",
         "src/trpc.test.ts",
         "src/trpc.ts",

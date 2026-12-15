@@ -611,6 +611,11 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
    * keeps loaded.
    */
   readonly host: EdgeHost<C>
+  /**
+   * In-flight HTTP requests per hosted workspace, until the response body ends.
+   * The api host supplies its resolved limit; socket-only and Sync hosts omit it.
+   */
+  readonly httpRequests?: number
   /** Hosted identity can resolve a sign-in without opening the workspace's store. */
   readonly sharedIdentity?: {
     readonly core: Pick<IdentityCore, 'workspace'>
@@ -774,6 +779,10 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
   options: WorkspaceEdgeOptions<C>,
 ): WorkspaceEdge {
   const { mode, host, sharedIdentity } = options
+  const httpRequests = mode === 'hosted' ? options.httpRequests : undefined
+  // Only active, admitted requests occupy this ledger. Entries leave at zero; an idle
+  // workspace keeps no counter, and active counters are never evicted to admit more work.
+  const httpInFlight = new Map<WorkspaceId, number>()
 
   // A signed-in row leaves an anonymous caller to its handler. Both checks
   // apply to plugin rows, even when the plugin installed no middleware.
@@ -1057,12 +1066,32 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
     // starts, name the workspace, and its wall time from here to its settle (the handler
     // returned, or its streamed body ended) counts toward the workspace's requests.
     const workspaceId = answer.workspace.id
+    if (httpRequests !== undefined) {
+      const inFlight = httpInFlight.get(workspaceId) ?? 0
+      if (inFlight >= httpRequests) {
+        release(request, { linger: false })
+        return await respond(c, {
+          status: 429,
+          retryAfter: 1,
+          body: {
+            error: 'workspace_http_limit',
+            message: 'Too many workspace HTTP requests; retry shortly.',
+          },
+        })
+      }
+      httpInFlight.set(workspaceId, inFlight + 1)
+    }
     const startedAt = performance.now()
     let settled = false
     const settle = (linger?: { linger: boolean }): void => {
-      release(request, linger)
       if (settled) return
       settled = true
+      if (httpRequests !== undefined) {
+        const remaining = (httpInFlight.get(workspaceId) ?? 0) - 1
+        if (remaining <= 0) httpInFlight.delete(workspaceId)
+        else httpInFlight.set(workspaceId, remaining)
+      }
+      release(request, linger)
       recordWorkspaceEntry(workspaceId, 'request', performance.now() - startedAt)
     }
     const held = requestHolds.has(request)
