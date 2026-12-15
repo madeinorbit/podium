@@ -800,11 +800,11 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
           // A normalized Postgres key is shortened before the UPDATE clause. Its capture-old
           // prefix names the mutated sessions table; plain SQLite retains the UPDATE itself.
           (n, [sql, count]) =>
-            (/\b(?:insert into|update) "sessions"|^with "__capture_old" as \(select "sessions"\./i.test(
+            /\b(?:insert into|update) "sessions"|^with "__capture_old" as \(select "sessions"\./i.test(
               sql,
             )
               ? n + count
-              : n),
+              : n,
           0,
         ),
       ).toBe(1)
