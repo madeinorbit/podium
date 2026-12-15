@@ -1016,10 +1016,11 @@ const deleteMachineOf = prepared((db, t) =>
 )
 
 const deleteRegisteredRepositoriesRevision = prepared((db, t) =>
-  db
-    .delete(t.workspaceMeta)
-    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))))
-    .prepare(),
+  captureWrite(
+    db
+      .delete(t.workspaceMeta)
+      .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key')))),
+  ).prepare(),
 )
 
 const touchMachineOf = prepared((db, t) =>

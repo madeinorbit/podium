@@ -37,16 +37,17 @@ export async function writeUpdateRecoveryValue(db: WorkspaceDb, value: string): 
 
 // The workspace/key primary key is the cross-process authority for one hosted grant.
 const insertHostedGrant = prepared((db, t) =>
-  db
-    .insert(t.workspaceMeta)
-    .values({
-      workspaceId: WORKSPACE,
-      key: sql.placeholder('key'),
-      value: sql.placeholder('value'),
-    })
-    .onConflictDoNothing({ target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key] })
-    .returning({ value: t.workspaceMeta.value })
-    .prepare(),
+  captureWrite(
+    db
+      .insert(t.workspaceMeta)
+      .values({
+        workspaceId: WORKSPACE,
+        key: sql.placeholder('key'),
+        value: sql.placeholder('value'),
+      })
+      .onConflictDoNothing({ target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key] })
+      .returning({ value: t.workspaceMeta.value }),
+  ).prepare(),
 )
 const hostedGrant = prepared((db, t) =>
   db

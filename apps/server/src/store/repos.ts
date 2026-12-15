@@ -62,14 +62,15 @@ const registeredRepositoriesRevision = prepared((db, t) =>
     .prepare(),
 )
 const raiseRegisteredRepositoriesRevision = prepared((db, t) =>
-  db
-    .insert(t.workspaceMeta)
-    .values({ workspaceId: WORKSPACE, key: sql.placeholder('key'), value: '1' })
-    .onConflictDoUpdate({
-      target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
-      set: { value: sql`CAST(CAST(${t.workspaceMeta.value} AS integer) + 1 AS text)` },
-    })
-    .prepare(),
+  captureWrite(
+    db
+      .insert(t.workspaceMeta)
+      .values({ workspaceId: WORKSPACE, key: sql.placeholder('key'), value: '1' })
+      .onConflictDoUpdate({
+        target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+        set: { value: sql`CAST(CAST(${t.workspaceMeta.value} AS integer) + 1 AS text)` },
+      }),
+  ).prepare(),
 )
 
 /**
