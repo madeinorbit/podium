@@ -1575,6 +1575,9 @@ export async function startApiAlone(
     async function driveCase(row: DrivenRow, which: ApiAloneCase): Promise<string[]> {
       const caseNo = ++cases
       const problems: string[] = []
+      // Initial link/inventory commands and the previous case's receipts belong
+      // before this case on both sides. A socket write is not its saved receipt.
+      await Promise.all([settle(machine, true), settle(c, true)])
       for (const index of apiIndexes) {
         const census0 = await apiCensus(index)
         problems.push(

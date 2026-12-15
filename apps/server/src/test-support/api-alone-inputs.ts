@@ -569,6 +569,12 @@ export const AUTOMATION_FRESH_RUN: ApiAloneCase = {
       .map((row) => JSON.parse(row) as { kind?: string; id?: string })
       .filter((row) => row.kind === 'session.run')
     const prompts = (added.messages ?? []).filter((row) => sessionId && row.includes(sessionId))
+    const promptIds = new Set(prompts.map((row) => (JSON.parse(row) as { id: string }).id))
+    // Starting the run can also queue system notices. Pin this occurrence's
+    // prompt by its message id; the harness still compares every queue row.
+    const queuedPrompts = (added.queued_messages ?? []).filter((row) =>
+      promptIds.has((JSON.parse(row) as { id: string }).id),
+    )
     return [
       ...(answer.status === 200 &&
       body?.applied === 'applied' &&
@@ -583,7 +589,7 @@ export const AUTOMATION_FRESH_RUN: ApiAloneCase = {
       ...(prompts.length === 1
         ? []
         : [`expected the run's prompt stored once: ${JSON.stringify(added.messages ?? [])}`]),
-      ...((added.queued_messages ?? []).length === 1
+      ...(queuedPrompts.length === 1
         ? []
         : [
             `expected the prompt queued for the new session: ${JSON.stringify(added.queued_messages ?? [])}`,
