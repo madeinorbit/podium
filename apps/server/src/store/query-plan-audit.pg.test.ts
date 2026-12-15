@@ -213,10 +213,6 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
-  [
-    'apps/server/src/store/credentials.ts:vaultRotationPage',
-    'The install rewrap worker seeks after its workspace cursor in vault_key_pk, in that same order, and stops at LIMIT maxItems (50 in production). It reads one bounded page of wraps to distinguish legacy workspace formats even when the outside key is current; no secret history is scanned (POD-8746).',
-  ],
   ...[
     'apps/server/src/store/workspace-purge.ts:purgeBatch',
     'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
@@ -1780,7 +1776,7 @@ function vaultRotationPageReason(entry: AuditedStatement, schema: Schema): strin
   if (entry.key !== 'apps/server/src/store/credentials.ts:vaultRotationPage') return undefined
   const sql = entry.sql.replaceAll('"', '').replace(/\s+/g, ' ').trim().toLowerCase()
   if (
-    !/^select (?:vault_key\.)?workspace_id, (?:vault_key\.)?key_id from vault_key where (?:vault_key\.)?workspace_id > \$\d+ order by (?:vault_key\.)?workspace_id asc limit \$\d+$/.test(
+    !/^select (?:vault_key\.)?workspace_id, (?:vault_key\.)?key_id, (?:vault_key\.)?wrapped_data_key from vault_key where (?:vault_key\.)?workspace_id > \$\d+ order by (?:vault_key\.)?workspace_id asc limit \$\d+$/.test(
       sql,
     )
   )
@@ -2254,8 +2250,10 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
         plan: { ...entry.plan, Plans: [{ ...index, 'Node Type': 'Seq Scan' }] },
       },
       { ...entry, plan: { ...entry.plan, Plans: [{ ...index, Filter: 'key_id = $3' }] } },
-    ])
+    ]) {
       expect(vaultRotationPageReason(invalid, schema)).toBeUndefined()
+      expect(explanation(invalid, schema)).toBeUndefined()
+    }
 
     const measured = await explainShaped(admin, entry.sql, {
       reshape: [
