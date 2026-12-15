@@ -126,7 +126,7 @@ async function flood(): Promise<void> {
   const stopFrames = every(4, () => {
     sentFrames += 2
     client.send({ type: 'topicSubscribe', key: `session.condition:${workspace.sessionId}` })
-    client.send({ type: 'input', sessionId: workspace.sessionId, data: input })
+    client.send({ type: 'input', input: { stream: 'fixture', seq: 1 }, sessionId: workspace.sessionId, data: input })
   })
   const burst = options?.reportBurst ?? 0
   // A finite burst crosses the link's frame budget and the terminal byte budget. Keeping

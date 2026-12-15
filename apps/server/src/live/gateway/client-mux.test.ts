@@ -621,7 +621,7 @@ it('holds control and both input encodings behind a pending attach', async () =>
     sessionId: A_ROUTABLE_FRAME.sessionId,
   })
   const text = h.mux.routeClientFrame(h.id, {
-    type: 'input',
+    type: 'input', input: { stream: 'fixture', seq: 1 },
     sessionId: A_ROUTABLE_FRAME.sessionId,
     data: 'eA==',
   })

@@ -240,7 +240,7 @@ describe('oracle: who typed into this session', () => {
     o.daemon.length = 0
 
     await o.reg.clientGateway.routeClientFrame(clientId, {
-      type: 'input',
+      type: 'input', input: { stream: 'fixture', seq: 1 },
       sessionId,
       data: Buffer.from('x').toString('base64'),
     })

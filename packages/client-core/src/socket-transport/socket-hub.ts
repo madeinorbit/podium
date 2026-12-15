@@ -1603,7 +1603,7 @@ export class SocketHub {
         v: 1,
         type: 'ptyInput',
         sessionId: msg.sessionId,
-        ...(msg.input ? { input: msg.input } : {}),
+        input: msg.input,
       }
       return encodeBinaryEnvelope(metadata, payload)
     }
