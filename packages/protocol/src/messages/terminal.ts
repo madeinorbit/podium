@@ -19,6 +19,7 @@ import {
   WIRE_SHORT_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
+import { TerminalInputReceipt } from '../terminal-input'
 import { DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES } from '../binary-envelope'
 import { PresenceIdentity } from '../planes/presence-rooms'
 import { FeedCursorField, SyncKindTokens } from './feed'
@@ -157,6 +158,7 @@ export const InputMessage = z.object({
   type: z.literal('input'),
   sessionId: SessionIdField,
   data: z.string().max(1024 * 1024),
+  input: TerminalInputReceipt.extend({ clientId: z.string().max(4096).optional() }).optional(),
   /** Intended causal source of a provider-confirmed prompt. Optional for mixed
    * deployments; the daemon never treats intent alone as a turn edge. */
   inputOrigin: z

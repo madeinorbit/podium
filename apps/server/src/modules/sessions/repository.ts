@@ -1,3 +1,4 @@
+import type { TerminalInputSendOutcome } from '@podium/protocol'
 import type { MachineId, SessionId } from '@podium/model'
 import { bootStage } from '../../boot-timing'
 
@@ -156,7 +157,7 @@ export interface SessionRepositoryPorts {
   state: SessionStateService
   autoContinue(): AutoContinueController
   toMachine(machineId: MachineId, message: ControlMessage): void
-  toPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): void
+  toPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): TerminalInputSendOutcome | void
   broadcastSessions(): void
   /** A live reading of this resident session moved (its terminal's listener). */
   sessionLiveChanged?(sessionId: SessionId): void

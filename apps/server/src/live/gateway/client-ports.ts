@@ -1,3 +1,4 @@
+import type { TerminalInputReceipt } from '@podium/protocol'
 /**
  * THE FEATURE PORTS THE CLIENT MUX ROUTES TO (POD-390).
  *
@@ -57,6 +58,7 @@ export interface SessionsClientPort {
     conn: ClientConn,
     sessionId: SessionId,
     bytes: Uint8Array,
+    input?: TerminalInputReceipt,
   ): Promise<void>
 }
 

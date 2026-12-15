@@ -387,6 +387,7 @@ export function wireDaemonSocket(
               {
                 v: 1,
                 type: 'ptyInput',
+                ...(input.input ? { input: input.input } : {}),
                 sessionId: input.sessionId,
                 inputOrigin: input.inputOrigin,
                 ...(input.attribution ? { attribution: input.attribution } : {}),
@@ -412,6 +413,7 @@ export function wireDaemonSocket(
           )
           send?.({
             type: 'input',
+            ...(input.input ? { input: input.input } : {}),
             sessionId: input.sessionId,
             inputOrigin: input.inputOrigin,
             data: Buffer.from(input.bytes).toString('base64'),

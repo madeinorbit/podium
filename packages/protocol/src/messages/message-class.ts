@@ -45,6 +45,7 @@ export type MessageSyncClass = (typeof MESSAGE_SYNC_CLASSES)[number]
 
 /** Server→client. Entity frames may ONLY be produced by the write funnel. */
 export const SERVER_PLANE_CLASS = {
+  terminalInputResult: 'stream.live',
   // WIRE v2 (POD-308) — the scoped feed on the wire. All of them are
   // control.entity and none may ever be stream: a lost rescope or a lost
   // watermark is a permanent invisible gap, which is the failure ADR 2 D2
@@ -271,6 +272,7 @@ export const CONTROL_PLANE_CLASS = {
  * is bulk; machineReports is control·entity (saved daemon facts, including disk discoveries).
  */
 export const DAEMON_PLANE_CLASS = {
+  terminalInputResult: 'stream.live',
   oauthLoopbackCallback: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',

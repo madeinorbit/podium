@@ -1,6 +1,7 @@
 import type { Attribution, SessionId } from '@podium/model'
 import type { DaemonPtyOutputMetadata } from '../binary-envelope'
 import type { ObservationInputOrigin } from './runtime-state'
+import type { DaemonTerminalInputReceipt } from '../terminal-input'
 
 /**
  * A daemon's PTY output as the server's gateway routes it, once decoded from its binary frame:
@@ -27,6 +28,7 @@ export type DaemonPtyOutputBatch =
 
 /** Canonical server-to-daemon PTY input after authority and origin are resolved. */
 export interface DaemonPtyInputBatch {
+  readonly input?: DaemonTerminalInputReceipt
   readonly sessionId: SessionId
   readonly inputOrigin: ObservationInputOrigin
   readonly attribution?: Attribution

@@ -8,6 +8,7 @@
  */
 import { Attribution, Geometry, SessionIdField } from '@podium/model'
 import { z } from 'zod'
+import { DaemonTerminalInputReceipt, TerminalInputReceipt } from './terminal-input'
 import { ObservationInputOrigin } from './messages/runtime-state'
 
 export const BINARY_ENVELOPE_HEADER_BYTES = 4
@@ -66,6 +67,7 @@ export const ClientPtyInputMetadata = z
     v: z.literal(1),
     type: z.literal('ptyInput'),
     sessionId: SessionIdField,
+    input: TerminalInputReceipt.optional(),
   })
   .passthrough()
 export type ClientPtyInputMetadata = z.infer<typeof ClientPtyInputMetadata>
@@ -76,6 +78,7 @@ export const DaemonPtyInputMetadata = z
     v: z.literal(1),
     type: z.literal('ptyInput'),
     sessionId: SessionIdField,
+    input: DaemonTerminalInputReceipt.optional(),
     inputOrigin: ObservationInputOrigin,
     attribution: Attribution.optional(),
   })

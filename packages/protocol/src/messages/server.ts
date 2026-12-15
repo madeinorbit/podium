@@ -1,5 +1,6 @@
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
+import { TerminalInputResultMessage } from '../terminal-input'
 import {
   ActivityFeedClosedMessage,
   ActivityFeedSnapshotMessage,
@@ -55,6 +56,7 @@ export const SessionDraftChangedMessage = z.object({
 export type SessionDraftChangedMessage = z.infer<typeof SessionDraftChangedMessage>
 
 export const ServerMessage = z.discriminatedUnion('type', [
+  TerminalInputResultMessage,
   WelcomeMessage,
   AttachedMessage,
   TerminalOutcomeMessage,

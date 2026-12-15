@@ -1,3 +1,4 @@
+import type { TerminalInputReceipt } from '@podium/protocol'
 import { asUserId, type SessionId, type UserId } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -151,8 +152,9 @@ export class SessionClientControl {
     client: ClientConn,
     sessionId: SessionId,
     bytes: Uint8Array,
+    input?: TerminalInputReceipt,
   ): Promise<void> {
-    await this.ports.inbox.handleControllerInputBytes(principal, client, sessionId, bytes)
+    await this.ports.inbox.handleControllerInputBytes(principal, client, sessionId, bytes, input)
   }
 
   onFrame(
@@ -327,6 +329,7 @@ export class SessionClientControl {
           client,
           message.sessionId,
           Buffer.from(message.data, 'base64'),
+          message.input,
         )
         break
       case 'resize':

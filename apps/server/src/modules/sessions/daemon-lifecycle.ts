@@ -1177,6 +1177,10 @@ export class SessionDaemonLifecycle {
         }
         break
       }
+      case 'terminalInputResult': {
+        this.sessions.get(msg.sessionId)?.terminal.inputResult(msg.clientId, msg)
+        break
+      }
       case 'geometryApplied': {
         // THE DAEMON REPORTED THE KERNEL'S SIZE (rule 3, POD-4771). A change
         // is written and broadcast by the terminal, and the ROW follows through

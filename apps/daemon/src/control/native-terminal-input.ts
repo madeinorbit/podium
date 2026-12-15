@@ -4,7 +4,7 @@ import { driverTiming } from '../runtime/driver-timing'
 import type { DaemonContext } from './context'
 
 const log = createLogger('native-terminal-input')
-type InputMetadata = Pick<Extract<ControlMessage, { type: 'input' }>, 'sessionId' | 'inputOrigin'>
+type InputMetadata = Pick<Extract<ControlMessage, { type: 'input' }>, 'sessionId' | 'inputOrigin' | 'input'>
 
 /**
  * Host attachment transport, not a turn-delivery API. Both negotiated binary
@@ -22,12 +22,21 @@ export function dispatchNativeInputBytes(
   bytes: Uint8Array,
 ): void {
   if (bytes.byteLength === 0) return
+  const receipt = metadata.input
+  if (!receipt) { writeNativeInput(ctx, metadata, bytes); return }
+  if (!receipt.clientId) return
+  const session = ctx.sessions.get(metadata.sessionId)
+  const outcome = session?.inputReceipts.receive(receipt, () => writeNativeInput(ctx, metadata, bytes)) ?? 'retry'
+  ctx.send({ type: 'terminalInputResult', sessionId: metadata.sessionId, clientId: receipt.clientId, input: { stream: receipt.stream, seq: receipt.seq }, outcome })
+}
+
+function writeNativeInput(ctx: DaemonContext, metadata: InputMetadata, bytes: Uint8Array): boolean {
   if (metadata.inputOrigin !== 'human') {
     log.warn('discarding non-human native terminal bytes', {
       sessionId: metadata.sessionId,
       inputOrigin: metadata.inputOrigin,
     })
-    return
+    return false
   }
 
   const terminal = ctx.sessions.get(metadata.sessionId)?.terminal
@@ -47,7 +56,7 @@ export function dispatchNativeInputBytes(
   ) {
     // Release revokes the request and the client generation before awaiting
     // disposal. Warm masters are resources, never authority to accept input.
-    return
+    return false
   }
 
   // Human keystrokes on either transport count as "ever typed" (POD-7681).
@@ -57,4 +66,5 @@ export function dispatchNativeInputBytes(
   if (bridge && metadata.inputOrigin === 'human' && submitted) {
     driverTiming.nativePromptSubmitted(metadata.sessionId)
   }
+  return true
 }

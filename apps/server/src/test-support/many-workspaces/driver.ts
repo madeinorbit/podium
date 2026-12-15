@@ -29,6 +29,7 @@ import {
   CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
+  TerminalInputReceipts,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
   type ClientPtyInputMetadata,
@@ -248,6 +249,9 @@ export class FakeDaemon {
   extraHeaders: Record<string, string> = {}
   /** Capabilities added to every link, a redial's included (POD-8488: binary terminal input). */
   extraCaps: string[] = []
+  private readonly inputReceipts = new Map<string, TerminalInputReceipts>()
+  /** Fault injection: lose daemon receipts while preserving writes. */
+  dropInputReceipts = false
   /** Sessions a client app has attached, by the server's `sessionPriority` (POD-8488). */
   readonly watched = new Set<string>()
   /** Terminal input the server handed over (binary `ptyInput`), as it arrives (POD-8488). */
@@ -395,7 +399,12 @@ export class FakeDaemon {
       }
       if (this.onPtyInput === undefined) return
       const decoded = decodeBinaryEnvelope(new Uint8Array(raw as Buffer), DaemonPtyInputMetadata)
-      this.onPtyInput(decoded.metadata.sessionId, decoded.payload)
+      const { sessionId, input } = decoded.metadata
+      if (!input) { this.onPtyInput(sessionId, decoded.payload); return }
+      let receipts = this.inputReceipts.get(sessionId)
+      if (!receipts) { receipts = new TerminalInputReceipts(); this.inputReceipts.set(sessionId, receipts) }
+      const outcome = receipts.receive(input, () => { this.onPtyInput?.(sessionId, decoded.payload); return true })
+      if (!this.dropInputReceipts) this.send({ type: 'terminalInputResult', sessionId, clientId: input.clientId, input: { stream: input.stream, seq: input.seq }, outcome })
     })
     socket.once('close', (code, reason) => {
       this.closes.push({ code, reason: reason.toString(), at: Date.now() })

@@ -13,6 +13,7 @@ import {
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
@@ -1264,6 +1265,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         CAP_TERMINAL_OUTPUT_BINARY_V1,
         CAP_TERMINAL_PICTURE_V1,
         CAP_TERMINAL_INPUT_BINARY_V1,
+        CAP_TERMINAL_INPUT_RECEIPTS_V1,
         // POD-3239: this daemon reports the grid it applied after every resize
         // it dispatches, which is what licenses the server to stop writing the
         // session's geometry from the request side. Offered from the commit that

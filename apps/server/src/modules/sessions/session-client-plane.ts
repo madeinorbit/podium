@@ -1,3 +1,4 @@
+import type { TerminalInputReceipt } from '@podium/protocol'
 /**
  * Session client / daemon presence plane (POD-1396).
  * Attach, reclaim, detach, reattach, open-url, client frames.
@@ -283,8 +284,9 @@ export class SessionClientPlane {
     client: ClientConn,
     sessionId: SessionId,
     bytes: Uint8Array,
+    input?: TerminalInputReceipt,
   ): Promise<void> {
-    return this.ports.clientControl.onInputBytes(principal, client, sessionId, bytes)
+    return this.ports.clientControl.onInputBytes(principal, client, sessionId, bytes, input)
   }
   /** Hand an issue the worktree its session is actually working in.
    *  Two ways in: the agent DECLARES it (`podium worktree`), or the HARNESS makes its

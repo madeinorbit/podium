@@ -111,6 +111,7 @@ const toSessions = (
 ): void => ports.sessions.onSessionDaemonFrame(principal, msg)
 
 const DISPATCH: Dispatcher = {
+  terminalInputResult: toSessions,
   // ---- sessions ----
   driverSelected: toSessions,
   bind: toSessions,

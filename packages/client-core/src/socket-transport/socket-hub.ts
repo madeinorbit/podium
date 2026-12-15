@@ -1,3 +1,5 @@
+import { TerminalInputQueue } from './terminal-input-queue'
+import { CAP_TERMINAL_INPUT_RECEIPTS_V1, type TerminalInputReceipt } from '@podium/protocol'
 import { createLogger } from '@podium/logger'
 import type {
   Geometry,
@@ -208,6 +210,7 @@ type InputIntent = {
   type: 'input'
   sessionId: SessionId
   data: string
+  input?: TerminalInputReceipt
 }
 type InputWire = InputIntent | Uint8Array
 
@@ -493,7 +496,12 @@ export class SocketHub {
   /** Send time of each unanswered ping, oldest first. Pongs arrive in ping order. */
   private pingQueue: number[] = []
   /** Input messages typed while offline, flushed in order on reconnect. */
-  private readonly inputQueue: InputWire[] = []
+  private inputReceiptMode: 'pending' | 'legacy' | 'receipts' = 'pending'
+  private readonly inputQueue = new TerminalInputQueue({
+    ready: (id) => this.connectedFlag && (this.inputReceiptMode === 'legacy' || this.connections.get(id)?._canSendInput() === true),
+    send: (msg) => this.sendRaw(this.encodeInput({ type: 'input', ...msg })),
+    refused: (id) => { log.warn('terminal input could not be delivered', { sessionId: id }); this.connections.get(id)?._outcome('unreachable') },
+  })
   /** Control messages issued while the socket is still CONNECTING (e.g. an eager
    *  requestControl on mount): sending then throws InvalidStateError — a race that
    *  only surfaces over a high-latency link (a tunnel) where onopen hasn't fired
@@ -697,6 +705,7 @@ export class SocketHub {
           CAP_SYNC_HTTP_V1,
           ...(acceptsBinaryOutput ? [CAP_TERMINAL_OUTPUT_BINARY_V1] : []),
           ...(acceptsBinaryInput ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
+          CAP_TERMINAL_INPUT_RECEIPTS_V1,
         ],
         // The wire version, which the server requires of every client app's
         // socket. No feed position: saved data has its own socket (POD-7768).
@@ -739,10 +748,8 @@ export class SocketHub {
       // client with empty view state, so a reconnecting client must re-declare which
       // sessions it renders / has focused for output-relay prioritization to resume.
       this.sendRaw({ type: 'viewState', ...this.lastViewState })
-      // Flush keystrokes typed during the outage — after the re-attaches above, so
-      // the session exists and this (reclaimed) client is the controller again
-      // before its input lands.
-      for (const msg of this.inputQueue.splice(0)) this.sendRaw(msg)
+      // Input waits for welcome negotiation, then the attached controller reply.
+      // Sending attach is not evidence that the new holder can accept bytes.
       // Flush control messages that were issued before the socket opened (e.g. an
       // eager requestControl) — after the re-attaches above so the session exists.
       for (const msg of this.preOpenQueue.splice(0)) this.sendRaw(msg)
@@ -1057,6 +1064,7 @@ export class SocketHub {
 
   detach(sessionId: SessionId): void {
     this.terminalAttachDenials.delete(sessionId)
+    this.inputQueue.clear(sessionId)
     if (this.connections.delete(sessionId) && this.connectedFlag) {
       this.sendRaw({ type: 'detach', sessionId })
     }
@@ -1570,14 +1578,11 @@ export class SocketHub {
   /** @internal Input path: send now if connected, else queue for flush on
    *  reconnect so a blip doesn't silently drop keystrokes. */
   _sendInput(msg: InputIntent): void {
-    if (msg.data.length === 0) return
-    const wire = this.encodeInput(msg)
-    if (this.connectedFlag && this.socket !== undefined) {
-      this.sendRaw(wire)
-      return
-    }
-    if (this.inputQueue.length < INPUT_QUEUE_CAP) this.inputQueue.push(wire)
+    this.inputQueue.push(msg.sessionId, msg.data)
   }
+
+  /** @internal An attach or controller reply can release waiting input. */
+  _flushInput(): void { this.inputQueue.flush() }
 
   private encodeInput(msg: InputIntent): InputWire {
     const payload = utf8Encoder.encode(msg.data)
@@ -1586,6 +1591,7 @@ export class SocketHub {
         v: 1,
         type: 'ptyInput',
         sessionId: msg.sessionId,
+        ...(msg.input ? { input: msg.input } : {}),
       }
       return encodeBinaryEnvelope(metadata, payload)
     }
@@ -1622,7 +1628,7 @@ export class SocketHub {
     this.connectedFlag = false
     this.inputBinaryTransport = false
     this.inputBinaryAcknowledged = false
-    this.inputQueue.length = 0
+    this.inputQueue.clear()
     this.preOpenQueue.length = 0
     this.notifyConnections()
   }
@@ -1745,8 +1751,10 @@ export class SocketHub {
       this.retryNotBefore = 0
       this.evaluateHealth(true)
       this.clientIdValue = msg.clientId
+      this.inputReceiptMode = msg.caps?.includes(CAP_TERMINAL_INPUT_RECEIPTS_V1) ? 'receipts' : 'legacy'
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true
+      this.inputQueue.transport(this.inputReceiptMode)
       if (msg.caps?.includes(CAP_TOPICS_V1) === true && msg.accountUser !== undefined) {
         this.holdAccountEvents(msg.accountUser)
       }
@@ -1760,10 +1768,12 @@ export class SocketHub {
       this.notifyConnections()
       this.emit('link', 'welcomed')
     },
+    terminalInputResult: (msg) => this.inputQueue.result(msg),
     // POD-1081: attach/requestControl refusal. Unauthorized is sticky so we do
     // not retry a principal that cannot see the session or use its machine.
     terminalOutcome: (msg) => {
       if (msg.outcome === 'unauthorized') {
+        this.inputQueue.clear(msg.sessionId)
         this.terminalAttachDenials.add(msg.sessionId)
       }
       this.connections.get(msg.sessionId)?._outcome(msg.outcome)
@@ -1980,6 +1990,10 @@ export class SocketHub {
   }
 
   private notifyConnections(): void {
+    if (!this.connectedFlag) {
+      this.inputReceiptMode = 'pending'
+      this.inputQueue.transport('pending')
+    }
     for (const c of this.connections.values()) c._notifyHubChange()
   }
 
@@ -2024,6 +2038,8 @@ export class SessionConnection {
   readonly sessionId: SessionId
   private readonly hub: SocketHub
   private cb: SessionCallbacks
+  private inputAttached = false
+  private restoreControl = false
   private controllerId: string | null = null
   private controllerIdentity: PresenceIdentity | null = null
   private outcome: TerminalOutcome | null = null
@@ -2134,6 +2150,7 @@ export class SessionConnection {
    *  compile-checked exhaustiveness as the hub's table, replacing the switch. */
   private readonly dispatchSessionMessage = createDispatcher<SessionScopedServerMessage>({
     attached: (msg) => {
+      this.inputAttached = true
       this.outcome = null
       this.controllerId = msg.controllerId
       this.controllerIdentity = msg.controllerIdentity ?? null
@@ -2145,6 +2162,8 @@ export class SessionConnection {
       if (msg.resumed !== true) this.cb.onReset?.()
       this.emit()
       this.cb.onAttached?.()
+      if (this.restoreControl && this.controllerId !== this.hub.clientId) this.requestControl()
+      this.hub._flushInput()
     },
     outputFrame: (msg) => {
       this.ingestOutput(msg.epoch, fromBase64Bytes(msg.data))
@@ -2154,7 +2173,9 @@ export class SessionConnection {
       this.controllerIdentity = msg.controllerIdentity ?? null
       this.cols = msg.geometry.cols
       this.rows = msg.geometry.rows
+      this.restoreControl = false
       this.emit()
+      this.hub._flushInput()
     },
     geometry: (msg) => {
       this.cols = msg.cols
@@ -2183,7 +2204,15 @@ export class SessionConnection {
   }
 
   /** @internal Hub-internal: connection/clientId changed → recompute role. */
+  _canSendInput(): boolean {
+    return this.inputAttached && this.hub.clientId !== '' && this.controllerId === this.hub.clientId
+  }
+
   _notifyHubChange(): void {
+    if (!this.hub.connected) {
+      if (this.controllerId === this.hub.clientId && this.hub.clientId !== '') this.restoreControl = true
+      this.inputAttached = false
+    }
     this.emit()
   }
 

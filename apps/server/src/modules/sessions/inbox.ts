@@ -1,3 +1,4 @@
+import type { TerminalInputReceipt } from '@podium/protocol'
 /**
  * Session inbox: attributed text/answer delivery, durable FIFO draining and
  * controller-gated browser input.
@@ -1335,17 +1336,22 @@ export class SessionInbox {
     client: ClientConn,
     sessionId: SessionId,
     bytes: Uint8Array,
+    input?: TerminalInputReceipt,
   ): Promise<void> {
     if (bytes.byteLength === 0) return
+    const answer = (outcome: 'retry' | 'rejected') => {
+      if (input) client.send({ type: 'terminalInputResult', sessionId, input, outcome })
+    }
     const session = this.deps.getSession(sessionId)
-    if (!session) return
+    if (!session) { answer('retry'); return }
     // Live re-auth at apply: a revoked human (or their agent) loses control here
     // rather than via a reaper (ADR 9 D5 A1 / ADR 3 D8).
     if (this.deps.authorizeDrive && !(await this.deps.authorizeDrive(principal, sessionId))) {
       if (session.terminal.controllerId === client.id) session.terminal.revokeController()
+      answer('rejected')
       return
     }
-    if (this.deps.getSession(sessionId) !== session) return
+    if (this.deps.getSession(sessionId) !== session) { answer('retry'); return }
     // The native terminal sees the operator's abort key before the transcript
     // can report its result. Retract a chat-owned queued row at this boundary,
     // or a row admitted just ahead of the interrupt waits out a drain instead
@@ -1365,6 +1371,7 @@ export class SessionInbox {
       client.id,
       bytes,
       inboxPrincipalFromClient(principal).attribution,
+      input,
     )
   }
 

@@ -240,7 +240,7 @@ export class SessionLifecycle {
   private readonly machines!: MachinesService
   private readonly toMachine = (machineId: MachineId, msg: ControlMessage): Promise<void> =>
     this.machines.toMachine(machineId, msg)
-  private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): void =>
+  private readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): ReturnType<MachinesService['toPtyInput']> =>
     this.machines.toPtyInput(machineId, input)
   /** The live half of the viewer state (priorities, held and watched) and the shared
    *  session facts, isolated behind explicit ports. */

@@ -1,3 +1,4 @@
+import { TerminalInputReceipts } from '@podium/protocol'
 /**
  * THE DAEMON-SIDE SESSION MIRROR (POD-4434, layers §1b/§2): one object per
  * session that OWNS its durable process label(s), its Terminal if any, its
@@ -196,6 +197,8 @@ export class DaemonSession {
   client: ClientTerminalPolicy | undefined = undefined
   /** Whether Native is requested (admission: a stream descriptor alone grants no input). */
   nativeRequested = false
+  /** Survives server socket changes, and dies with this native session. */
+  readonly inputReceipts = new TerminalInputReceipts()
   /** In-flight attach/release transition, so concurrent reconciles produce ONE. */
   nativeTransition: Promise<void> | undefined = undefined
   /** Transient refusals spent (POD-2489); undefined = nothing owed. */

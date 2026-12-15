@@ -1,3 +1,4 @@
+import type { TerminalInputSendOutcome } from '@podium/protocol'
 import { compareProviderCursor, providerCursorRegressed } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type {
@@ -86,7 +87,7 @@ export interface SessionInit {
   createdAt: string
   geometry: Geometry
   toDaemon: Send<ControlMessage>
-  sendInput?: Send<DaemonPtyInputBatch>
+  sendInput?: (input: DaemonPtyInputBatch) => TerminalInputSendOutcome | void
   /** The machine (daemon) this session runs on. REQUIRED: the caller has resolved a
    *  real machine before a Session object exists (POD-318), so there is no default to
    *  supply and no placeholder to adopt away from later. */

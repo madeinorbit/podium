@@ -32,6 +32,7 @@ import {
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
@@ -129,6 +130,7 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_TERMINAL_OUTPUT_BINARY_V1,
       CAP_TERMINAL_PICTURE_V1,
       CAP_TERMINAL_INPUT_BINARY_V1,
+      CAP_TERMINAL_INPUT_RECEIPTS_V1,
       // POD-3239: a daemon that reports the grid it APPLIED. Supported here from
       // the moment the frame exists so the negotiation is in place; the session
       // module reads the accepted set to choose its geometry writer path.

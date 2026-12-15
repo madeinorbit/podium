@@ -1,3 +1,4 @@
+import type { TerminalInputReceipt } from '@podium/protocol'
 import {
   CLIENT_WIRE_VERSION,
   MIN_CLIENT_WIRE_VERSION,
@@ -51,6 +52,7 @@ import {
   type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TOPICS_V1,
   type ClientMessage,
   type PresenceRoomClientMessage,
@@ -388,12 +390,12 @@ export class ClientMux {
   }
 
   /** Route canonical PTY bytes under the socket-derived client principal. */
-  routeClientInputBytes(id: string, sessionId: SessionId, bytes: Uint8Array): Promise<void> {
+  routeClientInputBytes(id: string, sessionId: SessionId, bytes: Uint8Array, input?: TerminalInputReceipt): Promise<void> {
     const conn = this.deps.registry.get(id)
     if (!conn?.caps.has(CAP_TERMINAL_INPUT_BINARY_V1) || bytes.byteLength === 0)
       return Promise.resolve()
     return this.enqueueSessionWork(conn, () =>
-      this.deps.ports.sessions.onSessionClientInput(conn.principal, conn, sessionId, bytes),
+      this.deps.ports.sessions.onSessionClientInput(conn.principal, conn, sessionId, bytes, ...(input ? [input] : [])),
     )
   }
 
@@ -457,6 +459,7 @@ export class ClientMux {
         wireVersion: conn.wireVersion,
         clientId: conn.id,
         caps: [
+          ...(conn.caps.has(CAP_TERMINAL_INPUT_RECEIPTS_V1) ? [CAP_TERMINAL_INPUT_RECEIPTS_V1] : []),
           ...(conn.caps.has(CAP_TERMINAL_INPUT_BINARY_V1) ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
           ...(conn.caps.has(CAP_TOPICS_V1) ? [CAP_TOPICS_V1] : []),
         ],

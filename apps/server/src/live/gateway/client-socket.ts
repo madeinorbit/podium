@@ -146,6 +146,7 @@ export function wireClientSocket(
             id,
             decoded.metadata.sessionId,
             Uint8Array.from(decoded.payload),
+            decoded.metadata.input,
           )
         } catch (error) {
           if (perfKey) {

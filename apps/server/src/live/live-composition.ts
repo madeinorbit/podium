@@ -277,9 +277,10 @@ async function composeOnRegistry(
   let endPlugins: () => void = () => undefined
   // The shutdown steps of these parts, in order (design 3.5; POD-611: each isolated).
   const closing: readonly PersistStep[] = [
-    ['plugins.end', () => endPlugins()],
-    // A frame that arrives from here on is dropped and not acknowledged (design 3.6).
+    // Stop input before plugin teardown or daemon detach can yield. Unconfirmed
+    // receipt-bearing input stays with its client through the final socket close.
     ['sockets.stopFrames', () => sockets.stopFrames()],
+    ['plugins.end', () => endPlugins()],
     // The loops first (design 3.5): an effect run told now that its process stops answers
     // `running` and is recovered by the next holder, instead of failing on the links the
     // detach below ends. The registry's dispose waits for the runs to settle.

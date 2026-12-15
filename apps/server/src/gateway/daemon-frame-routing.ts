@@ -43,6 +43,7 @@ export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
  * entries is fanned out in array order.
  */
 export const DAEMON_FRAME_PORTS = {
+  terminalInputResult: ['sessions'],
   // ---- session-owned: session-keyed runtime, lifecycle and host callbacks ----
   driverSelected: ['sessions'],
   bind: ['sessions'],

@@ -1,3 +1,4 @@
+import type { TerminalInputReceipt, TerminalInputResultMessage, TerminalInputSendOutcome } from '@podium/protocol'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, Attribution, Geometry, SessionId, TranscriptItem } from '@podium/model'
 import type {
@@ -86,7 +87,7 @@ export interface SessionTerminalInit {
   agentKind: AgentKind
   geometry: Geometry
   toDaemon: Send<ControlMessage>
-  sendInput?: Send<DaemonPtyInputBatch>
+  sendInput?: (input: DaemonPtyInputBatch) => TerminalInputSendOutcome | void
   lastResumedAt?: string | null
   onTranscriptAvailable?: () => void
   /**
@@ -460,24 +461,34 @@ export class SessionTerminal {
     this.handleInputBytes(clientId, Buffer.from(data, 'base64'), attribution)
   }
 
-  handleInputBytes(clientId: string, bytes: Uint8Array, attribution?: Attribution): void {
+  inputResult(clientId: string, result: TerminalInputResultMessage): void {
+    this.clients.get(clientId)?.send(result)
+  }
+
+  handleInputBytes(clientId: string, bytes: Uint8Array, attribution?: Attribution, receipt?: TerminalInputReceipt): void {
     if (bytes.byteLength === 0) return
-    if (clientId !== this.controllerId) return
+    const answer = (outcome: 'retry' | 'rejected') => {
+      if (receipt) this.inputResult(clientId, { type: 'terminalInputResult', sessionId: this.init.sessionId, input: receipt, outcome })
+    }
+    if (clientId !== this.controllerId) { answer('rejected'); return }
     // Live-only keystroke attribution (POD-1081 §2). Durable retention is the
     // inbox/chat path, not the per-keystroke PTY stream.
     if (attribution) this.lastInputAttribution = attribution
     const input: DaemonPtyInputBatch = {
       sessionId: this.init.sessionId,
       inputOrigin: 'human',
+      ...(receipt ? { input: { stream: receipt.stream, seq: receipt.seq, clientId } } : {}),
       bytes,
       ...(attribution ? { attribution } : {}),
     }
     if (this.init.sendInput) {
-      this.init.sendInput(input)
+      const outcome = this.init.sendInput(input)
+      if (outcome === 'retry' || outcome === 'rejected') answer(outcome)
       return
     }
     this.init.toDaemon({
       type: 'input',
+      ...(input.input ? { input: input.input } : {}),
       sessionId: input.sessionId,
       data: Buffer.from(input.bytes).toString('base64'),
       inputOrigin: input.inputOrigin,
