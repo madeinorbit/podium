@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -250,6 +248,8 @@
         "src/sync/pipe-sync-body.ts",
         "src/test-support/**",
         "src/test-support/capture-logs.ts",
+        "src/test-support/many-workspaces/load-writes.test.ts",
+        "src/test-support/many-workspaces/load-writes.ts",
         "src/test-support/server-timers.ts",
         "src/test-support/workspace-scope-check.test.ts",
         "src/test-support/workspace-scope-check.ts",
@@ -284,9 +284,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -1619,9 +1617,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
@@ -3278,9 +3274,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -4902,9 +4896,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -6036,9 +6028,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }

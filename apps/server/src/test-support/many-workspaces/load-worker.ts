@@ -37,6 +37,7 @@ import type { MachineId, SessionId } from '@podium/model'
 import { CAP_TERMINAL_INPUT_BINARY_V1 } from '@podium/protocol'
 import type { SigningKeyPair } from '@podium/runtime/signing'
 import { callerAddressOf, FakeClient, FakeDaemon, type Isolation } from './driver'
+import { LoadWrites } from './load-writes'
 import { LedgerFeed } from './pools'
 import type { ProvisionedWorkspace } from './provision'
 
@@ -324,17 +325,6 @@ interface PendingDelivery {
   readonly answeredAt: number
 }
 
-interface PendingWrite {
-  readonly sentAt: number
-  readonly answeredAt: number
-  /** The client apps' feeds (by index) that carried it. */
-  readonly seen: Set<number>
-  /** The row it changed (`session:<id>`, `issue:<id>`): a newer write to it supersedes this one. */
-  entity: string | undefined
-  /** A newer write changed the same row before every feed carried this one. */
-  superseded: boolean
-}
-
 class Reporter {
   private readonly pending = new Map<string, { kind: string; body: unknown }>()
   private inFlight = false
@@ -382,7 +372,13 @@ class ActiveWorkspace {
   private serial = 0
   private readonly pendingKeys: Map<number, number>[] = []
   private readonly deliveries = new Map<string, PendingDelivery[]>()
-  private readonly writes = new Map<string, PendingWrite>()
+  private readonly writes = new LoadWrites(
+    () => this.apps.length,
+    (fromAnswer, fromSend) => {
+      samples.syncFromAnswer.push(fromAnswer)
+      samples.syncFromSend.push(fromSend)
+    },
+  )
   private readonly closesSeen = new Map<object, number>()
   private readonly feedSeen = new Map<
     LedgerFeed,
@@ -487,7 +483,7 @@ class ActiveWorkspace {
       feed.keepSeen = false
       feed.heal = true
       feed.redialAttempts = Number.POSITIVE_INFINITY
-      feed.onChange = (change) => this.changeArrived(index, change)
+      feed.onChange = (change) => this.writes.changeArrived(index, change)
       await feed.connect()
       feed.keepOpen = true
       this.feeds.push(feed)
@@ -545,20 +541,6 @@ class ActiveWorkspace {
     }
   }
 
-  private changeArrived(feed: number, change: Record<string, unknown>): void {
-    if (this.writes.size === 0) return
-    const text = JSON.stringify(change.value ?? null)
-    for (const match of text.matchAll(/mwmark-\d{3}-[a-z]\d+x/g)) {
-      const write = this.writes.get(match[0])
-      if (write === undefined || write.seen.has(feed)) continue
-      const now = Date.now()
-      samples.syncFromAnswer.push(Math.max(0, now - write.answeredAt))
-      samples.syncFromSend.push(now - write.sentAt)
-      write.seen.add(feed)
-      if (write.seen.size >= this.apps.length) this.writes.delete(match[0])
-    }
-  }
-
   private async api(path: string, input: unknown, kind: 'query' | 'mutation' = 'mutation') {
     counts.apiCalls++
     const app = this.apps[Math.floor(Math.random() * this.apps.length)] as FakeClient
@@ -579,22 +561,17 @@ class ActiveWorkspace {
     burst = false,
     entity?: string,
   ): Promise<{ ok: boolean; value?: unknown }> {
-    const sentAt = Date.now()
-    const answer = await this.api(path, input)
-    const answeredAt = Date.now()
+    const { answer, sentAt, answeredAt } = await this.writes.track(
+      () => this.api(path, input),
+      token,
+      entity,
+    )
     if (burst) {
       if (answer.ok) {
         counts.burstWrites++
         samples.burstWrite.push(answeredAt - sentAt)
       } else counts.burstFailed++
     } else if (answer.ok) samples.apiWrite.push(answeredAt - sentAt)
-    if (answer.ok && token !== undefined) {
-      if (entity !== undefined) {
-        for (const older of this.writes.values())
-          if (older.entity === entity) older.superseded = true
-      }
-      this.writes.set(token, { sentAt, answeredAt, seen: new Set(), entity, superseded: false })
-    }
     return { ok: answer.ok, value: answer.value }
   }
 
@@ -635,8 +612,7 @@ class ActiveWorkspace {
         burst,
       )
       const id = issueIdOf(done.value)
-      const created = this.writes.get(title)
-      if (created && id) created.entity = `issue:${id}`
+      if (id) this.writes.setEntity(title, `issue:${id}`)
       if (done.ok && id) {
         this.ledger.issues.set(id, { title, triedAfter: [], comments: 0 })
         counts.issueWrites++
@@ -905,19 +881,17 @@ class ActiveWorkspace {
       this.closesSeen.set(daemon, daemon.closes.length)
       daemon.trimLog()
     }
-    for (const [token, write] of this.writes) {
-      if (now - write.answeredAt < 60_000) continue
-      this.writes.delete(token)
+    for (const write of this.writes.collect(now)) {
       if (write.superseded) {
-        counts.syncSuperseded += this.apps.length - write.seen.size
+        counts.syncSuperseded += this.apps.length - write.seen
         continue
       }
-      counts.syncMissing += this.apps.length - write.seen.size
+      counts.syncMissing += this.apps.length - write.seen
       event(
         this.id,
         'api',
         'sync-missing',
-        `${token} seen by ${write.seen.size}/${this.apps.length}`,
+        `${write.token} seen by ${write.seen}/${this.apps.length}`,
       )
     }
   }
