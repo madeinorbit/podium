@@ -278,6 +278,8 @@ if (!storeIsSecondWriter(storeAt)) {
     wakeUp: storeWakeUpOptions(),
   })
   for (const id of onDemand ?? []) await booting.provisionWorkspace(id)
+  // The hosted start cannot read the legacy install secrets until they are sealed.
+  if (process.env.PODIUM_CORE_TEST_SELF_HOSTED !== '1') await booting.sealInstallSecrets()
   await booting.close()
 }
 const idleDropMs = Number(process.env[ON_DEMAND_IDLE_DROP_MS_ENV])
