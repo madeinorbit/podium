@@ -214,6 +214,40 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect((await f.saved())?.acceptedUploadBytes).toBe(0)
   })
 
+  it('retains a newer reservation when the starting upload is deleted between pages', async () => {
+    const f = await fixture(1)
+    await f.put('artifacts/a', 11)
+    await f.put('transcripts/z', 70)
+    await f.lifecycle.reserveUploadBytes(WS, 70, null)
+    await f.run()
+    expect(JSON.parse((await f.job())!.payloadJson!)).toEqual({
+      after: 'artifacts/a',
+      blobBytes: 11,
+      acceptedAtStart: 70,
+    })
+
+    await f.files.delete(blobKey('transcripts/z'))
+    await f.lifecycle.releaseUploadBytes(WS, 70)
+    // This completed upload falls behind the listing cursor, so its reservation
+    // must survive the pass even though the old baseline was larger.
+    await f.put('artifacts/0', 30)
+    await f.lifecycle.reserveUploadBytes(WS, 30, null)
+    await f.run()
+    const saved = await f.saved()
+    expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 30 })
+    const current = 41 + saved!.storedRowBytes
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(current)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 1, current)).toEqual({
+      ok: false,
+      current,
+    })
+
+    await f.run()
+    await f.run()
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 41, acceptedUploadBytes: 0 })
+  })
+
   it.each([
     1, 1000,
   ])('retains an in-flight upload across measurement with page limit %i', async (maxItems) => {
