@@ -565,9 +565,11 @@ bun --conditions=@podium/source scripts/rehearse-upgrade.ts /absolute/path/to/re
 # Optional second argument: a new, nonexistent directory for the retained copy.
 # Real databases under load may need longer than the default 10-minute boot budget:
 bun --conditions=@podium/source scripts/rehearse-upgrade.ts /absolute/path/to/real/state /tmp/my-upgrade --timeout-seconds 900
+# If the source uses an outside key at a different location:
+bun --conditions=@podium/source scripts/rehearse-upgrade.ts /absolute/path/to/real/state --vault-key-file /path/to/source-vault.key
 ```
 
-The script reads only `podium.db` through a read-only SQLite connection and uses
+The script reads `podium.db` through a read-only SQLite connection and uses
 `VACUUM INTO` to create a consistent snapshot, including committed WAL pages. SQLite
 writes the snapshot to disk with an 8 MiB page cache; the script never serializes the
 database into RAM, checkpoints the source, or changes the running installation. It
@@ -575,6 +577,16 @@ copies no config, credential files, transcripts, symlinks or previous backups. T
 copied database itself still contains private data. The copy gets a fresh local machine
 identity and a fresh update-signing key solely for the isolated boot. This database-only
 drill does not verify legacy identity-file import; the customer-upgrade fixtures do.
+
+For a database with sealed secrets, the script also reads its outside vault key using
+`--vault-key-file`, or the normal `PODIUM_VAULT_KEY_FILE` / XDG config resolution for the
+source's instance. A retained rehearsal's `state/` uses the key under that rehearsal's
+own config root automatically. The source key may be a single key or a rotating key ring;
+it must exist with owner-only permissions. The script rewraps the snapshot's install and
+workspace data keys under a fresh outside key in the new rehearsal's private config root.
+It never copies or changes the source outside key, and wipes the temporary unwrapped data
+keys. Sealed secret payloads are not decrypted or rewritten; workspace data keys keep their
+workspace binding. Retain the rehearsal's config root with its `state/` to rehearse that copy again.
 
 Before copying, the script requires free disk for three times the source's logical size
 (snapshot, the candidate's pre-migration backup and growth) plus a 1 GiB live-state reserve.
@@ -584,6 +596,7 @@ The copy has its own `PODIUM_STATE_DIR`, agent home, `XDG_RUNTIME_DIR`, cache an
 roots. A whitelisted child environment removes inherited session relays, supervisor credentials
 and instance overrides. The server binds loopback on an ephemeral port with
 `PODIUM_CONNECT=off`, `PODIUM_TELEMETRY=off` and `PODIUM_REHEARSAL=1`. No supervisor or daemon is launched.
+Rehearsal instances set `PODIUM_DEVELOPMENT=1`.
 
 **Loopback and a copied database alone are not isolation.** Copied sessions and issues still
 point at real repositories: the 2026-09-18 rehearsal attempted `git worktree add` in one.

@@ -18,8 +18,20 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
+import {
+  readWrappedInstallDataKey,
+  writeWrappedInstallDataKey,
+} from '../packages/runtime/src/install-vault'
+import { readInstanceStateIdentity, resolveInstanceId } from '../packages/runtime/src/instance'
 import { openDatabase } from '../packages/runtime/src/sqlite'
 import { mintUpdateSigningKey } from '../packages/runtime/src/update-signing-key'
+import { DATA_KEY_BYTES } from '../packages/runtime/src/vault-envelope'
+import {
+  fileKeyProvider,
+  readWrappedDataKey,
+  resolveVaultKeyPath,
+  writeWrappedDataKey,
+} from '../packages/runtime/src/vault-key'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCRIPT = fileURLToPath(import.meta.url)
@@ -39,6 +51,7 @@ export function rehearsalEnvironment(root: string): NodeJS.ProcessEnv {
     PODIUM_AGENT_HOME: join(root, 'home'),
     PODIUM_INSTANCE: 'upgrade-rehearsal',
     PODIUM_ADOPT_STATE: '1',
+    PODIUM_DEVELOPMENT: '1',
     PODIUM_REHEARSAL: '1',
     PODIUM_CONNECT: 'off',
     PODIUM_TELEMETRY: 'off',
@@ -75,6 +88,74 @@ const DISK_RESERVE_BYTES = 1024 ** 3
 
 export interface RehearsalOptions {
   timeoutMs?: number
+  /** The source installation's outside key file, never copied into the rehearsal. */
+  vaultKeyFile?: string
+}
+
+function sourceVaultKeyPath(source: string, explicit?: string): string {
+  if (explicit?.trim()) return resolve(explicit.trim())
+  // A retained rehearsal owns its key outside state/, under its private config root.
+  const parent = dirname(source)
+  if (basename(source) === 'state' && existsSync(join(parent, 'rehearsal.json'))) {
+    const env = rehearsalEnvironment(parent)
+    return resolveVaultKeyPath(env, resolveInstanceId(env))
+  }
+  const instance = readInstanceStateIdentity(source)?.instanceId ?? resolveInstanceId()
+  return resolve(resolveVaultKeyPath(process.env, instance))
+}
+
+/** Rewrap only the snapshot's data keys; neither copy nor change the source outside key. */
+async function rewrapRehearsalVault(
+  source: string,
+  root: string,
+  vaultKeyFile?: string,
+): Promise<void> {
+  const db = openDatabase(join(root, 'state', 'podium.db'))
+  try {
+    const install = readWrappedInstallDataKey(db)
+    const hasWorkspaceVault = db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'vault_key'")
+      .get()
+    const workspace = hasWorkspaceVault ? readWrappedDataKey(db) : null
+    if (!install && !workspace) return
+    const sourceProvider = await fileKeyProvider(sourceVaultKeyPath(source, vaultKeyFile), {
+      createIfMissing: false,
+    })
+    const env = rehearsalEnvironment(root)
+    const targetProvider = await fileKeyProvider(resolveVaultKeyPath(env, resolveInstanceId(env)))
+    db.exec('BEGIN')
+    try {
+      if (install) {
+        const key = await sourceProvider.unwrap(install.wrapped, install.keyId)
+        try {
+          if (key.length !== DATA_KEY_BYTES) throw new Error('invalid install vault data key')
+          const wrapped = await targetProvider.wrap(key)
+          writeWrappedInstallDataKey(db, targetProvider.keyId, wrapped)
+        } finally {
+          key.fill(0)
+        }
+      }
+      if (workspace) {
+        const key = await sourceProvider.unwrap(
+          workspace.wrapped,
+          workspace.keyId,
+          workspace.workspaceId,
+        )
+        try {
+          if (key.length !== DATA_KEY_BYTES) throw new Error('invalid workspace vault data key')
+          await writeWrappedDataKey(db, targetProvider, key)
+        } finally {
+          key.fill(0)
+        }
+      }
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  } finally {
+    db.close()
+  }
 }
 
 /** Keep room for the snapshot, the candidate's pre-migration backup, growth and live state. */
@@ -168,8 +249,9 @@ export async function rehearse(
     mkdirSync(join(root, name), { mode: 0o700 })
   const snapshotStarted = performance.now()
   copyRehearsalState(source, join(root, 'state'))
+  await rewrapRehearsalVault(source, root, options.vaultKeyFile)
   const snapshotMs = performance.now() - snapshotStarted
-  // No live identity, signing key or credential files are needed for the database drill.
+  // Identity and signing-key files stay isolated; only the copied vault's wrapping changes.
   writeFileSync(
     join(root, 'state', 'update-signing-key.json'),
     JSON.stringify(mintUpdateSigningKey()),
@@ -273,16 +355,21 @@ if (import.meta.main) {
   else {
     const positional: string[] = []
     let timeoutMs = DEFAULT_BOOT_TIMEOUT_MS
+    let vaultKeyFile: string | undefined
     for (let i = 0; i < args.length; i++) {
       const arg = args[i]!
       if (arg === '--timeout-seconds') timeoutMs = Number(args[++i]) * 1000
-      else if (arg.startsWith('-')) throw new Error(`unknown option: ${arg}`)
+      else if (arg === '--vault-key-file') {
+        vaultKeyFile = args[++i]
+        if (!vaultKeyFile || vaultKeyFile.startsWith('-'))
+          throw new Error('--vault-key-file requires a source key file path')
+      } else if (arg.startsWith('-')) throw new Error(`unknown option: ${arg}`)
       else positional.push(arg)
     }
     if (positional.length < 1 || positional.length > 2)
       throw new Error(
-        `Usage: bun ${basename(SCRIPT)} <real-state-dir> [new-output-dir] [--timeout-seconds 600]`,
+        `Usage: bun ${basename(SCRIPT)} <real-state-dir> [new-output-dir] [--timeout-seconds 600] [--vault-key-file /path/to/source.key]`,
       )
-    await rehearse(positional[0]!, positional[1], { timeoutMs })
+    await rehearse(positional[0]!, positional[1], { timeoutMs, vaultKeyFile })
   }
 }

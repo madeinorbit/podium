@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, it } from 'bun:test'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -22,8 +25,18 @@ import {
   writeIdentityShape,
 } from '../packages/runtime/src/fixtures/customer-upgrade'
 import oldestServerReleaseMigrations from '../packages/runtime/src/fixtures/customer-upgrade/server-oldest-release-migrations.json'
+import {
+  openInstallVaultSync,
+  readWrappedInstallDataKey,
+} from '../packages/runtime/src/install-vault'
 import { openDatabase, type SqlDatabase } from '../packages/runtime/src/sqlite'
 import { mintUpdateSigningKey } from '../packages/runtime/src/update-signing-key'
+import {
+  fileKeyProvider,
+  isWorkspaceWrappedDataKey,
+  readWrappedDataKey,
+  resolveVaultKeyPath,
+} from '../packages/runtime/src/vault-key'
 import {
   copyRehearsalState,
   DEFAULT_BOOT_TIMEOUT_MS,
@@ -386,6 +399,7 @@ describe('upgrade rehearsal', () => {
     expect(env.PODIUM_SESSION_ID).toBeUndefined()
     expect(env.PODIUM_SUPERVISOR_MACHINE_ID).toBeUndefined()
     expect(env.PODIUM_CONNECT).toBe('off')
+    expect(env.PODIUM_DEVELOPMENT).toBe('1')
     expect(env.XDG_RUNTIME_DIR).toBe(join(output, 'runtime'))
     await expect(rehearse(source, join(source, 'unsafe'))).rejects.toThrow('outside')
   }, 120_000)
@@ -557,6 +571,141 @@ describe('upgrade rehearsal', () => {
       } finally {
         upgraded.close()
       }
+
+      // Rehearse already-sealed install and workspace secrets, including a rotated
+      // source whose persisted wraps still name the previous outside key.
+      const state = join(output, 'state')
+      const originalKeyPath = resolveVaultKeyPath(rehearsalEnvironment(output), 'upgrade-rehearsal')
+      const originalKey = readFileSync(originalKeyPath, 'utf8').trim()
+      const sourceKeyPath = multiple ? join(root, 'rotating-source.key') : originalKeyPath
+      if (multiple) {
+        renameSync(originalKeyPath, sourceKeyPath)
+        writeFileSync(
+          sourceKeyPath,
+          JSON.stringify({ current: randomBytes(32).toString('base64'), previous: [originalKey] }),
+        )
+      } else {
+        // A pre-v2 database must also rewrap successfully, upgrading its workspace binding.
+        const fixture = openDatabase(join(state, 'podium.db'))
+        try {
+          const row = readWrappedDataKey(fixture)
+          if (!row) throw new Error('the fixture must hold a workspace vault data key')
+          const provider = await fileKeyProvider(sourceKeyPath, { createIfMissing: false })
+          const key = await provider.unwrap(row.wrapped, row.keyId, row.workspaceId)
+          try {
+            const legacy = await provider.wrap(key)
+            expect(isWorkspaceWrappedDataKey(legacy)).toBe(false)
+            fixture
+              .prepare(
+                'UPDATE vault_key SET wrapped_data_key = ? WHERE workspace_id = ? AND id = 1',
+              )
+              .run(legacy.toString('base64'), row.workspaceId)
+          } finally {
+            key.fill(0)
+          }
+        } finally {
+          fixture.close()
+        }
+      }
+      const stateBefore = createHash('sha256')
+        .update(readFileSync(join(state, 'podium.db')))
+        .digest('hex')
+      const keyBefore = readFileSync(sourceKeyPath)
+      if (!multiple) {
+        const missing = join(root, 'missing-source.key')
+        const refused = join(root, 'missing-key-copy')
+        await expect(rehearse(state, refused, { vaultKeyFile: missing })).rejects.toThrow(
+          'Automatic vault key creation is disabled',
+        )
+        expect(existsSync(missing)).toBe(false)
+        expect(existsSync(join(refused, 'boot.log'))).toBe(false)
+      }
+      const restartedOutput = await rehearse(state, join(root, `member-restart-${multiple}`), {
+        vaultKeyFile: multiple ? sourceKeyPath : undefined,
+      })
+      expect(
+        createHash('sha256')
+          .update(readFileSync(join(state, 'podium.db')))
+          .digest('hex'),
+      ).toBe(stateBefore)
+      expect(readFileSync(sourceKeyPath).equals(keyBefore)).toBe(true)
+      const targetKeyPath = resolveVaultKeyPath(
+        rehearsalEnvironment(restartedOutput),
+        'upgrade-rehearsal',
+      )
+      expect(readFileSync(targetKeyPath).equals(keyBefore)).toBe(false)
+      expect(statSync(targetKeyPath).mode & 0o777).toBe(0o600)
+      const sourceProvider = await fileKeyProvider(sourceKeyPath, { createIfMissing: false })
+      const targetProvider = await fileKeyProvider(targetKeyPath, { createIfMissing: false })
+      const sourceDb = openDatabase(join(state, 'podium.db'), { readOnly: true })
+      const targetDb = openDatabase(join(restartedOutput, 'state', 'podium.db'), { readOnly: true })
+      try {
+        const assertRewrapped = async (
+          before: { keyId: string; wrapped: Buffer; workspaceId?: string } | null,
+          after: { keyId: string; wrapped: Buffer; workspaceId?: string } | null,
+        ) => {
+          if (!before || !after) throw new Error('the fixture must hold both vault data keys')
+          expect(after.keyId === before.keyId).toBe(false)
+          const sourceKey = await sourceProvider.unwrap(
+            before.wrapped,
+            before.keyId,
+            before.workspaceId,
+          )
+          try {
+            const targetKey = await targetProvider.unwrap(
+              after.wrapped,
+              after.keyId,
+              after.workspaceId,
+            )
+            try {
+              expect(sourceKey.equals(targetKey)).toBe(true)
+            } finally {
+              targetKey.fill(0)
+            }
+          } finally {
+            sourceKey.fill(0)
+          }
+          if (after.workspaceId) expect(isWorkspaceWrappedDataKey(after.wrapped)).toBe(true)
+        }
+        await assertRewrapped(
+          readWrappedInstallDataKey(sourceDb),
+          readWrappedInstallDataKey(targetDb),
+        )
+        await assertRewrapped(readWrappedDataKey(sourceDb), readWrappedDataKey(targetDb))
+        expect(
+          targetDb
+            .prepare(
+              'SELECT * FROM credential_secrets ORDER BY workspace_id, credential_id, version',
+            )
+            .all(),
+        ).toEqual(
+          sourceDb
+            .prepare(
+              'SELECT * FROM credential_secrets ORDER BY workspace_id, credential_id, version',
+            )
+            .all(),
+        )
+        const stored = sourceDb
+          .prepare("SELECT value FROM server_secrets WHERE key = 'identity.signingSecret'")
+          .get() as { value: string }
+        expect(
+          openInstallVaultSync(sourceDb, sourceKeyPath).open(
+            'identity.signingSecret',
+            stored.value,
+          ) ===
+            openInstallVaultSync(targetDb, targetKeyPath).open(
+              'identity.signingSecret',
+              stored.value,
+            ),
+        ).toBe(true)
+      } finally {
+        sourceDb.close()
+        targetDb.close()
+      }
+      // The next isolated rehearsal needs only the new copy's own key, even when
+      // the original source key is no longer available.
+      rmSync(sourceKeyPath)
+      await rehearse(join(restartedOutput, 'state'), join(root, `member-third-${multiple}`))
     }, 120_000)
   }
 })
