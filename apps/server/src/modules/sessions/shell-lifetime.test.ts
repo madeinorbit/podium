@@ -21,6 +21,7 @@ import { testClientPrincipal } from '../../test-support/client-principal'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { reportPersonTyped } from '../../test-support/session-activity'
+import { runStarted } from '../../test-support/session-run'
 import { SessionClientControl } from './client-control'
 import type { SessionInbox } from './inbox'
 import type { SessionLifecycle } from './lifecycle'
@@ -104,6 +105,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
 
     await lifecycleOf(reg).releaseShellTab(sessionId, 'c-reporter')
 
@@ -118,6 +120,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     await typeInto(reg, sessionId, 'c-typer')
 
     await lifecycleOf(reg).releaseShellTab(sessionId, 'c-reporter')
@@ -132,6 +135,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const holder = stubClient('c-holder')
     holder.viewVisible.add(sessionId)
     lifecycleOf(reg).clients.add(holder as ClientConn)
@@ -147,6 +151,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
 
     await lifecycleOf(reg).releaseShellTab(sessionId, 'c-reporter')
     await lifecycleOf(reg).releaseShellTab(asSessionId('nope'), 'c-reporter')
@@ -178,6 +183,7 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
       cwd: '/r',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
 
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
@@ -207,6 +213,7 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
       cwd: '/r',
       issueId: issue.id,
     })
+    await runStarted(reg, sessionId)
     await typeInto(reg, sessionId, 'c-typer')
 
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
@@ -224,6 +231,7 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
 
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
@@ -265,6 +273,7 @@ describe('tabRelease client frame', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const seen: { sessionId: SessionId; reporter: string }[] = []
     const { ctl, client } = control(liveSession(reg, sessionId), (id, reporter) =>
       seen.push({ sessionId: id, reporter }),
@@ -282,6 +291,7 @@ describe('tabRelease client frame', () => {
       agentKind: 'shell',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     const seen: SessionId[] = []
     const sessions = new Map([[sessionId, liveSession(reg, sessionId)]])
     const client = stubClient('c1')

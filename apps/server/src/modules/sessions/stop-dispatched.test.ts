@@ -1,7 +1,7 @@
 /**
  * POD-5284: send to stopping session leaves a dispatched row orphaned.
  *
- * Repro from prod (machine ludovico):
+ * Original reproduction:
  * - msg_a496c10c dispatched to 11dfae83 at 17:00:12Z, session stopped parent
  *   at 17:00:46Z (no resume ref), daemon queued (prompt_queued) but never
  *   delivered. A day later the row is still `dispatched` with its durable
@@ -115,6 +115,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLiveNoResume(reg, sessionId)
 
     const sent = await reg.services.messages.send(
@@ -153,6 +154,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
       agentKind: 'claude-code',
       cwd: '/r',
     })
+    await runStarted(reg, sessionId)
     await bindLiveResumable(reg, sessionId)
 
     const sent = await reg.services.messages.send(
