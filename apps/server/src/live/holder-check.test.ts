@@ -3,8 +3,8 @@
  * a fake clock, the bounded memory of holders that did not answer, the live holder on the
  * workspace's lock row (POD-8124, POD-8469), and its cost in statements on a real store.
  */
-import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { asMachineId, asWorkspaceId, type MachineId, type WorkspaceId } from '@podium/model'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { HoldsAnswer, HoldsCall } from '../modules/machine-queries/pipe'
 import { PipeBroken } from '../modules/machine-queries/pipe'
 import { RecentMap } from '../recent-map'
@@ -41,7 +41,7 @@ function fakePipe(script: Outcome[]) {
 }
 
 /** The rows of one workspace, held in memory. */
-function fakeLinks(rows: { holder: string; address: string }[]) {
+function fakeLinks(rows: { holder: string; address: string; machineId?: MachineId }[]) {
   const released: string[] = []
   return {
     released,
@@ -53,9 +53,11 @@ function fakeLinks(rows: { holder: string; address: string }[]) {
     },
     async releaseAll(holder: string): Promise<MachineId[]> {
       released.push(holder)
+      const machineIds = rows.flatMap((row) =>
+        row.holder === holder && row.machineId !== undefined ? [row.machineId] : [],
+      )
       rows.splice(0, rows.length, ...rows.filter((row) => row.holder !== holder))
-      // These rows name no machine, so no machine's row was released.
-      return []
+      return machineIds
     },
   }
 }
@@ -77,15 +79,17 @@ function fakeMark(initial?: { holder: string; address: string }) {
 
 function harness(
   script: Outcome[],
-  rows = [{ holder: OTHER, address: ADDRESS }],
+  rows: Parameters<typeof fakeLinks>[0] = [{ holder: OTHER, address: ADDRESS }],
   marked?: Parameters<typeof fakeMark>[0],
 ) {
   const clock = { now: 1_000_000 }
   const pipe = fakePipe(script)
   const links = fakeLinks(rows)
   const mark = fakeMark(marked)
-  const check = new HolderCheck({ holder: ME, pipe, now: () => clock.now })
-  return { clock, pipe, links, mark, check }
+  const written = vi.fn()
+  const options = { holder: ME, pipe, written, now: () => clock.now }
+  const check = new HolderCheck(options)
+  return { clock, pipe, links, mark, check, written }
 }
 
 async function refusalOf(promise: Promise<unknown>): Promise<HostRefusal> {
@@ -99,7 +103,9 @@ async function refusalOf(promise: Promise<unknown>): Promise<HostRefusal> {
 
 describe('the check before a live load', () => {
   it('no row of another process: no call, the load goes on clean', async () => {
-    const { pipe, links, mark, check } = harness([], [{ holder: ME, address: 'unix:/run/me.sock' }])
+    const { pipe, links, mark, check, written } = harness([], [
+      { holder: ME, address: 'unix:/run/me.sock' },
+    ])
     expect(await check.check(A, links, mark)).toEqual({
       uncleanEnd: false,
       tookOver: [],
@@ -107,16 +113,18 @@ describe('the check before a live load', () => {
     })
     expect(pipe.calls).toEqual([])
     expect(links.released).toEqual([])
+    expect(written).not.toHaveBeenCalled()
   })
 
   it('the holder answers loaded: refused with its id; nothing is deleted', async () => {
     const before = runtimeCounters.figures().holderChecks.refusals.workspace_held_elsewhere
-    const { pipe, links, mark, check } = harness([{ holder: OTHER, loaded: true }])
+    const { pipe, links, mark, check, written } = harness([{ holder: OTHER, loaded: true }])
     const refusal = await refusalOf(check.check(A, links, mark))
     expect(refusal.code).toBe('workspace_held_elsewhere')
     expect(refusal.heldElsewhere).toEqual({ holder: OTHER, reason: 'workspace_held_elsewhere' })
     expect(pipe.calls).toEqual([{ address: ADDRESS, call: { workspaceId: A, holder: OTHER } }])
     expect(links.released).toEqual([])
+    expect(written).not.toHaveBeenCalled()
     expect(runtimeCounters.figures().holderChecks.refusals.workspace_held_elsewhere).toBe(
       before + 1,
     )
@@ -242,13 +250,14 @@ describe('the check before a live load', () => {
   })
 
   it('every holder found is asked; one that holds it refuses the load', async () => {
-    const { pipe, links, mark, check } = harness(
+    const machine = asMachineId('third-machine')
+    const { pipe, links, mark, check, written } = harness(
       [
         { holder: 'third', loaded: false },
         { holder: OTHER, loaded: true },
       ],
       [
-        { holder: 'third', address: 'unix:/run/third.sock' },
+        { holder: 'third', address: 'unix:/run/third.sock', machineId: machine },
         { holder: OTHER, address: ADDRESS },
       ],
     )
@@ -256,6 +265,37 @@ describe('the check before a live load', () => {
     expect(pipe.calls.map((call) => call.call.holder)).toEqual(['third', OTHER])
     // The third process's rows were left over all the same.
     expect(links.released).toEqual(['third'])
+    expect(written).toHaveBeenCalledExactlyOnceWith(A, [machine])
+  })
+})
+
+describe('the machine-link wake-up after a takeover', () => {
+  it.each<Outcome[]>([
+    [{ holder: OTHER, loaded: false }],
+    ['refused', 'refused'],
+    ['timeout', 'timeout'],
+  ])('announces only the deleted rows for outcome %j', async (...script) => {
+    const machine = asMachineId('other-machine')
+    const timedOut = script[0] === 'timeout'
+    const { clock, links, mark, check, written } = harness(script, [
+      { holder: OTHER, address: ADDRESS, machineId: machine },
+      { holder: ME, address: 'unix:/run/me.sock', machineId: asMachineId('own-machine') },
+    ])
+    if (timedOut) {
+      await refusalOf(check.check(A, links, mark))
+      expect(written).not.toHaveBeenCalled()
+      clock.now += NOT_ANSWERING_TAKEOVER_MS
+    }
+    await check.check(A, links, mark)
+    expect(written).toHaveBeenCalledExactlyOnceWith(A, [machine])
+  })
+
+  it('does not announce a failed deletion', async () => {
+    const { links, mark, check, written } = harness(['refused', 'refused'])
+    const error = new Error('delete failed')
+    vi.spyOn(links, 'releaseAll').mockRejectedValueOnce(error)
+    await expect(check.check(A, links, mark)).rejects.toBe(error)
+    expect(written).not.toHaveBeenCalled()
   })
 })
 
@@ -264,7 +304,7 @@ describe('the live holder (POD-8124, POD-8469)', () => {
   const MARKER_ADDRESS = 'unix:/run/marker.sock'
 
   it('its holder with no row is asked; gone: the load is an unclean end and takes it from it', async () => {
-    const { pipe, links, mark, check } = harness(['refused', 'refused'], [], {
+    const { pipe, links, mark, check, written } = harness(['refused', 'refused'], [], {
       holder: MARKER,
       address: MARKER_ADDRESS,
     })
@@ -274,6 +314,7 @@ describe('the live holder (POD-8124, POD-8469)', () => {
       seen: MARKER,
     })
     expect(pipe.calls.map((call) => call.address)).toEqual([MARKER_ADDRESS, MARKER_ADDRESS])
+    expect(written).not.toHaveBeenCalled()
   })
 
   it('its holder answers loaded (client sockets only, no row): refused', async () => {
@@ -360,6 +401,47 @@ describe('its cost on a store (acceptance 7)', () => {
   afterEach(async () => {
     await store?.close()
     store = undefined
+  })
+
+  it('announces the machines released by a takeover in their workspace', async () => {
+    store = await openTestStore(':memory:', undefined, undefined, { workspace: A })
+    const opened = store
+    const own = asMachineId('own-machine')
+    const laptop = asMachineId('laptop')
+    const desktop = asMachineId('desktop')
+    await opened.machineLinks.hold(own, ME, 'unix:/run/me.sock', 1)
+    await opened.machineLinks.hold(laptop, OTHER, ADDRESS, 2)
+    await opened.machineLinks.hold(desktop, OTHER, ADDRESS, 3)
+    const announced: string[] = []
+    const foreign: string[] = []
+    const unsubscribe = opened.database.wakeUps.subscribeMachineLinks(A, (ids) =>
+      announced.push(...(ids ?? [])),
+    )
+    const unsubscribeForeign = opened.database.wakeUps.subscribeMachineLinks(
+      asWorkspaceId('ws_other'),
+      (ids) => foreign.push(...(ids ?? [])),
+    )
+    const options = {
+      holder: ME,
+      pipe: fakePipe(['refused', 'refused']),
+      written: (workspaceId: WorkspaceId, machineIds: readonly MachineId[]) =>
+        opened.database.wakeUps.publishMachineLinks(workspaceId, machineIds),
+    }
+    const check = new HolderCheck(options)
+    try {
+      expect((await check.check(A, opened.machineLinks, opened.liveHolder)).tookOver).toEqual([
+        { holder: OTHER, why: 'gone' },
+      ])
+      expect(await opened.machineLinks.of(laptop)).toBeUndefined()
+      expect(await opened.machineLinks.of(desktop)).toBeUndefined()
+      expect((await opened.machineLinks.of(own))?.holder).toBe(ME)
+      await opened.database.wakeUps.settled()
+      await vi.waitFor(() => expect(announced.sort()).toEqual([desktop, laptop]))
+      expect(foreign).toEqual([])
+    } finally {
+      unsubscribe()
+      unsubscribeForeign()
+    }
   })
 
   it('two statements when no other row or live holder exists; two and one call per holder that holds it', async () => {
