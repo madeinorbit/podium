@@ -46,6 +46,8 @@ const ROOT = join(import.meta.dirname, '..')
 
 const FUNNEL_FILE = 'apps/server/src/modules/funnel.ts'
 const MUX_FILE = 'apps/server/src/live/gateway/client-mux.ts'
+const SYNC_PROCESS_FILE = 'apps/server/src/sync-process.ts'
+const CLIENT_UPGRADE_FILE = 'apps/server/src/gateway/client-upgrade.ts'
 const SERVING_FILE = 'apps/server/src/gateway/feed-serving.ts'
 
 /**
@@ -197,18 +199,20 @@ export function runChecks(input: AuditInput): Finding[] {
   // ---- 3. the serving edge is actually wired ----------------------------
   // A mechanism with no caller is "stopped short", not done. These are PRESENCE
   // checks and they are the half most likely to rot silently: deleting the two
-  // lines in the mux leaves every other check here perfectly green.
+  // lines in the Sync process leaves every other check here perfectly green.
+  // POD-7769 moved the saved-data socket out of the live client mux.
   const mux = input.read(MUX_FILE)
+  const syncProcess = input.read(SYNC_PROCESS_FILE)
   for (const [what, pattern] of [
     ['detach', /\bfeed\.detach\(/],
     ['renegotiate at hello', /\bfeed\.renegotiate\(/],
   ] as const) {
-    if (mux !== null && pattern.test(mux)) continue
+    if (syncProcess !== null && pattern.test(code(syncProcess))) continue
     findings.push({
       check: 'serving-edge-is-wired',
-      where: MUX_FILE,
+      where: SYNC_PROCESS_FILE,
       detail:
-        `the client mux does not call the serving edge to ${what}. A connection that is never ` +
+        `the Sync process does not call the serving edge to ${what}. A connection that is never ` +
         'admitted to the feed is a connection served nothing — and every absence check in this ' +
         'gate would still pass, which is exactly why this is checked positively.',
     })
@@ -216,35 +220,50 @@ export function runChecks(input: AuditInput): Finding[] {
 
   // Enforcement must precede any entity admission; HTTP bootstrap records
   // remain legal NDJSON even after the WebSocket push producer is removed.
-  if (mux !== null && /\bfeed\.attach\(/.test(code(mux))) {
-    findings.push({
-      check: 'no-pre-hello-feed',
-      where: MUX_FILE,
-      detail:
-        'Admit only through capability-checked hello; pre-hello attach can push a legacy world.',
-    })
+  for (const [where, source] of [[MUX_FILE, mux], [SYNC_PROCESS_FILE, syncProcess]] as const) {
+    if (source !== null && /\bfeed\.attach\(/.test(code(source))) {
+      findings.push({
+        check: 'no-pre-hello-feed',
+        where,
+        detail:
+          'Admit only through capability-checked hello; pre-hello attach can push a legacy world.',
+      })
+    }
   }
-  const upgrade = input.read('apps/server/src/live/gateway/ws-server.ts')
-  if (
-    upgrade !== null &&
-    !/pathname === '\/client'[\s\S]*getAll\('cap'\)\.includes\(CAP_SYNC_HTTP_V1\)/.test(upgrade)
-  ) {
+  const upgrade = input.read(CLIENT_UPGRADE_FILE)
+  if (upgrade === null || !/getAll\('cap'\)\.includes\(CAP_SYNC_HTTP_V1\)/.test(code(upgrade))) {
     findings.push({
       check: 'http-cap-required-at-attach',
-      where: 'apps/server/src/live/gateway/ws-server.ts',
-      detail: 'The client WebSocket attach must refuse peers without the HTTP sync capability.',
+      where: CLIENT_UPGRADE_FILE,
+      detail: 'The shared WebSocket admission must refuse peers without the HTTP sync capability.',
+    })
+  }
+  for (const where of ['apps/server/src/live/gateway/ws-server.ts', SYNC_PROCESS_FILE]) {
+    const source = input.read(where)
+    if (source !== null && /\badmitClientUpgrade\(/.test(code(source))) continue
+    findings.push({
+      check: 'http-cap-required-at-attach',
+      where,
+      detail: 'Both the live client socket and the saved-data socket must use shared capability admission.',
     })
   }
 
   // ---- 4. the funnel has ONE tail ---------------------------------------
   const funnel = input.read(FUNNEL_FILE)
-  if (funnel !== null && !/serving:\s*FeedServingPort/.test(funnel)) {
+  const funnelCode = funnel === null ? '' : code(funnel)
+  const deps = funnelCode.match(/export interface WriteFunnelDeps\s*\{([\s\S]*?)^\}/m)?.[1] ?? ''
+  const fields = [...deps.matchAll(/^\s*(\w+)\??\s*:/gm)].map((match) => match[1]).sort()
+  if (
+    fields.join(',') !== 'authority,workspaceId' ||
+    !/authority:\s*AuthorityPort/.test(deps) ||
+    !/this\.deps\.authority\.commit\(/.test(funnelCode)
+  ) {
     findings.push({
       check: 'funnel-has-one-tail',
       where: FUNNEL_FILE,
       detail:
-        'the write funnel no longer declares a single `serving` tail. Its dependency list is where ' +
-        'a second fan-out would reappear first — that is how the deleted one was wired.',
+        'The write funnel must commit through Authority alone, with only its workspace id and ' +
+        'Authority as dependencies. Saved-data publication belongs to the Sync process log tail.',
     })
   }
 
@@ -469,9 +488,24 @@ export const PROBES: { name: string; input: AuditInput; expect: string }[] = (()
       ),
     },
     {
-      name: 'the mux stops admitting connections to the feed',
+      name: 'the Sync process stops admitting connections to the feed',
       expect: 'serving-edge-is-wired',
-      input: overlay({ [MUX_FILE]: '// the gateway forgot the feed\n' }),
+      input: overlay({ [SYNC_PROCESS_FILE]: '// the Sync process forgot the feed\n' }),
+    },
+    {
+      name: 'the shared capability check disappears',
+      expect: 'http-cap-required-at-attach',
+      input: overlay({ [CLIENT_UPGRADE_FILE]: '// no capability admission\n' }),
+    },
+    {
+      name: 'the funnel adds another tail beside Authority',
+      expect: 'funnel-has-one-tail',
+      input: overlay({ [FUNNEL_FILE]: `export interface WriteFunnelDeps {
+        workspaceId: WorkspaceId
+        authority: AuthorityPort
+        serving: FeedServingPort
+      }
+      this.deps.authority.commit({ write })` }),
     },
     {
       name: 'the funnel grows a second tail',
