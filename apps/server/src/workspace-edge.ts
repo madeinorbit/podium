@@ -897,7 +897,18 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
                   : WORKSPACE_SUSPENDED_CLOSE,
             },
           }
-        return { refusal: await stateRefusal(error, request, entry, id) }
+        const denied = await stateRefusal(error, request, entry, id)
+        if (
+          denied === WORKSPACE_NOT_FOUND &&
+          entry.binding === 'credential' &&
+          entry.transport === 'http'
+        ) {
+          // A nonmember gets the same credential refusal as an unknown workspace.
+          // A member's lifecycle answer and a daemon's proof handshake stay above it.
+          const answer = await options.credentialNotFound?.(request, id)
+          if (answer) return { answer }
+        }
+        return { refusal: denied }
       }
       if (error instanceof Error && 'code' in error && typeof error.code === 'string')
         return { refusal: hostRefusal(error.code) }
