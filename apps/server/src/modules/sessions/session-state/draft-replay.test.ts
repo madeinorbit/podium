@@ -386,7 +386,13 @@ describe('inbox draft statements', () => {
     await a.edit('deploy')
     const authorization = deferred(),
       entered = deferred()
+    const row = {
+      id: 'delivered',
+      text: 'deploy',
+      sourceMessageId: 'message',
+    } as QueuedInboxMessage
     const inbox = new SessionInbox({
+      getSession: () => w.sessions[0],
       authorization: {
         applied: async () => {
           entered.resolve()
@@ -395,17 +401,16 @@ describe('inbox draft statements', () => {
       },
       clearDraftIfText: (input: Parameters<SessionStateService['clearDraftIfText']>[0]) =>
         a.state.clearDraftIfText(input),
-      queue: { delete: vi.fn() },
+      queue: {
+        list: async () => [row],
+        claim: async () => row,
+        count: async () => 0,
+      },
+      transact: async (run: () => Promise<unknown>) => await run(),
+      afterCommit: (run: () => void) => run(),
+      broadcast: vi.fn(),
     } as unknown as SessionInboxDeps)
-    const settle = (
-      inbox as unknown as {
-        settleDelivered(session: Session, row: QueuedInboxMessage): Promise<void>
-      }
-    ).settleDelivered(w.sessions[0]!, {
-      id: 'delivered',
-      text: 'deploy',
-      sourceMessageId: 'message',
-    } as QueuedInboxMessage)
+    const settle = inbox.deliveryOutcome(ID, { rowId: row.id, outcome: 'delivered' })
     await entered.promise
     await a.edit('deploy now', 1)
     authorization.resolve()
