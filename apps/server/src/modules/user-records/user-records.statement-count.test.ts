@@ -20,6 +20,8 @@ import { seedRows } from '../../test-support/seed-rows'
 import {
   expectArmed,
   expectConstantStatements,
+  quietBackgroundWork,
+  settledCommand,
   type StatementPin,
 } from '../../test-support/statement-count'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
@@ -39,6 +41,16 @@ interface Fixture {
 async function fixture(size: number): Promise<Fixture> {
   const o = await makeOracle()
   const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+  // Finish the fixture daemon's run: its unbound-process poll must not land in a write count.
+  await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
+    type: 'bind',
+    sessionId,
+    cmd: 'bash',
+    cwd: '/p',
+    agentKind: 'shell',
+    geometry: { cols: 80, rows: 24 },
+  })
+  await quietBackgroundWork(o.reg)
   for (let i = 0; i < size; i++) {
     const other = asUserId(`user:other-${i}`)
     await seedRows(
@@ -80,7 +92,10 @@ const write = (name: string, envelopeOf: (f: Fixture, n: number) => ReturnType<t
     name,
     setup: fixture,
     target: (f) => f.o.store,
-    run: async (f) => await delivered(f, appliedReply(await submit(f.o, envelopeOf(f, ++seq)))),
+    run: async (f) =>
+      await settledCommand(async () =>
+        await delivered(f, appliedReply(await submit(f.o, envelopeOf(f, ++seq)))),
+      ),
     check: (reply) => expect((reply as ReturnType<typeof appliedReply>).replayed).toBe(false),
   }) satisfies StatementPin<Fixture>
 
