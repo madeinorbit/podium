@@ -10,6 +10,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AppRouter } from './router'
 import { startServer } from './server'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { endCommandAsMachine } from './test-support/machine-command-end'
+import {
+  deliverBody,
+  deliverCommandsSent,
+  deliveredText,
+  nextDeliverCommand,
+} from './test-support/session-deliver'
 import { followStart } from './test-support/session-run'
 import { cookieOf } from './test-support/test-identity'
 
@@ -128,10 +135,14 @@ describe('outbox write path e2e (live server)', () => {
 
     // Reconnecting the machine is not evidence that this PTY exists yet.
     const sent: import('@podium/protocol/daemon').ControlMessage[] = []
-    await attachHostDaemon(server.registry, (message) => {
-      sent.push(message)
-    })
-    expect(sent.filter((message) => message.type === 'input')).toEqual([])
+    await attachHostDaemon(
+      server.registry,
+      (message) => {
+        sent.push(message)
+      },
+      { linkRows: 'process' },
+    )
+    expect(deliverCommandsSent(sent, sessionId)).toEqual([])
     const stillQueued = await server.registry.sessionStore.messages.listMessagesFor({
       kind: 'session',
       id: sessionId,
@@ -152,8 +163,18 @@ describe('outbox write path e2e (live server)', () => {
       agentKind: 'shell',
       geometry: { cols: 80, rows: 24 },
     })
-    const inputs = () => sent.filter((message) => message.type === 'input')
-    expect(inputs()).toHaveLength(2)
+    // POD-8062 sends one durable delivery command, not legacy raw input frames. Its text
+    // is read through the command file; the shell daemon reports the completed write.
+    const command = await nextDeliverCommand(sent, sessionId)
+    expect(deliverBody(command)).toMatchObject({ rowId: queued[0]!.id, sessionId })
+    expect(
+      await deliveredText(server.registry, server.registry.sessionStore.hostMachine!.id, command.id),
+    ).toBe('queued while offline')
+    await endCommandAsMachine(server.registry.sessionStore, command.id, {
+      state: 'succeeded',
+      result: { shellInput: 'typed' },
+    })
+    expect(deliverCommandsSent(sent, sessionId)).toHaveLength(1)
     const delivered = await server.registry.sessionStore.messages.listMessagesFor({
       kind: 'session',
       id: sessionId,
@@ -168,7 +189,8 @@ describe('outbox write path e2e (live server)', () => {
         mutationId,
       }),
     ).toEqual(first)
-    expect(inputs()).toHaveLength(2)
+    expect(deliverCommandsSent(sent, sessionId)).toHaveLength(1)
+    expect(await server.registry.sessionStore.sync.listQueuedMessages(sessionId)).toEqual([])
   })
 
   it('replayed issues.create returns the original issue; issues.list shows ONE issue', async () => {
