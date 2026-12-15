@@ -26,6 +26,7 @@ import {
   firstAdminMemberId,
 } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
+import { attachHostDaemon } from '../../test-support/host-daemon'
 import { accepted, runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
@@ -314,6 +315,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
       resume: { kind: 'claude-session', value: 'n1' },
       conversationId: 'n1',
     })
+    await runStarted(o.reg, sessionId)
 
     expect(await messageOf(() => o.call.sessions.handoff({ sessionId, machineId: 'gone' }))).toBe(
       'target machine is offline',
@@ -321,7 +323,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
     // Nothing moved, nothing parked, and no handover overlay was ever painted.
     expect(await o.meta(sessionId)).toMatchObject({
       machineId: o.store.hostMachine!.id,
-      status: 'starting',
+      status: 'live',
     })
     expect((await o.meta(sessionId)).handoffTargetMachineId).toBeUndefined()
   })
@@ -360,7 +362,9 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
         },
       ],
     })
-    await o.reg.gateway.attachDaemon(target, () => {})
+    await attachHostDaemon(o.reg, () => {}, {
+      machine: { id: target, owner: firstAdminMemberId() },
+    })
     await o.store.repos.addRepo('/r', o.store.hostMachine!.id, 'git@github.com:example/r.git')
     const { sessionId } = await o.call.sessions.resume({
       agentKind: 'claude-code',
@@ -368,6 +372,7 @@ describe('oracle: unreachable machine (the shape §3.1.4 M5 must stay distinguis
       resume: { kind: 'claude-session', value: 'n1' },
       conversationId: 'n1',
     })
+    await runStarted(o.reg, sessionId)
     return { handoff: () => o.call.sessions.handoff({ sessionId, machineId: target }) }
   }
 
