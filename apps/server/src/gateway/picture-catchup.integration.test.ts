@@ -209,7 +209,7 @@ describe('viewer catch-up through a real server', () => {
         password: CLIENT_PASSWORD,
       })
     ).cookieHeader
-    await attachHostDaemon(handle.registry, daemonReceives)
+    await attachHostDaemon(handle.registry, daemonReceives, { linkRows: 'process' })
   }
 
   beforeAll(async () => {
@@ -404,7 +404,7 @@ describe('viewer catch-up through a real server', () => {
     watched.clear()
     terminals.clear()
     print(sid, ' while down')
-    await attachHostDaemon(handle.registry, daemonReceives)
+    await attachHostDaemon(handle.registry, daemonReceives, { linkRows: 'process' })
     // The machine came back: it is told the watch at the connect, then the bind asks once.
     expect(watched.has(sid)).toBe(true)
     await bind(sid, 80, 24)
