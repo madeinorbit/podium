@@ -1,7 +1,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, firstAdminMemberId } from '@podium/model'
+import { asSessionId, asWorkspaceId, firstAdminMemberId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './live/relay'
@@ -13,6 +14,7 @@ import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { requestPartsOf } from './test-support/request-parts'
+import { seedRows } from './test-support/seed-rows'
 import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -196,6 +198,67 @@ describe('appRouter', () => {
     } finally {
       rmSync(base, { recursive: true, force: true })
     }
+  })
+
+  describe('missing session mutations', () => {
+    const missing = asSessionId('00000000-0000-4000-8000-000000000001')
+    const foreign = asSessionId('00000000-0000-4000-8000-000000000002')
+
+    it.each(['rename', 'setArchived'] as const)('%s reports an absent id as NOT_FOUND', async (mutation) => {
+      const { call, registry } = await caller()
+      try {
+        const result =
+          mutation === 'rename'
+            ? call.sessions.rename({ sessionId: missing, name: 'missing' })
+            : call.sessions.setArchived({ sessionId: missing, archived: true })
+        await expect(result).rejects.toMatchObject({
+          code: 'NOT_FOUND',
+          message: `no session found for ${missing}`,
+        })
+        expect(await registry.sessionStore.sessions.loadSessions()).toEqual([])
+      } finally {
+        await registry.dispose()
+      }
+    })
+
+    it.each(['rename', 'setArchived'] as const)('%s treats another workspace’s id as missing without writing', async (mutation) => {
+      const { call, registry } = await caller()
+      const store = registry.sessionStore
+      try {
+        const { sessionId } = await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/p' })
+        const row = await store.sessions.getSession(sessionId)
+        if (!row) throw new Error('missing fixture session')
+        const workspace = asWorkspaceId('ws_session_mutations_other')
+        await store.database.provisionWorkspace(workspace)
+        const other = await store.database.workspace(workspace)
+        // The same owner in both workspaces: ownership alone cannot make this id reachable.
+        await seedRows(other, async () => {
+          await other.sessions.insertSession(fixtureWriteScope(), {
+            ...row,
+            id: foreign,
+            name: 'other workspace',
+            refIssueId: null,
+            refLetter: null,
+            refDraft: null,
+          })
+        })
+        const before = await store.sessions.loadSessions()
+        const beforeOther = await other.sessions.loadSessions()
+        expect(await store.sessions.getSession(foreign)).toBeUndefined()
+        const result =
+          mutation === 'rename'
+            ? call.sessions.rename({ sessionId: foreign, name: 'changed' })
+            : call.sessions.setArchived({ sessionId: foreign, archived: true })
+        await expect(result).rejects.toMatchObject({
+          code: 'NOT_FOUND',
+          message: `no session found for ${foreign}`,
+        })
+        expect(await store.sessions.loadSessions()).toEqual(before)
+        expect(await other.sessions.loadSessions()).toEqual(beforeOther)
+      } finally {
+        await registry.dispose()
+      }
+    })
   })
 
   it('sessions.kill removes the session', async () => {
