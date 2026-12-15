@@ -350,7 +350,10 @@ const launch = (kind: AgentKind, requested: LaunchOptions): LaunchSpec => {
     return withHarnessChildEnv(
       shellCommand({
         cmd: process.execPath,
-        args: [fileURLToPath(new URL('./terminal-reopen.fixture.ts', import.meta.url))],
+        args: [
+          fileURLToPath(new URL('./terminal-reopen.fixture.ts', import.meta.url)),
+          ...(process.env.PODIUM_E2E_TERMINAL_HISTORY === '1' ? ['--history'] : []),
+        ],
         cwd: REPO_ROOT,
       }),
     )
