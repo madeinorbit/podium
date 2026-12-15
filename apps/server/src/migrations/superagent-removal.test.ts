@@ -235,11 +235,6 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, automations a
     const ordinary = db
       .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'system-worker') ORDER BY id")
       .all()
-      .map((row) => {
-        const kept = { ...(row as Record<string, unknown>) }
-        delete kept.headless
-        return kept
-      })
     insert(db, 'changes', {
       workspace_id: 'local',
       seq: 5,
