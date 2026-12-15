@@ -7,6 +7,7 @@ import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { OPERATOR } from '../../test-support/capabilities'
 import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
+import { countStatements } from '../../test-support/statement-count'
 import type { OperationKindDefinition, StepOutcome } from './kinds'
 
 /**
@@ -80,12 +81,17 @@ function testKind(over: Partial<OperationKindDefinition> = {}): OperationKindDef
 
 describe('operations.active', () => {
   it('keeps instance operation payloads private from another member', async () => {
-    const { caller, member, operations } = await harness()
+    const { registry, caller, member, operations } = await harness()
     operations.kinds.register(testKind())
-    await operations.engine.start('test', undefined, { createdBy: 'user' })
+    const started = await operations.engine.start('test', undefined, { createdBy: 'user' })
+    if (!started.started) throw new Error('expected a live operation')
+    await operations.engine.whenSettled(started.operation.id)
     expect(await caller.operations.active()).not.toBeNull()
-    expect(await member.operations.active()).toBeNull()
-    expect(await member.operations.active({ group: 'lifecycle' })).toBeNull()
+    const read = await countStatements(registry.sessionStore, async () => {
+      expect(await member.operations.active()).toBeNull()
+      expect(await member.operations.active({ group: 'lifecycle' })).toBeNull()
+    })
+    expect(read.statements).toBe(0)
   })
 
   it('serves a payload the conformance parser accepts', async () => {
@@ -202,11 +208,14 @@ describe('operations.history', () => {
   }
 
   it('keeps completed instance operation payloads private from another member', async () => {
-    const { caller, member, operations } = await harness()
+    const { registry, caller, member, operations } = await harness()
     await finishThree(operations)
     expect(await caller.operations.history()).toHaveLength(3)
-    expect(await member.operations.history()).toEqual([])
-    expect(await member.operations.history({ kind: 'test', limit: 1 })).toEqual([])
+    const read = await countStatements(registry.sessionStore, async () => {
+      expect(await member.operations.history()).toEqual([])
+      expect(await member.operations.history({ kind: 'test', limit: 1 })).toEqual([])
+    })
+    expect(read.statements).toBe(0)
   })
 
   it('lists finished operations, newest first, and every entry parses', async () => {

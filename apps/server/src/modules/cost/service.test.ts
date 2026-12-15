@@ -243,11 +243,19 @@ it('cost.tasks isolates two members before totals, rollups and floor metadata ar
     [
       {
         ...orphan,
+        models: orphan.models.map((model) => ({
+          ...model,
+          cacheCreation1hTokens: model.cacheCreation1hTokens ?? 0,
+        })),
+        windowModels: orphan.windowModels.map((model) => ({
+          ...model,
+          cacheCreation1hTokens: model.cacheCreation1hTokens ?? 0,
+        })),
         machineId,
         nativeId: 'no-session',
         sessionId: null,
         issueId: shared.id,
-        windowSinceMs: SINCE,
+        windowSinceMs: SINCE + 1,
       },
     ],
     '2099-01-01T00:00:00.000Z',
@@ -270,7 +278,9 @@ it('cost.tasks isolates two members before totals, rollups and floor metadata ar
     sessionCount: 1,
     uncostedSessionCount: 0,
   })
-  expect(aliceRows[0]?.sampledAt).not.toBe('2099-01-01T00:00:00.000Z')
+  expect(Date.parse(aliceRows[0]?.sampledAt ?? '')).toBeLessThan(
+    Date.parse('2099-01-01T00:00:00.000Z'),
+  )
   const bobRows = await caller(bob, 'member').cost.tasks()
   expect(bobRows).toHaveLength(2)
   expect(bobRows.find((row) => row.issueId === shared.id)).toMatchObject({
@@ -279,6 +289,50 @@ it('cost.tasks isolates two members before totals, rollups and floor metadata ar
     sessionCount: 1,
     uncostedSessionCount: 1,
   })
+})
+
+it('advances a member’s cost window when their newest session has no task', async () => {
+  const ownerUserId = asUserId('mem_cost_alice')
+  const task = await issue()
+  const costed = await session({ issueId: task.id, ownerUserId })
+  await ingest([source(await transcript(costed.resumeValue as string, { onDisk: false }))])
+  const unassigned = await session({ ownerUserId })
+  await ingest(
+    [source(await transcript(unassigned.resumeValue as string, { onDisk: false }))],
+    SINCE + 86_400_000,
+  )
+  const [row] = await service.tasks(ownerUserId)
+  expect(row).toMatchObject({ issueId: task.id, messages: 10, windowMessages: 0 })
+})
+
+it('keeps the personal cost ranking statement count flat as both members add tasks', async () => {
+  const owner = asUserId('mem_cost_alice')
+  let seeded = 0
+  await expectConstantStatements(
+    {
+      name: 'personal cost ranking',
+      sizes: [5, 50],
+      setup: async (size) => {
+        while (seeded < size) {
+          const task = await issue()
+          for (const ownerUserId of [owner, asUserId('mem_cost_bob')]) {
+            const ses = await session({ issueId: task.id, ownerUserId })
+            await ingest([source(await transcript(ses.resumeValue as string, { onDisk: false }))])
+          }
+          seeded += 1
+        }
+        return store
+      },
+      target: (fixture) => fixture,
+      run: async () => await settledCommand(() => service.tasks(owner)),
+      check: (result, _fixture, size) => {
+        const rows = result as Awaited<ReturnType<CostService['tasks']>>
+        expect(rows).toHaveLength(size)
+        expect(rows.every((row) => row.messages === 10 && row.sessionCount === 1)).toBe(true)
+      },
+    },
+    7,
+  )
 })
 
 it('does not attribute another machine’s same native id, or ambiguous cross-human reuse, to the viewer', async () => {

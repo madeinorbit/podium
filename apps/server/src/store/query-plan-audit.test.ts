@@ -358,6 +358,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the live sessions of the given issues, found through idx_sessions_issue: a few per issue.',
   ],
   [
+    'apps/server/src/store/sessions.ts:liveSessionsOfIssueIdsForOwner',
+    'Sorts only the caller-owned live sessions of the given issues, found through idx_sessions_issue: a few per issue.',
+  ],
+  [
     'apps/server/src/store/sessions.ts:sessionsOfIds',
     'Sorts the sessions named by the IN list, at most one chunk.',
   ],
@@ -667,6 +671,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store/transcript-costs.ts:attributedCosts',
     'Whole-table read (POD-6172): the cost sheet ranks every costed task (CostService.tasks); tokens are summed from a JSON column, so the ranking cannot be paged in SQL.',
+  ],
+  [
+    'apps/server/src/store/transcript-costs.ts:attributedCostsForOwner',
+    "The personal cost sheet ranks all of the caller's costed tasks. A primary-key session lookup admits only the owner's transcripts before JSON token folds are read; like attributedCosts, this is a corpus ranking rather than a paged listing.",
   ],
   [
     'apps/server/src/store/transcript-costs.ts:ownCohortFolds',

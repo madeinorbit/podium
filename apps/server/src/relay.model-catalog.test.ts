@@ -55,10 +55,34 @@ describe('models.catalog member visibility', () => {
     }
     const input = useDefault ? undefined : { machineId }
     expect((await caller(owner).models.catalog(input)).byAgent).toEqual(report.byAgent)
-    const bob = caller(asUserId('mem_catalog_bob'))
-    await expect(bob.models.catalog(input)).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    const bobId = asUserId('mem_catalog_bob')
+    const bob = caller(bobId)
+    await expect(bob.models.catalog(input)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'machine not found',
+    })
     await expect(bob.models.catalog({ machineId: asMachineId('missing') })).rejects.toMatchObject({
       code: 'NOT_FOUND',
+      message: 'machine not found',
+    })
+    // Visibility alone admits the catalog; running agents on this machine is a separate grant.
+    await store.grants.upsert({
+      resourceKind: 'machine',
+      resourceId: machineId,
+      grantee: bobId,
+      verb: 'see',
+      owner,
+      visibility: 'shared',
+      createdAt: new Date().toISOString(),
+      actorKind: 'user',
+      actorId: owner,
+      onBehalfOf: owner,
+    })
+    expect((await bob.models.catalog(input)).byAgent).toEqual(report.byAgent)
+    await store.grants.remove('machine', machineId, bobId, 'see')
+    await expect(bob.models.catalog(input)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'machine not found',
     })
   })
 })

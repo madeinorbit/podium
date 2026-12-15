@@ -247,6 +247,25 @@ const liveSessionsOfIssueIds = preparedFamily((db, t, size: number) =>
   sessionsWhere(db, t, and(inListOf(t.sessions.issueId, size), isNull(t.sessions.deletedAt))),
 )
 
+/** The personal cost sheet's denominator, scoped in SQL like its transcript folds.
+ * Keep the issue index at large IN-list sizes, where sparse issue keys otherwise
+ * make SQLite prefer a workspace scan under real planner statistics. */
+const liveSessionsOfIssueIdsForOwner = preparedFamily((db, t, size: number) =>
+  db
+    .select(bareColumns(t.sessions))
+    .from(throughIndex(db, t.sessions, 'idx_sessions_issue'))
+    .where(
+      inWorkspace(
+        t.sessions,
+        inListOf(t.sessions.issueId, size),
+        isNull(t.sessions.deletedAt),
+        eq(t.sessions.ownerUserId, param(t.sessions.ownerUserId, 'ownerUserId')),
+      ),
+    )
+    .orderBy(asc(t.sessions.createdAt), asc(t.sessions.id))
+    .prepare(),
+)
+
 /**
  * THE COLUMNS A FLIGHT DECK PICKS ITS SEATS BY (POD-7431): mission membership,
  * resume identity, liveness and the birth ref. No payload column and no
@@ -2205,11 +2224,20 @@ export class SessionsRepository {
    * is a zero-dollar figure. Tombstones stay excluded — a deleted session's work
    * is not part of what the task cost today.
    */
-  async findSessionsByIssueIds(issueIds: readonly IssueId[]): Promise<SessionRow[]> {
+  async findSessionsByIssueIds(
+    issueIds: readonly IssueId[],
+    ownerUserId?: UserId,
+  ): Promise<SessionRow[]> {
     const out: SessionRow[] = []
     for (const chunk of chunked(issueIds)) {
       const size = inListSize(chunk.length)
-      const rows = await liveSessionsOfIssueIds(this.db, size).all(inListValues(chunk, size))
+      const rows =
+        ownerUserId === undefined
+          ? await liveSessionsOfIssueIds(this.db, size).all(inListValues(chunk, size))
+          : await liveSessionsOfIssueIdsForOwner(this.db, size).all({
+              ...inListValues(chunk, size),
+              ownerUserId,
+            })
       out.push(...rows.map(mapSession))
     }
     return out

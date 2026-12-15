@@ -112,7 +112,7 @@ export const COST_QUERIES = {
    *  the "×median" rate is computed against. OWN cost per task, not rolled up:
    *  a rolled-up parent beside its own children counts the same money twice
    *  down one column. */
-  tasks: q(noInput, async (s) => await s.services.costs.tasks()),
+  tasks: q(noInput, async (s) => await s.services.costs.tasks(s.caller.userId)),
 } as const
 
 /** The machines the caller looks after: their native logins are the caller's. */

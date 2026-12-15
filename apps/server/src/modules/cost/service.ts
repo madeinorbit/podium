@@ -402,10 +402,11 @@ export class CostService {
    * Every task with a stored figure, as the sheet's ranked table and the rate
    * cohort read it. OWN cost per task, not rolled up: the table lists tasks, and
    * a rolled-up parent beside its own children would count the same money twice
-   * down one column.
+   * down one column. A member read supplies its owner so every total, rollup,
+   * timestamp and floor describes only that person's sessions.
    */
-  async tasks(): Promise<TaskCostRowWire[]> {
-    const costs = await this.store.transcriptCosts.allAttributed()
+  async tasks(ownerUserId?: UserId): Promise<TaskCostRowWire[]> {
+    const costs = await this.store.transcriptCosts.allAttributed(ownerUserId)
     const byIssue = new Map<string, typeof costs>()
     for (const cost of costs) {
       if (!cost.issueId) continue
@@ -417,9 +418,10 @@ export class CostService {
     // Sessions per task, in ONE query rather than one per row, so the sheet can
     // say which figures are floors for lack of a harvest as well as for harness.
     const sessionsByIssue = new Map<string, string[]>()
-    for (const session of await this.store.sessions.findSessionsByIssueIds([
-      ...byIssue.keys(),
-    ] as IssueId[])) {
+    for (const session of await this.store.sessions.findSessionsByIssueIds(
+      [...byIssue.keys()] as IssueId[],
+      ownerUserId,
+    )) {
       if (!session.issueId) continue
       const list = sessionsByIssue.get(session.issueId)
       if (list) list.push(session.id)
@@ -452,7 +454,9 @@ export class CostService {
     // A row written for an OLDER window is a file the latest walk skipped on
     // mtime — no activity in the current window, so its stored window fold
     // reads as zero rather than as last week's number.
-    const currentWindow = await this.store.transcriptCosts.latestWindowSinceMs()
+    // The person's newest window includes their sessions without a task too;
+    // another person's later harvest must not erase the caller's window totals.
+    const currentWindow = await this.store.transcriptCosts.latestWindowSinceMs(ownerUserId)
     const rows: TaskCostRowWire[] = []
     for (const [issueId, list] of byIssue) {
       const issue = issues.get(issueId)

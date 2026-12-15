@@ -17,9 +17,16 @@
  * zero writes exactly the row it wrote before.
  */
 
-import type { CostHarness, CostModelTotalWire, IssueId, MachineId, SessionId } from '@podium/model'
+import type {
+  CostHarness,
+  CostModelTotalWire,
+  IssueId,
+  MachineId,
+  SessionId,
+  UserId,
+} from '@podium/model'
 import { foldModelTotals } from '@podium/model'
-import { and, count, eq, gt, isNotNull, isNull, max, sql, sum } from 'drizzle-orm'
+import { and, count, eq, exists, gt, isNotNull, isNull, max, sql, sum } from 'drizzle-orm'
 import type { transcriptCosts } from '../migrations/schema'
 import { dialectOf } from './executor/dialect-prepared'
 import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
@@ -28,6 +35,7 @@ import {
   inListSize,
   inListValues,
   inWorkspace,
+  param,
   prepared,
   preparedFamily,
   sameWorkspace,
@@ -190,6 +198,32 @@ const attributedCosts = prepared((db, t) =>
     .prepare(),
 )
 
+/** The ranked sheet's inputs, restricted to the session owner before any fold. */
+const attributedCostsForOwner = prepared((db, t) =>
+  db
+    .select()
+    .from(t.transcriptCosts)
+    .where(
+      inWorkspace(
+        t.transcriptCosts,
+        isNotNull(t.transcriptCosts.issueId),
+        exists(
+          db
+            .select({ id: t.sessions.id })
+            .from(t.sessions)
+            .where(
+              and(
+                sameWorkspace(t.sessions, t.transcriptCosts),
+                eq(t.sessions.id, t.transcriptCosts.sessionId),
+                eq(t.sessions.ownerUserId, param(t.sessions.ownerUserId, 'ownerUserId')),
+              ),
+            ),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
 const ownCohortFolds = prepared((db, t) =>
   db
     // One JSON array of each row's models text. Postgres stores the column as `json`,
@@ -226,11 +260,29 @@ const costedSessions = prepared((db, t) =>
     .prepare(),
 )
 
-const latestWindow = prepared((db, t) =>
+const latestWindow = preparedFamily((db, t, scope: 'all' | 'owner') =>
   db
     .select({ m: max(t.transcriptCosts.windowSinceMs) })
     .from(t.transcriptCosts)
-    .where(inWorkspace(t.transcriptCosts))
+    .where(
+      inWorkspace(
+        t.transcriptCosts,
+        scope === 'owner'
+          ? exists(
+              db
+                .select({ id: t.sessions.id })
+                .from(t.sessions)
+                .where(
+                  and(
+                    sameWorkspace(t.sessions, t.transcriptCosts),
+                    eq(t.sessions.id, t.transcriptCosts.sessionId),
+                    eq(t.sessions.ownerUserId, param(t.sessions.ownerUserId, 'ownerUserId')),
+                  ),
+                ),
+            )
+          : undefined,
+      ),
+    )
     .prepare(),
 )
 
@@ -295,8 +347,12 @@ export class TranscriptCostsRepository {
   }
 
   /** Every transcript that resolved to a task, for the sheet's ranked table. */
-  async allAttributed(): Promise<TranscriptCost[]> {
-    return (await attributedCosts(this.db).all()).map(toCost)
+  async allAttributed(ownerUserId?: UserId): Promise<TranscriptCost[]> {
+    const rows =
+      ownerUserId === undefined
+        ? await attributedCosts(this.db).all()
+        : await attributedCostsForOwner(this.db).all({ ownerUserId })
+    return rows.map(toCost)
   }
 
   /** Only all-time OWN model folds for qualifying, surviving issues. One
@@ -320,8 +376,10 @@ export class TranscriptCostsRepository {
    * fold has to read as zero rather than as last week's number. Comparing
    * against this is how a reader tells the two apart without a second write.
    */
-  async latestWindowSinceMs(): Promise<number> {
-    const row = await latestWindow(this.db).get()
+  async latestWindowSinceMs(ownerUserId?: UserId): Promise<number> {
+    const row = await latestWindow(this.db, ownerUserId === undefined ? 'all' : 'owner').get({
+      ownerUserId: ownerUserId ?? '',
+    })
     return row?.m ?? 0
   }
 

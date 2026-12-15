@@ -89,12 +89,14 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'auth.profile': callerKeyed("the caller's own member record"),
 
   'sessions.concurrencyHistory': none('fleet-wide counts of working agents'),
-  'cost.tasks': none('per-task totals; no session ids'),
+  'cost.tasks': callerKeyed(
+    'CostService.tasks scopes transcript folds and session counts to the caller',
+  ),
   'features.state': none('feature flags'),
   'repos.list': none('repository rows'),
   'repos.listDetailed': none('repository rows'),
   'repos.inferFromPath': none('a path to a repository'),
-  'models.catalog': none("a machine's model catalog"),
+  'models.catalog': none("a machine's model catalog, guarded by the caller's machine see access"),
   'files.read': none('issue artifact snapshots; tasks are readable by every member'),
   'agentProfiles.list': none('shared deployment profiles'),
   'agentProfiles.show': none('shared deployment profiles'),

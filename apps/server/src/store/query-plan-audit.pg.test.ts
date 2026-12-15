@@ -493,6 +493,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the live sessions of the given issues, found through idx_sessions_issue: a few per issue.',
   ],
   [
+    'apps/server/src/store/sessions.ts:liveSessionsOfIssueIdsForOwner',
+    'Sorts only the caller-owned live sessions of the given issues, found through idx_sessions_issue: a few per issue.',
+  ],
+  [
     'apps/server/src/store/sessions.ts:refBackfillCandidates',
     "Sorts the boot ref backfill's candidates (POD-6222): the ref-less sessions that can still get a birth ref, read by index ranges; a few once the first boot named them.",
   ],
@@ -692,6 +696,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'Whole-table read (POD-6172): the cost sheet ranks every costed task (CostService.tasks); tokens are summed from a JSON column, so the ranking cannot be paged in SQL.',
   ],
   [
+    'apps/server/src/store/transcript-costs.ts:attributedCostsForOwner',
+    "The personal cost sheet ranks all of the caller's costed tasks. A primary-key session lookup admits only the owner's transcripts before JSON token folds are read; like attributedCosts, this is a corpus ranking rather than a paged listing.",
+  ],
+  [
     'apps/server/src/store/transcript-costs.ts:ownCohortFolds',
     "Whole-table read (POD-6172): the rate cohort is a statistic over every qualifying, surviving issue: one grouped SQL aggregate, read when one task's comparison is asked for.",
   ],
@@ -813,6 +821,17 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
           alsoReads: 'idx_sessions_issue_archived',
           reason:
             "A flight deck's seat columns for a few issues (POD-7431). SQLite is told idx_sessions_issue; for a short list Postgres reads idx_sessions_issue_archived, whose key also starts (workspace_id, issue_id): the same sessions.",
+        },
+      ] as const,
+  ),
+  ...([1, 4] as const).map(
+    (size) =>
+      [
+        `apps/server/src/store/sessions.ts:liveSessionsOfIssueIdsForOwner [${size}]`,
+        {
+          alsoReads: 'idx_sessions_issue_archived',
+          reason:
+            'The personal cost denominator for a few issues. SQLite is told idx_sessions_issue to keep large lists indexed; for short lists Postgres reads idx_sessions_issue_archived, whose key also starts (workspace_id, issue_id), then filters the owner: the same session range.',
         },
       ] as const,
   ),

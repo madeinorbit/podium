@@ -56,6 +56,10 @@ export function operationProcedures() {
     active: t.procedure
       .input(z.object({ group: z.string().max(4096).optional() }).optional())
       .query(async ({ ctx, input }) => {
+        // Instance plans contain fleet and installation details. They have no
+        // per-member projection; only admins may read their stored payloads.
+        if (ctx.principal.kind === 'system' || ctx.principal.capability.role !== 'admin')
+          return null
         const operations = familyState(ctx).store.operations
         const row =
           input?.group !== undefined
@@ -74,11 +78,12 @@ export function operationProcedures() {
           })
           .optional(),
       )
-      .query(async ({ ctx, input }) =>
-        (await familyState(ctx).store.operations.history(input?.kind, input?.limit)).map(
+      .query(async ({ ctx, input }) => {
+        if (ctx.principal.kind === 'system' || ctx.principal.capability.role !== 'admin') return []
+        return (await familyState(ctx).store.operations.history(input?.kind, input?.limit)).map(
           (row) => JSON.parse(row.payload) as unknown,
-        ),
-      ),
+        )
+      }),
 
     /**
      * Cancel, when the step in flight says it is safe to (§3.2). A refusal is a
