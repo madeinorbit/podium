@@ -12,6 +12,43 @@ import {
 
 let dir: string
 
+it('retries a readable workspace capacity refusal through the operator client', async () => {
+  let calls = 0
+  const server = createServer((_req, res) => {
+    if (++calls === 1) {
+      res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' })
+      res.end(
+        JSON.stringify([
+          {
+            error: {
+              message: 'Workspace busy',
+              code: -32029,
+              data: {
+                code: 'TOO_MANY_REQUESTS',
+                httpStatus: 429,
+                refusalCode: 'workspace_http_limit',
+                retryAfterMs: 1_000,
+              },
+            },
+          },
+        ]),
+      )
+    } else {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify([{ result: { data: [] } }]))
+    }
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as { port: number }).port
+  try {
+    const client = makeOperatorIssueClient(`http://127.0.0.1:${port}`)
+    await expect(client.issues.list.query({})).resolves.toEqual([])
+    expect(calls).toBe(2)
+  } finally {
+    server.close()
+  }
+})
+
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'podium-operator-client-'))
   process.env.PODIUM_STATE_DIR = dir

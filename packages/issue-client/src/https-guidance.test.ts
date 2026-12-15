@@ -1,34 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { makeIssueClient } from './client'
 
-test('the CLI retries a readable workspace capacity refusal', async () => {
-  const fetchImpl = vi
-    .fn()
-    .mockResolvedValueOnce(
-      Response.json(
-        [
-          {
-            error: {
-              message: 'Workspace busy',
-              code: -32029,
-              data: {
-                code: 'TOO_MANY_REQUESTS',
-                httpStatus: 429,
-                refusalCode: 'workspace_http_limit',
-                retryAfterMs: 1_000,
-              },
-            },
-          },
-        ],
-        { status: 429, headers: { 'Retry-After': '1' } },
-      ),
-    )
-    .mockResolvedValueOnce(Response.json([{ result: { data: [] } }]))
-  const client = makeIssueClient('https://podium.test', { fetchImpl })
-  await expect(client.issues.list.query({})).resolves.toEqual([])
-  expect(fetchImpl).toHaveBeenCalledTimes(2)
-})
-
 test('the CLI transport prints the server HTTPS message and setup link', async () => {
   const guidance = {
     error: 'https_required',

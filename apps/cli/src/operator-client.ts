@@ -16,6 +16,7 @@
  * No credential is the correct, silent state on an instance with no password: the server's
  * clientAuthGuard passes those requests through untouched.
  */
+import { workspaceCapacityLink } from '@podium/client-core/workspace-capacity'
 import {
   WORKSPACE_CONNECTION_LIMIT_COPY,
   WORKSPACE_MOVED_COPY,
@@ -42,6 +43,7 @@ import {
 
 export function makeOperatorIssueClient(baseUrl: string): IssueTrpc {
   return makeIssueClient(baseUrl, {
+    links: [workspaceCapacityLink()],
     // Found when the first call is made: an old-form cache is exchanged then, once.
     sessionToken: () => operatorSessionToken(baseUrl),
     workspaceId: loadConfig().workspaceId,

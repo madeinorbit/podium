@@ -645,7 +645,6 @@
       "inputs": [
         "$TURBO_ROOT$/apps/daemon/src/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
-        "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
         "$TURBO_ROOT$/packages/harness/src/**",
         "$TURBO_ROOT$/packages/identity/src/**",
@@ -6023,7 +6022,6 @@
       ],
       "inputs": [
         "$TURBO_ROOT$/packages/blob-store/src/**",
-        "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
         "$TURBO_ROOT$/packages/harness/src/**",
         "$TURBO_ROOT$/packages/identity/src/**",

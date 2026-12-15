@@ -1,4 +1,3 @@
-import { workspaceCapacityLink } from '@podium/client-core/workspace-capacity'
 import {
   clientSendsThroughSubmit,
   type IssueContractName,
@@ -146,6 +145,8 @@ function describeNonEnvelope(status: number, text: string, carriedCredential: bo
 }
 
 export interface IssueClientOptions {
+  /** Operation links supplied by the app before the HTTP batch transport. */
+  links?: Parameters<typeof createTRPCClient>[0]['links']
   /** A signed device sign-in token (the same value a browser receives) sent as a
    *  cookie on every call. Absent = no cookie, which is correct on an instance with no
    *  password configured: `clientAuthGuard` passes those through.
@@ -215,7 +216,7 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
   return sendWritesThroughSubmit(
     createTRPCClient({
       links: [
-        workspaceCapacityLink(),
+        ...(opts.links ?? []),
         httpBatchLink({
           url: `${baseUrl}/trpc`,
           maxItems: TRPC_MAX_BATCH_SIZE,
