@@ -1,6 +1,7 @@
 /**
- * THE READ-ONLY CHECK OF A DAEMON'S FIRST FRAME (POD-8102 acceptance 4, design point 5). It reads
- * rows only, and refuses with the handshake's own refusal frame, before any live load.
+ * THE CHECK OF A DAEMON'S FIRST FRAME (POD-8102 acceptance 4, design point 5). It leaves
+ * credentials unchanged and refuses with the handshake's own refusal frame before any live
+ * load. Pairing-code checks count in the shared database budget (POD-8731).
  */
 import { asMachineId, asWorkspaceId, firstAdminMemberId } from '@podium/model'
 import {
@@ -18,6 +19,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { PairingManager } from '../hub/pairing'
 import { openTestStore } from '../test-support/open-test-store'
 import {
+  countStatements,
   expectArmed,
   expectConstantStatements,
   type StatementPin,
@@ -43,6 +45,13 @@ function storeWith(rows: {
   const reads: string[] = []
   return {
     reads,
+    workspaceId: asWorkspaceId('ws_admission'),
+    database: {
+      countedLimits: {
+        count: async (attempts) =>
+          attempts.map(({ scope, key }) => ({ scope, key, count: 1, lockedUntil: 0, due: null })),
+      },
+    },
     machinePairingCodes: {
       peek: (async (code: string) => {
         reads.push(`code:${code}`)
@@ -104,13 +113,45 @@ describe('admitDaemonFrame', () => {
       const pairing = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
       const code = await pairing.mint({}, 1_000)
       const raw = hello({ kind: 'pairCode', code })
-      for (let i = 0; i < 120; i++)
+      const first = await countStatements(store, () => admitDaemonFrame(store, raw, 1_001))
+      expect(first.result).toEqual({ admitted: true })
+      expect(first.statements).toBe(3)
+      for (let i = 1; i < 120; i++)
         expect(await admitDaemonFrame(store, raw, 1_001)).toEqual({ admitted: true })
-      expect(await admitDaemonFrame(store, raw, 1_001)).toMatchObject({
+      const refused = await countStatements(store, () => admitDaemonFrame(store, raw, 1_001))
+      expect(refused.result).toMatchObject({
         admitted: false,
-        reply: { type: 'peerHelloRejected', reason: 'auth-failed', message: 'invalid or expired code' },
+        reply: {
+          type: 'peerHelloRejected',
+          reason: 'auth-failed',
+          message: 'invalid or expired code',
+        },
       })
+      expect(refused.statements).toBe(1)
       expect(await pairing.redeem(code, 1_001)).toBeUndefined()
+      expect(await pairing.redeem(code, 61_001)).toEqual({})
+    } finally {
+      await store.close()
+    }
+  })
+
+  it('charges unknown pre-admission codes to the same budget as manager peeks and redeems', async () => {
+    const store = await openTestStore(':memory:')
+    try {
+      const pairing = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+      const code = await pairing.mint({}, 1_000)
+      for (let i = 0; i < 119; i++)
+        expect(
+          await admitDaemonFrame(store, hello({ kind: 'pairCode', code: `wrong-${i}` }), 1_001),
+        ).toMatchObject({ admitted: false, reply: { reason: 'auth-failed' } })
+      expect(await new PairingManager({ store }).peek(code, 1_001)).toEqual({})
+      expect(await admitDaemonFrame(store, hello({ kind: 'pairCode', code }), 1_001)).toMatchObject(
+        {
+          admitted: false,
+          reply: { reason: 'auth-failed', message: 'invalid or expired code' },
+        },
+      )
+      expect(await new PairingManager({ store }).redeem(code, 1_001)).toBeUndefined()
       expect(await pairing.redeem(code, 61_001)).toEqual({})
     } finally {
       await store.close()

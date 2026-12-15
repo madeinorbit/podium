@@ -120,6 +120,7 @@
     "apps/server/src/feed-visibility.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/feed-visibility.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/file-artifact-route.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/gateway/daemon-admission.test.ts": "Pre-admission pairing checks share the database redemption budget; the 121st peek must refuse on both engines (POD-8731).",
     "apps/server/src/gateway/daemon-link-kind.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/gateway/feed-serving.principal-wiring.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/gateway/feed-serving.resume.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

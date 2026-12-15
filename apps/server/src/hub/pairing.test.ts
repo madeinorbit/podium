@@ -252,7 +252,7 @@ describe('two redeems of one code at the same moment', () => {
 })
 
 describe('statement counts', () => {
-  it('mint, peek and redeem each add one key read to their existing statements', async () => {
+  it('pins mint, budgeted peek and redeem to their counter, key and credential statements', async () => {
     // Provision the key before counting: first use can mint and seal it.
     await store.secrets.fingerprintKey()
     const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
@@ -266,7 +266,7 @@ describe('statement counts', () => {
 
     const peek = await countStatements(store, () => p.peek('ABCD-EFGH', 1))
     expect(peek.result).toEqual({})
-    expect(peek.statements).toBe(2)
+    expect(peek.statements).toBe(3)
 
     const redeem = await countStatements(store, () => p.redeem('ABCD-EFGH', 1))
     expect(redeem.result).toEqual({})
@@ -292,15 +292,35 @@ describe('pairing boundaries', () => {
     await expect(p.mint(grant, 1)).rejects.toThrow('rate limit')
     await expect(p.mint(grant, 60_000)).resolves.toEqual(expect.any(String))
   })
-  it('bounds all redemption attempts, including unknown codes and new connections', async () => {
+  it.each([
+    'peek',
+    'redeem',
+  ] as const)('bounds %s attempts in the shared budget, including unknown codes and new managers', async (operation) => {
     const p = new PairingManager({ store })
     const code = await p.mint({}, 0)
-    for (let i = 0; i < 120; i++) expect(await p.redeem(`wrong-${i}`, 1)).toBeUndefined()
+    for (let i = 0; i < 120; i++)
+      expect(await new PairingManager({ store })[operation](`wrong-${i}`, 1)).toBeUndefined()
     // Over the limit, only the counter statement runs; the code is not burnt.
-    const refused = await countStatements(store, () => p.redeem(code, 1))
-    expect(refused.result).toBeUndefined()
-    expect(refused.statements).toBe(1)
+    for (const check of ['peek', 'redeem'] as const) {
+      const refused = await countStatements(store, () => p[check](code, 1))
+      expect(refused.result).toBeUndefined()
+      expect(refused.statements).toBe(1)
+    }
     expect(await p.redeem(code, 60_001)).toEqual({})
+  })
+
+  it('keeps the shared code-check budget separate for each workspace', async () => {
+    await store.close()
+    const [first, second] = await openWorkspaceStores(['ws_budget_a', 'ws_budget_b'])
+    store = first
+    const a = new PairingManager({ store: first, randomCode: () => 'ABCD-EFGH' })
+    const b = new PairingManager({ store: second, randomCode: () => 'ABCD-EFGH' })
+    const code = await a.mint({}, 1_000)
+    await b.mint({}, 1_000)
+    for (let i = 0; i < 120; i++) await a.peek(`wrong-${i}`, 1_001)
+    expect(await a.peek(code, 1_001)).toBeUndefined()
+    expect(await b.peek(code, 1_001)).toEqual({})
+    expect(await b.redeem(code, 1_001)).toEqual({})
   })
 })
 

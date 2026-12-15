@@ -3,14 +3,15 @@
  * per machine process", POD-8084, section 3.2).
  *
  * The upgrade of `/daemon` and `/machine` holds only the workspace's data composition. The
- * socket's first frame is checked READ-ONLY on that composition's store: a pairing code that
+ * socket's first frame is checked on that composition's store: a pairing code that
  * exists, is unused and has not expired (nothing redeemed), a machine that exists and is not
  * revoked and proves its key, a machine token that matches. A key challenge holds only data;
  * its proof must pass before any live hold. The full handshake repeats the admitted frame on
  * its registry, with the same challenge, so it rechecks the credential without another round
  * trip. A code used between the two steps fails in the second, as a used code does today.
  *
- * A refused caller costs one store open: no registry, no write, no idle time.
+ * Pairing-code checks count in the workspace's shared redemption budget before reading the
+ * code. Credentials are unchanged; a refused caller costs no registry or idle time.
  */
 import {
   type DaemonHandshake,
@@ -22,6 +23,7 @@ import {
   type PeerHelloRejected,
 } from '@podium/protocol'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
+import { countPairingAttempt, type PairingCodeStore } from '../hub/pairing'
 import type { ServerMode } from '../server-mode'
 import type { SessionStore } from '../store'
 import {
@@ -31,7 +33,7 @@ import {
 } from './peer-handshake'
 
 /** What the check reads: rows only. */
-export type DaemonAdmissionStore = {
+export type DaemonAdmissionStore = Pick<PairingCodeStore, 'workspaceId' | 'database'> & {
   readonly machines: Pick<
     SessionStore['machines'],
     'getMachine' | 'getMachineByToken' | 'verifyMachineSignature'
@@ -123,8 +125,8 @@ export function createDaemonAdmissionProof(
 }
 
 /**
- * Check a daemon socket's hello and, for a machine key, its proof, writing nothing. A challenge
- * is an intermediate reply, never admission to the live composition.
+ * Check a daemon socket's hello and, for a machine key, its proof, without changing credentials.
+ * Pairing attempts count before lookup. A challenge never admits to the live composition.
  */
 export async function admitDaemonFrame(
   store: DaemonAdmissionStore,
@@ -174,6 +176,7 @@ async function admitEnvelope(
   switch (credential.kind) {
     case 'pairCode': {
       if (typeof credential.code !== 'string') return refused('malformed-hello', 'no code')
+      if (!(await countPairingAttempt(store, now))) return refused('auth-failed', PAIR_CODE_REFUSED)
       const grant = await store.machinePairingCodes.peek(credential.code, now)
       return grant === undefined ? refused('auth-failed', PAIR_CODE_REFUSED) : { admitted: true }
     }

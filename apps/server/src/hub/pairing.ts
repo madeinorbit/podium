@@ -23,17 +23,39 @@ function defaultCode(): string {
  * workspace's `machine_pairing_codes` holds an HMAC-SHA256 under its fingerprint key with the
  * code's grant and expiry,
  * so a code minted by one server process is redeemed, once, by any other, and survives a
- * restart. The mint and redemption budgets also count in the database (POD-7831).
+ * restart. The mint and code-check budgets also count in the database (POD-7831, POD-8731).
  */
 export const PAIR_CODE_TTL_MS = 10 * 60_000
 export const PAIR_MINTS_PER_MINUTE = 5
+/** Shared by pre-admission checks, peeks and redeems, including unknown codes. */
 export const PAIR_REDEMPTIONS_PER_MINUTE = 120
 
 /** What the manager needs of a workspace store. */
 export interface PairingCodeStore {
   readonly machinePairingCodes: MachinePairingCodesRepository
   readonly workspaceId: WorkspaceId
-  readonly database: { readonly countedLimits: CountedLimits }
+  readonly database: { readonly countedLimits: Pick<CountedLimits, 'count'> }
+}
+
+/** Count before looking up a code, across every process and caller of this workspace. */
+export async function countPairingAttempt(
+  store: Pick<PairingCodeStore, 'workspaceId' | 'database'>,
+  nowMs: number,
+): Promise<boolean> {
+  const [budget] = await store.database.countedLimits.count(
+    [
+      {
+        scope: 'pairing.redeem',
+        key: JSON.stringify([store.workspaceId]),
+        max: PAIR_REDEMPTIONS_PER_MINUTE,
+        windowMs: 60_000,
+        lockMs: 0,
+      },
+    ],
+    nowMs,
+  )
+  if (!budget) throw new Error('pairing attempt budget returned no row')
+  return budget.count <= PAIR_REDEMPTIONS_PER_MINUTE
 }
 
 export class PairingManager {
@@ -119,6 +141,7 @@ export class PairingManager {
   }
   /** The grant of a live code, without using it. */
   async peek(code: string, nowMs = this.now()): Promise<PairingGrant | undefined> {
+    if (!(await countPairingAttempt(this.store, nowMs))) return undefined
     const grantJson = await this.store.machinePairingCodes.peek(code, nowMs)
     return grantJson === undefined ? undefined : (JSON.parse(grantJson) as PairingGrant)
   }
@@ -128,21 +151,7 @@ export class PairingManager {
    * exactly one gets the grant.
    */
   async redeem(code: string, nowMs = this.now()): Promise<PairingGrant | undefined> {
-    // Installation-wide bound cannot be reset by opening a new connection or inventing a machine id.
-    const [budget] = await this.store.database.countedLimits.count(
-      [
-        {
-          scope: 'pairing.redeem',
-          key: JSON.stringify([this.store.workspaceId]),
-          max: PAIR_REDEMPTIONS_PER_MINUTE,
-          windowMs: 60_000,
-          lockMs: 0,
-        },
-      ],
-      nowMs,
-    )
-    if (!budget) throw new Error('pairing redemption budget returned no row')
-    if (budget.count > PAIR_REDEMPTIONS_PER_MINUTE) return undefined
+    if (!(await countPairingAttempt(this.store, nowMs))) return undefined
     const row = await this.store.machinePairingCodes.redeem(code)
     if (row === undefined || nowMs >= row.expiresAt) return undefined
     return JSON.parse(row.grantJson) as PairingGrant

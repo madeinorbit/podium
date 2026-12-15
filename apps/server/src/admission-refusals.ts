@@ -4,9 +4,10 @@
  * A caller without a valid credential must not be able to fill a process with loads, and must
  * not be able to lock anybody else out of a workspace. So the process counts the admissions it
  * refused (a wrong credential, an unknown pairing code or machine, a non-member) keyed by the
- * CALLER'S ADDRESS, and keyed by (workspace, caller's address). NO COUNT IS KEYED BY THE
+ * CALLER'S SOURCE (IPv4 address or IPv6 /64), and keyed by (workspace, caller's source).
+ * IPv4-mapped IPv6 counts as its IPv4 address. NO COUNT IS KEYED BY THE
  * WORKSPACE ALONE: a workspace id is in URLs and is no secret, and such a count would let
- * anybody lock the workspace out. A caller with a valid credential from another address is
+ * anybody lock the workspace out. A caller with a valid credential from another source is
  * never refused for somebody else's failures.
  *
  * Ten refusals inside one window of a minute for one key, and every new dial with that key is
@@ -24,7 +25,7 @@
  * the process directly cannot choose its own key.
  */
 import { BlockList, isIP } from 'node:net'
-import type { WorkspaceId } from '@podium/model'
+import { parseCidr, type WorkspaceId } from '@podium/model'
 import { RecentMap } from './recent-map'
 import { clientAddressForRequest } from './request-scheme'
 
@@ -65,9 +66,9 @@ export class AdmissionRefusals {
   private readonly now: () => number
   private readonly limit: number
   private readonly windowMs: number
-  /** By caller address. */
+  /** By caller source: IPv4 address or IPv6 /64. */
   readonly byAddress: RecentMap<string, KeyCount>
-  /** By (workspace id, caller address). */
+  /** By (workspace id, caller source). */
   readonly byWorkspaceAndAddress: RecentMap<string, KeyCount>
   private recorded = 0
   private blockedDials = 0
@@ -87,9 +88,10 @@ export class AdmissionRefusals {
    */
   blocked(address: string, workspaceId: WorkspaceId): boolean {
     const now = this.now()
+    const key = addressKey(address)
     const refused =
-      this.isBlocked(this.byAddress.get(address), now) ||
-      this.isBlocked(this.byWorkspaceAndAddress.get(pairKey(workspaceId, address)), now)
+      this.isBlocked(this.byAddress.get(key), now) ||
+      this.isBlocked(this.byWorkspaceAndAddress.get(pairKey(workspaceId, key)), now)
     if (refused) this.blockedDials += 1
     return refused
   }
@@ -97,9 +99,10 @@ export class AdmissionRefusals {
   /** An admission of a dial from `address` to `workspaceId` was refused. */
   record(address: string, workspaceId: WorkspaceId): void {
     const now = this.now()
+    const key = addressKey(address)
     this.recorded += 1
-    this.count(this.byAddress, address, now)
-    this.count(this.byWorkspaceAndAddress, pairKey(workspaceId, address), now)
+    this.count(this.byAddress, key, now)
+    this.count(this.byWorkspaceAndAddress, pairKey(workspaceId, key), now)
   }
 
   totals(): AdmissionRefusalTotals {
@@ -123,6 +126,16 @@ export class AdmissionRefusals {
     entry.count += 1
     if (entry.count >= this.limit) entry.blockedUntil = now + this.windowMs
   }
+}
+
+/** Rotating an IPv6 host part or spelling must not buy another refusal budget. */
+function addressKey(address: string): string {
+  const parsed = parseCidr(`${address}/128`)
+  if (parsed?.family !== 6) return address
+  // Dual-stack listeners report IPv4 peers as mapped IPv6; keep each IPv4 caller separate.
+  if (parsed.network >> 32n === 0xffffn)
+    return [24n, 16n, 8n, 0n].map((shift) => String((parsed.network >> shift) & 255n)).join('.')
+  return `ipv6:${(parsed.network >> 64n).toString(16)}/64`
 }
 
 const pairKey = (workspaceId: WorkspaceId, address: string): string =>
