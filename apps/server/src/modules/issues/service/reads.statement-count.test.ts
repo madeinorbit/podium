@@ -64,11 +64,22 @@ const pin: StatementPin<Fixture> = {
 
 describe('issue frame bulk reads', { timeout: 60_000 }, () => {
   it('reads one and fifty reports in the same number of statements', async () => {
-    await expectConstantStatements(pin, 13)
+    // The old 13/4 pin predates the repository/prefix snapshot moving to database
+    // reads. Those two reads are once per operation, independent of report count.
+    const counts = await expectConstantStatements(pin, 15)
+    for (const tally of [counts.small, counts.large]) {
+      for (const table of ['repos', 'repo_prefixes']) {
+        const reads = [...tally.byQuery].reduce(
+          (sum, [query, n]) => sum + (query.includes(`from "${table}"`) ? n : 0),
+          0,
+        )
+        expect(reads, `one ${table} read per bulk operation`).toBe(1)
+      }
+    }
   })
 
   it('reads one and fifty reports in the same number of round trips', async () => {
-    await expectConstantRoundTrips(pin, 4)
+    await expectConstantRoundTrips(pin, 5)
   })
 
   it('preserves individual reports, input order, markers, panels and dependency closure', async () => {
