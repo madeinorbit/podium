@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  attachHostAgent,
   connectHost,
   createHostFrameDecoder,
   encodeHostFrame,
@@ -94,6 +95,7 @@ type Frame = { type: number; payload: Buffer }
 function fakeHost(
   script: (frames: Frame[], sock: Socket) => void,
   features?: number,
+  initialOutput = '',
 ): Promise<{ path: string; close: () => void }> {
   const dir = mkdtempSync(join(tmpdir(), 'podium-host-conn-'))
   const path = join(dir, 'h.sock')
@@ -102,8 +104,11 @@ function fakeHost(
     const seen: Frame[] = []
     sock.on('data', (chunk: Buffer) => {
       for (const f of decode(chunk)) {
-        if (f.type === 0x01) sock.write(welcome(features))
-        else {
+        if (f.type === 0x01) {
+          sock.write(
+            Buffer.concat([welcome(features), ...(initialOutput ? [data(0n, initialOutput)] : [])]),
+          )
+        } else {
           seen.push({ type: f.type, payload: Buffer.from(f.payload) })
           script(seen, sock)
         }
@@ -127,6 +132,28 @@ function fakeHost(
 const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const c of cleanups.splice(0)) c()
+})
+
+describe('host attachment title observation', () => {
+  it('retains the initial OSC title delivered with WELCOME before concurrent spawns finish', async () => {
+    const hosts = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => fakeHost(() => {}, 3, `\x1b]0;Shell ${i}\x07`)),
+    )
+    for (const host of hosts) cleanups.push(host.close)
+    const attachments = hosts.map((host, i) => {
+      const attachment = attachHostAgent({ label: `shell-${i}`, socketPath: host.path })
+      cleanups.push(() => attachment.dispose())
+      return attachment
+    })
+    await Promise.all(attachments.map((attachment) => attachment.ready))
+
+    const titles = attachments.map((attachment) => {
+      const seen: string[] = []
+      attachment.onTitle((title) => seen.push(title))
+      return seen
+    })
+    expect(titles).toEqual(attachments.map((_, i) => [`Shell ${i}`]))
+  })
 })
 
 describe('HostConnection: which request an ERR refuses', () => {

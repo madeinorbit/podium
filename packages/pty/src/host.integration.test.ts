@@ -148,6 +148,39 @@ afterAll(() => {
 })
 
 describe.skipIf(!hostAvailable)('podium-host: SPEC-6 acceptance', () => {
+  it('retains the initial OSC title of concurrent Bash shells until observers attach', async () => {
+    const shells = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        spawn(`title-${i}`, '/bin/bash', [
+          '--noprofile',
+          '--norc',
+          '-c',
+          'printf "\\033]0;Shell %s\\007ready\\n" "$1"; while IFS= read -r line; do printf "\\033]0;Shell %s\\007reply\\n" "$1"; done',
+          'title-fixture',
+          String(i),
+        ]),
+      ),
+    )
+    const output = shells.map(reader)
+    // Let startup output pass through the attachment before title observers
+    // install, as it can while concurrent daemon launches await readiness.
+    await Promise.all(shells.map((shell) => shell.replay(4096)))
+    await waitFor(() => output.every((text) => text.text().includes('ready')), 'Bash startup')
+    for (const [i, text] of output.entries()) {
+      expect(text.text()).toContain(`\x1b]0;Shell ${i}\x07`)
+    }
+
+    const titles = shells.map((shell) => {
+      const seen: string[] = []
+      shell.onTitle((title) => seen.push(title))
+      return seen
+    })
+    expect(titles).toEqual(shells.map((_, i) => [`Shell ${i}`]))
+    for (const shell of shells) shell.writeBytes(Buffer.from('same-title\n'))
+    await waitFor(() => output.every((text) => text.text().includes('reply')), 'Bash replies')
+    expect(titles).toEqual(shells.map((_, i) => [`Shell ${i}`]))
+  }, 30_000)
+
   it('builds and answers version', () => {
     expect(bin).toBeDefined()
     expect(spawnSync(bin, ['version'], { encoding: 'utf8' }).stdout).toMatch(
