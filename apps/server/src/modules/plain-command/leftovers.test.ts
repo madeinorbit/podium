@@ -16,6 +16,8 @@ import { currentPlainCommand } from '../../plain-command-scope'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { permissiveFixturePrincipal } from '../../test-support/capabilities'
+import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
+import { runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 
 afterEach(() => disposeOracles())
@@ -83,7 +85,7 @@ describe('lock writes on the plain path', () => {
     const o = await lockOracle()
     const acquire = vi.spyOn(o.reg.services.locks, 'acquire')
     const viewer = appRouter.createCaller({
-      registry: o.reg,
+      ...requestPartsOf(o.reg),
       capability: VIEWER,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, VIEWER, {
         parentSessionOf: () => undefined,
@@ -122,7 +124,9 @@ describe('lock writes on the plain path', () => {
     const { sessionId: waiter } = await o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: `${REPO}/.worktrees/w`,
+      issueId: issue.id,
     })
+    await runStarted(o.reg, waiter)
     await o.call.lock.acquire({ repoPath: REPO, name: 'handoff' })
     const queued = await o.relay({
       requestId: 'r-wait',
@@ -132,10 +136,18 @@ describe('lock writes on the plain path', () => {
       input: { repoPath: REPO, name: 'handoff' },
     } as never)
     expect(queued).toMatchObject({ ok: true, result: { granted: false } })
-    const send = vi.spyOn(o.reg.services.messages, 'send')
+    // The notice commits with the grant, before delivery starts.
+    const send = vi.spyOn(o.reg.services.messages, 'sendInTransaction')
     await o.call.lock.release({ repoPath: REPO, name: 'handoff' })
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    await expect(send.mock.results[0]?.value).resolves.toBeDefined()
+    const notice = await send.mock.results[0]?.value
+    if (!notice) throw new Error('the grant produced no notice')
+    expect(await o.store.messages.getMessage(notice.message.id)).toMatchObject({
+      fromKind: 'system',
+      fromName: 'lock-manager',
+      toKind: 'issue',
+      toId: issue.id,
+    })
   })
 })
 
@@ -165,7 +177,8 @@ describe('host and update panel commands on the plain path', () => {
       onBehalfOf: member,
     }
     const caller = appRouter.createCaller({
-      registry: o.reg,
+      ...requestPartsOf(o.reg),
+      ...selfHostedRolloutOf(o.reg),
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
         parentSessionOf: () => undefined,
