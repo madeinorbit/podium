@@ -1953,9 +1953,15 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
                 ),
               )
             }
-            const unlink = (signIn: IssuedSignIn, path = '/unlink-account', form = false) => {
+            const unlink = (
+              caller: IssuedSignIn | Headers,
+              path = '/unlink-account',
+              form = false,
+            ) => {
               if (!core.libraryHandler) throw new Error('Missing cloud library routes')
-              const headers = new Headers(requestOf(signIn).headers)
+              const headers = new Headers(
+                caller instanceof Headers ? caller : requestOf(caller).headers,
+              )
               headers.set('origin', 'https://app.podium.test')
               headers.set(
                 'content-type',
@@ -1991,12 +1997,30 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
               ]) {
                 const response = await unlink(handed, path)
                 expect(response.status).toBe(403)
-                expect((await response.json()).code).toBe('SESSION_NOT_FRESH')
+                expect(await response.json()).toMatchObject({ code: 'SESSION_NOT_FRESH' })
                 expect(await methods()).toEqual(before)
               }
               expect((await unlink(handed, '/unlink-account', true)).status).toBe(403)
               expect(await methods()).toEqual(before)
             }
+
+            // A fresh bearer of Bob cannot authorise the library falling back
+            // to Alice's stale cookie when its token separator is escaped.
+            const staleCookie = await core.deviceSignIns.create(
+              alice.id,
+              { kind: 'browser' },
+              'cookie',
+              https(),
+              undefined,
+              { authenticatedAt: new Date(Date.now() - 2 * 3_600_000) },
+            )
+            const bobBearer = issued(await signInAs('bob@example.test', BOB_PASSWORD, 'bearer'))
+            const mixed = new Headers({
+              cookie: cookiePair(staleCookie),
+              authorization: `Bearer ${signedValue(bobBearer).replace('.', '%2E')}`,
+            })
+            expect((await unlink(mixed)).ok).toBe(false)
+            expect(await methods()).toEqual(before)
 
             // Recent password proof survives the hand-over and still permits unlinking.
             const recent = issued(await signInAs('alice@example.test', ALICE_PASSWORD))

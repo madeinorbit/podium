@@ -156,6 +156,26 @@ export async function buildIdentity(
           )
         }
       }
+      if (request.method === 'POST' && path.replace(/\/+$/, '') === '/unlink-account') {
+        const { resolution, by } = await credentials.inspect(request, facts)
+        if (resolution.kind !== 'device-sign-in') {
+          return Response.json({ code: 'UNAUTHORIZED', message: 'Sign in again.' }, { status: 401 })
+        }
+        // The library checks createdAt. A hand-over or pairing creates a new
+        // row without proving identity again, so use authenticatedAt instead.
+        if (!(await deviceSignIns.isFresh(resolution.deviceSignIn.id, resolution.accountId))) {
+          return Response.json(
+            {
+              code: 'SESSION_NOT_FRESH',
+              message: 'Sign in again to unlink a sign-in provider.',
+            },
+            { status: 403 },
+          )
+        }
+        // The library may ignore bearer spellings the resolver accepts. Never
+        // let its fallback cookie choose another sign-in after the fresh check.
+        if (by === 'bearer') headers.delete('cookie')
+      }
       const url = `${configuration.origin}${incoming.pathname}${incoming.search}`
       const hasBody = request.method !== 'GET' && request.method !== 'HEAD'
       const forwarded = new Request(url, {
