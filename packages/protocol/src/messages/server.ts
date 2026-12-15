@@ -1,6 +1,5 @@
 import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
-import { TerminalInputResultMessage } from '../terminal-input'
 import {
   ActivityFeedClosedMessage,
   ActivityFeedSnapshotMessage,
@@ -17,6 +16,7 @@ import {
   TopicSnapshotMessage,
   TopicUpdateMessage,
 } from '../planes/topics'
+import { TerminalInputResultMessage } from '../terminal-input'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
 import {
   FeedDeltaMessage,

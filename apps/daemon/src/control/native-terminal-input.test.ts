@@ -137,14 +137,30 @@ describe('native host byte boundary', () => {
 it('acknowledges after native acceptance, deduplicates replay on a replacement connection, and retries an unavailable terminal', () => {
   const w = world(true, false)
   w.ctx.send = vi.fn()
-  const metadata = { sessionId, inputOrigin: 'human' as const, input: { stream: 'one-device', seq: 1, clientId: 'old-connection' } }
+  const metadata = {
+    sessionId,
+    inputOrigin: 'human' as const,
+    input: { stream: 'one-device', seq: 1, clientId: 'old-connection' },
+  }
   w.input.mockReturnValue(false)
   dispatchNativeInputBytes(w.ctx, metadata, bytes)
-  expect(w.ctx.send).toHaveBeenLastCalledWith({ type: 'terminalInputResult', sessionId, clientId: 'old-connection', input: { stream: 'one-device', seq: 1 }, outcome: 'retry' })
+  expect(w.ctx.send).toHaveBeenLastCalledWith({
+    type: 'terminalInputResult',
+    sessionId,
+    clientId: 'old-connection',
+    input: { stream: 'one-device', seq: 1 },
+    outcome: 'retry',
+  })
   w.input.mockReturnValue(true)
   dispatchNativeInputBytes(w.ctx, metadata, bytes)
   expect(w.ctx.send).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'accepted' }))
-  dispatchNativeInputBytes(w.ctx, { ...metadata, input: { ...metadata.input, clientId: 'new-connection' } }, bytes)
+  dispatchNativeInputBytes(
+    w.ctx,
+    { ...metadata, input: { ...metadata.input, clientId: 'new-connection' } },
+    bytes,
+  )
   expect(w.input).toHaveBeenCalledTimes(2)
-  expect(w.ctx.send).toHaveBeenLastCalledWith(expect.objectContaining({ clientId: 'new-connection', outcome: 'accepted' }))
+  expect(w.ctx.send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ clientId: 'new-connection', outcome: 'accepted' }),
+  )
 })

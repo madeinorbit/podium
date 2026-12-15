@@ -1,10 +1,12 @@
-import type { TerminalInputReceipt, TerminalInputResultMessage, TerminalInputSendOutcome } from '@podium/protocol'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, Attribution, Geometry, SessionId, TranscriptItem } from '@podium/model'
 import type {
   DaemonPtyInputBatch,
   PresenceIdentity,
   ServerMessage,
+  TerminalInputReceipt,
+  TerminalInputResultMessage,
+  TerminalInputSendOutcome,
   TurnPreviewMessage,
 } from '@podium/protocol'
 import {
@@ -465,12 +467,26 @@ export class SessionTerminal {
     this.clients.get(clientId)?.send(result)
   }
 
-  handleInputBytes(clientId: string, bytes: Uint8Array, attribution?: Attribution, receipt?: TerminalInputReceipt): void {
+  handleInputBytes(
+    clientId: string,
+    bytes: Uint8Array,
+    attribution?: Attribution,
+    receipt?: TerminalInputReceipt,
+  ): void {
     if (bytes.byteLength === 0) return
     const answer = (outcome: 'retry' | 'rejected' | 'legacy') => {
-      if (receipt) this.inputResult(clientId, { type: 'terminalInputResult', sessionId: this.init.sessionId, input: receipt, outcome })
+      if (receipt)
+        this.inputResult(clientId, {
+          type: 'terminalInputResult',
+          sessionId: this.init.sessionId,
+          input: receipt,
+          outcome,
+        })
     }
-    if (clientId !== this.controllerId) { answer('rejected'); return }
+    if (clientId !== this.controllerId) {
+      answer('rejected')
+      return
+    }
     // Live-only keystroke attribution (POD-1081 §2). Durable retention is the
     // inbox/chat path, not the per-keystroke PTY stream.
     if (attribution) this.lastInputAttribution = attribution

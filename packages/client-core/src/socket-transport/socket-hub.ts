@@ -1,5 +1,3 @@
-import { TerminalInputQueue } from './terminal-input-queue'
-import { CAP_TERMINAL_INPUT_RECEIPTS_V1, type TerminalInputReceipt } from '@podium/protocol'
 import { createLogger } from '@podium/logger'
 import type {
   Geometry,
@@ -15,6 +13,7 @@ import {
   type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TOPICS_V1,
   CLIENT_WIRE_VERSION,
@@ -42,6 +41,7 @@ import {
   type ServerMessageLenient,
   type SessionOpenUrlMessage,
   type SessionOpenUrlResultMessage,
+  type TerminalInputReceipt,
   type TopicClientMessage,
   type TopicKind,
   type TopicPayload,
@@ -80,6 +80,7 @@ import {
   type TopicListener,
   type TopicState,
 } from './subscriptions'
+import { TerminalInputQueue } from './terminal-input-queue'
 
 const log = createLogger('client-core:socket-hub').child({ clientRecoveryId })
 
@@ -498,9 +499,14 @@ export class SocketHub {
   /** Input messages typed while offline, flushed in order on reconnect. */
   private inputReceiptMode: 'pending' | 'legacy' | 'receipts' = 'pending'
   private readonly inputQueue = new TerminalInputQueue({
-    ready: (id) => this.connectedFlag && (this.inputReceiptMode === 'legacy' || this.connections.get(id)?._canSendInput() === true),
+    ready: (id) =>
+      this.connectedFlag &&
+      (this.inputReceiptMode === 'legacy' || this.connections.get(id)?._canSendInput() === true),
     send: (msg) => this.sendRaw(this.encodeInput({ type: 'input', ...msg })),
-    refused: (id) => { log.warn('terminal input could not be delivered', { sessionId: id }); this.connections.get(id)?._outcome('unreachable') },
+    refused: (id) => {
+      log.warn('terminal input could not be delivered', { sessionId: id })
+      this.connections.get(id)?._outcome('unreachable')
+    },
   })
   /** Control messages issued while the socket is still CONNECTING (e.g. an eager
    *  requestControl on mount): sending then throws InvalidStateError — a race that
@@ -1579,12 +1585,17 @@ export class SocketHub {
    *  reconnect so a blip doesn't silently drop keystrokes. */
   _sendInput(msg: InputIntent): void {
     this.inputQueue.push(msg.sessionId, msg.data)
-    if (this.connections.get(msg.sessionId)?._isInputSpectator()) this.inputQueue.refuse(msg.sessionId)
+    if (this.connections.get(msg.sessionId)?._isInputSpectator())
+      this.inputQueue.refuse(msg.sessionId)
   }
 
   /** @internal An attach or controller reply can release waiting input. */
-  _flushInput(): void { this.inputQueue.flush() }
-  _refuseInput(sessionId: SessionId): void { this.inputQueue.refuse(sessionId) }
+  _flushInput(): void {
+    this.inputQueue.flush()
+  }
+  _refuseInput(sessionId: SessionId): void {
+    this.inputQueue.refuse(sessionId)
+  }
 
   private encodeInput(msg: InputIntent): InputWire {
     const payload = utf8Encoder.encode(msg.data)
@@ -1753,7 +1764,9 @@ export class SocketHub {
       this.retryNotBefore = 0
       this.evaluateHealth(true)
       this.clientIdValue = msg.clientId
-      this.inputReceiptMode = msg.caps?.includes(CAP_TERMINAL_INPUT_RECEIPTS_V1) ? 'receipts' : 'legacy'
+      this.inputReceiptMode = msg.caps?.includes(CAP_TERMINAL_INPUT_RECEIPTS_V1)
+        ? 'receipts'
+        : 'legacy'
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true
       this.inputQueue.transport(this.inputReceiptMode)
@@ -2211,7 +2224,9 @@ export class SessionConnection {
 
   /** @internal Hub-internal: connection/clientId changed → recompute role. */
   _isInputSpectator(): boolean {
-    return this.inputAttached && this.controllerId !== null && this.controllerId !== this.hub.clientId
+    return (
+      this.inputAttached && this.controllerId !== null && this.controllerId !== this.hub.clientId
+    )
   }
 
   _canSendInput(): boolean {
@@ -2220,7 +2235,8 @@ export class SessionConnection {
 
   _notifyHubChange(): void {
     if (!this.hub.connected) {
-      if (this.controllerId === this.hub.clientId && this.hub.clientId !== '') this.restoreControl = true
+      if (this.controllerId === this.hub.clientId && this.hub.clientId !== '')
+        this.restoreControl = true
       this.inputAttached = false
     }
     this.emit()

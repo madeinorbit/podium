@@ -8,8 +8,8 @@
  */
 import { Attribution, Geometry, SessionIdField } from '@podium/model'
 import { z } from 'zod'
-import { DaemonTerminalInputReceipt, TerminalInputReceipt } from './terminal-input'
 import { ObservationInputOrigin } from './messages/runtime-state'
+import { DaemonTerminalInputReceipt, TerminalInputReceipt } from './terminal-input'
 
 export const BINARY_ENVELOPE_HEADER_BYTES = 4
 export const BINARY_ENVELOPE_MAX_METADATA_BYTES = 16 * 1024

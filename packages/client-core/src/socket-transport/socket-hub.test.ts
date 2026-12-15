@@ -1784,8 +1784,21 @@ it('keeps receipt input through reconnect until the new attached controller ackn
   const conn = hub.attach(id)
   hub.connect()
   sockets[0]!.open()
-  const welcome = (socket: FakeSocket, clientId: string) => socket.recv({ type: 'welcome', kindTokens: {}, clientId, caps: [CAP_TERMINAL_INPUT_RECEIPTS_V1] })
-  const attached = (socket: FakeSocket, controllerId: string | null) => socket.recv({ type: 'attached', sessionId: id, controllerId, geometry: { cols: 80, rows: 24 }, epoch: 1 })
+  const welcome = (socket: FakeSocket, clientId: string) =>
+    socket.recv({
+      type: 'welcome',
+      kindTokens: {},
+      clientId,
+      caps: [CAP_TERMINAL_INPUT_RECEIPTS_V1],
+    })
+  const attached = (socket: FakeSocket, controllerId: string | null) =>
+    socket.recv({
+      type: 'attached',
+      sessionId: id,
+      controllerId,
+      geometry: { cols: 80, rows: 24 },
+      epoch: 1,
+    })
   conn.sendInput('once\r')
   welcome(sockets[0]!, 'c0')
   expect(sockets[0]!.parsed().filter((msg) => msg.type === 'input')).toHaveLength(0)
@@ -1799,9 +1812,19 @@ it('keeps receipt input through reconnect until the new attached controller ackn
   attached(sockets[1]!, null)
   expect(sockets[1]!.parsed()).toContainEqual({ type: 'requestControl', sessionId: id })
   expect(sockets[1]!.parsed().filter((msg) => msg.type === 'input')).toHaveLength(0)
-  sockets[1]!.recv({ type: 'controllerChanged', sessionId: id, controllerId: 'c1', geometry: { cols: 80, rows: 24 } })
+  sockets[1]!.recv({
+    type: 'controllerChanged',
+    sessionId: id,
+    controllerId: 'c1',
+    geometry: { cols: 80, rows: 24 },
+  })
   expect(sockets[1]!.parsed().find((msg) => msg.type === 'input')).toEqual(first)
-  sockets[1]!.recv({ type: 'terminalInputResult', sessionId: id, input: first.input as { stream: string; seq: number }, outcome: 'accepted' })
+  sockets[1]!.recv({
+    type: 'terminalInputResult',
+    sessionId: id,
+    input: first.input as { stream: string; seq: number },
+    outcome: 'accepted',
+  })
   vi.advanceTimersByTime(1000)
   expect(sockets[1]!.parsed().filter((msg) => msg.type === 'input')).toHaveLength(1)
   hub.dispose()

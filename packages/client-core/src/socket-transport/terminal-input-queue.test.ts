@@ -5,7 +5,10 @@ import { TerminalInputQueue } from './terminal-input-queue'
 const A = asSessionId('a')
 const B = asSessionId('b')
 const queues: TerminalInputQueue[] = []
-afterEach(() => { for (const queue of queues.splice(0)) queue.clear(); vi.useRealTimers() })
+afterEach(() => {
+  for (const queue of queues.splice(0)) queue.clear()
+  vi.useRealTimers()
+})
 function world() {
   vi.useFakeTimers()
   const ports = { ready: vi.fn(() => true), send: vi.fn(), refused: vi.fn() }
@@ -28,7 +31,12 @@ it('waits for negotiation and attached control, then keeps one batch per session
   queue.push(B, 'b')
   expect(ports.send).toHaveBeenCalledTimes(2)
   const first = ports.send.mock.calls[0]![0]
-  queue.result({ type: 'terminalInputResult', sessionId: A, input: first.input, outcome: 'accepted' })
+  queue.result({
+    type: 'terminalInputResult',
+    sessionId: A,
+    input: first.input,
+    outcome: 'accepted',
+  })
   expect(ports.send.mock.calls[2]![0].data).toBe('\r')
 })
 
@@ -44,8 +52,18 @@ it('retries the same receipt after timeout and reconnect, and ignores foreign re
   expect(ports.send).toHaveBeenCalledTimes(2)
   queue.transport('receipts')
   expect(ports.send.mock.calls[2]![0]).toEqual(first)
-  queue.result({ type: 'terminalInputResult', sessionId: A, input: { stream: 'foreign', seq: 1 }, outcome: 'accepted' })
-  queue.result({ type: 'terminalInputResult', sessionId: A, input: first.input, outcome: 'accepted' })
+  queue.result({
+    type: 'terminalInputResult',
+    sessionId: A,
+    input: { stream: 'foreign', seq: 1 },
+    outcome: 'accepted',
+  })
+  queue.result({
+    type: 'terminalInputResult',
+    sessionId: A,
+    input: first.input,
+    outcome: 'accepted',
+  })
   vi.advanceTimersByTime(5000)
   expect(ports.send).toHaveBeenCalledTimes(3)
 })

@@ -3358,7 +3358,11 @@ export const sessionHandlers: Pick<
   input: (ctx, msg) => {
     return dispatchInputBytes(
       ctx,
-      { sessionId: msg.sessionId, inputOrigin: msg.inputOrigin ?? 'unknown', ...(msg.input ? { input: msg.input } : {}) },
+      {
+        sessionId: msg.sessionId,
+        inputOrigin: msg.inputOrigin ?? 'unknown',
+        ...(msg.input ? { input: msg.input } : {}),
+      },
       Buffer.from(msg.data, 'base64'),
     )
   },

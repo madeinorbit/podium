@@ -1,5 +1,5 @@
-import type { TerminalInputSendOutcome } from '@podium/protocol'
 import type { MachineId, SessionId } from '@podium/model'
+import type { TerminalInputSendOutcome } from '@podium/protocol'
 import { bootStage } from '../../boot-timing'
 
 /**

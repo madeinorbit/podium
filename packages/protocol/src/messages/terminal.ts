@@ -19,9 +19,9 @@ import {
   WIRE_SHORT_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
-import { TerminalInputReceipt } from '../terminal-input'
 import { DAEMON_PTY_OUTPUT_MAX_SOURCE_FRAMES } from '../binary-envelope'
 import { PresenceIdentity } from '../planes/presence-rooms'
+import { TerminalInputReceipt } from '../terminal-input'
 import { FeedCursorField, SyncKindTokens } from './feed'
 import { ClientLogOrigin } from './logs'
 import { NativeBindingReceipt } from './native-binding'

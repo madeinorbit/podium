@@ -1,4 +1,3 @@
-import type { TerminalInputSendOutcome } from '@podium/protocol'
 import { compareProviderCursor, providerCursorRegressed } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type {
@@ -24,7 +23,7 @@ import type {
   WorkState,
 } from '@podium/model'
 import { contextUsagePercentOf, sameContextSample } from '@podium/model'
-import type { DaemonPtyInputBatch } from '@podium/protocol'
+import type { DaemonPtyInputBatch, TerminalInputSendOutcome } from '@podium/protocol'
 import type { ContextObservation, ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { driverFamilyForId } from '../../harness-manifest'
 import type {

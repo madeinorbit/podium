@@ -3,7 +3,10 @@ import { sessionIsBehindContract } from '../runtime/handlers'
 import type { DaemonContext } from './context'
 import { dispatchNativeInputBytes } from './native-terminal-input'
 
-type InputMetadata = Pick<Extract<ControlMessage, { type: 'input' }>, 'sessionId' | 'inputOrigin' | 'input'>
+type InputMetadata = Pick<
+  Extract<ControlMessage, { type: 'input' }>,
+  'sessionId' | 'inputOrigin' | 'input'
+>
 
 /**
  * Mixed-peer adapter. The server sends automation bytes only for driverless

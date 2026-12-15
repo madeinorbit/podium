@@ -29,7 +29,6 @@ import {
   CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
-  TerminalInputReceipts,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
   type ClientPtyInputMetadata,
@@ -41,6 +40,7 @@ import {
   MachineChallenge,
   machineHelloTranscript,
   PtyOutputBinaryMetadata,
+  TerminalInputReceipts,
   TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import {
@@ -400,11 +400,27 @@ export class FakeDaemon {
       if (this.onPtyInput === undefined) return
       const decoded = decodeBinaryEnvelope(new Uint8Array(raw as Buffer), DaemonPtyInputMetadata)
       const { sessionId, input } = decoded.metadata
-      if (!input) { this.onPtyInput(sessionId, decoded.payload); return }
+      if (!input) {
+        this.onPtyInput(sessionId, decoded.payload)
+        return
+      }
       let receipts = this.inputReceipts.get(sessionId)
-      if (!receipts) { receipts = new TerminalInputReceipts(); this.inputReceipts.set(sessionId, receipts) }
-      const outcome = receipts.receive(input, () => { this.onPtyInput?.(sessionId, decoded.payload); return true })
-      if (!this.dropInputReceipts) this.send({ type: 'terminalInputResult', sessionId, clientId: input.clientId, input: { stream: input.stream, seq: input.seq }, outcome })
+      if (!receipts) {
+        receipts = new TerminalInputReceipts()
+        this.inputReceipts.set(sessionId, receipts)
+      }
+      const outcome = receipts.receive(input, () => {
+        this.onPtyInput?.(sessionId, decoded.payload)
+        return true
+      })
+      if (!this.dropInputReceipts)
+        this.send({
+          type: 'terminalInputResult',
+          sessionId,
+          clientId: input.clientId,
+          input: { stream: input.stream, seq: input.seq },
+          outcome,
+        })
     })
     socket.once('close', (code, reason) => {
       this.closes.push({ code, reason: reason.toString(), at: Date.now() })

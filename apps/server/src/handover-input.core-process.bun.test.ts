@@ -8,12 +8,20 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_SYNC_HTTP_V1, CAP_TERMINAL_INPUT_BINARY_V1, CAP_TERMINAL_INPUT_RECEIPTS_V1 } from '@podium/protocol'
+import {
+  CAP_SYNC_HTTP_V1,
+  CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
+} from '@podium/protocol'
 import WebSocket from 'ws'
-import { SocketHub, type SessionConnection, type WebSocketLike } from '../../../packages/client-core/src/socket-transport/socket-hub'
+import {
+  type SessionConnection,
+  SocketHub,
+  type WebSocketLike,
+} from '../../../packages/client-core/src/socket-transport/socket-hub'
 import { CALLER_HEADER } from './test-support/many-workspaces/driver'
-import { WORKSPACE_ID_HEADER } from './workspace-edge'
 import { startRig, stopRig } from './test-support/many-workspaces/proof'
+import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 async function until(check: () => boolean, what: string, timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs
@@ -47,31 +55,47 @@ test('input survives deploy, client-before-daemon reconnect and machine death wi
       const hub = new SocketHub({
         url: `${rig.router.url.replace(/^http/, 'ws')}/client?cap=${CAP_SYNC_HTTP_V1}`,
         makeSocket: (url) => {
-          const socket = new WebSocket(url, { headers: { [WORKSPACE_ID_HEADER]: driver.workspace.id, cookie: client.cookie, [CALLER_HEADER]: client.caller } })
+          const socket = new WebSocket(url, {
+            headers: {
+              [WORKSPACE_ID_HEADER]: driver.workspace.id,
+              cookie: client.cookie,
+              [CALLER_HEADER]: client.caller,
+            },
+          })
           socket.on('close', (code) => closes.push(code))
           return socket as unknown as WebSocketLike
         },
       })
       let firstAttach = true
       const connection = hub.attach(driver.workspace.sessionId, {
-        onAttached: () => { if (firstAttach) { firstAttach = false; connection.requestControl() } },
+        onAttached: () => {
+          if (firstAttach) {
+            firstAttach = false
+            connection.requestControl()
+          }
+        },
         onFrame: (bytes) => {
-          for (const match of Buffer.from(bytes).toString().matchAll(/~k8890_\d+_\d+~/g)) echoed.add(match[0])
+          for (const match of Buffer.from(bytes)
+            .toString()
+            .matchAll(/~k8890_\d+_\d+~/g))
+            echoed.add(match[0])
         },
       })
       hubs.push({ hub, connection })
       hub.connect()
       await until(() => connection.state().role === 'controller', 'initial controller')
       daemon.keepLinked = true
-      writers.push((async () => {
-        let sequence = 0
-        while (typing) {
-          const token = `~k8890_${index}_${++sequence}~`
-          connection.sendInput(token)
-          sent.add(token)
-          await delay(25)
-        }
-      })())
+      writers.push(
+        (async () => {
+          let sequence = 0
+          while (typing) {
+            const token = `~k8890_${index}_${++sequence}~`
+            connection.sendInput(token)
+            sent.add(token)
+            await delay(25)
+          }
+        })(),
+      )
     }
     await delay(1_000)
     const steadyMissing = [...sent].filter((token) => !echoed.has(token))
@@ -80,12 +104,17 @@ test('input survives deploy, client-before-daemon reconnect and machine death wi
     const old = rig.cluster.of('machine')[0]
     if (!old) throw new Error('missing old machine process')
     await rig.startMachine()
-    const moving = rig.drivers.filter((driver) => rig.router.table().get(driver.workspace.id) === old.name)
+    const moving = rig.drivers.filter(
+      (driver) => rig.router.table().get(driver.workspace.id) === old.name,
+    )
     for (const { daemon } of moving) daemon.keepLinked = false
     const stopping = old.stop()
     await stopping
     await rig.refreshPools()
-    await until(() => hubs.every(({ hub, connection }) => hub.connected && connection._canSendInput()), 'clients reattached with control')
+    await until(
+      () => hubs.every(({ hub, connection }) => hub.connected && connection._canSendInput()),
+      'clients reattached with control',
+    )
     // Clients can win the reconnect race by seconds on a deployed fleet.
     // Keep the old daemon links down while the new holder has attached clients.
     await delay(500)
@@ -100,16 +129,29 @@ test('input survives deploy, client-before-daemon reconnect and machine death wi
     for (const { daemon } of rig.drivers) daemon.dropInputReceipts = true
     const before = received.size
     await until(() => received.size >= before + hubs.length, 'writes with lost receipts')
-    await until(() => [...received.keys()].every((token) => echoed.has(token)), 'last writes visible before machine death')
+    await until(
+      () => [...received.keys()].every((token) => echoed.has(token)),
+      'last writes visible before machine death',
+    )
     const killed = rig.machine(rig.router.table().get(rig.drivers[0]!.workspace.id)!)
-    const killedMoving = rig.drivers.filter((driver) => rig.router.table().get(driver.workspace.id) === killed.name)
+    const killedMoving = rig.drivers.filter(
+      (driver) => rig.router.table().get(driver.workspace.id) === killed.name,
+    )
     for (const { daemon } of killedMoving) daemon.keepLinked = false
     killed.signal('SIGKILL')
     await killed.exited
     await rig.refreshPools()
-    await until(() => closes.includes(1006) && hubs.every(({ hub, connection }) => hub.connected && connection._canSendInput()), 'clients recovered after SIGKILL')
+    await until(
+      () =>
+        closes.includes(1006) &&
+        hubs.every(({ hub, connection }) => hub.connected && connection._canSendInput()),
+      'clients recovered after SIGKILL',
+    )
     for (const { daemon } of rig.drivers) daemon.dropInputReceipts = false
-    for (const { daemon } of killedMoving) { await daemon.connect(); daemon.keepLinked = true }
+    for (const { daemon } of killedMoving) {
+      await daemon.connect()
+      daemon.keepLinked = true
+    }
     await delay(1_500)
     typing = false
     await Promise.all(writers)
@@ -118,7 +160,9 @@ test('input survives deploy, client-before-daemon reconnect and machine death wi
     while ([...sent].some((token) => !echoed.has(token)) && Date.now() < deadline) await delay(50)
     const lost = [...sent].filter((token) => !echoed.has(token))
     const duplicates = [...received].filter(([, count]) => count !== 1)
-    console.log(`POD8890 handovers typed=${sent.size} echoed=${echoed.size} lost=${lost.length} duplicates=${duplicates.length} closes=${JSON.stringify(closes)}`)
+    console.log(
+      `POD8890 handovers typed=${sent.size} echoed=${echoed.size} lost=${lost.length} duplicates=${duplicates.length} closes=${JSON.stringify(closes)}`,
+    )
     expect(closes).toContain(4503)
     expect(closes).toContain(1006)
     expect(duplicates).toEqual([])

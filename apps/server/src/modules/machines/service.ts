@@ -1,4 +1,3 @@
-import { CAP_TERMINAL_INPUT_RECEIPTS_V1, type TerminalInputSendOutcome } from '@podium/protocol'
 import { randomUUID } from 'node:crypto'
 import { createLogger } from '@podium/logger'
 import type { DaemonReadiness, SessionId } from '@podium/model'
@@ -41,9 +40,11 @@ import {
   CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
+  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   type HarnessDescriptorWire,
   MACHINE_QUERY_CONTROL_TYPES,
   supervisorGenerationOf,
+  type TerminalInputSendOutcome,
   UPDATE_SPACE_CAPABILITY,
   unknownUpdateSpace,
 } from '@podium/protocol'
@@ -1445,23 +1446,32 @@ export class MachinesService extends MachineReads {
   }
 
   /** Route canonical PTY bytes without re-encoding on a capable daemon transport. */
-  readonly toPtyInput = (machineId: MachineId, input: DaemonPtyInputBatch): TerminalInputSendOutcome | void => {
+  readonly toPtyInput = (
+    machineId: MachineId,
+    input: DaemonPtyInputBatch,
+  ): TerminalInputSendOutcome | void => {
     // Typed bytes keep their place behind a frame whose link is being judged.
     if (this.sendOrder.has(machineId)) {
       if (input.input) return 'retry'
-      void this.inSendOrder(machineId, async () => { this.deliverPtyInput(machineId, input) })
+      void this.inSendOrder(machineId, async () => {
+        this.deliverPtyInput(machineId, input)
+      })
       return
     }
     return this.deliverPtyInput(machineId, input)
   }
 
-  private deliverPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): TerminalInputSendOutcome | void {
+  private deliverPtyInput(
+    machineId: MachineId,
+    input: DaemonPtyInputBatch,
+  ): TerminalInputSendOutcome | void {
     if (this.revokedMachines.has(machineId)) return 'rejected'
     if (input.bytes.byteLength === 0) return
     // Typed bytes for a machine with no link here are dropped, never typed later (POD-8023).
     const transport = this.daemons.get(machineId)
     if (!transport) return 'retry'
-    if (input.input && !this.daemonCaps.get(machineId)?.has(CAP_TERMINAL_INPUT_RECEIPTS_V1)) return 'legacy'
+    if (input.input && !this.daemonCaps.get(machineId)?.has(CAP_TERMINAL_INPUT_RECEIPTS_V1))
+      return 'legacy'
     sendPtyInput(transport, input)
     return 'sent'
   }

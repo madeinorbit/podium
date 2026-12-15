@@ -4,7 +4,10 @@ import { driverTiming } from '../runtime/driver-timing'
 import type { DaemonContext } from './context'
 
 const log = createLogger('native-terminal-input')
-type InputMetadata = Pick<Extract<ControlMessage, { type: 'input' }>, 'sessionId' | 'inputOrigin' | 'input'>
+type InputMetadata = Pick<
+  Extract<ControlMessage, { type: 'input' }>,
+  'sessionId' | 'inputOrigin' | 'input'
+>
 
 /**
  * Host attachment transport, not a turn-delivery API. Both negotiated binary
@@ -23,11 +26,21 @@ export function dispatchNativeInputBytes(
 ): void {
   if (bytes.byteLength === 0) return
   const receipt = metadata.input
-  if (!receipt) { writeNativeInput(ctx, metadata, bytes); return }
+  if (!receipt) {
+    writeNativeInput(ctx, metadata, bytes)
+    return
+  }
   if (!receipt.clientId) return
   const session = ctx.sessions.get(metadata.sessionId)
-  const outcome = session?.inputReceipts.receive(receipt, () => writeNativeInput(ctx, metadata, bytes)) ?? 'retry'
-  ctx.send({ type: 'terminalInputResult', sessionId: metadata.sessionId, clientId: receipt.clientId, input: { stream: receipt.stream, seq: receipt.seq }, outcome })
+  const outcome =
+    session?.inputReceipts.receive(receipt, () => writeNativeInput(ctx, metadata, bytes)) ?? 'retry'
+  ctx.send({
+    type: 'terminalInputResult',
+    sessionId: metadata.sessionId,
+    clientId: receipt.clientId,
+    input: { stream: receipt.stream, seq: receipt.seq },
+    outcome,
+  })
 }
 
 function writeNativeInput(ctx: DaemonContext, metadata: InputMetadata, bytes: Uint8Array): boolean {
