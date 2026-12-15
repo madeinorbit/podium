@@ -285,8 +285,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // record read) through the log tail, after the counted operation; on SQLite the in-process wake
   // runs them inside it.
   const INVENTORY_CHANGE = {
-    sqlite: 17,
-    pg: 15,
+    sqlite: 22,
+    pg: 20,
     reason:
       "Postgres's log tail runs the change's catch-up reads (changes with prior, the machine record) after the operation; SQLite's in-process wake runs them inside it.",
   } as const
@@ -309,6 +309,9 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
     // Removing the retired harness-default initializer removes its preference
     // reads/writes and second commit: 32 -> 16, at both fleet sizes.
+    // The current machine projection reads quota and checkout reach/loss. Inventory
+    // completion also checks credential-sign-in and native-login attempts: five fixed
+    // statements beyond the older 17/15 pin, independent of the fleet's size.
     await expectConstantStatements(report('1.0.0'), INVENTORY_CHANGE)
   })
 
@@ -339,7 +342,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
       // POD-8005, measured on a VM lane on both engines, with the first report settled before
       // counting: the report heads' read and saved-through write and the saved inventory's read;
       // no machine write: 3 -> 3. (An earlier 4 counted a grants read left over from the setup.)
-      3,
+      // Equal inventory now also checks both credential completion tables (3 -> 5).
+      5,
     )
   })
 

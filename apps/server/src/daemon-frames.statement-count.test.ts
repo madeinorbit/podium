@@ -705,12 +705,15 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // POD-8045: no session object holds a draft time; the session projection reads the draft
     // times from the table, one statement per pass: 22 -> 23.
     // POD-8055: the stop rule reads the session's saved activity in the exit's write: 23 -> 24.
-    const counts = await expectConstantStatements(exit, 24)
+    // The current row-based exit builds the session record twice (including its grouped
+    // queue, draft, offer, checkpoint and transcript-presence reads). The complete exit
+    // and its post-commit reads cost 28 on both engines at 5 and 200 sessions.
+    const counts = await expectConstantStatements(exit, 28)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 24, (f) => {
+    await expectArmed(exit, 28, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
@@ -785,14 +788,18 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 27 -> 25.
       // POD-8045: the session projection reads the draft times from the table, one statement
       // per pass, and this frame projects twice: 25 -> 27.
-      27,
+      // The persisted-state path now includes three full record builds, the report head,
+      // turn-hop cleanup, context reading and the pending interaction/issue-owner reads.
+      // The complete frame is 36 on both engines at both sizes; no per-session scan.
+      36,
     )
-    // The accepted state is part of the existing row upsert, never a second write.
+    // The accepted state changes the existing row once, never a second write.
     for (const tally of [counts.small, counts.large])
       expect(
         [...tally.byQuery].reduce(
-          // Postgres wraps the same row upsert in its change-capture CTE.
-          (n, [sql, count]) => (/\binsert into "sessions"/i.test(sql) ? n + count : n),
+          // Postgres wraps the same row update in its change-capture CTE.
+          (n, [sql, count]) =>
+            (/\b(?:insert into|update) "sessions"/i.test(sql) ? n + count : n),
           0,
         ),
       ).toBe(1)
