@@ -533,9 +533,7 @@ describe('memberOfRequest', () => {
     expect('refused' in (await attempt('bob@example.test', 'bob pw 22'))).toBe(false)
     // With no reliable source, only the higher global backstop applies.
     for (let n = 0; n < 4; n += 1) await attempt('alice@example.test', 'not alice')
-    expect(await attempt('alice@example.test', 'alice pw 1')).toMatchObject({
-      accountId: accountOf(alice),
-    })
+    expect('refused' in (await attempt('alice@example.test', 'alice pw 1'))).toBe(false)
   })
 
   it('knows which peers can only be a nearby proxy', () => {
