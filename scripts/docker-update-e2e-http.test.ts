@@ -163,12 +163,28 @@ printf '%s' "$HTTP_BODY"`)
     const result = await promisify(execFile)(
       'bash',
       [join(ROOT, 'scripts/docker-update-e2e.sh'), '--preflight'],
-      { encoding: 'utf8' },
-    ).catch((e: { stdout?: string; stderr?: string }) => ({
-      stdout: e.stdout ?? '',
-      stderr: e.stderr ?? '',
-    }))
-    expect(`${result.stdout}${result.stderr}`).toContain('[update-e2e]')
+      {
+        encoding: 'utf8',
+        env: { ...process.env, PODIUM_UPDATE_E2E_MIN_FREE_GB: '10' },
+      },
+    )
+      .then((result) => ({ ...result, status: 0 }))
+      .catch((e: { stdout?: string; stderr?: string; code?: number }) => ({
+        stdout: e.stdout ?? '',
+        stderr: e.stderr ?? '',
+        status: e.code ?? -1,
+      }))
+    const output = `${result.stdout}${result.stderr}`
+    if (result.status === 78) {
+      // The immutable disk floor is checked before normal gate logging. Its
+      // precise refusal also proves the entry point ran, without creating Docker objects.
+      expect(output).toMatch(
+        /REFUSED: update gate needs 10 GiB free; only \d+\.\d{2} GiB is available\./,
+      )
+      expect(output).toContain('No Docker object was created. Free disk; do not lower the floor')
+    } else {
+      expect(output).toContain('[update-e2e]')
+    }
   })
 
   describe('readiness probes', () => {
