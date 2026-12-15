@@ -578,6 +578,22 @@ async function duplicateWorkflowAnswers(harness: ApiAloneHarness): Promise<void>
 }
 
 for (const engine of ENGINES) {
+  test(`${engine}: a parked wake reports a queued replacement, never held`, async () => {
+    const row = drivenRows().find((row) => row.entry === 'trpc:messages.send')
+    const wake = row?.cases.find(
+      (which) =>
+        which.name === 'to a parked agent with no conversation, which spawns one in its place',
+    )
+    if (!row || !wake) throw new Error('the unresumable parked wake is not driven')
+    const harness = await startApiAlone(engine)
+    try {
+      expect(await harness.drive([{ ...row, cases: [wake] }])).toEqual([])
+      expect(harness.liveProblems(await harness.census())).toEqual([])
+    } finally {
+      await harness.close()
+    }
+  }, 180_000)
+
   test(`${engine}: an api-only process orders an errored continue for its machine, shell and agent`, async () => {
     const harness = await startApiAlone(engine, { machineCommandMark: false })
     try {

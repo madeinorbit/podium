@@ -1654,12 +1654,12 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
           } | null
         )?.spawnAgent?.wakeMessageId
         return [
-          // A rebuilt receipt can still say held while the machine runs the queued launch.
-          // Its concrete launch, first-turn message and observed start prove the wake.
+          // The receipt can precede the asynchronous hand-on. It is queued until the
+          // replacement launch is known, never held on the parked agent's state.
           ...(answer.status === 200 &&
           data?.ok === true &&
           data.queued === true &&
-          (data.disposition === 'spawning' || data.disposition === 'held')
+          (data.disposition === 'spawning' || data.disposition === 'queued')
             ? []
             : [`the send did not accept the queued wake: ${JSON.stringify(answer.body)}`]),
           ...(launches.length === 1 && typeof woke === 'string' && woke === data?.id
