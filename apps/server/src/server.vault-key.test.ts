@@ -24,9 +24,9 @@ import {
   startBackgroundWorker,
 } from './background-worker'
 import { sealCredentialSecret, withSecret } from './modules/credentials/vault'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { startServer } from './server'
 import { startServerProcess } from './server-process'
-import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { StoreDatabase } from './store'
 import { SYNC_CHILD_MODE_ENV, syncChildCommand } from './sync-child'
 import { installSetupEnrollmentParent } from './test-support/setup-enrollment-parent'
@@ -130,7 +130,7 @@ describe('booting with a vault key that cannot be used', () => {
       port: 0,
     })
     cleanups.push(() => handle.close())
-    expect((await fetch(`http://127.0.0.1:${handle.port}/readiness`)).status).toBe(200)
+    expect((await fetch(`http://127.0.0.1:${handle.port}/health`)).status).toBe(200)
     const store = await handle.database.workspace(SELF_HOSTED_WORKSPACE_ID)
     expect(store.vault.state()).toBe('locked')
     await expect(store.vault.ready()).rejects.toThrow(/locked/)

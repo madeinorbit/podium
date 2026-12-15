@@ -132,11 +132,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       cookies.set(workspaceId, cookieOf(issued))
     }
     for (const workspaceId of [ALPHA, BETA]) {
-      const store = await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
-      await store.vault.ready()
+      await step(`compose ${workspaceId}`, async () => await stores.store(workspaceId))
     }
-    // Sync never receives the writer's outside key, even though its database holds vaults.
-    process.env.PODIUM_VAULT_KEY_FILE = join(stateDir, 'sync-no-key', 'vault.key')
     sync = await startSyncProcess({
       onServerError(report) {
         errors.push(report)
@@ -225,10 +222,6 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     await alpha.frame('feedResume')
     await beta.frame('feedResume')
     expect(status().compositions).toBe(2)
-    for (const workspaceId of [ALPHA, BETA]) {
-      expect((await sync.database.workspace(workspaceId)).vault.state()).toBe('locked')
-    }
-    expect(existsSync(process.env.PODIUM_VAULT_KEY_FILE!)).toBe(false)
     // `/version` answers without a sign-in: totals only, never a loaded workspace's id (POD-8284).
     // The in-process status still keys its tails by both ids, so the absence below is not vacuous.
     expect(Object.keys(sync.status().tails).sort()).toEqual([ALPHA, BETA].sort())
@@ -510,10 +503,12 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     }
   })
 
-  test('one Sync process serves two different identity seams and rebinds a dropped workspace', async () => {
+  test('a keyless hosted Sync serves two identity seams with locked vaults and rebinds a dropped workspace', async () => {
     const cores = new Map<WorkspaceId, IdentityCore>()
     for (const id of [ALPHA, BETA]) {
-      const identity = await openServerIdentity(await writer.workspace(id), {
+      const store = await writer.workspace(id)
+      await store.vault.ready()
+      const identity = await openServerIdentity(store, {
         workspaceId: id,
         readOnly: true,
       })
@@ -521,6 +516,9 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       identity.workspace.release()
     }
     const opened: { id: WorkspaceId; deps: IdentitySeamDeps; identity: WorkspaceIdentity }[] = []
+    const writerKeyFile = process.env.PODIUM_VAULT_KEY_FILE!
+    const syncKeyFile = join(stateDir, 'sync-no-key', 'vault.key')
+    process.env.PODIUM_VAULT_KEY_FILE = syncKeyFile
     const pooled = await startSyncProcess({
       location: database.url,
       mode: 'hosted',
@@ -542,6 +540,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
           return identity
         },
       },
+    }).finally(() => {
+      process.env.PODIUM_VAULT_KEY_FILE = writerKeyFile
     })
     const clients: Awaited<ReturnType<typeof openFeedClient>>[] = []
     const connect = async (id: WorkspaceId) => {
@@ -559,6 +559,10 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       await connect(BETA)
       expect(opened.map((entry) => entry.id)).toEqual([ALPHA, BETA])
       expect(pooled.status().compositions).toBe(2)
+      for (const id of [ALPHA, BETA]) {
+        expect((await pooled.database.workspace(id)).vault.state()).toBe('locked')
+      }
+      expect(existsSync(syncKeyFile)).toBe(false)
       await alpha.close()
       await until('the pooled Alpha binding drops', () => pooled.status().compositions === 1)
       expect(opened[0]?.identity.release).toHaveBeenCalledTimes(1)
