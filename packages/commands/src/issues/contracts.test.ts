@@ -125,6 +125,39 @@ describe('contract visibility against the ownership matrix', () => {
   })
 })
 
+describe('panel additions input', () => {
+  const input = ISSUE_CONTRACTS.panelApply.input
+
+  it.each(['todo-add', 'deferred-add'])('requires text for %s', (op) => {
+    for (const fields of [{}, { text: undefined }, { text: null }, { text: 42 }]) {
+      const parsed = input.safeParse({ id: 'POD-1', op, ...fields })
+      expect(parsed.success).toBe(false)
+      if (!parsed.success)
+        expect(parsed.error.issues.map((issue) => issue.path)).toEqual([['text']])
+    }
+  })
+
+  it.each([
+    'todo-add',
+    'deferred-add',
+  ])('preserves text and revision preconditions for %s', (op) => {
+    for (const text of ['', 'A task']) {
+      const value = { id: 'POD-1', op, text, expectedRevision: 3 }
+      expect(input.parse(value)).toEqual(value)
+    }
+    expect(input.safeParse({ id: 'POD-1', op, text: 'x'.repeat(256 * 1024 + 1) }).success).toBe(
+      false,
+    )
+  })
+
+  it('accepts a checklist clear without text', () => {
+    expect(input.parse({ id: 'POD-1', op: 'todo-clear' })).toEqual({
+      id: 'POD-1',
+      op: 'todo-clear',
+    })
+  })
+})
+
 describe('sibling move input', () => {
   const input = ISSUE_CONTRACTS.move.input
 

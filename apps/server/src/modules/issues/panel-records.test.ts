@@ -29,9 +29,10 @@ it.each([
   if (transport === 'trpc') {
     await expect(o.call.issues.panelApply(input)).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   } else {
-    await expect(
-      submit(o, envelope('issues.panelApply', input, mutationId)),
-    ).resolves.toMatchObject({ outcome: 'rejected', refusal: { kind: 'invalid' } })
+    await expect(submit(o, envelope('issues.panelApply', input, mutationId))).resolves.toEqual({
+      outcome: 'rejected',
+      refusal: { kind: 'invalid', details: ['text'] },
+    })
   }
 
   expect(write).not.toHaveBeenCalled()

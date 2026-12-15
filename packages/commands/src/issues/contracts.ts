@@ -1343,7 +1343,14 @@ export const issuePanelApplyContract = {
   name: 'issues.panelApply',
   version: 1,
   visibility: ISSUE_VISIBILITY,
-  input: panelApplyInput.merge(EXPECTED_REVISION),
+  input: panelApplyInput.merge(EXPECTED_REVISION).superRefine((input, ctx) => {
+    if ((input.op === 'todo-add' || input.op === 'deferred-add') && input.text === undefined)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['text'],
+        message: `${input.op} requires text`,
+      })
+  }),
   policy: WRITE_POLICY,
   exposure: SERVED_EVERYWHERE,
   delivery: WRITE_DELIVERY,
