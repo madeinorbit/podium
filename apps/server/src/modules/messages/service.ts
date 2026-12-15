@@ -1579,14 +1579,25 @@ export class MessageDeliveryService {
           disposition: 'dead_letter',
         }
       default: {
-        // Held by the server, on its way, or lost track of: accepted, not done.
+        // A stored wake can still be waiting for its after-commit hand-on. That is
+        // queued, never a hold inferred from the recipient's reported state. Once
+        // the launch is durable, another process can read the same spawning outcome.
+        const spawning =
+          message.deliveryStatus === 'dispatched' &&
+          message.lifecycle === 'wake' &&
+          message.deliveredTo !== null &&
+          (message.toKind !== 'session' || message.deliveredTo !== message.toId) &&
+          (await this.deps.messages.wasSpawnedFor(message.id, message.deliveredTo))
         const position = await this.queuePositionForMessage(message)
         return {
           ok: true,
           queued: true,
           ...(position !== undefined ? { position } : {}),
-          disposition:
-            message.deliveryStatus === 'stored' && message.toKind !== 'operator'
+          disposition: spawning
+            ? 'spawning'
+            : message.deliveryStatus === 'stored' &&
+                message.lifecycle === 'wait' &&
+                message.toKind !== 'operator'
               ? 'held'
               : 'queued',
         }

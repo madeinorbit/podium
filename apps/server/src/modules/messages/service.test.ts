@@ -5767,6 +5767,28 @@ describe('one message per id [POD-4763]', () => {
     expect(b).toEqual(a)
   })
 
+  it('reads a pending wake as queued before its after-commit hand-on, including from a new service', async () => {
+    const target = session({ sessionId: S1, status: 'hibernated' })
+    const first = await harness([target])
+    const second = await harness([target], { store: first.store })
+    await first.store.transact(async () => {
+      await first.svc.send(
+        w,
+        { kind: 'operator' },
+        { to: { kind: 'session', id: S1 }, body: 'wake up', lifecycle: 'wake', messageId: ID },
+      )
+      expect((await first.store.messages.getMessage(ID))?.deliveryStatus).toBe('stored')
+      expect(await second.svc.handOnOf(ID)).toMatchObject({
+        ok: true,
+        queued: true,
+        disposition: 'queued',
+      })
+      expect(first.queued).toEqual([])
+      expect(second.queued).toEqual([])
+    })
+    await vi.waitFor(() => expect(first.queued).toHaveLength(1))
+  })
+
   it('reads send outcomes repeatedly from a new service and sees a later confirmation', async () => {
     const target = session({ sessionId: S1, agentState: WORKING })
     const first = await harness([target])

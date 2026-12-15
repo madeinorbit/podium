@@ -4,9 +4,11 @@
  * counts on both engines: the repository runs over the two-engine slice store.
  */
 
-import { asThreadId } from '@podium/model'
+import { asSessionId, asThreadId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { type MessageStoreSlice, openMessageStoreSlice } from '../test-support/message-store-slice'
 import { expectConstantStatements, type StatementPin } from '../test-support/statement-count'
 import type { MessageRow } from './types'
@@ -61,6 +63,31 @@ const pin = (
 })
 
 describe('message delivery: pinned statement counts at 5 and 200 queued messages', () => {
+  it('wasSpawnedFor: one indexed read whatever other messages and launches exist', async () => {
+    await expectConstantStatements<MessageStoreSlice>(
+      {
+        name: 'wasSpawnedFor',
+        setup: async (size) => {
+          const store = await fixture(size)
+          const launches = Array.from({ length: size }, (_, i) => {
+            const input = JSON.stringify({ spawnAgent: { wakeMessageId: `busy-${i}` } })
+            return sql`(${SELF_HOSTED_WORKSPACE_ID}, ${`eff_${i}`}, 'session.launch', 'session',
+              ${`spawned-${i}`}, ${input}, 'pending', 1, 1)`
+          })
+          await store.run(sql`INSERT INTO effects
+            (workspace_id, id, kind, target_kind, target_id, input_json, status, created_at, updated_at)
+            VALUES ${sql.join(launches, sql`, `)}`)
+          return store
+        },
+        target: (store) => store.probeTarget,
+        run: (store) => store.undrained.messages.wasSpawnedFor('busy-0', asSessionId('spawned-0')),
+        check: (found) => expect(found).toBe(true),
+        teardown: async (store) => await store.close(),
+      },
+      1,
+    )
+  })
+
   it('waitingForPages: one keyset page of every target', async () => {
     await expectConstantStatements(
       pin(

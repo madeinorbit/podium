@@ -451,6 +451,30 @@ const messageById = prepared((db, t) =>
     .prepare(),
 )
 
+/** One fresh session's launch, through idx_effects_kind_target; no agent phase is read. */
+const spawnForMessage = prepared((db, t) => {
+  const wakeMessageId =
+    dialectOf(db) === 'pg'
+      ? sql<string>`(${t.effects.inputJson} #>> '{spawnAgent,wakeMessageId}') COLLATE "C"`
+      : sql<string>`json_extract(${t.effects.inputJson}, '$.spawnAgent.wakeMessageId')`
+  return db
+    .select({ id: t.effects.id })
+    .from(t.effects)
+    .where(
+      inWorkspace(
+        t.effects,
+        eq(t.effects.kind, 'session.launch'),
+        eq(t.effects.targetKind, 'session'),
+        eq(t.effects.targetId, param(t.effects.targetId, 'sessionId')),
+        eq(wakeMessageId, sql.placeholder('messageId')),
+        inArray(t.effects.status, ['pending', 'running', 'succeeded']),
+        isNull(t.effects.deletedAt),
+      ),
+    )
+    .limit(1)
+    .prepare()
+})
+
 /** Keyed by the IN list's prepared size ({@link inListSize}); the ids are `ids0`, `ids1`, ... */
 const messagesWithIds = preparedFamily((db, t, size: number) =>
   db
@@ -1888,6 +1912,11 @@ export class MessagesRepository {
   async getMessage(id: string): Promise<MessageRow | null> {
     const r = await messageById(this.db).get({ id })
     return r ? mapMessage(r) : null
+  }
+
+  /** Whether this message caused the launch of the session it was handed to. */
+  async wasSpawnedFor(messageId: string, sessionId: SessionId): Promise<boolean> {
+    return (await spawnForMessage(this.db).get({ messageId, sessionId })) !== undefined
   }
 
   /** The rows with these ids, in one read; an id with no row is absent. The

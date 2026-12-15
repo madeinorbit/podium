@@ -587,7 +587,36 @@ for (const engine of ENGINES) {
     if (!row || !wake) throw new Error('the unresumable parked wake is not driven')
     const harness = await startApiAlone(engine)
     try {
-      expect(await harness.drive([{ ...row, cases: [wake] }])).toEqual([])
+      const messageIds = new Map<string, string>()
+      expect(
+        await harness.drive([
+          {
+            ...row,
+            cases: [wake],
+            send: async (to, input, which) => {
+              const answer = await row.send(to, input, which)
+              messageIds.set(to.name, dataOf<{ id: string }>(answer).id)
+              return answer
+            },
+          },
+        ]),
+      ).toEqual([])
+      // The launch and first turn are now durable. Replaying the same send through
+      // either API process reads spawning, with no second launch or turn.
+      for (const to of [harness.a, harness.c]) {
+        const messageId = messageIds.get(to.name)
+        expect(messageId).toBeString()
+        const replay = await sendProcedure(to, 'messages.send', 'mutation', {
+          ...(wake.input(harness.fixtures) as Record<string, unknown>),
+          messageId,
+        })
+        expect(dataOf(replay)).toMatchObject({
+          id: messageId,
+          ok: true,
+          queued: true,
+          disposition: 'spawning',
+        })
+      }
       expect(harness.liveProblems(await harness.census())).toEqual([])
     } finally {
       await harness.close()

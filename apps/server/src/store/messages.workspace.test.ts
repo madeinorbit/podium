@@ -86,6 +86,29 @@ describe('the group writes every row under its own workspace', () => {
 })
 
 describe('the messages repository reads only its own workspace', () => {
+  it('recognizes only its own message and session in a replacement launch', async () => {
+    const [a, b] = await twoSeeded()
+    for (const [store, messageId] of [
+      [a, mid(1)],
+      [b, mid(2)],
+    ] as const) {
+      const input = JSON.stringify({ spawnAgent: { wakeMessageId: messageId } })
+      await store.run(sql`INSERT INTO effects
+        (workspace_id, id, kind, target_kind, target_id, input_json, status, created_at, updated_at)
+        VALUES (${store.workspaceId}, 'eff_wake', 'session.launch', 'session', ${sid(2)},
+          ${input}, 'pending', 1, 1)`)
+    }
+    expect(await a.messages.wasSpawnedFor(mid(1), sid(2))).toBe(true)
+    expect(await a.messages.wasSpawnedFor(mid(2), sid(2))).toBe(false)
+    expect(await b.messages.wasSpawnedFor(mid(2), sid(2))).toBe(true)
+    expect(await b.messages.wasSpawnedFor(mid(1), sid(2))).toBe(false)
+    expect(await a.messages.wasSpawnedFor(mid(1), sid(1))).toBe(false)
+    await a.run(sql`UPDATE effects SET status = 'failed'
+      WHERE workspace_id = ${a.workspaceId} AND id = 'eff_wake'`)
+    expect(await a.messages.wasSpawnedFor(mid(1), sid(2))).toBe(false)
+    expect(await b.messages.wasSpawnedFor(mid(2), sid(2))).toBe(true)
+  })
+
   it('answers the reads by id and by principal with its own rows', async () => {
     const stores = await twoSeeded()
     for (const [store, tag] of [
