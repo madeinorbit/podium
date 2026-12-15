@@ -112,6 +112,77 @@ for (const [build, factory] of [
   })
 
   describe(`Postgres reserved batches (${build})`, () => {
+    it('keeps a dying connection out of the pool and an old release away from its successor', async () => {
+      const sockets: { socket: Socket; writes: Buffer[] }[] = []
+      const sql = factory('postgres://test:test@localhost/test', {
+        max: 1,
+        ssl: false,
+        fetch_types: false,
+        connect_timeout: 30,
+        max_lifetime: 0,
+        backoff: 0,
+        socket: () => {
+          const socket = new Socket()
+          const writes: Buffer[] = []
+          socket.write = ((chunk: Uint8Array) => {
+            writes.push(Buffer.from(chunk))
+            return true
+          }) as Socket['write']
+          sockets.push({ socket, writes })
+          return Promise.resolve(socket)
+        },
+      })
+      const connect = async (index: number) => {
+        await until(() => (sockets[index]?.writes.length ?? 0) > 0, 'startup')
+        const peer = sockets[index] as (typeof sockets)[number]
+        peer.socket.emit('data', ready)
+        peer.socket.emit('drain')
+        return peer
+      }
+      try {
+        const reserving = sql.reserve()
+        const peer = await connect(0)
+        const first = await reserving
+        const query = first.unsafe('SELECT 1', [], { simple: true }).execute()
+        void query.catch(() => {})
+        await until(() => peer.writes.some((wire) => wire.includes(Buffer.from('SELECT 1'))), 'query')
+        // Postgres reports FATAL before its socket close arrives. The caller's finally
+        // releases in that gap, but this connection cannot serve another lease.
+        const body = Buffer.from('SFATAL\0VFATAL\0C57P01\0Mterminating connection\0\0')
+        const header = Buffer.alloc(5)
+        header[0] = 69
+        header.writeUInt32BE(body.length + 4, 1)
+        peer.socket.emit('data', Buffer.concat([header, body]))
+        await expect(query).rejects.toMatchObject({ code: '57P01' })
+        first.release()
+        let nextGranted = false
+        const nextReservation = sql.reserve().then((reserved) => {
+          nextGranted = true
+          return reserved
+        })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(nextGranted).toBe(false)
+        peer.socket.emit('close', false)
+        await connect(1)
+        const second = await nextReservation
+        // A late close of the old lease must not return the successor's connection.
+        first.release()
+        let thirdGranted = false
+        const thirdReservation = sql.reserve().then((reserved) => {
+          thirdGranted = true
+          return reserved
+        })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        expect(thirdGranted).toBe(false)
+        second.release()
+        const third = await thirdReservation
+        third.release()
+      } finally {
+        await sql.end({ timeout: 0 })
+        for (const { socket } of sockets) socket.destroy()
+      }
+    }, 10_000)
+
     for (const kind of ['reserve', 'begin'] as const) {
       it(`rejects every queued query when a ${kind} connection closes during Prepare`, async () => {
         const sockets: { socket: Socket; writes: Buffer[] }[] = []
