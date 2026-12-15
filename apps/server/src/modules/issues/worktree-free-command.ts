@@ -359,8 +359,9 @@ async function recordFreeFailure(
 }
 
 /**
- * In the current transaction: the closed issues whose worktree holds `cwd` on `machineId` get
- * {@link freeWorktreeIfUnused}. A session there has ended; its worktree may be unused now.
+ * In the current transaction: the closed or archived issues whose worktree holds `cwd` on
+ * `machineId` get {@link freeWorktreeIfUnused}. A session there has ended; its worktree may be
+ * unused now.
  */
 export async function freeAfterSessionGone(
   store: SessionStore,
@@ -384,8 +385,10 @@ export async function freeWorktreesAfterSessionGone(
     if (owner.machineId && owner.machineId !== session.machineId) continue
     await freeWorktreeIfUnused(store, owner.id, {
       machineId: session.machineId,
-      onlyClosed: true,
-      job: 'issue-close',
+      // An archive is cleanup intent even while the issue is open (POD-8925). Read it here,
+      // after the park ends: unarchiving before that end keeps an open issue's worktree.
+      onlyClosed: !owner.archived,
+      job: owner.archived ? 'archive' : 'issue-close',
     })
   }
 }
@@ -444,7 +447,7 @@ onCommandEnded(WORKTREE_FREE_KIND, async (command, ctx) => {
 })
 
 // A stop's free intent is saved on its park command. It survives the serving process and
-// runs only after the daemon released the session. A natural park frees closed issues only.
+// runs only after the daemon released the session. A natural park frees closed or archived issues.
 onCommandEnded(SESSION_PARK_KIND, async (command, { store }) => {
   const body = SessionParkCommandBody.safeParse(command.body)
   if (!body.success || body.data.stop) return

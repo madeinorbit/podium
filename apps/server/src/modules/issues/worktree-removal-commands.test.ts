@@ -41,6 +41,7 @@ import {
   getMachineCommand,
   machineCommandKinds,
 } from '../machine-commands'
+import { orderPark } from '../sessions/park-command'
 import { createRunCommand } from '../sessions/run-request'
 import { stopIssueRows, stopSessionRows } from '../sessions/stop-rows'
 import { endWorktreeFree, endWorktreeRemove } from './worktree-command-end'
@@ -452,6 +453,83 @@ describe('stops and frees on rows', () => {
       branch: 'issue/test',
       stage: 'in_progress',
     })
+  })
+  it.each([
+    'backlog',
+    'in_progress',
+  ] as const)('frees an archived %s issue only after every session park succeeds', async (stage) => {
+    await updateIssue({ stage, closedAt: null, archived: true })
+    const sibling = asSessionId('archived-sibling')
+    for (const id of [S, sibling]) {
+      await session(id, { status: 'hibernated', archived: true })
+      await orderPark(store, { sessionId: id, machineId: M, durableLabel: `label-${id}` })
+    }
+    const parks = await commands('session.park')
+    expect(parks).toHaveLength(2)
+    expect(await commands('worktree.free')).toHaveLength(0)
+    await endCommandAsMachine(store, parks[0]!.id, { state: 'succeeded' })
+    expect(await commands('worktree.free')).toHaveLength(0)
+    await endCommandAsMachine(store, parks[1]!.id, { state: 'succeeded' })
+    const frees = await commands('worktree.free')
+    expect(frees).toHaveLength(1)
+    expect(JSON.parse(frees[0]!.bodyJson)).toMatchObject({
+      issueId: I,
+      worktreePath: WT,
+      job: 'archive',
+    })
+    expect(JSON.parse(frees[0]!.bodyJson).forced).toBeUndefined()
+    await endCommandAsMachine(store, frees[0]!.id, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: 'issue/test' },
+    })
+    expect(await row()).toMatchObject({
+      stage,
+      archived: true,
+      closedAt: null,
+      worktreePath: null,
+      branch: 'issue/test',
+    })
+  })
+  it('archiving only a session keeps its open issue worktree', async () => {
+    await updateIssue({ stage: 'in_progress', closedAt: null, archived: false })
+    await session(S, { status: 'hibernated', archived: true })
+    const park = await orderPark(store, { sessionId: S, machineId: M, durableLabel: `label-${S}` })
+    await endCommandAsMachine(store, park!.id, { state: 'succeeded' })
+    expect(await commands('worktree.free')).toHaveLength(0)
+    expect((await row()).worktreePath).toBe(WT)
+  })
+  it('unarchiving an open issue before its park ends keeps its worktree', async () => {
+    await updateIssue({ stage: 'in_progress', closedAt: null, archived: true })
+    await session(S, { status: 'hibernated', archived: true })
+    const park = await orderPark(store, { sessionId: S, machineId: M, durableLabel: `label-${S}` })
+    await updateIssue({ archived: false })
+    await endCommandAsMachine(store, park!.id, { state: 'succeeded' })
+    expect(await commands('worktree.free')).toHaveLength(0)
+    expect((await row()).worktreePath).toBe(WT)
+  })
+  it('a running sibling keeps an archived issue worktree after another session parks', async () => {
+    await updateIssue({ stage: 'in_progress', closedAt: null, archived: true })
+    await session(S, { status: 'hibernated', archived: true })
+    await session(asSessionId('running-sibling'))
+    const park = await orderPark(store, { sessionId: S, machineId: M, durableLabel: `label-${S}` })
+    await endCommandAsMachine(store, park!.id, { state: 'succeeded' })
+    expect(await commands('worktree.free')).toHaveLength(0)
+    expect((await row()).worktreePath).toBe(WT)
+  })
+  it.each([
+    'failed',
+    'unknown',
+  ] as const)('keeps an archived issue worktree when its park ends %s', async (state) => {
+    await updateIssue({ stage: 'in_progress', closedAt: null, archived: true })
+    await session(S, { status: 'hibernated', archived: true })
+    const park = await orderPark(store, {
+      sessionId: S,
+      machineId: M,
+      durableLabel: `label-${S}`,
+    })
+    await endCommandAsMachine(store, park!.id, { state })
+    expect(await commands('worktree.free')).toHaveLength(0)
+    expect((await row()).worktreePath).toBe(WT)
   })
   it('a starting sibling and a pending worktree each keep the folder', async () => {
     await updateIssue({ stage: 'in_progress', closedAt: null })
