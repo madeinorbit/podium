@@ -330,6 +330,8 @@ function procedures(
 
 /** Every tRPC procedure, by name (design 1.1). */
 export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spec>([
+  // The bound workspace's plan usage and the caller's role; no live session service.
+  ...procedures('workspace', [[['limits'], A]]),
   ...procedures('sessions', [
     // By row, with no session object, in every process (POD-8186).
     [['rename'], A],
@@ -875,6 +877,7 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // Every route group answers from the request's data composition since POD-8090 and POD-8091;
   // the installation's own answers are per process.
   route('http:GET /health', '/health', A),
+  route('http:GET /ready', '/ready', A),
   route('http:GET /.well-known/podium', '/.well-known/', A),
   route('http:GET /', '*', A),
   route('http:GET /workspace', '*', A),
@@ -882,6 +885,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /mobile/*', '*', A),
   route('http:GET /locate-proof', '*', A),
   route('http:GET /updates/*', '/updates/', A),
+  // Public signed daemon bundles are installation files, with no workspace state.
+  route('http:GET /updates/daemon/*', '/updates/daemon/', A),
   route('http:ALL /platform/*', '/platform/', A),
   route('http:GET /version', '/version', A),
   route('http:GET /readiness', '/readiness', A),
@@ -889,6 +894,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /setup/config', '/setup/', A),
   route('http:GET /setup/mobile', '/setup/', A),
   route('http:GET /auth/status', '/auth/status', A),
+  // The signed link authorizes one member's notification preference write.
+  route('http:GET /notifications/unsubscribe', '/notifications/unsubscribe', A),
   route('http:POST /auth/logout', '/auth/logout', A),
   route('http:POST /auth/login', '/auth/login', A),
   route('http:POST /auth/members/inspect', '/auth/members/inspect', A),
