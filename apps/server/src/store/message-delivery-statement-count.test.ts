@@ -63,6 +63,37 @@ const pin = (
 })
 
 describe('message delivery: pinned statement counts at 5 and 200 queued messages', () => {
+  it('latestPendingOperatorForSession: one read with the same timestamp tie-break at both sizes', async () => {
+    const sessionId = asSessionId('sess-pending')
+    await expectConstantStatements<MessageStoreSlice>(
+      {
+        name: 'latestPendingOperatorForSession',
+        setup: async (size) => {
+          const store = await openMessageStoreSlice()
+          // Insert the largest id first: row order must not decide a timestamp tie.
+          for (let i = size; i > 0; i--) {
+            await store.messages.addMessage(fixtureWriteScope(), {
+              ...message(
+                `pending-${String(i).padStart(3, '0')}`,
+                sessionId,
+                '2026-10-15T00:00:00.000Z',
+              ),
+              fromKind: 'operator',
+              toKind: 'session',
+            })
+          }
+          return store
+        },
+        target: (store) => store.probeTarget,
+        run: async (store) =>
+          (await store.undrained.messages.latestPendingOperatorForSession(sessionId))?.id,
+        check: (id, _store, size) => expect(id).toBe(`pending-${String(size).padStart(3, '0')}`),
+        teardown: async (store) => await store.close(),
+      },
+      1,
+    )
+  })
+
   it('wasSpawnedFor: one indexed read whatever other messages and launches exist', async () => {
     await expectConstantStatements<MessageStoreSlice>(
       {

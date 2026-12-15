@@ -671,21 +671,6 @@ describe('queued projections for a principal', () => {
     expect(await messages.waitingTargets(many)).toEqual(many.map((_, i) => i % 2 === 1))
   })
 
-  it('latestPendingOperatorForSession breaks a same-tick tie by rowid on SQLite, by id on Postgres', async () => {
-    // Random message ids do not encode creation order, so on SQLite an ORDER BY
-    // that fell back to `id` would pick the alphabetically last row rather than
-    // the last one inserted. Named so the alphabetical answer and the insertion
-    // answer differ. Postgres keeps no insertion order (no rowid, and the table
-    // has no insertion counter), so there the tie falls to the larger id.
-    const to = { toKind: 'session' as const, toId: String(READER), fromKind: 'operator' as const }
-    await add({ id: 'zzz-first', createdAt: T[1], ...to })
-    await add({ id: 'aaa-second', createdAt: T[1], ...to })
-
-    expect((await messages.latestPendingOperatorForSession(READER))?.id).toBe(
-      slice.engine === 'pg' ? 'zzz-first' : 'aaa-second',
-    )
-  })
-
   it('latestPendingOperatorForSession takes the newest send when the ticks differ', async () => {
     const to = { toKind: 'session' as const, toId: String(READER), fromKind: 'operator' as const }
     await add({ id: 'zzz-older', createdAt: T[1], ...to })
@@ -697,16 +682,13 @@ describe('queued projections for a principal', () => {
   it.each([
     ['zzz-tie', 'aaa-tie'],
     ['aaa-tie', 'zzz-tie'],
-  ])(
-    'latestPendingOperatorForSession has engine parity for a timestamp tie inserted %s then %s',
-    async (first, second) => {
-      const to = { toKind: 'session' as const, toId: String(READER), fromKind: 'operator' as const }
-      await add({ id: first, createdAt: T[1], ...to })
-      await add({ id: second, createdAt: T[1], ...to })
+  ])('latestPendingOperatorForSession has engine parity for a timestamp tie inserted %s then %s', async (first, second) => {
+    const to = { toKind: 'session' as const, toId: String(READER), fromKind: 'operator' as const }
+    await add({ id: first, createdAt: T[1], ...to })
+    await add({ id: second, createdAt: T[1], ...to })
 
-      expect((await messages.latestPendingOperatorForSession(READER))?.id).toBe('zzz-tie')
-    },
-  )
+    expect((await messages.latestPendingOperatorForSession(READER))?.id).toBe('zzz-tie')
+  })
 
   it('latestPendingOperatorForSession ignores non-operator senders', async () => {
     await add({

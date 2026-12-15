@@ -797,12 +797,9 @@ const latestPendingOperator = prepared((db, t) =>
         pending(t),
       ),
     )
-    // SQLite breaks a same-tick tie by insertion order (rowid). Postgres keeps no
-    // insertion order, so there the tie falls to the primary key.
-    .orderBy(
-      desc(t.messages.createdAt),
-      dialectOf(db) === 'pg' ? desc(t.messages.id) : desc(sql`rowid`),
-    )
+    // Match the recipient history's total order on both engines. Message ids
+    // break a same-tick tie deterministically, independent of insertion order.
+    .orderBy(desc(t.messages.createdAt), desc(t.messages.id))
     .limit(1)
     .prepare(),
 )
@@ -2140,9 +2137,8 @@ export class MessagesRepository {
     )
   }
 
-  /** Most recently inserted operator chat send still held for one session.
-   * `rowid` resolves sends accepted in the same clock tick; random message ids
-   * do not encode creation order. */
+  /** Latest operator chat send still held for one session, by creation time.
+   * Sends in the same clock tick are ordered by descending message id. */
   async latestPendingOperatorForSession(sessionId: SessionId): Promise<MessageRow | undefined> {
     const row = await latestPendingOperator(this.db).get({ sessionId })
     return row ? mapMessage(row) : undefined
