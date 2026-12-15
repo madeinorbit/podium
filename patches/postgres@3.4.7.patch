@@ -1,0 +1,36 @@
+diff --git a/cjs/src/connection.js b/cjs/src/connection.js
+--- a/cjs/src/connection.js
++++ b/cjs/src/connection.js
+@@ -249,5 +249,5 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+   function nextWrite(fn) {
+-    const x = socket.write(chunk, fn)
++    const x = socket && chunk ? socket.write(chunk, fn) : false
+     nextWriteTimer !== null && clearImmediate(nextWriteTimer)
+     chunk = nextWriteTimer = null
+     return x
+@@ -440,6 +440,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+     remaining = 0
+     incomings = null
+     clearImmediate(nextWriteTimer)
++    chunk = nextWriteTimer = null
+     socket.removeListener('data', data)
+     socket.removeListener('connect', connected)
+     idleTimer.cancel()
+diff --git a/src/connection.js b/src/connection.js
+--- a/src/connection.js
++++ b/src/connection.js
+@@ -249,5 +249,5 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+   function nextWrite(fn) {
+-    const x = socket.write(chunk, fn)
++    const x = socket && chunk ? socket.write(chunk, fn) : false
+     nextWriteTimer !== null && clearImmediate(nextWriteTimer)
+     chunk = nextWriteTimer = null
+     return x
+@@ -440,6 +440,7 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose = n
+     remaining = 0
+     incomings = null
+     clearImmediate(nextWriteTimer)
++    chunk = nextWriteTimer = null
+     socket.removeListener('data', data)
+     socket.removeListener('connect', connected)
+     idleTimer.cancel()

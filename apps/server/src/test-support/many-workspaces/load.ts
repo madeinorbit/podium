@@ -1507,6 +1507,12 @@ async function main(): Promise<boolean> {
               error: crashLine(entry.logFile),
             })),
         )
+        check(
+          'pg-restart-processes',
+          crashed.length === 0,
+          `${before.length - crashed.length}/${before.length} processes survived the Postgres restart` +
+            (crashed.length ? `; crashed: ${JSON.stringify(crashed)}` : ''),
+        )
         for (const entry of crashed) {
           if (entry.kind === 'machine') await rig.startMachine()
           else await rig.cluster.start(entry.kind, { env: { [FAULTS_ENV]: '1' } })

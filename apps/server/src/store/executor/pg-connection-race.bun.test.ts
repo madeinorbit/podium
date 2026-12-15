@@ -1,0 +1,111 @@
+/**
+ * A Postgres close can overtake a deferred write (POD-8861). Exercise the installed
+ * client, including its CommonJS build, with a controlled socket and flush queue.
+ * Replaying a cancelled flush models the callback already dispatched when the
+ * close arrives. The real restart under write load lives in many-workspaces/load.ts.
+ */
+import { describe, expect, it } from 'bun:test'
+import { createRequire } from 'node:module'
+import { Socket } from 'node:net'
+import { fileURLToPath } from 'node:url'
+import postgres from 'postgres'
+
+const require = createRequire(import.meta.url)
+const commonJs = require(
+  fileURLToPath(new URL('../cjs/src/index.js', import.meta.resolve('postgres'))),
+) as typeof postgres
+
+const ready = Buffer.from([90, 0, 0, 0, 5, 73])
+const complete = Buffer.concat([Buffer.from([67, 0, 0, 0, 13]), Buffer.from('SELECT 1\0'), ready])
+
+async function until(test: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 2_000
+  while (!test()) {
+    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+for (const [build, factory] of [
+  ['ES module', postgres],
+  ['CommonJS', commonJs],
+] as const) {
+  describe(`Postgres deferred writes (${build})`, () => {
+    for (const replay of ['closed', 'reconnected', 'cancelled'] as const) {
+      const name = {
+        closed: 'ignores a cancelled flush dispatched after the socket closes',
+        reconnected: 'ignores an empty late flush on the next connection',
+        cancelled: 'discards the old buffer and schedules writes on the next connection',
+      }[replay]
+      it(name, async () => {
+        const original = globalThis.setImmediate
+        const flushes: (() => void)[] = []
+        const sockets: { socket: Socket; writes: Buffer[] }[] = []
+        // Hold only the driver's flush, leaving its connection timers and the
+        // test runner on real timers. Each timer still has a cancellable handle.
+        globalThis.setImmediate = ((callback: (...args: unknown[]) => void, ...args: unknown[]) => {
+          if (callback.name !== 'nextWrite') return original(callback, ...args)
+          flushes.push(() => callback(...args))
+          return original(() => {})
+        }) as typeof setImmediate
+        const sql = factory('postgres://test:test@localhost/test', {
+          max: 1,
+          ssl: false,
+          fetch_types: false,
+          connect_timeout: 30,
+          max_lifetime: 0,
+          backoff: 0,
+          socket: () => {
+            const socket = new Socket()
+            const writes: Buffer[] = []
+            socket.write = ((chunk: Uint8Array) => {
+              writes.push(Buffer.from(chunk))
+              return true
+            }) as Socket['write']
+            sockets.push({ socket, writes })
+            return Promise.resolve(socket)
+          },
+        })
+        try {
+          const interrupted = sql.unsafe('SELECT 1', [], { simple: true }).execute()
+          // Observe rejection before delivering close, without swallowing the assertion.
+          void interrupted.catch(() => {})
+          await until(() => flushes.length > 0, 'the first startup flush')
+          flushes.shift()?.()
+          sockets[0]?.socket.emit('data', ready)
+          await until(() => flushes.length > 0, 'the query flush')
+          const cancelled = flushes.shift() as () => void
+          sockets[0]?.socket.emit('close', false)
+          await expect(interrupted).rejects.toMatchObject({ code: 'CONNECTION_CLOSED' })
+          if (replay === 'closed') expect(cancelled).not.toThrow()
+
+          const resumed = sql.unsafe('SELECT 2', [], { simple: true }).execute()
+          void resumed.catch(() => {})
+          await until(() => sockets.length === 2, 'the new connection')
+          await until(() => flushes.length > 0, 'the next startup flush')
+          flushes.shift()?.()
+          const next = sockets[1] as (typeof sockets)[number]
+          expect(next.writes).toHaveLength(1)
+          const startup = next.writes[0] as Buffer
+          // A startup packet contains only its own bytes, never the lost query.
+          expect(startup.readUInt32BE(0)).toBe(startup.length)
+          expect(startup.includes(Buffer.from('SELECT 1'))).toBe(false)
+          if (replay === 'reconnected') {
+            expect(cancelled).not.toThrow()
+            expect(next.writes).toHaveLength(1)
+          }
+          next.socket.emit('data', ready)
+          await until(() => flushes.length > 0, 'the reconnected query flush')
+          flushes.shift()?.()
+          expect(next.writes[1]?.includes(Buffer.from('SELECT 2'))).toBe(true)
+          next.socket.emit('data', complete)
+          expect((await resumed).command).toBe('SELECT')
+        } finally {
+          globalThis.setImmediate = original
+          await sql.end({ timeout: 0 })
+          for (const { socket } of sockets) socket.destroy()
+        }
+      }, 10_000)
+    }
+  })
+}

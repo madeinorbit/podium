@@ -772,6 +772,7 @@
     },
   },
   "patchedDependencies": {
+    "postgres@3.4.7": "patches/postgres@3.4.7.patch",
     "expo-modules-core@57.0.22": "patches/expo-modules-core@57.0.22.patch",
     "@xterm/addon-web-links@0.11.0": "patches/@xterm%2Faddon-web-links@0.11.0.patch",
     "expo-router@57.0.26": "patches/expo-router@57.0.26.patch",
