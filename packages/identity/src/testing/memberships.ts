@@ -50,6 +50,7 @@ export const MEMBERSHIP_SUITE_CASES = [
   'a support grant admits its staff account until it expires or is ended, holds no seat on the roster, and only the grant operations change it',
   'a removed member id cannot be invited to another address or an unbound invitation',
   'an invitation issued before the identity reuse guard cannot restore or retarget a used identity',
+  'workspace admin device lists expose local accounts only and never another workspace’s shared sign-ins',
 ] as const
 
 const WORKSPACE = 'local'
@@ -262,6 +263,72 @@ export function membershipCases(context: MembershipCasesContext): void {
         context.record(name)
       })
     }
+
+    test(16, async () => {
+      const bob = await join()
+      const device = issued(
+        await core.deviceSignIns.create(
+          bob.accountId,
+          { kind: 'desktop', name: 'Bob’s other workspace device', platform: 'linux' },
+          'bearer',
+          https(),
+        ),
+      )
+      if (local) {
+        expect((await workspace.resolve(requestOf(device), https())).kind).toBe('member')
+        const before = opened.statements()
+        const page = await workspace.listDeviceSignIns({ limit: 1 })
+        expect(opened.statements() - before).toBe(2)
+        expect(page.total).toBe(1)
+        expect(page.signIns).toEqual([
+          expect.objectContaining({
+            id: device.deviceSignInId,
+            memberId: bob.memberId,
+            memberName: 'Bob',
+            deviceName: 'Bob’s other workspace device',
+            platform: 'linux',
+            lastSeenAt: expect.any(Date),
+          }),
+        ])
+        expect(await workspace.listDeviceSignIns({ limit: 0 })).toEqual({ signIns: [], total: 1 })
+        return
+      }
+
+      // Bob belongs to A and B, but this device has been used only in B.
+      const elsewhere = core.workspace('workspace-b')
+      try {
+        await elsewhere.memberships.adopt({
+          by: 'organisation',
+          role: 'admin',
+          status: 'active',
+          account: { kind: 'existing', accountId: bob.accountId },
+        })
+        expect((await elsewhere.resolve(requestOf(device), https())).kind).toBe('member')
+        const ownDevices = await core.deviceSignIns.listForAccount(bob.accountId)
+        expect(ownDevices).toEqual([
+          expect.objectContaining({
+            id: device.deviceSignInId,
+            deviceName: 'Bob’s other workspace device',
+            platform: 'linux',
+            lastSeenAt: expect.any(Date),
+          }),
+        ])
+
+        const before = opened.statements()
+        expect(await workspace.listDeviceSignIns({ limit: 1 })).toEqual({ signIns: [], total: 0 })
+        expect(opened.statements() - before).toBe(0)
+        expect(await elsewhere.listDeviceSignIns({ limit: 1 })).toEqual({ signIns: [], total: 0 })
+
+        // Using the shared device in A must not expose account-wide activity either.
+        expect((await workspace.resolve(requestOf(device), https())).kind).toBe('member')
+        await workspace.memberships.disable({ actor: asAlice(), memberId: bob.memberId })
+        expect(await workspace.listDeviceSignIns({ limit: 1 })).toEqual({ signIns: [], total: 0 })
+        expect(await core.deviceSignIns.listForAccount(bob.accountId)).toHaveLength(1)
+        await aliceUnchanged()
+      } finally {
+        elsewhere.release()
+      }
+    })
 
     test(11, async () => {
       const createdAt = clock()
