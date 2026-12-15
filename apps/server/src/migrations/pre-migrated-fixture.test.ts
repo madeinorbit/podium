@@ -122,6 +122,11 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
               (column === 'due_at' || column === 'created_at' || column === 'updated_at') &&
               value !== 0
             ) {
+              // These two boot jobs run immediately; preserve that deadline as well.
+              if (row.kind === 'secrets.seal' || row.kind === 'usage.measure') {
+                expect(row.due_at).toBe(row.created_at)
+                expect(row.updated_at).toBe(row.created_at)
+              }
               expect(typeof value).toBe('number')
               expect(Number.isSafeInteger(value)).toBe(true)
               expect(value).toBeGreaterThan(0)
