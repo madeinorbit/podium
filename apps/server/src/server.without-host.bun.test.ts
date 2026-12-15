@@ -187,7 +187,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     it('refuses payload repair without a named machine', async () => {
       await expect(caller.updates.repairPayload()).rejects.toMatchObject({
         code: 'PRECONDITION_FAILED',
-        message: 'This server has no host machine to repair. Name a machine to repair its payload.',
+        message:
+          'Server updates and server moves run only on a self-hosted server. This installation is updated by its deployment.',
       })
     })
 
