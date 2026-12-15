@@ -294,7 +294,7 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
   queryOnly?: boolean
   /** The vault's outside key file. Default: `resolveVaultKeyPath` for this instance. */
   vaultKeyFile?: string
-  /** Hosted processes require the shared key before opening the database and never mint one. */
+  /** Hosted writers require the shared key before opening the database and never mint one. */
   createVaultKey?: boolean
   /** Test seams for destroying the old plaintext keys (`store/legacy-plaintext.ts`). */
   legacyPlaintext?: LegacyPlaintextOptions
@@ -452,7 +452,11 @@ export class StoreDatabase {
     const vaultKeyPath =
       options.vaultKeyFile ?? resolveVaultKeyPath(process.env, resolveInstanceId(process.env))
     const createVaultKey = options.createVaultKey ?? true
-    if (!createVaultKey) await fileKeyProvider(vaultKeyPath, { createIfMissing: false })
+    // Sync never opens secrets. A read-only process can start with locked vaults,
+    // while hosted writers still require the provisioned key before touching the database.
+    if (!createVaultKey && options.readOnly !== true) {
+      await fileKeyProvider(vaultKeyPath, { createIfMissing: false })
+    }
     /**
      * The executor's report sinks, defined ONCE for every engine and for both of a
      * SQLite file's connections (migration, then runtime): a connection that logged
