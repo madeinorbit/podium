@@ -11,8 +11,8 @@
  * The answers and the final database records must be the same; the evicted
  * arm also checks that nothing parked stayed resident after a step.
  */
-import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { asMachineId, asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
@@ -190,6 +190,39 @@ async function scenario(evict: boolean) {
 }
 
 describe('operations on a parked session (POD-6160 D2f)', () => {
+  it('refuses an unfenced exit from a foreign machine (POD-8727)', async () => {
+    const store = await openTestStore(':memory:')
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    await attachHostDaemon(reg)
+    const foreign = asMachineId('foreign-machine')
+    await attachHostDaemon(reg, () => {}, {
+      machine: { id: foreign, owner: firstAdminMemberId() },
+    })
+    const { sessionId } = await reg.live.sessions.createSession({
+      agentKind: 'shell',
+      cwd: '/r',
+      machineId: store.hostMachine!.id,
+    })
+    await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'sh',
+      cwd: '/r',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+    const before = await store.sessions.getSession(sessionId)
+    expect(before?.status).toBe('live')
+    const exited = vi.fn()
+    reg.live.bus.on('session.exited', exited)
+
+    await reg.gateway.routeDaemonFrame(foreign, { type: 'agentExit', sessionId, code: 0 })
+
+    expect(await store.sessions.getSession(sessionId)).toEqual(before)
+    expect(exited).not.toHaveBeenCalled()
+  })
+
   it('answer and write the same whether the session was in memory or restored from its row', async () => {
     const resident = await scenario(false)
     const evicted = await scenario(true)
