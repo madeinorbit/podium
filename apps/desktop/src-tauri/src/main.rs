@@ -77,9 +77,8 @@ const NATIVE_WINDOW_PERMISSIONS: &[&str] = &[
     "allow-daemon-connectivity",
     "allow-begin-cloud-sign-in",
     "allow-runtime-probe-report",
-    // POD-5921: a remote window follows its server. Both commands refuse in local modes.
+    // A remote window may name a candidate; native code verifies the pinned key.
     "allow-move-server",
-    "allow-save-server-identity",
     "process:allow-restart",
 ];
 
@@ -1237,9 +1236,9 @@ fn native_desktop_hook(
         ",\n            daemonConnectivity: () => window.__TAURI_INTERNALS__.invoke('daemon_connectivity')";
     // POD-5921: a window on a REMOTE server follows it when its address changes. The identity
     // is the one the shell injected from config.json (`__PODIUM_SERVER_IDENTITY__`, before this
-    // hook), and both commands refuse in local modes anyway.
+    // hook). Its pin is learned natively; the page cannot replace it.
     let follow_server = if matches!(launch_mode, "daemon" | "supervisor" | "client") {
-        ",\n            serverIdentity: window.__PODIUM_SERVER_IDENTITY__ ?? null,\n            saveServerIdentity: (identity) => window.__TAURI_INTERNALS__.invoke('save_server_identity', { installationId: identity.installationId, installationPublicKey: identity.installationPublicKey }),\n            moveServer: (origin, transferId, claimToken) => window.__TAURI_INTERNALS__.invoke('move_server', { origin, transferId: transferId ?? null, claimToken: claimToken ?? null })"
+        ",\n            serverIdentity: window.__PODIUM_SERVER_IDENTITY__ ?? null,\n            moveServer: (origin, transferId, claimToken) => window.__TAURI_INTERNALS__.invoke('move_server', { origin, transferId: transferId ?? null, claimToken: claimToken ?? null })"
     } else {
         ""
     };
@@ -1460,58 +1459,46 @@ fn enable_hosting(pair_code: String) -> Result<(), String> {
     bootstrap::write_hosting_config(&pair_code)
 }
 
-/// POD-5921: remember the installation the window just authenticated to, so it can follow that
-/// server when its address changes. The page reads it from the server's `/version` after each
-/// authenticated connection; logging in is the trust event.
+/// The page names a candidate. Rust proves its pinned installation key before any config,
+/// cookie, capability or navigation effect, including when a transfer claim is supplied.
 #[tauri::command]
-fn save_server_identity(installation_id: String, installation_public_key: String) -> Result<(), String> {
-    bootstrap::write_server_identity(&installation_id, &installation_public_key)
-}
-
-/// POD-5921: THE DESKTOP WINDOW'S ONE WAY TO MOVE. The page found its server at a new origin —
-/// proven to hold the installation key, or announced by the authenticated server itself in a
-/// transfer frame — and asks the shell to follow. The committed-transfer path, in its order:
-/// persist the address, carry the session cookie, grant the native bridge to the new origin,
-/// then navigate (to the claim page when a transfer brought a one-time claim). Refuses a
-/// non-https origin, and refuses in local modes, where the window shows this machine's server.
-#[tauri::command]
-fn move_server(
+async fn move_server(
     app: AppHandle,
     origin: String,
     transfer_id: Option<String>,
     claim_token: Option<String>,
 ) -> Result<(), String> {
-    let target = bootstrap::validate_move_origin(&origin)?;
-    let before = bootstrap::read_config();
-    let source = before
-        .server_url
-        .as_deref()
-        .map(|server| bootstrap::remote_window_origin_url(server, before.ui_url.as_deref()))
-        .and_then(|url| Url::parse(&url).ok());
-    let server_url = bootstrap::write_moved_server(&target)?;
-    // A transfer claim issues the new cookie at its destination. Copy the
-    // old cookie only when following a verified address without a claim.
-    if let Some(source) = source.as_ref().filter(|_| {
-        claim_token.as_deref().map_or(true, str::is_empty)
-    }) {
-        match retarget_session_cookie(&app, source, &server_url) {
-            Ok(true) => log::info!("copied the device sign-in cookie to the followed server origin"),
-            Ok(false) => log::info!("no device sign-in cookie to carry to the followed server"),
-            Err(error) => log::warn!("could not carry the session to the followed server: {error}"),
+    bootstrap::move_server(&origin, |moved| {
+        // A transfer claim issues the new cookie at its destination. Copy the old cookie
+        // only after native verification, when following an address without a claim.
+        if claim_token.as_deref().map_or(true, str::is_empty) {
+            match retarget_session_cookie(&app, &moved.source, &moved.server_url) {
+                Ok(true) => {
+                    log::info!("copied the device sign-in cookie to the followed server origin")
+                }
+                Ok(false) => log::info!("no device sign-in cookie to carry to the followed server"),
+                Err(error) => {
+                    log::warn!("could not carry the session to the followed server: {error}")
+                }
+            }
         }
-    }
-    grant_transfer_remote_capabilities(&app, &server_url)?;
-    let destination = bootstrap::move_target_url(&target, claim_token.as_deref());
-    app.get_webview_window("main")
-        .ok_or_else(|| "main window is unavailable".to_string())?
-        .navigate(destination)
-        .map_err(|error| format!("cannot navigate to the followed server: {error}"))?;
-    log::info!(
-        "window followed its server to {} ({})",
-        target.origin().ascii_serialization(),
-        transfer_id.as_deref().map(|_| "transfer").unwrap_or("connect")
-    );
-    Ok(())
+        grant_transfer_remote_capabilities(&app, &moved.server_url)?;
+        let destination = bootstrap::move_target_url(&moved.origin, claim_token.as_deref());
+        app.get_webview_window("main")
+            .ok_or_else(|| "main window is unavailable".to_string())?
+            .navigate(destination)
+            .map_err(|error| format!("cannot navigate to the followed server: {error}"))?;
+        log::info!(
+            "window followed its server to {} ({})",
+            moved.origin.origin().ascii_serialization(),
+            transfer_id
+                .as_deref()
+                .map(|_| "transfer")
+                .unwrap_or("connect")
+        );
+        Ok(())
+    })
+    .await
 }
 
 /// POD-5921: does the configured remote server answer at all? One `/health` GET with a short
@@ -1755,7 +1742,6 @@ fn main() {
             install_update,
             set_update_channel,
             repair_payload,
-            save_server_identity,
             move_server
         ])
         .setup(move |app| {
@@ -2443,15 +2429,26 @@ fn main() {
             // Remote modes already resolved webview_url + window_injection. Local modes
             // fill them after the readiness probe inside the spawn below.
             // POD-5921: the page of a remote window learns which installation its server is.
-            let identity_injection = follow_identity
-                .as_ref()
-                .map(bootstrap::server_identity_injection_script)
-                .unwrap_or_default();
-            let remote_init_injection = format!("{identity_injection}\n{window_injection}");
             let watchdog_shutting_down = shutting_down.clone();
             let server_transport_error_for_window = server_transport_error;
             let payload_start_error_for_window = payload_start_error;
             std::thread::spawn(move || {
+                let follow_identity = follow_identity.or_else(|| {
+                    let server = remote_server_for_window.as_deref()?;
+                    if server_transport_error_for_window.is_some() {
+                        return None;
+                    }
+                    match tauri::async_runtime::block_on(bootstrap::learn_configured_server_identity(server)) {
+                        Ok(identity) => Some(identity),
+                        Err(error) => {
+                            log::warn!("could not pin the configured server identity: {error}");
+                            None
+                        }
+                    }
+                });
+                let identity_injection = follow_identity.as_ref()
+                    .map(bootstrap::server_identity_injection_script).unwrap_or_default();
+                let remote_init_injection = format!("{identity_injection}\n{window_injection}");
                 let (resolved_url, resolved_injection) =
                     if let Some(error) = server_transport_error_for_window {
                         log::error!("opening bundled transport refusal surface: {error}");
@@ -3446,7 +3443,6 @@ mod tests {
                 "allow-begin-cloud-sign-in",
                 "allow-runtime-probe-report",
                 "allow-move-server",
-                "allow-save-server-identity",
                 "process:allow-restart",
             ]
         );
@@ -3583,7 +3579,7 @@ mod tests {
         for mode in ["daemon", "supervisor", "client"] {
             let hook = test_native_desktop_hook(mode, None);
             assert!(hook.contains("serverIdentity: window.__PODIUM_SERVER_IDENTITY__ ?? null"));
-            assert!(hook.contains("invoke('save_server_identity', { installationId: identity.installationId, installationPublicKey: identity.installationPublicKey })"));
+            assert!(!hook.contains("saveServerIdentity"));
             assert!(hook.contains("invoke('move_server', { origin, transferId: transferId ?? null, claimToken: claimToken ?? null })"));
         }
         for mode in ["all-in-one", "server"] {
@@ -3592,7 +3588,7 @@ mod tests {
             assert!(!hook.contains("saveServerIdentity"));
         }
         assert!(NATIVE_WINDOW_PERMISSIONS.contains(&"allow-move-server"));
-        assert!(NATIVE_WINDOW_PERMISSIONS.contains(&"allow-save-server-identity"));
+        assert!(!NATIVE_WINDOW_PERMISSIONS.contains(&"allow-save-server-identity"));
     }
 
     #[test]

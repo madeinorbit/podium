@@ -465,9 +465,7 @@ fn write_locked_config(path: &Path, json: &serde_json::Value) -> Result<(), Stri
     Ok(())
 }
 
-/// Remember the installation the window just authenticated to (POD-5921, `save_server_identity`).
-/// Overwrites: logging in to a server is the trust event, so a server reinstalled at the same
-/// address is re-learned on the next login.
+/// Native-only identity writer for trusted local registration. Never exposed as page IPC.
 pub fn write_server_identity(installation_id: &str, installation_public_key: &str) -> Result<(), String> {
     let identity = ServerIdentity::from_parts(Some(installation_id), Some(installation_public_key))
         .ok_or_else(|| "not an installation identity".to_string())?;
@@ -511,26 +509,9 @@ pub fn server_url_for_origin(origin: &Url) -> String {
     }
 }
 
-/// Persist the server's new address (POD-5921, `move_server`): `serverUrl` follows, and a
-/// split-hosting `uiUrl` that belonged to the old deployment is dropped. Returns the stored
-/// relay URL. A local daemon following the same server writes the same value; idempotent.
-pub fn write_moved_server(origin: &Url) -> Result<String, String> {
-    let server_url = server_url_for_origin(origin);
-    let stored = server_url.clone();
-    update_config_json(move |obj| {
-        let mode = obj.get("mode").and_then(|v| v.as_str()).unwrap_or("");
-        if !matches!(mode, "client" | "daemon" | "supervisor") {
-            return Err(format!(
-                "only a window on a remote server follows it (current mode: {})",
-                if mode.is_empty() { "unset" } else { mode }
-            ));
-        }
-        obj.insert("serverUrl".to_string(), serde_json::Value::String(stored));
-        obj.remove("uiUrl");
-        Ok(())
-    })?;
-    Ok(server_url)
-}
+#[path = "server_move.rs"]
+mod server_move;
+pub use server_move::{learn_configured_server_identity, move_server};
 
 /// Where the window goes after a move: the new origin's root, or — when a transfer frame carried
 /// a one-time claim — the claim page, which turns it into a session there. The token rides in the
@@ -583,7 +564,7 @@ pub fn remote_cold_start(server_answered: bool, has_identity: bool) -> RemoteCol
 
 /// Injected next to the server address in remote modes: the stored installation identity, so
 /// the page can follow its server (POD-5921). Read-only for the page; it saves a new one
-/// through `save_server_identity`.
+/// through the native probe of the configured server.
 pub fn server_identity_injection_script(identity: &ServerIdentity) -> String {
     let value = serde_json::json!({
         "installationId": identity.installation_id,
@@ -4041,30 +4022,310 @@ mod tests {
             r#"{"mode":"client","serverUrl":"wss://old.example","uiUrl":"https://ui.old.example"}"#,
             |dir| {
                 let before = std::fs::read(dir.join("config.json")).unwrap();
-                let destination = validate_move_origin("https://attacker.example").unwrap();
-                let result = write_moved_server(&destination);
-                assert!(result.is_err(), "an unproven origin must not receive the session: {result:?}");
+                let mut cookies =
+                    vec![session_cookie_for_target("test-session", "wss://old.example").unwrap()];
+                let result = tauri::async_runtime::block_on(move_server(
+                    "https://attacker.example",
+                    |moved| {
+                        cookies.push(session_cookie_for_target(
+                            "test-session",
+                            &moved.server_url,
+                        )?);
+                        Ok(())
+                    },
+                ));
+                assert!(
+                    result.is_err(),
+                    "an unproven origin must not receive the session: {result:?}"
+                );
                 assert_eq!(std::fs::read(dir.join("config.json")).unwrap(), before);
+                assert_eq!(cookies.len(), 1, "the cookie store must stay untouched");
             },
         );
     }
 
+    fn move_identity() -> ServerIdentity {
+        use base64::Engine;
+        use ring::signature::KeyPair;
+        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[0x11; 32]).unwrap();
+        ServerIdentity {
+            installation_id: ID.to_string(),
+            installation_public_key: format!(
+                "ed25519:{}",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.public_key().as_ref())
+            ),
+        }
+    }
+
+    fn move_config(mode: &str, identity: &ServerIdentity) -> String {
+        serde_json::json!({
+            "mode": mode, "serverUrl": "wss://old.example", "uiUrl": "https://ui.old.example",
+            "installationId": identity.installation_id,
+            "installationPublicKey": identity.installation_public_key,
+            "pairCode": "keep-this", "updateChannel": "edge",
+        })
+        .to_string()
+    }
+
+    fn signed_move_proof(nonce: [u8; 32], public_url: &str, id: &str, seed: u8) -> Vec<u8> {
+        use base64::Engine;
+        let key = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
+        let message = [
+            b"podium-locate-v1\n".as_slice(),
+            nonce.as_slice(),
+            public_url.as_bytes(),
+        ]
+        .concat();
+        serde_json::to_vec(&serde_json::json!({
+            "installationId": id, "publicUrl": public_url,
+            "signature": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key.sign(&message).as_ref()),
+        })).unwrap()
+    }
+
     #[test]
     fn move_server_persists_the_new_address_in_remote_modes_only() {
-        let (server_url, cfg) = with_config(
-            r#"{"mode":"client","serverUrl":"wss://old.example","uiUrl":"https://ui.old.example","pairCode":"X"}"#,
-            |_| {
-                let origin = validate_move_origin("https://new-words.trycloudflare.com").unwrap();
-                (write_moved_server(&origin).unwrap(), read_config())
+        for mode in ["client", "daemon", "supervisor"] {
+            with_config(&move_config(mode, &move_identity()), |dir| {
+                let mut cookies =
+                    vec![session_cookie_for_target("test-session", "wss://old.example").unwrap()];
+                let mut grants = Vec::new();
+                let mut navigation = None;
+                tauri::async_runtime::block_on(server_move::move_server_with_probe(
+                    "https://new.example/path?ignored",
+                    |origin, nonce| {
+                        std::future::ready(Ok(signed_move_proof(
+                            nonce,
+                            &origin.origin().ascii_serialization(),
+                            ID,
+                            0x11,
+                        )))
+                    },
+                    |moved| {
+                        assert_eq!(moved.source.as_str(), "https://ui.old.example/");
+                        assert_eq!(
+                            read_config().server_url.as_deref(),
+                            Some("wss://new.example")
+                        );
+                        cookies.push(session_cookie_for_target(
+                            "test-session",
+                            &moved.server_url,
+                        )?);
+                        grants.push(moved.server_url);
+                        navigation = Some(move_target_url(&moved.origin, Some("claim-token")));
+                        Ok(())
+                    },
+                ))
+                .unwrap();
+                let cfg = read_config();
+                assert_eq!(cfg.server_url.as_deref(), Some("wss://new.example"));
+                assert_eq!(cfg.ui_url, None);
+                assert_eq!(cfg.server_identity, Some(move_identity()));
+                let raw: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap())
+                        .unwrap();
+                assert_eq!(raw["pairCode"], "keep-this");
+                assert_eq!(raw["updateChannel"], "edge");
+                assert_eq!(cookies.len(), 2);
+                assert_eq!(cookies[1].domain(), Some("new.example"));
+                assert_eq!(cookies[1].http_only(), Some(true));
+                assert_eq!(grants, vec!["wss://new.example".to_string()]);
+                assert_eq!(navigation.unwrap().path(), "/auth/server-transfer-claim");
+            });
+        }
+        for mode in ["all-in-one", "server", ""] {
+            with_config(&move_config(mode, &move_identity()), |dir| {
+                let before = std::fs::read(dir.join("config.json")).unwrap();
+                let mut probed = false;
+                let refused = tauri::async_runtime::block_on(server_move::move_server_with_probe(
+                    "https://new.example",
+                    |_, _| {
+                        probed = true;
+                        std::future::ready(Err("unexpected probe".to_string()))
+                    },
+                    |_| panic!("a local window must not move"),
+                ));
+                assert!(refused.is_err());
+                assert!(!probed, "a local mode must not make a probe");
+                assert_eq!(std::fs::read(dir.join("config.json")).unwrap(), before);
+            });
+        }
+    }
+
+    #[test]
+    fn unproven_moves_keep_config_cookies_capabilities_and_navigation_unchanged() {
+        for failure in [
+            "wrong-key",
+            "wrong-id",
+            "relayed-origin",
+            "replayed-nonce",
+            "version-only",
+            "malformed",
+            "oversized",
+            "unreachable",
+        ] {
+            with_config(&move_config("client", &move_identity()), |dir| {
+                let before = std::fs::read(dir.join("config.json")).unwrap();
+                let mut cookies =
+                    vec![session_cookie_for_target("test-session", "wss://old.example").unwrap()];
+                let mut grants = Vec::new();
+                let mut navigation = None;
+                let result = tauri::async_runtime::block_on(server_move::move_server_with_probe(
+                    "https://attacker.example",
+                    |origin, mut nonce| {
+                        let url = origin.origin().ascii_serialization();
+                        let proof = match failure {
+                            "wrong-key" => signed_move_proof(nonce, &url, ID, 0x22),
+                            "wrong-id" => signed_move_proof(nonce, &url, "pdm_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", 0x11),
+                            "relayed-origin" => signed_move_proof(nonce, "https://old.example", ID, 0x11),
+                            "replayed-nonce" => { nonce[0] ^= 1; signed_move_proof(nonce, &url, ID, 0x11) },
+                            "version-only" => serde_json::to_vec(&serde_json::json!({"installationId": ID, "installationPublicKey": move_identity().installation_public_key})).unwrap(),
+                            "malformed" => b"not JSON".to_vec(),
+                            "oversized" => vec![b' '; 4097],
+                            "unreachable" => return std::future::ready(Err("connection failed".to_string())),
+                            _ => unreachable!(),
+                        };
+                        std::future::ready(Ok(proof))
+                    },
+                    |moved| {
+                        cookies.push(session_cookie_for_target(
+                            "test-session",
+                            &moved.server_url,
+                        )?);
+                        grants.push(moved.server_url);
+                        navigation = Some(move_target_url(&moved.origin, Some("claim-token")));
+                        Ok(())
+                    },
+                ));
+                assert!(result.is_err(), "accepted {failure}");
+                assert_eq!(
+                    std::fs::read(dir.join("config.json")).unwrap(),
+                    before,
+                    "config changed for {failure}"
+                );
+                assert_eq!(cookies.len(), 1, "cookies changed for {failure}");
+                assert!(grants.is_empty(), "capabilities changed for {failure}");
+                assert!(navigation.is_none(), "navigation changed for {failure}");
+            });
+        }
+    }
+
+    #[test]
+    fn native_move_verifier_matches_the_shared_locate_vectors() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/server-locate.vectors.json"
+        ))
+        .unwrap();
+        for case in vectors["cases"].as_array().unwrap() {
+            let identity = ServerIdentity::from_parts(
+                case["stored"]["installationId"].as_str(),
+                case["stored"]["installationPublicKey"].as_str(),
+            )
+            .unwrap();
+            let origin = validate_move_origin(case["candidate"].as_str().unwrap()).unwrap();
+            let nonce: [u8; 32] = URL_SAFE_NO_PAD
+                .decode(case["nonce"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let result = server_move::verify_proof(
+                &identity,
+                &origin,
+                &nonce,
+                &serde_json::to_vec(&case["response"]).unwrap(),
+            );
+            assert_eq!(
+                result.is_ok(),
+                case["verdict"] == "ok",
+                "{}: {result:?}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn server_moves_use_a_fresh_native_nonce_for_every_attempt() {
+        with_config(&move_config("client", &move_identity()), |_| {
+            let mut nonces = Vec::new();
+            for _ in 0..2 {
+                tauri::async_runtime::block_on(server_move::move_server_with_probe(
+                    "https://new.example",
+                    |origin, nonce| {
+                        nonces.push(nonce);
+                        std::future::ready(Ok(signed_move_proof(
+                            nonce,
+                            &origin.origin().ascii_serialization(),
+                            ID,
+                            0x11,
+                        )))
+                    },
+                    |_| Ok(()),
+                ))
+                .unwrap();
+            }
+            assert_ne!(nonces[0], nonces[1]);
+        });
+    }
+
+    #[test]
+    fn changing_the_config_during_a_proof_cannot_commit_a_stale_move() {
+        for field in ["serverUrl", "uiUrl", "mode", "installationPublicKey"] {
+            with_config(&move_config("client", &move_identity()), |dir| {
+                let mut after_external_edit = Vec::new();
+                let result = tauri::async_runtime::block_on(server_move::move_server_with_probe(
+                    "https://new.example",
+                    |origin, nonce| {
+                        update_config_json(|obj| {
+                            obj.insert(
+                                field.to_string(),
+                                serde_json::Value::String("changed".to_string()),
+                            );
+                            Ok(())
+                        })
+                        .unwrap();
+                        after_external_edit = std::fs::read(dir.join("config.json")).unwrap();
+                        std::future::ready(Ok(signed_move_proof(
+                            nonce,
+                            &origin.origin().ascii_serialization(),
+                            ID,
+                            0x11,
+                        )))
+                    },
+                    |_| panic!("stale verification must not touch the OS"),
+                ));
+                assert!(result.is_err(), "accepted stale {field}");
+                assert_eq!(
+                    std::fs::read(dir.join("config.json")).unwrap(),
+                    after_external_edit
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn native_first_pin_preserves_fields_and_never_replaces_an_existing_pin() {
+        with_config(
+            r#"{"mode":"client","serverUrl":"wss://old.example","pairCode":"keep-this"}"#,
+            |dir| {
+                let before = read_config();
+                server_move::pin_configured_identity(&before, &move_identity()).unwrap();
+                let pinned = std::fs::read(dir.join("config.json")).unwrap();
+                assert_eq!(read_config().server_identity, Some(move_identity()));
+                assert!(server_move::pin_configured_identity(
+                    &read_config(),
+                    &ServerIdentity::from_parts(Some(ID), Some(KEY)).unwrap()
+                )
+                .is_err());
+                assert_eq!(std::fs::read(dir.join("config.json")).unwrap(), pinned);
+                assert!(
+                    server_move::pin_configured_identity(&before, &move_identity()).is_err(),
+                    "a stale lookup must not overwrite a newer pin"
+                );
+                assert_eq!(std::fs::read(dir.join("config.json")).unwrap(), pinned);
+                let raw: serde_json::Value = serde_json::from_slice(&pinned).unwrap();
+                assert_eq!(raw["pairCode"], "keep-this");
             },
         );
-        assert_eq!(server_url, "wss://new-words.trycloudflare.com");
-        assert_eq!(cfg.server_url.as_deref(), Some("wss://new-words.trycloudflare.com"));
-        assert_eq!(cfg.ui_url, None);
-        let refused = with_config(r#"{"mode":"all-in-one"}"#, |_| {
-            write_moved_server(&validate_move_origin("https://new.example").unwrap())
-        });
-        assert!(refused.is_err());
     }
 
     #[test]
