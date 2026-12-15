@@ -16,6 +16,7 @@ import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
 import type { IssueRow, SessionStore } from '../../../store'
+import { withOperation } from '../../../store/executor/operation-scope'
 import { issueRowFixture } from '../../../test-support/issue-row'
 import { openTestStore } from '../../../test-support/open-test-store'
 import { sessionReadPorts } from '../../../test-support/session-facts'
@@ -112,11 +113,13 @@ describe('issue writes that read other issues: pinned statement counts at 5 and 
       pin(
         'crud.create',
         async (f) =>
-          await f.svc.crud.create(f.svc.reports.store.serverWriter, {
-            repoPath: '/repo',
-            title: 'New work',
-            startNow: false,
-          }),
+          await withOperation(() =>
+            f.svc.crud.create(f.svc.reports.store.serverWriter, {
+              repoPath: '/repo',
+              title: 'New work',
+              startNow: false,
+            }),
+          ),
         (wire) => expect(wire).toMatchObject({ title: 'New work' }),
       ),
       // POD-6218: two earliest-admin lookups, one statement each (the row), not two: 13 -> 11.
