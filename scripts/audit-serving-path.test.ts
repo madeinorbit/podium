@@ -72,10 +72,8 @@ describe('the shipped objects have one serving tail', () => {
 })
 
 describe('the gate can say YES', () => {
-  it('every planted violation produces its OWN check', () => {
-    for (const probe of PROBES) {
-      expect(outcomesOf(probe.input), probe.name).toContain(probe.expect)
-    }
+  it.each(PROBES)('$name produces its own finding', (probe) => {
+    expect(outcomesOf(probe.input)).toContain(probe.expect)
   })
 
   it('and the real tree is spared', () => {
