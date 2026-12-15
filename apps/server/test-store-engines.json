@@ -440,6 +440,7 @@
     "apps/server/src/workspace-lifecycle.test.ts": "The workspace lifecycle (POD-8490): the suspension refusal at the write lock, the system write pass and provisioning run on both engines.",
     "apps/server/src/workspace-suspended-answer.test.ts": "A write refused by a suspension (POD-8490) answers 403 at tRPC and HTTP; the refusal is a real store write on both engines.",
     "apps/server/src/workspace-usage.test.ts": "Usage readings, upload reservations and the bounded measurement job must hold on SQLite and Postgres (POD-8505).",
-    "apps/server/src/write-contexts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard."
+    "apps/server/src/write-contexts.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/wsServer.daemon.test.ts": "Daemon admission, socket revocation and subsequent-frame refusal must hold on SQLite and Postgres (POD-8663)."
   }
 }

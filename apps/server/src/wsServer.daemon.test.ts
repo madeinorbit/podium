@@ -8,7 +8,6 @@ import { wireDaemonSocket } from './live/gateway/daemon-socket'
 import { SessionRegistry } from './live/relay'
 import { createInterruptCommand } from './modules/sessions/interrupt-command'
 import { captureLogs } from './test-support/capture-logs'
-import { settleLocalRefresh } from './test-support/local-refresh'
 import { openTestStore } from './test-support/open-test-store'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -593,8 +592,9 @@ describe('revoked daemon connection', () => {
     expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
     await reg.live.machines.revokeMachine(id)
-    await settleLocalRefresh(store)
-    expect(ws.terminate).toHaveBeenCalledOnce()
+    // PostgreSQL receives the post-commit notification asynchronously: settling its
+    // send does not mean the local refresh has received it. Observe the socket instead.
+    await vi.waitFor(() => expect(ws.terminate).toHaveBeenCalledOnce())
     await ws.emit(
       'message',
       frame({
