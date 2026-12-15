@@ -1779,7 +1779,15 @@ it('sends client hello and web/mobile URLs that deployed integer-only gates acce
 
 it('keeps receipt input through reconnect until the new attached controller acknowledges it', () => {
   vi.useFakeTimers()
-  const { hub, sockets } = multiSetup()
+  const sockets: FakeSocket[] = []
+  const hub = new SocketHub({
+    url: 'ws://x',
+    makeSocket: () => {
+      const socket = new FakeSocket()
+      sockets.push(socket)
+      return socket
+    },
+  })
   const id = asSessionId('s1')
   const conn = hub.attach(id)
   hub.connect()
