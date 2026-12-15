@@ -403,10 +403,12 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     )
     const codec = await store.database.installSecrets.codec()
     for (const key of SEALED_INSTALL_SECRET_KEYS) {
-      await expect(
-        store.database.installSecrets.open(key, installValues[key]),
-      ).rejects.toBeInstanceOf(SealedSecretUnavailableError)
-      expect(() => codec.open(key, installValues[key])).toThrow(SealedSecretUnavailableError)
+      const stored = installValues[key]
+      if (stored === undefined) throw new Error(`missing synthetic secret for ${key}`)
+      await expect(store.database.installSecrets.open(key, stored)).rejects.toBeInstanceOf(
+        SealedSecretUnavailableError,
+      )
+      expect(() => codec.open(key, stored)).toThrow(SealedSecretUnavailableError)
     }
     // The public anchor is intentionally outside the sealed vocabulary.
     expect(codec.open('updates.signingKeyAnchor', 'FAKE-public-anchor')).toBe('FAKE-public-anchor')
