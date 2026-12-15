@@ -33,6 +33,15 @@ describe('secret shapes on every edition', () => {
     ['GitHub personal', 'ghp_AbCd0123456789'],
     ['GitHub OAuth', 'gho_AbCd0123456789'],
     ['GitHub fine-grained', 'github_pat_0123_AbCd456'],
+    ['GitHub App installation', `ghs_${'A'.repeat(36)}`],
+    ['GitHub App user', 'ghu_AbCd0123456789'],
+    ['GitHub refresh', 'ghr_AbCd0123456789'],
+    ['GitLab personal', 'glpat-AbCd0123456789'],
+    ['Slack bot', 'xoxb-1234567890-1234567890-AbCd0123456789'],
+    ['Slack user', 'xoxp-1234567890-1234567890-AbCd0123456789'],
+    ['AWS access key', `AKIA${'A'.repeat(16)}`],
+    ['Google API key', `AIza${'A'.repeat(35)}`],
+    ['Linear API key', 'lin_api_AbCd0123456789'],
     ['Bearer', 'bEaReR abc-123.456+/=='],
     ['JWT', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMiJ9.signed_value'],
     ['PKCS8', '-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY-----'],
@@ -42,6 +51,47 @@ describe('secret shapes on every edition', () => {
     expect(scrubLogText(`before ${value} after ${value}`)).toBe(
       'before [redacted] after [redacted]',
     )
+    expect(scrubLogRecord(record({ msg: value, detail: value, nested: [{ value }] }))).toMatchObject({
+      msg: '[redacted]',
+      detail: '[redacted]',
+      nested: [{ value: '[redacted]' }],
+    })
+  })
+
+  it.each([
+    [
+      'https://x-access-token:short-password@git.example.com/repo.git',
+      'https://x-access-token:[redacted]@git.example.com/repo.git',
+    ],
+    [
+      'http://person:p%40ss%3Aword@example.com:8080/path?view=full#section',
+      'http://person:[redacted]@example.com:8080/path?view=full#section',
+    ],
+    ['ssh://git:short:password@git.example.com/repo.git', 'ssh://git:[redacted]@git.example.com/repo.git'],
+    ['//person:short-password@example.com/path', '//person:[redacted]@example.com/path'],
+    [
+      'https://x-access-token:ghs_AbCd0123456789@git.example.com/repo.git',
+      'https://x-access-token:[redacted]@git.example.com/repo.git',
+    ],
+  ])('removes the password from URL %s', (url, clean) => {
+    const message = `failed ${url} again ${url}`
+    expect(scrubLogText(message)).toBe(`failed ${clean} again ${clean}`)
+    expect(scrubLogText(clean)).toBe(clean)
+    expect(scrubLogRecord(record({ msg: message, nested: [{ url }] }))).toMatchObject({
+      msg: `failed ${clean} again ${clean}`,
+      nested: [{ url: clean }],
+    })
+  })
+
+  it('keeps URLs without passwords and does not match across URL paths or lines', () => {
+    const safe = [
+      'https://example.com:443/path',
+      'https://person@example.com/path',
+      'https://example.com/path:value@example.com',
+      'https://example.com:443/path@revision',
+      '//person:line\nbreak@example.com/path',
+    ].join(' ')
+    expect(scrubLogText(safe)).toBe(safe)
   })
 
   it.each([
