@@ -10,6 +10,7 @@
 import { createLogger } from '@podium/logger'
 import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
 import {
+  type MachineChallenge,
   type PeerHelloRejected,
   SIGN_IN_ENDED_CLOSE,
   WORKSPACE_CONNECTION_LIMIT_CLOSE,
@@ -53,7 +54,7 @@ import {
   type WsWorkspaceBinding,
   wireVersionRefusal,
 } from '../../gateway/client-upgrade'
-import { admitDaemonFrame } from '../../gateway/daemon-admission'
+import { admitDaemonFrame, createDaemonAdmissionProof } from '../../gateway/daemon-admission'
 import { DaemonFrameMeter } from '../../gateway/daemon-frame-meter'
 import {
   ACCEPT_PLAIN_DAEMON_LINKS,
@@ -173,6 +174,8 @@ export { CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS } from '../../gateway/workspace-s
 
 export interface WsTransportDeps {
   mode?: ServerMode
+  /** The installation named by a daemon's challenge, before any live composition is held. */
+  installationId?: string
   /** Matching deployment bootstrap advertised to incompatible daemons. */
   daemonInstallerUrl?: string
   /** The desktop stream of a live composition (registry state: one transport per composition). */
@@ -271,7 +274,7 @@ interface SocketData {
    * (4429), or its live load still running past the caller's wait (4503).
    */
   closeAtOpen?: { readonly code: number; readonly reason: string }
-  /** Records a refused first frame of a daemon socket for its caller (POD-8093). */
+  /** Records a refused daemon hello or key proof for its caller (POD-8093). */
   recordRefusal?: () => void
   /** A separate reservation held through the full handshake, including key proof. */
   releasePending?: () => void
@@ -281,8 +284,12 @@ interface SocketData {
   dataHold?: WorkspaceHold<DataComposition>
   /** Its hold on the live composition, once admitted. */
   liveHold?: WorkspaceHold<LiveComposition>
-  /** A daemon socket's frames while its first one is checked; undefined once wired. */
-  admission?: { queued: (string | Buffer)[] }
+  /** Frames wait in order through the hello and key proof; undefined once wired. */
+  admission?: {
+    queued: (string | Buffer)[]
+    checking: boolean
+    proof: PreparedDaemonAcceptor
+  }
   /**
    * An admitted daemon link's frame rate (POD-8459): frames past it wait here, in order. Absent
    * for a workspace held permanently.
@@ -464,6 +471,7 @@ export function attachWebSockets(
   }
   const pendingDaemons = new PendingDaemonAdmissions()
   let suspendedSerial = 0
+  let admissionSerial = 0
   /**
    * Whether the workspace has its limit of client sockets (or daemon links) open in this process
    * now (POD-8093). A workspace held permanently has no limit.
@@ -493,6 +501,7 @@ export function attachWebSockets(
   const wireDaemon = (
     native: NativeServerWebSocket<SocketData>,
     socket: NativeGatewaySocket,
+    challenge?: MachineChallenge,
   ): void => {
     const data = native.data
     const live = data.liveHold?.workspace
@@ -520,6 +529,7 @@ export function attachWebSockets(
       })
     }
     const admission = {
+      ...(challenge === undefined ? {} : { challenge }),
       established: (): boolean => {
         if (data.closed) return false
         if (live.sockets.closing) {
@@ -579,7 +589,7 @@ export function attachWebSockets(
     socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
   }
 
-  /** The read-only check of a daemon socket's first frame, then the live hold and the wiring. */
+  /** The read-only hello and proof, then the live hold and the wiring. */
   const admitDaemon = async (
     native: NativeServerWebSocket<SocketData>,
     socket: NativeGatewaySocket,
@@ -588,13 +598,31 @@ export function attachWebSockets(
     const data = native.data
     const dataHold = data.dataHold
     if (!dataHold) return
-    const verdict = await admitDaemonFrame(dataHold.workspace.store, first, now()).catch(
-      (error: unknown) => {
-        log.warn('a daemon handshake could not be checked', { err: error })
-        return undefined
-      },
-    )
+    const admission = data.admission
+    if (!admission) return
+    const verdict = await admitDaemonFrame(
+      dataHold.workspace.store,
+      first,
+      now(),
+      admission.proof,
+    ).catch((error: unknown) => {
+      log.warn('a daemon handshake could not be checked', { err: error })
+      return undefined
+    })
     if (data.closed) return
+    if (verdict?.admitted === false && verdict.reply.type === 'machineChallenge') {
+      // The unproven hello is never replayed into the live handshake. The proof, once checked,
+      // is replayed with this same challenge, so there is no second network round trip.
+      admission.queued.shift()
+      admission.checking = false
+      socket.send(JSON.stringify(verdict.reply))
+      const next = admission.queued[0]
+      if (!data.closed && next !== undefined && !admission.checking) {
+        admission.checking = true
+        void admitDaemon(native, socket, next)
+      }
+      return
+    }
     if (!verdict?.admitted) {
       data.recordRefusal?.()
       if (verdict) {
@@ -632,7 +660,7 @@ export function attachWebSockets(
     data.liveHold = liveHold
     const queued = data.admission?.queued ?? []
     data.admission = undefined
-    wireDaemon(native, socket)
+    wireDaemon(native, socket, verdict.challenge)
     // THE SAME FRAMES AGAIN: the full handshake runs on the registry (it redeems the code).
     for (const frame of queued) socket.emit('message', frame)
   }
@@ -745,7 +773,20 @@ export function attachWebSockets(
       // `open` wires NOTHING (design point 5): the socket waits for its first frame.
       admitting.add(socket)
       aliveDaemons.add(socket)
-      native.data.admission = { queued: [] }
+      const store = native.data.dataHold?.workspace.store
+      if (!store) {
+        socket.terminate()
+        return
+      }
+      native.data.admission = {
+        queued: [],
+        checking: false,
+        proof: createDaemonAdmissionProof(store, {
+          installationId: deps.installationId,
+          connectionId: `daemon-admission-${++admissionSerial}`,
+          ...(deps.mode === undefined ? {} : { mode: deps.mode }),
+        }),
+      }
       return
     }
     const live = native.data.liveHold?.workspace
@@ -832,7 +873,10 @@ export function attachWebSockets(
         socket.terminate()
         return
       }
-      if (admission.queued.length === 1) void admitDaemon(native, socket, message)
+      if (!admission.checking) {
+        admission.checking = true
+        void admitDaemon(native, socket, message)
+      }
       return
     }
     // OVER THE LINK'S FRAME RATE (POD-8459): held in order, and routed below when released.

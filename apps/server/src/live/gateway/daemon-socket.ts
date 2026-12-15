@@ -39,6 +39,7 @@ import {
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
   type HandshakeAcceptor,
+  type MachineChallenge,
   type MachinePrincipal,
   type MachineSupervisorControlMessage,
   MachineSupervisorMessage,
@@ -84,6 +85,8 @@ export const MAX_OPEN_AGENT_RELAY_BYTES = 16 * 1024 * 1024
 
 /** The socket plane reserves an authenticated link only after the handshake proves its peer. */
 export interface DaemonHandshakeAdmission {
+  /** Recheck this already-proven challenge on the live store without challenging again. */
+  readonly challenge?: MachineChallenge
   established(): boolean
   refused(): void
 }
@@ -219,9 +222,13 @@ export function wireDaemonSocket(
   const preparedAcceptor = createDaemonAcceptor({
     mode: registry.capabilities.mode,
     machines: registry.live.machines,
-    connectionId: `daemon-${nextDaemonConnectionId()}`,
+    connectionId: admission?.challenge?.connectionId ?? `daemon-${nextDaemonConnectionId()}`,
     verifyOnly: recoveryTransportOnly(registry),
   })
+  if (admission?.challenge) {
+    preparedAcceptor.challenged = true
+    preparedAcceptor.challenge = admission.challenge
+  }
   let acceptor: HandshakeAcceptor | undefined
   // FRAMES WAIT IN ONE ORDERED CHAIN until this socket's attach has landed (POD-8655). The
   // handshake reply goes out BEFORE the attach (it must be the first frame), and the attach can
@@ -615,8 +622,12 @@ export function wireMachineSocket(
   const acceptor = createMachineSupervisorAcceptor({
     mode: registry.capabilities.mode,
     machines: registry.live.machines,
-    connectionId: 'machine-' + nextDaemonConnectionId(),
+    connectionId: admission?.challenge?.connectionId ?? 'machine-' + nextDaemonConnectionId(),
   })
+  if (admission?.challenge) {
+    acceptor.challenged = true
+    acceptor.challenge = admission.challenge
+  }
   const sendEncoded = (message: unknown): void =>
     safeSendEncoded(ws, JSON.stringify(message), DAEMON_PLANE_LIVENESS.sendBufferLimitBytes)
   let resolved: HandshakeAcceptor | undefined

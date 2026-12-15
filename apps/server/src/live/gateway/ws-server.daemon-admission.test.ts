@@ -4,6 +4,7 @@ import {
   DAEMON_WIRE_VERSION,
   type MachineChallenge,
   machineHelloTranscript,
+  machineRotationTranscript,
 } from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair } from '@podium/runtime/signing'
@@ -74,6 +75,7 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
     hosts,
     { bindWorkspace: bindToRegistry(registry) },
     {
+      installationId: 'admission-installation',
       timers: { setInterval: () => 0, clearInterval: () => {} },
       limits: { clientSockets: 2, daemonLinks: options.daemonLinks ?? 2 },
       admission: { record: refusal },
@@ -142,7 +144,18 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
         },
       }),
     )
-  return { dial, open, prove, sockets, daemons, liveAcquire, dataAcquire, refusal, nativeServer }
+  return {
+    dial,
+    open,
+    prove,
+    key,
+    sockets,
+    daemons,
+    liveAcquire,
+    dataAcquire,
+    refusal,
+    nativeServer,
+  }
 }
 
 describe('daemon socket admission', () => {
@@ -179,8 +192,112 @@ describe('daemon socket admission', () => {
 })
 
 describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
+  it('refuses a wrong key before any live hold and reuses a valid challenge without another round trip', async () => {
+    const { open, prove, liveAcquire, refusal, daemons } = await start({ keypair: true })
+    const bad = await open(path)
+    bad.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
+    await vi.waitFor(() => expect(bad.sent[0]?.type).toBe('machineChallenge'))
+    expect(liveAcquire).not.toHaveBeenCalled()
+    prove(bad, bad.sent[0] as unknown as MachineChallenge, false)
+    await vi.waitFor(() => expect(bad.native.close).toHaveBeenCalledWith(1008, 'handshake refused'))
+    expect(liveAcquire).not.toHaveBeenCalled()
+    expect(refusal).toHaveBeenCalledTimes(1)
+    expect(daemons.size).toBe(0)
+    expect(bad.native.data.dataHold).toBeUndefined()
+
+    const good = await open(path, '192.0.2.2')
+    good.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
+    await vi.waitFor(() => expect(good.sent[0]?.type).toBe('machineChallenge'))
+    expect(liveAcquire).not.toHaveBeenCalled()
+    prove(good, good.sent[0] as unknown as MachineChallenge)
+    await vi.waitFor(() => expect(good.sent.some((f) => f.type === 'peerHelloOk')).toBe(true))
+    expect(liveAcquire).toHaveBeenCalledTimes(1)
+    expect(good.sent.filter((f) => f.type === 'machineChallenge')).toHaveLength(1)
+    expect(daemons.size).toBe(1)
+    good.native.close()
+  })
+
+  it('does not acquire live state if a socket closes during its read-only proof check', async () => {
+    const { open, prove, liveAcquire, refusal } = await start({ keypair: true })
+    let release!: () => void
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const verify = store!.machines.verifyMachineSignature.bind(store!.machines)
+    const proof = vi
+      .spyOn(store!.machines, 'verifyMachineSignature')
+      .mockImplementation(async (...args) => {
+        await waiting
+        return verify(...args)
+      })
+    const link = await open(path)
+    link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
+    await vi.waitFor(() => expect(link.sent[0]?.type).toBe('machineChallenge'))
+    prove(link, link.sent[0] as unknown as MachineChallenge)
+    await vi.waitFor(() => expect(proof).toHaveBeenCalled())
+    link.native.close()
+    release()
+    await vi.waitFor(() => expect(proof).toHaveResolved())
+    expect(liveAcquire).not.toHaveBeenCalled()
+    expect(refusal).not.toHaveBeenCalled()
+    expect(link.native.data.dataHold).toBeUndefined()
+  })
+
+  it.each([
+    true,
+    false,
+  ])('proves rotation read-only, then replaces the key live (existing key: %s)', async (keypair) => {
+    const { open, key, liveAcquire } = await start({ keypair })
+    const next = mintSigningKeyPair()
+    const publicKey = machinePublicKeyWire(next)
+    const rotate = vi.spyOn(store!.machines, 'rotateCredential')
+    const acquire = liveAcquire.getMockImplementation()!
+    liveAcquire.mockImplementation(async (...args) => {
+      expect(rotate).not.toHaveBeenCalled()
+      return acquire(...args)
+    })
+    const link = await open(path)
+    link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
+    await vi.waitFor(() => expect(link.sent[0]?.type).toBe('machineChallenge'))
+    const challenge = link.sent[0] as unknown as MachineChallenge
+    const transcript = machineRotationTranscript(challenge, publicKey, publicKey)
+    link.send(
+      hello({
+        kind: 'machineKey',
+        machineHint: MACHINE,
+        proof: {
+          nonce: challenge.nonce,
+          installationId: challenge.installationId,
+          connectionId: challenge.connectionId,
+          signature: signWithMachine(next, machineHelloTranscript(challenge)),
+        },
+        rotation: {
+          newKeyId: publicKey,
+          newPublicKey: publicKey,
+          newSignature: signWithMachine(next, transcript),
+          previous: keypair
+            ? {
+                kind: 'ed25519',
+                publicKey: machinePublicKeyWire(key),
+                signature: signWithMachine(key, transcript),
+              }
+            : { kind: 'bearer-hash', token: TOKEN },
+        },
+      }),
+    )
+    await vi.waitFor(() => expect(link.sent.some((f) => f.type === 'peerHelloOk')).toBe(true))
+    expect(liveAcquire).toHaveBeenCalledTimes(1)
+    expect(rotate).toHaveBeenCalledTimes(1)
+    expect(await store!.machines.credentialIncarnation(MACHINE)).toBe(publicKey)
+    expect(link.sent.filter((f) => f.type === 'machineChallenge')).toHaveLength(1)
+    link.native.close()
+  })
+
   it('keeps abandoned key challenges out of authenticated capacity and closes a refused proof', async () => {
-    const { open, prove, daemons, refusal } = await start({ keypair: true, daemonLinks: 1 })
+    const { open, prove, daemons, refusal, liveAcquire } = await start({
+      keypair: true,
+      daemonLinks: 1,
+    })
     const challenges = []
     for (let i = 0; i < 2; i++) {
       const link = await open(path)
@@ -189,6 +306,7 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
       challenges.push(link)
     }
     expect(daemons.size).toBe(0)
+    expect(liveAcquire).not.toHaveBeenCalled()
     const valid = await open(path)
     valid.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
     await vi.waitFor(() => expect(valid.sent[0]?.type).toBe('machineChallenge'))
@@ -217,14 +335,17 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
     expect(daemons.size).toBe(0)
   })
 
-  it('closes a pending proof when its workspace drains without revealing the workspace state', async () => {
-    const { open, sockets } = await start({ keypair: true })
+  it('reveals a draining workspace only after its pending machine proves its key', async () => {
+    const { open, prove, sockets, liveAcquire } = await start({ keypair: true })
     const link = await open(path)
     link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
     await vi.waitFor(() => expect(link.sent[0]?.type).toBe('machineChallenge'))
-    expect(sockets.pendingDaemons.size).toBe(1)
+    expect(sockets.pendingDaemons.size).toBe(0)
+    expect(liveAcquire).not.toHaveBeenCalled()
     sockets.endSockets('deleted')
-    expect(link.native.close).toHaveBeenCalledWith(4503, 'workspace_moved')
+    expect(link.native.close).not.toHaveBeenCalled()
+    prove(link, link.sent[0] as unknown as MachineChallenge)
+    await vi.waitFor(() => expect(link.native.close).toHaveBeenCalledWith(4503, 'workspace_moved'))
     expect(sockets.pendingDaemons.size).toBe(0)
     expect(sockets.counts().daemons).toBe(0)
   })

@@ -3,8 +3,23 @@
  * rows only, and refuses with the handshake's own refusal frame, before any live load.
  */
 import { asWorkspaceId } from '@podium/model'
+import {
+  DAEMON_WIRE_VERSION,
+  type MachineChallenge,
+  machineHelloTranscript,
+} from '@podium/protocol'
+import {
+  machinePublicKeyWire,
+  signWithMachine,
+  verifyWithMachineKey,
+} from '@podium/runtime/machine-credential'
+import { mintSigningKeyPair } from '@podium/runtime/signing'
 import { describe, expect, it } from 'vitest'
-import { admitDaemonFrame, type DaemonAdmissionStore } from './daemon-admission'
+import {
+  admitDaemonFrame,
+  createDaemonAdmissionProof,
+  type DaemonAdmissionStore,
+} from './daemon-admission'
 import {
   MAX_PENDING_DAEMONS_PER_ADDRESS,
   MAX_PENDING_DAEMONS_PER_WORKSPACE,
@@ -13,7 +28,10 @@ import {
 
 function storeWith(rows: {
   codes?: readonly string[]
-  machines?: Record<string, { revokedAt?: number | null; token?: string }>
+  machines?: Record<
+    string,
+    { revokedAt?: number | null; supersededBy?: string; token?: string; publicKey?: string }
+  >
 }): DaemonAdmissionStore & { reads: string[] } {
   const reads: string[] = []
   return {
@@ -28,17 +46,37 @@ function storeWith(rows: {
       getMachine: (async (id: string) => {
         reads.push(`machine:${id}`)
         const row = rows.machines?.[id]
-        return row ? { id, revokedAt: row.revokedAt ?? null } : undefined
+        return row
+          ? { id, revokedAt: row.revokedAt ?? null, supersededBy: row.supersededBy }
+          : undefined
       }) as never,
       getMachineByToken: (async (id: string, token: string) => {
         reads.push(`token:${id}`)
         return rows.machines?.[id]?.token === token ? { id } : undefined
       }) as never,
+      verifyMachineSignature: async (id, transcript, signature) => {
+        reads.push(`signature:${id}`)
+        const row = rows.machines?.[id]
+        return (
+          !!row?.publicKey &&
+          !row.revokedAt &&
+          verifyWithMachineKey(row.publicKey, transcript, signature)
+        )
+      },
     },
   }
 }
 
 const hello = (credential: unknown) => JSON.stringify({ type: 'peerHello', credential })
+const keyHello = (machineHint: string, proof?: unknown) =>
+  JSON.stringify({
+    type: 'peerHello',
+    v: DAEMON_WIRE_VERSION,
+    peerRole: 'machine',
+    caps: [],
+    claims: { machineId: machineHint, hostname: 'box' },
+    credential: { kind: 'machineKey', machineHint, ...(proof === undefined ? {} : { proof }) },
+  })
 
 describe('admitDaemonFrame', () => {
   it('admits a pairing code that exists, and refuses an unknown one with auth-failed', async () => {
@@ -53,16 +91,83 @@ describe('admitDaemonFrame', () => {
     expect(store.reads).toEqual(['code:good', 'code:bad'])
   })
 
-  it('admits an enrolled machine key and refuses an unknown or revoked machine', async () => {
-    const store = storeWith({ machines: { m1: {}, m2: { revokedAt: 1 } } })
-    const key = (machineHint: string) => hello({ kind: 'machineKey', machineHint })
-    expect(await admitDaemonFrame(store, key('m1'))).toEqual({ admitted: true })
-    for (const id of ['m2', 'm3']) {
-      expect(await admitDaemonFrame(store, key(id))).toMatchObject({
+  it.each([
+    'valid',
+    'wrong key',
+    'unknown',
+    'revoked',
+    'superseded',
+  ])('requires a nonce-bound key proof before admitting: %s', async (kind) => {
+    const key = mintSigningKeyPair()
+    const store = storeWith({
+      machines:
+        kind === 'unknown'
+          ? {}
+          : {
+              m1: {
+                publicKey: machinePublicKeyWire(key),
+                ...(kind === 'revoked' ? { revokedAt: 1 } : {}),
+                ...(kind === 'superseded' ? { supersededBy: 'm2' } : {}),
+              },
+            },
+    })
+    const proof = createDaemonAdmissionProof(store, {
+      installationId: 'install',
+      connectionId: 'connection',
+    })
+    const initial = await admitDaemonFrame(store, keyHello('m1'), Date.now(), proof)
+    expect(initial).toMatchObject({ admitted: false, reply: { type: 'machineChallenge' } })
+    expect(store.reads).toEqual([])
+    const challenge = (initial as { reply: MachineChallenge }).reply
+    const result = await admitDaemonFrame(
+      store,
+      keyHello('m1', {
+        nonce: challenge.nonce,
+        installationId: challenge.installationId,
+        connectionId: challenge.connectionId,
+        signature: signWithMachine(
+          kind === 'wrong key' ? mintSigningKeyPair() : key,
+          machineHelloTranscript(challenge),
+        ),
+      }),
+      Date.now(),
+      proof,
+    )
+    expect(result).toMatchObject(
+      kind === 'valid'
+        ? { admitted: true, challenge }
+        : { admitted: false, reply: { reason: 'auth-failed' } },
+    )
+    expect(store.reads).toEqual(
+      kind === 'valid' || kind === 'wrong key' ? ['machine:m1', 'signature:m1'] : ['machine:m1'],
+    )
+  })
+
+  it('never admits a bare machine id without socket proof state', async () => {
+    const store = storeWith({ machines: { m1: {} } })
+    expect(await admitDaemonFrame(store, keyHello('m1'))).toMatchObject({
+      admitted: false,
+      reply: { reason: 'auth-failed' },
+    })
+    expect(store.reads).toEqual([])
+  })
+
+  it('does not switch to a different credential after issuing a key challenge', async () => {
+    const store = storeWith({ codes: ['good'], machines: { m1: { token: 't1' } } })
+    const proof = createDaemonAdmissionProof(store, {
+      installationId: 'install',
+      connectionId: 'connection',
+    })
+    await admitDaemonFrame(store, keyHello('m1'), Date.now(), proof)
+    for (const credential of [
+      { kind: 'pairCode', code: 'good' },
+      { kind: 'machineToken', machineHint: 'm1', token: 't1' },
+    ])
+      expect(await admitDaemonFrame(store, hello(credential), Date.now(), proof)).toMatchObject({
         admitted: false,
         reply: { reason: 'auth-failed' },
       })
-    }
+    expect(store.reads).toEqual([])
   })
 
   it('checks a machine token against its machine', async () => {

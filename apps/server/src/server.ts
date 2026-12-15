@@ -2657,6 +2657,7 @@ async function bootServer(
           // link is judged from the same facts sign-in reads (credential management §8).
           {
             mode: capabilities.mode,
+            installationId: installationIdentity.installationId,
             allowedOrigins,
             ...(daemonRelease ? { daemonInstallerUrl: daemonRelease.installerUrl } : {}),
             onOriginRefused: reportOriginRefusal,
