@@ -45,7 +45,7 @@ describe('a server started on a Postgres URL', () => {
     process.env[DATABASE_URL_ENV] = database.url
     // A configured install, so the data plane serves (readiness reads the mode).
     process.env.PODIUM_MODE = 'all-in-one'
-    server = await startServer({ port: 0 })
+    server = await startServer({ port: 0, apiAndMachineInOneProcessForTests: true })
     // The host's daemon, in process: a session is created on an assigned, online machine.
     await attachHostDaemon(server.registry)
     trpc = createTRPCClient<AppRouter>({
