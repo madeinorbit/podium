@@ -16,9 +16,12 @@ if (!process.send) throw new Error('Core test process requires an IPC parent')
 process.once('disconnect', () => process.exit(1))
 addSink(createConsoleSink({ minLevel: 'info' }))
 
+const selfHosted = process.env.PODIUM_CORE_TEST_SELF_HOSTED === '1'
 const handle = (await startServerProcess({
   port: 0,
-  mode: process.env.PODIUM_CORE_TEST_SELF_HOSTED === '1' ? 'self-hosted' : 'hosted',
+  mode: selfHosted ? 'self-hosted' : 'hosted',
+  // Match the writer fixture: this cluster uses each workspace's self-built identity core.
+  ...(selfHosted ? {} : { identityWithoutSeamForTests: true as const }),
   trustedProxyHops: 1,
   roles: ['sync'],
 })) as SyncProcessHandle
