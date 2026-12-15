@@ -519,6 +519,42 @@ describe('WorkspaceHost: a live host over a data host', () => {
     }
   })
 
+  it('keeps a live load running when its data load outlasts the caller wait', async () => {
+    const clock = new ManualClock()
+    const world = timedWorld(clock, 100)
+    const data = new WorkspaceHost<Fake>({ ...world.options, loadWaitMs: 40 })
+    const live = new WorkspaceHost<LiveFake>({
+      clock,
+      loadWaitMs: 40,
+      exists: async () => true,
+      compose: async (id) => {
+        const hold = await data.acquire(id, 'live')
+        return {
+          id,
+          data: hold.workspace,
+          close: async () => hold.release({ linger: false }),
+        }
+      },
+    })
+    const waiting = live.acquire(A, 'client-socket').catch((error: unknown) => error)
+    try {
+      await clock.advance(40)
+      expect(await waiting).toMatchObject({ code: 'workspace_loading' })
+      expect(live.counts()).toMatchObject({ loading: 1, loads: 0 })
+      await clock.advance(60)
+      const retry = await live.acquire(A, 'client-socket')
+      expect(retry.workspace.data.id).toBe(A)
+      expect(world.composedTimes.get(A)).toBe(1)
+      expect(live.counts()).toMatchObject({ loading: 0, loaded: 1, loads: 1 })
+      expect(data.counts().refusals.workspace_loading).toBeUndefined()
+      retry.release({ linger: false })
+    } finally {
+      await clock.advance(100)
+      await live.close()
+      await data.close()
+    }
+  })
+
   it('knows nothing of roles, the registry or the store (its imports)', () => {
     const source = readFileSync(new URL('./workspace-host.ts', import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^import .* from '([^']+)'/gm)].map((match) => match[1])
