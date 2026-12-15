@@ -112,7 +112,10 @@ for (const [build, factory] of [
   })
 
   describe(`Postgres reserved batches (${build})`, () => {
-    it.each(['fatal', 'socket'] as const)('keeps a dying connection out of the pool after %s and an old release away from its successor', async (ending) => {
+    it.each([
+      'fatal',
+      'socket',
+    ] as const)('keeps a dying connection out of the pool after %s and an old release away from its successor', async (ending) => {
       const sockets: { socket: Socket; writes: Buffer[] }[] = []
       const sql = factory('postgres://test:test@localhost/test', {
         max: 1,
@@ -158,9 +161,14 @@ for (const [build, factory] of [
           header.writeUInt32BE(body.length + 4, 1)
           peer.socket.emit('data', Buffer.concat([header, body]))
         } else {
-          peer.socket.emit('error', Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }))
+          peer.socket.emit(
+            'error',
+            Object.assign(new Error('socket reset'), { code: 'ECONNRESET' }),
+          )
         }
-        await expect(query).rejects.toMatchObject({ code: ending === 'fatal' ? '57P01' : 'ECONNRESET' })
+        await expect(query).rejects.toMatchObject({
+          code: ending === 'fatal' ? '57P01' : 'ECONNRESET',
+        })
         first.release()
         let nextGranted = false
         const nextReservation = sql.reserve().then((reserved) => {

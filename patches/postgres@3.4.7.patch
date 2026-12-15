@@ -51,6 +51,79 @@ diff --git a/cjs/src/connection.js b/cjs/src/connection.js
      query && query.retried
        ? errored(query.retried)
        : query && query.prepared && retryRoutines.has(error.routine)
+diff --git a/cjs/src/index.js b/cjs/src/index.js
+--- a/cjs/src/index.js
++++ b/cjs/src/index.js
+@@ -205,19 +205,28 @@
+     const c = open.length
+       ? open.shift()
+       : await new Promise((resolve, reject) => {
+-        const query = { reserve: resolve, reject }
++        const query = { reserve: resolve, reject: error => {
++          queries.remove(query)
++          reject(error)
++        } }
+         queries.push(query)
+         closed.length && connect(closed.shift(), query)
+       })
+ 
+     move(c, reserved)
+-    c.reserved = () => queue.length
++    const reservation = c.reserved = () => queue.length
+       ? c.execute(queue.shift())
+       : move(c, reserved)
+-    c.reserved.release = true
++    reservation.release = true
++    reservation.reject = err => {
++      while (queue.length)
++        queue.shift().reject(err)
++    }
+ 
+     const sql = Sql(handler)
+     sql.release = () => {
++      if (c.reserved !== reservation || c.dead)
++        return
+       c.reserved = null
+       onopen(c)
+     }
+@@ -302,6 +311,10 @@
+       c.reserved = () => queries.length
+         ? c.execute(queries.shift())
+         : move(c, reserved)
++      c.reserved.reject = err => {
++        while (queries.length)
++          queries.shift().reject(err)
++      }
+     }
+   }
+ 
+@@ -420,10 +433,14 @@
+ 
+   function onclose(c, e) {
+     move(c, closed)
++    c.reserved && c.reserved.reject(e)
+     c.reserved = null
+     c.onclose && (c.onclose(e), c.onclose = null)
+     options.onclose && options.onclose(c.id)
+-    queries.length && connect(c, queries.shift())
++    if (queries.length) {
++      const query = queries.peek()
++      connect(c, query.reserve ? query : queries.shift())
++    }
+   }
+ }
+ 
+diff --git a/cjs/src/queue.js b/cjs/src/queue.js
+--- a/cjs/src/queue.js
++++ b/cjs/src/queue.js
+@@ -8,6 +8,7 @@
+     get length() {
+       return xs.length - index
+     },
++    peek: () => xs[index],
+     remove: (x) => {
+       const index = xs.indexOf(x)
+       return index === -1
 diff --git a/src/connection.js b/src/connection.js
 --- a/src/connection.js
 +++ b/src/connection.js
@@ -104,54 +177,20 @@ diff --git a/src/connection.js b/src/connection.js
      query && query.retried
        ? errored(query.retried)
        : query && query.prepared && retryRoutines.has(error.routine)
-diff --git a/cjs/src/index.js b/cjs/src/index.js
---- a/cjs/src/index.js
-+++ b/cjs/src/index.js
-@@ -211,13 +211,19 @@
-       })
- 
-     move(c, reserved)
--    c.reserved = () => queue.length
-+    const reservation = c.reserved = () => queue.length
-       ? c.execute(queue.shift())
-       : move(c, reserved)
--    c.reserved.release = true
-+    reservation.release = true
-+    reservation.reject = err => {
-+      while (queue.length)
-+        queue.shift().reject(err)
-+    }
- 
-     const sql = Sql(handler)
-     sql.release = () => {
-+      if (c.reserved !== reservation || c.dead)
-+        return
-       c.reserved = null
-       onopen(c)
-     }
-@@ -302,6 +308,10 @@
-       c.reserved = () => queries.length
-         ? c.execute(queries.shift())
-         : move(c, reserved)
-+      c.reserved.reject = err => {
-+        while (queries.length)
-+          queries.shift().reject(err)
-+      }
-     }
-   }
- 
-@@ -420,6 +430,7 @@
- 
-   function onclose(c, e) {
-     move(c, closed)
-+    c.reserved && c.reserved.reject(e)
-     c.reserved = null
-     c.onclose && (c.onclose(e), c.onclose = null)
-     options.onclose && options.onclose(c.id)
 diff --git a/src/index.js b/src/index.js
 --- a/src/index.js
 +++ b/src/index.js
-@@ -211,13 +211,19 @@
+@@ -205,19 +205,28 @@
+     const c = open.length
+       ? open.shift()
+       : await new Promise((resolve, reject) => {
+-        const query = { reserve: resolve, reject }
++        const query = { reserve: resolve, reject: error => {
++          queries.remove(query)
++          reject(error)
++        } }
+         queries.push(query)
+         closed.length && connect(closed.shift(), query)
        })
  
      move(c, reserved)
@@ -173,7 +212,7 @@ diff --git a/src/index.js b/src/index.js
        c.reserved = null
        onopen(c)
      }
-@@ -302,6 +308,10 @@
+@@ -302,6 +311,10 @@
        c.reserved = () => queries.length
          ? c.execute(queries.shift())
          : move(c, reserved)
@@ -184,7 +223,7 @@ diff --git a/src/index.js b/src/index.js
      }
    }
  
-@@ -420,6 +430,7 @@
+@@ -420,10 +433,14 @@
  
    function onclose(c, e) {
      move(c, closed)
@@ -192,3 +231,22 @@ diff --git a/src/index.js b/src/index.js
      c.reserved = null
      c.onclose && (c.onclose(e), c.onclose = null)
      options.onclose && options.onclose(c.id)
+-    queries.length && connect(c, queries.shift())
++    if (queries.length) {
++      const query = queries.peek()
++      connect(c, query.reserve ? query : queries.shift())
++    }
+   }
+ }
+ 
+diff --git a/src/queue.js b/src/queue.js
+--- a/src/queue.js
++++ b/src/queue.js
+@@ -8,6 +8,7 @@
+     get length() {
+       return xs.length - index
+     },
++    peek: () => xs[index],
+     remove: (x) => {
+       const index = xs.indexOf(x)
+       return index === -1
