@@ -663,6 +663,15 @@ describe('a link that drops', () => {
     const command = await nextRunCommand(o.daemon, id)
     await bind(o, id)
     await waitFor(async () => (await statusOf(o, id)) === 'live', 'the bind')
+    // Exercise an explicit follower consumer at the run-end seam (POD-8283).
+    const run = o.reg.live.sessions.sessionRun
+    const followUp = run.followUp.bind(run)
+    const following = vi
+      .spyOn(run, 'followUp')
+      .mockImplementation(async (ended) => {
+        await o.reg.sessionFollower.catchUp(ended.sessionId)
+        await followUp(ended)
+      })
     o.reg.gateway.detachDaemon(o.machineId)
     await pause(20)
     await o.reg.gateway.attachDaemon(o.machineId, (m) => o.daemon.push(m), [
@@ -677,6 +686,8 @@ describe('a link that drops', () => {
       state: 'succeeded',
       result: { cwd: '/p' },
     } as never)
+    await waitFor(() => following.mock.calls.length > 0, 'the run-end follower catch-up')
+    await following.mock.results[0]!.value
     await waitFor(async () => {
       const after = await lifecycleOf(o, id)
       return after.observedRevision === after.revision
@@ -684,6 +695,7 @@ describe('a link that drops', () => {
     expect((await getMachineCommand(o.store, command.id))?.state).toBe('succeeded')
     expect(await statusOf(o, id)).toBe('live')
     expect((await lifecycleOf(o, id)).failure).toBeNull()
+    following.mockRestore()
   })
 })
 
