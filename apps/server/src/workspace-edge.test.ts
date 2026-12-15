@@ -18,6 +18,7 @@ import {
   WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
+import { createTRPCUntypedClient, httpBatchLink } from '@trpc/client'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -355,6 +356,25 @@ describe('hosted edge, two workspaces in one database', () => {
       })
       expect(overflow.headers.get('retry-after')).toBe('1')
       expect(await overflow.json()).toMatchObject({ error: 'workspace_http_limit' })
+      const client = createTRPCUntypedClient({
+        links: [
+          httpBatchLink({
+            url: `${ORIGIN}/trpc`,
+            fetch: (input, init) =>
+              hono.request(String(input), {
+                ...init,
+                headers: {
+                  ...Object.fromEntries(new Headers(init?.headers)),
+                  'Podium-Workspace-Id': 'ws_a',
+                  cookie: aliceCookie,
+                },
+              }),
+          }),
+        ],
+      })
+      await expect(client.query('probe')).rejects.toMatchObject({
+        message: 'Unable to transform response from server',
+      })
       const other = await send('ws_b')
       expect(other.status).toBe(200)
       expect(await other.json()).toEqual({ workspace: 'ws_b' })
