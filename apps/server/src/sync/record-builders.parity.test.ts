@@ -183,8 +183,10 @@ async function parityOf(
 describe('record builders (POD-6763)', () => {
   it('registers every record kind once', () => {
     const kinds = serverRecordBuilders().kinds()
-    expect(kinds).toHaveLength(39)
-    expect(new Set(kinds).size).toBe(39)
+    // The shipOrder and shipLane builders were removed with the shipper. The
+    // later cloudMachine addition leaves 37; declaration membership is checked below.
+    expect(kinds).toHaveLength(37)
+    expect(new Set(kinds).size).toBe(37)
     expect(
       () => new RecordBuilderRegistry([...DATABASE_ONLY_BUILDERS, DATABASE_ONLY_BUILDERS[0]!]),
     ).toThrow(/already registered/)
