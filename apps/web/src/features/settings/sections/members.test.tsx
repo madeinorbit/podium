@@ -767,23 +767,44 @@ test('an admin sees open support grants with their expiry and ends one at once',
   await screen.findByRole('button', { name: 'Let Podium support in' })
 })
 
-test('letting support in asks how long, and confirms with the password', async () => {
+test.each([
+  1,
+  2,
+])('letting support in uses valid selector groups and confirms with the password (%s staff)', async (staffCount) => {
   const fetchMock = mockApi({
     support: {
-      staff: [{ accountId: 'acct_staff', label: 'Podium support' }],
+      staff: [
+        { accountId: 'acct_staff', label: 'Podium support' },
+        { accountId: 'acct_oncall', label: 'Podium on-call' },
+      ].slice(0, staffCount),
       hours: [4, 24, 72],
       grants: [],
     },
   })
   render(<MembersSection />)
   fireEvent.click(await screen.findByRole('button', { name: 'Let Podium support in' }))
-  fireEvent.click(screen.getByRole('button', { name: '72 hours' }))
-  // One staff account: there is nobody to choose.
-  expect(screen.queryByRole('group', { name: 'Who' })).toBeNull()
+  const confirmation = within(screen.getByRole('form', { name: 'Let support in' }))
+  const duration = confirmation.getByRole('group', { name: 'How long' })
+  expect(duration.closest('p')).toBeNull()
+  expect(
+    within(duration).getByRole('button', { name: '24 hours' }).getAttribute('aria-pressed'),
+  ).toBe('true')
+  fireEvent.click(within(duration).getByRole('button', { name: '72 hours' }))
+  if (staffCount > 1) {
+    const who = confirmation.getByRole('group', { name: 'Who' })
+    expect(who.closest('p')).toBeNull()
+    fireEvent.click(within(who).getByRole('button', { name: 'Podium on-call' }))
+  } else {
+    expect(confirmation.queryByRole('group', { name: 'Who' })).toBeNull()
+  }
   fireEvent.change(screen.getByLabelText('Your password'), { target: { value: 'pw' } })
   fireEvent.click(screen.getByRole('button', { name: 'Let support in' }))
   await waitFor(() => {
     const granted = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/support/grant'))
-    expect(JSON.parse(String(granted?.[1]?.body))).toEqual({ hours: 72, current: 'pw' })
+    expect(JSON.parse(String(granted?.[1]?.body))).toEqual({
+      hours: 72,
+      current: 'pw',
+      ...(staffCount > 1 ? { accountId: 'acct_oncall' } : {}),
+    })
   })
 })
