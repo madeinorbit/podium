@@ -126,7 +126,7 @@ describe('a plan member limit', () => {
     expect(await seats(identity)).toBe(limit)
   })
 
-  it('a removed member invited again takes a seat again', async () => {
+  it('a returning member takes a seat under a fresh identity', async () => {
     let limit: number | null = null
     const { identity } = await open(async () => limit)
     const bob = await addMember(identity, 'bob')
@@ -137,7 +137,6 @@ describe('a plan member limit', () => {
         actor: HOST,
         role: 'member',
         email: 'bob@example.com',
-        memberId: bob,
       }),
     )
     expect(refused.code).toBe('plan-limit')
@@ -146,9 +145,13 @@ describe('a plan member limit', () => {
       actor: HOST,
       role: 'member',
       email: 'bob@example.com',
-      memberId: bob,
     })
     expect(back.membership.status).toBe('invited')
+    expect(back.membership.memberId).not.toBe(bob)
+    expect((await identity.memberships.list()).find((m) => m.memberId === bob)?.status).toBe(
+      'removed',
+    )
+    expect(await seats(identity)).toBe(limit)
   })
 
   it('enabling a disabled member is refused when the seats are taken in the meantime', async () => {
