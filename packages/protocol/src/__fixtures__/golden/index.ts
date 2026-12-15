@@ -55,6 +55,7 @@ import sessionRun from './session-run.json' with { type: 'json' }
 import sessionTitle from './session-title.json' with { type: 'json' }
 import sync from './sync.json' with { type: 'json' }
 import terminal from './terminal.json' with { type: 'json' }
+import terminalInput from './terminal-input.json' with { type: 'json' }
 import topics from './topics.json' with { type: 'json' }
 import transcript from './transcript.json' with { type: 'json' }
 import uninstall from './uninstall.json' with { type: 'json' }
@@ -117,6 +118,7 @@ export const GOLDEN: Record<string, unknown> = {
   'session-title': sessionTitle,
   sync: sync,
   terminal: terminal,
+  'terminal-input': terminalInput,
   topics: topics,
   transcript: transcript,
   uninstall: uninstall,

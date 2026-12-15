@@ -62,12 +62,16 @@
       "wire": {
         "v": 1,
         "type": "ptyInput",
-        "sessionId": "sessionId"
+        "sessionId": "sessionId",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\"}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"input.stream\",\"seq\":1}}"
     },
     {
       "schema": "ClientPtyInputMetadata",
@@ -75,12 +79,16 @@
       "wire": {
         "v": 1,
         "type": "ptyInput",
-        "sessionId": "sessionId"
+        "sessionId": "sessionId",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\"}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"input.stream\",\"seq\":1}}"
     },
     {
       "schema": "DaemonPtyInputMetadata",
@@ -89,12 +97,17 @@
         "v": 1,
         "type": "ptyInput",
         "sessionId": "sessionId",
-        "inputOrigin": "human"
+        "inputOrigin": "human",
+        "input": {
+          "stream": "fixture",
+          "seq": 1,
+          "clientId": "connection"
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"inputOrigin\":\"human\"}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"fixture\",\"seq\":1,\"clientId\":\"connection\"},\"inputOrigin\":\"human\"}"
     },
     {
       "schema": "DaemonPtyInputMetadata",
@@ -104,18 +117,16 @@
         "type": "ptyInput",
         "sessionId": "sessionId",
         "inputOrigin": "human",
-        "attribution": {
-          "actor": {
-            "kind": "user",
-            "id": "attribution.actor.id"
-          },
-          "onBehalfOf": "attribution.onBehalfOf"
+        "input": {
+          "stream": "fixture",
+          "seq": 1,
+          "clientId": "connection"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"inputOrigin\":\"human\",\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"fixture\",\"seq\":1,\"clientId\":\"connection\"},\"inputOrigin\":\"human\"}"
     },
     {
       "schema": "DaemonPtyInputMetadata",
@@ -125,18 +136,16 @@
         "type": "ptyInput",
         "sessionId": "sessionId",
         "inputOrigin": "controller",
-        "attribution": {
-          "actor": {
-            "kind": "agent",
-            "id": "attribution.actor.id"
-          },
-          "onBehalfOf": "attribution.onBehalfOf"
+        "input": {
+          "stream": "fixture",
+          "seq": 1,
+          "clientId": "connection"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"inputOrigin\":\"controller\",\"attribution\":{\"actor\":{\"kind\":\"agent\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"fixture\",\"seq\":1,\"clientId\":\"connection\"},\"inputOrigin\":\"controller\"}"
     },
     {
       "schema": "DaemonPtyInputMetadata",
@@ -146,18 +155,16 @@
         "type": "ptyInput",
         "sessionId": "sessionId",
         "inputOrigin": "steward",
-        "attribution": {
-          "actor": {
-            "kind": "machine",
-            "id": "attribution.actor.id"
-          },
-          "onBehalfOf": "attribution.onBehalfOf"
+        "input": {
+          "stream": "fixture",
+          "seq": 1,
+          "clientId": "connection"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"inputOrigin\":\"steward\",\"attribution\":{\"actor\":{\"kind\":\"machine\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"fixture\",\"seq\":1,\"clientId\":\"connection\"},\"inputOrigin\":\"steward\"}"
     },
     {
       "schema": "DaemonPtyInputMetadata",
@@ -167,18 +174,16 @@
         "type": "ptyInput",
         "sessionId": "sessionId",
         "inputOrigin": "mail",
-        "attribution": {
-          "actor": {
-            "kind": "system",
-            "job": "attribution.actor.job"
-          },
-          "onBehalfOf": "attribution.onBehalfOf"
+        "input": {
+          "stream": "fixture",
+          "seq": 1,
+          "clientId": "connection"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"inputOrigin\":\"mail\",\"attribution\":{\"actor\":{\"kind\":\"system\",\"job\":\"attribution.actor.job\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"v\":1,\"type\":\"ptyInput\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"fixture\",\"seq\":1,\"clientId\":\"connection\"},\"inputOrigin\":\"mail\"}"
     },
     {
       "schema": "DaemonPtyOutputMetadata",

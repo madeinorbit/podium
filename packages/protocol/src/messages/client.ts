@@ -12,10 +12,10 @@ import { TopicSubscribeMessage, TopicUnsubscribeMessage } from '../planes/topics
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
 import {
   AttachMessage,
+  ClientInputMessage,
   DetachMessage,
   DraftEditMessage,
   HelloMessage,
-  ClientInputMessage,
   PingMessage,
   PresenceMessage,
   RedrawRequestMessage,

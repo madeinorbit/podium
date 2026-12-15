@@ -1,4 +1,3 @@
-import { TerminalInputQueue } from '../../../../../packages/client-core/src/socket-transport/terminal-input-queue'
 /**
  * THE LOAD DRIVER OF THE MANY-WORKSPACE HARNESS (POD-8183; design POD-8084, task 8a, DESIGN 3).
  *
@@ -57,6 +56,7 @@ import {
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
+import { TerminalInputQueue } from '../../../../../packages/client-core/src/socket-transport/terminal-input-queue'
 import type { AppRouter } from '../../router'
 import { WORKSPACE_ID_HEADER, WORKSPACE_QUERY } from '../../workspace-edge'
 import { fixtureInventory } from '../daemon-inventory'
@@ -819,11 +819,24 @@ export class FakeClient {
   private controllerId: string | null = null
   private readonly inputQueue = new TerminalInputQueue({
     ready: () => this.attached && this.controllerId === this.clientId,
-    refused: () => { throw new Error('terminal input refused') },
+    refused: () => {
+      throw new Error('terminal input refused')
+    },
     send: ({ data, input }) => {
       const bytes = Buffer.from(data, 'utf8')
-      if (this.binaryInput) this.socket?.send(encodeBinaryEnvelope({ v: 1, type: 'ptyInput', sessionId: this.sessionId, input }, bytes))
-      else this.socket?.send(JSON.stringify({ type: 'input', sessionId: this.sessionId, data: bytes.toString('base64'), input }))
+      if (this.binaryInput)
+        this.socket?.send(
+          encodeBinaryEnvelope({ v: 1, type: 'ptyInput', sessionId: this.sessionId, input }, bytes),
+        )
+      else
+        this.socket?.send(
+          JSON.stringify({
+            type: 'input',
+            sessionId: this.sessionId,
+            data: bytes.toString('base64'),
+            input,
+          }),
+        )
     },
   })
 
@@ -938,7 +951,8 @@ export class FakeClient {
             this.controllerId = typeof frame.controllerId === 'string' ? frame.controllerId : null
             this.inputQueue.flush()
           }
-          if (frame.type === 'terminalInputResult') this.inputQueue.result(TerminalInputResultMessage.parse(frame))
+          if (frame.type === 'terminalInputResult')
+            this.inputQueue.result(TerminalInputResultMessage.parse(frame))
         }
         log.push(frame)
       } catch {

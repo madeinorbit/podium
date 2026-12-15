@@ -66,7 +66,8 @@ describe('binary envelope v1', () => {
       v: 1,
       type: 'ptyInput',
       sessionId: clientMetadata.sessionId,
-      inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
+      inputOrigin: 'human',
+      input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
     }
     const daemon = decodeEnvelope(
       encodeBinaryEnvelope(daemonMetadata, payload),

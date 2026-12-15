@@ -87,14 +87,29 @@ function setup() {
 const b64 = (s: string): string => btoa(s)
 const b64Bytes = (...bytes: number[]): string => btoa(String.fromCharCode(...bytes))
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)
-const inputAttached = (socket: FakeSocket, controllerId = 'c0') => socket.recv({ type: 'attached', sessionId: asSessionId('s1'), controllerId, geometry: { cols: 80, rows: 24 }, epoch: 1 })
+const inputAttached = (socket: FakeSocket, controllerId = 'c0') =>
+  socket.recv({
+    type: 'attached',
+    sessionId: asSessionId('s1'),
+    controllerId,
+    geometry: { cols: 80, rows: 24 },
+    epoch: 1,
+  })
 const acceptInputs = (socket: FakeSocket | BinaryInputSocket) => {
-  const messages = socket instanceof BinaryInputSocket
-    ? socket.binarySent.map((frame) => decodeBinaryEnvelope(frame, ClientPtyInputMetadata).metadata)
-    : socket.parsed().filter((msg) => msg.type === 'input')
-  for (const msg of messages) socket.recv({ type: 'terminalInputResult', sessionId: asSessionId('s1'), input: msg.input as { stream: string; seq: number }, outcome: 'accepted' })
+  const messages =
+    socket instanceof BinaryInputSocket
+      ? socket.binarySent.map(
+          (frame) => decodeBinaryEnvelope(frame, ClientPtyInputMetadata).metadata,
+        )
+      : socket.parsed().filter((msg) => msg.type === 'input')
+  for (const msg of messages)
+    socket.recv({
+      type: 'terminalInputResult',
+      sessionId: asSessionId('s1'),
+      input: msg.input as { stream: string; seq: number },
+      outcome: 'accepted',
+    })
 }
-
 
 describe('SocketHub', () => {
   it('asks /client for the cap and the wire version, never with a feed position (POD-7768)', () => {
@@ -216,7 +231,10 @@ describe('SocketHub', () => {
     inputAttached(sock)
     const inputs = [beforeAck, '\u0000\u001b[200~é💩', 'paste\nblock', '\r']
     acceptInputs(sock)
-    for (const input of inputs.slice(1)) { conn.sendInput(input); acceptInputs(sock) }
+    for (const input of inputs.slice(1)) {
+      conn.sendInput(input)
+      acceptInputs(sock)
+    }
 
     expect(sock.binarySent).toHaveLength(inputs.length)
     const decoded = sock.binarySent.map((frame) =>
@@ -519,7 +537,12 @@ describe('SessionConnection (hub-backed)', () => {
     conn.requestControl()
     conn.redraw()
     const sent = sock.parsed()
-    expect(sent).toContainEqual({ type: 'input', sessionId: 's1', data: b64('x'), input: expect.any(Object) })
+    expect(sent).toContainEqual({
+      type: 'input',
+      sessionId: 's1',
+      data: b64('x'),
+      input: expect.any(Object),
+    })
     // No `seq`: one ordered socket needs no watermark (POD-3190 rev 3).
     expect(sent).toContainEqual({
       type: 'viewportRequest',

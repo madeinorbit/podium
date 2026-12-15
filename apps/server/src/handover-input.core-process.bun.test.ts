@@ -8,10 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import {
-  CAP_SYNC_HTTP_V1,
-  CAP_TERMINAL_INPUT_BINARY_V1,
-} from '@podium/protocol'
+import { CAP_SYNC_HTTP_V1, CAP_TERMINAL_INPUT_BINARY_V1 } from '@podium/protocol'
 import WebSocket from 'ws'
 import {
   type SessionConnection,

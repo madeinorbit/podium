@@ -289,6 +289,123 @@
       "encoded": "{\"type\":\"bind\",\"sessionId\":\"sessionId\",\"cmd\":\"cmd\",\"cwd\":\"cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"driverId\",\"requestedDriverId\":\"requestedDriverId\",\"configureFields\":[\"configureFields[0]\"],\"attachKinds\":[\"engine\"],\"observerGeneration\":1}"
     },
     {
+      "schema": "ClientInputMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "input",
+        "sessionId": "sessionId",
+        "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":1}}"
+    },
+    {
+      "schema": "ClientInputMessage",
+      "variant": "full/arm0",
+      "wire": {
+        "type": "input",
+        "sessionId": "sessionId",
+        "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        },
+        "inputOrigin": "human",
+        "attribution": {
+          "actor": {
+            "kind": "user",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":1},\"inputOrigin\":\"human\",\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "ClientInputMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "input",
+        "sessionId": "sessionId",
+        "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 2
+        },
+        "inputOrigin": "controller",
+        "attribution": {
+          "actor": {
+            "kind": "agent",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":2},\"inputOrigin\":\"controller\",\"attribution\":{\"actor\":{\"kind\":\"agent\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "ClientInputMessage",
+      "variant": "full/arm2",
+      "wire": {
+        "type": "input",
+        "sessionId": "sessionId",
+        "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 3
+        },
+        "inputOrigin": "steward",
+        "attribution": {
+          "actor": {
+            "kind": "machine",
+            "id": "attribution.actor.id"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":3},\"inputOrigin\":\"steward\",\"attribution\":{\"actor\":{\"kind\":\"machine\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
+      "schema": "ClientInputMessage",
+      "variant": "full/arm3",
+      "wire": {
+        "type": "input",
+        "sessionId": "sessionId",
+        "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 4
+        },
+        "inputOrigin": "mail",
+        "attribution": {
+          "actor": {
+            "kind": "system",
+            "job": "attribution.actor.job"
+          },
+          "onBehalfOf": "attribution.onBehalfOf"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":4},\"inputOrigin\":\"mail\",\"attribution\":{\"actor\":{\"kind\":\"system\",\"job\":\"attribution.actor.job\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+    },
+    {
       "schema": "ControllerChangedMessage",
       "variant": "minimal",
       "wire": {
@@ -569,6 +686,11 @@
         "type": "input",
         "sessionId": "sessionId",
         "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1,
+          "clientId": "input.clientId"
+        },
         "inputOrigin": "human",
         "attribution": {
           "actor": {
@@ -581,7 +703,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"inputOrigin\":\"human\",\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":1,\"clientId\":\"input.clientId\"},\"inputOrigin\":\"human\",\"attribution\":{\"actor\":{\"kind\":\"user\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
     },
     {
       "schema": "InputMessage",
@@ -590,6 +712,11 @@
         "type": "input",
         "sessionId": "sessionId",
         "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 2,
+          "clientId": "input.clientId"
+        },
         "inputOrigin": "controller",
         "attribution": {
           "actor": {
@@ -602,7 +729,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"inputOrigin\":\"controller\",\"attribution\":{\"actor\":{\"kind\":\"agent\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":2,\"clientId\":\"input.clientId\"},\"inputOrigin\":\"controller\",\"attribution\":{\"actor\":{\"kind\":\"agent\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
     },
     {
       "schema": "InputMessage",
@@ -611,6 +738,11 @@
         "type": "input",
         "sessionId": "sessionId",
         "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 3,
+          "clientId": "input.clientId"
+        },
         "inputOrigin": "steward",
         "attribution": {
           "actor": {
@@ -623,7 +755,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"inputOrigin\":\"steward\",\"attribution\":{\"actor\":{\"kind\":\"machine\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":3,\"clientId\":\"input.clientId\"},\"inputOrigin\":\"steward\",\"attribution\":{\"actor\":{\"kind\":\"machine\",\"id\":\"attribution.actor.id\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
     },
     {
       "schema": "InputMessage",
@@ -632,6 +764,11 @@
         "type": "input",
         "sessionId": "sessionId",
         "data": "data",
+        "input": {
+          "stream": "input.stream",
+          "seq": 4,
+          "clientId": "input.clientId"
+        },
         "inputOrigin": "mail",
         "attribution": {
           "actor": {
@@ -644,7 +781,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"inputOrigin\":\"mail\",\"attribution\":{\"actor\":{\"kind\":\"system\",\"job\":\"attribution.actor.job\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
+      "encoded": "{\"type\":\"input\",\"sessionId\":\"sessionId\",\"data\":\"data\",\"input\":{\"stream\":\"input.stream\",\"seq\":4,\"clientId\":\"input.clientId\"},\"inputOrigin\":\"mail\",\"attribution\":{\"actor\":{\"kind\":\"system\",\"job\":\"attribution.actor.job\"},\"onBehalfOf\":\"attribution.onBehalfOf\"}}"
     },
     {
       "schema": "KillMessage",

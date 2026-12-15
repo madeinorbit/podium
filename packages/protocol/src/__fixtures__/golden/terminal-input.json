@@ -1,0 +1,126 @@
+{
+  "family": "terminal-input",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "DaemonTerminalInputReceipt",
+      "variant": "minimal",
+      "wire": {
+        "stream": "stream",
+        "seq": 1,
+        "clientId": "clientId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"stream\":\"stream\",\"seq\":1,\"clientId\":\"clientId\"}"
+    },
+    {
+      "schema": "DaemonTerminalInputReceipt",
+      "variant": "full",
+      "wire": {
+        "stream": "stream",
+        "seq": 1,
+        "clientId": "clientId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"stream\":\"stream\",\"seq\":1,\"clientId\":\"clientId\"}"
+    },
+    {
+      "schema": "DaemonTerminalInputResultMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "terminalInputResult",
+        "sessionId": "sessionId",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        },
+        "outcome": "accepted",
+        "clientId": "clientId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"terminalInputResult\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"input.stream\",\"seq\":1},\"outcome\":\"accepted\",\"clientId\":\"clientId\"}"
+    },
+    {
+      "schema": "DaemonTerminalInputResultMessage",
+      "variant": "full",
+      "wire": {
+        "type": "terminalInputResult",
+        "sessionId": "sessionId",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        },
+        "outcome": "accepted",
+        "clientId": "clientId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"terminalInputResult\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"input.stream\",\"seq\":1},\"outcome\":\"accepted\",\"clientId\":\"clientId\"}"
+    },
+    {
+      "schema": "TerminalInputReceipt",
+      "variant": "minimal",
+      "wire": {
+        "stream": "stream",
+        "seq": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"stream\":\"stream\",\"seq\":1}"
+    },
+    {
+      "schema": "TerminalInputReceipt",
+      "variant": "full",
+      "wire": {
+        "stream": "stream",
+        "seq": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"stream\":\"stream\",\"seq\":1}"
+    },
+    {
+      "schema": "TerminalInputResultMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "terminalInputResult",
+        "sessionId": "sessionId",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        },
+        "outcome": "accepted"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"terminalInputResult\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"input.stream\",\"seq\":1},\"outcome\":\"accepted\"}"
+    },
+    {
+      "schema": "TerminalInputResultMessage",
+      "variant": "full",
+      "wire": {
+        "type": "terminalInputResult",
+        "sessionId": "sessionId",
+        "input": {
+          "stream": "input.stream",
+          "seq": 1
+        },
+        "outcome": "accepted"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"terminalInputResult\",\"sessionId\":\"sessionId\",\"input\":{\"stream\":\"input.stream\",\"seq\":1},\"outcome\":\"accepted\"}"
+    }
+  ]
+}

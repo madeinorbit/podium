@@ -74,7 +74,12 @@ it('surfaces explicit refusal and capacity overflow without discarding other ses
   queue.push(A, 'once\r')
   queue.push(B, 'other')
   const first = ports.send.mock.calls[0]?.[0]
-  queue.result({ type: 'terminalInputResult', sessionId: A, input: first.input, outcome: 'rejected' })
+  queue.result({
+    type: 'terminalInputResult',
+    sessionId: A,
+    input: first.input,
+    outcome: 'rejected',
+  })
   expect(ports.refused).toHaveBeenCalledWith(A)
   queue.push(A, 'x'.repeat(1024 * 1024 + 1))
   expect(ports.refused).toHaveBeenCalledTimes(2)

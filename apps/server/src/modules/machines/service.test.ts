@@ -2395,7 +2395,9 @@ test('refuses receipt-bearing input while offline and forwards it unchanged once
   const svc = makeService()
   const sendInput = vi.fn()
   const input: DaemonPtyInputBatch = {
-    sessionId: asSessionId('s1'), inputOrigin: 'human', bytes: Buffer.from('once\r'),
+    sessionId: asSessionId('s1'),
+    inputOrigin: 'human',
+    bytes: Buffer.from('once\r'),
     input: { stream: 'client', seq: 1, clientId: 'authenticated-connection' },
   }
   expect(svc.toPtyInput(MACHINE, input)).toBe('retry')

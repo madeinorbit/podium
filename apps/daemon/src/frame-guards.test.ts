@@ -144,7 +144,13 @@ it('isolates a quarantined session from unrelated control frames and binary inpu
   // A kill for the unconfirmed binding must never reach the process handler.
   guard.receive(Buffer.from(JSON.stringify({ type: 'kill', sessionId: 'quarantined' })))
   guard.receiveBinaryInput(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('quarantined'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
+    {
+      v: 1,
+      type: 'ptyInput',
+      sessionId: asSessionId('quarantined'),
+      inputOrigin: 'human',
+      input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
+    },
     Buffer.from('x'),
   )
   const reply = { type: 'agentRelayResult', requestId: 'unrelated', ok: true, result: null }
@@ -152,7 +158,13 @@ it('isolates a quarantined session from unrelated control frames and binary inpu
   expect(ctx.agentRelayHub.onResult).toHaveBeenCalledWith(reply)
   expect(write).not.toHaveBeenCalled()
   guard.receiveBinaryInput(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('good'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
+    {
+      v: 1,
+      type: 'ptyInput',
+      sessionId: asSessionId('good'),
+      inputOrigin: 'human',
+      input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
+    },
     Buffer.from('y'),
   )
   expect(write).toHaveBeenCalledWith(Buffer.from('y'))

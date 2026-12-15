@@ -498,7 +498,10 @@ export class SocketHub {
   /** Input messages typed while offline, flushed in order on reconnect. */
   private inputWelcomed = false
   private readonly inputQueue = new TerminalInputQueue({
-    ready: (id) => this.connectedFlag && this.inputWelcomed && this.connections.get(id)?._canSendInput() === true,
+    ready: (id) =>
+      this.connectedFlag &&
+      this.inputWelcomed &&
+      this.connections.get(id)?._canSendInput() === true,
     send: (msg) => this.sendRaw(this.encodeInput({ type: 'input', ...msg })),
     refused: (id) => {
       log.warn('terminal input could not be delivered', { sessionId: id })
@@ -708,7 +711,7 @@ export class SocketHub {
           CAP_SYNC_HTTP_V1,
           ...(acceptsBinaryOutput ? [CAP_TERMINAL_OUTPUT_BINARY_V1] : []),
           ...(acceptsBinaryInput ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
-                ],
+        ],
         // The wire version, which the server requires of every client app's
         // socket. No feed position: saved data has its own socket (POD-7768).
         wireVersion: CLIENT_WIRE_VERSION,
