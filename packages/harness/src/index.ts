@@ -111,5 +111,8 @@ export * from './registry.js'
 // names nothing under store/ (spec §5). Behind this barrel, never the store
 // entry — see store.ts.
 export { stampOpencodeItems } from './store/sources/sqlite.js'
+// Resolves adapter strategies through the host registry, unlike the
+// grammar-parameterized readers exposed by the open transcript store entry.
+export { contextFromTranscript } from './store/transcript-context.js'
 export * from './version-policy.js'
 export * from './version-probe.js'

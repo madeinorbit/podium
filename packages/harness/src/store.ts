@@ -87,4 +87,3 @@ export type {
   TranscriptTailStatus,
 } from './store/tailer.js'
 export { tailTranscript } from './store/tailer.js'
-export { contextFromTranscript } from './store/transcript-context.js'

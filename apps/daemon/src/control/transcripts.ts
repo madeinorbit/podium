@@ -2,6 +2,7 @@ import { open, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  contextFromTranscript,
   declaredValue,
   discoveryRoots,
   type HarnessAccountScope,
@@ -12,7 +13,6 @@ import {
   withHomeScope,
 } from '@podium/harness'
 import {
-  contextFromTranscript,
   fileChainSource,
   type SliceResult,
   type TranscriptAnnotationStore,
