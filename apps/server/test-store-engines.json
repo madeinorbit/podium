@@ -99,6 +99,7 @@
   },
   "pending": [],
   "beyondStoreShard": {
+    "apps/server/src/modules/checkouts/checkout-delivery.test.ts": "Checkout reach, loss and re-admission must preserve boolean roots and composite keys on both engines (POD-8230), including fixed batch statement budgets.",
     "apps/server/src/admin-audit-filters.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/admin-audit-projection.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/admin-routes.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
