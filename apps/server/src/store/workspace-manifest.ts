@@ -237,6 +237,10 @@ export const TABLE_MANIFEST = {
     'machine',
     "one machine's report epoch and saved-through number (POD-7725), keyed by the machine id of this workspace",
   ),
+  machine_report_values: workspace(
+    'machine',
+    "the last applied report for each value key of one machine (POD-8225), including removal tombstones, keyed by machine, kind and value key",
+  ),
   machine_reports_parked: workspace(
     'machine',
     "a report of one machine of the workspace whose apply failed (POD-7725), keyed by the machine's id and the report's number",

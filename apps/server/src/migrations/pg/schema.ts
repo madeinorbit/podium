@@ -1960,6 +1960,26 @@ export const machineReportHeads = pgTable(
   ],
 )
 
+export const machineReportValues = pgTable(
+  'machine_report_values',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineReportValues'>['machineId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'machineReportValues'>['kind']>(),
+    valueKey: textC('value_key').notNull().$type<SqliteRow<'machineReportValues'>['valueKey']>(),
+    epoch: int8('epoch').notNull().$type<SqliteRow<'machineReportValues'>['epoch']>(),
+    seq: int8('seq').notNull().$type<SqliteRow<'machineReportValues'>['seq']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportValues'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_report_values_pk',
+      columns: [table.workspaceId, table.machineId, table.kind, table.valueKey],
+    }),
+  ],
+)
+
 export const machineReportsParked = pgTable(
   'machine_reports_parked',
   {

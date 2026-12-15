@@ -4,7 +4,12 @@
  * owns the record; the mechanism (`service.ts`) does everything else.
  */
 import type { Inventory, MachineId } from '@podium/model'
-import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
+import {
+  gitRefTipKey,
+  MACHINE_REPORT_KINDS,
+  type MachineReportKindSpec,
+  machineDiagnosticKey,
+} from '@podium/protocol/daemon'
 import type { CheckoutsService } from '../checkouts/service'
 import type { GitRefWatch } from '../issues/git-ref-watch'
 import { defineSavedReadingKind, type SavedReadingPorts } from '../live-readings'
@@ -73,6 +78,7 @@ const define = <Spec extends MachineReportKindSpec, Result>(
 export const machineQuotaReport = define({
   kind: K.machineQuota,
   subject: 'machine',
+  key: () => 'machine',
   apply: (body, ctx) => ctx.ports.quota.apply(ctx.machineId, body, ctx.now),
 })
 export const machineQuotaHistoryReport = define({
@@ -84,6 +90,7 @@ export const machineQuotaHistoryReport = define({
 export const sessionAgentStateReport = define({
   kind: K.sessionAgentState,
   subject: 'session',
+  key: (body) => body.sessionId,
   apply: (body, ctx) => ctx.ports.sessions.agentState(ctx.machineId, body),
   afterCommit: runAfter,
 })
@@ -92,6 +99,7 @@ export const sessionAgentStateReport = define({
 export const sessionObserverIdentityReport = define({
   kind: K.sessionObserverIdentity,
   subject: 'session',
+  key: (body) => body.sessionId,
   apply: (body, ctx) => ctx.ports.sessions.observerIdentity(ctx.machineId, body),
 })
 
@@ -129,6 +137,7 @@ export const machineCommandStartedReport = define({
 export const machineCommandProgressReport = define({
   kind: K.machineCommandProgress,
   subject: 'machine',
+  key: (body) => body.id,
   apply: (body, ctx) => ctx.ports.machineCommands.reportProgress(ctx.machineId, body),
 })
 
@@ -141,6 +150,7 @@ export const machineCommandResultReport = define({
 export const sessionTitleReport = define({
   kind: K.sessionTitle,
   subject: 'session',
+  key: (body) => body.sessionId,
   apply: (body, ctx) => ctx.ports.sessions.title(ctx.machineId, body),
 })
 
@@ -157,6 +167,7 @@ export const sessionContextUseReport =
 export const sessionActivityReport = define({
   kind: K.sessionActivity,
   subject: 'session',
+  key: (body) => body.sessionId,
   loads: 'any',
   apply: (body, ctx) => ctx.ports.sessions.activity(ctx.machineId, body, ctx.sessionStatus),
   afterCommit: runAfter,
@@ -170,6 +181,7 @@ export const sessionActivityReport = define({
 export const sessionModelReport = define({
   kind: K.sessionModel,
   subject: 'session',
+  key: (body) => body.sessionId,
   loads: 'any',
   apply: (body, ctx) => ctx.ports.sessions.model(ctx.machineId, body),
   afterCommit: runAfter,
@@ -179,6 +191,7 @@ export const sessionModelReport = define({
 export const sessionModeReport = define({
   kind: K.sessionMode,
   subject: 'session',
+  key: (body) => body.sessionId,
   loads: 'any',
   apply: (body, ctx) => ctx.ports.sessions.mode(ctx.machineId, body),
   afterCommit: runAfter,
@@ -188,6 +201,7 @@ export const sessionModeReport = define({
 export const sessionColorReport = define({
   kind: K.sessionColor,
   subject: 'session',
+  key: (body) => body.sessionId,
   loads: 'any',
   apply: (body, ctx) => ctx.ports.sessions.color(ctx.machineId, body),
   afterCommit: runAfter,
@@ -197,6 +211,7 @@ export const sessionColorReport = define({
 export const sessionAuthReport = define({
   kind: K.sessionAuth,
   subject: 'session',
+  key: (body) => body.sessionId,
   loads: 'any',
   apply: (body, ctx) => ctx.ports.sessions.auth(ctx.machineId, body),
   afterCommit: runAfter,
@@ -211,6 +226,7 @@ export const sessionAuthReport = define({
 export const sessionCwdReport = define({
   kind: K.sessionCwd,
   subject: 'session',
+  key: (body) => body.sessionId,
   loads: 'any',
   apply: (body, ctx) => ctx.ports.sessions.cwd(ctx.machineId, body),
   afterCommit: runAfter,
@@ -220,6 +236,7 @@ export const sessionCwdReport = define({
 export const gitRefTipReport = define({
   kind: K.gitRefTip,
   subject: 'machine',
+  key: gitRefTipKey,
   apply: async (body, ctx) => (await ctx.ports.gitRefs?.applyTip(ctx.machineId, body)) ?? false,
   afterCommit: (moved, body, ctx) => {
     if (moved) ctx.ports.gitRefs?.tipMoved(ctx.machineId, body)
@@ -235,6 +252,7 @@ export const gitRefTipReport = define({
 export const machineInventoryReport = define({
   kind: K.machineInventory,
   subject: 'machine',
+  key: () => 'machine',
   apply: async (body, ctx) => {
     const changed = await ctx.ports.machines.applyInventoryReport(ctx.machineId, body)
     // Every report, also an unchanged one: the one an exit 0 asked for repeats the last.
@@ -250,6 +268,7 @@ export const machineInventoryReport = define({
 export const machineHarnessDescriptorsReport = define({
   kind: K.machineHarnessDescriptors,
   subject: 'machine',
+  key: () => 'machine',
   apply: (body, ctx) =>
     ctx.ports.machines.applyHarnessDescriptorsReport(ctx.machineId, body.descriptors),
 })
@@ -258,6 +277,7 @@ export const machineHarnessDescriptorsReport = define({
 export const machineHarnessVersionReport = define({
   kind: K.machineHarnessVersion,
   subject: 'machine',
+  key: (body) => body.harness,
   apply: (body, ctx) => ctx.ports.machines.applyHarnessVersionReport(ctx.machineId, body),
 })
 
@@ -265,6 +285,7 @@ export const machineHarnessVersionReport = define({
 export const machineDiagnosticReport = define({
   kind: K.machineDiagnostic,
   subject: 'machine',
+  key: machineDiagnosticKey,
   apply: (body, ctx) => ctx.ports.machines.applyDiagnosticReport(ctx.machineId, body),
 })
 
@@ -272,12 +293,14 @@ export const machineDiagnosticReport = define({
 export const machineModelsReport = define({
   kind: K.machineModels,
   subject: 'machine',
+  key: () => 'machine',
   apply: (body, ctx) => ctx.ports.machines.applyModelsReport(ctx.machineId, body),
 })
 
 export const foundConversationReport = define({
   kind: K.foundConversation,
   subject: 'machine',
+  key: (body) => body.id,
   applyMany: (bodies, ctx) => ctx.ports.memory.indexConversations(bodies, ctx.machineId, ctx.epoch),
   remove: (body, ctx) => ctx.ports.memory.removeFoundConversation(ctx.machineId, body.id),
   restated: (ctx) => ctx.ports.memory.foundConversationsRestated(ctx.machineId, ctx.epoch),
@@ -286,12 +309,14 @@ export const foundConversationReport = define({
 export const conversationScanDiagnosticsReport = define({
   kind: K.conversationScanDiagnostics,
   subject: 'machine',
+  key: () => 'machine',
   apply: (body, ctx) => ctx.ports.memory.reportDiagnostics(ctx.machineId, body.diagnostics),
 })
 
 export const repositoryCheckoutsReport = define({
   kind: K.repositoryCheckouts,
   subject: 'machine',
+  key: (body) => body.path,
   apply: async (body, ctx) => await ctx.ports.checkouts?.applyReport(ctx.machineId, body),
 })
 

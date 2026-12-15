@@ -245,6 +245,7 @@ export class MachineReportService<Ports> {
           savedThrough: 0,
         }
         await this.store.machineReports.writeHeads(next, now)
+        await this.store.machineReports.clearValuesApplied(machineId)
         log.info('machine reports start a new epoch', {
           machineId,
           why,
@@ -293,7 +294,8 @@ export class MachineReportService<Ports> {
    * APPLY THE PARKED REPORTS OF ONE KIND AGAIN, oldest first, each in its own transaction that
    * removes it when it applies; one that fails again stays parked with its new error. For an
    * operator, once the cause is fixed. A session report about a session that is no longer the
-   * machine's is removed unapplied.
+   * machine's is removed unapplied. Value reports of an old epoch, or whose key has since
+   * applied a newer report (including a removal), are dropped. Event reports remain owed.
    */
   async reapplyParked(
     kind: string,
@@ -323,17 +325,6 @@ export class MachineReportService<Ports> {
           outcome.dropped += 1
           return
         }
-        if (mark === 'restated') {
-          // A mark speaks for its epoch only: in a later one it would drop what that wrote.
-          const heads = await this.store.machineReports.heads(parked.machineId, this.now())
-          if (heads.epoch !== parked.epoch) {
-            await this.store.transact(() =>
-              this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq),
-            )
-            outcome.dropped += 1
-            return
-          }
-        }
         const item: Checked = {
           seq: parked.seq,
           kind,
@@ -361,6 +352,34 @@ export class MachineReportService<Ports> {
           async () => {
             try {
               return await this.store.transact(async () => {
+                // The list was read outside the transaction. Another process may have replayed
+                // this row, accepted a newer value of its key, or started a new epoch meanwhile.
+                if (
+                  !(await this.store.machineReports.hasParked(
+                    parked.machineId,
+                    parked.epoch,
+                    parked.seq,
+                  ))
+                )
+                  return null
+                if (definition.kind.form === 'value') {
+                  const heads = await this.store.machineReports.read(parked.machineId)
+                  const key = mark === 'restated' ? undefined : definition.key!(body)
+                  if (
+                    heads?.epoch !== parked.epoch ||
+                    (key !== undefined &&
+                      (await this.store.machineReports.valueAppliedAtOrAfter(
+                        parked.machineId,
+                        kind,
+                        key,
+                        parked.epoch,
+                        parked.seq,
+                      )))
+                  ) {
+                    await this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq)
+                    return null
+                  }
+                }
                 const applied = await this.applyUnit(parked.machineId, parked.epoch, [item])
                 await this.store.machineReports.unpark(parked.machineId, parked.epoch, parked.seq)
                 return applied
@@ -378,6 +397,10 @@ export class MachineReportService<Ports> {
             }
           },
           async (applied) => {
+            if (applied === null) {
+              outcome.dropped += 1
+              return
+            }
             if (!applied) return
             outcome.applied += 1
             await this.runAfterCommit(parked.machineId, applied)
@@ -728,20 +751,28 @@ export class MachineReportService<Ports> {
       await definition.restated?.(ctx)
       return []
     }
+    let applied: Applied[] = []
     if (head.mark === 'removed') {
       if (!definition.remove) throw new Error(`the report kind '${head.kind}' has no remove`)
       await definition.remove(head.body as never, ctx)
-      return []
-    }
-    if (definition.applyMany) {
+    } else if (definition.applyMany) {
       await definition.applyMany(
         unit.map((item) => item.body as never),
         ctx,
       )
-      return []
+    } else {
+      if (!definition.apply) throw new Error(`the report kind '${head.kind}' has no apply`)
+      applied = [{ item: head, epoch, result: await definition.apply(head.body as never, ctx) }]
     }
-    if (!definition.apply) throw new Error(`the report kind '${head.kind}' has no apply`)
-    return [{ item: head, epoch, result: await definition.apply(head.body as never, ctx) }]
+    if (definition.kind.form === 'value') {
+      await this.store.machineReports.markValuesApplied(
+        machineId,
+        head.kind,
+        epoch,
+        unit.map((item) => ({ key: definition.key!(item.body), seq: item.seq })),
+      )
+    }
+    return applied
   }
 
   private async runAfterCommit(machineId: MachineId, applied: readonly Applied[]): Promise<void> {

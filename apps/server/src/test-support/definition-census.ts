@@ -110,6 +110,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   string,
   readonly (string | number)[]
 >([
+  ['apps/server/src/store/machine-reports.ts:writeValuesApplied', [1, 4, 256]],
   ['apps/server/src/store/blob-deletions.ts:remove', [...SIZES, 256]],
   ['apps/server/src/store/blob-deletions.ts:pending', [...SIZES, 512]],
   [

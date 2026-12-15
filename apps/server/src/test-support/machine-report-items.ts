@@ -88,6 +88,7 @@ export function testItemDefinition(store: SessionStore, calls: TestItemCalls = t
   return defineReportKind({
     kind: TEST_ITEM,
     subject: 'machine',
+    key: (body) => String(body.key),
     apply: async (body, ctx) => {
       calls.apply += 1
       await forget(ctx.machineId, body.key)

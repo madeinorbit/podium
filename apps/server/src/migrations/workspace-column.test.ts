@@ -60,6 +60,7 @@ const CREATED_AFTER_M1 = new Set([
   // Created already keyed by workspace: the machine reports' numbers and parked reports
   // (POD-7725).
   'machine_report_heads',
+  'machine_report_values',
   'machine_reports_parked',
   // Created already keyed by workspace: git watching on the daemon (POD-7677).
   'git_watch_lists',

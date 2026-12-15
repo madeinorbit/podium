@@ -907,6 +907,7 @@ async function marked(): Promise<Marked> {
     defineReportKind({
       kind: MANY,
       subject: 'machine',
+      key: (body) => String(body.n),
       applyMany: async (bodies, ctx) => {
         log.push(`many ${bodies.map((b) => b.n).join(',')} @${ctx.seq}/${ctx.epoch}`)
         if (f.boom && bodies.some((b) => b.n === 99)) throw new Error('boom: the run is broken')

@@ -4061,6 +4061,25 @@ export const machineReportHeads = sqliteTable(
   ],
 )
 
+/** The last successfully applied report for each value key, including removed keys (POD-8225). */
+export const machineReportValues = sqliteTable(
+  'machine_report_values',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    kind: text().notNull(),
+    valueKey: text('value_key').notNull(),
+    epoch: integer().notNull(),
+    seq: integer().notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId, table.kind, table.valueKey],
+      name: 'machine_report_values_pk',
+    }),
+  ],
+)
+
 /**
  * MACHINE REPORTS WHOSE APPLY FAILED (POD-7725): kept with the error, so "saved through" can move
  * past them and the reports after them are not held up. `reapplyParkedReports` applies the

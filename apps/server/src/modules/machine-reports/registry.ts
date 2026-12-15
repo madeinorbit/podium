@@ -15,6 +15,8 @@
  *   events), once the transaction committed. Not run for a report whose apply failed.
  *
  * A VALUE kind may further give (POD-8012), each run in the batch's transaction:
+ * - `key(body)`: required; the daemon's value key, for both values and removals. The mechanism
+ *   records the last successfully applied report per key so a parked replay cannot replace it.
  * - `applyMany(bodies, ctx)` INSTEAD of `apply`: the mechanism hands it the longest run of
  *   consecutive value reports of the kind in a batch, in number order (a removal or a mark ends
  *   a run), so a kind that writes a whole list in a fixed number of statements does that once.
@@ -75,6 +77,8 @@ export interface ReportKindDefinition<
    * judged without loading it. `any`: every session of this machine.
    */
   readonly loads?: 'running' | 'any'
+  /** Value kinds: the same key the daemon uses, also for the removal body. */
+  key?(body: z.infer<Spec['body']> | MachineReportSpecRemoval<Spec>): string
   /** Save one report. Exactly one of `apply` and `applyMany` is given. */
   apply?(body: z.infer<Spec['body']>, ctx: MachineReportApplyContext<Ports>): Promise<Result>
   /** Value kinds: save a run of consecutive reports of the kind, in number order. */
@@ -126,6 +130,8 @@ export function defineReportKind<Spec extends MachineReportKindSpec, Ports, Resu
     refuse('declares a removal: its definition gives remove')
   }
   if (!removal && definition.remove) refuse('declares no removal: it has no remove')
+  if (value && typeof definition.key !== 'function') refuse('is a value: it declares its key')
+  if (!value && definition.key) refuse('is an event: only a value kind has a key')
   return definition
 }
 

@@ -52,6 +52,7 @@ export function defineSavedReadingKind<Ports extends SavedReadingPorts>(
   return defineReportKind<MachineReportKindSpec, Ports, boolean>({
     kind,
     subject: 'session',
+    key: (body) => (body as { sessionId: string }).sessionId,
     apply: async (body, ctx) => {
       const status = ctx.sessionStatus
       if (status !== 'starting' && status !== 'live') return false

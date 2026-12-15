@@ -6,10 +6,10 @@
  */
 
 import type { MachineId } from '@podium/model'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, or, sql } from 'drizzle-orm'
 import type { machineReportHeads, machineReportsParked } from '../migrations/schema'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
+import { inWorkspace, param, prepared, preparedFamily, WORKSPACE } from './executor/sync-drizzle'
 
 type HeadsSelect = typeof machineReportHeads.$inferSelect
 type ParkedSelect = typeof machineReportsParked.$inferSelect
@@ -163,6 +163,81 @@ const deleteParked = prepared((db, t) =>
     .prepare(),
 )
 
+const parkedExists = prepared((db, t) =>
+  db
+    .select({ seq: t.machineReportsParked.seq })
+    .from(t.machineReportsParked)
+    .where(
+      inWorkspace(
+        t.machineReportsParked,
+        eq(t.machineReportsParked.machineId, param(t.machineReportsParked.machineId, 'machineId')),
+        eq(t.machineReportsParked.epoch, param(t.machineReportsParked.epoch, 'epoch')),
+        eq(t.machineReportsParked.seq, param(t.machineReportsParked.seq, 'seq')),
+      ),
+    )
+    .prepare(),
+)
+
+const valueAppliedAtOrAfter = prepared((db, t) =>
+  db
+    .select({ seq: t.machineReportValues.seq })
+    .from(t.machineReportValues)
+    .where(
+      inWorkspace(
+        t.machineReportValues,
+        eq(t.machineReportValues.machineId, param(t.machineReportValues.machineId, 'machineId')),
+        eq(t.machineReportValues.kind, param(t.machineReportValues.kind, 'kind')),
+        eq(t.machineReportValues.valueKey, param(t.machineReportValues.valueKey, 'key')),
+        or(
+          gt(t.machineReportValues.epoch, param(t.machineReportValues.epoch, 'epoch')),
+          and(
+            eq(t.machineReportValues.epoch, param(t.machineReportValues.epoch, 'epoch')),
+            gte(t.machineReportValues.seq, param(t.machineReportValues.seq, 'seq')),
+          ),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+/** Exact batch sizes: Postgres forbids padding an upsert with duplicate keys. */
+const writeValuesApplied = preparedFamily((db, t, size: number) =>
+  db
+    .insert(t.machineReportValues)
+    .values(
+      Array.from({ length: size }, (_, i) => ({
+        workspaceId: WORKSPACE,
+        machineId: P('machineId'),
+        kind: P('kind'),
+        valueKey: P(`key${i}`),
+        epoch: P('epoch'),
+        seq: P(`seq${i}`),
+      })),
+    )
+    .onConflictDoUpdate({
+      target: [
+        t.machineReportValues.workspaceId,
+        t.machineReportValues.machineId,
+        t.machineReportValues.kind,
+        t.machineReportValues.valueKey,
+      ],
+      set: { epoch: sql`excluded.epoch`, seq: sql`excluded.seq` },
+    })
+    .prepare(),
+)
+
+const clearValuesApplied = prepared((db, t) =>
+  db
+    .delete(t.machineReportValues)
+    .where(
+      inWorkspace(
+        t.machineReportValues,
+        eq(t.machineReportValues.machineId, param(t.machineReportValues.machineId, 'machineId')),
+      ),
+    )
+    .prepare(),
+)
+
 export class MachineReportsRepository {
   private readonly scope: WorkspaceDb
 
@@ -220,6 +295,49 @@ export class MachineReportsRepository {
 
   async park(report: Omit<ParkedMachineReport, 'parkedAt'>, now: number): Promise<void> {
     await insertParked(this.db).run({ ...report, now })
+  }
+
+  /** Recheck a replay's snapshot under the workspace write lock. */
+  async hasParked(machineId: MachineId, epoch: number, seq: number): Promise<boolean> {
+    return (await parkedExists(this.db).get({ machineId, epoch, seq })) !== undefined
+  }
+
+  async valueAppliedAtOrAfter(
+    machineId: MachineId,
+    kind: string,
+    key: string,
+    epoch: number,
+    seq: number,
+  ): Promise<boolean> {
+    return (
+      (await valueAppliedAtOrAfter(this.db).get({ machineId, kind, key, epoch, seq })) !== undefined
+    )
+  }
+
+  /** Stamp a successful unit in the same transaction as its writes, once per distinct key. */
+  async markValuesApplied(
+    machineId: MachineId,
+    kind: string,
+    epoch: number,
+    values: readonly { readonly key: string; readonly seq: number }[],
+  ): Promise<void> {
+    const newest = new Map<string, number>()
+    for (const { key, seq } of values) newest.set(key, Math.max(newest.get(key) ?? 0, seq))
+    const rows = [...newest]
+    for (let start = 0; start < rows.length; start += 256) {
+      const chunk = rows.slice(start, start + 256)
+      const args: Record<string, unknown> = { machineId, kind, epoch }
+      for (const [i, [key, seq]] of chunk.entries()) {
+        args[`key${i}`] = key
+        args[`seq${i}`] = seq
+      }
+      await writeValuesApplied(this.db, chunk.length).run(args)
+    }
+  }
+
+  /** A new epoch re-reports every current key; old receipts are no longer needed. */
+  async clearValuesApplied(machineId: MachineId): Promise<void> {
+    await clearValuesApplied(this.db).run({ machineId })
   }
 
   /** The parked reports of one kind, oldest first, at most `limit`. */
