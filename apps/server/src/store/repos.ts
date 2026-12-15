@@ -240,9 +240,11 @@ function repoRowAt(t: StoreTables) {
   )
 }
 
-/** A prepared builder write on `repos` / `repo_prefixes`, bound to the workspace. */
+/** A prepared builder write on `repos` / `repo_prefixes`, bound to the workspace.
+ * Keep both execution methods of the bound view, rather than a generic run-only port. */
 type RepoWrite = (db: WorkspaceDb) => {
   run(values: Record<string, unknown>): Promise<SqlRunResult>
+  execute(values?: Record<string, unknown>): Promise<SqlRunResult>
 }
 /** A prepared write that returns the rows it changed. */
 type RepoReturningWrite = (db: WorkspaceDb) => {

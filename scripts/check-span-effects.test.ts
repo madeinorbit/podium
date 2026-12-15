@@ -351,6 +351,52 @@ describe('what a name-matching scan cannot do', () => {
     // The path is the evidence a reader acts on, so it must name every hop.
     expect(result.findings[0]?.path.map((site) => site.file)).toContain('apps/server/src/deep.ts')
   })
+
+  it('distinguishes a complete prepared write from an unrelated generic run method', () => {
+    const preparedWrite = (complete: boolean, publishes = false) =>
+      run(`
+        import { SessionStore } from './store'
+        import type { FeedPort } from './ports'
+        interface Result { changes: number; lastInsertRowid: number }
+        type RepoWrite = () => {
+          run(values: Record<string, unknown>): Promise<Result>
+          ${complete ? 'execute(values?: Record<string, unknown>): Promise<Result>' : ''}
+        }
+        class SqlWrite {
+          constructor(private readonly feed: FeedPort) {}
+          async run(values: Record<string, unknown>): Promise<Result> {
+            void values
+            ${publishes ? 'this.feed.announce(1)' : ''}
+            return { changes: 1, lastInsertRowid: 0 }
+          }
+          execute(values?: Record<string, unknown>): Promise<Result> {
+            return this.run(values ?? {})
+          }
+        }
+        class OtherRunner {
+          constructor(private readonly feed: FeedPort) {}
+          async run<T>(op: { authorize?: () => Promise<void>; write: () => Promise<T> }): Promise<T> {
+            this.feed.announce(2)
+            return await op.write()
+          }
+        }
+        export function write(store: SessionStore, statement: ReturnType<RepoWrite>): void {
+          store.transact(async () => await statement.run({ key: 'repository' }))
+        }
+      `)
+
+    // The truncated run-only shape can falsely reach an unrelated generic runner.
+    expect(observableKeys(preparedWrite(false))).toContain(
+      'apps/server/src/ports.ts#FeedPort.announce',
+    )
+    const complete = preparedWrite(true)
+    expect(observableKeys(complete)).toEqual([])
+    expect([...complete.unclassified.keys()]).toEqual([])
+    // A real prepared writer that publishes must still fail; no capability is exempted.
+    expect(observableKeys(preparedWrite(true, true))).toEqual([
+      'apps/server/src/ports.ts#FeedPort.announce',
+    ])
+  })
 })
 
 describe('what the rule refuses to guess', () => {
