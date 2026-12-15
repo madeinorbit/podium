@@ -69,11 +69,13 @@ describe('routeMachineDiagnostic', () => {
     expect(d.notify).not.toHaveBeenCalled()
   })
 
-  it('still notifies loudly when no durable issue repository exists', async () => {
+  it('defers external notices on every retry without a repository', async () => {
     const d = deps({ repoPath: () => undefined })
     await routeMachineDiagnostic(diagnostic, d)
+    await routeMachineDiagnostic(diagnostic, d)
     expect(d.createIssue).not.toHaveBeenCalled()
-    expect(d.notify).toHaveBeenCalledTimes(2)
-    expect(d.warn).toHaveBeenCalledTimes(2)
+    expect(d.sendMail).not.toHaveBeenCalled()
+    expect(d.notify).not.toHaveBeenCalled()
+    expect(d.warn).toHaveBeenCalled()
   })
 })
