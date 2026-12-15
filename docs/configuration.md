@@ -419,10 +419,11 @@ mounts the key as a secret; without it the server uses
 environment variable. The file must be readable by its owner only. One that group
 or others can read is refused, with a message naming it. A self-hosted server still
 starts, with the vault unable to store or open secrets until the mode is `0600`,
-and creates a missing key on the first wrap. Hosted processes require a provisioned
+and creates a missing key on the first wrap. Hosted writers require a provisioned
 key before startup and never create one: set `PODIUM_VAULT_KEY_FILE` to the same
-shared key file in every API, machine, worker and Sync process. A missing or unusable
-key refuses the hosted boot. A root using `startBackgroundWorker` passes
+shared key file in every API, machine and worker process. Sync can run without a key
+and keeps its vaults locked. A missing or unusable key refuses a hosted writer's boot.
+A root using `startBackgroundWorker` passes
 `mode: 'hosted'` to apply the same requirement.
 `podium vault status` shows the path and the state.
 

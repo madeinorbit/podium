@@ -82,9 +82,10 @@ new data keys; the stored outside key id chooses the key for reads. The id is
 `file:` followed by the first 16 hex characters of SHA-256 of the decoded key.
 It is safe to record ids and row counts; never record key values.
 
-Finish each rollout on every API, machine, worker and Sync process before the
-next step. These processes read their key files at startup; replace mounted
-files atomically and restart or roll the processes after each change.
+Finish each rollout on every API, machine and worker process before the
+next step. Hosted Sync stays keyless. Processes that open a vault read their key
+files at startup; replace mounted files atomically and restart or roll the
+processes after each change.
 
 1. Deploy key-ring-aware code everywhere with the existing base64 key A.
 2. Expand acceptance: provision `current` A with B in `previous`, and roll every
@@ -122,6 +123,8 @@ in offline escrow until those backups expire or are separately rewrapped.
 Removing A from live processes does not revoke a copy of A paired with an old
 database backup. Losing all copies of a required outside key cannot be repaired
 by rewrapping or by resetting the workspace vault.
+
+#### Moving and restoring the server
 
 **Moving the server.** Podium's own server transfer moves the key for you. It
 copies the database to the new machine, then hands the vault's key over in the
