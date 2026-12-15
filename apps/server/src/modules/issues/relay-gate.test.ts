@@ -9,6 +9,8 @@ import { AgentRelayGate } from './relay-gate'
 import { IssueRefusal } from './service/refusal'
 // Declares `worktree.free`, whose command status a person (or an agent) may ask for.
 import './worktree-free-command'
+// Production also declares the git command statuses before serving the relay.
+import './issue-git-commands'
 
 /**
  * What the server KNOWS about a failed agent command [POD-3805, POD-3802 §2].
@@ -307,7 +309,7 @@ describe('an effect record created over the relay (POD-8015)', () => {
   it.each([
     'session.interrupt',
     'session.park',
-    'issue.merge',
+    'server.update',
     'no.such.kind',
   ])('refuses %s, whose status a person may not ask for, before any dispatch', async (kind) => {
     const { answer, dispatched } = await submit(kind)
@@ -315,9 +317,12 @@ describe('an effect record created over the relay (POD-8015)', () => {
     expect(dispatched).toBe(0)
   })
 
-  it('lets a worktree removal through to the sync write entry and its checks', async () => {
-    const { answer, dispatched } = await submit('worktree.free')
-    expect(answer).toMatchObject({ ok: true })
-    expect(dispatched).toBe(1)
-  })
+  it.each(['worktree.free', 'issue.merge'])(
+    'lets requestable %s through to the sync write entry and its checks',
+    async (kind) => {
+      const { answer, dispatched } = await submit(kind)
+      expect(answer).toMatchObject({ ok: true })
+      expect(dispatched).toBe(1)
+    },
+  )
 })
