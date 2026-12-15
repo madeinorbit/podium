@@ -36,6 +36,7 @@ const kindsByTable: Record<string, readonly string[]> = {
   subscriptions: ['subscription'],
   pending_interactions: ['pendingInteraction'],
   machines: ['machine', 'machineAccess'],
+  cloud_machines: ['cloudMachine'],
   users: ['machineAccess', 'sessionUserState'],
   grants: ['machineAccess'],
   repos: ['repo', 'checkout', 'session'],
@@ -72,6 +73,13 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261212171026_live-owner-fence':
+    'moves the private live-holder.v1 mark from workspace_meta onto sync_feed (POD-8469); ' +
+    'instancePreferences reads only the settings key, and no synced record reads the lock row',
+  '20261214114210_cloud-machines':
+    'rebuilds machines with every row and column unchanged to widen the credential constraint ' +
+    '(POD-8516), then creates an empty cloud_machines table; existing machine and machineAccess ' +
+    'values are unchanged, and there are no existing cloudMachine records to invalidate',
   '20261211134313_workspace-update-keys':
     'moves the update checkpoint and the fleet channel from meta to workspace_meta under ' +
     "'local', values unchanged (POD-8192); the machine and machineAccess records read the same " +
