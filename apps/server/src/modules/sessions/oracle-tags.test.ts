@@ -75,7 +75,9 @@ function namedProvisionalReferences(source: string): string[] {
 describe('oracle tag ratchet', () => {
   it('scans every oracle file, in apps/server AND outside it', () => {
     expect(ORACLE_FILES.length).toBeGreaterThanOrEqual(7)
-    expect(ORACLE_FILES.map((f) => f.label)).toContain('oracle-handoff.test.ts')
+    // POD-8072 moved handoff orchestration to durable move tests. Its wire admission and
+    // refusal characterizations remain in the current errors oracle.
+    expect(ORACLE_FILES.map((f) => f.label)).toContain('oracle-errors.test.ts')
     expect(ORACLE_FILES.map((f) => f.label)).toContain(
       'packages/client-core/src/runtime-root/outbox/outbox-coverage.oracle.test.ts',
     )

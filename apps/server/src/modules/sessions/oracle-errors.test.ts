@@ -58,6 +58,17 @@ const DURABLE_HANDOFF = MUST_NOT_CHANGE
 
 /** Use the durable request surface: the compatibility route waits for the entire move. */
 async function queueHandoff(o: Oracle, sessionId: SessionId, machineId: MachineId) {
+  const source = await o.store.sessions.getSession(sessionId)
+  if (!source) throw new Error('handoff fixture has no source session')
+  // runStarted observes the spawn; the fixture daemon must bind before its source is live.
+  await o.reg.gateway.routeDaemonFrame(source.machineId, {
+    type: 'bind',
+    sessionId,
+    cmd: 'claude',
+    cwd: source.cwd,
+    agentKind: 'claude-code',
+    geometry: { cols: 80, rows: 24 },
+  })
   const id = mintDeviceId('eff_')
   await expect(
     o.call.sync.submit({
