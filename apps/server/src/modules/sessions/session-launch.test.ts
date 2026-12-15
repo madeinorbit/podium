@@ -12,6 +12,7 @@ import { draftLaunchEffect } from '@podium/client-core/spawn-agent'
 import {
   ACCESS_REFUSAL_MESSAGES,
   asIssueId,
+  asSessionId,
   asUserId,
   BUILTIN_HARNESS_KINDS,
   type CredentialId,
@@ -342,6 +343,78 @@ describe('a session.launch effect', () => {
     const record = (typeof last === 'string' ? JSON.parse(last) : last) as EffectRecordWire
     expect(record.effect.status).toBe('failed')
     expect(record.input).toMatchObject({ credentialId })
+  })
+})
+
+describe('a pending wake launch (POD-8401)', () => {
+  async function pendingWake() {
+    const o = await makeOracle()
+    await o.store.repos.addRepo('/wake', o.machineId)
+    const issue = await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
+      repoPath: '/wake',
+      title: 'Wake cancellation',
+      defaultAgent: 'claude-code',
+      startNow: false,
+    })
+    o.reg.gateway.detachDaemon(o.machineId)
+    const sent = await o.call.messages.send({
+      to: issue.id,
+      body: 'Do not lose or requeue this wake',
+      lifecycle: 'wake',
+    })
+    await waitFor(
+      async () => (await o.store.messages.getMessage(sent.id))?.deliveryStatus === 'dispatched',
+      'the wake to reach its durable launch',
+    )
+    const message = (await o.store.messages.getMessage(sent.id))!
+    const sessionId = asSessionId(message.deliveredTo!)
+    const launch = await o.store.effects.newestOnTarget(
+      SESSION_LAUNCH_KIND,
+      { kind: 'session', id: sessionId },
+      'active',
+    )
+    expect(launch).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+      input: { spawnAgent: { wakeMessageId: sent.id } },
+    })
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    return { o, messageId: sent.id, sessionId, launch: launch! }
+  }
+
+  it('cancelling before the executor starts settles the dispatched wake', async () => {
+    const { o, messageId, sessionId, launch } = await pendingWake()
+    const reply = appliedReply(
+      await submit(o, envelope('effects.cancel', { id: launch.id }, 'cancel-wake-launch')),
+    )
+    expect(reply.result).toMatchObject({ status: 'cancelled' })
+    expect(await o.store.messages.getMessage(messageId)).toMatchObject({
+      deliveryStatus: 'failed',
+      deliveredTo: sessionId,
+      failure: { kind: 'never-typed' },
+    })
+    await reattach(o)
+    await settledEffects(o.store, o.reg.live.effects.runner)
+    expect(await o.store.sessions.getSession(sessionId)).toBeUndefined()
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(spawns(o, sessionId)).toEqual([])
+  })
+
+  it('retracting before the spawn starts cancels the wake and never queues it', async () => {
+    const { o, messageId, sessionId } = await pendingWake()
+    const reply = await o.call.messages.cancel({ id: messageId })
+    expect(reply).toMatchObject({ deliveryStatus: 'cancelled' })
+    await reattach(o)
+    await settledEffects(o.store, o.reg.live.effects.runner)
+    expect(await o.store.messages.getMessage(messageId)).toMatchObject({
+      deliveryStatus: 'cancelled',
+    })
+    expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
+    expect(
+      runCommandsSent(o.daemon, sessionId).some((frame) =>
+        JSON.stringify(frame).includes('Do not lose or requeue this wake'),
+      ),
+    ).toBe(false)
   })
 })
 
