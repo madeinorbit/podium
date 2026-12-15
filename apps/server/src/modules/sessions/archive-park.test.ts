@@ -7,6 +7,7 @@ import { clientSessionViews } from '../../test-support/session-views'
  */
 
 import { firstAdminMemberId, type SessionId } from '@podium/model'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
@@ -194,7 +195,7 @@ describe('archive parks the session process [POD-108]', () => {
 
     expect(await reg.live.issueSessionLifecycle.resurrectSession({ sessionId })).toEqual({
       ok: false,
-      reason: 'session is archived',
+      reason: sessionRunStatus.reasons['session-archived'],
     })
     expect(await meta(reg, sessionId)).toMatchObject({ archived: true, status: 'hibernated' })
     expect(daemon.filter((c) => c.type === 'spawn')).toHaveLength(spawnsBefore)
