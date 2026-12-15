@@ -136,9 +136,52 @@ function memberName(node: ts.Node): string {
 }
 
 /**
+ * Is this identifier a declared name or a member name rather than a value
+ * reference? A method named `move` does not call a top-level `move` helper.
+ */
+function isNamePosition(node: ts.Identifier): boolean {
+  const parent = node.parent
+  if (!parent) return false
+  if (
+    (ts.isFunctionDeclaration(parent) ||
+      ts.isFunctionExpression(parent) ||
+      ts.isClassDeclaration(parent) ||
+      ts.isClassExpression(parent) ||
+      ts.isInterfaceDeclaration(parent) ||
+      ts.isTypeAliasDeclaration(parent) ||
+      ts.isEnumDeclaration(parent) ||
+      ts.isEnumMember(parent) ||
+      ts.isModuleDeclaration(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodSignature(parent) ||
+      ts.isParameter(parent) ||
+      ts.isVariableDeclaration(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isImportSpecifier(parent) ||
+      ts.isExportSpecifier(parent) ||
+      ts.isNamespaceImport(parent) ||
+      ts.isImportClause(parent)) &&
+    parent.name === node
+  ) {
+    return true
+  }
+  if (ts.isLabeledStatement(parent) && parent.label === node) return true
+  if (ts.isBindingElement(parent) && parent.propertyName === node) return true
+  if (ts.isPropertyAccessExpression(parent) && parent.name === node) return true
+  if (ts.isPropertyAssignment(parent) && parent.name === node) return true
+  if (ts.isQualifiedName(parent) && parent.right === node) return true
+  return false
+}
+
+/**
  * Top-level functions that only definitions call: `function sessionsWhere(db, where)`
  * shared by several `prepared(...)` callbacks builds its query inside each of
- * them, once. A helper with any reference outside a definition is not one.
+ * them, once. A helper called from another helper is one too, at any depth. A
+ * helper with any reference outside a definition and the helper chain is not.
  */
 function definitionHelpers(sourceFile: ts.SourceFile): Set<ts.Node> {
   const candidates = new Map<string, ts.Node>()
@@ -159,25 +202,74 @@ function definitionHelpers(sourceFile: ts.SourceFile): Set<ts.Node> {
       }
     }
   }
+  const nameOfNode = new Map<ts.Node, string>()
+  for (const [name, node] of candidates) nameOfNode.set(node, name)
+  /** Candidates referenced directly inside a definition callback. */
+  const direct = new Set<string>()
+  /** Candidate name -> candidates its body references (outside a definition). */
+  const contained = new Map<string, Set<string>>()
+  /** Candidates referenced anywhere outside a definition and a candidate body. */
   const outside = new Set<string>()
-  const referenced = new Set<string>()
+  const ownerOf = (node: ts.Node): string | undefined => {
+    for (let current = node.parent; current; current = current.parent) {
+      const owner = nameOfNode.get(current)
+      if (owner !== undefined) return owner
+    }
+    return undefined
+  }
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && candidates.has(node.text)) {
-      const parent = node.parent
-      const isDeclarationName =
-        (ts.isFunctionDeclaration(parent) || ts.isVariableDeclaration(parent)) &&
-        parent.name === node
-      if (!isDeclarationName) {
-        referenced.add(node.text)
-        if (!insideDefinition(node)) outside.add(node.text)
+    if (ts.isIdentifier(node) && candidates.has(node.text) && !isNamePosition(node)) {
+      const name = node.text
+      if (insideDefinition(node)) direct.add(name)
+      else {
+        const owner = ownerOf(node)
+        if (owner === undefined) outside.add(name)
+        else {
+          let targets = contained.get(owner)
+          if (!targets) {
+            targets = new Set()
+            contained.set(owner, targets)
+          }
+          targets.add(name)
+        }
       }
     }
     ts.forEachChild(node, visit)
   }
   visit(sourceFile)
+  // A helper is reachable when a definition calls it or a reachable helper does.
+  const reachable = new Set(direct)
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const [owner, targets] of contained) {
+      if (!reachable.has(owner)) continue
+      for (const target of targets) {
+        if (!reachable.has(target)) {
+          reachable.add(target)
+          grew = true
+        }
+      }
+    }
+  }
+  // A reference inside a candidate that is not itself a helper is an outside one.
+  const disqualified = new Set(outside)
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const [owner, targets] of contained) {
+      if (reachable.has(owner) && !disqualified.has(owner)) continue
+      for (const target of targets) {
+        if (!disqualified.has(target)) {
+          disqualified.add(target)
+          changed = true
+        }
+      }
+    }
+  }
   const helpers = new Set<ts.Node>()
   for (const [name, node] of candidates) {
-    if (referenced.has(name) && !outside.has(name)) helpers.add(node)
+    if (reachable.has(name) && !disqualified.has(name)) helpers.add(node)
   }
   return helpers
 }

@@ -158,6 +158,23 @@ describe('POD-6147 — no repository builds a query per call', () => {
     // `shared` is called from a method too, so it is no longer a definition helper.
     expect(found).toEqual(['shared.select', 'Repo.fluent.select', 'Repo.raw.all'])
   })
+
+  it('accepts helpers reached through another definition helper', () => {
+    const source = `
+      import { preparedGlobal } from './executor/sync-drizzle'
+      function leaf(db, where) { return db.select().from(t).where(where) }
+      function target(db) { return leaf(db, undefined) }
+      function move(db) { const arm = () => db.insert(t); return arm() ?? target(db) }
+      const moving = preparedGlobal((db) => move(db))
+      export class Repo {
+        async move() { return this.target() }
+        target() { return 1 }
+      }`
+    // `target` and `move` are also class method names, and `this.target` is a
+    // property access, none of which reference the top-level helpers; every
+    // builder here belongs to the `preparedGlobal` definition chain.
+    expect(perCallBuilders('helpers.ts', source)).toEqual([])
+  })
 })
 
 // ---------------------------------------------------------------------------
