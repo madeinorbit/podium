@@ -15,7 +15,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { forwardedLogLevel, type LogsCrashInput, type LogsForwardInput } from '@podium/commands'
-import { LEVELS } from '@podium/logger'
+import { LEVELS, useHostedLogging } from '@podium/logger'
 import { asMachineId, asWorkspaceId } from '@podium/model'
 import type { PodiumConfig } from '@podium/runtime/config'
 import { createCrashStore } from '@podium/runtime/crash-store'
@@ -418,6 +418,49 @@ describe('crash events', () => {
     expect(seen[0]?.crashId).toBe('id1')
     expect(JSON.stringify(seen)).not.toContain('right before it died')
   })
+
+  it.each([false, true])(
+    'redacts hosted crash observers (storage failure: %s)',
+    async (storageFailure) => {
+      const release = useHostedLogging()
+      const onCrash = vi.fn<CrashObserver>()
+      const crashStore = createCrashStore({ dir: join(dir, 'crashes'), id: () => 'id1' })
+      const ingest = ingestWith(
+        {
+          dir: join(dir, 'clients'),
+          crashStore: storageFailure ? { ...crashStore, record: () => undefined } : crashStore,
+        },
+        onCrash,
+      )
+      const marker = 'private-customer-crash-text'
+      const input = crashInput({
+        origin: { role: marker, v: marker, machineId: asMachineId(marker) },
+        err: { name: marker, message: marker, stack: marker },
+        snapshot: [record(marker)],
+        context: { componentStack: marker },
+      })
+
+      try {
+        ingest.crash(input)
+
+        expect(onCrash).toHaveBeenCalledExactlyOnceWith({
+          origin: { role: 'client' },
+          err: { name: 'ClientError', message: '[redacted]' },
+          ...(!storageFailure ? { crashId: 'id1' } : {}),
+        })
+        expect(JSON.stringify(onCrash.mock.calls)).not.toContain(marker)
+        if (!storageFailure) {
+          const [stored] = crashStore.list()
+          expect(stored?.origin).toEqual({ role: 'client' })
+          expect(stored?.err).toEqual({ name: 'ClientError', message: '[redacted]' })
+        }
+        expect(input.err.message).toBe(marker)
+      } finally {
+        await ingest.close()
+        release()
+      }
+    },
+  )
 
   it('keeps the durable event when the observer throws', () => {
     const ingest = service({
