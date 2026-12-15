@@ -2,11 +2,13 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asUserId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
+import { asUserId, asWorkspaceId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
 import { fileKeyProvider } from '@podium/runtime/vault-key'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { type CredentialRecord, newCredentialId } from '../../store/credentials'
+import { prepared, WORKSPACE, workspaceQueries } from '../../store/executor/sync-drizzle'
 import { credentialStorageRows } from '../../test-support/credential-storage-rows'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countStatements } from '../../test-support/statement-count'
@@ -21,6 +23,22 @@ import {
 /** Obviously fake. Never a real provider key. */
 const CANARY = 'FAKE-sk-ant-vault-test-canary-0000'
 const OWNER = asUserId('user:owner')
+
+/** A database writer bypasses the repository's guarded secret insert. */
+const transplantSecret = prepared((db, t) =>
+  db
+    .insert(t.credentialSecrets)
+    .values({
+      workspaceId: WORKSPACE,
+      credentialId: sql.placeholder('credentialId'),
+      version: 1,
+      ciphertext: sql.placeholder('ciphertext'),
+      nonce: sql.placeholder('nonce'),
+      keyId: sql.placeholder('keyId'),
+      createdAt: '2026-01-01T00:00:00.000Z',
+    })
+    .prepare(),
+)
 
 describe('Vault', () => {
   let store: SessionStore | undefined
@@ -98,6 +116,38 @@ describe('Vault', () => {
     expect(() => vault.open({ ...bound, credentialId: other.id }, sealed)).toThrow()
     expect(() => vault.open({ ...bound, type: 'openai.api-key' }, sealed)).toThrow()
     expect(() => vault.open({ ...bound, version: 2 }, sealed)).toThrow()
+  })
+
+  it('refuses a wrapped key and sealed credential row transplanted from another workspace', async () => {
+    const { store: source, credential, deps, keyPath } = await setup()
+    await sealCredentialSecret(deps, credential, CANARY, 0)
+    const original = await source.credentials.readVaultKey()
+    const secret = await source.credentials.latestSecret(credential.id)
+    expect(original).not.toBeNull()
+    expect(secret).not.toBeNull()
+    expect(await withSecret(deps, credential.id, async (value) => value)).toBe(CANARY)
+
+    const targetId = asWorkspaceId('ws_transplant_target')
+    await source.database.provisionWorkspace(targetId)
+    const target = await source.database.workspace(targetId)
+    await target.credentials.insert({
+      id: credential.id,
+      ownerUserId: OWNER,
+      label: 'Copied credential',
+      type: credential.type,
+    })
+    await target.credentials.insertVaultKeyIfAbsent(original!.keyId, original!.wrapped)
+    await transplantSecret(workspaceQueries(source.database.queries, targetId).db).run({
+      credentialId: credential.id,
+      keyId: secret!.sealed.keyId,
+      ciphertext: secret!.sealed.ciphertext.toString('base64'),
+      nonce: secret!.sealed.nonce.toString('base64'),
+    })
+    await target.openVault(keyPath, false)
+    const use = vi.fn(async () => 'delivered')
+    await expect(withSecret(target, credential.id, use)).rejects.toThrow()
+    expect(use).not.toHaveBeenCalled()
+    expect(target.vault.state()).toBe('locked')
   })
 
   it('creates exactly one data key when two first seals race', async () => {
