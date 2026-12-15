@@ -114,7 +114,7 @@ describe('async session port boundaries', () => {
           return { observationGeneration: 7, bindingVersion: 4, providerSessionId: 'provider' }
         },
       },
-      rpc: {
+      memory: {
         transcriptPathHint: async () => {
           await Promise.resolve()
           return { pathHint: '/recorded/transcript' }
