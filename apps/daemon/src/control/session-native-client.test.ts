@@ -129,7 +129,8 @@ describe('server-family native client control', () => {
       type: 'input',
       sessionId: SESSION,
       data: 'aGVsbG8=',
-      inputOrigin: 'human', input: testInputReceipt(),
+      inputOrigin: 'human',
+      input: testInputReceipt(),
     })
 
     expect(clientTerminals.input).toHaveBeenCalledWith(SESSION, Buffer.from('hello'))
@@ -153,7 +154,8 @@ describe('server-family native client control', () => {
       type: 'input',
       sessionId: SESSION,
       data: 'c3RhbGU=',
-      inputOrigin: 'human', input: testInputReceipt(),
+      inputOrigin: 'human',
+      input: testInputReceipt(),
     })
     expect(clientTerminals.input).not.toHaveBeenCalled()
   })

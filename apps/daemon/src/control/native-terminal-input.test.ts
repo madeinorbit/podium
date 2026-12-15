@@ -116,7 +116,15 @@ describe('native host byte boundary', () => {
   ] as const)('refuses programmatic or unspecified origin %s on both contract surfaces', (inputOrigin) => {
     for (const bridged of [true, false]) {
       const w = world(true, bridged)
-      dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin, input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } }, bytes)
+      dispatchNativeInputBytes(
+        w.ctx,
+        {
+          sessionId,
+          inputOrigin,
+          input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
+        },
+        bytes,
+      )
       expect(w.bridge.writeBytes).not.toHaveBeenCalled()
       expect(w.input).not.toHaveBeenCalled()
       expect(w.recordInputOrigin).not.toHaveBeenCalled()
@@ -212,7 +220,6 @@ it('acknowledges after native acceptance, deduplicates replay on a replacement c
     expect.objectContaining({ clientId: 'new-connection', outcome: 'accepted' }),
   )
 })
-
 
 it('never types human input without a delivery receipt', () => {
   const w = world(true, true)
