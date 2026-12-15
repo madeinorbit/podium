@@ -36,7 +36,7 @@ const ctx = (registry: SessionRegistry, rawCapability: Capability) => {
           actorUser: rawCapability.actorUser ?? firstAdminMemberId(),
           onBehalfOf: rawCapability.onBehalfOf ?? firstAdminMemberId(),
         }
-  return followingCaller({
+  return followingCaller(registry, {
     ...requestPartsOf(registry),
     repos: {} as never,
 

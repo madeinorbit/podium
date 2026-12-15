@@ -28,7 +28,7 @@ async function caller() {
 
   return {
     registry,
-    call: followingCaller({
+    call: followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
@@ -49,7 +49,7 @@ describe('appRouter', () => {
     })
     const repos = registry.services.repos
 
-    const call = followingCaller({
+    const call = followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
@@ -74,7 +74,7 @@ describe('appRouter', () => {
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = registry.services.repos
 
-    const call = followingCaller({
+    const call = followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
@@ -283,7 +283,7 @@ describe('appRouter', () => {
     const read = vi.spyOn(registry.services.transcripts, 'read')
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = registry.services.repos
-    const call = followingCaller({
+    const call = followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
 
@@ -341,7 +341,7 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
     registry,
     repos,
     daemon,
-    call: followingCaller({
+    call: followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
 

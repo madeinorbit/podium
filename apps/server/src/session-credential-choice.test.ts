@@ -115,7 +115,7 @@ async function fixture(): Promise<Fixture> {
     spawns,
     started,
     caller: () =>
-      followingCaller({
+      followingCaller(reg, {
         ...requestPartsOf(reg),
         repos: {} as never,
 

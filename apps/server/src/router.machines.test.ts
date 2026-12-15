@@ -41,7 +41,7 @@ async function machineCaller() {
 
   return {
     registry,
-    call: followingCaller({
+    call: followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
@@ -150,7 +150,7 @@ describe('machines.pairingCode as a member', () => {
     })
     const repos = registry.services.repos
 
-    return followingCaller({
+    return followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: MEMBER_CAPABILITY,
@@ -211,7 +211,7 @@ describe('sessions.create with machineId', () => {
     await attachDaemonWithInventory(registry, 'm2', () => {}, inventory)
     const repos = registry.services.repos
 
-    const call = followingCaller({
+    const call = followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
@@ -244,7 +244,7 @@ describe('sessions.create with machineId', () => {
     })
     const repos = registry.services.repos
 
-    const call = followingCaller({
+    const call = followingCaller(registry, {
       ...requestPartsOf(registry),
       repos,
       capability: OPERATOR,
