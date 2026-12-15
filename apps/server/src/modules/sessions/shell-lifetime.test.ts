@@ -4,8 +4,8 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
  * issue-close / worktree-free upgrade, against a real registry.
  *
  * - releaseShellTab kills an untouched shell and keeps a touched one;
- * - stopSession tombstones an untouched, unheld shell whose owner is gone
- *   (closed issue) instead of parking it, and still parks touched shells;
+ * - stopSession parks a shell; the confirmed worktree free tombstones an untouched,
+ *   unheld shell whose owner is gone, and keeps touched shells;
  * - the tabRelease client frame forwards through client control with the same
  *   attach-grade authorization (silence otherwise).
  */
@@ -19,7 +19,9 @@ import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { testClientPrincipal } from '../../test-support/client-principal'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
+import { openParkCommands } from '../../test-support/park-commands'
 import { reportPersonTyped } from '../../test-support/session-activity'
 import { runStarted } from '../../test-support/session-run'
 import { SessionClientControl } from './client-control'
@@ -161,7 +163,7 @@ describe('releaseShellTab (tab-release trigger)', () => {
 })
 
 describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () => {
-  it('tombstones an untouched, unheld shell on a closed issue instead of parking it', async () => {
+  it('tombstones an untouched, unheld shell after its closed issue’s worktree is freed', async () => {
     const { reg } = await makeRegistry()
     const issue = await reg.services.issues.crud.create(
       reg.services.issues.reports.store.serverWriter,
@@ -176,11 +178,13 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
       issue.id,
       {
         stage: 'done',
+        worktreePath: '/r/.worktrees/closed',
+        branch: 'issue/closed',
       },
     )
     const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'shell',
-      cwd: '/r',
+      cwd: '/r/.worktrees/closed',
       issueId: issue.id,
     })
     await runStarted(reg, sessionId)
@@ -188,6 +192,18 @@ describe('stopSession shell upgrade (issue-close / worktree-free trigger)', () =
     const r = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
 
     expect(r.ok).toBe(true)
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.status).toBe('hibernated')
+    const parks = await openParkCommands(reg.sessionStore, sessionId)
+    expect(parks).toHaveLength(1)
+    expect(await openFreeCommands(reg.sessionStore)).toEqual([])
+    await endCommandAsMachine(reg.sessionStore, parks[0]!, { state: 'succeeded' })
+    const frees = await openFreeCommands(reg.sessionStore)
+    expect(frees).toHaveLength(1)
+    await endCommandAsMachine(reg.sessionStore, frees[0]!, {
+      state: 'succeeded',
+      result: { outcome: 'freed', branch: 'issue/closed' },
+    })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.deletedAt).toBeTruthy()
     await reg.sessionFollower.catchUp(sessionId)
     expect(await liveIds(reg)).not.toContain(sessionId)
   })
