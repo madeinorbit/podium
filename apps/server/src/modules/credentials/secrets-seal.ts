@@ -13,6 +13,8 @@
  *
  * NOT RECURRING: a run seals what it finds and ends. Safe to repeat: a sealed row is skipped,
  * and a row is replaced only while it still holds the plain value read.
+ * Hosted has no legacy plaintext: its scan leaves invalid rows untouched and warns with their
+ * key names. Hosted readers refuse those values, and fresh keys are written sealed.
  *
  * A leaf module: the store schedules the kind without loading its handler.
  */

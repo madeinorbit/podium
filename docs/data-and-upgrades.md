@@ -54,6 +54,11 @@ next to the database (`podium.db.backup-v*`). A key whose move could not be conf
 (for example because the vault key file was missing at that start) stays where it was,
 is named in the server log, and is tried again at the next start.
 
+Automatic plaintext migration applies to self-hosted upgrades. Hosted servers require
+vault envelopes for workspace and installation secrets. A plaintext or malformed row
+is refused on read and left untouched by the sealing job, which logs its key name
+without the value. A new hosted installation's identity key is sealed from its first write.
+
 What this does not reach:
 
 - **Backups made before the upgrade still hold the keys in plain text.** That includes

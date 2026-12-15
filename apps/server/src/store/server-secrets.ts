@@ -636,7 +636,11 @@ export class InstallSecrets {
   async hasPlaintext(): Promise<boolean> {
     const sealedKeys = new Set<string>(SEALED_INSTALL_SECRET_KEYS)
     return (await installSecretRows(this.db).all()).some(
-      (row) => sealedKeys.has(row.key) && !row.value.startsWith(ENVELOPE_PREFIX),
+      (row) =>
+        sealedKeys.has(row.key) &&
+        (this.capabilities.legacyPlaintextSecrets
+          ? !row.value.startsWith(ENVELOPE_PREFIX)
+          : !parseEnvelope(row.value)),
     )
   }
 
@@ -650,11 +654,14 @@ export class InstallSecrets {
     let count = 0
     for (const key of SEALED_INSTALL_SECRET_KEYS) {
       const row = await installSecretValue(this.db).get({ key })
-      if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
+      if (!row) continue
       if (!this.capabilities.legacyPlaintextSecrets) {
-        log.warn('refused to seal a plaintext server secret: an envelope is required', { key })
+        if (!parseEnvelope(row.value)) {
+          log.warn('refused to seal a server secret without a valid envelope', { key })
+        }
         continue
       }
+      if (row.value.startsWith(ENVELOPE_PREFIX)) continue
       const plain = row.value
       const envelope = await this.seal(key, plain)
       const written = await this.queries.createOrJoinTransaction(async () => {
@@ -895,7 +902,11 @@ export class ServerSecretsRepository {
   async hasPlaintext(): Promise<boolean> {
     const sealedKeys = new Set<string>(SEALED_WORKSPACE_SECRET_KEYS)
     return (await secretPresence(this.db).all()).some(
-      (row) => sealedKeys.has(row.key) && !row.value.startsWith(ENVELOPE_PREFIX),
+      (row) =>
+        sealedKeys.has(row.key) &&
+        (this.capabilities.legacyPlaintextSecrets
+          ? !row.value.startsWith(ENVELOPE_PREFIX)
+          : !parseEnvelope(row.value)),
     )
   }
 
@@ -912,11 +923,14 @@ export class ServerSecretsRepository {
     let count = 0
     for (const key of SEALED_WORKSPACE_SECRET_KEYS) {
       const row = await secretValue(this.db).get({ key })
-      if (!row || row.value.startsWith(ENVELOPE_PREFIX)) continue
+      if (!row) continue
       if (!this.capabilities.legacyPlaintextSecrets) {
-        log.warn('refused to seal a plaintext server secret: an envelope is required', { key })
+        if (!parseEnvelope(row.value)) {
+          log.warn('refused to seal a server secret without a valid envelope', { key })
+        }
         continue
       }
+      if (row.value.startsWith(ENVELOPE_PREFIX)) continue
       const vault = this.requireVault()
       const plain = row.value
       // The envelope this run wrote, or undefined when another write replaced the row first.

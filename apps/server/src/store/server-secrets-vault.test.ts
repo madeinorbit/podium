@@ -329,6 +329,22 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     'updates.signingKey': 'FAKE-update-signing-key',
     'identity.signingSecret': 'FAKE-identity-signing-secret',
   }
+  const invalidRows: {
+    kind: string
+    workspaceValues: Record<string, string>
+    installValues: Record<string, string>
+  }[] = [
+    { kind: 'plaintext', workspaceValues: workspacePlain, installValues: installPlain },
+    {
+      kind: 'malformed envelopes',
+      workspaceValues: Object.fromEntries(
+        SEALED_WORKSPACE_SECRET_KEYS.map((key) => [key, `vault:v1:FAKE-malformed-${key}`]),
+      ),
+      installValues: Object.fromEntries(
+        SEALED_INSTALL_SECRET_KEYS.map((key) => [key, `vault:v1:FAKE-malformed-${key}`]),
+      ),
+    },
+  ]
 
   it('hosted first writes are sealed and still read after reopening', async () => {
     const { dbPath, keyPath } = place()
@@ -355,11 +371,13 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     expect(await reopened.secrets.get('integrations.linearApiKey')).toBe(LINEAR)
   })
 
-  it('hosted readers reject every plaintext workspace secret', async () => {
+  it.each(invalidRows)('hosted readers reject $kind workspace secrets', async ({
+    workspaceValues,
+  }) => {
     const { dbPath, keyPath } = place()
     const store = await openAt(dbPath, keyPath, 'hosted')
     // Raw writes model an attacker with DB write access, after ordinary boot.
-    await plant(dbPath, 'workspace_secrets', workspacePlain)
+    await plant(dbPath, 'workspace_secrets', workspaceValues)
     await expect(store.secrets.sessionToolTokenKey()).rejects.toBeInstanceOf(
       SealedSecretUnavailableError,
     )
@@ -371,10 +389,12 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     )
   })
 
-  it('hosted readers and the install codec reject every plaintext install secret', async () => {
+  it.each(invalidRows)('hosted readers and the install codec reject $kind install secrets', async ({
+    installValues,
+  }) => {
     const { dbPath, keyPath } = place()
     const store = await openAt(dbPath, keyPath, 'hosted')
-    await plant(dbPath, 'server_secrets', installPlain)
+    await plant(dbPath, 'server_secrets', installValues)
     await expect(store.database.installationIdentity()).rejects.toBeInstanceOf(
       SealedSecretUnavailableError,
     )
@@ -384,19 +404,24 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     const codec = await store.database.installSecrets.codec()
     for (const key of SEALED_INSTALL_SECRET_KEYS) {
       await expect(
-        store.database.installSecrets.open(key, installPlain[key]),
+        store.database.installSecrets.open(key, installValues[key]),
       ).rejects.toBeInstanceOf(SealedSecretUnavailableError)
-      expect(() => codec.open(key, installPlain[key])).toThrow(SealedSecretUnavailableError)
+      expect(() => codec.open(key, installValues[key])).toThrow(SealedSecretUnavailableError)
     }
     // The public anchor is intentionally outside the sealed vocabulary.
     expect(codec.open('updates.signingKeyAnchor', 'FAKE-public-anchor')).toBe('FAKE-public-anchor')
   })
 
-  it('hosted seal jobs leave plaintext rows unchanged and warn without their values', async () => {
+  it.each(
+    invalidRows,
+  )('hosted seal jobs leave $kind rows unchanged and warn without their values', async ({
+    workspaceValues,
+    installValues,
+  }) => {
     const { dbPath, keyPath } = place()
     const store = await openAt(dbPath, keyPath, 'hosted')
-    await plant(dbPath, 'workspace_secrets', workspacePlain)
-    await plant(dbPath, 'server_secrets', installPlain)
+    await plant(dbPath, 'workspace_secrets', workspaceValues)
+    await plant(dbPath, 'server_secrets', installValues)
     const workspaceBefore = await rows(dbPath, 'workspace_secrets')
     const installBefore = await rows(dbPath, 'server_secrets')
     const sink = createRingBufferSink()
@@ -420,7 +445,7 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     for (const key of [...SEALED_WORKSPACE_SECRET_KEYS, ...SEALED_INSTALL_SECRET_KEYS]) {
       expect(text).toContain(key)
     }
-    for (const value of [...Object.values(workspacePlain), ...Object.values(installPlain)]) {
+    for (const value of [...Object.values(workspaceValues), ...Object.values(installValues)]) {
       expect(text).not.toContain(value)
     }
   })
