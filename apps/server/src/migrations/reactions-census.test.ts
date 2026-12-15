@@ -42,7 +42,22 @@ const UNWATCHED_WRITES = new Map([
   // settings blob that instancePreferences (and its policy reaction) reads. The other
   // write moves an internal projector cursor, which no synced record reads.
   ['20261204074941_runtime-board-fast-forward', new Set(['workspace_meta'])],
+  // POD-8192 moves only the private update checkpoint and fleet-channel keys,
+  // not instancePreferences. The applied SQL stays frozen; its exact statement
+  // admission below prevents another workspace_meta write from using this row.
+  ['20261211134313_workspace-update-keys', new Set(['workspace_meta'])],
 ])
+
+const UPDATE_KEYS_MIGRATION = '20261211134313_workspace-update-keys'
+const UPDATE_KEYS_SQL =
+  "INSERT INTO `workspace_meta` (`workspace_id`, `key`, `value`) SELECT 'local', `key`, `value` FROM `meta` WHERE `key` IN ('updates.execution.v1', 'machines.fleet-channel.v1'); DELETE FROM `meta` WHERE `key` IN ('updates.execution.v1', 'machines.fleet-channel.v1');"
+
+function unwatchedWrite(migration: { name: string; sql: string }, table: string): boolean {
+  if (!UNWATCHED_WRITES.get(migration.name)?.has(table)) return false
+  if (migration.name !== UPDATE_KEYS_MIGRATION) return true
+  const statements = migration.sql.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()
+  return statements === UPDATE_KEYS_SQL
+}
 
 /** The tables a migration's SQL inserts into, updates or deletes from. */
 function writtenTables(sql: string): Set<string> {
@@ -81,7 +96,7 @@ function missingReactionsLine(
   for (const migration of migrations) {
     if (migration.name <= baseline) continue
     const tables = [...writtenTables(migration.sql)]
-      .filter((table) => watched.has(table) && !UNWATCHED_WRITES.get(migration.name)?.has(table))
+      .filter((table) => watched.has(table) && !unwatchedWrite(migration, table))
       .sort()
     if (tables.length > 0 && !REACTIONS_LINE.test(migration.sql)) {
       out.push({ name: migration.name, tables })
@@ -104,6 +119,22 @@ describe('migrations that write a table a reaction watches', () => {
       'workspace_meta',
     ])
     expect(migration!.sql).toContain("'data_migration:runtime-board-fast-forward-v1'")
+  })
+
+  it('admits only the frozen private update-key move, not settings or an extra write', () => {
+    const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === UPDATE_KEYS_MIGRATION)
+    expect(migration).toBeDefined()
+    const watched = new Set(['workspace_meta'])
+    expect(missingReactionsLine([migration!], BASELINE.sqlite, watched)).toEqual([])
+    for (const changed of [
+      { ...migration!, sql: migration!.sql.replaceAll('updates.execution.v1', 'settings') },
+      { ...migration!, sql: `${migration!.sql}\nDELETE FROM workspace_meta;` },
+      { ...migration!, name: '20991231000000_another-key-move' },
+    ]) {
+      expect(missingReactionsLine([changed], BASELINE.sqlite, watched)).toEqual([
+        { name: changed.name, tables: ['workspace_meta'] },
+      ])
+    }
   })
 
   it.each([
