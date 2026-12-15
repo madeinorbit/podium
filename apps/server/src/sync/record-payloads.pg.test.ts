@@ -20,7 +20,6 @@
  */
 
 import { asMachineId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
-import { SyncRepository } from '@podium/sync'
 import { pgSyncTables } from '@podium/sync/adapters/pg/schema'
 import { getTableColumns, getTableName, is, sql, Table } from 'drizzle-orm'
 import { PgTable } from 'drizzle-orm/pg-core'
@@ -32,43 +31,21 @@ import { SessionRegistry } from '../live/relay'
 import { migratePg } from '../migrations/pg/index'
 import * as pgSchema from '../migrations/pg/schema'
 import { syncServerTables } from '../migrations/sync-server-tables'
+import { effectPublication } from '../modules/effects/published-input'
 import { appRouter } from '../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore } from '../store'
-import { AgentProfilesRepository } from '../store/agent-profiles'
-import { AutomationsRepository } from '../store/automations'
-import { CheckoutsRepository } from '../store/checkouts'
-import { CloudMachinesRepository } from '../store/cloud-machines'
-import { ConcertmasterRepository } from '../store/concertmaster'
-import { ConversationsRepository } from '../store/conversations'
-import { EffectsRepository } from '../store/effects'
-import { EventsRepository } from '../store/events'
 import { bindingFor } from '../store/executor/binding'
 import type { QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor } from '../store/executor/executor'
 import { createPgStoreExecutor } from '../store/executor/pg-driver'
-import { type StoreDrizzle, workspaceQueries } from '../store/executor/sync-drizzle'
-import { GrantsRepository } from '../store/grants'
-import { InteractionsRepository } from '../store/interactions'
-import { IssuesRepository } from '../store/issues'
-import { MachinesRepository } from '../store/machines'
-import { MessagesRepository } from '../store/messages'
-import { NoticesRepository } from '../store/notices'
-import { ObservationCheckpointsRepository } from '../store/observation-checkpoints'
-import { PersonMemoryRepository } from '../store/person-memory'
-import { ReposRepository } from '../store/repos'
-import { SessionsRepository } from '../store/sessions'
-import { SettingsRepository } from '../store/settings'
-import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
-import { TableWrites } from '../store/table-writes'
-import { UserLayoutRepository } from '../store/user-layout'
-import { UsersRepository } from '../store/users'
-import { WorkflowsRepository } from '../store/workflows'
+import type { StoreDrizzle } from '../store/executor/sync-drizzle'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
 import { requestPartsOf } from '../test-support/request-parts'
 import { quietBackgroundWork } from '../test-support/statement-count'
+import { recordReadsOf } from '../sync-worker/record-reads'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
 const ENGINE = testStoreEngine()
@@ -230,65 +207,13 @@ async function copyInto(
   return copied
 }
 
-/** The record builders' reads over the Postgres executor, composed as `store.ts` composes them. */
+/** The production read composition, including each record builder's current satellites. */
 function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
-  const queries = workspaceQueries(executor.queries, SELF_HOSTED_WORKSPACE_ID)
-  const observationCheckpoints = new ObservationCheckpointsRepository(queries)
-  const sessions = new SessionsRepository(queries, async (id) => {
-    await observationCheckpoints.purge(id)
-  })
-  let repos: ReposRepository | undefined
-  const issues = new IssuesRepository(
-    queries,
-    async (repoPath, machineId) =>
-      await (repos as ReposRepository).resolveIssueRepoId(repoPath, machineId),
-  )
-  repos = new ReposRepository(
-    queries,
-    async (repoId, repoPath) => await issues.assignRepoIdToIssuesUnder(repoId, repoPath),
-    new TableWrites(),
-  )
-  const grants = new GrantsRepository(queries)
-  const machines = new MachinesRepository(queries, grants, grants.machineRecordWrites)
-  const users = new UsersRepository(
-    queries,
-    machines,
-    grants,
-    new SignInCarryOverRepository(queries),
-  )
-  const store = {
-    issues,
-    sessions,
-    users,
-    automations: new AutomationsRepository(queries),
-    layout: new UserLayoutRepository(queries),
-
-    events: new EventsRepository(queries),
-    interactions: new InteractionsRepository(queries),
-    messages: new MessagesRepository(queries),
-    effects: new EffectsRepository(queries),
-
-    agentProfiles: new AgentProfilesRepository(queries),
-    workflows: new WorkflowsRepository(queries),
-    checkouts: new CheckoutsRepository(queries),
-    cloudMachines: new CloudMachinesRepository(queries),
-    // The Concertmaster's conversation entries are a record kind (a1277c5057).
-    concertmaster: new ConcertmasterRepository(queries),
-    personMemory: new PersonMemoryRepository(queries),
-    settings: new SettingsRepository(queries),
-    machines,
-    grants,
-    conversations: new ConversationsRepository(queries),
-    observationCheckpoints,
-    notices: new NoticesRepository(queries),
-    repos,
-    sync: new SyncRepository(queries, syncServerTables, SELF_HOSTED_WORKSPACE_ID),
-  }
-  return {
-    store: store as unknown as RecordReads['store'],
-    effectExecutors: { get: () => undefined },
+  return recordReadsOf(executor.queries, {
+    workspaceId: SELF_HOSTED_WORKSPACE_ID,
+    effectExecutors: effectPublication([]),
     now: () => NOW,
-  }
+  })
 }
 
 /** Every record of every kind, as `JSON.stringify(record.value)` by kind and id. */
