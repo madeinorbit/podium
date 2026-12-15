@@ -741,7 +741,6 @@ process.on('message', (command: CoreTestCommand) => {
         return await server.registry.live.issueSessionLifecycle.resurrectSession({
           sessionId: asSessionId(command.sessionId),
           replace: true,
-          ...(command.fromAccount ? { move: { fromAccount: command.fromAccount } } : {}),
         })
       }
       if (command.op === 'reconcile') {

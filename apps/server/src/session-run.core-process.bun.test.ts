@@ -442,7 +442,6 @@ test.each([
     const asked = (await cluster.session(holder, {
       op: 'restart',
       sessionId,
-      fromAccount: 'none',
     })) as { ok: boolean; requested?: true }
     expect(asked).toMatchObject({ ok: true, requested: true })
     const command = await link.waitFor(isRun(sessionId)).catch(async (error: unknown) => {
@@ -454,9 +453,12 @@ test.each([
       throw error
     })
     expect(command.body).toMatchObject({
-      wish: { replace: true, move: { fromAccount: 'none' } },
+      wish: { origin: 'request', replace: true },
       setup: { priorStatus: 'live' },
     })
+    // Login switches now come from the stored conversationMove (POD-8118). This renewal
+    // changes no login, so it leaves the existing conversation in its home.
+    expect(command.body).not.toHaveProperty('setup.conversation')
     link.send({
       type: 'machineCommandsReceived',
       databaseId: DATABASE_ID,
