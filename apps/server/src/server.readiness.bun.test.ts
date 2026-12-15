@@ -118,8 +118,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
           console.log(`READINESS_STATEMENTS ${JSON.stringify({ engine, loaded: count, statements: result.statements.length, state: result.body.state })}`)
           results.push(result)
         }
+        expect(results.map((result) => result.statements.length)).toEqual([0, 0, 0])
         for (const result of results) {
-          expect(result.statements).toEqual([])
           expect(result.body).toMatchObject({ state: 'ready', reason: null })
         }
       } finally {

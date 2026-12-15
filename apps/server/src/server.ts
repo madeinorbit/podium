@@ -1648,15 +1648,14 @@ async function bootServer(
           dataPlane: 'blocked',
         } as const)
       : configuredReadiness()
-  // WHAT A CLIENT APP READS (POD-8162): any workspace loaded here with a connected machine, read
-  // from its `machine_links` rows, so every process answers the same.
-  const clientReadiness = readinessWithAgentMachines(readiness, async () => {
-    for (const id of dataHost.loadedIds()) {
-      const data = dataHost.loaded(id)
-      if (data && (await data.store.machineLinks.machineIds()).length > 0) return true
-    }
-    return false
-  })
+  // Hosted readiness is unbound process health: a workspace's machines cannot decide it.
+  // Self-hosted clients also read their permanent installation's machine links (POD-8162).
+  const clientReadiness = hosted
+    ? readiness
+    : readinessWithAgentMachines(
+        readiness,
+        async () => api !== undefined && (await api.store.machineLinks.machineIds()).length > 0,
+      )
   let targetsResolvedOnBoot = recoveryOnly
   const app = new Hono()
   // Apply before the workspace edge and auth, so refusals and preflights carry

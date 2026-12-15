@@ -116,11 +116,11 @@ export function createServerReadiness(source: ServerReadinessSource): () => Serv
 }
 
 /**
- * THE READINESS A CLIENT APP READS (`/readiness`, `/setup/config`), with the machine check from
- * rows (POD-8162): a process that is otherwise ready is `degraded` / `agent_unavailable` while no
- * machine of a workspace it has loaded is connected (`machine_links`, POD-8030). The process's
- * own readiness (`readiness`) stays synchronous and decides the planes; whether a machine is
- * connected never blocks one.
+ * THE READINESS A SELF-HOSTED CLIENT APP READS (`/readiness`, `/setup/config`), with the
+ * installation workspace's machine check from rows (POD-8162): otherwise ready becomes
+ * `degraded` / `agent_unavailable` while none is connected (`machine_links`, POD-8030).
+ * Hosted public readiness uses only the process's synchronous readiness, which decides the
+ * planes; whether a workspace has a connected machine never blocks one.
  */
 export function readinessWithAgentMachines(
   readiness: () => ServerReadiness,
