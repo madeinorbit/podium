@@ -36,6 +36,7 @@ import { perfPrincipal } from './modules/perf/principal'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { Session } from './modules/sessions/session'
 import { appRouter } from './router'
+import { serverCapabilities } from './server-mode'
 import { memberFacts } from './store/fixtures/test-support'
 import { issueRowFixture } from './test-support/issue-row'
 import { requestPartsOf } from './test-support/request-parts'
@@ -90,7 +91,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
         process.env[DATABASE_URL_ENV] = database.url
       } else delete process.env[DATABASE_URL_ENV]
       // Two provisioned workspaces; the server names neither.
-      const provisioning = await StoreDatabase.open(storeLocation(), null, { bootWorkspace: A })
+      const provisioning = await StoreDatabase.open(storeLocation(), null, {
+        bootWorkspace: A,
+        capabilities: serverCapabilities({ mode: 'hosted' }),
+      })
       await provisioning.provisionWorkspace(B)
       await provisioning.close()
       server = await startServer({
