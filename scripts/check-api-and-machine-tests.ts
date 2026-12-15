@@ -88,7 +88,6 @@ export const ALLOWED_TESTS: readonly string[] = [
   'scripts/fleet-upgrade.integration.test.ts',
   'scripts/login-propagation.integration.test.ts',
   'scripts/native-client-registration.integration.bun.test.ts',
-  'tests/e2e/opencode-server.e2e.test.ts',
   'tests/e2e/per-user-records.e2e.test.ts',
   'tests/e2e/picture-catchup.browser.bun.test.ts',
   'tests/e2e/picture-catchup.e2e.test.ts',
