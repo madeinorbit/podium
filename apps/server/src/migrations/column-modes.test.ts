@@ -33,10 +33,15 @@ import * as schema from './schema'
 /** The 0/1 integer columns, `<table>.<column>`. */
 const BOOLEAN_COLUMNS = [
   'automations.enabled',
+  // Blob deletion can name a directory prefix (POD-8454).
+  'blob_deletions.is_prefix',
   // A checkout's flags and a lost checkout's kind (POD-6644).
   'checkout_lost.root',
   'checkouts.locked',
   'checkouts.prunable',
+  // A saved credential sign-in tracks renewal and creation of its login home.
+  'credential_sign_in_attempts.home_created',
+  'credential_sign_in_attempts.renews',
   'effects.cancel_requested',
   'grants.custody',
   // The identity tables come from the shared identity package (POD-6744).
@@ -49,6 +54,7 @@ const BOOLEAN_COLUMNS = [
   // A cancel request on a handed-over machine command (POD-7688), the twin of
   // effects.cancel_requested: written `true`, matched `= true`.
   'machine_commands.cancel_requested',
+  'machine_commands.files_closed',
   'machines.podium_managed',
   // Person memory (POD-7745): who said a fact, a pinned fact, and evidence the person gave.
   'memory_fact_evidence.said_by_person',
