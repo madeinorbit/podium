@@ -1775,8 +1775,44 @@ function listEntry(entry: PgStatement): string | undefined {
   return undefined
 }
 
+/** The install worker's ordered cursor, whose Limit stops the workspace-key index walk. */
+function vaultRotationPageReason(entry: AuditedStatement, schema: Schema): string | undefined {
+  if (entry.key !== 'apps/server/src/store/credentials.ts:vaultRotationPage') return undefined
+  const sql = entry.sql.replaceAll('"', '').replace(/\s+/g, ' ').trim().toLowerCase()
+  if (
+    !/^select (?:vault_key\.)?workspace_id, (?:vault_key\.)?key_id from vault_key where (?:vault_key\.)?workspace_id > \$\d+ order by (?:vault_key\.)?workspace_id asc limit \$\d+$/.test(
+      sql,
+    )
+  )
+    return undefined
+  const page = entry.plan
+  const index = page.Plans?.[0]
+  if (
+    page['Node Type'] !== 'Limit' ||
+    page.Plans?.length !== 1 ||
+    !index ||
+    !['Index Scan', 'Index Only Scan'].includes(index['Node Type']) ||
+    index['Index Name'] !== 'vault_key_pk' ||
+    schema.tableOfIndex.get('vault_key_pk') !== 'vault_key' ||
+    schema.indexColumns.get('vault_key_pk')?.[0] !== 'workspace_id' ||
+    !/\bworkspace_id\s*>\s*\$\d+/.test(index['Index Cond'] ?? '') ||
+    index.Filter !== undefined ||
+    (index.Plans?.length ?? 0) !== 0
+  )
+    return undefined
+  return (
+    'The vault.rewrap installation job walks workspace keys after its cursor, in primary-key ' +
+    'order, and the Limit stops the index after at most its job maxItems (50 by default). ' +
+    'This is a bounded cross-workspace page, not a read of one workspace’s contents. ' +
+    'The measured plan test retains that bound with 10,000 workspace keys; an unbounded ' +
+    'query, a different cursor or a scan/sort plan does not qualify (POD-8929).'
+  )
+}
+
 /** Why a flagged statement is accepted, or undefined when it is not. */
 function explanation(entry: AuditedStatement, schema: Schema): string | undefined {
+  const rotationPage = vaultRotationPageReason(entry, schema)
+  if (rotationPage !== undefined) return rotationPage
   const listed = listEntry(entry)
   if (listed !== undefined) return listed
   const hinted = HINT_SHAPES.get(`${entry.key} [${String(entry.shape)}]`)
@@ -2198,6 +2234,50 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
       }
     })
   }
+
+  it('bounds the vault rotation cursor by its ordered index page', async () => {
+    const entries = audited.filter(
+      (entry) => entry.key === 'apps/server/src/store/credentials.ts:vaultRotationPage',
+    )
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]!
+    expect(vaultRotationPageReason(entry, schema)).toBeDefined()
+    const index = entry.plan.Plans![0]!
+    for (const invalid of [
+      { ...entry, sql: entry.sql.replace(/\s+limit\s+\$\d+/i, '') },
+      { ...entry, sql: entry.sql.replace(' > ', ' = ') },
+      { ...entry, sql: entry.sql.replace(/\basc\b/i, 'desc') },
+      { ...entry, key: 'planted:other-workspace-query' },
+      { ...entry, plan: index },
+      {
+        ...entry,
+        plan: { ...entry.plan, Plans: [{ ...index, 'Node Type': 'Seq Scan' }] },
+      },
+      { ...entry, plan: { ...entry.plan, Plans: [{ ...index, Filter: 'key_id = $3' }] } },
+    ])
+      expect(vaultRotationPageReason(invalid, schema)).toBeUndefined()
+
+    const measured = await explainShaped(admin, entry.sql, {
+      reshape: [
+        'TRUNCATE vault_key',
+        `INSERT INTO vault_key (workspace_id, id, key_id, wrapped_data_key, created_at)
+         SELECT 'ws_rotation_' || lpad(g::text, 8, '0'), 1, 'fixture-key', 'fixture-wrap',
+                timestamptz '2026-01-01T00:00:00Z' FROM generate_series(1, 10000) AS g`,
+      ],
+      analyze: ['vault_key'],
+      values: ["'ws_rotation_00005000'", '3'],
+      execute: true,
+    })
+    expect(measured['Node Type']).toBe('Limit')
+    expect(measured['Actual Rows']).toBe(3)
+    const walked = measured.Plans![0]!
+    expect(walked['Index Name']).toBe('vault_key_pk')
+    expect(walked['Actual Rows']).toBe(3)
+    expect(walked['Rows Removed by Filter'] ?? 0).toBe(0)
+    expect(nodesOf(measured).some((node) => ['Seq Scan', 'Sort'].includes(node['Node Type']))).toBe(
+      false,
+    )
+  })
 
   it('finds no scan or sort that is not explained', () => {
     const flagged = audited.filter((entry) => entry.findings.length > 0)
