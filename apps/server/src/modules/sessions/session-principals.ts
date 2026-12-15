@@ -40,8 +40,8 @@ export interface SessionPrincipalPorts {
   readonly records: Pick<SessionRecords, 'ownershipOf'>
   /** The sessions this process holds in memory; none in an api process. */
   readonly residents: { get(sessionId: SessionId): SessionOwnerFacts | undefined }
-  /** The issue whose worktree holds `cwd`, from the issue rows. */
-  issueForCwd(cwd: string): Promise<IssueId | null | undefined>
+  /** The issue whose worktree holds `cwd` on the session's machine, from the issue rows. */
+  issueForCwd(input: { cwd: string; machineId: MachineId }): Promise<IssueId | null | undefined>
 }
 
 export class SessionPrincipals {
@@ -97,7 +97,8 @@ export class SessionPrincipals {
     // Explicit attachment wins over cwd containment (issue-as-workspace): an
     // attached / draft-bound session is scoped to ITS issue even when its cwd
     // sits in another issue's worktree (or none).
-    const issueId = s.issueId ?? (await this.ports.issueForCwd(s.cwd))
+    const issueId =
+      s.issueId ?? (await this.ports.issueForCwd({ cwd: s.cwd, machineId: s.machineId }))
     return issueId
       ? {
           role: 'worker',

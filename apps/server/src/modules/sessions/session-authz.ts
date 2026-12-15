@@ -58,7 +58,8 @@ export class SessionAuthz {
       store: ports.store,
       records: ports.records,
       residents: ports.sessions,
-      issueForCwd: async (cwd) => await ports.deps.issueAccess.issueForCwd(cwd),
+      issueForCwd: async ({ cwd, machineId }) =>
+        await ports.deps.issueAccess.issueForCwd(cwd, machineId),
     })
   }
 

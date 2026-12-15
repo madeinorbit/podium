@@ -4,8 +4,8 @@ import type { IssueAccessIndex } from '../../issue-authz'
 import type { GrantsRepository } from '../../store/grants'
 import type { IssuesRepository } from '../../store/issues'
 import type { ReposRepository } from '../../store/repos'
-import { readIssue } from './issue-reader'
 import { deepestOwner, soleOwner } from './folder-owner'
+import { readIssue } from './issue-reader'
 
 /** Issue authorization reads the committed IssueStore rows outside mutation
  * spans and live repository rows inside them; which issue owns a folder is one
@@ -18,7 +18,7 @@ export class DurableIssueAccessIndex implements IssueAccessIndex {
   ) {}
 
   async has(id: IssueId): Promise<boolean> {
-    return await readIssue(this.issues, id) !== null
+    return (await readIssue(this.issues, id)) !== null
   }
 
   async ancestorIds(id: IssueId): Promise<string[]> {
@@ -39,8 +39,9 @@ export class DurableIssueAccessIndex implements IssueAccessIndex {
 
   /** Whether `cwd` is exactly some live issue's worktree. */
   async isIssueWorktree(cwd: string): Promise<boolean> {
-    return (await this.issues.worktreeOwnerCandidates([cwd]))
-      .some((row) => row.worktreePath !== null && machinePathsEqual(row.worktreePath, cwd))
+    return (await this.issues.worktreeOwnerCandidates([cwd])).some(
+      (row) => row.worktreePath !== null && machinePathsEqual(row.worktreePath, cwd),
+    )
   }
 
   /** The one live issue whose worktree holds `cwd` (see `soleOwner`). With
@@ -50,11 +51,22 @@ export class DurableIssueAccessIndex implements IssueAccessIndex {
       new Set((await this.repos.listRepoPaths(machine)).map(machinePathKey))
     const any = await roots()
     const home = machineId === undefined ? any : await roots(machineId)
-    return soleOwner(await this.issues.worktreeOwnerCandidates([cwd]), cwd, { any, home }, machineId)
+    return soleOwner(
+      await this.issues.worktreeOwnerCandidates([cwd]),
+      cwd,
+      { any, home },
+      machineId,
+    )
   }
 
-  async issueForCwd(cwd: string): Promise<IssueId | null> {
-    return deepestOwner(await this.issues.worktreeOwnerCandidates([cwd]), cwd)
+  /** With a machine, only a worktree recorded on that machine can own the
+   *  folder. An unhomed worktree cannot grant session authority. */
+  async issueForCwd(cwd: string, machineId?: MachineId): Promise<IssueId | null> {
+    const rows = await this.issues.worktreeOwnerCandidates([cwd])
+    return deepestOwner(
+      machineId === undefined ? rows : rows.filter((row) => row.machineId === machineId),
+      cwd,
+    )
   }
 
   /**

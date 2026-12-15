@@ -738,7 +738,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     store,
     records,
     residents: NO_RESIDENT_SESSIONS,
-    issueForCwd: async (cwd) => await issueAccess.issueForCwd(cwd),
+    issueForCwd: async ({ cwd, machineId }) => await issueAccess.issueForCwd(cwd, machineId),
   })
   // A trusted read for a person (`SessionView.principalForTrustedUser`): their role, from rows.
   const principalForTrustedUser = async (userId: UserId) => {
