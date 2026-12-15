@@ -326,14 +326,13 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
       const driver = createPgStoreDriver({ url, poolSize: 1 })
       const session = await driver.open(lane)
       try {
-        const pid = (
-          await session.execute({
-            sql: 'SELECT pg_backend_pid() AS pid',
-            params: [],
-            method: 'get',
-            intent: 'read',
-          })
-        ).rows[0]?.pid as number
+        const backend = await session.execute({
+          sql: 'SELECT pg_backend_pid() AS pid',
+          params: [],
+          method: 'get',
+          intent: 'read',
+        })
+        const pid = (backend.rows[0] as { pid: number }).pid
         await session.begin(lane)
         let settled = false
         const batch = session
