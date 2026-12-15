@@ -426,6 +426,7 @@ async function checkScrape(ports: number[], port: number, publicOrigin: string) 
   expect(text).toContain('podium_db_reachable 1')
   expect(text).not.toContain('ws_private_path')
   for (const match of text.matchAll(/[{,](\w+)="/g)) {
-    expect(['le', 'kind', 'status_class', 'layer', 'outcome', 'route']).toContain(match[1])
+    // Lifecycle gauges add bounded suspension levels and provisioning statuses.
+    expect(['le', 'kind', 'status_class', 'layer', 'outcome', 'route', 'level', 'status']).toContain(match[1])
   }
 }
