@@ -171,6 +171,7 @@ describe('MemoryService omni-search', () => {
       agentKind: 'claude-code',
       cwd: '/conversation',
     })
+    await registry.live.sessions.residency.ensure(conversationSessionId, 'native search fixture')
     await registry.gateway.routeDaemonFrame('m1', {
       type: 'sessionResumeRef',
       sessionId: conversationSessionId,
@@ -372,6 +373,7 @@ describe('MemoryService omni-search', () => {
       })
       const nativeId = `native-conversation-${i}`
       conversationIds.push(nativeId)
+      await registry.live.sessions.residency.ensure(sessionId, 'native search fixture')
       await registry.gateway.routeDaemonFrame('m1', {
         type: 'sessionResumeRef',
         sessionId,
@@ -464,7 +466,7 @@ describe('search.query tRPC', () => {
       name: 'classifiedneedle session',
     })
     await registry.live.sessions.residency.ensure(sessionId, 'test fixture')
-    registry.gateway.routeDaemonFrame(BOB_MACHINE, {
+    await registry.gateway.routeDaemonFrame(BOB_MACHINE, {
       type: 'sessionResumeRef',
       sessionId,
       resume: { kind: 'claude-session', value: 'classified-native' },
@@ -544,6 +546,7 @@ describe('search.query tRPC', () => {
         machineId: asMachineId(machineOf(ownerUserId)),
       })
       // The visibility snapshot needs the persisted native-session binding.
+      await registry.live.sessions.residency.ensure(sessionId, 'native search fixture')
       await registry.gateway.routeDaemonFrame(machineOf(ownerUserId), {
         type: 'sessionResumeRef',
         sessionId,
