@@ -162,6 +162,14 @@ describe('the key-name detector over every projection', () => {
   it('finds no secret-shaped key at any depth on any wire projection', () => {
     for (const { name, schema } of WIRE_PROJECTIONS) {
       for (const path of settingsLeafPaths(schema)) {
+        if (schema === PersonalPreferences && path === 'memory.budgetTokens') {
+          // A prompt-size budget is numeric metadata. Keep this admission tied
+          // to the actual field type so replacing it with material still fails.
+          const budget = PersonalPreferences.shape.memory.removeDefault().shape.budgetTokens
+          expect(budget.safeParse(800).success).toBe(true)
+          expect(budget.safeParse('credential-material').success).toBe(false)
+          continue
+        }
         expect(path, `${name}.${path}`).not.toMatch(SECRET_SHAPED)
       }
     }
