@@ -154,6 +154,64 @@ describe('host attachment title observation', () => {
     })
     expect(titles).toEqual(attachments.map((_, i) => [`Shell ${i}`]))
   })
+
+  it('replays only the latest title, preserves live changes, and stops on unsubscribe or disposal', async () => {
+    const host = await fakeHost(
+      (frames, sock) => {
+        const request = frames.at(-1)
+        if (request?.type !== C_RESIZE) return
+        const cols = request.payload.readUInt16BE(0)
+        const title = cols === 81 ? 'Current' : 'Next'
+        sock.write(Buffer.concat([data(1n, `\x1b]2;${title}\x07`), resized(cols, 24)]))
+      },
+      3,
+      '\x1b]0;First\x07\x1b]2;Current\x07',
+    )
+    cleanups.push(host.close)
+    const attachment = attachHostAgent({ label: 'title-changes', socketPath: host.path })
+    cleanups.push(() => attachment.dispose())
+    await attachment.ready
+
+    const output: string[] = []
+    attachment.onFrame((frame) => output.push(Buffer.from(frame.data).toString()))
+    const first: string[] = []
+    const off = attachment.onTitle((title) => first.push(title))
+    expect(first).toEqual(['Current'])
+    expect(output).toEqual([]) // Observing a title must not replay terminal output.
+
+    const second: string[] = []
+    attachment.onTitle((title) => second.push(title))
+    await attachment.connection.resize(81, 24)
+    expect(first).toEqual(['Current'])
+    expect(second).toEqual(['Current']) // An unchanged OSC remains deduplicated.
+    off()
+    await attachment.connection.resize(82, 24)
+    expect(first).toEqual(['Current'])
+    expect(second).toEqual(['Current', 'Next'])
+
+    const late: string[] = []
+    attachment.onTitle((title) => late.push(title))
+    expect(late).toEqual(['Next'])
+    attachment.dispose()
+    attachment.onTitle((title) => late.push(title))
+    expect(late).toEqual(['Next'])
+  })
+
+  it('subscribes before the first title without inventing one at readiness', async () => {
+    const host = await fakeHost((frames, sock) => {
+      if (frames.at(-1)?.type !== C_RESIZE) return
+      sock.write(Buffer.concat([data(0n, '\x1b]0;Later\x07'), resized(81, 24)]))
+    }, 3)
+    cleanups.push(host.close)
+    const attachment = attachHostAgent({ label: 'no-initial-title', socketPath: host.path })
+    cleanups.push(() => attachment.dispose())
+    const titles: string[] = []
+    attachment.onTitle((title) => titles.push(title))
+    await attachment.ready
+    expect(titles).toEqual([])
+    await attachment.connection.resize(81, 24)
+    expect(titles).toEqual(['Later'])
+  })
 })
 
 describe('HostConnection: which request an ERR refuses', () => {

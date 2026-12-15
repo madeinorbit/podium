@@ -943,6 +943,8 @@ export interface HostAttachOptions {
 export interface HostDurableAttachment extends DurableAttachment {
   readonly ready: Promise<HostWelcome>
   readonly attachedAtTail: boolean
+  /** The current observed OSC title on subscription, then each change. */
+  onTitle(cb: (title: string) => void): () => void
   onPicture(cb: (picture: AgentPicture) => void): () => void
   keepsScreen(): boolean
   requestPicture(): boolean
@@ -1087,11 +1089,24 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
   }
 
   const base = wrapPty(proc)
+  // WELCOME and the child's first DATA can share a read, before spawn's
+  // caller can install its title observer. Keep the current observed title
+  // and give it to each subscriber, even if the shell never changes it again.
+  let title: string | undefined
+  base.onTitle((value) => {
+    title = value
+  })
 
   return {
     ...base,
     ready,
     connection: conn,
+    onTitle(cb) {
+      if (disposed) return () => {}
+      const off = base.onTitle(cb)
+      if (title !== undefined) cb(title)
+      return off
+    },
     /**
      * THE ASK (POD-4723, design rev 3). A FIFO request: it resolves once the
      * host has applied it — the kernel's answer arrives as a size event, not
@@ -1138,6 +1153,7 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
     dispose() {
       if (disposed) return
       disposed = true
+      title = undefined
       pictureCbs.clear()
       base.dispose() // calls proc.kill → DETACH
     },
