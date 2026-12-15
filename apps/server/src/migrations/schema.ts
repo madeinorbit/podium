@@ -4067,6 +4067,7 @@ export const machineReportValues = sqliteTable(
   {
     machineId: text('machine_id').$type<MachineId>().notNull(),
     kind: text().notNull(),
+    /** SHA-256 of the daemon key; empty for the migration's history boundary. */
     valueKey: text('value_key').notNull(),
     epoch: integer().notNull(),
     seq: integer().notNull(),

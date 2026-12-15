@@ -889,7 +889,7 @@ interface Marked {
 }
 
 /** A store with `test.item` (stamps the epoch), `test.many` (runs) and `test.note` (an event). */
-async function marked(): Promise<Marked> {
+async function marked(itemKey?: (body: { key: number }) => string): Promise<Marked> {
   const store = await openTestStore(':memory:')
   closers.push(() => store.close())
   const calls = testItemCalls()
@@ -903,7 +903,7 @@ async function marked(): Promise<Marked> {
     service: () => probe(store, registry, sessions),
   } as Marked
   const registry = createReportKindRegistry<unknown>([
-    testItemDefinition(store, calls),
+    { ...testItemDefinition(store, calls), ...(itemKey ? { key: itemKey } : {}) },
     defineReportKind({
       kind: MANY,
       subject: 'machine',
@@ -1002,6 +1002,21 @@ describe('parked value replay', () => {
     expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
     expect(replay).toEqual({ applied: 0, failed: 0, dropped: 1 })
     expect(await f.store.machineReports.parkedOfKind(TEST_ITEM.kind, 10)).toEqual([])
+  })
+
+  it.each([
+    ['a diagnostic key with a NUL separator', 'diagnostic\0version'],
+    ['a long path key', `/repo/${'深'.repeat(3_000)}`],
+  ])('supports %s on either engine', async (_label, key) => {
+    const f = await marked(() => key)
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 1, 0)])
+    await parkItem(f, p, 1, itemOf(2, 1, 1))
+    expect(await f.service().batch(1, [itemOf(3, 1, 2)])).toMatchObject({ through: 3 })
+
+    expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({ applied: 0, failed: 0, dropped: 1 })
+    expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
   })
 
   it.each([

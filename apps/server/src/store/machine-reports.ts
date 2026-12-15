@@ -6,6 +6,7 @@
  * persistence; the handshake, the batch apply and the kinds live in `modules/machine-reports/`.
  */
 
+import { createHash } from 'node:crypto'
 import type { MachineId } from '@podium/model'
 import { and, asc, eq, gt, gte, or, sql } from 'drizzle-orm'
 import type { machineReportHeads, machineReportsParked } from '../migrations/schema'
@@ -54,6 +55,9 @@ const toParked = (r: ParkedSelect): ParkedMachineReport => ({
 })
 
 const P = (name: string) => sql.placeholder(name)
+/** Daemon keys may contain NUL (diagnostics) or exceed a Postgres B-tree entry (paths). */
+const receiptKey = (kind: string, key: string): string =>
+  kind === '' ? '' : createHash('sha256').update(key).digest('hex')
 const heads = (t: StoreTables) => t.machineReportHeads
 const parked = (t: StoreTables) => t.machineReportsParked
 const headsMachineIs = (t: StoreTables) =>
@@ -311,7 +315,13 @@ export class MachineReportsRepository {
     seq: number,
   ): Promise<boolean> {
     return (
-      (await valueAppliedAtOrAfter(this.db).get({ machineId, kind, key, epoch, seq })) !== undefined
+      (await valueAppliedAtOrAfter(this.db).get({
+        machineId,
+        kind,
+        key: receiptKey(kind, key),
+        epoch,
+        seq,
+      })) !== undefined
     )
   }
 
@@ -331,7 +341,10 @@ export class MachineReportsRepository {
     values: readonly { readonly key: string; readonly seq: number }[],
   ): Promise<void> {
     const newest = new Map<string, number>()
-    for (const { key, seq } of values) newest.set(key, Math.max(newest.get(key) ?? 0, seq))
+    for (const { key, seq } of values) {
+      const hashed = receiptKey(kind, key)
+      newest.set(hashed, Math.max(newest.get(hashed) ?? 0, seq))
+    }
     const rows = [...newest]
     for (let start = 0; start < rows.length; start += 256) {
       const chunk = rows.slice(start, start + 256)
