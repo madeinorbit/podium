@@ -162,7 +162,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       } finally {
         detach()
       }
-      expect(statements).toHaveLength(1)
+      expect(statements, JSON.stringify(statements)).toHaveLength(1)
       expect(response.status).toBe(404)
       expect(await response.json()).toMatchObject({ error: 'workspace_not_found' })
       expect(server.hosts.data.counts().loads).toBe(loads)
