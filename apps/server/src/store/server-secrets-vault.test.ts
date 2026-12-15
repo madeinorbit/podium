@@ -2,7 +2,9 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { addSink, createRingBufferSink } from '@podium/logger'
 import { asSessionId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
+import { INSTALLATION_PRIVATE_KEY } from '@podium/runtime/installation-identity'
 import { openDatabase } from '@podium/runtime/sqlite'
 import {
   installSecretsAt,
@@ -17,12 +19,17 @@ import { VaultLockedError } from '../modules/credentials/vault'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { serverCapabilities, type ServerMode } from '../server-mode'
 import type { SessionStore } from '../store'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 import { connectPgTest, testStoreEngine } from '../test-support/pg-test-database'
 import { INSTALL_JOB_SCOPE } from './jobs'
-import { SealedSecretUnavailableError } from './server-secrets'
+import {
+  SEALED_INSTALL_SECRET_KEYS,
+  SEALED_WORKSPACE_SECRET_KEYS,
+  SealedSecretUnavailableError,
+} from './server-secrets'
 
 /** Obviously fake values. */
 const LINEAR = 'FAKE-lin_api_vault_canary_0001'
@@ -198,8 +205,15 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     return { dbPath: join(dir, 'podium.db'), keyPath: join(dir, 'config', 'vault.key') }
   }
 
-  async function openAt(dbPath: string, keyPath: string): Promise<SessionStore> {
-    const store = await openTestStore(dbPath, undefined, { vaultKeyFile: keyPath })
+  async function openAt(
+    dbPath: string,
+    keyPath: string,
+    mode: ServerMode = 'self-hosted',
+  ): Promise<SessionStore> {
+    const store = await openTestStore(dbPath, undefined, {
+      vaultKeyFile: keyPath,
+      capabilities: serverCapabilities({ mode }),
+    })
     primeFirstAdminMember(await firstAdminMemberId(store))
     open.push(store)
     return store
@@ -301,6 +315,87 @@ describe('the remaining plaintext secrets sealed (POD-8454)', () => {
     })
     await runJobNow(store.database, kinds, { kind: SECRETS_SEAL.kind })
   }
+
+  const workspacePlain = {
+    'settings.fingerprintKey': 'a1'.repeat(32),
+    'sessionTools.tokenKey': 'b2'.repeat(32),
+    'integrations.linearApiKey': LINEAR,
+  }
+  const installPlain = {
+    [INSTALLATION_PRIVATE_KEY]: 'FAKE-installation-private-key',
+    'updates.signingKey': 'FAKE-update-signing-key',
+    'identity.signingSecret': 'FAKE-identity-signing-secret',
+  }
+
+  it('hosted readers reject every plaintext workspace secret', async () => {
+    const { dbPath, keyPath } = place()
+    const store = await openAt(dbPath, keyPath, 'hosted')
+    // Raw writes model an attacker with DB write access, after ordinary boot.
+    await plant(dbPath, 'workspace_secrets', workspacePlain)
+    await expect(store.secrets.sessionToolTokenKey()).rejects.toBeInstanceOf(
+      SealedSecretUnavailableError,
+    )
+    await expect(store.secrets.fingerprintKey()).rejects.toBeInstanceOf(
+      SealedSecretUnavailableError,
+    )
+    await expect(store.secrets.get('integrations.linearApiKey')).rejects.toBeInstanceOf(
+      SealedSecretUnavailableError,
+    )
+  })
+
+  it('hosted readers and the install codec reject every plaintext install secret', async () => {
+    const { dbPath, keyPath } = place()
+    const store = await openAt(dbPath, keyPath, 'hosted')
+    await plant(dbPath, 'server_secrets', installPlain)
+    await expect(store.database.installationIdentity()).rejects.toBeInstanceOf(
+      SealedSecretUnavailableError,
+    )
+    await expect(store.secrets.identitySigningSecret({ create: false })).rejects.toBeInstanceOf(
+      SealedSecretUnavailableError,
+    )
+    const codec = await store.database.installSecrets.codec()
+    for (const key of SEALED_INSTALL_SECRET_KEYS) {
+      await expect(store.database.installSecrets.open(key, installPlain[key])).rejects.toBeInstanceOf(
+        SealedSecretUnavailableError,
+      )
+      expect(() => codec.open(key, installPlain[key])).toThrow(SealedSecretUnavailableError)
+    }
+    // The public anchor is intentionally outside the sealed vocabulary.
+    expect(codec.open('updates.signingKeyAnchor', 'FAKE-public-anchor')).toBe('FAKE-public-anchor')
+  })
+
+  it('hosted seal jobs leave plaintext rows unchanged and warn without their values', async () => {
+    const { dbPath, keyPath } = place()
+    const store = await openAt(dbPath, keyPath, 'hosted')
+    await plant(dbPath, 'workspace_secrets', workspacePlain)
+    await plant(dbPath, 'server_secrets', installPlain)
+    const workspaceBefore = await rows(dbPath, 'workspace_secrets')
+    const installBefore = await rows(dbPath, 'server_secrets')
+    const sink = createRingBufferSink()
+    const dispose = addSink(sink)
+    try {
+      expect(await store.secrets.sealInPlace()).toBe(0)
+      expect(await store.database.sealInstallSecrets()).toBe(0)
+      await runSealJobs(store)
+    } finally {
+      dispose()
+    }
+    expect(await rows(dbPath, 'workspace_secrets')).toEqual(workspaceBefore)
+    expect(await rows(dbPath, 'server_secrets')).toEqual(installBefore)
+    expect(await store.secrets.hasPlaintext()).toBe(true)
+    expect(await store.database.installSecrets.hasPlaintext()).toBe(true)
+    for (const workspace of [SELF_HOSTED_WORKSPACE_ID, INSTALL_JOB_SCOPE]) {
+      expect(await store.database.jobs.get(workspace, SECRETS_SEAL.kind, '')).toBeUndefined()
+    }
+    const warnings = sink.snapshot().filter((r) => r.ns === 'server:secrets' && r.level === 'warn')
+    const text = JSON.stringify(warnings)
+    for (const key of [...SEALED_WORKSPACE_SECRET_KEYS, ...SEALED_INSTALL_SECRET_KEYS]) {
+      expect(text).toContain(key)
+    }
+    for (const value of [...Object.values(workspacePlain), ...Object.values(installPlain)]) {
+      expect(text).not.toContain(value)
+    }
+  })
 
   it('mints the internal keys sealed and reads back the same keys', async () => {
     const { dbPath, keyPath } = place()
