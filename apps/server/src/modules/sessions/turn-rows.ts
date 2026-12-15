@@ -244,6 +244,11 @@ export async function sendTurnOnRows(
 /** A queued row, as `queued_messages` stores it. */
 type QueuedRowInput = Parameters<SessionStore['sync']['enqueueMessage']>[0]
 
+export interface TurnRetractParts extends Pick<TurnRowParts, 'store' | 'now'> {
+  /** The message was withdrawn before any machine had it (`onQueuedInputWithdrawn`). */
+  withdrawn(messageId: string): Promise<void>
+}
+
 /**
  * TAKE A QUEUED TURN BACK, FROM ITS ROWS (POD-8408; POD-4776, POD-8062). The message's row is
  * withdrawn in one transaction ({@link withdrawQueuedRow}): deleted while no machine holds it,
@@ -251,10 +256,7 @@ type QueuedRowInput = Parameters<SessionStore['sync']['enqueueMessage']>[0]
  * `session.retract`, whose end settles it (`waiting`). No row carries the message: `not-queued`.
  */
 export async function retractTurnOnRows(
-  parts: Pick<TurnRowParts, 'store' | 'now'> & {
-    /** The message was withdrawn before any machine had it (`onQueuedInputWithdrawn`). */
-    withdrawn(messageId: string): Promise<void>
-  },
+  parts: TurnRetractParts,
   sessionId: SessionId,
   sourceMessageId: string,
 ): Promise<QueuedRetract> {

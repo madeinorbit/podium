@@ -412,7 +412,11 @@ describe('a pending wake launch (POD-8401)', () => {
   it('retracting before the spawn starts cancels the wake and never queues it', async () => {
     const { o, messageId, sessionId } = await pendingWake()
     const reply = await o.call.messages.cancel({ id: messageId })
-    expect(reply).toMatchObject({ deliveryStatus: 'cancelled' })
+    expect(reply).toMatchObject({ id: messageId })
+    await waitFor(
+      async () => (await o.store.messages.getMessage(messageId))?.deliveryStatus === 'cancelled',
+      'the wake retract to settle before the machine reconnects',
+    )
     await reattach(o)
     await settledEffects(o.store, o.reg.live.effects.runner)
     expect(await o.store.messages.getMessage(messageId)).toMatchObject({
@@ -446,9 +450,11 @@ describe('a pending wake launch (POD-8401)', () => {
     try {
       await atStart
       expect(await effectOf(o, launch.id)).toMatchObject({ status: 'running' })
-      expect(await o.call.messages.cancel({ id: messageId })).toMatchObject({
-        deliveryStatus: 'cancelled',
-      })
+      expect(await o.call.messages.cancel({ id: messageId })).toMatchObject({ id: messageId })
+      await waitFor(
+        async () => (await o.store.messages.getMessage(messageId))?.deliveryStatus === 'cancelled',
+        'the wake retract to settle while its start is paused',
+      )
     } finally {
       release()
       await attaching

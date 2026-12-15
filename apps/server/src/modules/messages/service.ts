@@ -2616,14 +2616,29 @@ export class MessageDeliveryService {
       return
     }
     await this.needsAttention(message, `spawn-on-wake failed: ${reason}`)
-    await this.deadLetter(writer, message, 'spawn-on-wake failed', {
-      notifySender: true,
-      failure: {
-        kind: 'never-typed',
-        cause: 'delivery-failed',
-        detail: `the agent started to take it could not start (${reason})`,
-      },
+    const at = this.deps.now()
+    const notice = await this.failureNotice(message, {
+      kind: 'never-typed',
+      cause: 'delivery-failed',
+      detail: `the agent started to take it could not start (${reason})`,
     })
+    const outcome = await commitMessages(writer, async (scope) =>
+      await this.deps.messages.markDeadLetter(scope, message.id, at, 'delivery-failed', notice),
+    )
+    if (!moved(outcome)) return
+    await this.emitTransition({
+      ...message,
+      deliveryStatus: 'failed',
+      deadLetteredAt: at,
+      deliveryDeferredAt: at,
+      deliveryDeferredReason: 'delivery-failed',
+    }, 'message.dead_letter', { reason: 'spawn-on-wake failed' })
+    if (notice) await this.emitTransition(notice, 'message.queued')
+    // The row and its notice belong to the cancellation transaction. Delivery
+    // reaches the sender's machine, so it must wait for that transaction to commit.
+    afterCommit(async () => {
+      await this.noticeStored(this.deps.writers.delivery, notice, { queuedEventStored: true })
+    }, 'wake-spawn-failure-notice')
   }
 
   /** Brake 2 + the spawn seam: unresumable wake → spawn a fresh agent on the

@@ -967,6 +967,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads time for queued input and run-command rows; no external publication.',
   },
+  'apps/server/src/modules/sessions/turn-rows.ts#TurnRetractParts.withdrawn': {
+    kind: 'contained',
+    why: 'The API composition binds this to onQueuedInputWithdrawn: it marks the message cancelled and appends its event in the withdrawal transaction; feed publication waits for commit.',
+  },
   'apps/server/src/modules/sessions/queued-input-authz.ts#QueuedInputAuthzPorts.authorizeQueuedMessage':
     {
       kind: 'contained',
