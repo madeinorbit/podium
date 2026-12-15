@@ -237,3 +237,52 @@ describe('two hello frames arriving in one tick', () => {
     expect(h.attach).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('open agent relay calls on one daemon link', () => {
+  it('refuses excess relay calls before starting their handlers', async () => {
+    const h = await harness([{ id: 'm1', token: 'tok' }])
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    try {
+      await h.ws.emit(
+        'message',
+        frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }),
+      )
+      h.route.mockReturnValue(pending)
+      const deliveries: unknown[] = []
+      // These handlers may wait minutes for frames that arrive later on THIS link. A frame
+      // rate alone still admits arbitrarily many of them while earlier calls remain open.
+      for (let n = 0; n < 65; n++) {
+        deliveries.push(
+          ...h.ws.emitConcurrently(
+            'message',
+            frame({
+              type: 'agentRelayRequest',
+              requestId: `relay-${n}`,
+              sessionId: asSessionId('s1'),
+              router: 'locks',
+              proc: 'acquire',
+            }),
+          ),
+        )
+      }
+      await Promise.all(deliveries)
+      expect(h.route).toHaveBeenCalledTimes(64)
+      expect(h.ws.sent.map((raw) => JSON.parse(raw)).filter((m) => m.type === 'agentRelayResult'))
+        .toEqual([
+          {
+            type: 'agentRelayResult',
+            requestId: 'relay-64',
+            ok: false,
+            error: 'too many open agent relay calls on this connection',
+          },
+        ])
+    } finally {
+      finish()
+      await h.reg.dispose()
+      await h.store.close()
+    }
+  })
+})
