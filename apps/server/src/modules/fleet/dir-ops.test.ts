@@ -179,7 +179,10 @@ describe('saved folder commands', () => {
     { path: '/projects/old/nested', currentName: 'old' },
     { path: '/projects/old', currentName: ' \told\n ' },
     { path: '/projects/old/nested', currentName: ' \told\n ' },
-  ])('refuses a rename stranding $path from "$currentName" before any command row exists', async ({ path, currentName }) => {
+  ])('refuses a rename stranding $path from "$currentName" before any command row exists', async ({
+    path,
+    currentName,
+  }) => {
     const o = await makeOracle({ machineCommandMark: false })
     await o.store.repos.addRepo(path, o.store.hostMachine!.id)
     const asked = await create(o, 'folder.rename', 'new', o.store.hostMachine!.id, currentName)
@@ -240,13 +243,20 @@ describe('saved folder commands', () => {
 })
 
 describe('folder path guards', () => {
-  it.each(['old', ' \told\n '])('does not strand siblings with a shared prefix for "%s"', (currentName) =>
+  it.each([
+    'old',
+    ' \told\n ',
+  ])('does not strand siblings with a shared prefix for "%s"', (currentName) =>
     expect(strandedRefusal(['/projects/older'], '/projects', currentName)).toBeUndefined())
   it.each([
     { parentPath: '/projects', path: '/projects/old', message: 'old is registered' },
     { parentPath: '/projects', path: '/projects/old/nested', message: 'old holds a repository' },
     { parentPath: ' \t/projects\n ', path: '/projects/old', message: 'old is registered' },
-    { parentPath: 'C:\\Users\\person', path: 'c:/USERS/person/old/nested', message: 'old holds a repository' },
+    {
+      parentPath: 'C:\\Users\\person',
+      path: 'c:/USERS/person/old/nested',
+      message: 'old holds a repository',
+    },
   ])('checks the normalized rename source for $path', ({ parentPath, path, message }) => {
     expect(strandedRefusal([path], parentPath, ' \told\n ')).toContain(message)
   })

@@ -31,12 +31,14 @@ export function strandedRefusal(
   parentPath: string,
   currentName: string,
 ): string | undefined {
-  const source = normalizeRepoPath(joinMachinePath(parentPath, currentName))
+  // Match the daemon's normalizeSegment and parent directory trimming before joining.
+  const segment = currentName.trim()
+  const source = normalizeRepoPath(joinMachinePath(parentPath.trim(), segment))
   // The folder itself, or anything registered BELOW it: both sets of rows point
   // at paths the rename would invalidate.
   const stranded = registered.filter((repo) => isMachinePathWithinRoot(source, repo))
   if (stranded.length === 0) return undefined
   return machinePathsEqual(stranded[0]!, source)
-    ? `${currentName} is registered in Podium. Remove it from your repositories first, then rename it.`
-    : `${currentName} holds a repository Podium has registered (${stranded[0]}). Remove it from your repositories first, then rename it.`
+    ? `${segment} is registered in Podium. Remove it from your repositories first, then rename it.`
+    : `${segment} holds a repository Podium has registered (${stranded[0]}). Remove it from your repositories first, then rename it.`
 }
