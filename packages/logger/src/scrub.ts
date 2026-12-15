@@ -9,7 +9,9 @@ const PRIVATE_KEY =
 const HEADER = /(\b(?:authorization|cookie)["']?[ \t]*:[ \t]*)[^\r\n]+/gi
 const HEADER_FIELD = /^(?:authorization|(?:set-)?cookie)$/i
 const BEARER = /\bbearer\s+[^\s,;"']+/gi
-const API_KEY = /\b(?:sk-(?:ant-)?|xai-|ghp_|gho_|github_pat_)[A-Za-z0-9_-]+/g
+const URL_PASSWORD = /(\/\/[^\s/:@]+:)[^\s@/]+@/g
+const API_KEY =
+  /\b(?:sk-(?:ant-)?|xai-|gh[pousr]_|github_pat_|glpat-|xox[bp]-|AKIA|AIza|lin_api_)[A-Za-z0-9_-]+/g
 const JWT = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g
 const LONG_SECRET =
   /((?:key|token|secret|password)["']?(?:\s*[:=]\s*|\s+)["']?)[A-Za-z0-9+/_-]{41,}={0,2}/gi
@@ -23,6 +25,7 @@ export function scrubLogText(text: string): string {
     .replace(PRIVATE_KEY, REDACTED)
     .replace(HEADER, '$1[redacted]')
     .replace(BEARER, REDACTED)
+    .replace(URL_PASSWORD, '$1[redacted]@')
     .replace(API_KEY, REDACTED)
     .replace(JWT, REDACTED)
     .replace(LONG_SECRET, '$1[redacted]')

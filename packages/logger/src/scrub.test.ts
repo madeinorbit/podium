@@ -47,11 +47,13 @@ describe('secret shapes on every edition', () => {
     ['PKCS8', '-----BEGIN PRIVATE KEY-----\nabc\ndef\n-----END PRIVATE KEY-----'],
     ['RSA', '-----BEGIN RSA PRIVATE KEY-----\r\nabc\r\n-----END RSA PRIVATE KEY-----'],
     ['OpenSSH', '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----'],
-  ])('removes %s anywhere in a line', (_, value) => {
+  ])('removes %s from text and structured records', (_, value) => {
     expect(scrubLogText(`before ${value} after ${value}`)).toBe(
       'before [redacted] after [redacted]',
     )
-    expect(scrubLogRecord(record({ msg: value, detail: value, nested: [{ value }] }))).toMatchObject({
+    expect(
+      scrubLogRecord(record({ msg: value, detail: value, nested: [{ value }] })),
+    ).toMatchObject({
       msg: '[redacted]',
       detail: '[redacted]',
       nested: [{ value: '[redacted]' }],
@@ -67,7 +69,10 @@ describe('secret shapes on every edition', () => {
       'http://person:p%40ss%3Aword@example.com:8080/path?view=full#section',
       'http://person:[redacted]@example.com:8080/path?view=full#section',
     ],
-    ['ssh://git:short:password@git.example.com/repo.git', 'ssh://git:[redacted]@git.example.com/repo.git'],
+    [
+      'ssh://git:short:password@git.example.com/repo.git',
+      'ssh://git:[redacted]@git.example.com/repo.git',
+    ],
     ['//person:short-password@example.com/path', '//person:[redacted]@example.com/path'],
     [
       'https://x-access-token:ghs_AbCd0123456789@git.example.com/repo.git',
