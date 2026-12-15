@@ -5,7 +5,7 @@
 
 Root: `apps/server/src/live/relay.ts`
 
-Runtime modules: 845. Runtime edges: 2610. Cycles: 0.
+Runtime modules: 845. Runtime edges: 2611. Cycles: 0.
 
 ## Verified topological order
 
@@ -1656,7 +1656,7 @@ Runtime modules: 845. Runtime edges: 2610. Cycles: 0.
 | `apps/server/src/store/runtime-event-kind.ts` | — |
 | `apps/server/src/store/runtime-health-reads.ts` | `apps/server/src/store/cross-workspace-allowlist.ts`<br>`apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/job-clock.ts` |
 | `apps/server/src/store/saved-readings.ts` | `apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/job-clock.ts` |
-| `apps/server/src/store/server-secrets.ts` | `apps/server/src/fingerprint-key-import.ts`<br>`apps/server/src/modules/credentials/vault.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts` |
+| `apps/server/src/store/server-secrets.ts` | `apps/server/src/fingerprint-key-import.ts`<br>`apps/server/src/modules/credentials/vault.ts`<br>`apps/server/src/server-mode.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts` |
 | `apps/server/src/store/session-tool-tokens.ts` | `apps/server/src/store/executor/sync-drizzle.ts` |
 | `apps/server/src/store/sessions.ts` | `apps/server/src/store/change-log-commit.ts`<br>`apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/executor.ts`<br>`apps/server/src/store/executor/operation-loader.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/helpers.ts`<br>`apps/server/src/store/index-hints.ts`<br>`apps/server/src/store/job-clock.ts`<br>`apps/server/src/store/prefix-range.ts`<br>`apps/server/src/store/saved-readings.ts`<br>`apps/server/src/store/types.ts`<br>`apps/server/src/sync/capture-pg.ts` |
 | `apps/server/src/store/settings-audit.ts` | `apps/server/src/command-principal.ts`<br>`apps/server/src/store/executor/dialect-prepared.ts`<br>`apps/server/src/store/executor/sync-drizzle.ts`<br>`apps/server/src/store/prefix-range.ts` |
