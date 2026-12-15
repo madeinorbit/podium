@@ -88,6 +88,8 @@ function bootFixture(
       const provisioning = await StoreDatabase.open(storeLocation(), null, {
         bootWorkspace: HOSTED_WORKSPACE,
       })
+      // The SQLite image has legacy install keys; hosted readers require sealed envelopes.
+      await provisioning.sealInstallSecrets()
       await provisioning.close()
     }
     fixture.server = await startServer({
