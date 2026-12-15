@@ -10,7 +10,7 @@ import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
  * THE VAULT (credential management design §7, "Encryption").
  *
  * Every secret Podium holds is sealed here with AES-256-GCM under one random data
- * key, with a fresh 12-byte nonce per seal and the binding (credential id, type,
+ * key, with a fresh 12-byte nonce per seal and the binding (workspace, credential id, type,
  * version) as authenticated data: a ciphertext moved to another row, passed off as
  * another type or replayed as another version does not open.
  *
@@ -25,8 +25,10 @@ import { ConvergenceState, MobileWebIdentity } from '@podium/protocol';
  *    stored secret. The way out is `podium vault reset --confirm`, or putting
  *    the key file back and restarting.
  *
- * A plaintext is opened only inside `withSecret`, handed to its callback and
- * wiped afterwards. The server keeps no plaintext.
+ * `withSecret` lends its callback a plaintext Buffer and wipes that buffer when
+ * the callback settles. Callers must not retain or copy it. Strings required by
+ * provider APIs, parsed token sets and JSON frames cannot be wiped and remain
+ * until garbage collection; this is not protection against process-memory access.
  */
 
 type VaultState = 'ready' | 'empty' | 'locked';
@@ -39,24 +41,6 @@ interface VaultStatus {
     /** Why the outside key cannot be used, naming the file; null when it can. */
     problem: string | null;
 }
-
-declare const MachineFailureReason: z.ZodObject<{
-    code: z.ZodOptional<z.ZodString>;
-    message: z.ZodString;
-    source: z.ZodEnum<["machine", "coordinator"]>;
-    at: z.ZodNumber;
-}, "strip", z.ZodTypeAny, {
-    message: string;
-    at: number;
-    source: "machine" | "coordinator";
-    code?: string | undefined;
-}, {
-    message: string;
-    at: number;
-    source: "machine" | "coordinator";
-    code?: string | undefined;
-}>;
-type MachineFailureReason = z.infer<typeof MachineFailureReason>;
 
 /** The two task texts that keep a revision history (POD-6289). */
 type IssueTextField = 'description' | 'brief';
@@ -120,6 +104,24 @@ interface ConversationIndexRow {
     /** UNBRANDED BY DECISION: the harness-native conversation id, not Podium's stable ConversationId. */
     parentConversationId?: string;
 }
+
+declare const MachineFailureReason: z.ZodObject<{
+    code: z.ZodOptional<z.ZodString>;
+    message: z.ZodString;
+    source: z.ZodEnum<["machine", "coordinator"]>;
+    at: z.ZodNumber;
+}, "strip", z.ZodTypeAny, {
+    message: string;
+    at: number;
+    source: "machine" | "coordinator";
+    code?: string | undefined;
+}, {
+    message: string;
+    at: number;
+    source: "machine" | "coordinator";
+    code?: string | undefined;
+}>;
+type MachineFailureReason = z.infer<typeof MachineFailureReason>;
 
 /**
  * Events/steward aggregate — owns the durable orchestrator event log
