@@ -227,6 +227,11 @@ function main(): void {
   const verdict = judge(result, ACCEPTED)
 
   if (options.json) {
+    const unclassifiedPaths = new Map<string, SpanFinding>()
+    for (const report of result.reports)
+      for (const finding of report.capabilities)
+        if (finding.capability.kind === 'unknown' && !unclassifiedPaths.has(finding.capability.key))
+          unclassifiedPaths.set(finding.capability.key, finding)
     console.log(
       JSON.stringify(
         {
@@ -238,6 +243,11 @@ function main(): void {
             path: finding.path,
           })),
           unclassified: [...result.unclassified.keys()],
+          unclassifiedPaths: [...unclassifiedPaths.values()].map((finding) => ({
+            capability: finding.capability,
+            span: finding.root,
+            path: finding.path,
+          })),
           opaqueRoots: result.opaqueRoots,
           unresolvedCalls: result.unresolvedCalls,
           failures: verdict.failures,
