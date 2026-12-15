@@ -245,15 +245,19 @@ const PendingInvite = observer(function PendingInvite({
       )
       // Preserve the usable result even if the second request fails.
       setReceipt({ url: result.url, notice: 'New link created. Replacing the old link…' })
-      try {
-        await memberRequest(origin, 'revoke', { id: invite.id })
-      } catch (cause) {
-        setReceipt({
-          url: result.url,
-          notice:
-            'New link created, but the old link could not be revoked. Revoke it before sharing this one.',
-        })
-        throw cause
+      // /invite replaces a membership's earlier invitations in its own transaction.
+      // Revoking the old id again would fail even though the replacement succeeded.
+      if (recovery || !invite.memberId) {
+        try {
+          await memberRequest(origin, 'revoke', { id: invite.id })
+        } catch (cause) {
+          setReceipt({
+            url: result.url,
+            notice:
+              'New link created, but the old link could not be revoked. Revoke it before sharing this one.',
+          })
+          throw cause
+        }
       }
       // Keep the result in a separate takeover: refreshing removes the old row.
       let notice = 'New link ready. The old link no longer works.'

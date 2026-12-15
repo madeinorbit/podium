@@ -263,52 +263,48 @@ test('ordinary hosted invitations do not need admin re-confirmation', async () =
   }
 })
 
-test.each([false, true])(
-  'replacing an invitation revokes the old token in the create request (hosted %s)',
-  async (hosted) => {
-    const fixture = hosted ? await hostedAdmin() : undefined
-    const hono = fixture?.hono ?? app({ admin: true })
-    try {
-      const created = await post(hono, 'invite', { email: 'pending@example.com' })
-      expect(created.status).toBe(200)
-      const { invite: original } = await created.json()
-      const listed = await (
-        await hono.request('https://workspace.example/auth/members/list')
-      ).json()
-      expect(listed.invites).toContainEqual(
-        expect.objectContaining({ id: original.id, memberId: original.memberId }),
-      )
-      const replacement = await post(hono, 'invite', {
-        memberId: original.memberId,
-        email: original.email,
-        role: original.role,
-      })
-      expect(replacement.status).toBe(200)
-      const { invite: fresh } = await replacement.json()
-      expect(fresh.memberId).toBe(original.memberId)
-      expect(fresh.id).not.toBe(original.id)
-      expect((await post(hono, 'inspect', { token: original.token })).status).toBe(400)
-      expect((await post(hono, 'inspect', { token: fresh.token })).status).toBe(200)
-      const after = await (
-        await hono.request('https://workspace.example/auth/members/list')
-      ).json()
-      expect(after.invites).toEqual([
-        expect.objectContaining({ id: fresh.id, memberId: original.memberId }),
-      ])
-      expect(after.members).toHaveLength(listed.members.length)
-      // This is the redundant request that made the UI report a failed replacement.
-      const redundant = await post(hono, 'revoke', { id: original.id })
-      expect(redundant.status).toBe(400)
-      expect(await redundant.json()).toMatchObject({ code: 'invitation-invalid' })
-      expect((await post(hono, 'inspect', { token: fresh.token })).status).toBe(200)
-      // The explicit Revoke action still invalidates the current invitation.
-      expect((await post(hono, 'revoke', { id: fresh.id })).status).toBe(200)
-      expect((await post(hono, 'inspect', { token: fresh.token })).status).toBe(400)
-    } finally {
-      fixture?.workspace.release()
-    }
-  },
-)
+test.each([
+  false,
+  true,
+])('replacing an invitation revokes the old token in the create request (hosted %s)', async (hosted) => {
+  const fixture = hosted ? await hostedAdmin() : undefined
+  const hono = fixture?.hono ?? app({ admin: true })
+  try {
+    const created = await post(hono, 'invite', { email: 'pending@example.com' })
+    expect(created.status).toBe(200)
+    const { invite: original } = await created.json()
+    const listed = await (await hono.request('https://workspace.example/auth/members/list')).json()
+    expect(listed.invites).toContainEqual(
+      expect.objectContaining({ id: original.id, memberId: original.memberId }),
+    )
+    const replacement = await post(hono, 'invite', {
+      memberId: original.memberId,
+      email: original.email,
+      role: original.role,
+    })
+    expect(replacement.status).toBe(200)
+    const { invite: fresh } = await replacement.json()
+    expect(fresh.memberId).toBe(original.memberId)
+    expect(fresh.id).not.toBe(original.id)
+    expect((await post(hono, 'inspect', { token: original.token })).status).toBe(400)
+    expect((await post(hono, 'inspect', { token: fresh.token })).status).toBe(200)
+    const after = await (await hono.request('https://workspace.example/auth/members/list')).json()
+    expect(after.invites).toEqual([
+      expect.objectContaining({ id: fresh.id, memberId: original.memberId }),
+    ])
+    expect(after.members).toHaveLength(listed.members.length)
+    // This is the redundant request that made the UI report a failed replacement.
+    const redundant = await post(hono, 'revoke', { id: original.id })
+    expect(redundant.status).toBe(400)
+    expect(await redundant.json()).toMatchObject({ code: 'invitation-invalid' })
+    expect((await post(hono, 'inspect', { token: fresh.token })).status).toBe(200)
+    // The explicit Revoke action still invalidates the current invitation.
+    expect((await post(hono, 'revoke', { id: fresh.id })).status).toBe(200)
+    expect((await post(hono, 'inspect', { token: fresh.token })).status).toBe(400)
+  } finally {
+    fixture?.workspace.release()
+  }
+})
 
 test('admin creates a copyable link; unauthenticated invitee completes and cannot reuse it', async () => {
   const hono = app({ admin: true })

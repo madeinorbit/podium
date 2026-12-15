@@ -1,5 +1,5 @@
-import type { MemberDirectoryAnswer } from '@podium/client-graph/member-directory'
 import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
+import type { MemberDirectoryAnswer } from '@podium/client-graph/member-directory'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-request-pool.test.fixture'
 import type { MemberView } from '@podium/model'
@@ -620,41 +620,41 @@ test('new link creates the replacement before revoking and keeps the link copyab
   )
 })
 
-test.each([false, true])(
-  'membership replacement succeeds without revoking an already replaced link (hosted %s)',
-  async (hosted) => {
-    const request = mockApi({
-      account: hosted,
-      invites: [{ ...base.invites[0], memberId: 'mem_pending' }],
-    })
-    const writeText = vi.fn(async () => {})
-    vi.stubGlobal('navigator', { clipboard: { writeText } })
-    render(<MembersSection />)
-    fireEvent.click(await screen.findByRole('button', { name: 'New link' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Create new link' }))
-    await waitFor(() => expect(frame.openTakeover).toHaveBeenCalled())
-    expect(request).toHaveBeenCalledWith(
-      expect.stringMatching(/\/invite$/),
-      expect.objectContaining({
-        body: JSON.stringify({
-          memberId: 'mem_pending',
-          email: 'pending@example.com',
-          role: 'member',
-          current: '',
-        }),
+test.each([
+  false,
+  true,
+])('membership replacement succeeds without revoking an already replaced link (hosted %s)', async (hosted) => {
+  const request = mockApi({
+    account: hosted,
+    invites: base.invites.map((invite) => ({ ...invite, memberId: 'mem_pending' })),
+  })
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  render(<MembersSection />)
+  fireEvent.click(await screen.findByRole('button', { name: 'New link' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create new link' }))
+  await waitFor(() => expect(frame.openTakeover).toHaveBeenCalled())
+  expect(request).toHaveBeenCalledWith(
+    expect.stringMatching(/\/invite$/),
+    expect.objectContaining({
+      body: JSON.stringify({
+        memberId: 'mem_pending',
+        email: 'pending@example.com',
+        role: 'member',
+        current: '',
       }),
-    )
-    expect(request.mock.calls.some(([url]) => url.endsWith('/revoke'))).toBe(false)
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(writeText).toHaveBeenCalledWith('https://workspace.example/#invite=new-secret')
-    render(frame.openTakeover.mock.calls.at(-1)?.[0].content)
-    expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveProperty(
-      'value',
-      'https://workspace.example/#invite=new-secret',
-    )
-    expect(screen.getByText('New link copied. The old link no longer works.')).toBeTruthy()
-  },
-)
+    }),
+  )
+  expect(request.mock.calls.some(([url]) => url.endsWith('/revoke'))).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(writeText).toHaveBeenCalledWith('https://workspace.example/#invite=new-secret')
+  render(frame.openTakeover.mock.calls.at(-1)?.[0].content)
+  expect(screen.getByRole('textbox', { name: 'Invite link' })).toHaveProperty(
+    'value',
+    'https://workspace.example/#invite=new-secret',
+  )
+  expect(screen.getByText('New link copied. The old link no longer works.')).toBeTruthy()
+})
 
 test('a plan refusal in the invite dialog includes current usage and an Upgrade link', async () => {
   mockApi({
@@ -684,8 +684,14 @@ test('a plan refusal in the invite dialog includes current usage and an Upgrade 
   )
 })
 
-test('a failed replacement never revokes the old invite', async () => {
-  const request = mockApi({ refusal: { path: '/invite', error: 'Invitation refused' } })
+test.each([
+  undefined,
+  'mem_pending',
+])('a failed replacement never revokes the old invite (member %s)', async (memberId) => {
+  const request = mockApi({
+    invites: base.invites.map((invite) => ({ ...invite, memberId })),
+    refusal: { path: '/invite', error: 'Invitation refused' },
+  })
   render(<MembersSection />)
   fireEvent.click(await screen.findByRole('button', { name: 'New link' }))
   fireEvent.click(screen.getByRole('button', { name: 'Create new link' }))
