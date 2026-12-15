@@ -142,6 +142,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: 'Caps how many workspace loads this process runs at once (its own memory and start-up work); each process caps its own loads.',
   },
   {
+    file: 'apps/server/src/workspace-edge.ts',
+    name: 'createWorkspaceEdge:httpInFlight',
+    reason: 'own-transactions',
+    why: 'Caps admitted HTTP requests of each hosted workspace in this api process through response completion; other api processes protect their own HTTP capacity independently.',
+  },
+  {
     file: 'apps/server/src/sync/routes.ts',
     name: 'registerSyncRoutes:active',
     reason: 'own-transactions',
