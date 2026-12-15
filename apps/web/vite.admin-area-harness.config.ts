@@ -36,9 +36,10 @@ export default defineConfig(async (env) => {
     },
     // Font files resolve through Bun's linked store, outside this root; the
     // harness only ever serves on localhost.
-    // No dependency crawl from every html entry: it reaches the phone app's React Native
-    // packages, which the browser build cannot parse (as `vite.harness.config.ts`).
-    optimizeDeps: { entries: [] },
+    // Crawl this entry before serving it. Crawling every HTML entry reaches the phone's
+    // React Native packages; discovering imports only after navigation invalidates the
+    // browser's optimized-dependency requests while this harness is rendering.
+    optimizeDeps: { entries: ['harness/admin-area.html'] },
     server: { port: 55615, strictPort: true, fs: { strict: false } },
   }
 })
