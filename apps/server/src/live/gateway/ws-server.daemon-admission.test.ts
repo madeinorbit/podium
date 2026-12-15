@@ -68,6 +68,7 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
     installationId: 'admission-installation',
   })
   const hosts = registryHosts(registry)
+  const acquireLive = hosts.live.acquire.bind(hosts.live)
   const liveAcquire = vi.spyOn(hosts.live, 'acquire')
   const dataAcquire = vi.spyOn(hosts.data, 'acquire')
   const refusal = vi.fn()
@@ -155,6 +156,7 @@ async function start(options: { keypair?: boolean; daemonLinks?: number } = {}) 
     dataAcquire,
     refusal,
     nativeServer,
+    acquireLive,
   }
 }
 
@@ -247,14 +249,13 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
     true,
     false,
   ])('proves rotation read-only, then replaces the key live (existing key: %s)', async (keypair) => {
-    const { open, key, liveAcquire } = await start({ keypair })
+    const { open, key, liveAcquire, acquireLive } = await start({ keypair })
     const next = mintSigningKeyPair()
     const publicKey = machinePublicKeyWire(next)
     const rotate = vi.spyOn(store!.machines, 'rotateCredential')
-    const acquire = liveAcquire.getMockImplementation()!
     liveAcquire.mockImplementation(async (...args) => {
       expect(rotate).not.toHaveBeenCalled()
-      return acquire(...args)
+      return acquireLive(...args)
     })
     const link = await open(path)
     link.send(hello({ kind: 'machineKey', machineHint: MACHINE }))
@@ -285,7 +286,10 @@ describe.each(['/daemon', '/machine'])('%s full handshake', (path) => {
         },
       }),
     )
-    await vi.waitFor(() => expect(link.sent.some((f) => f.type === 'peerHelloOk')).toBe(true))
+    await vi.waitFor(() =>
+      expect(link.native.data.closed || link.sent.some((f) => f.type === 'peerHelloOk')).toBe(true),
+    )
+    expect(link.sent.map((f) => f.type)).toContain('peerHelloOk')
     expect(liveAcquire).toHaveBeenCalledTimes(1)
     expect(rotate).toHaveBeenCalledTimes(1)
     expect(await store!.machines.credentialIncarnation(MACHINE)).toBe(publicKey)

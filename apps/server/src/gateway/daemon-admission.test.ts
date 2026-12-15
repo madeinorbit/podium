@@ -2,7 +2,7 @@
  * THE READ-ONLY CHECK OF A DAEMON'S FIRST FRAME (POD-8102 acceptance 4, design point 5). It reads
  * rows only, and refuses with the handshake's own refusal frame, before any live load.
  */
-import { asWorkspaceId } from '@podium/model'
+import { asMachineId, asWorkspaceId, firstAdminMemberId } from '@podium/model'
 import {
   DAEMON_WIRE_VERSION,
   type MachineChallenge,
@@ -14,7 +14,13 @@ import {
   verifyWithMachineKey,
 } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair } from '@podium/runtime/signing'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { openTestStore } from '../test-support/open-test-store'
+import {
+  expectArmed,
+  expectConstantStatements,
+  type StatementPin,
+} from '../test-support/statement-count'
 import {
   admitDaemonFrame,
   createDaemonAdmissionProof,
@@ -150,6 +156,71 @@ describe('admitDaemonFrame', () => {
       reply: { reason: 'auth-failed' },
     })
     expect(store.reads).toEqual([])
+  })
+
+  it('pins a proven key to two reads and no writes beside 5 or 200 machines', async () => {
+    const key = mintSigningKeyPair()
+    const setup = async (size: number) => {
+      const store = await openTestStore(':memory:')
+      try {
+        await store.transact(async () => {
+          for (let i = 0; i < size; i++)
+            await store.machines.enrollMachine({
+              id: asMachineId(`m${i}`),
+              name: 'box',
+              hostname: 'box',
+              credentialKind: 'ed25519',
+              tokenHash: '',
+              publicKey: machinePublicKeyWire(key),
+              ownerUserId: firstAdminMemberId(),
+              podiumManaged: true,
+              assignment: { server: false, agentExecution: true },
+              assignmentEvidence: { version: 1, source: 'test', requestId: 'admission-count' },
+            })
+        })
+        const proof = createDaemonAdmissionProof(store, {
+          installationId: 'install',
+          connectionId: 'connection',
+        })
+        const initial = await admitDaemonFrame(store, keyHello('m1'), Date.now(), proof)
+        if (initial.admitted || initial.reply.type !== 'machineChallenge')
+          throw new Error('no challenge')
+        const challenge = initial.reply
+        const raw = keyHello('m1', {
+          nonce: challenge.nonce,
+          installationId: challenge.installationId,
+          connectionId: challenge.connectionId,
+          signature: signWithMachine(key, machineHelloTranscript(challenge)),
+        })
+        return { store, proof, raw }
+      } catch (error) {
+        await store.close()
+        throw error
+      }
+    }
+    const pin: StatementPin<Awaited<ReturnType<typeof setup>>> = {
+      name: 'read-only daemon key admission',
+      setup,
+      target: ({ store }) => store,
+      run: ({ store, proof, raw }) => admitDaemonFrame(store, raw, Date.now(), proof),
+      check: (result) => {
+        expect(result).toMatchObject({ admitted: true })
+      },
+      teardown: ({ store }) => store.close(),
+    }
+    const counts = await expectConstantStatements(pin, 2)
+    for (const count of [counts.small, counts.large])
+      for (const query of count.byQuery.keys()) expect(query).toMatch(/^select\b/i)
+    await expectArmed(pin, 2, ({ store }, size) => {
+      const verify = store.machines.verifyMachineSignature.bind(store.machines)
+      const spy = vi
+        .spyOn(store.machines, 'verifyMachineSignature')
+        .mockImplementation(async (...args) => {
+          for (let i = 0; i < size; i++) await store.machines.getMachine(`m${i}`)
+          return verify(...args)
+        })
+      return () => spy.mockRestore()
+    })
   })
 
   it('does not switch to a different credential after issuing a key challenge', async () => {
