@@ -101,6 +101,15 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }
     const acquireLive = (id: WorkspaceId, refused: string[] = []) =>
       acquire(live(), id, 'client-socket', refused)
+    /** Auth and caller-routing probes start after data loads, outside their 40 ms wait. */
+    const withData = async <T>(id: WorkspaceId, run: () => Promise<T>): Promise<T> => {
+      const held = await acquire(server.hosts.data, id, 'request')
+      try {
+        return await run()
+      } finally {
+        held.release({ linger: false })
+      }
+    }
     /** Drain every live workspace, then every data composition once no live one holds it. */
     const dropAll = async () => {
       for (const id of live().loadedIds()) await live().drain(id, 'moved')
@@ -275,9 +284,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(await blockedRequest.json()).toMatchObject({ error: 'admission_refused' })
         // A caller from another address Q reaches the same workspaces.
         const Q = '198.51.100.9'
-        const fromQ = await fetch(`${origin()}/auth/status`, {
-          headers: proxied(IDS[3] as string, Q),
-        })
+        const fromQ = await withData(IDS[3] as WorkspaceId, () =>
+          fetch(`${origin()}/auth/status`, {
+            headers: proxied(IDS[3] as string, Q),
+          }),
+        )
         expect(fromQ.status).toBe(200)
         await fromQ.arrayBuffer()
         expect((await wrongKeyDial(proxied(IDS[11] as string, Q))).rejected).toBe('auth-failed')
@@ -321,26 +332,30 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
     it('uses forwarded callers only for socket peers inside the router prefix', async () => {
       const requestFrom = (peer: string, address: string, path: string) =>
-        new Promise<{ status: number; body: string }>((resolve, reject) => {
-          const req = httpRequest({
-            hostname: '127.0.0.1',
-            port: server.port,
-            localAddress: peer,
-            path,
-            headers: proxied(IDS[0] as string, address),
-          })
-          req.once('response', (incoming) => {
-            let body = ''
-            incoming.setEncoding('utf8')
-            incoming.on('data', (chunk) => {
-              body += chunk
-            })
-            incoming.once('end', () => resolve({ status: incoming.statusCode ?? 0, body }))
-            incoming.once('error', reject)
-          })
-          req.once('error', reject)
-          req.end()
-        })
+        withData(
+          IDS[0] as WorkspaceId,
+          () =>
+            new Promise<{ status: number; body: string }>((resolve, reject) => {
+              const req = httpRequest({
+                hostname: '127.0.0.1',
+                port: server.port,
+                localAddress: peer,
+                path,
+                headers: proxied(IDS[0] as string, address),
+              })
+              req.once('response', (incoming) => {
+                let body = ''
+                incoming.setEncoding('utf8')
+                incoming.on('data', (chunk) => {
+                  body += chunk
+                })
+                incoming.once('end', () => resolve({ status: incoming.statusCode ?? 0, body }))
+                incoming.once('error', reject)
+              })
+              req.once('error', reject)
+              req.end()
+            }),
+        )
       const P = '203.0.113.17'
       // An unknown hosted route requires membership; each anonymous request is an admission
       // refusal. Ten from the router block the forwarded caller, while its neighbour is served.
@@ -382,28 +397,30 @@ for (const engine of ['sqlite', 'pg'] as const) {
     async function wrongKeyDial(
       headers: Record<string, string>,
     ): Promise<{ rejected: string | undefined; code: number }> {
-      const socket = new WebSocket(`ws://127.0.0.1:${server.port}/daemon`, { headers })
-      let rejected: string | undefined
-      socket.on('message', (raw) => {
-        const frame = JSON.parse(raw.toString()) as { type?: string; reason?: string }
-        if (frame.type === 'peerHelloRejected') rejected = frame.reason
+      return await withData(asWorkspaceId(headers['Podium-Workspace-Id'] as string), async () => {
+        const socket = new WebSocket(`ws://127.0.0.1:${server.port}/daemon`, { headers })
+        let rejected: string | undefined
+        socket.on('message', (raw) => {
+          const frame = JSON.parse(raw.toString()) as { type?: string; reason?: string }
+          if (frame.type === 'peerHelloRejected') rejected = frame.reason
+        })
+        socket.once('open', () =>
+          socket.send(
+            JSON.stringify({
+              type: 'peerHello',
+              credential: {
+                kind: 'machineKey',
+                machineHint: '00000000-0000-4000-8000-00000000dead',
+              },
+            }),
+          ),
+        )
+        const code = await new Promise<number>((resolve) => {
+          socket.once('close', (closeCode) => resolve(closeCode))
+          socket.once('error', () => resolve(0))
+        })
+        return { rejected, code }
       })
-      socket.once('open', () =>
-        socket.send(
-          JSON.stringify({
-            type: 'peerHello',
-            credential: {
-              kind: 'machineKey',
-              machineHint: '00000000-0000-4000-8000-00000000dead',
-            },
-          }),
-        ),
-      )
-      const code = await new Promise<number>((resolve) => {
-        socket.once('close', (closeCode) => resolve(closeCode))
-        socket.once('error', () => resolve(0))
-      })
-      return { rejected, code }
     }
 
     /**
