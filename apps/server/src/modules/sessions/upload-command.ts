@@ -110,18 +110,13 @@ async function buildUpload(
     if (row.agentKind !== 'shell')
       return conflict('Only shell attachments use this upload command.')
     machineId = row.machineId
-    if (!(await mayUse(store, principal, machineId))) return { kind: 'unauthorized' }
   } else {
     const selected = input.machineId ?? (await defaultUploadMachine(store))
     if (target.kind !== 'machine' || selected === undefined || selected !== target.id)
       return { kind: 'target-not-found' }
     machineId = selected
-    // Keep the shipped no-session/default creation rule: it has no machine-use check.
-    // An explicitly selected machine still needs use. The framework's unconditional
-    // onBehalfOf at hand-over is the remaining default-exception gap recorded for POD-7368.
-    if (input.machineId !== undefined && !(await mayUse(store, principal, machineId)))
-      return { kind: 'unauthorized' }
   }
+  if (!(await mayUse(store, principal, machineId))) return { kind: 'unauthorized' }
   return {
     machineId,
     // Only uploads of the same session must run in order; no other operation is excluded.
@@ -162,11 +157,7 @@ defineCommandKind<UploadPlaceCommandBody>({
         }
         if (target.kind !== 'machine') return undefined
         const machineId = asMachineId(target.id)
-        // build enforces use for explicit targets; a default request retains its old exception.
-        return (await mayUse(store, principal, machineId)) ||
-          (await defaultUploadMachine(store)) === machineId
-          ? NO_TARGET
-          : undefined
+        return (await mayUse(store, principal, machineId)) ? NO_TARGET : undefined
       },
       stage: stageShellImage,
       build: async (input: ShellImageUploadInput, target, principal, { store, staged }) => {

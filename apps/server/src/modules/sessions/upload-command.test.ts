@@ -133,7 +133,7 @@ async function fixture(options: { session?: boolean; handoff?: boolean } = {}) {
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>
 
-async function member(f: Fixture) {
+async function member(f: Fixture, verb?: 'see' | 'use') {
   const id = asUserId('upload-member')
   await memberFacts(f.store).create({
     id,
@@ -142,6 +142,19 @@ async function member(f: Fixture) {
     createdAt: '2026-12-01T00:00:00.000Z',
     disabledAt: null,
   })
+  if (verb !== undefined)
+    await f.store.grants.upsert({
+      resourceKind: 'machine',
+      resourceId: f.machineId,
+      grantee: id,
+      verb,
+      owner: f.owner,
+      visibility: 'private',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      actorKind: 'user',
+      actorId: f.owner,
+      onBehalfOf: f.owner,
+    })
   return userCommandPrincipal(f.store.workspaceId, id, 'member')
 }
 
@@ -427,42 +440,73 @@ describe('upload.place staged request', () => {
     expect(await getMachineCommand(f.store, commandId)).toMatchObject({ machineId: f.machineId })
   })
 
-  it.each([undefined, 'see'] as const)(
-    'refuses a default-machine upload without use (grant: %s)',
-    async (verb) => {
-      const f = await fixture()
-      const principal = await member(f)
-      if (verb !== undefined)
-        await f.store.grants.upsert({
-          resourceKind: 'machine',
-          resourceId: f.machineId,
-          grantee: principal.user,
-          verb,
-          owner: f.owner,
-          visibility: 'private',
-          createdAt: '2026-12-01T00:00:00.000Z',
-          actorKind: 'user',
-          actorId: f.owner,
-          onBehalfOf: f.owner,
-        })
-      await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
-      const request = input(f, { sessionId: asSessionId(randomUUID()), machineId: undefined })
-      const target = await uploadPlaceTarget(f.store, request)
-      expect(target).toEqual({ kind: 'machine', id: f.machineId })
-      const id = mintDeviceId('eff_')
-      const reply = await f.submit({ id, kind: 'upload.place', target, input: request }, principal)
-      expect({
-        reply,
-        command: await getMachineCommand(f.store, `effect:${id}`),
-        objects: f.objects(),
-      }).toMatchObject({
-        reply: { outcome: 'rejected' },
-        command: undefined,
-        objects: [],
-      })
-      expect(await f.store.machineCommands.openOfKind(f.machineId, 'upload.place')).toEqual([])
-    },
-  )
+  it.each([
+    undefined,
+    'see',
+  ] as const)('refuses a default-machine upload without use (grant: %s)', async (verb) => {
+    const f = await fixture()
+    const principal = await member(f, verb)
+    await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
+    const request = input(f, { sessionId: asSessionId(randomUUID()), machineId: undefined })
+    const target = await uploadPlaceTarget(f.store, request)
+    expect(target).toEqual({ kind: 'machine', id: f.machineId })
+    const id = mintDeviceId('eff_')
+    const reply = await f.submit({ id, kind: 'upload.place', target, input: request }, principal)
+    expect({
+      reply,
+      command: await getMachineCommand(f.store, `effect:${id}`),
+      objects: f.objects(),
+    }).toMatchObject({
+      reply: { outcome: 'rejected', refusal: { kind: 'unauthorized' } },
+      command: undefined,
+      objects: [],
+    })
+    expect(await f.store.machineCommands.openOfKind(f.machineId, 'upload.place')).toEqual([])
+  })
+
+  it('allows a default-machine upload with a use grant', async () => {
+    const f = await fixture()
+    const principal = await member(f, 'use')
+    await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
+    const request = input(f, { machineId: undefined })
+    const target = await uploadPlaceTarget(f.store, request)
+    const id = mintDeviceId('eff_')
+    const reply = await f.submit({ id, kind: 'upload.place', target, input: request }, principal)
+    expect(reply.outcome).toBe('applied')
+    expect(await getMachineCommand(f.store, `effect:${id}`)).toMatchObject({
+      machineId: f.machineId,
+      onBehalfOf: principal.user,
+      state: 'waiting',
+    })
+    expect(await f.store.machineCommandFiles.get(`effect:${id}`, 'bytes')).toBeDefined()
+    expect(f.objects()).toHaveLength(1)
+  })
+
+  it('rechecks default-machine use after staging and cleans up a revoked upload', async () => {
+    const f = await fixture()
+    const principal = await member(f, 'use')
+    await f.store.machineLinks.hold(f.machineId, 'another-machine-process', 'test-pipe', Date.now())
+    const request = input(f, { machineId: undefined })
+    const target = await uploadPlaceTarget(f.store, request)
+    const put = f.files.put.bind(f.files)
+    const staged = vi.spyOn(f.files, 'put').mockImplementationOnce(async (...args) => {
+      const object = await put(...args)
+      expect(await f.store.grants.remove('machine', f.machineId, principal.user, 'use')).toBe(true)
+      return object
+    })
+    const id = mintDeviceId('eff_')
+    const reply = await f.submit({ id, kind: 'upload.place', target, input: request }, principal)
+    expect(staged).toHaveBeenCalledOnce()
+    expect(reply).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'unauthorized' },
+    })
+    expect(await getMachineCommand(f.store, `effect:${id}`)).toBeUndefined()
+    expect(await f.store.effects.get(id)).toBeUndefined()
+    expect(await f.store.machineCommandFiles.get(`effect:${id}`, 'bytes')).toBeUndefined()
+    expect(await f.store.machineCommands.openOfKind(f.machineId, 'upload.place')).toEqual([])
+    await vi.waitFor(() => expect(f.objects()).toEqual([]))
+  })
 
   it('too large has a sentence and stages nothing', () => {
     const result = stageShellImage({
