@@ -38,6 +38,7 @@ import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/ex
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
 import { SECRETS_SEAL } from './modules/credentials/secrets-seal'
 import { Vault } from './modules/credentials/vault'
+import { VAULT_REWRAP } from './modules/credentials/vault-rewrap'
 import {
   ARTIFACT_UPLOAD_EXPIRY,
   PENDING_UPLOAD_EXPIRY,
@@ -852,6 +853,13 @@ export class StoreDatabase {
    */
   readonly installSecrets: InstallSecrets
 
+  /** A fresh snapshot of the provisioned key ring for one worker rewrap page. */
+  async vaultKeyProvider() {
+    return await fileKeyProvider(this.vaultBoot.vaultKeyPath, {
+      createIfMissing: this.vaultBoot.createVaultKey,
+    })
+  }
+
   /**
    * Open the install vault: the install's data key in `install_vault_key`, wrapped by the
    * outside key file every workspace's vault uses. Like a workspace's vault it never fails the
@@ -876,6 +884,7 @@ export class StoreDatabase {
       })
     }
     if (queryOnly) return
+    await scheduleJob(this, VAULT_REWRAP, { payload: undefined })
     if (await this.installSecrets.hasPlaintext()) {
       await scheduleJob(this, SECRETS_SEAL, { payload: undefined })
     }

@@ -19,6 +19,8 @@ const MINT_MODULE = `${SERVER_SRC}/store/executor/transaction-context`
 
 /** The files that may import the pass, each with why. */
 const SYSTEM_WRITE_IMPORTERS: Record<string, string> = {
+  'apps/server/src/modules/credentials/vault-rewrap-job.ts':
+    'vault.rewrap must replace outside wraps in suspended workspaces before retiring an old outside key; it changes no data key or sealed secret (POD-8743)',
   'apps/server/src/identity/server-identity.ts':
     'Membership catch-up must revoke access and erase personal data during suspension (POD-8499)',
   'apps/server/src/modules/usage/measure-job.ts':

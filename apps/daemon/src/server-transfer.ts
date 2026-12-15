@@ -1081,7 +1081,7 @@ async function provedStored(
 ): Promise<void> {
   if (!stored || stored.keyId !== provider.keyId)
     fail('internal', `the installed database does not hold the wrapped ${name} data key`)
-  const opened = await provider.unwrap(stored.wrapped)
+  const opened = await provider.unwrap(stored.wrapped, stored.keyId)
   const observed = vaultCheckValue(opened, transferId)
   opened.fill(0)
   if (observed !== check)

@@ -170,9 +170,9 @@ export function openInstallVaultSync(
   let problem: string | null = null
   let stored = readWrappedInstallDataKey(db)
   // An unwrap never creates the file; its missing-file message says to restore it.
-  const unwrap = (row: { wrapped: Buffer }): void => {
+  const unwrap = (row: { keyId: string; wrapped: Buffer }): void => {
     try {
-      const key = fileKeyProviderSync(keyPath).unwrap(row.wrapped)
+      const key = fileKeyProviderSync(keyPath).unwrap(row.wrapped, row.keyId)
       if (key.length !== DATA_KEY_BYTES) throw new Error('the stored data key has the wrong length')
       dataKey = key
       problem = null

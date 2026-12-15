@@ -255,7 +255,18 @@ export const RUNTIME_COMMAND_AGE: CrossWorkspaceAllowlistEntry = Object.freeze({
   issue: 'POD-8485',
 })
 
+export const VAULT_ROTATION_PAGE: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/credentials.ts',
+  name: 'vaultRotationPage',
+  reason:
+    'The install rewrap job visits a bounded page of vault workspace ids and outside key ids, including idle and suspended workspaces. Wrapped keys are read and replaced only through each workspace handle.',
+  index: 'vault_key primary key (workspace_id, id)',
+  issue: 'POD-8743',
+})
+
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
+  VAULT_ROTATION_PAGE,
   PROVISION_WORKSPACE_FEED,
   WAKE_UP_POLL,
   JOB_DUE_SCAN,

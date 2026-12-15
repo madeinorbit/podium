@@ -20,11 +20,14 @@ import {
   type MachineId,
   type UserId,
 } from '@podium/model'
+import { type KeyProvider, rewrapDataKey } from '@podium/runtime/vault-key'
 import { and, asc, desc, eq, gt, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
 import { CLIENT_REFUSAL, type RefusalCode } from '../client-refusal'
 import type { credentialPlacements, credentials } from '../migrations/schema'
+import { VAULT_ROTATION_PAGE } from './cross-workspace-allowlist'
 import { afterCommit } from './executor/executor'
 import type {
+  FleetDb,
   StoreTables,
   TransactionRunner,
   WorkspaceDb,
@@ -37,6 +40,7 @@ import {
   inWorkspace,
   param,
   prepared,
+  preparedAcross,
   preparedFamily,
   sameWorkspace,
   WORKSPACE,
@@ -838,6 +842,61 @@ const insertVaultKey = prepared((db, t) =>
     .onConflictDoNothing()
     .prepare(),
 )
+
+const replaceVaultKeyWrap = prepared((db, t) =>
+  db
+    .update(t.vaultKey)
+    .set({ keyId: sql.placeholder('keyId'), wrappedDataKey: sql.placeholder('wrapped') })
+    .where(
+      inWorkspace(
+        t.vaultKey,
+        eq(t.vaultKey.id, 1),
+        eq(t.vaultKey.keyId, sql.placeholder('oldKeyId')),
+        eq(t.vaultKey.wrappedDataKey, sql.placeholder('oldWrapped')),
+      ),
+    )
+    .returning({ id: t.vaultKey.id })
+    .prepare(),
+)
+
+const vaultRotationPage = preparedAcross(VAULT_ROTATION_PAGE, (db, t) =>
+  db
+    .select({ workspaceId: t.vaultKey.workspaceId, keyId: t.vaultKey.keyId })
+    .from(t.vaultKey)
+    .where(gt(t.vaultKey.workspaceId, sql.placeholder('after')))
+    .orderBy(asc(t.vaultKey.workspaceId))
+    .limit(sql.placeholder('limit'))
+    .prepare(),
+)
+
+/** One primary-key range, bounded even when every row already uses the current key. */
+export async function vaultKeyRotationPage(db: FleetDb, after: string, limit: number) {
+  return await vaultRotationPage(db).all({ after, limit })
+}
+
+/** Two statements per changed vault, regardless of how many secrets it holds. */
+export async function rewrapWorkspaceVaultKey(
+  queries: WorkspaceQueries,
+  provider: KeyProvider,
+): Promise<boolean> {
+  const row = await theVaultKey(queries.db).get()
+  if (!row) return false
+  const next = await rewrapDataKey(
+    { keyId: row.keyId, wrapped: Buffer.from(row.wrappedDataKey, 'base64') },
+    provider,
+  )
+  if (!next) return false
+  // Crypto runs before the write lock. A reset, purge, transfer or competing rewrap wins.
+  return await queries.createOrJoinTransaction(async () => {
+    const changed = await replaceVaultKeyWrap(queries.db).all({
+      oldKeyId: row.keyId,
+      oldWrapped: row.wrappedDataKey,
+      keyId: next.keyId,
+      wrapped: next.wrapped.toString('base64'),
+    })
+    return changed.length === 1
+  })
+}
 
 const deleteVaultKeyRow = prepared((db, t) =>
   db

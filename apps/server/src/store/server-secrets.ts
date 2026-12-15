@@ -62,6 +62,7 @@ import {
   parseEnvelope,
   serverSecretBinding,
 } from '@podium/runtime/vault-envelope'
+import { type KeyProvider, rewrapDataKey } from '@podium/runtime/vault-key'
 import { TRPCError } from '@trpc/server'
 import { and, eq, sql } from 'drizzle-orm'
 import { FINGERPRINT_SECRET_KEY } from '../fingerprint-key-import'
@@ -288,6 +289,21 @@ const insertInstallVaultKey = preparedGlobal((db, t) =>
     .prepare(),
 )
 
+const replaceInstallVaultKeyWrap = preparedGlobal((db, t) =>
+  db
+    .update(t.installVaultKey)
+    .set({ keyId: sql.placeholder('keyId'), wrappedDataKey: sql.placeholder('wrapped') })
+    .where(
+      and(
+        eq(t.installVaultKey.id, 1),
+        eq(t.installVaultKey.keyId, sql.placeholder('oldKeyId')),
+        eq(t.installVaultKey.wrappedDataKey, sql.placeholder('oldWrapped')),
+      ),
+    )
+    .returning({ id: t.installVaultKey.id })
+    .prepare(),
+)
+
 // Both tables call the column `value`; explicit aliases keep the executor's
 // named-row adapter from collapsing them before Drizzle decodes the result.
 export const installationRow = preparedGlobal((db, t) =>
@@ -348,7 +364,7 @@ export class InstallSecrets {
     return this.queries.db
   }
 
-  /** The install vault's rows; it has no reset (rotation is POD-8455's). */
+  /** The install vault's rows; a rewrap preserves its data key and every secret. */
   readonly keyStore = {
     readVaultKey: async (): Promise<StoredVaultKey | null> => {
       const row = await installVaultKeyRow(this.db).get()
@@ -366,6 +382,23 @@ export class InstallSecrets {
     deleteVaultKeyAndSecrets: async (): Promise<never> => {
       throw new Error('the install vault has no reset: restore its key file')
     },
+  }
+
+  /** Rotate only the outside wrap, with a compare-and-set against the row read. */
+  async rewrapVaultKey(provider: KeyProvider): Promise<boolean> {
+    const row = await this.keyStore.readVaultKey()
+    if (!row) return false
+    const next = await rewrapDataKey(row, provider)
+    if (!next) return false
+    return await this.queries.createOrJoinTransaction(async () => {
+      const changed = await replaceInstallVaultKeyWrap(this.db).all({
+        oldKeyId: row.keyId,
+        oldWrapped: row.wrapped.toString('base64'),
+        keyId: next.keyId,
+        wrapped: next.wrapped.toString('base64'),
+      })
+      return changed.length === 1
+    })
   }
 
   /** Set by the database once its install vault is open. */

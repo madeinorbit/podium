@@ -154,7 +154,7 @@ export class Vault implements VaultKeyCheck {
     }
     if (stored && provider) {
       try {
-        dataKey = await provider.unwrap(stored.wrapped)
+        dataKey = await provider.unwrap(stored.wrapped, stored.keyId)
         if (dataKey.length !== KEY_BYTES)
           throw new Error('the stored data key has the wrong length')
       } catch (error) {
@@ -278,7 +278,7 @@ export class Vault implements VaultKeyCheck {
       fresh.fill(0)
       const stored = await this.store.readVaultKey()
       if (!stored) throw new VaultResetError()
-      this.adopt(stored, await provider.unwrap(stored.wrapped))
+      this.adopt(stored, await provider.unwrap(stored.wrapped, stored.keyId))
     })().finally(() => {
       this.creating = null
     })

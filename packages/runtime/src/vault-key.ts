@@ -50,13 +50,14 @@ export function resolveVaultKeyPath(env: NodeJS.ProcessEnv, instance: string): s
 
 /** What wraps and unwraps the data key. A file today; a keychain or key service later. */
 export interface KeyProvider {
-  /** Which outside key this is. Stored next to the wrapped data key; not secret. */
+  /** The current outside key, used for every new wrap. Not secret. */
   readonly keyId: string
   wrap(k: Buffer): Promise<Buffer>
-  unwrap(w: Buffer): Promise<Buffer>
+  /** Select the outside key by the persisted id; omitted only for a new wrap. */
+  unwrap(w: Buffer, keyId?: string): Promise<Buffer>
 }
 
-export type VaultKeyProblem = 'missing' | 'permissions' | 'malformed'
+export type VaultKeyProblem = 'missing' | 'permissions' | 'malformed' | 'unknown-key'
 
 /** The outside key cannot be used. The message names the file and says what to do. */
 export class VaultKeyError extends Error {
@@ -74,8 +75,72 @@ function keyIdOf(key: Buffer): string {
   return `file:${createHash('sha256').update(key).digest('hex').slice(0, 16)}`
 }
 
+interface KeyRing {
+  current: string
+  keys: Map<string, Buffer>
+}
+
+const singleKeyRing = (key: Buffer): KeyRing => {
+  const current = keyIdOf(key)
+  return { current, keys: new Map([[current, key]]) }
+}
+
+/** Parse without ever including the input (or a JSON parser's message) in an error. */
+function parseKeyRing(contents: string): KeyRing {
+  const text = contents.trim()
+  const value: unknown = text.startsWith('{') ? JSON.parse(text) : text
+  let values: unknown[]
+  if (typeof value === 'string') values = [value]
+  else {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+      throw new Error('invalid key ring')
+    const ring = value as Record<string, unknown>
+    if (Object.keys(ring).some((name) => name !== 'current' && name !== 'previous'))
+      throw new Error('invalid key ring')
+    if (ring.previous !== undefined && !Array.isArray(ring.previous))
+      throw new Error('invalid key ring')
+    values = [ring.current, ...((ring.previous ?? []) as unknown[])]
+  }
+  const keys = new Map<string, Buffer>()
+  let complete = false
+  try {
+    for (const value of values) {
+      if (typeof value !== 'string' || !/^[A-Za-z0-9+/]{43}=?$/.test(value))
+        throw new Error('invalid outside key')
+      const key = Buffer.from(value, 'base64')
+      const id = keyIdOf(key)
+      if (
+        key.length !== KEY_BYTES ||
+        key.toString('base64').replace(/=+$/, '') !== value.replace(/=+$/, '') ||
+        keys.has(id)
+      ) {
+        key.fill(0)
+        throw new Error('invalid outside key')
+      }
+      keys.set(id, key)
+    }
+    const current = keys.keys().next().value
+    if (!current) throw new Error('invalid key ring')
+    complete = true
+    return { current, keys }
+  } finally {
+    if (!complete) for (const key of keys.values()) key.fill(0)
+  }
+}
+
+/** Provisioning validation, with no key bytes or parser diagnostics escaping. */
+export function isVaultKeyFileContents(contents: string): boolean {
+  try {
+    const ring = parseKeyRing(contents)
+    for (const key of ring.keys.values()) key.fill(0)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Read and check an existing key file. Throws {@link VaultKeyError}. */
-function readKeyFile(path: string): Buffer {
+function readKeyFile(path: string): KeyRing {
   // Follows a symlink: a mounted secret is often one.
   const stat = statSync(path)
   if (!stat.isFile()) {
@@ -92,19 +157,19 @@ function readKeyFile(path: string): Buffer {
       `The vault key file ${path} can be read by other users (mode ${(stat.mode & 0o777).toString(8)}). Run: chmod 600 ${path}`,
     )
   }
-  const key = Buffer.from(readFileSync(path, 'utf8').trim(), 'base64')
-  if (key.length !== KEY_BYTES) {
+  try {
+    return parseKeyRing(readFileSync(path, 'utf8'))
+  } catch {
     throw new VaultKeyError(
       path,
       'malformed',
-      `The vault key file ${path} does not hold a ${KEY_BYTES}-byte key. Restore the original file.`,
+      `The vault key file ${path} must hold a ${KEY_BYTES}-byte base64 key or a JSON key ring with current and previous base64 keys. Restore the original file or key ring.`,
     )
   }
-  return key
 }
 
 /** Publish a complete owner-only key, adopting another creator's winning file. */
-function createKeyFile(path: string): Buffer {
+function createKeyFile(path: string): KeyRing {
   const dir = dirname(path)
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 })
   const key = randomBytes(KEY_BYTES)
@@ -121,7 +186,7 @@ function createKeyFile(path: string): Buffer {
       key.fill(0)
       return readKeyFile(path)
     }
-    return key
+    return singleKeyRing(key)
   } finally {
     rmSync(staging, { recursive: true, force: true })
   }
@@ -150,7 +215,7 @@ function unseal(key: Buffer, wrapped: Buffer): Buffer {
 export interface SyncKeyProvider {
   readonly keyId: string
   wrap(k: Buffer): Buffer
-  unwrap(w: Buffer): Buffer
+  unwrap(w: Buffer, keyId?: string): Buffer
 }
 
 /**
@@ -168,7 +233,7 @@ export function fileKeyProviderSync(
   path: string,
   options: { createIfMissing?: boolean } = {},
 ): SyncKeyProvider {
-  let key: Buffer | null = existsSync(path) ? readKeyFile(path) : null
+  let ring: KeyRing | null = existsSync(path) ? readKeyFile(path) : null
   const missing = (): VaultKeyError =>
     new VaultKeyError(
       path,
@@ -177,26 +242,33 @@ export function fileKeyProviderSync(
         ? `The vault key file ${path} is missing. Set PODIUM_VAULT_KEY_FILE to the shared key file provisioned for every hosted process. Automatic vault key creation is disabled.`
         : `The vault key file ${path} is missing. Restore it from your backup, or set PODIUM_VAULT_KEY_FILE to where it is.`,
     )
-  if (!key && options.createIfMissing === false) throw missing()
+  if (!ring && options.createIfMissing === false) throw missing()
   return {
     get keyId() {
-      return key ? keyIdOf(key) : 'file:absent'
+      return ring?.current ?? 'file:absent'
     },
     wrap(dataKey: Buffer): Buffer {
-      if (!key) {
-        if (existsSync(path)) key = readKeyFile(path)
+      if (!ring) {
+        if (existsSync(path)) ring = readKeyFile(path)
         else {
           if (options.createIfMissing === false) throw missing()
-          key = createKeyFile(path)
+          ring = createKeyFile(path)
         }
       }
-      return seal(key, dataKey)
+      return seal(ring.keys.get(ring.current)!, dataKey)
     },
-    unwrap(wrapped: Buffer): Buffer {
-      if (!key) {
+    unwrap(wrapped: Buffer, keyId?: string): Buffer {
+      if (!ring) {
         if (!existsSync(path)) throw missing()
-        key = readKeyFile(path)
+        ring = readKeyFile(path)
       }
+      const key = ring.keys.get(keyId ?? ring.current)
+      if (!key)
+        throw new VaultKeyError(
+          path,
+          'unknown-key',
+          `The vault key file ${path} does not include the outside key that wrapped this data key. Restore the key ring containing it.`,
+        )
       return unseal(key, wrapped)
     },
   }
@@ -213,7 +285,23 @@ export async function fileKeyProvider(
       return provider.keyId
     },
     wrap: async (dataKey) => provider.wrap(dataKey),
-    unwrap: async (wrapped) => provider.unwrap(wrapped),
+    unwrap: async (wrapped, keyId) => provider.unwrap(wrapped, keyId),
+  }
+}
+
+/** A rewrap preserves the data key and wipes its temporary plaintext even on failure. */
+export async function rewrapDataKey(
+  row: { keyId: string; wrapped: Buffer },
+  provider: KeyProvider,
+): Promise<{ keyId: string; wrapped: Buffer } | null> {
+  if (row.keyId === provider.keyId) return null
+  const dataKey = await provider.unwrap(row.wrapped, row.keyId)
+  try {
+    if (dataKey.length !== KEY_BYTES) throw new Error('the stored data key has the wrong length')
+    const wrapped = await provider.wrap(dataKey)
+    return { keyId: provider.keyId, wrapped }
+  } finally {
+    dataKey.fill(0)
   }
 }
 
