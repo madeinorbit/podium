@@ -319,6 +319,48 @@ describe('ensureDeliverCommands, on the store', () => {
     ])
   })
 
+  it('pins a queued withdrawal across queue sizes', async () => {
+    const counts: number[] = []
+    for (const size of [5, 200]) {
+      const sessionId = await seed(`withdraw-${size}`, 'live', size)
+      const id = `msg-withdraw-${size}`
+      await seedMessage(store.messages, {
+        ...spawnMessage(id),
+        toKind: 'session',
+        toId: sessionId,
+        deliveryStatus: 'dispatched',
+        deliveredTo: sessionId,
+      })
+      await store.sync.enqueueMessage({
+        id,
+        sessionId,
+        text: 'withdraw first',
+        queuedAt: 0,
+        sourceMessageId: id,
+      })
+      await ensureDeliverCommands(store, sessionId)
+      const { result, statements } = await countStatements(store, async () =>
+        retractTurnOnRows(
+          {
+            store,
+            now: () => 1_000,
+            withdrawn: async (messageId) => {
+              await store.messages.markCancelled(fixtureWriteScope(), messageId)
+            },
+          },
+          sessionId,
+          id,
+        ),
+      )
+      expect(result).toBe('cancelled')
+      expect(await store.messages.getMessage(id)).toMatchObject({ deliveryStatus: 'cancelled' })
+      expect((await store.sync.listQueuedMessages(sessionId)).length).toBe(size)
+      counts.push(statements)
+    }
+    expect(counts[0]).toBe(counts[1])
+    expect(counts).toMatchInlineSnapshot()
+  })
+
   it('a withdraw the server cannot ask of the machine could not be withdrawn', async () => {
     const sessionId = await seed('live-a', 'live', 1)
     await store.sync.reserveQueuedDelivery('row-1')

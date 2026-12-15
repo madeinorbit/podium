@@ -2,8 +2,8 @@
 import { asSessionId, asUserId, type MachineId } from '@podium/model'
 import type { ApiServices } from '../api-services'
 import { composedLedgerOf } from '../ledger-composition'
-import { afterCommit } from '../store/executor/executor'
 import type { SessionStore } from '../store'
+import { afterCommit } from '../store/executor/executor'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 
@@ -107,9 +107,13 @@ export const MESSAGE_RETRACT_SCENARIOS: Readonly<Record<string, EffectOnceScenar
     async (store, services) => await services.messages.cancel(writer(store), RETRACT_MESSAGE),
   ),
   'messages.retract-state': scenario(async (store) => ({
-    message: await store.messages.getMessage(RETRACT_MESSAGE).then((row) =>
-      row ? { deliveryStatus: row.deliveryStatus, retractRequestedAt: row.retractRequestedAt } : null,
-    ),
+    message: await store.messages
+      .getMessage(RETRACT_MESSAGE)
+      .then((row) =>
+        row
+          ? { deliveryStatus: row.deliveryStatus, retractRequestedAt: row.retractRequestedAt }
+          : null,
+      ),
     queued: (await store.sync.listQueuedMessages(RETRACT_SESSION)).map((row) => row.id),
     deliveries: (
       await store.machineCommands.ofKindInPartitionWithIdPrefix(

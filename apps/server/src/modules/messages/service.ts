@@ -2919,10 +2919,7 @@ export class MessageDeliveryService {
    * cancelled with its waiting delivery. No continuation is kept after commit.
    */
   async cancel(writer: MessageWriter, messageId: string): Promise<MessageRow> {
-    return await commitMessages(
-      writer,
-      async () => await this.mailbox.cancel(writer, messageId),
-    )
+    return await commitMessages(writer, async () => await this.mailbox.cancel(writer, messageId))
   }
 
   /** The saved retract state, including a pending request, in any process (POD-7808). */
