@@ -90,6 +90,7 @@ describe('SocketHub dispatch exhaustiveness (type-level)', () => {
     activityFeedSnapshot: noop,
     activityFeedUpdate: noop,
     activityFeedClosed: noop,
+    terminalInputResult: () => {},
     rateLimited: noop,
   }
 

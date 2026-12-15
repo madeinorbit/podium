@@ -1,4 +1,5 @@
 import type { SessionId } from '@podium/model'
+import { randomUUID } from '../id'
 import type { TerminalInputReceipt, TerminalInputResultMessage } from '@podium/protocol'
 
 interface Input {
@@ -14,7 +15,7 @@ interface Input {
  * preserves ordering across retries; other sessions can progress independently. */
 export class TerminalInputQueue {
   private readonly pending: Input[] = []
-  private readonly stream = crypto.randomUUID()
+  private readonly stream = randomUUID()
   private sequence = 0
   private readonly legacySessions = new Set<SessionId>()
   private mode: 'pending' | 'legacy' | 'receipts' = 'pending'

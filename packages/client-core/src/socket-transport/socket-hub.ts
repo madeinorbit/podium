@@ -2187,6 +2187,8 @@ export class SessionConnection {
       this.emit()
     },
     agentExit: () => {
+      this.hub._refuseInput(this.sessionId)
+      this.inputAttached = false
       this.emit()
     },
   })

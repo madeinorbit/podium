@@ -62,7 +62,9 @@ describe('binary envelope v1', () => {
       decodeEnvelope(encodeBinaryEnvelope(clientMetadata, payload), PtyOutputBinaryMetadata),
     ).toThrow()
     const daemonMetadata: DaemonPtyInputMetadata = {
-      ...clientMetadata,
+      v: 1,
+      type: 'ptyInput',
+      sessionId: clientMetadata.sessionId,
       inputOrigin: 'human',
     }
     const daemon = decodeEnvelope(
