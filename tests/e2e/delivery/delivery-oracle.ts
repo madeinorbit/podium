@@ -327,10 +327,7 @@ export function stormViolations(
 ): Violation[] {
   const down = frames.filter(
     (frame) =>
-      frame.dir === 'down' &&
-      !frame.dropped &&
-      frame.at >= since &&
-      isDeliveryFrame(frame),
+      frame.dir === 'down' && !frame.dropped && frame.at >= since && isDeliveryFrame(frame),
   )
   const allowed = budget.backlog * budget.perMessage + budget.fixed
   if (down.length <= allowed) return []

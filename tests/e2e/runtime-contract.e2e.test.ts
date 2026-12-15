@@ -6,7 +6,15 @@ import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
  * retain the raw receipt's proof kind and verification-window timing checks.
  */
 
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -126,13 +134,16 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     const inputPath = join(tmp, 'terminal-input')
     const recorder = join(tmp, 'record-tui.cjs')
     writeFileSync(inputPath, '')
-    writeFileSync(recorder, `
+    writeFileSync(
+      recorder,
+      `
 const { appendFileSync } = require('node:fs')
 process.stdout.write('> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()
 process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, bytes))
-`)
+`,
+    )
     writeFileSync(transcriptPath, '')
     mkdirSync(join(tmp, 'hooks'), { recursive: true })
 
@@ -204,20 +215,24 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
       })
 
       const queue = async (id: string, text: string) => {
-        expect(await sessions.queueText({
-          writer: sessions.serverWriter,
-          sessionId,
-          text,
-          mutationId: asMutationId(id),
-          delivery: 'when-ready',
-        })).toMatchObject({ ok: true, queued: true })
+        expect(
+          await sessions.queueText({
+            writer: sessions.serverWriter,
+            sessionId,
+            text,
+            mutationId: asMutationId(id),
+            delivery: 'when-ready',
+          }),
+        ).toMatchObject({ ok: true, queued: true })
       }
 
       // The command's custody receipt precedes the agent's transcript proof.
       // Record actual terminal input before supplying that proof.
       const firstId = 'mut_runtime_contract_first'
       await queue(firstId, 'first turn through the contract')
-      await waitFor(() => readFileSync(inputPath, 'utf8').includes('first turn through the contract'))
+      await waitFor(() =>
+        readFileSync(inputPath, 'utf8').includes('first turn through the contract'),
+      )
       await postHook(sessionId, {
         hook_event_name: 'UserPromptSubmit',
         session_id: 'native-runtime-contract',
@@ -225,27 +240,39 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
         cwd: tmp,
         prompt: 'first turn through the contract',
       })
-      appendFileSync(transcriptPath, `${JSON.stringify({
-        type: 'user',
-        uuid: 'u-first-turn',
-        sessionId: 'native-runtime-contract',
-        timestamp: new Date().toISOString(),
-        message: { role: 'user', content: 'first turn through the contract' },
-      })}\n`)
-      await waitFor(() => deliveries.some(event => event.rowId === firstId && event.outcome === 'delivered'))
-      expect(deliveries.find(event => event.rowId === firstId && event.outcome === 'delivered'))
-        .toMatchObject({ transcriptItem: { id: 'u-first-turn' } })
-      expect(await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
-        `session:${sessionId}`, 'session.deliver',
-      )).toMatchObject({ state: 'succeeded' })
+      appendFileSync(
+        transcriptPath,
+        `${JSON.stringify({
+          type: 'user',
+          uuid: 'u-first-turn',
+          sessionId: 'native-runtime-contract',
+          timestamp: new Date().toISOString(),
+          message: { role: 'user', content: 'first turn through the contract' },
+        })}\n`,
+      )
+      await waitFor(() =>
+        deliveries.some((event) => event.rowId === firstId && event.outcome === 'delivered'),
+      )
+      expect(
+        deliveries.find((event) => event.rowId === firstId && event.outcome === 'delivered'),
+      ).toMatchObject({ transcriptItem: { id: 'u-first-turn' } })
+      expect(
+        await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
+          `session:${sessionId}`,
+          'session.deliver',
+        ),
+      ).toMatchObject({ state: 'succeeded' })
 
-      appendFileSync(transcriptPath, `${JSON.stringify({
-        type: 'assistant',
-        uuid: 'a-first-turn',
-        sessionId: 'native-runtime-contract',
-        timestamp: new Date().toISOString(),
-        message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
-      })}\n`)
+      appendFileSync(
+        transcriptPath,
+        `${JSON.stringify({
+          type: 'assistant',
+          uuid: 'a-first-turn',
+          sessionId: 'native-runtime-contract',
+          timestamp: new Date().toISOString(),
+          message: { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+        })}\n`,
+      )
       await postHook(sessionId, {
         hook_event_name: 'Stop',
         session_id: 'native-runtime-contract',
@@ -258,11 +285,15 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
       // confirmation then comes back as unconfirmed, never delivered.
       const unconfirmedId = 'mut_runtime_contract_unconfirmed'
       await queue(unconfirmedId, 'nothing will confirm this one')
-      expect((await srv.registry.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId))
-        .toBeGreaterThan(0)
-      await waitFor(() => deliveries.some(event => event.rowId === unconfirmedId && event.outcome === 'failed'))
-      expect(deliveries.find(event => event.rowId === unconfirmedId && event.outcome === 'failed'))
-        .toMatchObject({ cause: 'unconfirmed' })
+      expect(
+        (await srv.registry.sessionStore.sync.queuedMessageCounts(sessionId)).get(sessionId),
+      ).toBeGreaterThan(0)
+      await waitFor(() =>
+        deliveries.some((event) => event.rowId === unconfirmedId && event.outcome === 'failed'),
+      )
+      expect(
+        deliveries.find((event) => event.rowId === unconfirmedId && event.outcome === 'failed'),
+      ).toMatchObject({ cause: 'unconfirmed' })
       expect(readFileSync(inputPath, 'utf8')).toContain('nothing will confirm this one')
 
       // A real stop crosses the machine-command plane and types the abort key.
@@ -285,17 +316,30 @@ process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, b
         transcript_path: transcriptPath,
         cwd: tmp,
       })
-      await expect.poll(async () => (await getMachineCommand(srv.registry.sessionStore, stop.id))?.state,
-        { timeout: 40_000 }).toBe('succeeded')
-      expect((await getMachineCommand(srv.registry.sessionStore, stop.id))?.result)
-        .toMatchObject({ ended: 'stopped' })
+      await expect
+        .poll(async () => (await getMachineCommand(srv.registry.sessionStore, stop.id))?.state, {
+          timeout: 40_000,
+        })
+        .toBe('succeeded')
+      expect((await getMachineCommand(srv.registry.sessionStore, stop.id))?.result).toMatchObject({
+        ended: 'stopped',
+      })
 
       // The resume ref was minted by the real hooks. Park now succeeds, and
       // the daemon confirms that its process ended on the park command.
       expect(await sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
-      await expect.poll(async () => (await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
-        `session:${sessionId}`, 'session.park',
-      ))?.state, { timeout: 40_000 }).toBe('succeeded')
+      await expect
+        .poll(
+          async () =>
+            (
+              await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
+                `session:${sessionId}`,
+                'session.park',
+              )
+            )?.state,
+          { timeout: 40_000 },
+        )
+        .toBe('succeeded')
     } finally {
       stopEvents()
       await daemon.close({ reapSessions: true })

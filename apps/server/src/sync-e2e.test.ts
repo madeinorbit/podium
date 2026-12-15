@@ -33,9 +33,14 @@ describe('metadata oplog e2e (live server)', () => {
       await firstAdminMemberId(server.registry.sessionStore),
     )
     if (!admin?.accountId) throw new Error('the feed fixture admin has no account')
-    cookie = cookieOf(await server.identity.core.deviceSignIns.create(
-      admin.accountId, { kind: 'browser' }, 'cookie', { scheme: 'http' },
-    ))
+    cookie = cookieOf(
+      await server.identity.core.deviceSignIns.create(
+        admin.accountId,
+        { kind: 'browser' },
+        'cookie',
+        { scheme: 'http' },
+      ),
+    )
   })
   afterAll(async () => {
     for (const s of sockets) s.close()

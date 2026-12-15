@@ -12,7 +12,10 @@ if (origin) {
         // Hosted provider requests pin a checked public address while retaining
         // the authority in Host. Redirect that form to the same fake endpoint.
         const host = new Headers(init?.headers).get('host')
-        if (url.origin === 'https://auth.openai.com' || (url.protocol === 'https:' && host === 'auth.openai.com')) {
+        if (
+          url.origin === 'https://auth.openai.com' ||
+          (url.protocol === 'https:' && host === 'auth.openai.com')
+        ) {
           return await outbound(`${origin}${url.pathname}${url.search}`, init)
         }
       }

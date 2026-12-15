@@ -1170,7 +1170,9 @@ if (process.env.PODIUM_E2E_SESSION_ATTRIBUTION === '1') {
     attribution.onBehalfOf !== child.ownerUserId ||
     String(attribution.actor.id) === String(attribution.onBehalfOf)
   ) {
-    throw new Error('PODIUM_E2E_SESSION_ATTRIBUTION: the delegated ask lacks its server-stamped agent and distinct human')
+    throw new Error(
+      'PODIUM_E2E_SESSION_ATTRIBUTION: the delegated ask lacks its server-stamped agent and distinct human',
+    )
   }
 }
 console.log(

@@ -40,7 +40,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { asSessionId, type SessionId } from '@podium/model'
-import { CORE_SHARED_IDENTITY_ENV } from './test-support/core-test-on-demand'
 import {
   type BinaryEnvelopeHeader,
   CAP_MACHINE_QUERIES_V1,
@@ -65,6 +64,7 @@ import WebSocket from 'ws'
 import { startCoreSession } from './test-support/core-session-start'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
+  CORE_SHARED_IDENTITY_ENV,
   type CoreWorkspaceHosts,
   ON_DEMAND_DRAIN_WAIT_MS_ENV,
   ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
@@ -540,17 +540,28 @@ test.each(
   }
 }, 180_000)
 
-test.each(ENGINES)('%s: removing a shared membership preserves the account and B HTTP sign-in (POD-8266)', async (engine) => {
-  const cluster = await split(engine, 60_000, { [P]: 'api', [M]: 'machine' }, {
-    [CORE_SHARED_IDENTITY_ENV]: '1',
-  })
+test.each(
+  ENGINES,
+)('%s: removing a shared membership preserves the account and B HTTP sign-in (POD-8266)', async (engine) => {
+  const cluster = await split(
+    engine,
+    60_000,
+    { [P]: 'api', [M]: 'machine' },
+    {
+      [CORE_SHARED_IDENTITY_ENV]: '1',
+    },
+  )
   const sockets: WebSocket[] = []
   try {
     await memberIn(cluster, A, 'shared-admin-a')
     await memberIn(cluster, B, 'shared-admin-b')
     const both = await memberIn(cluster, A, 'shared-member', 'member')
     const inB = (await cluster.workspace(P, {
-      op: 'member', workspaceId: B, name: 'shared-member', role: 'member', accountId: both.accountId,
+      op: 'member',
+      workspaceId: B,
+      name: 'shared-member',
+      role: 'member',
+      accountId: both.accountId,
     })) as Member
     const socketA = await clientIn(cluster, M, A, both.cookie)
     const socketB = await clientIn(cluster, M, B, both.cookie)

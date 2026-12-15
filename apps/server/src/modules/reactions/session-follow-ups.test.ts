@@ -453,10 +453,7 @@ describe('session end follow-ups without a relay', () => {
           composeLedger(store, { ...options, reactions: quiet })
           await seedSessionRows(store, fixtureWriteScope(), rows)
           const ended = rows.map((row) => ({ ...row, status: 'exited' as const }))
-          const baseline = await countStatements(
-            store,
-            async () => await endSessionBatch(ended),
-          )
+          const baseline = await countStatements(store, async () => await endSessionBatch(ended))
           await seedSessionRows(store, fixtureWriteScope(), rows)
           composeLedger(store, { ...options, reactions: serverReactions })
           return { ended, baseline }

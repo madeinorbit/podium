@@ -950,9 +950,9 @@ describe('an old account id and a key another member shared', () => {
         geometry: { cols: 80, rows: 24 },
       })
       await runEnded(reg, spawned.sessionId)
-      expect(await reg.live.sessions.hibernateSession({ sessionId: spawned.sessionId })).toEqual(
-        { ok: true },
-      )
+      expect(await reg.live.sessions.hibernateSession({ sessionId: spawned.sessionId })).toEqual({
+        ok: true,
+      })
       const { result, frames } = await wake(reg, daemon, spawned.sessionId)
       expect(result).toMatchObject({ ok: true })
       expect(delivered(frames[0])).toEqual({ ANTHROPIC_API_KEY: FAKE_A })

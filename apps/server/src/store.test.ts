@@ -301,7 +301,9 @@ describe('SessionStore sessions', () => {
     for (const store of [control, candidate])
       await seedSessionRow(store, fixtureWriteScope(), existing)
     for (const r of batch) await seedSessionRow(control, fixtureWriteScope(), r)
-    await candidate.transact(async () => await seedSessionRows(candidate, fixtureWriteScope(), batch))
+    await candidate.transact(
+      async () => await seedSessionRows(candidate, fixtureWriteScope(), batch),
+    )
     const byId = (rows: SessionRow[]) => [...rows].sort((x, y) => x.id.localeCompare(y.id))
     const written = byId(await candidate.sessions.loadSessions())
     expect(written).toEqual(byId(await control.sessions.loadSessions()))
@@ -315,11 +317,12 @@ describe('SessionStore sessions', () => {
     // The production write boundary is the transaction (POD-8153): an invalid
     // row rolls back earlier valid rows instead of leaving a partial batch.
     await expect(
-      candidate.transact(async () =>
-        await seedSessionRows(candidate, fixtureWriteScope(), [
-          row({ id: asSessionId('d') }),
-          row({ id: asSessionId('e'), agentKind: 'auto' }),
-        ]),
+      candidate.transact(
+        async () =>
+          await seedSessionRows(candidate, fixtureWriteScope(), [
+            row({ id: asSessionId('d') }),
+            row({ id: asSessionId('e'), agentKind: 'auto' }),
+          ]),
       ),
     ).rejects.toThrow(/agentKind/i)
     expect((await candidate.sessions.loadSessions()).map((r) => r.id)).not.toContain('d')

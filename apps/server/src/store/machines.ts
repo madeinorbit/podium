@@ -1019,7 +1019,9 @@ const deleteRegisteredRepositoriesRevision = prepared((db, t) =>
   captureWrite(
     db
       .delete(t.workspaceMeta)
-      .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key')))),
+      .where(
+        inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, param(t.workspaceMeta.key, 'key'))),
+      ),
   ).prepare(),
 )
 

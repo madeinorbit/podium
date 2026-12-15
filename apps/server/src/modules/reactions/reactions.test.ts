@@ -1391,9 +1391,7 @@ describe('the cost', () => {
   it('adds exactly one statement to a commit that touches a watched kind, none otherwise', async () => {
     const write = async (prefix: string) =>
       await countStatements(store, () =>
-        insertSessionCommit(
-          Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`)),
-        ),
+        insertSessionCommit(Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`))),
       )
     // Warm the shapes, so no first-use statement is counted.
     await write('warm')

@@ -275,27 +275,29 @@ describe('server process roles', () => {
     let workspaceJob: import('./modules/jobs/kinds').JobKindRef<undefined>
     const server = await boot(['worker'], {
       idleDropMs: 0,
-      plugins: [{
-        name: 'worker-workspace-hold',
-        jobKinds: (kinds) => {
-          workspaceJob = kinds.define({
-            kind: 'test.workerWorkspaceHold',
-            payload: NO_PAYLOAD,
-            maxItems: 1,
-            run: async () => {
-              entered = true
-              await finishJob
-              return 'done'
-            },
-          })
+      plugins: [
+        {
+          name: 'worker-workspace-hold',
+          jobKinds: (kinds) => {
+            workspaceJob = kinds.define({
+              kind: 'test.workerWorkspaceHold',
+              payload: NO_PAYLOAD,
+              maxItems: 1,
+              run: async () => {
+                entered = true
+                await finishJob
+                return 'done'
+              },
+            })
+          },
+          register: async ({ jobs }) => {
+            await jobs.schedule(workspaceJob, {
+              workspaceId: asWorkspaceId('local'),
+              payload: undefined,
+            })
+          },
         },
-        register: async ({ jobs }) => {
-          await jobs.schedule(workspaceJob, {
-            workspaceId: asWorkspaceId('local'),
-            payload: undefined,
-          })
-        },
-      }],
+      ],
     })
     try {
       await settled(server, 'worker.jobs')
@@ -326,11 +328,13 @@ describe('server process roles', () => {
       expect(server.permanent).toBeUndefined()
       expect(server.hosts.live).toBeUndefined()
       await vi.waitFor(() => expect(entered).toBe(true), { timeout: 10_000 })
-      expect(server.hosts.data.figures()).toContainEqual(expect.objectContaining({
-        id: 'local',
-        state: 'serving',
-        holds: expect.objectContaining({ job: expect.any(Number) }),
-      }))
+      expect(server.hosts.data.figures()).toContainEqual(
+        expect.objectContaining({
+          id: 'local',
+          state: 'serving',
+          holds: expect.objectContaining({ job: expect.any(Number) }),
+        }),
+      )
       expect(server.started()).not.toContain('worker.signInCarryOverSweep')
       expect(server.started()).not.toContain('machine.updateTargetRefresh')
       expect(server.started()).not.toContain('worker.identityChanges')

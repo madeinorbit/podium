@@ -295,7 +295,9 @@ describe('S1 session companion records', () => {
         expect(change.value).toMatchObject({
           status: 'exited',
           neverBound: true,
-          lifecycleFailure: { reason: 'The machine was removed from the workspace before it reported back.' },
+          lifecycleFailure: {
+            reason: 'The machine was removed from the workspace before it reported back.',
+          },
         })
       }
     } else expect(sessionChanges).toEqual([])

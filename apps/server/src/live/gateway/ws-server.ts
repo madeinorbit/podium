@@ -86,7 +86,6 @@ import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
 import { routedPath } from '../../workspace-edge'
-import { clearLiveTimer, type LiveTimer, liveTimeout } from '../live-census'
 import {
   type HeldElsewhere,
   type HoldReason,
@@ -96,6 +95,7 @@ import {
 } from '../../workspace-host'
 import { runInWorkspaceLog } from '../../workspace-log-context'
 import { workspaceRates } from '../../workspace-rates'
+import { clearLiveTimer, type LiveTimer, liveTimeout } from '../live-census'
 import type { LiveComposition } from '../live-composition'
 import { wireClientSocket } from './client-socket'
 import { MAX_QUEUED_PREAUTH_FRAMES, wireDaemonSocket, wireMachineSocket } from './daemon-socket'
@@ -507,7 +507,8 @@ export function attachWebSockets(
         ledger: limiter.links,
         workspaceId: data.workspaceId,
         timers: {
-          setTimeout: (fn, ms) => liveTimeout('daemon-frame-meter', () => socketWork(data, fn), ms, { unref: true }),
+          setTimeout: (fn, ms) =>
+            liveTimeout('daemon-frame-meter', () => socketWork(data, fn), ms, { unref: true }),
           clearTimeout: (timer) => clearLiveTimer(timer as LiveTimer),
         },
         handle: (frame) => routeFrame(native, frame),

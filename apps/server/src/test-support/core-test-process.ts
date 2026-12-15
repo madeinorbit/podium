@@ -73,6 +73,7 @@ import { coreTestMachineQueries, defineCoreTestQueryKinds } from './core-test-ma
 import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import {
+  CORE_SHARED_IDENTITY_ENV,
   CORE_TEST_LOG_RECORDS_ENV,
   ON_DEMAND_DRAIN_WAIT_MS_ENV,
   ON_DEMAND_FAILED_LOAD_BACKOFF_MS_ENV,
@@ -87,6 +88,7 @@ import { CORE_TEST_PLUGIN_ENV, corePlugin } from './core-test-plugin'
 import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestSavedReadings } from './core-test-saved-readings'
 import { coreTestSettings } from './core-test-settings'
+import { openCoreTestSharedIdentity } from './core-test-shared-identity'
 import {
   bindSlowWriteDatabase,
   CORE_TEST_SLOW_WRITE_ENV,
@@ -126,8 +128,6 @@ import { quotaSample } from './quota-history'
 import { testRecordWritingStores } from './record-writing-stores'
 import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
-import { openCoreTestSharedIdentity } from './core-test-shared-identity'
-import { CORE_SHARED_IDENTITY_ENV } from './core-test-on-demand'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
 process.once('disconnect', () => process.exit(1))

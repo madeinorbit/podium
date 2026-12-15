@@ -1,8 +1,8 @@
 /** Shared accounts for hosted Core fixtures; the default fixture keeps local accounts. */
 import { createIdentityCore } from '@podium/identity'
 import { asWorkspaceId, newMemberId } from '@podium/model'
-import type { StartServerOptions } from '../server-options'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import type { StartServerOptions } from '../server-options'
 import { StoreDatabase, storeWakeUpOptions } from '../store'
 
 export async function openCoreTestSharedIdentity(location: string) {

@@ -45,7 +45,10 @@ async function harness(
   // Worktree command endings use the data composition even in an isolated issue
   // service. Keep that composition and the service on the same real ledger.
   await store.attachChangeLog()
-  const composition = composeLedger(store, { now: Date.now, effectExecutors: effectPublication([]) })
+  const composition = composeLedger(store, {
+    now: Date.now,
+    effectExecutors: effectPublication([]),
+  })
   composition.ledger.onAppended((changes) => {
     for (const change of changes) broadcast(change)
   })

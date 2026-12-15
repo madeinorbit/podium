@@ -317,12 +317,12 @@ describe('an effect record created over the relay (POD-8015)', () => {
     expect(dispatched).toBe(0)
   })
 
-  it.each(['worktree.free', 'issue.merge'])(
-    'lets requestable %s through to the sync write entry and its checks',
-    async (kind) => {
-      const { answer, dispatched } = await submit(kind)
-      expect(answer).toMatchObject({ ok: true })
-      expect(dispatched).toBe(1)
-    },
-  )
+  it.each([
+    'worktree.free',
+    'issue.merge',
+  ])('lets requestable %s through to the sync write entry and its checks', async (kind) => {
+    const { answer, dispatched } = await submit(kind)
+    expect(answer).toMatchObject({ ok: true })
+    expect(dispatched).toBe(1)
+  })
 })

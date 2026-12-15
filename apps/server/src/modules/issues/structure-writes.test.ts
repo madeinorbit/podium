@@ -307,7 +307,12 @@ describe("an agent's relay through the entry point", () => {
         'effects.create',
         // issue.merge has a requestable machine-command status (POD-8067).
         // A server update remains an executor-owned effect, refused at this gate.
-        { id: 'eff_x', kind: 'server.update', target: { kind: 'machine', id: machineId }, input: {} },
+        {
+          id: 'eff_x',
+          kind: 'server.update',
+          target: { kind: 'machine', id: machineId },
+          input: {},
+        },
         'mut_eff',
       ),
     )

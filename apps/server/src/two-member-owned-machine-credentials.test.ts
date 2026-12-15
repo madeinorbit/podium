@@ -380,8 +380,8 @@ describe('a machine paired with copying off keeps its own logins', () => {
       const managed = await pairMachine('alice', 'alice-managed-after-copy-off')
       await until(
         () =>
-          enrollment.mock.calls.filter(([input]) => input.targetMachineId === managed.id)
-            .length === CREDENTIAL_PROPAGATION_HARNESSES.length,
+          enrollment.mock.calls.filter(([input]) => input.targetMachineId === managed.id).length ===
+          CREDENTIAL_PROPAGATION_HARNESSES.length,
       )
       await Promise.all(enrollment.mock.results.map((result) => result.value))
       // The mutation decides the copy to every custody machine, including the

@@ -41,9 +41,14 @@ describe('outbox write path e2e (live server)', () => {
       await firstAdminMemberId(server.registry.sessionStore),
     )
     if (!admin?.accountId) throw new Error('the outbox fixture admin has no account')
-    const cookie = cookieOf(await server.identity.core.deviceSignIns.create(
-      admin.accountId, { kind: 'browser' }, 'cookie', { scheme: 'http' },
-    ))
+    const cookie = cookieOf(
+      await server.identity.core.deviceSignIns.create(
+        admin.accountId,
+        { kind: 'browser' },
+        'cookie',
+        { scheme: 'http' },
+      ),
+    )
     trpc = createTRPCClient<AppRouter>({
       links: [
         httpBatchLink({
@@ -63,7 +68,10 @@ describe('outbox write path e2e (live server)', () => {
     const mutationId = `msg_${randomUUID()}`
     const cwd = mkdtempSync(join(tmpdir(), 'podium-outbox-e2e-cwd-'))
     tmpDirs.push(cwd)
-    await attachHostDaemon(server.registry, () => {}, { repos: [cwd, '/repo'], linkRows: 'process' })
+    await attachHostDaemon(server.registry, () => {}, {
+      repos: [cwd, '/repo'],
+      linkRows: 'process',
+    })
     // The create answers before its start runs (POD-8365): follow it to the spawned session.
     const { sessionId } = await followStart(
       server.registry,

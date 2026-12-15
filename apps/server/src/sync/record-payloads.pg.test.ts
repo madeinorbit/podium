@@ -40,12 +40,12 @@ import type { QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor } from '../store/executor/executor'
 import { createPgStoreExecutor } from '../store/executor/pg-driver'
 import type { StoreDrizzle } from '../store/executor/sync-drizzle'
+import { recordReadsOf } from '../sync-worker/record-reads'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
 import { requestPartsOf } from '../test-support/request-parts'
 import { quietBackgroundWork } from '../test-support/statement-count'
-import { recordReadsOf } from '../sync-worker/record-reads'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
 const ENGINE = testStoreEngine()

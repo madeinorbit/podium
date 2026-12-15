@@ -101,7 +101,11 @@ function testModel(): string {
   return model
 }
 
-async function waitFor(pred: () => boolean | Promise<boolean>, timeoutMs = 30_000, what = 'condition'): Promise<void> {
+async function waitFor(
+  pred: () => boolean | Promise<boolean>,
+  timeoutMs = 30_000,
+  what = 'condition',
+): Promise<void> {
   const start = Date.now()
   while (!(await pred())) {
     if (Date.now() - start > timeoutMs) throw new Error(`waitFor(${what}): timed out`)
@@ -124,10 +128,13 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
 
     const srv = await startServer()
     await srv.registry.live.machines.changeAssignment(
-      asMachineId(hostMachineId()), { server: true, agentExecution: true }, 'opencode-live-lane',
+      asMachineId(hostMachineId()),
+      { server: true, agentExecution: true },
+      'opencode-live-lane',
     )
     await srv.registry.sessionStore.machines.setMachineOwner(
-      hostMachineId(), await firstAdminMemberId(srv.registry.sessionStore),
+      hostMachineId(),
+      await firstAdminMemberId(srv.registry.sessionStore),
     )
     const daemon = await startDaemon({
       serverUrl: `ws://localhost:${srv.port}`,
@@ -154,10 +161,14 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
     const interactions = srv.registry.services.interactions
 
     try {
-      await waitFor(async () =>
-        (await srv.registry.live.machines.listMachines()).find(m => m.id === hostMachineId())
-          ?.inventory?.agents.some(agent => agent.kind === 'opencode' && agent.installed) === true,
-        30_000, 'OpenCode inventory',
+      await waitFor(
+        async () =>
+          (await srv.registry.live.machines.listMachines())
+            .find((m) => m.id === hostMachineId())
+            ?.inventory?.agents.some((agent) => agent.kind === 'opencode' && agent.installed) ===
+          true,
+        30_000,
+        'OpenCode inventory',
       )
       const { sessionId } = await sessions.createSession({
         agentKind: 'opencode',
@@ -165,42 +176,62 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
         model: testModel(),
         requestedDriverId: 'opencode-server',
       })
-      await waitFor(() => {
-        const session = sessions.sessions.get(sessionId)
-        if (session?.spawnFailure) throw new Error(`the daemon refused the spawn: ${session.spawnFailure}`)
-        return session?.status === 'live' && session.hasBoundDriver === true
-      }, 90_000, 'bound server driver')
+      await waitFor(
+        () => {
+          const session = sessions.sessions.get(sessionId)
+          if (session?.spawnFailure)
+            throw new Error(`the daemon refused the spawn: ${session.spawnFailure}`)
+          return session?.status === 'live' && session.hasBoundDriver === true
+        },
+        90_000,
+        'bound server driver',
+      )
 
       const rowId = 'mut_opencode_live_turn'
-      expect(await sessions.queueText({
-        writer: sessions.serverWriter,
-        sessionId,
-        text: 'Reply with exactly the word: pong',
-        mutationId: asMutationId(rowId),
-        delivery: 'when-ready',
-      })).toMatchObject({ ok: true, queued: true })
-      await waitFor(() => deliveries.some(event => event.rowId === rowId && event.outcome === 'delivered'),
-        60_000, 'delivered provider turn')
-      expect(deliveries.find(event => event.rowId === rowId && event.outcome === 'delivered'))
-        .toMatchObject({ transcriptItem: { id: expect.any(String) } })
+      expect(
+        await sessions.queueText({
+          writer: sessions.serverWriter,
+          sessionId,
+          text: 'Reply with exactly the word: pong',
+          mutationId: asMutationId(rowId),
+          delivery: 'when-ready',
+        }),
+      ).toMatchObject({ ok: true, queued: true })
+      await waitFor(
+        () => deliveries.some((event) => event.rowId === rowId && event.outcome === 'delivered'),
+        60_000,
+        'delivered provider turn',
+      )
+      expect(
+        deliveries.find((event) => event.rowId === rowId && event.outcome === 'delivered'),
+      ).toMatchObject({ transcriptItem: { id: expect.any(String) } })
       const phaseOf = () => sessions.sessions.get(sessionId)?.agentState?.phase
       await waitFor(() => phaseOf() === 'idle', 180_000, 'badge idle')
-      await waitFor(() => sessions.transcriptFor(sessionId)
-        .some(item => item.role === 'assistant' && /pong/i.test(item.text ?? '')),
-        60_000, 'assistant reply in the session transcript',
+      await waitFor(
+        () =>
+          sessions
+            .transcriptFor(sessionId)
+            .some((item) => item.role === 'assistant' && /pong/i.test(item.text ?? '')),
+        60_000,
+        'assistant reply in the session transcript',
       )
-      expect(sessions.transcriptFor(sessionId).some(item => item.role === 'user')).toBe(true)
+      expect(sessions.transcriptFor(sessionId).some((item) => item.role === 'user')).toBe(true)
 
       // The completed turn is already over. The daemon, rather than a server
       // guess, reports that fact on the interrupt command.
       const stop = await createInterruptCommand(srv.registry.sessionStore, {
-        sessionId, machineId: asMachineId(hostMachineId()),
+        sessionId,
+        machineId: asMachineId(hostMachineId()),
       })
-      await waitFor(async () => (await getMachineCommand(srv.registry.sessionStore, stop.id))?.state === 'succeeded',
-        40_000, 'idle interrupt result',
+      await waitFor(
+        async () =>
+          (await getMachineCommand(srv.registry.sessionStore, stop.id))?.state === 'succeeded',
+        40_000,
+        'idle interrupt result',
       )
-      expect((await getMachineCommand(srv.registry.sessionStore, stop.id))?.result)
-        .toMatchObject({ ended: 'already' })
+      expect((await getMachineCommand(srv.registry.sessionStore, stop.id))?.result).toMatchObject({
+        ended: 'already',
+      })
 
       for (const open of await interactions.listForSession(sessionId)) {
         expect(open.source).toBe('protocol')
@@ -208,9 +239,17 @@ describe.skipIf(!live)('e2e: an opencode session on the SERVER driver', () => {
         expect(['permission', 'question']).toContain(open.kind)
       }
       expect(await sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
-      await waitFor(async () => (await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
-        `session:${sessionId}`, 'session.park',
-      ))?.state === 'succeeded', 40_000, 'park command result')
+      await waitFor(
+        async () =>
+          (
+            await srv.registry.sessionStore.machineCommands.newestOfKindInPartition(
+              `session:${sessionId}`,
+              'session.park',
+            )
+          )?.state === 'succeeded',
+        40_000,
+        'park command result',
+      )
     } finally {
       stopEvents()
       await daemon.close({ reapSessions: true })

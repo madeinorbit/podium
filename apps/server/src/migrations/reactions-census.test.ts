@@ -69,7 +69,10 @@ function unwatchedWrite(migration: { name: string; sql: string }, table: string)
   if (!UNWATCHED_WRITES.get(migration.name)?.has(table)) return false
   const expected = FROZEN_PRIVATE_METADATA_SQL.get(migration.name)
   if (expected === undefined) return true
-  const statements = migration.sql.replace(/--[^\n]*/g, '').replace(/\s+/g, ' ').trim()
+  const statements = migration.sql
+    .replace(/--[^\n]*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
   return statements === expected
 }
 
@@ -138,7 +141,10 @@ describe('migrations that write a table a reaction watches', () => {
   it.each([
     { name: UPDATE_KEYS_MIGRATION, key: 'updates.execution.v1' },
     { name: LIVE_OWNER_MIGRATION, key: 'live-holder.v1' },
-  ])('admits only the frozen private move $name, not settings or an extra write', ({ name, key }) => {
+  ])('admits only the frozen private move $name, not settings or an extra write', ({
+    name,
+    key,
+  }) => {
     const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === name)
     expect(migration).toBeDefined()
     const watched = new Set(['workspace_meta'])

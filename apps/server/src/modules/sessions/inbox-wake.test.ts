@@ -25,8 +25,8 @@ import {
   queueWake,
   seedQueuedWake,
 } from '../../test-support/queued-wake'
-import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { seedRows } from '../../test-support/seed-rows'
+import { deliverCommandsSent } from '../../test-support/session-deliver'
 import { completeRun, nextRunCommand } from '../../test-support/session-run'
 import {
   expectArmed,
@@ -218,9 +218,9 @@ describe('saved wake transaction', () => {
       const session = sessions.sessions.get(QUEUED_WAKE_SESSION)
       if (!session) throw new Error('the queueing session must be resident')
       // The wake decision reads the row (POD-8158), as a real start writes it.
-      await seedRows(store, () => store.sessions.updateColumns(
-        fixtureWriteScope(), QUEUED_WAKE_SESSION, { status: 'live' },
-      ))
+      await seedRows(store, () =>
+        store.sessions.updateColumns(fixtureWriteScope(), QUEUED_WAKE_SESSION, { status: 'live' }),
+      )
       await registry.sessionFollower.catchUp(QUEUED_WAKE_SESSION)
       return { ok: true }
     })

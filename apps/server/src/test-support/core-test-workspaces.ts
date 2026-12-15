@@ -23,15 +23,15 @@ import type { startServer } from '../server'
 import { afterCommit, postCommit } from '../store/executor/executor'
 import { coreLogRecords } from './core-test-log-records'
 import {
+  CORE_SHARED_IDENTITY_ENV,
   type CoreWorkspaceHosts,
   type CoreWorkspaceOp,
   onDemandWorkspaces,
 } from './core-test-on-demand'
 import { corePluginTrace } from './core-test-plugin'
-import { CORE_SHARED_IDENTITY_ENV } from './core-test-on-demand'
 import { seedSessionRow } from './session-row-seed'
-import { cookieOf } from './test-identity'
 import { storeSql } from './store-sql'
+import { cookieOf } from './test-identity'
 
 type Server = Awaited<ReturnType<typeof startServer>>
 

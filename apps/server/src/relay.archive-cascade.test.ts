@@ -98,10 +98,8 @@ describe('issue archive cascades to member sessions (real relay #133)', () => {
     expect(parked?.status === 'hibernated' || parked?.status === 'exited').toBe(true)
     const parks = await openParkCommands(reg.sessionStore, s)
     expect(parks).toHaveLength(1)
-    const openFrees = () => reg.sessionStore.machineCommands.openOfKind(
-      reg.sessionStore.hostMachine!.id,
-      'worktree.free',
-    )
+    const openFrees = () =>
+      reg.sessionStore.machineCommands.openOfKind(reg.sessionStore.hostMachine!.id, 'worktree.free')
     expect(await openFrees()).toEqual([])
     for (const id of parks) await endCommandAsMachine(reg.sessionStore, id, { state: 'succeeded' })
     await vi.waitFor(async () => expect(await openFrees()).toHaveLength(1))

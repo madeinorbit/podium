@@ -9,7 +9,9 @@ import { RELAY } from './_harness'
  */
 test.skip(({ isMobile }) => isMobile, 'desktop issue-detail verification')
 
-test('a delegated human ask shows the acting agent AND the human it acted for', async ({ page }) => {
+test('a delegated human ask shows the acting agent AND the human it acted for', async ({
+  page,
+}) => {
   test.setTimeout(180_000)
   test.fail(
     process.env.PODIUM_E2E_SESSION_ATTRIBUTION !== '1',
@@ -20,8 +22,12 @@ test('a delegated human ask shows the acting agent AND the human it acted for', 
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 60_000,
   })
-  const issueRow = page.locator('aside').first().getByTestId('unified-issue-row')
-    .filter({ hasText: 'Delegated human ask' }).first()
+  const issueRow = page
+    .locator('aside')
+    .first()
+    .getByTestId('unified-issue-row')
+    .filter({ hasText: 'Delegated human ask' })
+    .first()
   // The harness listens before its daemon finishes the delegated binding.
   await expect(issueRow).toBeVisible({ timeout: 120_000 })
   await issueRow.click()

@@ -277,19 +277,27 @@ describe('authenticated daemon relay sender/session boundary', () => {
     await refresh.stopReading()
     await f.handle.registry.sessionFollower.settled()
     try {
-      await sessions.residency.withSession(sharedSession, 'test.staleRelaySender', async (resident) => {
-        if (!resident) throw new Error('missing shared session')
-        expect(resident.machineId).toBe(f.machines.bob)
-        const row = await store.sessions.getSession(sharedSession)
-        if (!row) throw new Error('missing shared session row')
-        // A real placement write: neither sender authorization nor its row lookup is mocked.
-        await seedSessionRow(store, fixtureWriteScope(), { ...row, machineId: f.machines.alice })
-        expect((await store.sessions.getSession(sharedSession))?.machineId).toBe(f.machines.alice)
-        expect(sessions.sessions.get(sharedSession)).toBe(resident)
-        expect(resident.machineId).toBe(f.machines.bob)
-        refused(await writeFrom(f.machines.bob, sharedSession, f.tasks.alice))
-        allowed(await writeFrom(f.machines.alice, sharedSession, f.tasks.alice), sharedSession, 'alice')
-      })
+      await sessions.residency.withSession(
+        sharedSession,
+        'test.staleRelaySender',
+        async (resident) => {
+          if (!resident) throw new Error('missing shared session')
+          expect(resident.machineId).toBe(f.machines.bob)
+          const row = await store.sessions.getSession(sharedSession)
+          if (!row) throw new Error('missing shared session row')
+          // A real placement write: neither sender authorization nor its row lookup is mocked.
+          await seedSessionRow(store, fixtureWriteScope(), { ...row, machineId: f.machines.alice })
+          expect((await store.sessions.getSession(sharedSession))?.machineId).toBe(f.machines.alice)
+          expect(sessions.sessions.get(sharedSession)).toBe(resident)
+          expect(resident.machineId).toBe(f.machines.bob)
+          refused(await writeFrom(f.machines.bob, sharedSession, f.tasks.alice))
+          allowed(
+            await writeFrom(f.machines.alice, sharedSession, f.tasks.alice),
+            sharedSession,
+            'alice',
+          )
+        },
+      )
     } finally {
       const off = refresh.on(['session'], () => {})
       off()
