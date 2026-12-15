@@ -242,10 +242,10 @@ it('keeps labels, hierarchy and comments fresh across report and tree reads', as
   const counts = vi.spyOn(registry.sessionStore.issues, 'commentCountsOfIssues')
   try {
     expect((await api.tree({ id: parent.id, maxNodes: 1000 })).totalNodes).toBe(2)
-    // Command authorization reads the root report once; the tree needs no
-    // additional report joins per node.
-    expect(labels).toHaveBeenCalledTimes(1)
-    expect(counts).toHaveBeenCalledTimes(1)
+    // Authorization reads the root's metadata, and the tree builds from its
+    // own scoped rows. Neither needs a full report's label/comment joins.
+    expect(labels).not.toHaveBeenCalled()
+    expect(counts).not.toHaveBeenCalled()
   } finally {
     labels.mockRestore()
     counts.mockRestore()
