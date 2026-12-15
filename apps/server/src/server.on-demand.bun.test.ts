@@ -148,7 +148,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(body.process.registriesConstructed).toBe(SessionRegistry.constructed)
     })
 
-    it('answers an unknown workspace 404 workspace_not_found with one read and opens nothing', async () => {
+    it('checks lifecycle and legacy identity for an unknown workspace, returns 404 and opens nothing', async () => {
       const loads = server.hosts.data.counts().loads
       const statements: string[] = []
       const detach = probeStatements(server.database, (observation) => {
@@ -162,7 +162,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
       } finally {
         detach()
       }
-      expect(statements, JSON.stringify(statements)).toHaveLength(1)
+      // POD-8491 first checks lifecycle state. An absent row also checks the feed identity
+      // for pre-lifecycle workspaces, without composing either a data or a live workspace.
+      expect(statements, JSON.stringify(statements)).toHaveLength(2)
+      expect(statements[0]).toContain('from "workspace_state"')
+      expect(statements[1]).toContain('from "sync_feed"')
       expect(response.status).toBe(404)
       expect(await response.json()).toMatchObject({ error: 'workspace_not_found' })
       expect(server.hosts.data.counts().loads).toBe(loads)
