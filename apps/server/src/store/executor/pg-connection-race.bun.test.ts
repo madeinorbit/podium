@@ -17,6 +17,7 @@ const commonJs = require(
 ) as typeof postgres
 
 const ready = Buffer.from([90, 0, 0, 0, 5, 73])
+const transactionReady = Buffer.from([90, 0, 0, 0, 5, 84])
 const complete = Buffer.concat([Buffer.from([67, 0, 0, 0, 13]), Buffer.from('SELECT 1\0'), ready])
 
 async function until(test: () => boolean, what: string): Promise<void> {
@@ -161,7 +162,7 @@ for (const [build, factory] of [
             )
             first.socket.emit(
               'data',
-              Buffer.concat([Buffer.from([67, 0, 0, 0, 10]), Buffer.from('BEGIN\0'), ready]),
+              Buffer.concat([Buffer.from([67, 0, 0, 0, 10]), Buffer.from('BEGIN\0'), transactionReady]),
             )
           }
           await until(
