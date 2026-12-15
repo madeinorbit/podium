@@ -4036,6 +4036,20 @@ mod tests {
     }
 
     #[test]
+    fn move_server_without_a_pinned_identity_keeps_the_config_unchanged() {
+        with_config(
+            r#"{"mode":"client","serverUrl":"wss://old.example","uiUrl":"https://ui.old.example"}"#,
+            |dir| {
+                let before = std::fs::read(dir.join("config.json")).unwrap();
+                let destination = validate_move_origin("https://attacker.example").unwrap();
+                let result = write_moved_server(&destination);
+                assert!(result.is_err(), "an unproven origin must not receive the session: {result:?}");
+                assert_eq!(std::fs::read(dir.join("config.json")).unwrap(), before);
+            },
+        );
+    }
+
+    #[test]
     fn move_server_persists_the_new_address_in_remote_modes_only() {
         let (server_url, cfg) = with_config(
             r#"{"mode":"client","serverUrl":"wss://old.example","uiUrl":"https://ui.old.example","pairCode":"X"}"#,

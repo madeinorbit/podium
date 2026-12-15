@@ -3425,6 +3425,11 @@ mod tests {
     }
 
     #[test]
+    fn remote_pages_cannot_overwrite_the_pinned_server_identity() {
+        assert!(!NATIVE_WINDOW_PERMISSIONS.contains(&"allow-save-server-identity"));
+    }
+
+    #[test]
     fn transferred_window_uses_the_full_canonical_permission_set() {
         assert_eq!(
             NATIVE_WINDOW_PERMISSIONS,
