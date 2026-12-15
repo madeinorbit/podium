@@ -10675,20 +10675,20 @@
     {
       "schema": "MachineId",
       "variant": "minimal",
-      "wire": "x",
+      "wire": "machine-id",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"x\""
+      "encoded": "\"machine-id\""
     },
     {
       "schema": "MachineId",
       "variant": "full",
-      "wire": "x",
+      "wire": "machine-id",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"x\""
+      "encoded": "\"machine-id\""
     },
     {
       "schema": "MachineIdField",

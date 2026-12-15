@@ -76,7 +76,10 @@ export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
   // Strict machine ids exclude the array brackets in a nested fixture path.
   [MachineId, (_opts, path) => path.replace(/[^A-Za-z0-9._-]/g, '_') || 'machine-id'],
   // The HTTP(S) destination uses a custom refine, rather than Zod's URL check.
-  [SessionOpenUrlMessage.shape.url, (_opts, path) => `https://example.test/${encodeURIComponent(path)}`],
+  [
+    SessionOpenUrlMessage.shape.url,
+    (_opts, path) => `https://example.test/${encodeURIComponent(path)}`,
+  ],
   // Prefix-validated KSUIDs need fixed valid bodies, not path-derived strings.
   // Each …IdField aliases its …Id schema, so these also cover both field exports.
   [MemberId, () => 'mem_0ujtsYcgvSTl8PAuAdqWYSMnLOv'],

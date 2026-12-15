@@ -369,7 +369,7 @@
               "title": "reclaim.candidates[0].title",
               "worktreePath": "reclaim.candidates[0].worktreePath",
               "closedAt": "reclaim.candidates[0].closedAt",
-              "machineId": "reclaim.candidates[0].machineId",
+              "machineId": "reclaim.candidates_0_.machineId",
               "present": true,
               "protectedReason": "reclaim.candidates[0].protectedReason"
             }
@@ -379,14 +379,14 @@
               "path": "reclaim.orphans[0].path",
               "branch": "reclaim.orphans[0].branch",
               "headSha": "reclaim.orphans[0].headSha",
-              "machineId": "reclaim.orphans[0].machineId",
+              "machineId": "reclaim.orphans_0_.machineId",
               "repoPath": "reclaim.orphans[0].repoPath"
             }
           ],
           "diagnostics": [
             {
               "repoPath": "reclaim.diagnostics[0].repoPath",
-              "machineId": "reclaim.diagnostics[0].machineId",
+              "machineId": "reclaim.diagnostics_0_.machineId",
               "reason": "reclaim.diagnostics[0].reason"
             }
           ],
@@ -402,7 +402,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"breakdown\":{\"hostname\":\"breakdown.hostname\",\"sampledAt\":\"breakdown.sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"disk\":{\"path\":\"breakdown.disk.path\",\"totalBytes\":1,\"usedBytes\":1,\"availableBytes\":1},\"agents\":[{\"sessionId\":\"breakdown.agents[0].sessionId\",\"bytes\":1,\"processCount\":1}],\"projects\":[{\"root\":\"breakdown.projects[0].root\",\"bytes\":1,\"processCount\":1,\"topProcesses\":[{\"name\":\"breakdown.projects[0].topProcesses[0].name\",\"bytes\":1}]}],\"otherBytes\":1},\"reclaim\":{\"candidates\":[{\"issueId\":\"reclaim.candidates[0].issueId\",\"title\":\"reclaim.candidates[0].title\",\"worktreePath\":\"reclaim.candidates[0].worktreePath\",\"closedAt\":\"reclaim.candidates[0].closedAt\",\"machineId\":\"reclaim.candidates[0].machineId\",\"present\":true,\"protectedReason\":\"reclaim.candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"reclaim.orphans[0].path\",\"branch\":\"reclaim.orphans[0].branch\",\"headSha\":\"reclaim.orphans[0].headSha\",\"machineId\":\"reclaim.orphans[0].machineId\",\"repoPath\":\"reclaim.orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"reclaim.diagnostics[0].repoPath\",\"machineId\":\"reclaim.diagnostics[0].machineId\",\"reason\":\"reclaim.diagnostics[0].reason\"}],\"estimate\":{\"status\":\"unknown\",\"recoverableBytes\":null,\"measuredAt\":null,\"error\":\"reclaim.estimate.error\"}},\"reclaimError\":\"reclaimError\"}"
+      "encoded": "{\"breakdown\":{\"hostname\":\"breakdown.hostname\",\"sampledAt\":\"breakdown.sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"disk\":{\"path\":\"breakdown.disk.path\",\"totalBytes\":1,\"usedBytes\":1,\"availableBytes\":1},\"agents\":[{\"sessionId\":\"breakdown.agents[0].sessionId\",\"bytes\":1,\"processCount\":1}],\"projects\":[{\"root\":\"breakdown.projects[0].root\",\"bytes\":1,\"processCount\":1,\"topProcesses\":[{\"name\":\"breakdown.projects[0].topProcesses[0].name\",\"bytes\":1}]}],\"otherBytes\":1},\"reclaim\":{\"candidates\":[{\"issueId\":\"reclaim.candidates[0].issueId\",\"title\":\"reclaim.candidates[0].title\",\"worktreePath\":\"reclaim.candidates[0].worktreePath\",\"closedAt\":\"reclaim.candidates[0].closedAt\",\"machineId\":\"reclaim.candidates_0_.machineId\",\"present\":true,\"protectedReason\":\"reclaim.candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"reclaim.orphans[0].path\",\"branch\":\"reclaim.orphans[0].branch\",\"headSha\":\"reclaim.orphans[0].headSha\",\"machineId\":\"reclaim.orphans_0_.machineId\",\"repoPath\":\"reclaim.orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"reclaim.diagnostics[0].repoPath\",\"machineId\":\"reclaim.diagnostics_0_.machineId\",\"reason\":\"reclaim.diagnostics[0].reason\"}],\"estimate\":{\"status\":\"unknown\",\"recoverableBytes\":null,\"measuredAt\":null,\"error\":\"reclaim.estimate.error\"}},\"reclaimError\":\"reclaimError\"}"
     },
     {
       "schema": "MachineProcessesPayload",
@@ -453,7 +453,7 @@
               "title": "reclaim.candidates[0].title",
               "worktreePath": "reclaim.candidates[0].worktreePath",
               "closedAt": "reclaim.candidates[0].closedAt",
-              "machineId": "reclaim.candidates[0].machineId",
+              "machineId": "reclaim.candidates_0_.machineId",
               "present": false,
               "protectedReason": "reclaim.candidates[0].protectedReason"
             }
@@ -463,14 +463,14 @@
               "path": "reclaim.orphans[0].path",
               "branch": "reclaim.orphans[0].branch",
               "headSha": "reclaim.orphans[0].headSha",
-              "machineId": "reclaim.orphans[0].machineId",
+              "machineId": "reclaim.orphans_0_.machineId",
               "repoPath": "reclaim.orphans[0].repoPath"
             }
           ],
           "diagnostics": [
             {
               "repoPath": "reclaim.diagnostics[0].repoPath",
-              "machineId": "reclaim.diagnostics[0].machineId",
+              "machineId": "reclaim.diagnostics_0_.machineId",
               "reason": "reclaim.diagnostics[0].reason"
             }
           ],
@@ -485,7 +485,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"breakdown\":{\"hostname\":\"breakdown.hostname\",\"sampledAt\":\"breakdown.sampledAt\",\"supported\":false,\"memory\":{\"totalBytes\":2,\"availableBytes\":2,\"swapTotalBytes\":2,\"swapFreeBytes\":2},\"disk\":{\"path\":\"breakdown.disk.path\",\"totalBytes\":2,\"usedBytes\":2,\"availableBytes\":2},\"agents\":[{\"sessionId\":\"breakdown.agents[0].sessionId\",\"bytes\":2,\"processCount\":2}],\"projects\":[{\"root\":\"breakdown.projects[0].root\",\"bytes\":2,\"processCount\":2,\"topProcesses\":[{\"name\":\"breakdown.projects[0].topProcesses[0].name\",\"bytes\":2}]}],\"otherBytes\":2},\"reclaim\":{\"candidates\":[{\"issueId\":\"reclaim.candidates[0].issueId\",\"title\":\"reclaim.candidates[0].title\",\"worktreePath\":\"reclaim.candidates[0].worktreePath\",\"closedAt\":\"reclaim.candidates[0].closedAt\",\"machineId\":\"reclaim.candidates[0].machineId\",\"present\":false,\"protectedReason\":\"reclaim.candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"reclaim.orphans[0].path\",\"branch\":\"reclaim.orphans[0].branch\",\"headSha\":\"reclaim.orphans[0].headSha\",\"machineId\":\"reclaim.orphans[0].machineId\",\"repoPath\":\"reclaim.orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"reclaim.diagnostics[0].repoPath\",\"machineId\":\"reclaim.diagnostics[0].machineId\",\"reason\":\"reclaim.diagnostics[0].reason\"}],\"estimate\":{\"status\":\"measuring\",\"recoverableBytes\":null,\"measuredAt\":null}},\"reclaimError\":\"reclaimError\"}"
+      "encoded": "{\"breakdown\":{\"hostname\":\"breakdown.hostname\",\"sampledAt\":\"breakdown.sampledAt\",\"supported\":false,\"memory\":{\"totalBytes\":2,\"availableBytes\":2,\"swapTotalBytes\":2,\"swapFreeBytes\":2},\"disk\":{\"path\":\"breakdown.disk.path\",\"totalBytes\":2,\"usedBytes\":2,\"availableBytes\":2},\"agents\":[{\"sessionId\":\"breakdown.agents[0].sessionId\",\"bytes\":2,\"processCount\":2}],\"projects\":[{\"root\":\"breakdown.projects[0].root\",\"bytes\":2,\"processCount\":2,\"topProcesses\":[{\"name\":\"breakdown.projects[0].topProcesses[0].name\",\"bytes\":2}]}],\"otherBytes\":2},\"reclaim\":{\"candidates\":[{\"issueId\":\"reclaim.candidates[0].issueId\",\"title\":\"reclaim.candidates[0].title\",\"worktreePath\":\"reclaim.candidates[0].worktreePath\",\"closedAt\":\"reclaim.candidates[0].closedAt\",\"machineId\":\"reclaim.candidates_0_.machineId\",\"present\":false,\"protectedReason\":\"reclaim.candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"reclaim.orphans[0].path\",\"branch\":\"reclaim.orphans[0].branch\",\"headSha\":\"reclaim.orphans[0].headSha\",\"machineId\":\"reclaim.orphans_0_.machineId\",\"repoPath\":\"reclaim.orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"reclaim.diagnostics[0].repoPath\",\"machineId\":\"reclaim.diagnostics_0_.machineId\",\"reason\":\"reclaim.diagnostics[0].reason\"}],\"estimate\":{\"status\":\"measuring\",\"recoverableBytes\":null,\"measuredAt\":null}},\"reclaimError\":\"reclaimError\"}"
     },
     {
       "schema": "MachineProcessesPayload",
@@ -536,7 +536,7 @@
               "title": "reclaim.candidates[0].title",
               "worktreePath": "reclaim.candidates[0].worktreePath",
               "closedAt": "reclaim.candidates[0].closedAt",
-              "machineId": "reclaim.candidates[0].machineId",
+              "machineId": "reclaim.candidates_0_.machineId",
               "present": true,
               "protectedReason": "reclaim.candidates[0].protectedReason"
             }
@@ -546,14 +546,14 @@
               "path": "reclaim.orphans[0].path",
               "branch": "reclaim.orphans[0].branch",
               "headSha": "reclaim.orphans[0].headSha",
-              "machineId": "reclaim.orphans[0].machineId",
+              "machineId": "reclaim.orphans_0_.machineId",
               "repoPath": "reclaim.orphans[0].repoPath"
             }
           ],
           "diagnostics": [
             {
               "repoPath": "reclaim.diagnostics[0].repoPath",
-              "machineId": "reclaim.diagnostics[0].machineId",
+              "machineId": "reclaim.diagnostics_0_.machineId",
               "reason": "reclaim.diagnostics[0].reason"
             }
           ],
@@ -568,7 +568,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"breakdown\":{\"hostname\":\"breakdown.hostname\",\"sampledAt\":\"breakdown.sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":3,\"availableBytes\":3,\"swapTotalBytes\":3,\"swapFreeBytes\":3},\"disk\":{\"path\":\"breakdown.disk.path\",\"totalBytes\":3,\"usedBytes\":3,\"availableBytes\":3},\"agents\":[{\"sessionId\":\"breakdown.agents[0].sessionId\",\"bytes\":3,\"processCount\":3}],\"projects\":[{\"root\":\"breakdown.projects[0].root\",\"bytes\":3,\"processCount\":3,\"topProcesses\":[{\"name\":\"breakdown.projects[0].topProcesses[0].name\",\"bytes\":3}]}],\"otherBytes\":3},\"reclaim\":{\"candidates\":[{\"issueId\":\"reclaim.candidates[0].issueId\",\"title\":\"reclaim.candidates[0].title\",\"worktreePath\":\"reclaim.candidates[0].worktreePath\",\"closedAt\":\"reclaim.candidates[0].closedAt\",\"machineId\":\"reclaim.candidates[0].machineId\",\"present\":true,\"protectedReason\":\"reclaim.candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"reclaim.orphans[0].path\",\"branch\":\"reclaim.orphans[0].branch\",\"headSha\":\"reclaim.orphans[0].headSha\",\"machineId\":\"reclaim.orphans[0].machineId\",\"repoPath\":\"reclaim.orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"reclaim.diagnostics[0].repoPath\",\"machineId\":\"reclaim.diagnostics[0].machineId\",\"reason\":\"reclaim.diagnostics[0].reason\"}],\"estimate\":{\"status\":\"ready\",\"recoverableBytes\":3,\"measuredAt\":\"reclaim.estimate.measuredAt\"}},\"reclaimError\":\"reclaimError\"}"
+      "encoded": "{\"breakdown\":{\"hostname\":\"breakdown.hostname\",\"sampledAt\":\"breakdown.sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":3,\"availableBytes\":3,\"swapTotalBytes\":3,\"swapFreeBytes\":3},\"disk\":{\"path\":\"breakdown.disk.path\",\"totalBytes\":3,\"usedBytes\":3,\"availableBytes\":3},\"agents\":[{\"sessionId\":\"breakdown.agents[0].sessionId\",\"bytes\":3,\"processCount\":3}],\"projects\":[{\"root\":\"breakdown.projects[0].root\",\"bytes\":3,\"processCount\":3,\"topProcesses\":[{\"name\":\"breakdown.projects[0].topProcesses[0].name\",\"bytes\":3}]}],\"otherBytes\":3},\"reclaim\":{\"candidates\":[{\"issueId\":\"reclaim.candidates[0].issueId\",\"title\":\"reclaim.candidates[0].title\",\"worktreePath\":\"reclaim.candidates[0].worktreePath\",\"closedAt\":\"reclaim.candidates[0].closedAt\",\"machineId\":\"reclaim.candidates_0_.machineId\",\"present\":true,\"protectedReason\":\"reclaim.candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"reclaim.orphans[0].path\",\"branch\":\"reclaim.orphans[0].branch\",\"headSha\":\"reclaim.orphans[0].headSha\",\"machineId\":\"reclaim.orphans_0_.machineId\",\"repoPath\":\"reclaim.orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"reclaim.diagnostics[0].repoPath\",\"machineId\":\"reclaim.diagnostics_0_.machineId\",\"reason\":\"reclaim.diagnostics[0].reason\"}],\"estimate\":{\"status\":\"ready\",\"recoverableBytes\":3,\"measuredAt\":\"reclaim.estimate.measuredAt\"}},\"reclaimError\":\"reclaimError\"}"
     },
     {
       "schema": "MachineProcessesWatchInput",
@@ -620,7 +620,7 @@
             "title": "candidates[0].title",
             "worktreePath": "candidates[0].worktreePath",
             "closedAt": "candidates[0].closedAt",
-            "machineId": "candidates[0].machineId",
+            "machineId": "candidates_0_.machineId",
             "present": true,
             "protectedReason": "candidates[0].protectedReason"
           }
@@ -630,14 +630,14 @@
             "path": "orphans[0].path",
             "branch": "orphans[0].branch",
             "headSha": "orphans[0].headSha",
-            "machineId": "orphans[0].machineId",
+            "machineId": "orphans_0_.machineId",
             "repoPath": "orphans[0].repoPath"
           }
         ],
         "diagnostics": [
           {
             "repoPath": "diagnostics[0].repoPath",
-            "machineId": "diagnostics[0].machineId",
+            "machineId": "diagnostics_0_.machineId",
             "reason": "diagnostics[0].reason"
           }
         ],
@@ -651,7 +651,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates[0].machineId\",\"present\":true,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans[0].machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics[0].machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"unknown\",\"recoverableBytes\":null,\"measuredAt\":null,\"error\":\"estimate.error\"}}"
+      "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates_0_.machineId\",\"present\":true,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans_0_.machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics_0_.machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"unknown\",\"recoverableBytes\":null,\"measuredAt\":null,\"error\":\"estimate.error\"}}"
     },
     {
       "schema": "ReclaimInventoryPayload",
@@ -663,7 +663,7 @@
             "title": "candidates[0].title",
             "worktreePath": "candidates[0].worktreePath",
             "closedAt": "candidates[0].closedAt",
-            "machineId": "candidates[0].machineId",
+            "machineId": "candidates_0_.machineId",
             "present": false,
             "protectedReason": "candidates[0].protectedReason"
           }
@@ -673,14 +673,14 @@
             "path": "orphans[0].path",
             "branch": "orphans[0].branch",
             "headSha": "orphans[0].headSha",
-            "machineId": "orphans[0].machineId",
+            "machineId": "orphans_0_.machineId",
             "repoPath": "orphans[0].repoPath"
           }
         ],
         "diagnostics": [
           {
             "repoPath": "diagnostics[0].repoPath",
-            "machineId": "diagnostics[0].machineId",
+            "machineId": "diagnostics_0_.machineId",
             "reason": "diagnostics[0].reason"
           }
         ],
@@ -693,7 +693,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates[0].machineId\",\"present\":false,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans[0].machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics[0].machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"measuring\",\"recoverableBytes\":null,\"measuredAt\":null}}"
+      "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates_0_.machineId\",\"present\":false,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans_0_.machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics_0_.machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"measuring\",\"recoverableBytes\":null,\"measuredAt\":null}}"
     },
     {
       "schema": "ReclaimInventoryPayload",
@@ -705,7 +705,7 @@
             "title": "candidates[0].title",
             "worktreePath": "candidates[0].worktreePath",
             "closedAt": "candidates[0].closedAt",
-            "machineId": "candidates[0].machineId",
+            "machineId": "candidates_0_.machineId",
             "present": true,
             "protectedReason": "candidates[0].protectedReason"
           }
@@ -715,14 +715,14 @@
             "path": "orphans[0].path",
             "branch": "orphans[0].branch",
             "headSha": "orphans[0].headSha",
-            "machineId": "orphans[0].machineId",
+            "machineId": "orphans_0_.machineId",
             "repoPath": "orphans[0].repoPath"
           }
         ],
         "diagnostics": [
           {
             "repoPath": "diagnostics[0].repoPath",
-            "machineId": "diagnostics[0].machineId",
+            "machineId": "diagnostics_0_.machineId",
             "reason": "diagnostics[0].reason"
           }
         ],
@@ -735,7 +735,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates[0].machineId\",\"present\":true,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans[0].machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics[0].machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"ready\",\"recoverableBytes\":3,\"measuredAt\":\"estimate.measuredAt\"}}"
+      "encoded": "{\"candidates\":[{\"issueId\":\"candidates[0].issueId\",\"title\":\"candidates[0].title\",\"worktreePath\":\"candidates[0].worktreePath\",\"closedAt\":\"candidates[0].closedAt\",\"machineId\":\"candidates_0_.machineId\",\"present\":true,\"protectedReason\":\"candidates[0].protectedReason\"}],\"orphans\":[{\"path\":\"orphans[0].path\",\"branch\":\"orphans[0].branch\",\"headSha\":\"orphans[0].headSha\",\"machineId\":\"orphans_0_.machineId\",\"repoPath\":\"orphans[0].repoPath\"}],\"diagnostics\":[{\"repoPath\":\"diagnostics[0].repoPath\",\"machineId\":\"diagnostics_0_.machineId\",\"reason\":\"diagnostics[0].reason\"}],\"estimate\":{\"status\":\"ready\",\"recoverableBytes\":3,\"measuredAt\":\"estimate.measuredAt\"}}"
     },
     {
       "schema": "SessionActivityPayload",
