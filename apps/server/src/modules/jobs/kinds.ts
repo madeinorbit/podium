@@ -48,6 +48,8 @@ export interface JobKindRef<Payload = unknown> {
 export type JobOutcome =
   /** Nothing left (a recurring kind: run again at its cadence). */
   | 'done'
+  /** Refuse this reason (a recurring kind: run again at its cadence). */
+  | 'drop'
   /** Work is left: run again at once. */
   | 'more'
   /** Run again at `at` (epoch milliseconds) or after `delayMs`. */

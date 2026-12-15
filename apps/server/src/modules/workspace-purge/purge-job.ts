@@ -231,8 +231,10 @@ export async function runWorkspacePurgeBlobs(
   if (ctx.payload.workspaceId !== ctx.key) {
     throw new Error('workspace.purge-blobs is keyed by the workspace it deletes the files of')
   }
-  // A stored workspace id: the purge scheduled this row for the workspace it deleted.
+  // Only a completed data purge authorizes deleting the retained restore copy.
   const workspace = ctx.payload.workspaceId as WorkspaceId
+  const state = await ctx.database.workspaceLifecycle.stateOf(workspace)
+  if (state.deletedAt === null) return 'drop'
   const { files, fence } = fileJobStorage(ctx.database)
   try {
     return await fence.runWriter(async () => {

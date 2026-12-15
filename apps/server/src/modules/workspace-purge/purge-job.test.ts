@@ -26,6 +26,7 @@ import {
 } from '../../store/workspace-purge'
 import { runJobNow } from '../../test-support/jobs'
 import { testStoreEngine } from '../../test-support/pg-test-database'
+import { countStatements } from '../../test-support/statement-count'
 import { storeSql } from '../../test-support/store-sql'
 import * as conversations from '../../test-support/workspace-seeds/conversations'
 import * as events from '../../test-support/workspace-seeds/events'
@@ -37,7 +38,12 @@ import * as sessions from '../../test-support/workspace-seeds/sessions'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { bindFileJobStorage } from '../files/job-storage'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
-import { bindWorkspacePurge, defineWorkspacePurgeJobs, runWorkspacePurge } from './purge-job'
+import {
+  bindWorkspacePurge,
+  defineWorkspacePurgeJobs,
+  runWorkspacePurge,
+  runWorkspacePurgeBlobs,
+} from './purge-job'
 
 const engine = testStoreEngine()
 const A = asWorkspaceId('ws_a')
@@ -351,43 +357,77 @@ describe('workspace.purge', () => {
     expect(heldBefore.size).toBeGreaterThan(60)
   })
 
-  it.each(['active', 'scheduled', 'purging', 'cancelled', 'unprovisioned'] as const)(
-    'drops a blob purge for an unpurged workspace (%s) without deleting files',
-    async (state) => {
-      const { b, database, kinds, files } = await openSeeded(undefined)
-      const id = state === 'unprovisioned' ? asWorkspaceId('ws_unknown') : A
-      if (state === 'unprovisioned') {
-        await files.forWorkspace(id).put(blobKey('artifacts/kept'), new Uint8Array([1]))
-      } else if (state !== 'active') {
-        const key = await scheduleDeletion(database, id)
-        if (state === 'purging') await database.workspaceLifecycle.startPurge(id, key)
-        if (state === 'cancelled') await database.workspaceLifecycle.cancelDeletion(id, 'test')
-      }
-      const before = await database.workspaceLifecycle.stateOf(id)
-      expect(before.deletedAt).toBeNull()
-      const blobs = await blobKeysOf(files, id)
-      const blobsOfB = await blobKeysOf(files, B)
-      expect(blobs.length).toBeGreaterThan(0)
-      const events = await eventsOf(b, id)
-      await database.jobs.schedule({
-        workspace: '',
+  it.each([
+    'active',
+    'scheduled',
+    'purging',
+    'cancelled',
+    'unprovisioned',
+  ] as const)('drops a blob purge for an unpurged workspace (%s) without deleting files', async (state) => {
+    const { b, database, kinds, files } = await openSeeded(undefined)
+    const id = state === 'unprovisioned' ? asWorkspaceId('ws_unknown') : A
+    if (state === 'unprovisioned') {
+      await files.forWorkspace(id).put(blobKey('artifacts/kept'), new Uint8Array([1]))
+    } else if (state !== 'active') {
+      const key = await scheduleDeletion(database, id)
+      if (state === 'purging') await database.workspaceLifecycle.startPurge(id, key)
+      if (state === 'cancelled') await database.workspaceLifecycle.cancelDeletion(id, 'test')
+    }
+    const before = await database.workspaceLifecycle.stateOf(id)
+    expect(before.deletedAt).toBeNull()
+    const blobs = await blobKeysOf(files, id)
+    const blobsOfB = await blobKeysOf(files, B)
+    expect(blobs.length).toBeGreaterThan(0)
+    const events = await eventsOf(b, id)
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'workspace.purge-blobs',
+      key: id,
+      lane: 'worker',
+      dueAt: 0,
+      payloadJson: JSON.stringify({ workspaceId: id }),
+    })
+
+    const result = await runJobNow(database, kinds, { kind: 'workspace.purge-blobs', key: id })
+
+    expect(await blobKeysOf(files, id)).toEqual(blobs)
+    expect(await blobKeysOf(files, B)).toEqual(blobsOfB)
+    expect(result?.outcome).toBe('dropped')
+    expect(await database.jobs.get('', 'workspace.purge-blobs', id)).toBeUndefined()
+    expect(await database.workspaceLifecycle.stateOf(id)).toEqual(before)
+    expect(await eventsOf(b, id)).toEqual(events)
+  })
+
+  it.each([5, 200])('a refused blob purge reads once with %i retained objects', async (size) => {
+    const { b, database, files } = await openSeeded(undefined)
+    for (let i = 3; i < size; i++) {
+      await files.forWorkspace(A).put(blobKey(`artifacts/kept-${i}`), new Uint8Array([1]))
+    }
+    const unexpected = async () => {
+      throw new Error('a refused blob purge must not write')
+    }
+    const tally = await countStatements(b, () =>
+      runWorkspacePurgeBlobs({
         kind: 'workspace.purge-blobs',
-        key: id,
-        lane: 'worker',
-        dueAt: 0,
-        payloadJson: JSON.stringify({ workspaceId: id }),
-      })
-
-      const result = await runJobNow(database, kinds, { kind: 'workspace.purge-blobs', key: id })
-
-      expect(await blobKeysOf(files, id)).toEqual(blobs)
-      expect(await blobKeysOf(files, B)).toEqual(blobsOfB)
-      expect(result?.outcome).toBe('dropped')
-      expect(await database.jobs.get('', 'workspace.purge-blobs', id)).toBeUndefined()
-      expect(await database.workspaceLifecycle.stateOf(id)).toEqual(before)
-      expect(await eventsOf(b, id)).toEqual(events)
-    },
-  )
+        key: A,
+        workspaceId: undefined,
+        store: undefined,
+        database,
+        services: undefined,
+        machineQueries: undefined,
+        identity: undefined,
+        payload: { workspaceId: A },
+        attempt: 1,
+        maxItems: 500,
+        signal: new AbortController().signal,
+        checkpoint: unexpected,
+        commit: unexpected,
+      }),
+    )
+    expect(tally.result).toBe('drop')
+    expect(tally.statements).toBe(1)
+    expect(await blobKeysOf(files, A)).toHaveLength(size)
+  })
 
   it('blobs outlive the purge until the delay, then the file job deletes them', async () => {
     const seeded = await openSeeded(undefined)

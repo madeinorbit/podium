@@ -887,8 +887,8 @@ export class JobRunner {
   /** A run's outcome as the row's finish. */
   private finishOf(kind: JobKind, outcome: JobOutcome): JobFinish {
     if (outcome === 'more') return { kind: 'again', delayMs: 0 }
-    if (outcome === 'done') {
-      return kind.recurring ? { kind: 'again', delayMs: kind.recurring.everyMs } : { kind: 'done' }
+    if (outcome === 'done' || outcome === 'drop') {
+      return kind.recurring ? { kind: 'again', delayMs: kind.recurring.everyMs } : { kind: outcome }
     }
     return {
       kind: 'again',

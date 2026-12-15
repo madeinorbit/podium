@@ -475,6 +475,46 @@ describe('a run', () => {
     }
   })
 
+  for (const finish of ['return', 'commit'] as const) {
+    it(`drops a refused one-shot job via ${finish} without retrying`, async () => {
+      const kind = kinds.define({
+        kind: 'test.refused',
+        payload: NO_PAYLOAD,
+        maxItems: 1,
+        run: async (ctx) => {
+          if (finish === 'commit') return await ctx.commit(() => writeMarker('refused'), 'drop')
+          return 'drop'
+        },
+      })
+      expect(await runJobNow(database, kinds, { kind: kind.kind })).toMatchObject({
+        outcome: 'dropped',
+        attempt: 1,
+      })
+      expect(await database.jobs.get('', kind.kind, '')).toBeUndefined()
+      if (finish === 'commit') expect(await markerOf('refused')).toBeDefined()
+      else expect(await markerOf('refused')).toBeUndefined()
+    })
+
+    it(`keeps a recurring job at its cadence after a refusal via ${finish}`, async () => {
+      const kind = kinds.define({
+        kind: 'test.refused-recurring',
+        payload: NO_PAYLOAD,
+        maxItems: 1,
+        recurring: { everyMs: 60_000 },
+        run: async (ctx) => {
+          if (finish === 'commit') return await ctx.commit(async () => undefined, 'drop')
+          return 'drop'
+        },
+      })
+      expect(await runJobNow(database, kinds, { kind: kind.kind })).toMatchObject({
+        outcome: 'again',
+      })
+      const row = await database.jobs.get('', kind.kind, '')
+      expect(row).toMatchObject({ holder: null, attempt: 0, parkedAt: null, lastError: null })
+      expect((row?.dueAt ?? 0) - (row?.updatedAt ?? 0)).toBe(60_000)
+    })
+  }
+
   it('drops at its limit when the kind says so', async () => {
     kinds.define({
       kind: 'test.dropping',
