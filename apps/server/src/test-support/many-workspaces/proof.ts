@@ -48,6 +48,7 @@ import { Cluster, type HarnessDatabase, type HarnessProcess, startDatabase } fro
 import { CALLER_HEADER, type CallOutcome, FakeClient, FakeDaemon, WorkspaceDriver } from './driver'
 import {
   check,
+  checkShutdown,
   hardware,
   inBatches,
   number,
@@ -243,12 +244,7 @@ export async function stopRig(rig: Rig): Promise<void> {
   for (const entry of rig.cluster.processes) entry.signal('SIGCONT')
   const stops = await rig.cluster.stopAll()
   const left = rig.cluster.leftovers()
-  check(
-    'end',
-    left.length === 0,
-    `stopped: ${stops.filter((stop) => stop.clean).length}/${stops.length} exited 0 on SIGTERM; ` +
-      `processes left: ${left.length}`,
-  )
+  checkShutdown('end', stops, left)
   number('router_end', rig.router.stats())
   await rig.audit.close()
   await rig.database.drop()
@@ -1185,7 +1181,7 @@ async function scenarioH(rig: Rig): Promise<void> {
   const moving = drivers.filter((driver) => table.get(driver.workspace.id) === old.name)
   number('h_workspaces', { onKilled: moving.length })
   const killAt = Date.now()
-  old.signal('SIGKILL')
+  old.killIntentionally('proof h: machine failover')
   await old.exited
   await rig.refreshPools()
   const served = await waitServed(rig, moving, killAt, 120_000)

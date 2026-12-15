@@ -1495,7 +1495,7 @@ async function scenarioC(rig: Rig): Promise<void> {
       const cursorsAt = new Map(on.map((feed) => [feed, feed.cursor?.seq ?? 0]))
       const before = await pipelinesOf(statementProcesses)
       const t0 = Date.now()
-      if (how === 'SIGKILL') victim.signal('SIGKILL')
+      if (how === 'SIGKILL') victim.killIntentionally('pools c: sync failover')
       else void victim.stop(60_000)
       await rig.refreshPools()
       const back = () =>
@@ -1874,7 +1874,7 @@ async function scenarioE(rig: Rig): Promise<void> {
         .map((event) => event.key)
       const t0 = Date.now()
       const stopping = step === 'stop-in-grace' || step === 'stop-past-grace'
-      if (step === 'kill' || step === 'kill-plain') victim.signal('SIGKILL')
+      if (step === 'kill' || step === 'kill-plain') victim.killIntentionally(`pools: ${step}`)
       else if (stopping) void victim.stop(60_000)
       else victim.signal('SIGSTOP')
       const takenOver = async () =>

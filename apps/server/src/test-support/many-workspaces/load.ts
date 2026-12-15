@@ -1468,7 +1468,7 @@ async function main(): Promise<boolean> {
         )[0] as HarnessProcess
         const killAt = Date.now()
         const workspacesOn = holding(victim.name)
-        victim.signal('SIGKILL')
+        victim.killIntentionally('load disruption: machine failover')
         await victim.exited
         await rig.refreshPools()
         const served = await waitServed(driver, SERVED_TIMEOUT_S * 1000)

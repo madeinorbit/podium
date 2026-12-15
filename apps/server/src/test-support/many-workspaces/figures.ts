@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { OperatorWorkspaceFigures } from '../../operator-routes'
 import type { LoopDelay } from '../../workspace-activity'
-import type { HarnessProcess } from './cluster'
+import type { HarnessProcess, ProcessStop } from './cluster'
 
 // ---- output --------------------------------------------------------------------------------
 
@@ -35,6 +35,24 @@ export function check(scenario: string, pass: boolean, detail: string): boolean 
 export function number(name: string, value: unknown): void {
   numbers[name] = value
   console.log(`NUMBER ${name} ${JSON.stringify(value)}`)
+}
+
+/** Keep every exit in result.json, and require a clean stop except for named scenario kills. */
+export function checkShutdown(
+  scenario: string,
+  stops: readonly ProcessStop[],
+  leftovers: readonly number[],
+): boolean {
+  const unexpected = stops.filter((stop) => !stop.clean && stop.intentionalKill === undefined)
+  number('shutdown', { stops, leftovers })
+  return check(
+    scenario,
+    leftovers.length === 0 && unexpected.length === 0,
+    `stopped: ${stops.filter((stop) => stop.clean).length}/${stops.length} exited 0 on SIGTERM; ` +
+      `intentional kills: ${stops.filter((stop) => stop.intentionalKill !== undefined).length}; ` +
+      `processes left: ${leftovers.length}` +
+      (unexpected.length ? `; unexpected exits: ${JSON.stringify(unexpected)}` : ''),
+  )
 }
 
 /** Write `<out>/result.json`; answers whether every check passed. */

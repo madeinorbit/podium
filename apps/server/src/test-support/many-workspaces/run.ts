@@ -42,6 +42,7 @@ import { Cluster, type HarnessProcess, startDatabase } from './cluster'
 import { CALLER_HEADER, WorkspaceDriver } from './driver'
 import {
   check,
+  checkShutdown,
   checks,
   hardware,
   inBatches,
@@ -739,12 +740,7 @@ async function hostedRun(options: HostedOptions): Promise<void> {
     await router.close()
     const stops = await cluster.stopAll()
     const left = cluster.leftovers()
-    check(
-      '1',
-      left.length === 0,
-      `stopped: ${stops.filter((stop) => stop.clean).length}/${stops.length} exited 0 on SIGTERM; ` +
-        `processes left: ${left.length}`,
-    )
+    checkShutdown('1', stops, left)
     await audit.close()
     await database.drop()
   }
@@ -821,12 +817,7 @@ async function selfHostedRun(root: string): Promise<void> {
     await router.close()
     const stops = await cluster.stopAll()
     const left = cluster.leftovers()
-    check(
-      'm',
-      left.length === 0 && stops.every((stop) => stop.clean),
-      `stopped: ${stops.filter((stop) => stop.clean).length}/${stops.length} exited 0; ` +
-        `processes left: ${left.length}`,
-    )
+    checkShutdown('m', stops, left)
   }
 }
 

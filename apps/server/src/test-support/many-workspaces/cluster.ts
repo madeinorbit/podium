@@ -47,6 +47,22 @@ import {
 
 export type ProcessKind = 'machine' | 'api' | 'sync' | 'worker' | 'self-hosted'
 
+export interface ProcessExit {
+  readonly code: number | null
+  readonly signal: string | null
+  /** The stop grace expired and cleanup sent SIGKILL. */
+  readonly killed: boolean
+}
+
+export interface ProcessStop extends ProcessExit {
+  readonly name: string
+  readonly kind: ProcessKind
+  readonly pid: number
+  readonly clean: boolean
+  /** A scenario deliberately killed this process, before shutdown began. */
+  readonly intentionalKill?: string
+}
+
 const ROLES: Readonly<Record<Exclude<ProcessKind, 'self-hosted'>, string>> = {
   machine: 'machine',
   api: 'api',
@@ -71,10 +87,13 @@ export interface HarnessProcess {
   /** Its log records, parsed (the lines that are JSON). */
   records(): Record<string, unknown>[]
   /** SIGTERM, then SIGKILL after `graceMs`. Answers how it ended. */
-  stop(graceMs?: number): Promise<{ code: number | null; signal: string | null; killed: boolean }>
+  stop(graceMs?: number): Promise<ProcessExit>
   readonly running: () => boolean
   /** Send a signal as it is (`SIGKILL`, `SIGSTOP`, `SIGCONT`): no grace, no wait. */
   signal(name: NodeJS.Signals): void
+  /** Kill a running process for a named failure scenario, never for final cleanup. */
+  killIntentionally(reason: string): void
+  readonly intentionalKill: string | undefined
   /** Resolves when the process has exited, however. */
   readonly exited: Promise<{ code: number | null; signal: string | null }>
   /** Arm the scenario-k fault (server-root.ts, `MANY_WORKSPACES_FAULTS=1`); resolves once armed. */
@@ -342,15 +361,14 @@ export class Cluster {
       })
     })
     const spawnToReadyMs = performance.now() - spawnedAt
-    let stopping:
-      | Promise<{ code: number | null; signal: string | null; killed: boolean }>
-      | undefined
+    let stopping: Promise<ProcessExit> | undefined
     let ended = false
     void exited.then(() => {
       ended = true
     })
     const pid = child.pid as number
     let killedHard = false
+    let intentionalKill: string | undefined
     const events: Record<string, unknown>[] = []
     child.on('message', (message: { type?: string }) => {
       if (message?.type === 'access-applied' || message?.type === 'workspace-purged')
@@ -384,6 +402,18 @@ export class Cluster {
       signal: (signalName) => {
         if (signalName === 'SIGKILL') killedHard = true
         child.kill(signalName)
+      },
+      killIntentionally: (reason) => {
+        if (!reason.trim() || ended || killedHard || stopping !== undefined) {
+          throw new Error(`${name}: an intentional kill needs a running process and a reason`)
+        }
+        if (child.kill('SIGKILL')) {
+          killedHard = true
+          intentionalKill = reason
+        }
+      },
+      get intentionalKill() {
+        return intentionalKill
       },
       faultCommit: (workspaceId) =>
         new Promise<void>((resolve, reject) => {
@@ -464,17 +494,26 @@ export class Cluster {
   }
 
   /** Stop every process still running, the machine pool last (it holds the live state). */
-  async stopAll(): Promise<{ name: string; clean: boolean }[]> {
+  async stopAll(): Promise<ProcessStop[]> {
     const order: ProcessKind[] = ['api', 'sync', 'worker', 'self-hosted', 'machine']
-    const results: { name: string; clean: boolean }[] = []
+    const results: ProcessStop[] = []
     for (const kind of order) {
       const ended = await Promise.all(
         this.processes
           .filter((entry) => entry.kind === kind)
-          .map(async (entry) => ({ name: entry.name, end: await entry.stop() })),
+          .map(async (entry) => ({ entry, end: await entry.stop() })),
       )
-      for (const { name, end } of ended) {
-        results.push({ name, clean: end.code === 0 && !end.killed })
+      for (const { entry, end } of ended) {
+        results.push({
+          name: entry.name,
+          kind: entry.kind,
+          pid: entry.pid,
+          ...end,
+          clean: end.code === 0 && end.signal === null && !end.killed,
+          ...(end.signal === 'SIGKILL' && !end.killed && entry.intentionalKill !== undefined
+            ? { intentionalKill: entry.intentionalKill }
+            : {}),
+        })
       }
     }
     return results
