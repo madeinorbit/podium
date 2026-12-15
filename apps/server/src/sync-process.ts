@@ -45,7 +45,6 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { resolveInstanceId } from '@podium/env'
 import { createLogger } from '@podium/logger'
 import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
 import {
@@ -62,7 +61,7 @@ import {
   SubscriptionRegistry,
   wireSchemaDigest,
 } from '@podium/protocol'
-import type { ServerProcessRole } from '@podium/runtime/config'
+import { resolveInstanceId, type ServerProcessRole } from '@podium/runtime/config'
 import { FeedIdentityRegistry } from '@podium/sync'
 import {
   AdmissionRefusals,
