@@ -2,7 +2,11 @@ import type { MobileWebIdentity } from '@podium/protocol'
 import { MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { liveCensus } from './live/live-census'
+import { ProcessRuntimeHealth } from './runtime-health'
 import { registerVersionRoute } from './server'
+import { openTestStore } from './test-support/open-test-store'
+import { countStatements } from './test-support/statement-count'
 
 type VersionBody = {
   wireVersion: number
@@ -45,6 +49,59 @@ describe('GET /version', () => {
     expect(body.minSupportedVersion).toBe(MIN_CLIENT_WIRE_VERSION)
     expect(typeof body.appVersion).toBe('string')
     expect(body.instanceId).toBe('default')
+  })
+
+  it('keeps hosted anonymous version build-only without statements', async () => {
+    const store = await openTestStore(':memory:')
+    const health = new ProcessRuntimeHealth({
+      jobLag: () => store.database.jobs.lag('worker'),
+      commandAge: () => store.database.runtimeCommandAge([store.workspaceId]),
+      live: () => ({ liveWorkspaces: 1, sessionsInMemory: 2 }),
+    })
+    const deps = {
+      hosted: true,
+      instanceId: 'private-instance',
+      installationId: 'private-installation',
+      sourceDigest: () => 'private-source',
+      appUrl: () => 'https://app.example.com',
+      appVersion: () => '1.2.3',
+      web: () => ({ present: true, digest: 'web-build' }),
+      mobileWeb: () => ({ present: true, digest: 'phone-build' }),
+      runtimeHealth: () => health.snapshot(),
+      processTotals: () => ({
+        holderId: 'private-holder',
+        dataHost: {
+          loaded: 1, loading: 0, draining: 0, loadsRunning: 0,
+          loadsQueued: 0, loads: 1, drops: 0, refusals: {},
+        },
+        liveHost: null,
+        registriesConstructed: 1,
+        liveCensus: liveCensus(),
+      }),
+    }
+    const app = new Hono()
+    registerVersionRoute(app, deps)
+    try {
+      for (let request = 0; request < 2; request++) {
+        const measured = await countStatements(store, async () => {
+          const response = await app.request('/version')
+          expect(response.status).toBe(200)
+          return await response.json()
+        })
+        expect.soft(measured.statements, 'anonymous version database statements').toBe(0)
+        expect.soft(measured.result).toEqual({
+          wireVersion: CLIENT_WIRE_VERSION,
+          minSupportedVersion: MIN_CLIENT_WIRE_VERSION,
+          wireSchemaDigest: expect.any(String),
+          appVersion: '1.2.3',
+          web: { present: true, digest: 'web-build' },
+          mobileWeb: { present: true, digest: 'phone-build' },
+        })
+      }
+    } finally {
+      health.close()
+      await store.close()
+    }
   })
 
   it('names the installation when the server has one, and omits it otherwise (PDM-51)', async () => {
