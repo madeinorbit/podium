@@ -4,6 +4,27 @@ import { downloadName, rawFileHeaders } from './raw-file-headers'
 
 describe('rawFileHeaders', () => {
   it.each([
+    'text/html',
+    'image/svg+xml',
+    'application/xhtml+xml',
+    'application/pdf',
+    'image/png',
+    'audio/mpeg',
+    'video/mp4',
+    'text/plain',
+    'application/octet-stream',
+    'text/javascript',
+    'image/png, text/html',
+  ])('restricts frame ancestors for inline and downloaded %s', (contentType) => {
+    for (const download of [undefined, 'file']) {
+      const headers = rawFileHeaders({ contentType, cacheControl: 'no-cache', download })
+      expect(headers['content-security-policy']?.split('; ')).toContain(
+        "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
+      )
+    }
+  })
+
+  it.each([
     'text/html; charset=utf-8',
     ' text/html',
     'TEXT/HTML',

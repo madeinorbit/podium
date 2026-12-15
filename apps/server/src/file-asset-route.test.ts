@@ -213,6 +213,30 @@ describe('GET /files/asset: preview isolation', () => {
     '<svg xmlns="http://www.w3.org/2000/svg"><script>document.title="unexpected"</script></svg>'
 
   it.each([
+    ['image/svg+xml', 'iframe'],
+    ['text/html', 'document'],
+    ['application/pdf', 'embed'],
+    ['image/png', 'image'],
+    ['application/octet-stream', 'object'],
+    ['text/plain', undefined],
+  ])('restricts frame ancestors for %s with destination %s', async (contentType, dest) => {
+    const server = app(machineWith(Buffer.from('file contents'), contentType))
+    for (const range of [undefined, 'bytes=0-']) {
+      for (const download of ['', '&download=1']) {
+        const headers = new Headers()
+        if (range) headers.set('range', range)
+        if (dest) headers.set('sec-fetch-dest', dest)
+        const res = await server.request(`${url}${download}`, { headers })
+        expect(res.status).toBe(range ? 206 : 200)
+        expect(res.headers.get('content-security-policy')?.split('; ')).toContain(
+          "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
+        )
+        await res.arrayBuffer()
+      }
+    }
+  })
+
+  it.each([
     'iframe',
     'document',
     'image',

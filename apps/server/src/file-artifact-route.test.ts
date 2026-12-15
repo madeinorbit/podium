@@ -54,6 +54,32 @@ const url = (rel: string) => `/files/artifact/iss_1/abc123/${rel}`
 const ranged = (range: string) => ({ headers: { range } })
 
 describe('GET /files/artifact/:issueId/:artifactId/*', () => {
+  it.each([
+    ['file.svg', 'iframe'],
+    ['file.html', 'document'],
+    ['file.pdf', 'embed'],
+    ['file.png', 'image'],
+    ['file.bin', 'object'],
+    ['file.txt', undefined],
+  ])('restricts frame ancestors for %s with destination %s', async (name, dest) => {
+    const app = await selfHostedApp({ [name]: 'file contents' })
+    for (const range of [undefined, 'bytes=0-']) {
+      for (const download of ['', '?download=1']) {
+        for (const path of [url(name), `/files/artifact/workspace/local/iss_1/abc123/${name}`]) {
+          const headers = new Headers()
+          if (range) headers.set('range', range)
+          if (dest) headers.set('sec-fetch-dest', dest)
+          const res = await app.request(`${path}${download}`, { headers })
+          expect(res.status).toBe(range ? 206 : 200)
+          expect(res.headers.get('content-security-policy')?.split('; ')).toContain(
+            "frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
+          )
+          await res.arrayBuffer()
+        }
+      }
+    }
+  })
+
   it('streams a whole member with its type, length and immutable cache-control', async () => {
     const app = await selfHostedApp({ 'shots/a.png': 'PNGDATA' })
     const res = await app.request(url('shots/a.png'))
