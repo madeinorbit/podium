@@ -9,6 +9,7 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bindFileJobStorage } from './modules/files/job-storage'
+import { putUpload, storedByteUploads } from './modules/files/stored-bytes'
 import { createJobKinds } from './modules/jobs/kinds'
 import { defineUsageMeasureJob } from './modules/usage/measure-job'
 import { registerOperatorRoutes } from './operator-routes'
@@ -211,6 +212,50 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     await f.run()
     await f.run()
     expect((await f.saved())?.acceptedUploadBytes).toBe(0)
+  })
+
+  it('retains the reservation of an upload still being written during measurement', async () => {
+    const f = await fixture()
+    await f.put('artifacts/existing', 11)
+    let writing!: () => void
+    let finish!: () => void
+    const started = new Promise<void>((resolve) => {
+      writing = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const files: BlobStore = {
+      ...f.files,
+      put: async (...args) => {
+        writing()
+        await held
+        return await f.files.put(...args)
+      },
+    }
+    const upload = putUpload(
+      files,
+      storedByteUploads(WS, f.lifecycle),
+      blobKey('artifacts/in-flight'),
+      new Uint8Array(70),
+      { durable: false },
+    )
+    await started
+    try {
+      await f.run()
+    } finally {
+      finish()
+      await upload
+    }
+    const saved = await f.saved()
+    expect(saved).toMatchObject({ storedBlobBytes: 11, acceptedUploadBytes: 70 })
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(81 + saved!.storedRowBytes)
+    expect(await f.lifecycle.reserveUploadBytes(WS, 1, 81 + saved!.storedRowBytes)).toEqual({
+      ok: false,
+      current: 81 + saved!.storedRowBytes,
+    })
+    await f.run()
+    expect(await f.saved()).toMatchObject({ storedBlobBytes: 81, acceptedUploadBytes: 0 })
   })
 
   it('honors the configured recurring cadence', async () => {
