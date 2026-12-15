@@ -90,6 +90,7 @@ describe.skipIf(testStoreEngine() !== 'pg')('audit privileges on Postgres', () =
   it('allows appends but refuses edits, updating upserts, truncation and disabling the guards', async () => {
     await asApp(async (app) => {
       const [row] = await append(app, 'ws_audit_a', 'members.original', 0)
+      if (!row) throw new Error('audit insert returned no row')
       await app`INSERT INTO public.workspace_lifecycle_events (workspace_id, id, at, event, "by")
         VALUES ('ws_audit_a', 'event', 0, 'provisioned', 'operator:alice')`
       for (const statement of [
@@ -104,7 +105,7 @@ describe.skipIf(testStoreEngine() !== 'pg')('audit privileges on Postgres', () =
         await expect(app.unsafe(statement)).rejects.toMatchObject({ code: '42501' })
       await expect(app`INSERT INTO public.settings_audit_events
         (id, workspace_id, command, outcome, actor_kind, created_at)
-        VALUES (${row!.id}, 'ws_audit_a', 'forged', 'applied', 'system', statement_timestamp())
+        VALUES (${row.id}, 'ws_audit_a', 'forged', 'applied', 'system', statement_timestamp())
         ON CONFLICT (id) DO UPDATE SET command = excluded.command`).rejects.toMatchObject({
         code: '42501',
       })
@@ -188,6 +189,29 @@ describe.skipIf(testStoreEngine() !== 'pg')('audit privileges on Postgres', () =
         app`SELECT * FROM public.podium_purge_settings_audit_events('ws_audit_a')`,
       ).rejects.toMatchObject({ code: '42501' })
     }, true)
+  })
+
+  it('keeps retention working when a later migration role owns its function', async () => {
+    await asApp(async (app, owner) => {
+      const maintenance = `audit_maintenance_${process.pid}`
+      const [original] = await owner`SELECT CURRENT_USER AS name`
+      if (!original) throw new Error('missing migration owner')
+      await owner.unsafe(`CREATE ROLE ${maintenance} NOLOGIN`)
+      try {
+        await owner.unsafe(`GRANT pg_read_all_data, pg_write_all_data TO ${maintenance}`)
+        await owner`ALTER FUNCTION public.podium_prune_settings_audit_events(text, timestamptz, integer)
+          OWNER TO ${owner(maintenance)}`
+        await append(app, 'ws_audit_a', 'members.expired', 600)
+        expect(await app`SELECT * FROM public.podium_prune_settings_audit_events(
+          'ws_audit_a', statement_timestamp() - interval '400 days', 1)`).toHaveLength(1)
+        await expect(app.unsafe('DELETE FROM public.settings_audit_events WHERE false'))
+          .rejects.toMatchObject({ code: '42501' })
+      } finally {
+        await owner`ALTER FUNCTION public.podium_prune_settings_audit_events(text, timestamptz, integer)
+          OWNER TO ${owner(original.name)}`
+        await owner.unsafe(`DROP ROLE ${maintenance}`)
+      }
+    })
   })
 })
 /** The next build's contract step: drops what build L no longer uses and raises the floor. */

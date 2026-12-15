@@ -8,8 +8,19 @@ CREATE FUNCTION public.podium_guard_audit_mutation() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $guard$
 BEGIN
   IF TG_OP = 'DELETE' AND TG_TABLE_NAME = 'settings_audit_events'
-    AND pg_catalog.pg_has_role(CURRENT_USER,
-      (SELECT relowner FROM pg_catalog.pg_class WHERE oid = TG_RELID), 'USAGE') THEN
+    AND (
+      pg_catalog.pg_has_role(CURRENT_USER,
+        (SELECT relowner FROM pg_catalog.pg_class WHERE oid = TG_RELID), 'USAGE')
+      -- Successive releases may mint different migration roles. Trust the
+      -- maintenance functions' owner too, even before ownership is reassigned.
+      OR EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc
+        WHERE oid IN (
+          pg_catalog.to_regprocedure('public.podium_prune_settings_audit_events(text,timestamptz,integer)'),
+          pg_catalog.to_regprocedure('public.podium_purge_settings_audit_events(text)')
+        ) AND pg_catalog.pg_has_role(CURRENT_USER, proowner, 'USAGE')
+      )
+    ) THEN
     RETURN NULL;
   END IF;
   RAISE EXCEPTION 'audit history is append-only' USING ERRCODE = '42501';
