@@ -1,7 +1,9 @@
 import { asIssueId, asSessionId, subscriptionRowIdOf } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { firstAdminMemberId } from './command-principal'
 import type { Capability } from './issue-authz'
+import { composedLedgerOf } from './ledger-composition'
 import { SessionRegistry } from './live/relay'
 import { issueRegistry } from './modules/issues/registry'
 import { appRouter } from './router'
@@ -10,11 +12,90 @@ import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilitie
 import { attachHostDaemon } from './test-support/host-daemon'
 import { requestPartsOf } from './test-support/request-parts'
 import { seedMailboxRow } from './test-support/seed-issue-mail'
+import { seedRows } from './test-support/seed-rows'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 /** Issues are placed under a machine that REPORTED their repo (2b803efb5): the host reports `/r`. */
 async function reportRepo(registry: SessionRegistry): Promise<void> {
   await registry.sessionStore.repos.addRepo('/r', registry.sessionStore.hostMachine!.id)
 }
+
+describe('draft cleanup on the attachment command', () => {
+  it('attaches the last draft session and removes the draft under the command provenance', async () => {
+    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    try {
+      await reportRepo(registry)
+      const store = registry.sessionStore
+      const writer = registry.issues.reports.store.serverWriter
+      const draft = await registry.issues.attention.createDraftFor(writer, '/r')
+      const target = await registry.issues.crud.create(writer, {
+        repoPath: '/r',
+        title: 'Named work',
+        startNow: false,
+      })
+      const sessionId = asSessionId('draft-session')
+      await seedRows(store, () =>
+        seedSessionRow(store, fixtureWriteScope(), {
+          id: sessionId,
+          ownerUserId: firstAdminMemberId(),
+          agentKind: 'claude-code',
+          cwd: '/r',
+          title: 'Draft session',
+          name: null,
+          machineId: store.hostMachine!.id,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: 'exited',
+          exitCode: 0,
+          durableLabel: 'podium-draft-session',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          lastActiveAt: '2026-12-01T00:00:00.000Z',
+          lastResumedAt: null,
+          archived: false,
+          workState: null,
+          issueId: draft.id,
+        }),
+      )
+      const caller = appRouter.createCaller({
+        ...requestPartsOf(registry),
+        capability: OPERATOR,
+        principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
+          parentSessionOf: () => undefined,
+        }),
+      })
+      const ledger = composedLedgerOf(store)!.ledger
+      const cursor = await ledger.cursor()
+      const mutationId = 'attach-last-draft-session'
+      const result = await caller.sync.submit({
+        mutationId,
+        command: 'issues.attachSession',
+        version: 1,
+        input: { sessionId, targetId: target.id },
+      })
+
+      expect(result).toMatchObject({ outcome: 'applied' })
+      expect((await store.sessions.getSession(sessionId))?.issueId).toBe(target.id)
+      expect(await store.issues.getIssue(draft.id)).toBeNull()
+      const events = await store.events.listEventsSince(0, {
+        kinds: ['issue.session_attached'],
+        subject: target.id,
+      })
+      expect(events).toHaveLength(1)
+      expect(events[0]?.payload).toMatchObject({ sessionId, from: draft.id })
+      const changes = (await ledger.changesSince(cursor))!
+      expect(changes).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ entity: 'session', id: sessionId, mutationId }),
+          expect.objectContaining({ entity: 'issueCore', id: draft.id, op: 'remove', mutationId }),
+        ]),
+      )
+    } finally {
+      await registry.dispose()
+    }
+  })
+})
 
 function inputSchema(path: string) {
   // tRPC stores the parsed input parser on the procedure's _def.
