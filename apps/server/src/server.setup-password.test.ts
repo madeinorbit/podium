@@ -82,7 +82,14 @@ describe('setup.complete stores the password it was given', () => {
     try {
       await expect(
         trpc.setup.complete.mutate({ publicUrl: PUBLIC_URL, password: PASSWORD }),
-      ).rejects.toThrow('setup enrollment parent channel is unavailable')
+      ).rejects.toMatchObject({
+        // Unexpected failures cross HTTP as a log reference; the parent-channel
+        // detail stays in the server log. Admission must still remain open below.
+        message: expect.stringMatching(
+          /^The server could not complete this request; the server log has the details \(reference: [0-9a-f-]{36}\)$/,
+        ),
+        data: { code: 'INTERNAL_SERVER_ERROR', httpStatus: 500 },
+      })
       // A premature password write would close this unauthenticated client.
       await expect(trpc.setup.info.query()).resolves.toBeDefined()
       expect(parent.actions).toEqual([])
