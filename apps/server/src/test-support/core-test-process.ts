@@ -312,7 +312,9 @@ const startingServer = startServer({
   ...(selfHosted || sharedIdentity ? {} : { identityWithoutSeamForTests: true as const }),
   ...(sharedIdentity ? { workspaces: sharedIdentity.workspaces } : {}),
   trustedProxyHops: 1,
-  ...(!selfHosted && onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
+  // Permanent test clusters deliberately run several Core writers for one workspace. Keep
+  // that explicit test hold in self-hosted mode too; on-demand clusters exercise real holds.
+  ...(onDemand === undefined ? { holdForTests: [SELF_HOSTED_WORKSPACE_ID] } : {}),
   ...(Number.isFinite(idleDropMs) && idleDropMs >= 0 ? { idleDropMs } : {}),
   ...(Number.isFinite(failedLoadBackoffMs) && failedLoadBackoffMs >= 0
     ? { failedLoadBackoffMs }
