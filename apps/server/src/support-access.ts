@@ -319,6 +319,8 @@ export const SUPPORT_COMMAND_RULES: ReadonlyMap<string, SupportRule> = new Map<s
   [
     ...writes('approvals', ['request']),
     ...writes('automations', ['create', 'remove', 'setEnabled', 'update']),
+    // Cloud machine lifecycle commands change compute and are never support reads.
+    ...writes('cloud', ['createMachine', 'delete', 'sleep', 'wake']),
     ...writes('concertmaster', [
       'ack',
       'ask',
