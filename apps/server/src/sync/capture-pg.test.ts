@@ -154,6 +154,7 @@ describe('the capture plan', () => {
       'issues -> issues(workspace_id, parent_id) set null',
       'issues -> issues(workspace_id, superseded_by) set null',
       'labels -> issue_labels(workspace_id, label_id) cascade',
+      'machines -> cloud_machines(workspace_id, machine_id) cascade',
       'workflow_runs -> workflow_run_steps(workspace_id, run_id) cascade',
       'workflow_runs -> workflow_runs(workspace_id, supersedes_run_id) set null',
       'workflows -> workflow_revisions(workspace_id, workflow_id) cascade',
