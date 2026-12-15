@@ -99,6 +99,22 @@ describe('BrowserOpenOverlay', () => {
     vi.restoreAllMocks()
   })
 
+  it.each([
+    'vscode://extensions/install',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'mailto:person@example.com',
+    'tel:+15550000000',
+    'file:///tmp/login.html',
+  ])('refuses an unsafe URL without offering Open: %s', (url) => {
+    render(<BrowserOpenOverlay />)
+    emit('openUrl', { ...request, url })
+
+    expect(screen.queryByRole('button', { name: 'Open login page' })).toBeNull()
+    expect(h.toast).not.toHaveBeenCalled()
+    expect(h.hub.dismissOpenUrl).toHaveBeenCalledExactlyOnceWith('s1', 'open-1')
+  })
+
   it('requires a user click to open and keeps the callback paste-back affordance', () => {
     const { opened, windowOpen } = captureOpens()
     render(<BrowserOpenOverlay />)
