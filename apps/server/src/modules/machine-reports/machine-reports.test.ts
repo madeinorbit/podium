@@ -959,6 +959,31 @@ const manyGone = (seq: number, n = seq) => ({
 const plainItems = async (f: Marked) =>
   (await testItems(f.store, f.machineId)).map(({ key, v }) => ({ key, v }))
 
+describe('parked value replay', () => {
+  it('keeps a newer value accepted by another process when an older parked value is replayed', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 1, 0)])
+    const unpark = vi
+      .spyOn(f.store.machineReports, 'unpark')
+      .mockRejectedValueOnce(new Error('the value store is unavailable'))
+      .mockRejectedValueOnce(new Error('the value store is unavailable'))
+    expect(await p.batch(1, [itemOf(2, 1, 1)])).toMatchObject({ through: 2, refused: [] })
+    unpark.mockRestore()
+    expect(await f.store.machineReports.parkedOfKind(TEST_ITEM.kind, 10)).toMatchObject([
+      { epoch: 1, seq: 2 },
+    ])
+
+    expect(await f.service().batch(1, [itemOf(3, 1, 2)])).toMatchObject({ through: 3 })
+    expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
+    const replay = await p.svc.reapplyParked(TEST_ITEM.kind)
+    expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
+    expect(replay).toEqual({ applied: 0, failed: 0, dropped: 1 })
+    expect(await f.store.machineReports.parkedOfKind(TEST_ITEM.kind, 10)).toEqual([])
+  })
+})
+
 describe('removals (POD-8012)', () => {
   it("runs the kind's remove once for a removal; the key is gone (1)", async () => {
     const f = await marked()
