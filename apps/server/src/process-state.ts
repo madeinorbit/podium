@@ -1257,6 +1257,13 @@ export const PROCESS_STATE_BY_HAND: readonly ProcessStateEntry[] = [
     { perWorkspace: true },
   ),
   // --- The wake-up hub (StoreDatabase.wakeUps): one per database ---
+  nothing(
+    `${S}store/workspace-wake-up.ts`,
+    'WakeUpHub.receiveWindows',
+    'subscribed workspace id, or undefined for process-wide job and state hints',
+    'Postgres notice flood windows and pending signal kinds, never row values or named ids; expire after one second and leave with the last listener',
+    { perWorkspace: true },
+  ),
   scoped(
     `${S}store/workspace-wake-up.ts`,
     'WakeUpHub.subscriptions',

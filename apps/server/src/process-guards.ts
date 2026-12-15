@@ -290,6 +290,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/store/workspace-wake-up.ts',
+    name: 'WakeUpHub.receiveWindows',
+    reason: 'coalescing',
+    why: "Bounds only this process's Postgres hint-triggered reads; listeners re-read the stored feed head (store/wake-up-reads.ts), member access rows, job queue and workspace state. A trailing broad wake-up (store/workspace-wake-up.ts) preserves coalesced hints; every other process independently reads the same durable rows.",
+  },
+  {
+    file: 'apps/server/src/store/workspace-wake-up.ts',
     name: 'WakeUpHub.flushImmediate',
     reason: 'coalescing',
     why: "Coalesces this process's wake-up sends into one per turn; a second process sends its own, and every receiver reads the stored feed head (store/workspace-wake-up.ts) after a wake-up.",

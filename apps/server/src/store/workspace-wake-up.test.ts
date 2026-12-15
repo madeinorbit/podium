@@ -261,47 +261,192 @@ function noticeKey(signal: WakeUpSignal, workspace: WorkspaceId, id: number): Wa
     : JSON.stringify([workspace, `row-${id}`])
 }
 
-it.each(SIGNALS)('bounds 10,000 forged %s notices in one second (POD-8751)', async (signal) => {
-  vi.useFakeTimers()
+function noticePeer() {
   let deliver: (key: WakeUpKey, signal: WakeUpSignal) => void = () => {}
+  let ready = () => {}
+  const heads = new Map<WorkspaceId, number>()
   const hub = new WakeUpHub({
     transport: {
       kind: 'postgres',
-      listen(receive) {
+      listen(receive, onReady) {
         deliver = receive
+        ready = onReady
       },
       async send() {},
       async close() {},
     },
-    read: async () => ({ heads: new Map(), nudges: [] }),
+    read: async () => ({ heads, nudges: [] }),
     pollIntervalMs: 0,
   })
-  const workspace = asWorkspaceId('ws_notice_flood')
-  // Each callback stands for the subscriber's durable re-read. No ready/poll callbacks
-  // enter the count: these are only the database peer's notices, through transport.listen.
-  const reread = vi.fn()
-  hub.subscribe(workspace, reread)
-  hub.subscribeMachineNudges(workspace, reread)
-  hub.subscribeMemberAccess(workspace, reread)
-  hub.subscribeVisibility(workspace, reread)
-  hub.subscribeJobs(reread)
-  hub.subscribeWorkspaceState(reread)
-  hub.subscribeEffects(workspace, reread)
-  hub.subscribeCredentials(workspace, reread)
-  hub.subscribeSavedReadings(workspace, reread)
-  hub.subscribeMachineLinks(workspace, reread)
-  hub.subscribeClientLogLevels(workspace, reread)
+  return {
+    hub,
+    heads,
+    deliver: (key: WakeUpKey, signal: WakeUpSignal) => deliver(key, signal),
+    ready: () => ready(),
+  }
+}
+
+async function withNoticePeer(work: (peer: ReturnType<typeof noticePeer>) => Promise<void>) {
+  vi.useFakeTimers()
+  const peer = noticePeer()
   try {
-    for (let tick = 0; tick < 10; tick++) {
-      for (let i = 0; i < 1_000; i++) deliver(noticeKey(signal, workspace, tick * 1_000 + i), signal)
-      await vi.advanceTimersByTimeAsync(100)
-    }
-    expect(reread.mock.calls.length).toBeGreaterThan(0)
-    expect(reread.mock.calls.length).toBeLessThanOrEqual(32)
+    await work(peer)
   } finally {
-    await hub.close()
+    await peer.hub.close()
     vi.useRealTimers()
   }
+}
+
+function subscribeToEverySignal(hub: WakeUpHub, workspace: WorkspaceId, reread: () => void) {
+  return [
+    hub.subscribe(workspace, reread),
+    hub.subscribeMachineNudges(workspace, reread),
+    hub.subscribeMemberAccess(workspace, reread),
+    hub.subscribeVisibility(workspace, reread),
+    hub.subscribeJobs(reread),
+    hub.subscribeWorkspaceState(reread),
+    hub.subscribeEffects(workspace, reread),
+    hub.subscribeCredentials(workspace, reread),
+    hub.subscribeSavedReadings(workspace, reread),
+    hub.subscribeMachineLinks(workspace, reread),
+    hub.subscribeClientLogLevels(workspace, reread),
+  ]
+}
+
+it.each(SIGNALS)('bounds 10,000 forged %s notices in one second (POD-8751)', async (signal) => {
+  await withNoticePeer(async ({ hub, deliver }) => {
+    const workspace = asWorkspaceId('ws_notice_flood')
+    // Each callback stands for the subscriber's durable re-read. No ready/poll callbacks
+    // enter the count: these are only the database peer's notices, through transport.listen.
+    const reread = vi.fn()
+    subscribeToEverySignal(hub, workspace, reread)
+    for (let second = 0; second < 2; second++) {
+      const before = reread.mock.calls.length
+      for (let tick = 0; tick < 10; tick++) {
+        for (let i = 0; i < 1_000; i++)
+          deliver(noticeKey(signal, workspace, tick * 1_000 + i), signal)
+        await vi.advanceTimersByTimeAsync(100)
+      }
+      expect(reread.mock.calls.length - before).toBeGreaterThan(0)
+      expect(reread.mock.calls.length - before).toBeLessThanOrEqual(32)
+      if (signal === 'log') expect(reread).toHaveBeenLastCalledWith('signal')
+      else if (signal === 'machine-nudge') expect(reread).toHaveBeenLastCalledWith()
+      else expect(reread).toHaveBeenLastCalledWith(undefined)
+    }
+  })
+})
+
+it('shares a workspace budget across signal kinds and changing named ids', async () => {
+  await withNoticePeer(async ({ hub, deliver }) => {
+    const workspace = asWorkspaceId('ws_mixed_flood')
+    const reread = vi.fn()
+    subscribeToEverySignal(hub, workspace, reread)
+    for (let i = 0; i < 10_000; i++) {
+      const signal = SIGNALS[i % SIGNALS.length] ?? 'log'
+      deliver(noticeKey(signal, workspace, i), signal)
+    }
+    await vi.advanceTimersByTimeAsync(1_000)
+    // At most 20 precise workspace hints + 20 process-wide hints + 11 broad refreshes.
+    expect(reread.mock.calls.length).toBeLessThanOrEqual(51)
+  })
+})
+
+it.each([
+  'job',
+  'workspace-state',
+] as const)('bounds %s floods even when every notice invents a different workspace', async (signal) => {
+  await withNoticePeer(async ({ hub, deliver }) => {
+    const reread = vi.fn()
+    hub.subscribeJobs(reread)
+    hub.subscribeWorkspaceState(reread)
+    for (let i = 0; i < 10_000; i++) deliver(`ws_invented_${i}`, signal)
+    expect(hub.sizes().receiveWindows).toBe(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(reread.mock.calls.length).toBeLessThanOrEqual(32)
+    expect(reread).toHaveBeenLastCalledWith(undefined)
+    expect(hub.sizes().receiveWindows).toBe(0)
+  })
+})
+
+it('re-reads a real access change whose hint arrived last during a flood, without polling', async () => {
+  await withNoticePeer(async ({ hub, deliver }) => {
+    const workspace = asWorkspaceId('ws_access_flood')
+    let disabled = false
+    const seen: boolean[] = []
+    hub.subscribeMemberAccess(workspace, (member) => {
+      if (member === undefined || member === 'held-member') seen.push(disabled)
+    })
+    for (let i = 0; i < 10_000; i++)
+      deliver(noticeKey('member-access', workspace, i), 'member-access')
+    disabled = true
+    deliver(JSON.stringify([workspace, 'held-member']), 'member-access')
+    await vi.advanceTimersByTimeAsync(999)
+    expect(seen).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(seen).toEqual([true])
+  })
+})
+
+it('keeps another workspace immediate and lets polls and reconnects bypass a flood', async () => {
+  await withNoticePeer(async ({ hub, deliver, ready, heads }) => {
+    const a = asWorkspaceId('ws_flooded')
+    const b = asWorkspaceId('ws_unflooded')
+    const seenA = vi.fn()
+    const seenB = vi.fn()
+    const access = vi.fn()
+    hub.subscribe(a, seenA)
+    hub.subscribe(b, seenB)
+    hub.subscribeMemberAccess(a, access)
+    for (let i = 0; i < 10_000; i++) deliver(a, 'log')
+    deliver(b, 'log')
+    expect(seenB).toHaveBeenCalledTimes(1)
+    seenA.mockClear()
+    heads.set(a, 1)
+    await hub.poll()
+    expect(seenA).toHaveBeenCalledWith('poll')
+    ready()
+    expect(access).toHaveBeenCalledWith(undefined)
+    await hub.poll()
+  })
+})
+
+it('retains no invented workspace or malformed named key in receiver memory', async () => {
+  await withNoticePeer(async ({ hub, deliver }) => {
+    const held = asWorkspaceId('ws_held')
+    const reread = vi.fn()
+    hub.subscribeMemberAccess(held, reread)
+    for (let i = 0; i < 10_000; i++) {
+      deliver(noticeKey('member-access', asWorkspaceId(`ws_invented_${i}`), i), 'member-access')
+      deliver(JSON.stringify([held, i]), 'member-access')
+    }
+    expect(reread).not.toHaveBeenCalled()
+    expect(hub.sizes().receiveWindows).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+it('cancels receiver windows with the last listener and on close', async () => {
+  await withNoticePeer(async ({ hub, deliver }) => {
+    const workspace = asWorkspaceId('ws_receiver_cleanup')
+    const reread = vi.fn()
+    const leave = subscribeToEverySignal(hub, workspace, reread)
+    for (let i = 0; i < 10_000; i++) {
+      deliver(workspace, 'log')
+      deliver(workspace, 'job')
+    }
+    for (const unsubscribe of leave) unsubscribe()
+    expect(hub.sizes().receiveWindows).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+    subscribeToEverySignal(hub, workspace, reread)
+    for (let i = 0; i < 10_000; i++) deliver(workspace, 'log')
+    await hub.close()
+    reread.mockClear()
+    await vi.advanceTimersByTimeAsync(2_000)
+    deliver(workspace, 'log')
+    expect(reread).not.toHaveBeenCalled()
+    expect(hub.sizes().receiveWindows).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
 
 describe(`workspace wake-up (${ADAPTER.kind})`, () => {

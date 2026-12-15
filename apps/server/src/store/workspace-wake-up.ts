@@ -83,6 +83,14 @@ const log = createLogger('server:wake-up')
  */
 export const DEFAULT_WAKE_UP_POLL_MS = 5_000
 
+/**
+ * Postgres NOTIFY has no sender ACL. Keep normal bursts immediate, but bound the reads a
+ * database peer can cause: 20 precise hints per second, then one broad refresh per kind.
+ * The trailing refresh includes changes whose precise hints were coalesced (POD-8751).
+ */
+const RECEIVE_WINDOW_MS = 1_000
+const RECEIVE_BURST = 20
+
 /** The poll period, by environment (operators and tests). */
 export const WAKE_UP_POLL_MS_ENV = 'PODIUM_WAKE_UP_POLL_MS'
 
@@ -379,6 +387,12 @@ interface Subscription {
   readonly unpolled: Set<WakeUpListener>
 }
 
+interface ReceiveWindow {
+  delivered: number
+  readonly pending: Set<WakeUpSignal>
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
 /**
  * The subscriber side and the publish side over one transport. One per process (one per
  * `StoreDatabase`).
@@ -424,6 +438,13 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private flushImmediate: ReturnType<typeof setImmediate> | undefined
   private sending: Promise<void> | undefined
 
+  /**
+   * Only subscribed workspaces enter this map, never arbitrary peer-supplied ids. Jobs and
+   * workspace states have process-wide listeners, so they share the undefined bucket:
+   * rotating workspace ids must not bypass their limit or grow memory. No named ids survive.
+   */
+  private readonly receiveWindows = new Map<WorkspaceId | undefined, ReceiveWindow>()
+
   constructor(private readonly options: WakeUpHubOptions) {
     this.pollIntervalMs = Math.max(0, Math.floor(options.pollIntervalMs ?? DEFAULT_WAKE_UP_POLL_MS))
   }
@@ -462,6 +483,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       pendingWorkspaceStates: this.pendingWorkspaceStates.size,
       pendingEffects: this.pendingEffects.size,
       pendingCredentials: this.pendingCredentials.size,
+      receiveWindows: this.receiveWindows.size,
     }
   }
 
@@ -497,6 +519,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       if (current === undefined || !current.listeners.delete(listener)) return
       current.unpolled.delete(listener)
       if (current.listeners.size === 0) this.subscriptions.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
       if (!this.pollsAnything()) this.stopPolling()
     }
   }
@@ -537,6 +560,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const current = this.nudgeListeners.get(workspaceId)
       if (current === undefined || !current.delete(subscriber)) return
       if (current.size === 0) this.nudgeListeners.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
       if (!this.pollsAnything()) this.stopPolling()
     }
   }
@@ -573,6 +597,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const current = this.memberAccessListeners.get(workspaceId)
       if (current === undefined || !current.delete(listener)) return
       if (current.size === 0) this.memberAccessListeners.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
     }
   }
 
@@ -601,6 +626,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const current = this.visibilityListeners.get(workspaceId)
       if (current === undefined || !current.delete(listener)) return
       if (current.size === 0) this.visibilityListeners.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
     }
   }
 
@@ -622,6 +648,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.startListening()
     return () => {
       this.jobListeners.delete(listener)
+      this.releaseReceiveWindowIfUnused(undefined)
     }
   }
 
@@ -643,6 +670,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.startListening()
     return () => {
       this.workspaceStateListeners.delete(listener)
+      this.releaseReceiveWindowIfUnused(undefined)
     }
   }
 
@@ -670,6 +698,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const current = this.effectListeners.get(workspaceId)
       if (current === undefined || !current.delete(listener)) return
       if (current.size === 0) this.effectListeners.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
     }
   }
 
@@ -698,6 +727,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const current = this.credentialListeners.get(workspaceId)
       if (current === undefined || !current.delete(listener)) return
       if (current.size === 0) this.credentialListeners.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
     }
   }
 
@@ -761,6 +791,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
       const current = bySignal.get(workspaceId)
       if (current === undefined || !current.delete(listener)) return
       if (current.size === 0) bySignal.delete(workspaceId)
+      this.releaseReceiveWindowIfUnused(workspaceId)
     }
   }
 
@@ -789,38 +820,94 @@ export class WakeUpHub implements WorkspaceWakeUps {
    * every transport's signals, and so the seam a test drops them at.
    */
   receive(key: WakeUpKey, signal: WakeUpSignal = 'log'): void {
-    if (signal === 'effect') {
-      const named = parseNamedKey(key)
-      if (named !== undefined) this.wakeEffects(named.workspaceId, [named.id])
-      return
+    if (this.closed) return
+    const bare =
+      signal === 'log' ||
+      signal === 'machine-nudge' ||
+      signal === 'job' ||
+      signal === 'workspace-state'
+    const named = bare ? undefined : parseNamedKey(key)
+    if (!bare && named === undefined) return
+    const workspaceId = named?.workspaceId ?? (key as WorkspaceId)
+    if (this.options.transport.kind === 'postgres') {
+      const scope = signal === 'job' || signal === 'workspace-state' ? undefined : workspaceId
+      if (!this.hasReceiveListeners(scope) || !this.admitReceive(scope, signal)) return
     }
-    if (signal === 'credential') {
-      const named = parseNamedKey(key)
-      if (named !== undefined) this.wakeCredentials(named.workspaceId, [named.id])
-      return
+    this.wakeReceived(workspaceId, signal, named?.id)
+  }
+
+  private hasReceiveListeners(workspaceId: WorkspaceId | undefined): boolean {
+    if (workspaceId === undefined)
+      return this.jobListeners.size > 0 || this.workspaceStateListeners.size > 0
+    return (
+      this.subscriberCount(workspaceId) > 0 ||
+      NAMED_SIGNALS.some((signal) => this.namedListeners.get(signal)?.has(workspaceId))
+    )
+  }
+
+  private releaseReceiveWindowIfUnused(workspaceId: WorkspaceId | undefined): void {
+    if (this.hasReceiveListeners(workspaceId)) return
+    const window = this.receiveWindows.get(workspaceId)
+    if (window !== undefined) clearTimeout(window.timer)
+    this.receiveWindows.delete(workspaceId)
+  }
+
+  private admitReceive(workspaceId: WorkspaceId | undefined, signal: WakeUpSignal): boolean {
+    let window = this.receiveWindows.get(workspaceId)
+    if (window === undefined) {
+      const pending = new Set<WakeUpSignal>()
+      const timer = runOutsideLogContext(() =>
+        setTimeout(() => {
+          this.receiveWindows.delete(workspaceId)
+          for (const kind of pending) this.wakeReceived(workspaceId, kind, undefined)
+        }, RECEIVE_WINDOW_MS),
+      )
+      timer.unref?.()
+      window = { delivered: 0, pending, timer }
+      this.receiveWindows.set(workspaceId, window)
     }
-    if (isNamedSignal(signal)) {
-      const named = parseNamedKey(key)
-      if (named !== undefined) this.wakeNamed(signal, named.workspaceId, [named.id])
-      return
+    if (window.delivered < RECEIVE_BURST) {
+      window.delivered++
+      return true
     }
-    if (signal === 'member-access' || signal === 'visibility') {
-      const named = parseNamedKey(key)
-      if (named === undefined) return
-      const memberId = named.id as UserId
-      if (signal === 'visibility') this.wakeVisibility(named.workspaceId, memberId)
-      else this.wakeMemberAccess(named.workspaceId, memberId)
-      return
-    }
+    window.pending.add(signal)
+    return false
+  }
+
+  /** Undefined ids ask listeners to re-read all held rows, as a reconnect already does. */
+  private wakeReceived(
+    workspaceId: WorkspaceId | undefined,
+    signal: WakeUpSignal,
+    id: string | undefined,
+  ): void {
+    if (this.closed) return
     if (signal === 'job') {
-      this.wakeJobs(key === INSTALL_JOB_KEY ? '' : key)
+      this.wakeJobs(workspaceId === INSTALL_JOB_KEY ? '' : workspaceId)
       return
     }
     if (signal === 'workspace-state') {
-      this.wakeWorkspaceStates(key as WorkspaceId)
+      this.wakeWorkspaceStates(workspaceId)
       return
     }
-    const workspaceId = key as WorkspaceId
+    if (workspaceId === undefined) return
+    if (signal === 'effect') {
+      this.wakeEffects(workspaceId, id === undefined ? undefined : [id])
+      return
+    }
+    if (signal === 'credential') {
+      this.wakeCredentials(workspaceId, id === undefined ? undefined : [id])
+      return
+    }
+    if (isNamedSignal(signal)) {
+      this.wakeNamed(signal, workspaceId, id === undefined ? undefined : [id])
+      return
+    }
+    if (signal === 'member-access' || signal === 'visibility') {
+      const memberId = id as UserId | undefined
+      if (signal === 'visibility') this.wakeVisibility(workspaceId, memberId)
+      else this.wakeMemberAccess(workspaceId, memberId)
+      return
+    }
     if (signal === 'machine-nudge') {
       this.wakeNudges(this.nudgeListeners.get(workspaceId), workspaceId)
       return
@@ -893,6 +980,8 @@ export class WakeUpHub implements WorkspaceWakeUps {
     this.pendingEffects.clear()
     this.pendingCredentials.clear()
     this.pendingNamed.clear()
+    for (const window of this.receiveWindows.values()) clearTimeout(window.timer)
+    this.receiveWindows.clear()
     this.subscriptions.clear()
     this.nudgeListeners.clear()
     this.memberAccessListeners.clear()
