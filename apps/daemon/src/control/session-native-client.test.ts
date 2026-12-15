@@ -1,6 +1,6 @@
 import { type AgentPhase, type AgentRuntimeState, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { testSessions } from '../session/testing.js'
+import { testInputReceipt, testSessions } from '../session/testing.js'
 import { memoryMarkers, SessionAccessStore } from './access'
 import type { DaemonContext } from './context'
 import {
@@ -129,7 +129,7 @@ describe('server-family native client control', () => {
       type: 'input',
       sessionId: SESSION,
       data: 'aGVsbG8=',
-      inputOrigin: 'human',
+      inputOrigin: 'human', input: testInputReceipt(),
     })
 
     expect(clientTerminals.input).toHaveBeenCalledWith(SESSION, Buffer.from('hello'))
@@ -153,7 +153,7 @@ describe('server-family native client control', () => {
       type: 'input',
       sessionId: SESSION,
       data: 'c3RhbGU=',
-      inputOrigin: 'human',
+      inputOrigin: 'human', input: testInputReceipt(),
     })
     expect(clientTerminals.input).not.toHaveBeenCalled()
   })

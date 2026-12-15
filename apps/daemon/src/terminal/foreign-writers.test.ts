@@ -16,7 +16,7 @@ import { memoryMarkers, SessionAccessStore } from '../control/access'
 import type { DaemonContext } from '../control/context'
 import { dispatchNativeInputBytes } from '../control/native-terminal-input.js'
 import { sessionHandlers } from '../control/session'
-import { attachTestTerminal, testSessions } from '../session/testing.js'
+import { attachTestTerminal, testInputReceipt, testSessions } from '../session/testing.js'
 import { writeHeadedInput } from './headed-input.js'
 
 const SESSION = asSessionId('foreign-writers')
@@ -39,6 +39,7 @@ function world() {
   attachTestTerminal({ sessions }, SESSION, attachment)
   const ctx = {
     sessions,
+    send: () => {},
     observers: { recordInputOrigin: () => {} },
     outputScheduler: { flushNow: () => {}, enqueue: () => {} },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
@@ -55,7 +56,7 @@ describe('control-path writers are counted foreign writes (POD-4888)', () => {
       sessionHandlers.input(ctx, {
         type: 'input',
         sessionId: SESSION,
-        inputOrigin: 'human',
+        inputOrigin: 'human', input: testInputReceipt(),
         data: Buffer.from(text).toString('base64'),
       })
     type('h')
@@ -69,7 +70,7 @@ describe('control-path writers are counted foreign writes (POD-4888)', () => {
   it('a person’s keystrokes on the binary input frame', () => {
     const { ctx, written, count } = world()
     const start = count()
-    dispatchNativeInputBytes(ctx, { sessionId: SESSION, inputOrigin: 'human' }, Buffer.from('ab\r'))
+    dispatchNativeInputBytes(ctx, { sessionId: SESSION, inputOrigin: 'human', input: testInputReceipt() }, Buffer.from('ab\r'))
     expect(count()).toBe(start + 1)
     expect(written).toEqual(['ab\r'])
   })

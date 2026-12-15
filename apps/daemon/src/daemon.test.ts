@@ -118,7 +118,7 @@ import {
   resetGrokAcpVersionProbe,
 } from './runtime/version-probe'
 import { driverSlotsOver } from './session/driver-slots.js'
-import { testSessions } from './session/testing.js'
+import { testInputReceipt, testSessions } from './session/testing.js'
 import { createSessionObservers, type ReattachControl } from './session-observers'
 import { sessionRuntimeDir } from './session-posture'
 import { TopicWatchRegistry } from './topics/watch-registry'
@@ -1056,7 +1056,7 @@ describe('daemon multi-bridge', () => {
     // Send Ctrl-C to the fixture — it calls process.exit(0) on receiving \x03.
     // A person's keypress: automation bytes for a contracted session (claude-code
     // is one) are refused at the input adapter (POD-4279).
-    send({ type: 'input', sessionId, data: btoa('\x03'), inputOrigin: 'human' })
+    send({ type: 'input', sessionId, data: btoa('\x03'), inputOrigin: 'human', input: testInputReceipt() })
     // With backend=none the master IS the process; when it exits the onExit fires
     // and (with the fix) removeSessionUploads is called before the exit is reported. A held
     // session's exit reaches the server as its durable end report (POD-7684).
@@ -2023,7 +2023,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         type: 'input',
         sessionId,
         data: Buffer.from(input).toString('base64'),
-        inputOrigin: 'human',
+        inputOrigin: 'human', input: testInputReceipt(),
       })
       await waitFor(() => output().includes(`last-input=${inputHex}`))
 
@@ -2144,7 +2144,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         type: 'input',
         sessionId,
         data: Buffer.from(input).toString('base64'),
-        inputOrigin: 'human',
+        inputOrigin: 'human', input: testInputReceipt(),
       })
       await waitFor(() => output().includes(`last-input=${Buffer.from(input).toString('hex')}`))
       expect(received.some((m) => m.type === 'sessionEnded' && m.sessionId === sessionId)).toBe(
@@ -2771,7 +2771,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
       send({
         type: 'input',
         sessionId,
-        inputOrigin: 'human',
+        inputOrigin: 'human', input: testInputReceipt(),
         data: Buffer.from('restart\r').toString('base64'),
       })
       await waitFor(() => painted().includes('last-input=726573746172740d'))

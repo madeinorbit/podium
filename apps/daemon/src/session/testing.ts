@@ -19,6 +19,10 @@ import type { DaemonContext } from '../control/context'
 import { Terminal, type TerminalKind } from '../terminal/terminal.js'
 import { SessionRegistry } from './registry.js'
 
+let receiptSequence = 0
+/** Each simulated keypress is a distinct batch in one test client's stream. */
+export const testInputReceipt = () => ({ stream: 'test-input', seq: ++receiptSequence, clientId: 'test-connection' })
+
 /** A bare registry — entries start unlabelled, exactly as in production. */
 export function testSessions(): SessionRegistry {
   return new SessionRegistry()

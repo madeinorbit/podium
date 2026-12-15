@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
 import { directPtyDurableForTests } from '@podium/process/durable'
 import { expect, it } from 'vitest'
-import { attachTestTerminal, testSessions } from '../session/testing.js'
+import { attachTestTerminal, testInputReceipt, testSessions } from '../session/testing.js'
 import { memoryMarkers, SessionAccessStore } from './access'
 import type { DaemonContext } from './context'
 import { sessionHandlers } from './session'
@@ -30,20 +30,25 @@ it("round-trips human shell bytes without a driver and the user's hard redraw ne
   attachTestTerminal({ sessions }, sessionId, bridge)
   const ctx = {
     sessions,
+    send: () => {},
     observers: { recordInputOrigin: () => {} },
     outputScheduler: { flushNow: () => {} },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
   } as unknown as DaemonContext
-  const type = (text: string) =>
+  const type = (text: string, input = testInputReceipt()) =>
     sessionHandlers.input(ctx, {
       type: 'input',
       sessionId,
       inputOrigin: 'human',
+      input,
       data: Buffer.from(text).toString('base64'),
     })
   try {
     await expect.poll(() => output).toContain('HOST_READY>')
-    type("printf '%s' delivered > receipt")
+    const commandReceipt = testInputReceipt()
+    type("printf '%s' delivered > receipt", commandReceipt)
+    // Lost receipt over a server handover: the retry must not type twice.
+    type("printf '%s' delivered > receipt", commandReceipt)
     await expect.poll(() => output).toContain('receipt')
     const before = output.length
     // The redraw button: the one repaint that reaches the program, as Ctrl-L.
