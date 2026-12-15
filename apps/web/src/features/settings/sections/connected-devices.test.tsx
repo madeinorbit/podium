@@ -446,6 +446,25 @@ describe('ConnectedDevicesSection', () => {
     )
   })
 
+  it.each([
+    'browser',
+    'desktop',
+    'phone',
+  ] as const)('names linked client apps only in a browser confirmation (%s)', async (kind) => {
+    const api = pairingApi()
+    vi.mocked(api.auth.mobileSessions.query).mockResolvedValue([
+      mobileSession({ kind, current: true, deviceName: 'Current client app' }),
+    ])
+    sync.unsyncedChangeCount = 1
+    render(<SignedInDevicesSection api={api} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    const confirmation = screen.getByRole('form', { name: 'Sign out anyway' })
+    const warning = 'Also signs out the desktop app and phones you signed in from this browser.'
+    if (kind === 'browser') expect(confirmation.textContent).toContain(warning)
+    else expect(confirmation.textContent).not.toContain(warning)
+    expect(api.auth.revokeMobileSession.mutate).not.toHaveBeenCalled()
+  })
+
   it('guards current-device revocation with the sign-out warning without blocking other devices', async () => {
     const api = pairingApi()
     const currentId = 'c'.repeat(24)
@@ -457,7 +476,7 @@ describe('ConnectedDevicesSection', () => {
     render(<ConnectedDevicesSection api={api} />)
     await screen.findByText('This browser')
     fireEvent.click(screen.getAllByRole('button', { name: 'Sign out' })[0] as HTMLButtonElement)
-    expect(screen.getByText('2 changes on this device haven’t synced yet')).toBeTruthy()
+    expect(screen.getByText('2 changes in this client app haven’t synced yet')).toBeTruthy()
     expect(api.auth.revokeMobileSession.mutate).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(api.auth.revokeMobileSession.mutate).not.toHaveBeenCalled()
@@ -487,7 +506,7 @@ describe('ConnectedDevicesSection', () => {
       }),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(screen.getByText('1 change on this device hasn’t synced yet')).toBeTruthy()
+    expect(screen.getByText('1 change in this client app hasn’t synced yet')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Sign out anyway' }))
     await waitFor(() =>
       expect(api.auth.revokeMobileSession.mutate).toHaveBeenLastCalledWith({

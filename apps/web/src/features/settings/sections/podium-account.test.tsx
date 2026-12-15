@@ -23,7 +23,7 @@ const api = {
     mobileSessions: {
       query: async () => [
         {
-          sessionId: 'a'.repeat(24),
+          id: 'a'.repeat(24),
           userId: 'me',
           label: 'login',
           kind: 'browser',
@@ -80,7 +80,7 @@ it('keeps queued work when the inline warning is cancelled', async () => {
   sync.unsyncedChangeCount = 2
   const { signOut } = mount()
   fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
-  expect(screen.getByText('2 changes on this device haven’t synced yet')).toBeTruthy()
+  expect(screen.getByText('2 changes in this client app haven’t synced yet')).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(signOut).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -120,7 +120,12 @@ it('shows a cleanup failure inline and permits another attempt', async () => {
   mount(signOut)
   fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Cleanup failed')
-  fireEvent.click(screen.getByRole('button', { name: 'Sign out device' }))
+  expect(
+    within(screen.getByRole('form', { name: 'Sign out client app' })).getByText(
+      /Also signs out the desktop app and phones you signed in from this browser\./,
+    ),
+  ).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out client app' }))
   await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2))
 })
 
@@ -131,7 +136,7 @@ it('warns before signing out everywhere and uses the caller-scoped endpoint', as
   await screen.findByText('This browser')
   fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere' }))
   expect(memberRequest).not.toHaveBeenCalled()
-  expect(screen.getByText('3 changes on this device haven’t synced yet')).toBeTruthy()
+  expect(screen.getByText('3 changes in this client app haven’t synced yet')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Sign out everywhere anyway' }))
   await waitFor(() =>
     expect(memberRequest).toHaveBeenCalledWith(expect.any(String), 'sign-out-everywhere', {}),

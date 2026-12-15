@@ -116,7 +116,7 @@ const SAFE_START_ERRORS: Record<StartFailure, string> = {
 const SAFE_ACTION_ERROR = 'Couldn’t update this pairing request. Create a new code and try again.'
 const SAFE_CANCEL_ERROR =
   'Couldn’t cancel this request. Keep the link private; it will expire automatically.'
-const SAFE_REVOKE_ERROR = 'Couldn’t sign out this device. Try again.'
+const SAFE_REVOKE_ERROR = 'Couldn’t sign out this client app. Try again.'
 
 const BLOCKED_START_TITLES: Record<'public-url' | 'transport', string> = {
   'public-url': 'Podium URL needed',
@@ -638,8 +638,8 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
     <>
       <strong>
         {unsyncedChangeCount === 1
-          ? '1 change on this device hasn’t synced yet'
-          : `${unsyncedChangeCount} changes on this device haven’t synced yet`}
+          ? '1 change in this client app hasn’t synced yet'
+          : `${unsyncedChangeCount} changes in this client app haven’t synced yet`}
       </strong>{' '}
       and will be lost. Podium also clears this account’s offline data here and closes it in your
       other tabs.
@@ -651,7 +651,8 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
         <div>
           <h3 className="settings-h mb-1.5">Where you’re signed in</h3>
           <p className="settings-prose">
-            Each device has its own sign-in. Signing one out leaves the others alone.
+            Each client app has its own sign-in. Signing out of a browser also signs out the desktop
+            app and phones you signed in from it.
           </p>
         </div>
         {onPair && (
@@ -720,16 +721,25 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
                 <div className="px-4">
                   <ConfirmInline
                     sentence={
-                      session.current && warnUnsynced ? (
-                        unsyncedWarning
-                      ) : (
-                        <>
-                          Sign out <strong>{session.deviceName}</strong>?
-                        </>
-                      )
+                      <>
+                        {session.current && warnUnsynced ? (
+                          unsyncedWarning
+                        ) : (
+                          <>
+                            Sign out <strong>{session.deviceName}</strong>?
+                          </>
+                        )}
+                        {session.kind === 'browser' && (
+                          <>
+                            {' '}
+                            Also signs out the desktop app and phones you signed in from this
+                            browser.
+                          </>
+                        )}
+                      </>
                     }
                     actionLabel={
-                      session.current && warnUnsynced ? 'Sign out anyway' : 'Sign out device'
+                      session.current && warnUnsynced ? 'Sign out anyway' : 'Sign out client app'
                     }
                     destructive
                     pending={revoking !== null || (session.current && checkingChanges)}
@@ -745,7 +755,7 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
             <div className="settings-list-note flex flex-wrap items-center justify-between gap-3">
               <p className="settings-prose flex items-center gap-2">
                 <LogOut size={15} aria-hidden="true" />
-                Lost a device? Sign out of all of them at once.
+                Lost access to a client app? Sign out of all your client apps at once.
               </p>
               <Button
                 type="button"
@@ -770,7 +780,7 @@ export const SignedInDevicesSection = observer(function SignedInDevicesSection({
                         <br />
                       </>
                     )}
-                    Sign out on every device, this one included?
+                    Sign out on every client app, this one included?
                   </>
                 }
                 actionLabel={

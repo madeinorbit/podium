@@ -327,13 +327,13 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       row(
         'devices',
         'Sign out',
-        'Sign out of this account on this device.',
+        'Sign out of this client app. Signing out of a browser also signs out the desktop app and phones you signed in from it.',
         'logout switch account unsynced changes',
       ),
       row(
         'devices',
         'Sign out everywhere',
-        'Sign out on every device, this one included.',
+        'Sign out on every client app, this one included.',
         'all devices revoke lost',
       ),
     ],
