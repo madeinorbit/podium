@@ -25,7 +25,14 @@ test('a delegated human ask shows the acting agent AND the human it acted for', 
     .first()
   // The harness listens before its daemon finishes the delegated binding.
   await expect(issueRow).toBeVisible({ timeout: 120_000 })
-  await issueRow.click()
+  // A normal worklist click opens the attached agent. Its context-menu action opens
+  // the task page, where the server-stamped question and attribution are rendered.
+  const openTask = async () => {
+    await issueRow.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Open in tasks', exact: true }).click()
+    await expect(page.getByTestId('issue-page')).toBeVisible()
+  }
+  await openTask()
   const banner = page.getByTestId('needs-human')
   await expect(banner).toBeVisible({ timeout: 30_000 })
   await expect(banner).toContainText('Ship the delegated change?')
@@ -43,10 +50,10 @@ test('a delegated human ask shows the acting agent AND the human it acted for', 
   if (process.env.PODIUM_E2E_ATTRIBUTION_SHOT)
     await banner.screenshot({ path: process.env.PODIUM_E2E_ATTRIBUTION_SHOT })
 
-  // A fresh device load and another real worklist click preserve both halves.
+  // A fresh device load and another real task-page open preserve both halves.
   await page.reload()
   await expect(issueRow).toBeVisible({ timeout: 60_000 })
-  await issueRow.click()
+  await openTask()
   await expect(actor).toHaveText(actorText)
   await expect(onBehalfOf).toHaveText(behalfText)
 })
