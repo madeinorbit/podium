@@ -40,7 +40,6 @@ import {
   CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
-  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   type HarnessDescriptorWire,
   MACHINE_QUERY_CONTROL_TYPES,
   supervisorGenerationOf,
@@ -1470,8 +1469,6 @@ export class MachinesService extends MachineReads {
     // Typed bytes for a machine with no link here are dropped, never typed later (POD-8023).
     const transport = this.daemons.get(machineId)
     if (!transport) return 'retry'
-    if (input.input && !this.daemonCaps.get(machineId)?.has(CAP_TERMINAL_INPUT_RECEIPTS_V1))
-      return 'legacy'
     sendPtyInput(transport, input)
     return 'sent'
   }

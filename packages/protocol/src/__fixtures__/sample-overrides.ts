@@ -46,6 +46,8 @@ import {
   SessionConditionLive,
 } from '@podium/model'
 import type { z } from 'zod'
+import { DaemonPtyInputMetadata } from '../binary-envelope'
+import { ObservationInputOrigin } from '../messages/runtime-state'
 import { SessionOpenUrlMessage } from '../messages/browser-open'
 import { DesktopPerson, DesktopStreamPath } from '../messages/desktop'
 import { HomeCredentialId } from '../messages/homes'
@@ -73,6 +75,7 @@ export type SampleOverride = (opts: SampleOptions, path: string) => unknown
 // Explicit Map type params: a heterogeneous array of [ZodEffects<…>, fn]
 // otherwise collapses key/value types and fails typecheck.
 export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
+  [DaemonPtyInputMetadata, (opts) => ({ v: 1, type: 'ptyInput', sessionId: 'sessionId', inputOrigin: ObservationInputOrigin.options[opts.arm % ObservationInputOrigin.options.length], input: { stream: 'fixture', seq: 1, clientId: 'connection' } })],
   // Strict machine ids exclude the array brackets in a nested fixture path.
   [MachineId, (_opts, path) => path.replace(/[^A-Za-z0-9._-]/g, '_') || 'machine-id'],
   // The HTTP(S) destination uses a custom refine, rather than Zod's URL check.

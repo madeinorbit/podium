@@ -2,7 +2,6 @@ import { SessionIdField } from '@podium/model'
 import { z } from 'zod'
 
 /** End-to-end receipts: only the daemon's native byte boundary acknowledges input. */
-export const CAP_TERMINAL_INPUT_RECEIPTS_V1 = 'terminal.input.receipts.v1'
 export const TerminalInputReceipt = z.object({
   stream: z.string().min(1).max(128),
   seq: z.number().int().positive().safe(),
@@ -17,13 +16,13 @@ export const TerminalInputResultMessage = z.object({
   type: z.literal('terminalInputResult'),
   sessionId: SessionIdField,
   input: TerminalInputReceipt,
-  outcome: z.enum(['accepted', 'retry', 'rejected', 'legacy']),
+  outcome: z.enum(['accepted', 'retry', 'rejected']),
 })
 export type TerminalInputResultMessage = z.infer<typeof TerminalInputResultMessage>
 export const DaemonTerminalInputResultMessage = TerminalInputResultMessage.extend({
   clientId: z.string().min(1).max(4096),
 })
-export type TerminalInputSendOutcome = 'sent' | 'retry' | 'rejected' | 'legacy'
+export type TerminalInputSendOutcome = 'sent' | 'retry' | 'rejected'
 
 /** Per live daemon session. Never evict a watermark and risk retyping old bytes. */
 export class TerminalInputReceipts {

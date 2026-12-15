@@ -52,7 +52,6 @@ import {
   type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
-  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TOPICS_V1,
   type ClientMessage,
   type PresenceRoomClientMessage,
@@ -470,9 +469,6 @@ export class ClientMux {
         wireVersion: conn.wireVersion,
         clientId: conn.id,
         caps: [
-          ...(conn.caps.has(CAP_TERMINAL_INPUT_RECEIPTS_V1)
-            ? [CAP_TERMINAL_INPUT_RECEIPTS_V1]
-            : []),
           ...(conn.caps.has(CAP_TERMINAL_INPUT_BINARY_V1) ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
           ...(conn.caps.has(CAP_TOPICS_V1) ? [CAP_TOPICS_V1] : []),
         ],

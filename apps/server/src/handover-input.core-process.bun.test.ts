@@ -11,7 +11,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
-  CAP_TERMINAL_INPUT_RECEIPTS_V1,
 } from '@podium/protocol'
 import WebSocket from 'ws'
 import {
@@ -44,7 +43,7 @@ test('input survives deploy, client-before-daemon reconnect and machine death wi
   try {
     for (const [index, driver] of rig.drivers.entries()) {
       const { daemon, client } = driver
-      daemon.extraCaps = [CAP_TERMINAL_INPUT_BINARY_V1, CAP_TERMINAL_INPUT_RECEIPTS_V1]
+      daemon.extraCaps = [CAP_TERMINAL_INPUT_BINARY_V1]
       daemon.onPtyInput = (sessionId, bytes) => {
         const token = Buffer.from(bytes).toString()
         received.set(token, (received.get(token) ?? 0) + 1)

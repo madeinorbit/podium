@@ -26,11 +26,7 @@ export function dispatchNativeInputBytes(
 ): void {
   if (bytes.byteLength === 0) return
   const receipt = metadata.input
-  if (!receipt) {
-    writeNativeInput(ctx, metadata, bytes)
-    return
-  }
-  if (!receipt.clientId) return
+  if (!receipt?.clientId) return
   const session = ctx.sessions.get(metadata.sessionId)
   const outcome =
     session?.inputReceipts.receive(receipt, () => writeNativeInput(ctx, metadata, bytes)) ?? 'retry'

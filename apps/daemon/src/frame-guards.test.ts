@@ -127,6 +127,7 @@ describe('daemon frame guards', () => {
 
 it('isolates a quarantined session from unrelated control frames and binary input', () => {
   const ctx = context()
+  ctx.send = vi.fn()
   ctx.bindingStore.isQuarantined = (id) => id === 'quarantined'
   const write = vi.fn()
   attachTestTerminal(ctx, asSessionId('good'), {
@@ -143,7 +144,7 @@ it('isolates a quarantined session from unrelated control frames and binary inpu
   // A kill for the unconfirmed binding must never reach the process handler.
   guard.receive(Buffer.from(JSON.stringify({ type: 'kill', sessionId: 'quarantined' })))
   guard.receiveBinaryInput(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('quarantined'), inputOrigin: 'human' },
+    { v: 1, type: 'ptyInput', sessionId: asSessionId('quarantined'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
     Buffer.from('x'),
   )
   const reply = { type: 'agentRelayResult', requestId: 'unrelated', ok: true, result: null }
@@ -151,7 +152,7 @@ it('isolates a quarantined session from unrelated control frames and binary inpu
   expect(ctx.agentRelayHub.onResult).toHaveBeenCalledWith(reply)
   expect(write).not.toHaveBeenCalled()
   guard.receiveBinaryInput(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('good'), inputOrigin: 'human' },
+    { v: 1, type: 'ptyInput', sessionId: asSessionId('good'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
     Buffer.from('y'),
   )
   expect(write).toHaveBeenCalledWith(Buffer.from('y'))

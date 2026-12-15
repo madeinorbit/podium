@@ -2,7 +2,6 @@ import { addSink } from '@podium/logger'
 import { asMachineId, asSessionId } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
-  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
   ClientPtyInputMetadata,
@@ -88,6 +87,14 @@ function setup() {
 const b64 = (s: string): string => btoa(s)
 const b64Bytes = (...bytes: number[]): string => btoa(String.fromCharCode(...bytes))
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)
+const inputAttached = (socket: FakeSocket, controllerId = 'c0') => socket.recv({ type: 'attached', sessionId: asSessionId('s1'), controllerId, geometry: { cols: 80, rows: 24 }, epoch: 1 })
+const acceptInputs = (socket: FakeSocket | BinaryInputSocket) => {
+  const messages = socket instanceof BinaryInputSocket
+    ? socket.binarySent.map((frame) => decodeBinaryEnvelope(frame, ClientPtyInputMetadata).metadata)
+    : socket.parsed().filter((msg) => msg.type === 'input')
+  for (const msg of messages) socket.recv({ type: 'terminalInputResult', sessionId: asSessionId('s1'), input: msg.input as { stream: string; seq: number }, outcome: 'accepted' })
+}
+
 
 describe('SocketHub', () => {
   it('asks /client for the cap and the wire version, never with a feed position (POD-7768)', () => {
@@ -146,7 +153,7 @@ describe('SocketHub', () => {
       type: 'hello',
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: ['topics.v1', 'sync.http.v1', CAP_TERMINAL_INPUT_RECEIPTS_V1],
+      caps: ['topics.v1', 'sync.http.v1'],
       wireVersion: CLIENT_WIRE_VERSION,
       wireVersionMin: MIN_CLIENT_WIRE_VERSION,
     })
@@ -206,22 +213,24 @@ describe('SocketHub', () => {
       clientId: 'c0',
       caps: [CAP_TERMINAL_INPUT_BINARY_V1],
     })
+    inputAttached(sock)
     const inputs = [beforeAck, '\u0000\u001b[200~é💩', 'paste\nblock', '\r']
-    for (const input of inputs.slice(1)) conn.sendInput(input)
+    acceptInputs(sock)
+    for (const input of inputs.slice(1)) { conn.sendInput(input); acceptInputs(sock) }
 
     expect(sock.binarySent).toHaveLength(inputs.length)
     const decoded = sock.binarySent.map((frame) =>
       decodeBinaryEnvelope(frame, ClientPtyInputMetadata),
     )
     expect(decoded.map(({ metadata }) => metadata)).toEqual(
-      inputs.map(() => ({ v: 1, type: 'ptyInput', sessionId: 's1' })),
+      inputs.map(() => ({ v: 1, type: 'ptyInput', sessionId: 's1', input: expect.any(Object) })),
     )
     expect(decoded.map(({ payload }) => Array.from(payload))).toEqual(
       inputs.map((input) => Array.from(utf8(input))),
     )
   })
 
-  it('keeps JSON/base64 input when an old server omits the welcome caps', () => {
+  it('keeps receipts in JSON/base64 input when binary transport is unavailable', () => {
     const sock = new BinaryInputSocket()
     const hub = new SocketHub({
       url: 'ws://x',
@@ -232,6 +241,7 @@ describe('SocketHub', () => {
     sock.open()
     sock.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0' })
 
+    inputAttached(sock)
     const input = '\u001b[1;5Dé'
     conn.sendInput(input)
     expect(sock.binarySent).toHaveLength(0)
@@ -239,6 +249,7 @@ describe('SocketHub', () => {
       type: 'input',
       sessionId: 's1',
       data: b64Bytes(...utf8(input)),
+      input: expect.any(Object),
     })
   })
 
@@ -497,6 +508,7 @@ describe('SessionConnection (hub-backed)', () => {
     sock.open()
     sock.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0' })
     const conn = hub.attach(asSessionId('s1'))
+    inputAttached(sock)
     conn.sendInput('x')
     conn.sendViewportRequest({
       geometry: { cols: 120, rows: 40 },
@@ -507,7 +519,7 @@ describe('SessionConnection (hub-backed)', () => {
     conn.requestControl()
     conn.redraw()
     const sent = sock.parsed()
-    expect(sent).toContainEqual({ type: 'input', sessionId: 's1', data: b64('x') })
+    expect(sent).toContainEqual({ type: 'input', sessionId: 's1', data: b64('x'), input: expect.any(Object) })
     // No `seq`: one ordered socket needs no watermark (POD-3190 rev 3).
     expect(sent).toContainEqual({
       type: 'viewportRequest',
@@ -1123,56 +1135,13 @@ describe('reattach + offline input queue', () => {
     sockets[1]?.open()
     expect(sockets[1]?.parsed().some((m) => m.type === 'input')).toBe(false)
     sockets[1]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c1' })
+    inputAttached(sockets[1]!, 'c1')
+    acceptInputs(sockets[1]!)
     const inputs = sockets[1]?.parsed().filter((m) => m.type === 'input')
     expect(inputs).toEqual([
-      { type: 'input', sessionId: 's1', data: b64('a') },
-      { type: 'input', sessionId: 's1', data: b64('b') },
+      { type: 'input', sessionId: 's1', data: b64('a'), input: expect.any(Object) },
+      { type: 'input', sessionId: 's1', data: b64('b'), input: expect.any(Object) },
     ])
-  })
-
-  it('waits for the new welcome before encoding queued input after reconnect', () => {
-    vi.useFakeTimers()
-    const sockets: BinaryInputSocket[] = []
-    const hub = new SocketHub({
-      url: 'ws://x',
-      makeSocket: () => {
-        const socket = new BinaryInputSocket()
-        sockets.push(socket)
-        return socket
-      },
-    })
-    hub.connect()
-    sockets[0]?.open()
-    const conn = hub.attach(asSessionId('s1'))
-    sockets[0]?.recv({
-      type: 'welcome',
-      kindTokens: {},
-      clientId: 'c0',
-      caps: [CAP_TERMINAL_INPUT_BINARY_V1],
-    })
-    conn.sendInput('first')
-    expect(sockets[0]?.binarySent).toHaveLength(1)
-
-    sockets[0]?.close()
-    conn.sendInput('paste')
-    conn.sendInput('\r')
-    vi.advanceTimersByTime(30_000)
-    sockets[1]?.open()
-    expect(sockets[1]?.binarySent).toHaveLength(0)
-    expect(sockets[1]?.parsed().some((message) => message.type === 'input')).toBe(false)
-    sockets[1]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c1', caps: [] })
-    expect(sockets[1]?.parsed().filter((message) => message.type === 'input')).toEqual([
-      { type: 'input', sessionId: 's1', data: b64('paste') },
-      { type: 'input', sessionId: 's1', data: b64('\r') },
-    ])
-
-    conn.sendInput('after-downgrade')
-    expect(sockets[1]?.binarySent).toHaveLength(0)
-    expect(sockets[1]?.parsed()).toContainEqual({
-      type: 'input',
-      sessionId: 's1',
-      data: b64('after-downgrade'),
-    })
   })
 
   it('does not replay queued input after an intentional dispose', () => {
@@ -1797,7 +1766,7 @@ it('keeps receipt input through reconnect until the new attached controller ackn
       type: 'welcome',
       kindTokens: {},
       clientId,
-      caps: [CAP_TERMINAL_INPUT_RECEIPTS_V1],
+      caps: [],
     })
   const attached = (socket: FakeSocket, controllerId: string | null) =>
     socket.recv({

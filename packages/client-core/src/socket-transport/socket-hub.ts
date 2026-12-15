@@ -13,7 +13,6 @@ import {
   type ActivityFeedClientMessage,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
-  CAP_TERMINAL_INPUT_RECEIPTS_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TOPICS_V1,
   CLIENT_WIRE_VERSION,
@@ -213,7 +212,7 @@ type InputIntent = {
   data: string
   input?: TerminalInputReceipt
 }
-type InputWire = InputIntent | Uint8Array
+type InputWire = (InputIntent & { input: TerminalInputReceipt }) | Uint8Array
 
 const utf8Encoder = new TextEncoder()
 function bytesToBase64(bytes: Uint8Array): string {
@@ -497,11 +496,9 @@ export class SocketHub {
   /** Send time of each unanswered ping, oldest first. Pongs arrive in ping order. */
   private pingQueue: number[] = []
   /** Input messages typed while offline, flushed in order on reconnect. */
-  private inputReceiptMode: 'pending' | 'legacy' | 'receipts' = 'pending'
+  private inputWelcomed = false
   private readonly inputQueue = new TerminalInputQueue({
-    ready: (id) =>
-      this.connectedFlag &&
-      (this.inputReceiptMode === 'legacy' || this.connections.get(id)?._canSendInput() === true),
+    ready: (id) => this.connectedFlag && this.inputWelcomed && this.connections.get(id)?._canSendInput() === true,
     send: (msg) => this.sendRaw(this.encodeInput({ type: 'input', ...msg })),
     refused: (id) => {
       log.warn('terminal input could not be delivered', { sessionId: id })
@@ -711,8 +708,7 @@ export class SocketHub {
           CAP_SYNC_HTTP_V1,
           ...(acceptsBinaryOutput ? [CAP_TERMINAL_OUTPUT_BINARY_V1] : []),
           ...(acceptsBinaryInput ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
-          CAP_TERMINAL_INPUT_RECEIPTS_V1,
-        ],
+                ],
         // The wire version, which the server requires of every client app's
         // socket. No feed position: saved data has its own socket (POD-7768).
         wireVersion: CLIENT_WIRE_VERSION,
@@ -1597,7 +1593,7 @@ export class SocketHub {
     this.inputQueue.refuse(sessionId)
   }
 
-  private encodeInput(msg: InputIntent): InputWire {
+  private encodeInput(msg: InputIntent & { input: TerminalInputReceipt }): InputWire {
     const payload = utf8Encoder.encode(msg.data)
     if (this.inputBinaryTransport && this.inputBinaryAcknowledged) {
       const metadata: ClientPtyInputMetadata = {
@@ -1764,12 +1760,10 @@ export class SocketHub {
       this.retryNotBefore = 0
       this.evaluateHealth(true)
       this.clientIdValue = msg.clientId
-      this.inputReceiptMode = msg.caps?.includes(CAP_TERMINAL_INPUT_RECEIPTS_V1)
-        ? 'receipts'
-        : 'legacy'
+      this.inputWelcomed = true
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true
-      this.inputQueue.transport(this.inputReceiptMode)
+      this.inputQueue.transport('ready')
       if (msg.caps?.includes(CAP_TOPICS_V1) === true && msg.accountUser !== undefined) {
         this.holdAccountEvents(msg.accountUser)
       }
@@ -2006,7 +2000,7 @@ export class SocketHub {
 
   private notifyConnections(): void {
     if (!this.connectedFlag) {
-      this.inputReceiptMode = 'pending'
+      this.inputWelcomed = false
       this.inputQueue.transport('pending')
     }
     for (const c of this.connections.values()) c._notifyHubChange()

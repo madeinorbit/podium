@@ -51,6 +51,7 @@ describe('binary envelope v1', () => {
       v: 1,
       type: 'ptyInput',
       sessionId: asSessionId('session-1'),
+      input: { stream: 'fixture', seq: 1 },
     }
     const payload = Uint8Array.of(0x00, 0xff, 0x1b, 0xe2, 0x82, 0xac)
     const client = decodeEnvelope(
@@ -65,7 +66,7 @@ describe('binary envelope v1', () => {
       v: 1,
       type: 'ptyInput',
       sessionId: clientMetadata.sessionId,
-      inputOrigin: 'human',
+      inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
     }
     const daemon = decodeEnvelope(
       encodeBinaryEnvelope(daemonMetadata, payload),

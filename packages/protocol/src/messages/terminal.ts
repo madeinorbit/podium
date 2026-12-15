@@ -177,6 +177,10 @@ export const InputMessage = z.object({
    * identity is inert; the server replaces it before forwarding client input. */
   attribution: Attribution.optional(),
 })
+// Every interactive client input carries its retry identity. Programmatic
+// control input has a separate origin policy at the native boundary.
+export const ClientInputMessage = InputMessage.extend({ input: TerminalInputReceipt })
+
 // Client's requested terminal grid; controller-authoritative. Geometry shape + sessionId.
 export const ResizeMessage = z.object({
   type: z.literal('resize'),

@@ -67,7 +67,7 @@ export const ClientPtyInputMetadata = z
     v: z.literal(1),
     type: z.literal('ptyInput'),
     sessionId: SessionIdField,
-    input: TerminalInputReceipt.optional(),
+    input: TerminalInputReceipt,
   })
   .passthrough()
 export type ClientPtyInputMetadata = z.infer<typeof ClientPtyInputMetadata>
@@ -83,6 +83,7 @@ export const DaemonPtyInputMetadata = z
     attribution: Attribution.optional(),
   })
   .passthrough()
+  .refine((metadata) => metadata.inputOrigin !== 'human' || metadata.input !== undefined, { message: 'native input requires a delivery receipt' })
 export type DaemonPtyInputMetadata = z.infer<typeof DaemonPtyInputMetadata>
 
 /** Supported framing header. Plane schemas validate fields beyond this header. */

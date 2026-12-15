@@ -1,3 +1,4 @@
+import { TerminalInputQueue } from '../../../../../packages/client-core/src/socket-transport/terminal-input-queue'
 /**
  * THE LOAD DRIVER OF THE MANY-WORKSPACE HARNESS (POD-8183; design POD-8084, task 8a, DESIGN 3).
  *
@@ -41,6 +42,7 @@ import {
   machineHelloTranscript,
   PtyOutputBinaryMetadata,
   TerminalInputReceipts,
+  TerminalInputResultMessage,
   TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import {
@@ -813,6 +815,17 @@ export class FakeClient {
   onOutput: ((sessionId: string, text: string) => void) | undefined
   /** The `welcome` of the current `/client` socket acknowledged binary terminal input. */
   private binaryInput = false
+  private clientId = ''
+  private controllerId: string | null = null
+  private readonly inputQueue = new TerminalInputQueue({
+    ready: () => this.attached && this.controllerId === this.clientId,
+    refused: () => { throw new Error('terminal input refused') },
+    send: ({ data, input }) => {
+      const bytes = Buffer.from(data, 'utf8')
+      if (this.binaryInput) this.socket?.send(encodeBinaryEnvelope({ v: 1, type: 'ptyInput', sessionId: this.sessionId, input }, bytes))
+      else this.socket?.send(JSON.stringify({ type: 'input', sessionId: this.sessionId, data: bytes.toString('base64'), input }))
+    },
+  })
 
   constructor(
     private readonly workspace: ProvisionedWorkspace,
@@ -919,7 +932,15 @@ export class FakeClient {
       const text = raw.toString()
       this.countForeign(text, 'foreignRecords')
       try {
-        log.push(JSON.parse(text) as Frame)
+        const frame = JSON.parse(text) as Frame
+        if (path === '/client') {
+          if (frame.type === 'controllerChanged' || frame.type === 'attached') {
+            this.controllerId = typeof frame.controllerId === 'string' ? frame.controllerId : null
+            this.inputQueue.flush()
+          }
+          if (frame.type === 'terminalInputResult') this.inputQueue.result(TerminalInputResultMessage.parse(frame))
+        }
+        log.push(frame)
       } catch {
         // Not a frame.
       }
@@ -966,6 +987,8 @@ export class FakeClient {
       this.log.waitFor((frame): frame is Frame => frame.type === 'welcome', 20_000, clientFrom),
       closedBeforeWelcome(client),
     ])
+    this.clientId = String(welcome.clientId)
+    this.inputQueue.transport('ready')
     this.binaryInput =
       Array.isArray(welcome.caps) && welcome.caps.includes(CAP_TERMINAL_INPUT_BINARY_V1)
     if (!this.withFeed) return
@@ -984,6 +1007,7 @@ export class FakeClient {
 
   private watchClose(socket: WebSocket): void {
     socket.once('close', (code, reason) => {
+      if (socket === this.socket) this.inputQueue.transport('pending')
       this.closes.push({ code, reason: reason.toString(), at: Date.now() })
       if (this.socket === socket) this.socket = undefined
       if (this.feed === socket) this.feed = undefined
@@ -1046,6 +1070,7 @@ export class FakeClient {
         this.attachedOn = this.socket
         // Typing then shows whether control came (keystrokes not echoed are counted).
         if (this.takeControl) await this.requestControl().catch(() => undefined)
+        this.inputQueue.flush()
         return
       } catch (error) {
         // The session is bound once the daemon's held list was applied: ask again.
@@ -1092,23 +1117,7 @@ export class FakeClient {
   input(text: string): boolean {
     const socket = this.socket
     if (socket?.readyState !== WebSocket.OPEN) return false
-    const bytes = Buffer.from(text, 'utf8')
-    if (this.binaryInput) {
-      socket.send(
-        encodeBinaryEnvelope(
-          { v: 1, type: 'ptyInput', sessionId: this.sessionId } satisfies ClientPtyInputMetadata,
-          bytes,
-        ),
-      )
-    } else {
-      socket.send(
-        JSON.stringify({
-          type: 'input',
-          sessionId: this.sessionId,
-          data: bytes.toString('base64'),
-        }),
-      )
-    }
+    this.inputQueue.push(this.sessionId, text)
     return true
   }
 
@@ -1366,6 +1375,8 @@ export class FakeClient {
 
   /** Close both sockets, as a client app that is closed does; no reopen. */
   async disconnect(): Promise<void> {
+    this.inputQueue.clear()
+    this.inputQueue.transport('pending')
     this.keepOpen = false
     const sockets = [this.socket, this.feed].filter(
       (socket): socket is WebSocket => socket !== undefined && socket.readyState === WebSocket.OPEN,

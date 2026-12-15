@@ -84,6 +84,7 @@ import * as uninstall from '../messages/uninstall'
 import * as update from '../messages/update'
 import * as workflows from '../messages/workflows'
 import * as workspace from '../messages/workspace'
+import * as terminalInput from '../terminal-input'
 import * as perf from '../perf'
 import * as activityFeed from '../planes/activity-feed'
 import * as presenceRooms from '../planes/presence-rooms'
@@ -96,6 +97,7 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['approvals', approvals],
   ['model', model],
   ['binary-envelope', binaryEnvelope],
+  ['terminal-input', terminalInput],
   ['browser-open', browserOpen],
   ['desktop', desktop],
   ['client', client],

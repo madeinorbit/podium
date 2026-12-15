@@ -7,8 +7,6 @@ interface Input {
   readonly data: string
   readonly input: TerminalInputReceipt
   sentAt?: number
-  receiptSent?: boolean
-  attempts?: number
 }
 
 /** Keeps bytes until the daemon confirms them. One outstanding batch per session
@@ -17,24 +15,18 @@ export class TerminalInputQueue {
   private readonly pending: Input[] = []
   private readonly stream = randomUUID()
   private sequence = 0
-  private readonly legacySessions = new Set<SessionId>()
-  private mode: 'pending' | 'legacy' | 'receipts' = 'pending'
+  private connected = false
   private timer: ReturnType<typeof setTimeout> | undefined
 
-  constructor(
-    private readonly ports: {
-      ready(sessionId: SessionId): boolean
-      send(input: { sessionId: SessionId; data: string; input?: TerminalInputReceipt }): void
-      refused(sessionId: SessionId): void
-    },
-  ) {}
+  constructor(private readonly ports: {
+    ready(sessionId: SessionId): boolean
+    send(input: { sessionId: SessionId; data: string; input: TerminalInputReceipt }): void
+    refused(sessionId: SessionId): void
+  }) {}
 
   push(sessionId: SessionId, data: string): void {
     if (!data) return
-    if (
-      this.pending.length >= 1000 ||
-      this.pending.reduce((n, item) => n + item.data.length, 0) + data.length > 1024 * 1024
-    ) {
+    if (this.pending.length >= 1000 || this.pending.reduce((n, item) => n + item.data.length, 0) + data.length > 1024 * 1024) {
       this.ports.refused(sessionId)
       return
     }
@@ -42,9 +34,8 @@ export class TerminalInputQueue {
     this.flush()
   }
 
-  transport(mode: 'pending' | 'legacy' | 'receipts'): void {
-    this.mode = mode
-    this.legacySessions.clear()
+  transport(state: 'pending' | 'ready'): void {
+    this.connected = state === 'ready'
     for (const input of this.pending) delete input.sentAt
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
@@ -52,25 +43,10 @@ export class TerminalInputQueue {
   }
 
   result(result: TerminalInputResultMessage): void {
-    const index = this.pending.findIndex(
-      (entry) =>
-        entry.sessionId === result.sessionId &&
-        entry.input.stream === result.input.stream &&
-        entry.input.seq === result.input.seq,
-    )
+    const index = this.pending.findIndex((entry) => entry.sessionId === result.sessionId && entry.input.stream === result.input.stream && entry.input.seq === result.input.seq)
     if (index < 0) return
     if (result.outcome === 'accepted') this.pending.splice(index, 1)
-    else if (result.outcome === 'legacy' && this.pending[index]?.attempts === 1) {
-      // A definite refusal of the first attempt is safe to send once to an
-      // older daemon. After a retry, an earlier write could already have landed.
-      this.legacySessions.add(result.sessionId)
-      delete this.pending[index]?.receiptSent
-      delete this.pending[index]?.sentAt
-    } else if (result.outcome === 'rejected' || result.outcome === 'legacy') {
-      this.clear(result.sessionId)
-      this.ports.refused(result.sessionId)
-    }
-    // Retry responses wait for the same bounded timer as a lost receipt.
+    else if (result.outcome === 'rejected') this.refuse(result.sessionId)
     this.flush()
   }
 
@@ -81,53 +57,25 @@ export class TerminalInputQueue {
   }
 
   clear(sessionId?: SessionId): void {
-    if (sessionId === undefined) this.legacySessions.clear()
-    else this.legacySessions.delete(sessionId)
     for (let i = this.pending.length - 1; i >= 0; i--) {
-      if (sessionId === undefined || this.pending[i]?.sessionId === sessionId)
-        this.pending.splice(i, 1)
+      if (sessionId === undefined || this.pending[i]?.sessionId === sessionId) this.pending.splice(i, 1)
     }
-    if (this.pending.length === 0 && this.timer !== undefined) {
-      clearTimeout(this.timer)
-      this.timer = undefined
-    }
+    if (this.pending.length === 0 && this.timer !== undefined) { clearTimeout(this.timer); this.timer = undefined }
   }
 
   flush(): void {
-    if (this.mode === 'pending') return
+    if (!this.connected) return
     const seen = new Set<SessionId>()
     const now = Date.now()
     for (const entry of [...this.pending]) {
-      if (!this.pending.includes(entry)) continue
-      const reliable = this.mode === 'receipts' && !this.legacySessions.has(entry.sessionId)
-      if (reliable && seen.has(entry.sessionId)) continue
+      if (!this.pending.includes(entry) || seen.has(entry.sessionId)) continue
       seen.add(entry.sessionId)
-      if (!this.ports.ready(entry.sessionId)) continue
-      // A rolling downgrade cannot prove whether an earlier write happened.
-      // Surface it instead of replaying acknowledged-protocol bytes blindly.
-      if (!reliable && entry.receiptSent) {
-        this.clear(entry.sessionId)
-        this.ports.refused(entry.sessionId)
-        continue
-      }
-      if (entry.sentAt !== undefined && now - entry.sentAt < 1000) continue
+      if (!this.ports.ready(entry.sessionId) || (entry.sentAt !== undefined && now - entry.sentAt < 1000)) continue
       entry.sentAt = now
-      if (reliable) {
-        entry.receiptSent = true
-        entry.attempts = (entry.attempts ?? 0) + 1
-      }
-      this.ports.send({
-        sessionId: entry.sessionId,
-        data: entry.data,
-        ...(reliable ? { input: entry.input } : {}),
-      })
-      if (!reliable) this.pending.splice(this.pending.indexOf(entry), 1)
+      this.ports.send({ sessionId: entry.sessionId, data: entry.data, input: entry.input })
     }
     if (this.pending.length > 0 && this.timer === undefined) {
-      this.timer = setTimeout(() => {
-        this.timer = undefined
-        this.flush()
-      }, 250)
+      this.timer = setTimeout(() => { this.timer = undefined; this.flush() }, 250)
     }
   }
 }

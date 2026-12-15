@@ -27,6 +27,7 @@ function world(contracted: boolean, bridged: boolean) {
   const sessions = testSessions()
   sessions.ensure(sessionId).nativeRequested = true
   const ctx = {
+    send: vi.fn(),
     agentRuntime: { has: () => contracted },
     sessions,
     clientTerminals: { input },
@@ -47,7 +48,7 @@ describe.each(['base64', 'binary'] as const)('%s input frames', (transport) => {
     const keystroke = Buffer.from('x')
     if (transport === 'binary') {
       guard.receiveBinaryInput(
-        { v: 1, type: 'ptyInput', sessionId, inputOrigin: 'human' },
+        { v: 1, type: 'ptyInput', sessionId, inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
         keystroke,
       )
     } else {
@@ -56,7 +57,7 @@ describe.each(['base64', 'binary'] as const)('%s input frames', (transport) => {
           JSON.stringify({
             type: 'input',
             sessionId,
-            inputOrigin: 'human',
+            inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
             data: keystroke.toString('base64'),
           }),
         ),
@@ -81,7 +82,7 @@ describe('native host byte boundary', () => {
   ])('accepts human bytes with contract=%s and no native client', (contracted) => {
     const w = world(contracted, true)
     if (!contracted) delete w.ctx.agentRuntime
-    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
+    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } }, bytes)
     expect(w.bridge.writeBytes).toHaveBeenCalledWith(bytes)
     expect(w.input).not.toHaveBeenCalled()
     expect(w.recordInputOrigin).toHaveBeenCalledWith(sessionId, 'human')
@@ -111,23 +112,23 @@ describe('native host byte boundary', () => {
   it('requires both a native request and an accepting generation', () => {
     const w = world(true, false)
     w.ctx.sessions.get(sessionId)!.nativeRequested = false
-    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
+    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } }, bytes)
     expect(w.input).not.toHaveBeenCalled()
     expect(w.hibernationInput).not.toHaveBeenCalled()
     w.ctx.sessions.get(sessionId)!.nativeRequested = true
     w.input.mockReturnValue(false)
-    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
+    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } }, bytes)
     expect(w.recordInputOrigin).not.toHaveBeenCalled()
     expect(w.hibernationInput).not.toHaveBeenCalled()
     w.input.mockReturnValue(true)
-    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, bytes)
+    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } }, bytes)
     expect(w.input).toHaveBeenLastCalledWith(sessionId, bytes)
     expect(w.hibernationInput).toHaveBeenCalledExactlyOnceWith(sessionId)
   })
 
   it.each([true, false])('does not mark empty input typed with bridge=%s', (bridged) => {
     const w = world(true, bridged)
-    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human' }, Buffer.alloc(0))
+    dispatchNativeInputBytes(w.ctx, { sessionId, inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } }, Buffer.alloc(0))
     expect(w.bridge.writeBytes).not.toHaveBeenCalled()
     expect(w.input).not.toHaveBeenCalled()
     expect(w.hibernationInput).not.toHaveBeenCalled()

@@ -1347,7 +1347,7 @@ it('receives exact binary PTY input only when the remote handshake accepts it', 
 
   const bytes = Uint8Array.of(0x00, 0xff, 0xc3, 0x28, 0x1b)
   const frame = encodeBinaryEnvelope(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('session-binary'), inputOrigin: 'human' },
+    { v: 1, type: 'ptyInput', sessionId: asSessionId('session-binary'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
     bytes,
   )
   h.socket.binary(frame)
@@ -1355,7 +1355,7 @@ it('receives exact binary PTY input only when the remote handshake accepts it', 
   expect(h.receiveBinaryInput).toHaveBeenCalledTimes(1)
   expect(h.receiveBinaryInput.mock.calls[0]?.[0]).toMatchObject({
     sessionId: 'session-binary',
-    inputOrigin: 'human',
+    inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' },
   })
   expect(h.receiveBinaryInput.mock.calls[0]?.[1]).toEqual(bytes)
   await h.state.close()
@@ -1368,7 +1368,7 @@ it('closes only the connection for unnegotiated binary PTY input', async () => {
   h.socket.message({ ...ok, caps: [] })
   await started
   const frame = encodeBinaryEnvelope(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('session-binary'), inputOrigin: 'human' },
+    { v: 1, type: 'ptyInput', sessionId: asSessionId('session-binary'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
     Uint8Array.of(0x61),
   )
   h.socket.binary(frame)
@@ -1406,7 +1406,7 @@ it('ignores every later frame while an invalid binary socket is closing', async 
   expect(h.socket.closeCalls).toBe(1)
 
   const valid = encodeBinaryEnvelope(
-    { v: 1, type: 'ptyInput', sessionId: asSessionId('late'), inputOrigin: 'human' },
+    { v: 1, type: 'ptyInput', sessionId: asSessionId('late'), inputOrigin: 'human', input: { stream: 'fixture', seq: 1, clientId: 'fixture-connection' } },
     Uint8Array.of(0x61),
   )
   h.socket.binary(valid)

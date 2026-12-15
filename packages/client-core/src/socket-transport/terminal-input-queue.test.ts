@@ -23,7 +23,7 @@ it('waits for negotiation and attached control, then keeps one batch per session
   queue.push(A, '\r')
   expect(ports.send).not.toHaveBeenCalled()
   ports.ready.mockReturnValue(false)
-  queue.transport('receipts')
+  queue.transport('ready')
   expect(ports.send).not.toHaveBeenCalled()
   ports.ready.mockReturnValue(true)
   queue.flush()
@@ -42,7 +42,7 @@ it('waits for negotiation and attached control, then keeps one batch per session
 
 it('retries the same receipt after timeout and reconnect, and ignores foreign receipts', () => {
   const { queue, ports } = world()
-  queue.transport('receipts')
+  queue.transport('ready')
   queue.push(A, 'λ\r')
   const first = ports.send.mock.calls[0]![0]
   vi.advanceTimersByTime(1000)
@@ -50,7 +50,7 @@ it('retries the same receipt after timeout and reconnect, and ignores foreign re
   queue.transport('pending')
   vi.advanceTimersByTime(5000)
   expect(ports.send).toHaveBeenCalledTimes(2)
-  queue.transport('receipts')
+  queue.transport('ready')
   expect(ports.send.mock.calls[2]![0]).toEqual(first)
   queue.result({
     type: 'terminalInputResult',
@@ -68,33 +68,16 @@ it('retries the same receipt after timeout and reconnect, and ignores foreign re
   expect(ports.send).toHaveBeenCalledTimes(3)
 })
 
-it('surfaces refusal and capacity overflow, and never replays to a peer without deduplication', () => {
+it('surfaces explicit refusal and capacity overflow without discarding other sessions', () => {
   const { queue, ports } = world()
-  queue.transport('receipts')
+  queue.transport('ready')
   queue.push(A, 'once\r')
-  queue.transport('pending')
-  queue.transport('legacy')
-  expect(ports.send).toHaveBeenCalledTimes(1)
+  queue.push(B, 'other')
+  const first = ports.send.mock.calls[0]?.[0]
+  queue.result({ type: 'terminalInputResult', sessionId: A, input: first.input, outcome: 'rejected' })
   expect(ports.refused).toHaveBeenCalledWith(A)
-  queue.push(B, 'safe legacy')
-  expect(ports.send.mock.calls[1]![0]).toEqual({ sessionId: B, data: 'safe legacy' })
-  queue.transport('pending')
   queue.push(A, 'x'.repeat(1024 * 1024 + 1))
   expect(ports.refused).toHaveBeenCalledTimes(2)
-})
-
-it('falls back for a definite first-attempt refusal from an older daemon, but never after an uncertain write', () => {
-  const { queue, ports } = world()
-  queue.transport('receipts')
-  queue.push(A, 'old-daemon')
-  const first = ports.send.mock.calls[0]![0]
-  queue.result({ type: 'terminalInputResult', sessionId: A, input: first.input, outcome: 'legacy' })
-  expect(ports.send.mock.calls[1]![0]).toEqual({ sessionId: A, data: 'old-daemon' })
-  expect(ports.refused).not.toHaveBeenCalled()
-  queue.push(B, 'uncertain\r')
-  const other = ports.send.mock.calls[2]![0]
   vi.advanceTimersByTime(1000)
-  queue.result({ type: 'terminalInputResult', sessionId: B, input: other.input, outcome: 'legacy' })
-  expect(ports.send).toHaveBeenCalledTimes(4)
-  expect(ports.refused).toHaveBeenCalledWith(B)
+  expect(ports.send.mock.calls.at(-1)?.[0].sessionId).toBe(B)
 })

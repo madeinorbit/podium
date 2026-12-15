@@ -16,7 +16,6 @@ import type {
   HarnessDescriptorWire,
   MachineSupervisorControlMessage,
 } from '@podium/protocol'
-import { CAP_TERMINAL_INPUT_RECEIPTS_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { TRPCError } from '@trpc/server'
@@ -2392,20 +2391,15 @@ describe('disclosedBindingFacts: handoff history retirement (POD-7534)', () => {
   })
 })
 
-test('refuses receipt-bearing input while offline or on an old daemon, and forwards it only to a deduplicating peer', async () => {
+test('refuses receipt-bearing input while offline and forwards it unchanged once the daemon is attached', async () => {
   const svc = makeService()
   const sendInput = vi.fn()
   const input: DaemonPtyInputBatch = {
-    sessionId: asSessionId('s1'),
-    inputOrigin: 'human',
-    bytes: Buffer.from('once\r'),
+    sessionId: asSessionId('s1'), inputOrigin: 'human', bytes: Buffer.from('once\r'),
     input: { stream: 'client', seq: 1, clientId: 'authenticated-connection' },
   }
   expect(svc.toPtyInput(MACHINE, input)).toBe('retry')
   await svc.attach(MACHINE, { send: vi.fn(), sendInput })
-  expect(svc.toPtyInput(MACHINE, input)).toBe('legacy')
-  expect(sendInput).not.toHaveBeenCalled()
-  await svc.attach(MACHINE, { send: vi.fn(), sendInput }, [CAP_TERMINAL_INPUT_RECEIPTS_V1])
   expect(svc.toPtyInput(MACHINE, input)).toBe('sent')
   expect(sendInput).toHaveBeenCalledExactlyOnceWith(input)
 })
