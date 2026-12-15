@@ -412,7 +412,7 @@ async function startRig(): Promise<Rig> {
       },
     ],
     apis: [{ name: api.name, url: api.url }],
-    sync: { name: sync.name, url: sync.url },
+    syncs: [{ name: sync.name, url: sync.url }],
   })
   router.listen()
   const [a, b] = workspaces.map(
