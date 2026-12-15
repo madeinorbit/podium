@@ -69,6 +69,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { FINGERPRINT_SECRET_KEY } from '../fingerprint-key-import'
 import { type Vault, VaultLockedError, type VaultState } from '../modules/credentials/vault'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from '../server-mode'
+import { captureWrite } from '../sync/capture-pg'
 import type { StoredVaultKey } from './credentials'
 import type {
   GlobalQueries,
@@ -326,12 +327,13 @@ const installationMetadata = preparedGlobal((db, t) =>
 )
 
 const insertInstallationMetadataIfAbsent = preparedGlobal((db, t) =>
-  db
-    .insert(t.meta)
-    .values({ key: INSTALLATION_META_KEY, value: sql.placeholder('metadata') })
-    .onConflictDoNothing({ target: t.meta.key })
-    .returning({ key: t.meta.key })
-    .prepare(),
+  captureWrite(
+    db
+      .insert(t.meta)
+      .values({ key: INSTALLATION_META_KEY, value: sql.placeholder('metadata') })
+      .onConflictDoNothing({ target: t.meta.key })
+      .returning({ key: t.meta.key }),
+  ).prepare(),
 )
 
 const insertInstallationKeyIfAbsent = preparedGlobal((db, t) =>
