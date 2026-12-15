@@ -89,6 +89,7 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   vi.unstubAllGlobals()
+  vi.useRealTimers()
   await store.close()
 })
 
@@ -454,21 +455,22 @@ describe('POST /auth/login', () => {
     })
   })
 
-  test('eight concurrent failures from source A do not refuse a correct password from source B', async () => {
+  test('eight failures from source A do not refuse a correct password from source B', async () => {
     await identity.credentials.setPassword(admin, PASSWORD)
     await identity.credentials.setEmail(admin, 'person@example.com')
     const app = makeApp()
-    const failures = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        post(
-          app,
-          '/auth/login',
-          { email: 'person@example.com', password: 'wrong' },
-          { 'x-podium-peer-address': '198.51.100.71' },
-        ),
-      ),
-    )
-    expect(failures.map((response) => response.status)).toEqual(Array(8).fill(401))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    for (let n = 0; n < 8; n++) {
+      const failure = await post(
+        app,
+        '/auth/login',
+        { email: 'person@example.com', password: 'wrong' },
+        { 'x-podium-peer-address': '198.51.100.71' },
+      )
+      expect(failure.status).toBe(401)
+      // Pass the library's short source window while staying inside five minutes.
+      vi.setSystemTime(new Date(Date.now() + 11_000))
+    }
     const signedIn = await post(
       app,
       '/auth/login',

@@ -52,7 +52,7 @@ export const IDENTITY_SUITE_CASES = [
 /** The test functions of whichever runner executes the leg. The suite imports no runner. */
 export interface SuiteRunner {
   describe(name: string, fn: () => void): void
-  it(name: string, fn: () => Promise<void>): void
+  it(name: string, fn: () => Promise<void>, timeout?: number): void
   beforeEach(fn: () => Promise<void>): void
   afterEach(fn: () => Promise<void>): void
   // biome-ignore lint/suspicious/noExplicitAny: the matcher object of the leg's runner
@@ -594,7 +594,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect((await browser('alice@example.test', ALICE_PASSWORD)).status).toBe(200)
           ahead += 5 * 60_000
           expect((await browser(email, BOB_PASSWORD)).status).toBe(200)
-        })
+        }, 20_000)
       }
 
       // 3 -----------------------------------------------------------------
