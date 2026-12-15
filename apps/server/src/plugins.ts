@@ -11,6 +11,11 @@ import type { ServerRoleConfig } from './roles'
 import type { EntryPoint } from './workspace-edge'
 import type { WorkspaceLifecycle } from './workspace-lifecycle'
 
+/** Component liveness only; a health check never samples tenant runtime aggregates. */
+export interface ProcessComponentHealth {
+  readonly backgroundWorker: SupervisedChildState | null
+}
+
 /**
  * The build-time extension seam for the private `cloud` module
  * (docs/offline-sync-architecture.md §4, issue #157): the OSS server ships NO
@@ -47,10 +52,6 @@ import type { WorkspaceLifecycle } from './workspace-lifecycle'
  * (clients compile against it), so cloud procs mount their own endpoint via
  * `hono` instead of mutating the core router.
  */
-export interface ProcessComponentHealth {
-  readonly backgroundWorker: SupervisedChildState | null
-}
-
 export interface PodiumPluginHooks {
   /** The server's Hono app — register routes/middleware here. */
   hono: Hono

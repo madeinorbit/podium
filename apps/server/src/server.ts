@@ -458,7 +458,7 @@ export function shouldAdvertiseLocalSetupDefault(
   return opts.localSetupDefault === true && isLoopbackHost(resolveBindHost(opts, env))
 }
 
-/** Machine-readable version probe — distinct from /health (which stays plaintext "ok"). */
+/** Register the public build probe and return diagnostics for authenticated operator routes. */
 export function registerVersionRoute(
   app: Hono,
   deps: {
