@@ -487,7 +487,7 @@ export type ConflictDeclaration =
  * accepts `'n/a'`; this asks "and it may not be `'n/a'`", since a command that
  * mutates replicated state HAS a row by definition. Narrowing
  * {@link ContractConflictClass} back to {@link ConflictClass} is the whole content
- * of this interface, and it is what keeps `'n/a'` from becoming the shrug the
+ * of this type, and it is what keeps `'n/a'` from becoming the shrug the
  * absent field used to be.
  *
  * NOT KEYED ON `policy.action`, and the exception is the reason. `action` is an
@@ -498,9 +498,7 @@ export type ConflictDeclaration =
  * onto a command that has no ADR 1 row, which is a fabricated arbitration rule.
  * Each family therefore names its mutating members; see `issues/contracts.ts`.
  */
-export interface MutatingCommandContractBase extends CommandContractBase {
-  readonly conflict: ConflictClass
-}
+export type MutatingCommandContractBase = CommandContractBase & Pick<ConflictDeclaration, 'conflict'>
 export type MutatingCommandContract<
   In extends z.ZodTypeAny = z.ZodTypeAny,
   Out = unknown,
