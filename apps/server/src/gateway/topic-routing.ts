@@ -41,6 +41,7 @@ import {
   type TopicClosedReason,
   type TopicKey,
   type TopicKind,
+  type TopicPayload,
   type TopicRef,
   type TopicServerMessage,
   type TopicValueState,
@@ -49,6 +50,7 @@ import {
   topicRoutingKey,
   type VisibilityResolver,
 } from '@podium/protocol'
+import { memberMemoryBreakdown } from '../modules/hosts/member-memory'
 import type { ClientConn, ClientRegistry } from './client-registry'
 import { RateGate, realTimers, type TopicTimers } from './rate-gate'
 
@@ -523,6 +525,54 @@ export class TopicRouting {
 
   /** Hand one value frame to the socket; a refusal re-sends the newest later. */
   private deliverValue(
+    subscriberId: SubscriberId,
+    key: RoutingKey,
+    frame: TopicServerMessage,
+  ): void {
+    const ref = topicRefFromRoutingKey(key)
+    if (ref?.kind === 'machine.processes' && 'payload' in frame && frame.payload !== undefined) {
+      void this.deliverMemberProcesses(subscriberId, key, frame)
+      return
+    }
+    this.deliverPreparedValue(subscriberId, key, frame)
+  }
+
+  /** Both snapshots and coalesced updates cross this boundary, including socket retries. */
+  private async deliverMemberProcesses(
+    subscriberId: SubscriberId,
+    key: RoutingKey,
+    frame: TopicServerMessage & { payload?: unknown },
+  ): Promise<void> {
+    const conn = this.deps.clients.get(String(subscriberId))
+    const state = this.states.get(key)
+    if (!conn || !state) return
+    const value = frame.payload as TopicPayload<'machine.processes'>
+    let payload: TopicPayload<'machine.processes'> | undefined
+    try {
+      const breakdown = await memberMemoryBreakdown(value.breakdown, {
+        reachable: async (ids) => {
+          const resolver = await this.deps.prepareVisibility(
+            ids.map((id) => ({ kind: 'session', id })),
+          )
+          return new Set(ids.filter((id) => resolver.canSee(conn.principal, { kind: 'session', id })))
+        },
+      })
+      payload = { ...value, breakdown }
+    } catch (err) {
+      // A failed owner read never falls back to the unfiltered machine sample.
+      log.warn('process topic session visibility read failed', { err })
+    }
+    if (this.deps.clients.get(conn.id) !== conn || this.states.get(key) !== state ||
+      !this.deps.subscriptions.has(key, subscriberId)) return
+    if ('position' in frame && frame.position.seq !== state.seq) {
+      this.sendSnapshot(subscriberId, key)
+      return
+    }
+    const { payload: _payload, ...rest } = frame
+    this.deliverPreparedValue(subscriberId, key, { ...rest, ...(payload ? { payload } : {}) })
+  }
+
+  private deliverPreparedValue(
     subscriberId: SubscriberId,
     key: RoutingKey,
     frame: TopicServerMessage,

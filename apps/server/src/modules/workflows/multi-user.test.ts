@@ -166,6 +166,7 @@ async function makeHarness(policy: Policy) {
   const service = new WorkflowService(
     {
       store: store.workflows,
+        sessionReach: () => ({ reachable: async (ids) => new Set(ids) }),
       now: () => NOW,
       session: async (id) => SESSIONS.get(id),
       readSession: async (id) => SESSIONS.get(id),
@@ -219,6 +220,7 @@ describe('ownership resolved per pass', () => {
     const service = new WorkflowService(
       {
         store: store.workflows,
+        sessionReach: () => ({ reachable: async (ids) => new Set(ids) }),
         now: () => NOW,
         session: async (id) => SESSIONS.get(id),
         readSession: async (id) => SESSIONS.get(id),

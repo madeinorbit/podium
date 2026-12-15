@@ -1,6 +1,7 @@
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import { type CommandPrincipal, onBehalfOfUser } from './command-principal'
 import { mayReachPrivate } from './issue-authz'
+import type { SessionsRepository } from './store/sessions'
 import {
   type AsyncMachineRowSource,
   checkMachineUse,
@@ -16,6 +17,18 @@ export function isPrivateOwner(
   owner: UserId | null | undefined,
 ): boolean {
   return mayReachPrivate(human, { id: 'session', owner })
+}
+
+/** The SessionReach batch rule, also used by views outside the derived query builder. */
+export async function ownedSessionIds(
+  sessions: Pick<SessionsRepository, 'getSessions'>,
+  owner: UserId | null,
+  sessionIds: readonly SessionId[],
+): Promise<ReadonlySet<SessionId>> {
+  const unique = [...new Set(sessionIds)]
+  if (owner === null || unique.length === 0) return new Set()
+  const rows = await sessions.getSessions(unique)
+  return new Set(unique.filter((id) => isPrivateOwner(owner, rows.get(id)?.ownerUserId)))
 }
 
 export interface PrivateResourceDeps {

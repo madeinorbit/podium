@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type { ApiServices } from '../api-services'
 import type { Capability } from '../issue-authz'
 import {
-  isPrivateOwner,
+  ownedSessionIds,
   type PrivateResourceAccess,
   privateResourceAccess,
 } from '../private-resources'
@@ -484,14 +484,8 @@ export const sessionReachOf = (
 ): SessionReach => ({
   owner: state.caller.userId,
   reaches: async (sessionId) => await state.privateAccess.ownsSession(sessionId),
-  reachable: async (sessionIds) => {
-    const unique = [...new Set(sessionIds)]
-    if (unique.length === 0) return new Set()
-    const rows = await state.store.sessions.getSessions(unique)
-    return new Set(
-      unique.filter((id) => isPrivateOwner(state.caller.userId, rows.get(id)?.ownerUserId)),
-    )
-  },
+  reachable: async (sessionIds) =>
+    await ownedSessionIds(state.store.sessions, state.caller.userId, sessionIds),
 })
 
 /**

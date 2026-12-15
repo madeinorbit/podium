@@ -17,6 +17,7 @@ import {
 import { z } from 'zod'
 import type { FamilyState, SessionReach } from '../derived-family'
 import { defineReachQuery } from '../query-table'
+import { memberMemoryBreakdown } from '../hosts/member-memory'
 import { MachineQueryRefused } from './refusal'
 
 const q = defineReachQuery<FamilyState>()
@@ -44,13 +45,7 @@ const MEMBER_ANSWER_CUTS: Readonly<
   Record<string, (answer: unknown, reach: SessionReach) => Promise<unknown>>
 > = {
   [MACHINE_QUERY_KINDS.hostMemoryBreakdown.kind]: async (answer, reach) => {
-    const breakdown = answer as HostMemoryBreakdown
-    const reachable = await reach.reachable(breakdown.agents.map((agent) => agent.sessionId))
-    const kept = breakdown.agents.filter((agent) => reachable.has(agent.sessionId))
-    const cutBytes = breakdown.agents
-      .filter((agent) => !reachable.has(agent.sessionId))
-      .reduce((sum, agent) => sum + agent.bytes, 0)
-    return { ...breakdown, agents: kept, otherBytes: breakdown.otherBytes + cutBytes }
+    return await memberMemoryBreakdown(answer as HostMemoryBreakdown, reach)
   },
 }
 

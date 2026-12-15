@@ -4,6 +4,7 @@ import {
   type AgentProfileWire,
   asIssueId,
   asMachineId,
+  asSessionId,
   asUserId,
   type IssueId,
   type MachineId,
@@ -25,6 +26,7 @@ import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import type { Capability } from '../../issue-authz'
+import type { SessionReach } from '../derived-family'
 import type { IssueRow } from '../../store/types'
 import type {
   WorkflowActor,
@@ -119,6 +121,8 @@ type IssueInfo = Pick<IssueRow, 'worktreePath'>
 export interface WorkflowServiceDeps {
   store: WorkflowsRepository
   now(): string
+  /** Required at composition: workflow access, including admin, never grants private session reach. */
+  sessionReach(caller: WorkflowCaller): Pick<SessionReach, 'reachable'>
   /** The CALLER's own session, while it runs: its row, with a status that is neither exited
    *  nor hibernated (POD-8187: an api process holds no session); any other session is
    *  {@link readSession}. */
@@ -314,11 +318,15 @@ export class WorkflowService implements WorkflowEngine {
    *  body reads is a parameter a future caller will believe is honoured. */
   async bindings(caller: WorkflowCaller) {
     const all = await this.deps.store.listBindings()
-    return this.access.visibleBindings(
+    const visible = await this.access.visibleBindings(
       caller,
       all,
       await this.access.ownershipFor(this.access.bindingEntities(all)),
     )
+    const reachable = await this.deps.sessionReach(caller).reachable(
+      visible.filter((binding) => binding.targetKind === 'session').map((binding) => asSessionId(binding.targetId)),
+    )
+    return visible.filter((binding) => binding.targetKind !== 'session' || reachable.has(asSessionId(binding.targetId)))
   }
 
   /**
@@ -407,7 +415,7 @@ export class WorkflowService implements WorkflowEngine {
       const run = await this.toRun(live)
       const ownership = await this.access.ownershipFor(this.access.runEntities([run]))
       return this.access.canSeeRun(caller, run, ownership, await this.access.callerSession(caller))
-        ? [run]
+        ? await this.memberRuns(caller, [run])
         : []
     }
     if (input.includeTerminal) return await this.runHistoryPage(input, caller)
@@ -443,12 +451,34 @@ export class WorkflowService implements WorkflowEngine {
     caller: WorkflowCaller,
   ): Promise<WorkflowRunWire[]> {
     const runs = await Promise.all(rows.map(async (row) => await this.toRun(row)))
-    return this.access.visibleRuns(
+    const visible = this.access.visibleRuns(
       caller,
       runs,
       await this.access.ownershipFor(this.access.runEntities(runs)),
       await this.access.callerSession(caller),
     )
+    return await this.memberRuns(caller, visible)
+  }
+
+  /** Keep required session pointers private, and remove optional pointers to other members. */
+  private async memberRuns(caller: WorkflowCaller, runs: readonly WorkflowRunWire[]): Promise<WorkflowRunWire[]> {
+    const ids = runs.flatMap((run) => [
+      run.coordinatorSessionId,
+      ...(run.subjectKind === 'session' ? [asSessionId(run.subjectId)] : []),
+      ...run.steps.flatMap((step) => step.assignedSessionId ? [step.assignedSessionId] : []),
+      ...run.history.flatMap((event) => event.actorKind === 'session' && event.actorId ? [asSessionId(event.actorId)] : []),
+    ])
+    const reachable = await this.deps.sessionReach(caller).reachable(ids)
+    return runs.filter((run) => reachable.has(run.coordinatorSessionId) &&
+      (run.subjectKind !== 'session' || reachable.has(asSessionId(run.subjectId)))).map((run) => ({
+        ...run,
+        steps: run.steps.map((step) => step.assignedSessionId !== null && !reachable.has(step.assignedSessionId)
+          ? { ...step, assignedSessionId: null, observation: null }
+          : step),
+        history: run.history.map((event) => event.actorKind === 'session' && event.actorId !== null && !reachable.has(asSessionId(event.actorId))
+          ? { ...event, actorId: null }
+          : event),
+      }))
   }
 
   async assertRevisionMatchesStart(
@@ -712,7 +742,9 @@ export class WorkflowService implements WorkflowEngine {
   }
 
   async status(input: { runId?: string | undefined }, caller: WorkflowCaller) {
-    return await this.runFor(caller, input.runId)
+    const run = (await this.memberRuns(caller, [await this.runFor(caller, input.runId)]))[0]
+    if (!run) throw new WorkflowRefusal('not-found', NO_RUN)
+    return run
   }
 
   async prime(caller: WorkflowCaller): Promise<string> {

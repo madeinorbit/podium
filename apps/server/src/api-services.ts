@@ -1,3 +1,4 @@
+import { ownedSessionIds } from './private-resources'
 /**
  * THE SERVICES A REQUEST MAY REACH (design "API without session objects", POD-8105, section
  * 3.1). Database only: every member reads and writes rows, creates a machine command or asks a
@@ -1502,6 +1503,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     {
       store: store.workflows,
       now: () => new Date(now()).toISOString(),
+      sessionReach: (caller) => ({
+        reachable: async (ids) => await ownedSessionIds(
+          store.sessions, caller.principal ? onBehalfOfUser(caller.principal) : null, ids,
+        ),
+      }),
       // The caller's own session, from its row (POD-8187): a calling agent runs, so its row's
       // status is not exited; the check reads the row as it reads a parked session.
       session: async (sessionId) => {
