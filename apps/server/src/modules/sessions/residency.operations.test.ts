@@ -53,6 +53,7 @@ function foreignFrames(sessionId: SessionId, durableLabel: string, requestId: st
     cursor: { segmentId: 'foreign-segment', components: { seq: 1 } },
   }
   return {
+    terminalInputResult: { type: 'terminalInputResult', sessionId, clientId: 'foreign-connection', input: { stream: 'foreign-device', seq: 1 }, outcome: 'accepted' },
     driverSelected: { type: 'driverSelected', sessionId, driverId: 'foreign-driver' },
     geometryApplied: {
       type: 'geometryApplied',
