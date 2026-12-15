@@ -424,6 +424,50 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(await f.saved()).toMatchObject({ storedBlobBytes: 48, acceptedUploadBytes: 0 })
   })
 
+  it('accepts a 100-byte upload at a 100-byte quota when measurement finishes before put returns', async () => {
+    const f = await fixture()
+    // Isolate blob admission from Postgres's separate estimate of row storage.
+    const rows = vi.spyOn(WorkspaceUsageStatements.prototype, 'measureRows').mockResolvedValue(0)
+    let visible!: () => void
+    let finish!: () => void
+    const written = new Promise<void>((resolve) => {
+      visible = resolve
+    })
+    const held = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const key = blobKey('artifacts/visible-before-return')
+    const files: BlobStore = {
+      ...f.files,
+      put: async (...args) => {
+        const result = await f.files.put(...args)
+        visible()
+        await held
+        return result
+      },
+    }
+    const upload = putUpload(
+      files,
+      storedByteUploads(WS, f.lifecycle, async () => ({ storedBytes: 100 })),
+      key,
+      new Uint8Array(100),
+      { durable: false },
+    )
+    try {
+      await written
+      await f.run()
+      expect(await f.saved()).toMatchObject({ storedBlobBytes: 100, acceptedUploadBytes: 0 })
+    } finally {
+      finish()
+      rows.mockRestore()
+    }
+    await expect(upload).resolves.toMatchObject({ size: 100 })
+    expect(await f.files.head(key)).toMatchObject({ size: 100 })
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(100)
+    await f.lifecycle.releaseUploadBytes(WS, 100, [key])
+    expect((await f.lifecycle.usageOf(WS)).storedBytes).toBe(0)
+  })
+
   it.each([
     1, 1000,
   ])('retains an in-flight upload across measurement with page limit %i', async (maxItems) => {
