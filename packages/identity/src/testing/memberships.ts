@@ -12,6 +12,8 @@
  * in a hosted workspace.
  */
 import { buildIdentity } from '../core'
+import { saveInvitation } from '../expiry'
+import { createMembershipEngine } from '../membership/engine'
 import type { Runtime } from '../runtime'
 import { sha256Hex } from '../secrets'
 import {
@@ -47,6 +49,7 @@ export const MEMBERSHIP_SUITE_CASES = [
   'accountOfActiveMember names the account of an active member and of nobody else',
   'a support grant admits its staff account until it expires or is ended, holds no seat on the roster, and only the grant operations change it',
   'a removed member id cannot be invited to another address or an unbound invitation',
+  'an invitation issued before the identity reuse guard cannot restore or retarget a used identity',
 ] as const
 
 const WORKSPACE = 'local'
@@ -672,9 +675,10 @@ export function membershipCases(context: MembershipCasesContext): void {
       const invitations = await opened.stored('invitation', 'token_hash')
 
       expect(
-        await refusedWith(() =>
-          invite({ memberId: bob.memberId, email: 'mallory@example.test' }),
-        ),
+        await refusedWith(() => invite({ memberId: bob.memberId, email: 'mallory@example.test' })),
+      ).toBe('not-allowed')
+      expect(
+        await refusedWith(() => invite({ memberId: bob.memberId, email: 'bob@example.test' })),
       ).toBe('not-allowed')
       expect(
         await refusedWith(() =>
@@ -702,21 +706,76 @@ export function membershipCases(context: MembershipCasesContext): void {
       await aliceUnchanged()
     })
 
+    test(15, async () => {
+      const bob = await join()
+      await workspace.memberships.remove({ actor: asAlice(), memberId: bob.memberId })
+      const removed = await rowOf(bob.memberId)
+
+      // Recreate a rebind link issued by the old code, including its authority revision.
+      const oldEngine = createMembershipEngine(runtime)
+      const token = 'pre-fix-rebind-token'
+      const now = clock()
+      await oldEngine.change(WORKSPACE, async () => {
+        await oldEngine.write(
+          {
+            workspaceId: WORKSPACE,
+            memberId: bob.memberId,
+            accountId: null,
+            role: 'member',
+            status: 'invited',
+            invitedEmail: 'mallory@example.test',
+            createdBy: alice.memberId,
+          },
+          'update',
+          asAlice(),
+        )
+        await saveInvitation(runtime, {
+          id: 'pre-fix-rebind-invitation',
+          workspaceId: WORKSPACE,
+          memberId: bob.memberId,
+          tokenHash: sha256Hex(token),
+          email: 'mallory@example.test',
+          expiresAt: new Date(now.getTime() + DAY),
+          createdBy: alice.memberId,
+          now,
+        })
+      })
+      const before = await viewOf(bob.memberId)
+      const consumed = await opened.stored('invitation', 'consumed_at')
+      expect(await refusedWith(() => workspace.memberships.inspectInvitation(token))).toBe(
+        'invitation-invalid',
+      )
+      expect(
+        await refusedWith(async () =>
+          workspace.memberships.accept({
+            token,
+            account: await accountFor('Mallory', MALLORY_PASSWORD),
+          }),
+        ),
+      ).toBe('invitation-invalid')
+      expect(
+        await refusedWith(() => invite({ memberId: bob.memberId, email: 'mallory@example.test' })),
+      ).toBe('not-allowed')
+      expect(await viewOf(bob.memberId)).toEqual(before)
+      expect(await rowOf(bob.memberId)).toEqual(removed)
+      expect(await opened.stored('invitation', 'consumed_at')).toEqual(consumed)
+      await aliceUnchanged()
+    })
+
     // 18 ------------------------------------------------------------------
     test(4, async () => {
       const bob = await join()
       await workspace.memberships.remove({ actor: asAlice(), memberId: bob.memberId })
       const removed = (await rowOf(bob.memberId)) as MemberRowState
       expect(removed.state === 'active').toBe(false)
-      const count = (await workspace.memberships.list()).length
+      const countBefore = (await workspace.memberships.list()).length
 
-      // Bob is invited again onto the member he was.
-      const again = await invite({ memberId: bob.memberId, role: 'member' })
-      expect(again.membership.memberId).toBe(bob.memberId)
+      // Bob can return with a fresh identity; his removed identity keeps its history.
+      const again = await invite({ email: 'bob@example.test', role: 'member' })
+      expect(again.membership.memberId === bob.memberId).toBe(false)
       expect(again.membership.status).toBe('invited')
-      // Still no way in, and no second member.
-      expect(((await rowOf(bob.memberId)) as MemberRowState).state === 'active').toBe(false)
-      expect((await workspace.memberships.list()).length).toBe(count)
+      expect(await rowOf(bob.memberId)).toEqual(removed)
+      expect((await workspace.memberships.list()).length).toBe(countBefore + 1)
 
       const back = await workspace.memberships.accept({
         token: again.invitation.token,
@@ -725,12 +784,13 @@ export function membershipCases(context: MembershipCasesContext): void {
           ? { kind: 'new', name: 'Bob', email: 'bob@example.test', password: BOB_PASSWORD }
           : { kind: 'existing', accountId: bob.accountId },
       })
-      expect(back.memberId).toBe(bob.memberId)
-      expect((await workspace.memberships.list()).length).toBe(count)
-      const row = await rowMatches(bob.memberId)
+      expect(back.memberId).toBe(again.membership.memberId)
+      expect((await workspace.memberships.list()).length).toBe(countBefore + 1)
+      const row = await rowMatches(back.memberId)
       expect(row.state).toBe('active')
       expect(row.accountId).toBe(back.accountId)
-      expect(row.generation).toBe(removed.generation + 1)
+      expect(await rowOf(bob.memberId)).toEqual(removed)
+      const count = (await workspace.memberships.list()).length
 
       // A member row that has no membership yet (a move): the invitation binds to it.
       const moved: MemberWrite = {

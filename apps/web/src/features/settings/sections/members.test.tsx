@@ -305,7 +305,7 @@ test.each([
 test.each([
   false,
   true,
-])('a removed member gets a new invitation with copy about returning to the workspace (shared account: %s)', async (account) => {
+])('a removed member gets a fresh identity invitation when returning to the workspace (shared account: %s)', async (account) => {
   const request = mockApi({
     account,
     member: { status: 'removed', disabledAt: null },
@@ -325,7 +325,6 @@ test.each([
       expect.stringMatching(/\/invite$/),
       expect.objectContaining({
         body: JSON.stringify({
-          memberId: 'anna',
           role: 'member',
           current: '',
           sendEmail: false,

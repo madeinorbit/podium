@@ -114,7 +114,7 @@ export const MemberPerson = observer(function MemberPerson({
             ? { id: member.id }
             : action === 'invite'
               ? {
-                  memberId: member.id,
+                  ...(member.membershipStatus === 'removed' ? {} : { memberId: member.id }),
                   role: member.role,
                   current,
                   sendEmail: false,

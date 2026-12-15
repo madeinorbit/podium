@@ -77,6 +77,10 @@ const refuse = (code: MembershipRefused['code']): never => {
   throw new MembershipRefused(code)
 }
 
+/** An unclaimed invitation or move may bind an account; a used identity keeps its history. */
+const unclaimed = (row: MembershipRow): boolean =>
+  row.accountId === null && row.authorizationVersion === 0
+
 /** What the plan allows, as read before an operation's transaction. */
 type SeatLimit = { readonly allowed: number | null } | { readonly unavailable: true }
 
@@ -448,19 +452,15 @@ export function membershipOperations(
             await requireSeat(limit)
             await engine.write({ ...facts, memberId }, 'insert', input.actor)
           } else if (
-            existing.status === 'removed' ||
-            existing.status === 'invited' ||
-            (existing.status === 'disabled' && existing.accountId === null)
+            unclaimed(existing) &&
+            (existing.status === 'removed' ||
+              existing.status === 'invited' ||
+              existing.status === 'disabled')
           ) {
-            // The membership keeps its row and its member id. An invited one already holds its
-            // seat (a fresh link); a removed or disabled one takes one again.
+            // Only a never-bound identity can be addressed again, including a revoked move
+            // invitation. Returning members get a fresh id so their old history stays put.
             if (existing.status !== 'invited') await requireSeat(limit)
-            await engine.write(
-              { ...facts, memberId },
-              'update',
-              input.actor,
-              existing.authorizationVersion !== 0,
-            )
+            await engine.write({ ...facts, memberId }, 'update', input.actor, false)
           } else {
             return refuse('not-allowed')
           }
@@ -532,7 +532,7 @@ export function membershipOperations(
       const [invitation] = await invitationByHash(db()).run({ tokenHash: sha256Hex(token) })
       if (!usable(invitation, now)) return refuse('invitation-invalid')
       const row = await membership(invitation.memberId)
-      if (row?.status !== 'invited') return refuse('invitation-invalid')
+      if (row?.status !== 'invited' || !unclaimed(row)) return refuse('invitation-invalid')
       // A local account is made by accepting; a shared one may exist already.
       const needsAccount =
         localAccounts ||
@@ -556,7 +556,8 @@ export function membershipOperations(
         const consumed = await consumeInvitation(db()).run({ id: invitation.id, now })
         if (consumed.length === 0) return refuse('invitation-invalid')
         const row = await membership(invitation.memberId)
-        if (row?.status !== 'invited') return refuse('invitation-invalid')
+        // Also refuse rebind links issued before identities became non-transferable.
+        if (row?.status !== 'invited' || !unclaimed(row)) return refuse('invitation-invalid')
 
         // An invitation issued for an address is accepted only by that address.
         if (account.kind === 'new' && invitation.email !== null) {
