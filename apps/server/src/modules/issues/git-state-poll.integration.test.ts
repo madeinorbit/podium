@@ -11,6 +11,7 @@ import { expect, it, vi } from 'vitest'
 import { repoOpCommand } from '../../../../daemon/src/repo-op'
 import type { SessionStore } from '../../store'
 import { applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { withOperation } from '../../store/executor/operation-scope'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import { logStoreRecords } from '../../test-support/record-writer'
@@ -120,7 +121,11 @@ it('polls a real worktree without journaling checks, then journals each git chan
 
     for (const checkedAt of ['2026-07-20T12:05:00.000Z', '2026-07-20T12:10:00.000Z']) {
       now = checkedAt
-      const counts = await countStatements(db, () => svc.gitWorkflow.refreshGitState(id))
+      // Real ingress supplies the operation lifetime used by exact row loaders.
+      // Keep that boundary when measuring this direct service call.
+      const counts = await countStatements(db, () =>
+        withOperation(() => svc.gitWorkflow.refreshGitState(id)),
+      )
       // The database owns the facts now: placement is read around the probe,
       // then the writer revalidates the row and conditionally upserts the facts.
       // Its capture drain finds no change. No in-memory comparison is assumed.
