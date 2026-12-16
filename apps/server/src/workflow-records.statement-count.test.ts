@@ -3,6 +3,9 @@
  * constant number of statements (POD-6676, rule 8 of docs/agents/server-data.md).
  *
  * The portable feed visibility pins live in workflow-session-visibility.statement-count.test.ts.
+ * These write pins run on both store engines (POD-8944): the fixture stops the test feed, the
+ * healing polls and the local refresh, and finishes the fixture daemon's run, so the counted
+ * window holds only the write and its own delivery.
  *
  *  - A profile edit, a binding edit and a subscription toggle on `sync.submit`,
  *    against a store holding `size` others of each, read and write their one row,
@@ -22,8 +25,13 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { disposeOracles, makeOracle, type Oracle } from './modules/sessions/oracle-support'
 import { appliedReply, envelope, submit } from './modules/sync-write/outbox-test-support'
 import type { SessionStore } from './store'
+import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
-import { expectConstantStatements, type StatementPin } from './test-support/statement-count'
+import {
+  expectConstantStatements,
+  quietBackgroundWork,
+  type StatementPin,
+} from './test-support/statement-count'
 
 afterEach(() => disposeOracles())
 
@@ -104,6 +112,21 @@ async function writeFixture(size: number): Promise<WriteFixture> {
   const o = await makeOracle()
   const me = firstAdminMemberId()
   const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+  // Finish the fixture daemon's run: its unbound-process poll must not land in a write count.
+  await o.reg.gateway.routeDaemonFrame(o.machineId, {
+    type: 'bind',
+    sessionId,
+    cmd: 'bash',
+    cwd: '/p',
+    agentKind: 'shell',
+    geometry: { cols: 80, rows: 24 },
+  })
+  // The oracle's client app also holds a `/feed` socket on a test edge in this process.
+  // A writing process serves no saved data (POD-7769), and that edge's log tail, woken
+  // after each commit, ran its visibility reads inside the window on some runs and not
+  // others. The healing polls and local refresh are background too.
+  await relayFeed(o.reg).stop()
+  await quietBackgroundWork(o.reg)
   await seedWorkflows(o.store, size, me)
   for (let i = 0; i < size; i++) {
     await seedRows(
