@@ -22,7 +22,7 @@ export function createDaemonHostConfig(input: {
   connection: () => DaemonConnection | undefined
   instance: DaemonInstance
   build: DaemonBuild
-  installDir: string
+  installDir: HostRuntimeOptions['installDir']
   runtimeEventOutbox: DaemonServices['runtimeEventOutbox']
   queueDrainOutbox: DaemonServices['queueDrainOutbox']
   machineSettings: DaemonServices['machineSettings']
