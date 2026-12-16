@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { applyAllowlist, BROWSER_ENTRYPOINTS, partitionAllowlist } from './architecture-manifest'
+import {
+  applyAllowlist,
+  BROWSER_ENTRYPOINTS,
+  partitionAllowlist,
+  workspaceOf,
+} from './architecture-manifest'
 import { BOUNDARY_ALLOWLIST } from './boundary-allowlist'
 import {
   applyHarnessBoundaryAllowlist,
@@ -47,6 +52,7 @@ import {
   HARNESS_OWN_ADAPTER_RULE,
   HARNESS_VENDOR_RULE,
   harnessVendorLiterals,
+  isHarnessFixturePath,
   loadFamilyAdapterMap,
   loadHarnessOwnAdapterCtx,
   SQL_COMPILER_SITES,
@@ -165,6 +171,22 @@ describe('pool runtime boundaries', () => {
     expect(applyAllowlist(planted, allowed)).toEqual({ warnings: [], errors: planted, stale: [] })
   })
 
+  it('exempts build-tier Vite/Vitest configs and dev harnesses, but not product app code', () => {
+    const source =
+      "import { referenceState } from '@podium/client-graph/diagnostics/reference-state'\n"
+    for (const file of [
+      'apps/web/vitest.frontend-perf.config.ts',
+      'apps/web/vite.sidebar-pool-perf.config.ts',
+      'apps/web/harness/device-search.ts',
+    ]) {
+      expect(workspaceOf(file), file).toBe(file.includes('/harness/') ? 'apps/web' : 'scripts')
+      expect(checkClientGraphBoundaries(file, source), file).toEqual([])
+    }
+    expect(checkClientGraphBoundaries('apps/web/src/boot.ts', source).map((v) => v.rule)).toEqual([
+      'apps-client-graph-diagnostics',
+    ])
+  })
+
   it('has no engine value dependency in the real product pool', () => {
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -276,6 +298,26 @@ describe('console-ownership (POD-1905)', () => {
     expect(checkConsoleOwnership('apps/mobile/scripts/patch.ts', "console.log('x')")).toEqual([])
   })
 
+  it('exempts dev-harness fixtures and perf scaffolding as non-product evidence tooling', () => {
+    for (const file of [
+      'apps/web/harness/run-mode-shots.ts',
+      'apps/web/harness/device-search.ts',
+      'apps/mobile/harness/pulse-shoot.ts',
+      'apps/web/src/perf/large-state.frontend-perf.tsx',
+    ]) {
+      expect(isHarnessFixturePath(file), file).toBe(true)
+      expect(checkConsoleOwnership(file, "console.log('shot')"), file).toEqual([])
+    }
+    for (const file of [
+      'apps/web/src/harness-labels.ts',
+      'apps/mobile/src/harnessful/labels.ts',
+      'apps/web/src/perf-labels.ts',
+    ]) {
+      expect(isHarnessFixturePath(file), file).toBe(false)
+      expect(checkConsoleOwnership(file, "console.log('product')"), file).toHaveLength(1)
+    }
+  })
+
   it('does not fire on a comment naming the prohibition, or on a bare reference', () => {
     // Two mutants that must stay silent. The first is this rule documenting
     // itself; the second is restore.ts's injected stdout default, which is a
@@ -289,6 +331,79 @@ describe('console-ownership (POD-1905)', () => {
         'export function m(out: (s: string) => void = console.log): number { return 0 }',
       ),
     ).toEqual([])
+  })
+})
+
+describe('baseline triage ratchets (POD-8273)', () => {
+  it('classifies dev-harness paths narrowly and still flags lookalike product paths', () => {
+    for (const file of [
+      'apps/web/harness/device-search.ts',
+      'apps/web/harness/pool-memory.vite.ts',
+      'apps/mobile/harness/agent-setup-entry.tsx',
+      'apps/web/src/perf/large-state.frontend-perf.tsx',
+    ]) {
+      expect(isHarnessFixturePath(file), file).toBe(true)
+      expect(
+        checkManifestFile(
+          file,
+          "import { X } from '../../server/src/store'\nconst branch = kind === 'codex' ? 1 : 2\n",
+          ['codex'],
+        ),
+        file,
+      ).toEqual([])
+    }
+    for (const file of [
+      'apps/web/src/harness-labels.ts',
+      'apps/web/src/perf-labels.ts',
+      'apps/mobile/src/harnessful/x.ts',
+    ]) {
+      expect(isHarnessFixturePath(file), file).toBe(false)
+    }
+    expect(
+      checkManifestFile(
+        'apps/web/src/harness-labels.ts',
+        "import { X } from '../../server/src/store'\n",
+      ).map((v) => v.rule),
+    ).toContain('manifest-layer')
+  })
+
+  it('treats dotted Vite/Vitest configs as build tooling, not app source', () => {
+    for (const file of [
+      'apps/web/vitest.frontend-perf.config.ts',
+      'apps/web/vite.sidebar-pool-perf.config.ts',
+      'packages/web/vite.phone-stream.config.ts',
+    ]) {
+      expect(workspaceOf(file), file).toBe('scripts')
+    }
+    expect(
+      checkManifestFile(
+        'apps/web/vitest.frontend-perf.config.ts',
+        "import { dec } from '../../scripts/vite-standard-decorators'\n",
+      ),
+    ).toEqual([])
+    expect(workspaceOf('apps/web/src/perf.ts')).toBe('apps/web')
+  })
+
+  it('keeps the declared dependency edges for sync lake and client-graph settings', () => {
+    expect(
+      checkManifestFile(
+        'packages/sync/src/lake-parted.ts',
+        "import { x } from '@podium/blob-store'",
+      ).map((v) => v.rule),
+    ).not.toContain('manifest-deps')
+    expect(
+      checkManifestFile(
+        'packages/client-graph/src/models.ts',
+        "import { x } from '@podium/runtime'",
+      ).map((v) => v.rule),
+    ).not.toContain('manifest-deps')
+    // Control: an undeclared dependency still trips the closed set.
+    expect(
+      checkManifestFile(
+        'packages/client-graph/src/models.ts',
+        "import { x } from '@podium/commands'",
+      ).map((v) => v.rule),
+    ).toContain('manifest-deps')
   })
 })
 
@@ -787,6 +902,17 @@ describe('rule 9 — the Replica role is direction-locked (POD-369)', () => {
     expect(
       checkFile(test, `import { authorize } from '@podium/domain'`).map((e) => e.rule),
     ).toContain('replica-direction')
+  })
+
+  it('lets replica tests wire conformance fixtures, while product replica source stays locked', () => {
+    const test = 'packages/sync/src/replica/loader.test.ts'
+    const fixtureImport = `import { makeServer } from '../conformance/collection-server'`
+    expect(
+      checkFile(test, fixtureImport)
+        .map((e) => e.rule)
+        .filter((r) => r === 'replica-direction'),
+    ).toEqual([])
+    expect(checkFile(REPLICA, fixtureImport).map((e) => e.rule)).toContain('replica-direction')
   })
 
   it('leaves every other workspace alone', () => {
@@ -1566,6 +1692,28 @@ describe('store-transaction-port (POD-3252 rule 14)', () => {
       )
       expect(vs.map((v) => v.rule)).toEqual(['store-transaction-port'])
     }
+  })
+
+  it('exempts test fixtures and identity TransactionPort callers, but not product stores', () => {
+    for (const file of [
+      'apps/server/src/store/counted-limits.test.ts',
+      'apps/server/src/test-support/quota-history.ts',
+      'packages/identity/src/expiry.ts',
+    ]) {
+      expect(
+        checkDrizzleTransaction(
+          file,
+          `${DRIZZLE_IMPORT}await runtime.transaction(async () => 1)\n`,
+        ),
+        file,
+      ).toEqual([])
+    }
+    expect(
+      checkDrizzleTransaction(
+        'apps/server/src/store/widgets.ts',
+        `${DRIZZLE_IMPORT}await runtime.transaction(async () => 1)\n`,
+      ).map((v) => v.rule),
+    ).toEqual(['store-transaction-port'])
   })
 
   it('is quiet on the REAL repository — the control', () => {
@@ -2672,6 +2820,16 @@ describe('harness-own-adapter (POD-4530)', () => {
       checkHarnessOwnAdapter(
         'packages/harness/src/store/transcript.golden.test.ts',
         `import { codexRecordToItems } from '../adapters/codex/transcript.js'`,
+        CTX,
+      ),
+    ).toEqual([])
+  })
+
+  it('exempts named test-support helpers that wire every adapter test fixture', () => {
+    expect(
+      checkHarnessOwnAdapter(
+        'packages/harness/src/inventory/managed-install.test-support.ts',
+        `import { codexInstallFixture } from '../adapters/codex/install.test-support.js'`,
         CTX,
       ),
     ).toEqual([])
