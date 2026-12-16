@@ -76,11 +76,11 @@
     "@types/react-dom": "^19.0.0",
     "@vitest/mocker": "5.0.0-beta.6",
     "@vitest/spy": "5.0.0-beta.6",
-    "happy-dom": "^20.0.0",
+    "happy-dom": "^21.0.4",
     "lucide-react": "^1.18.0",
     "mobx": "7.0.3",
     "playwright": "^1.60.0",
-    "sharp": "^0.33.5",
+    "sharp": "^0.35.6",
     "typescript": "~6.0.3",
     "vitest": "5.0.0-beta.6",
     "workbox-build": "^7.4.1"

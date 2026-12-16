@@ -13,10 +13,10 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 464 |
+| MIT | 466 |
 | Apache-2.0 | 32 |
 | ISC | 26 |
-| BSD-3-Clause | 7 |
+| BSD-3-Clause | 8 |
 | BSD-2-Clause | 6 |
 | MPL-2.0 | 3 |
 | BlueOak-1.0.0 | 2 |
@@ -704,7 +704,7 @@ package and are omitted.
 - Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - https://github.com/marijnh/find-cluster-break#readme
 
-### @modelcontextprotocol/sdk@1.29.0
+### @modelcontextprotocol/sdk@1.32.2
 
 - License: MIT
 - Copyright (c) 2024 Anthropic, PBC
@@ -869,85 +869,85 @@ package and are omitted.
 
 - License: MIT OR Apache-2.0
 
-### @tiptap/core@3.27.3
+### @tiptap/core@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-bold@3.27.3
+### @tiptap/extension-bold@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-bubble-menu@3.27.3
+### @tiptap/extension-bubble-menu@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-code@3.27.3
+### @tiptap/extension-code@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-floating-menu@3.27.3
+### @tiptap/extension-floating-menu@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-horizontal-rule@3.27.3
+### @tiptap/extension-horizontal-rule@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-italic@3.27.3
+### @tiptap/extension-italic@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-paragraph@3.27.3
+### @tiptap/extension-paragraph@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-strike@3.27.3
+### @tiptap/extension-strike@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-text@3.27.3
+### @tiptap/extension-text@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extension-underline@3.27.3
+### @tiptap/extension-underline@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/extensions@3.27.3
+### @tiptap/extensions@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/pm@3.27.3
+### @tiptap/pm@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
 - https://tiptap.dev
 
-### @tiptap/react@3.27.3
+### @tiptap/react@3.30.5
 
 - License: MIT
 - Copyright (c) 2025, Tiptap GmbH
@@ -1140,7 +1140,7 @@ package and are omitted.
 
 - License: MIT
 
-### baseline-browser-mapping@2.10.37
+### baseline-browser-mapping@2.11.44
 
 - License: Apache-2.0
 - copyright notice that is included in or attached to the work
@@ -1158,7 +1158,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2025 Bereket Engida
 
-### body-parser@2.3.0
+### body-parser@2.4.0
 
 - License: MIT
 - Copyright (c) 2014 Jonathan Ong <me@jongleberry.com>
@@ -1170,7 +1170,7 @@ package and are omitted.
 - Copyright 2015, Dustin Diaz (the "Original Author")
 - https://github.com/bowser-js/bowser
 
-### brace-expansion@5.0.6
+### brace-expansion@5.0.11
 
 - License: MIT
 - Copyright Julian Gruber <julian@juliangruber.com>
@@ -1181,7 +1181,7 @@ package and are omitted.
 - Copyright (c) 2014-present, Jon Schlinkert.
 - https://github.com/micromatch/braces
 
-### browserslist@4.28.2
+### browserslist@4.28.7
 
 - License: MIT
 - Copyright 2014 Andrey Sitnik <andrey@sitnik.es> and other contributors
@@ -1215,7 +1215,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
 
-### caniuse-lite@1.0.30001799
+### caniuse-lite@1.0.30001834
 
 - License: CC-BY-4.0
 - copyright and certain other rights. Our licenses are
@@ -1295,7 +1295,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2015 Douglas Christopher Wilson
 
-### content-type@2.0.0
+### content-type@2.1.0
 
 - License: MIT
 - Copyright (c) 2015 Douglas Christopher Wilson
@@ -1334,7 +1334,7 @@ package and are omitted.
 - Copyright (C) 2020 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - https://github.com/marijnh/crelt#readme
 
-### cross-spawn@7.0.6
+### cross-spawn@7.1.1
 
 - License: MIT
 - Copyright (c) 2018 Made With MOXY Lda <hello@moxy.studio>
@@ -1479,7 +1479,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2014 Jonathan Ong me@jongleberry.com
 
-### electron-to-chromium@1.5.372
+### electron-to-chromium@1.5.507
 
 - License: ISC
 - Copyright 2018 Kilian Valkhof
@@ -1630,7 +1630,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2024-present Fabio Spampinato
 
-### fast-uri@3.1.2
+### fast-uri@3.1.7
 
 - License: BSD-3-Clause
 - Copyright (c) 2011-2021, Gary Court until https://github.com/garycourt/uri-js/commit/a1acf730b4bba3f1097c9f52e7d9d3aba8cdcaae
@@ -1848,6 +1848,12 @@ package and are omitted.
 - Copyright (c) 2011 Alexander Shtuchkin
 - https://github.com/pillarjs/iconv-lite
 
+### iconv-lite@0.7.3
+
+- License: MIT
+- Copyright (c) 2011 Alexander Shtuchkin
+- https://github.com/pillarjs/iconv-lite
+
 ### ignore@5.3.2
 
 - License: MIT
@@ -1864,7 +1870,7 @@ package and are omitted.
 - Copyright (c) Isaac Z. Schlueter
 - copyright notice and this permission notice appear in all copies.
 
-### ip-address@10.2.0
+### ip-address@10.3.1
 
 - License: MIT
 - Copyright (C) 2011 by Beau Gunderson
@@ -2012,7 +2018,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
 
-### js-yaml@4.2.0
+### js-yaml@4.3.2
 
 - License: MIT
 - Copyright (C) 2011-2015 by Vitaly Puzrin
@@ -2283,7 +2289,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2020 Vercel, Inc.
 
-### nanoid@3.3.12
+### nanoid@3.3.20
 
 - License: MIT
 - Copyright 2017 Andrey Sitnik <andrey@sitnik.ru>
@@ -2314,7 +2320,7 @@ package and are omitted.
 - Copyright (c) 2016 - 2020 Node Fetch Team
 - https://github.com/node-fetch/node-fetch
 
-### node-releases@2.0.47
+### node-releases@2.0.69
 
 - License: MIT
 - Copyright (c) 2017 Sergey Rubanov (https://github.com/chicoxyzzy)
@@ -2481,7 +2487,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
 
-### postcss@8.5.15
+### postcss@8.5.18
 
 - License: MIT
 - Copyright 2013 Andrey Sitnik <andrey@sitnik.es>
@@ -2560,6 +2566,11 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
+### prosemirror-model@1.25.13
+
+- License: MIT
+- Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
 ### prosemirror-schema-list@1.5.1
 
 - License: MIT
@@ -2580,12 +2591,12 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
-### prosemirror-view@1.42.0
+### prosemirror-view@1.42.3
 
 - License: MIT
 - Copyright (C) 2015-2017 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
-### proxy-addr@2.0.7
+### proxy-addr@2.0.8
 
 - License: MIT
 - Copyright (c) 2014-2016 Douglas Christopher Wilson
@@ -2604,6 +2615,12 @@ package and are omitted.
 - http://zpao.github.io/qrcode.react
 
 ### qs@6.15.2
+
+- License: BSD-3-Clause
+- Copyright (c) 2014, Nathan LaFreniere and other [contributors](https://github.com/ljharb/qs/graphs/contributors)
+- https://github.com/ljharb/qs
+
+### qs@6.17.2
 
 - License: BSD-3-Clause
 - Copyright (c) 2014, Nathan LaFreniere and other [contributors](https://github.com/ljharb/qs/graphs/contributors)
@@ -2873,7 +2890,7 @@ package and are omitted.
 - Copyright (c) 2009-2011, Mozilla Foundation and contributors
 - https://github.com/mozilla/source-map
 
-### source-map-js@1.2.1
+### source-map-js@1.2.2
 
 - License: BSD-3-Clause
 - Copyright (c) 2009-2011, Mozilla Foundation and contributors
@@ -2930,7 +2947,7 @@ package and are omitted.
 - License: MIT
 - Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
-### systeminformation@5.31.7
+### systeminformation@5.33.16
 
 - License: MIT
 - Copyright (c) 2014-2026 Sebastian Hildebrandt
@@ -3006,7 +3023,7 @@ package and are omitted.
 - COPYRIGHT HOLDERS WILL NOT BE LIABLE FOR ANY DIRECT, INDIRECT, SPECIAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF ANY USE OF THE SOFTWARE OR DOCUMENT.
 - https://www.typescriptlang.org/
 
-### undici@7.28.0
+### undici@7.30.1
 
 - License: MIT
 - Copyright (c) Matteo Collina and Undici contributors
@@ -3167,6 +3184,12 @@ package and are omitted.
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 
 ### zod@3.25.76
+
+- License: MIT
+- Copyright (c) 2025 Colin McDonnell
+- https://zod.dev
+
+### zod@4.6.7
 
 - License: MIT
 - Copyright (c) 2025 Colin McDonnell
