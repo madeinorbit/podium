@@ -1176,7 +1176,7 @@ describe('a keyed collection asked for many keys answers each as if asked alone 
   })
 
   it('the wire packs a keyed collection per holder, and fills a fetch by its bounds', () => {
-    const packed = packInstances([
+    const packed = packInstances<CollectionInstance>([
       { collection: 'session.ofIssue', args: { issueId: 'a' } },
       { collection: 'issueProjection.tree', args: { root: 'r' } },
       { collection: 'session.ofIssue', args: { issueId: 'b' } },

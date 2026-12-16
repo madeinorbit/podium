@@ -256,7 +256,8 @@ function batchRows(
   const of = sql`SELECT ${ROW_ID(db)} FROM ${ident(table)} WHERE workspace_id = ${workspace}${where} LIMIT 5000`
   return dialectOf(db) === 'pg' ? sql`ctid = ANY(ARRAY(${of}))` : sql`rowid IN (${of})`
 }
-const ROW_ID = (db: StoreDrizzle): SQL => sql.identifier(dialectOf(db) === 'pg' ? 'ctid' : 'rowid')
+const ROW_ID = (db: StoreDrizzle): SQL =>
+  sql`${sql.identifier(dialectOf(db) === 'pg' ? 'ctid' : 'rowid')}`
 
 /** One batch of a table's rows of the workspace, deleted; one row returned per row deleted. */
 const purgeBatch = preparedFamily((db, _t, table: string) => {
