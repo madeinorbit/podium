@@ -89,9 +89,19 @@ function walk(rel: string): string[] {
   return out
 }
 
+/**
+ * Test and fixture sources. `test-support/` and the sync conformance suite are
+ * fixtures, not the kernel they exercise: `LoadRecorder` simulates a device's
+ * transport (offline failures, fake latency), and the many-workspace load worker
+ * drives writes through the API pool. Skipping them must not weaken S4 on the
+ * production kernel roles (authority, replica, outbox, feed), which are still
+ * scanned below and whose real-HTTP probe below proves the call check still fires.
+ */
 const isTestFile = (rel: string): boolean =>
   /\.(test|spec|browser\.e2e|e2e)\.tsx?$/.test(rel) ||
   rel.includes('/__fixtures__/') ||
+  rel.includes('/test-support/') ||
+  rel.includes('/conformance/') ||
   rel.endsWith('/test-support.ts') ||
   rel.endsWith('/test-doubles.ts') ||
   rel.endsWith('/test-plumbing.ts')
@@ -111,7 +121,24 @@ const isTestFile = (rel: string): boolean =>
  * applied to the presence checks. It lives here once so the two cannot drift.
  */
 export function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, ' '))
+    .replace(/^\s*\/\/.*$/gm, (match) => match.replace(/[^\n]/g, ' '))
+}
+
+/**
+ * Source with comments and the CONTENTS of quoted strings blanked, keeping every
+ * character position and line number. Call-shaped tokens must be read from this:
+ * a quoted error message like `Failed to fetch (offline)` is prose, not an HTTP
+ * call. Template literals stay intact because `${fetch(...)}` is real code; a
+ * static template mention can only over-report, never hide a call.
+ */
+function withoutCommentsOrStrings(source: string): string {
+  const blank = (match: string): string =>
+    `${match[0]}${' '.repeat(Math.max(0, match.length - 2))}${match[0]}`
+  return stripComments(source)
+    .replace(/'(?:[^'\\\n]|\\.)*'/g, blank)
+    .replace(/"(?:[^"\\\n]|\\.)*"/g, blank)
 }
 
 // ---------------------------------------------------------------------------
@@ -220,29 +247,41 @@ export function nodeRoleReservedAndInert(source: string, where: string): Finding
  * `fetch` — is not a boundary violation and would pass rule 11 cleanly while baking
  * exactly the assumption D8 names.
  */
-const TRANSPORT_TOKENS: readonly { token: RegExp; why: string }[] = [
+/** Module specifiers are dependencies, so read them with quoted strings intact. */
+const TRANSPORT_MODULE_TOKENS: readonly { token: RegExp; why: string }[] = [
   { token: /@trpc\//, why: 'a tRPC dependency in the kernel is D8 S4\'s "must be tRPC" verbatim' },
-  { token: /\bnew WebSocket\b|from 'ws'/, why: 'a socket in the kernel binds it to one transport' },
-  { token: /\bfetch\s*\(/, why: 'an HTTP call in the kernel binds it to one transport' },
+  { token: /\bfrom\s+['"]ws['"]/, why: 'a socket in the kernel binds it to one transport' },
   {
-    token: /from 'node:(fs|net|http|https|dgram)'/,
+    token: /\bfrom\s+['"]node:(fs|net|http|https|dgram)['"]/,
     why: 'a host facility in the kernel binds it to one machine',
   },
+]
+
+/** Calls and constructions are code, so quoted message text cannot trigger them. */
+const TRANSPORT_CALL_TOKENS: readonly { token: RegExp; why: string }[] = [
+  { token: /\bnew WebSocket\b/, why: 'a socket in the kernel binds it to one transport' },
+  { token: /\bfetch\s*\(/, why: 'an HTTP call in the kernel binds it to one transport' },
 ]
 
 export function kernelPortsAreNeutral(source: string, where: string): Finding[] {
   const findings: Finding[] = []
   // Comments describe the retirement at length and legitimately name these words.
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-  for (const { token, why } of TRANSPORT_TOKENS) {
+  const code = stripComments(source)
+  const codeWithoutStrings = withoutCommentsOrStrings(source)
+  const report = (m: RegExpExecArray, whereAt: string, why: string): void => {
+    findings.push({
+      check: 'S4-kernel-ports-neutral',
+      where: `${where}:${lineOf(whereAt, m.index)}`,
+      detail: `${m[0]} — ${why}. A second Authority instantiation must stay possible (D8 seam proof).`,
+    })
+  }
+  for (const { token, why } of TRANSPORT_MODULE_TOKENS) {
     const m = token.exec(code)
-    if (m) {
-      findings.push({
-        check: 'S4-kernel-ports-neutral',
-        where: `${where}:${lineOf(code, m.index)}`,
-        detail: `${m[0]} — ${why}. A second Authority instantiation must stay possible (D8 seam proof).`,
-      })
-    }
+    if (m) report(m, code, why)
+  }
+  for (const { token, why } of TRANSPORT_CALL_TOKENS) {
+    const m = token.exec(codeWithoutStrings)
+    if (m) report(m, codeWithoutStrings, why)
   }
   return findings
 }
@@ -433,9 +472,29 @@ function probe(): Finding[] {
     kernelPortsAreNeutral("import WebSocket from 'ws'", '(probe)'),
   )
   expect(
+    'S4-kernel-ports-neutral/new-ws',
+    kernelPortsAreNeutral('const socket = new WebSocket(url)', '(probe)'),
+  )
+  expect(
+    'S4-kernel-ports-neutral/fetch',
+    kernelPortsAreNeutral("export async function load() { return fetch('/sync') }", '(probe)'),
+  )
+  expect(
     'S4-kernel-ports-neutral/fs',
     kernelPortsAreNeutral("import { readFileSync } from 'node:fs'", '(probe)'),
   )
+  if (
+    kernelPortsAreNeutral(
+      "throw new TypeError('Failed to fetch (the test has the device offline)')",
+      '(probe)',
+    ).length !== 0
+  ) {
+    failures.push({
+      check: 'S4-kernel-ports-neutral/string-literal',
+      where: '(probe)',
+      detail: 'an error message string was reported as an HTTP call',
+    })
+  }
   expect(
     'S5-parameterized-suite/absent',
     suiteStaysParameterized('export function describeSyncConformance() {}', '(probe)'),
