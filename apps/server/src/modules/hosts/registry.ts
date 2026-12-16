@@ -9,15 +9,9 @@ import {
   type TransportTag,
 } from '@podium/commands'
 import type { z } from 'zod'
-import type { ApiServices } from '../../api-services'
+import { type HostHandler, reclaimInventory } from './reclaim-inventory'
 
-/** Exactly what the host family reaches, named. */
-export interface HostState {
-  readonly hosts: ApiServices['hosts']
-  readonly issues: ApiServices['issues']
-}
-
-export type HostHandler<In, Out> = (state: HostState, input: In) => Out
+export type { HostHandler, HostState } from './reclaim-inventory'
 
 export interface HostCommand {
   readonly contract: AnyCommandContract
@@ -29,24 +23,7 @@ export interface HostCommand {
 export const HOST_COMMANDS_TRPC = {
   reclaimInventory: {
     contract: HOST_CONTRACTS.reclaimInventory,
-    handler: (async (state, input) => {
-      const machineId = input?.machineId
-      const inventory = await state.issues.gitWorkflow.listReclaimableWorktrees(
-        Date.now(),
-        machineId,
-      )
-      const estimate = await state.hosts.reclaimDiskEstimate(
-        inventory.allWorktreePaths,
-        inventory.reclaimableDiskPaths,
-        machineId,
-      )
-      const {
-        allWorktreePaths: _allWorktreePaths,
-        reclaimableDiskPaths: _reclaimableDiskPaths,
-        ...publicInventory
-      } = inventory
-      return { ...publicInventory, estimate }
-    }) satisfies HostHandler<
+    handler: reclaimInventory satisfies HostHandler<
       z.infer<(typeof HOST_CONTRACTS)['reclaimInventory']['input']>,
       unknown
     >,

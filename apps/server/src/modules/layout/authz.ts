@@ -13,7 +13,7 @@ import type { UserId, UserRole } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { Context } from '../../trpc'
-import { familyState } from '../derived-family'
+import { type FamilyState, familyState } from '../derived-family'
 
 export interface LayoutAuthzDeps {
   readonly principal: CommandPrincipal
@@ -50,18 +50,26 @@ export function layoutAuthzFailure(name: string, deps: LayoutAuthzDeps): TRPCErr
   })
 }
 
-/** Resolve principal + live role from a tRPC context (never from payload). */
-export async function layoutAuthzDeps(ctx: Context): Promise<LayoutAuthzDeps> {
+/** Resolve principal + live role from family state (never from payload). */
+export async function layoutAuthzDepsOf(state: FamilyState): Promise<LayoutAuthzDeps> {
   // The capability's own workspace must be this registry's, and its human a
   // member here (POD-7558).
   // From rows (POD-8187): the api services' principals and the data composition's store.
-  const state = familyState(ctx)
-  const principal = await state.services.sessionPrincipals.principalFor(ctx.capability)
+  const current = state.principal
+  const principal =
+    current.kind === 'system'
+      ? current
+      : await state.services.sessionPrincipals.principalFor(current.capability)
   const user = onBehalfOfUser(principal)
   return {
     principal,
     role: user === null ? undefined : await state.store.users.roleOf(user),
   }
+}
+
+/** Resolve principal + live role from a tRPC context (never from payload). */
+export async function layoutAuthzDeps(ctx: Context): Promise<LayoutAuthzDeps> {
+  return await layoutAuthzDepsOf(familyState(ctx))
 }
 
 /** Human the write belongs to, or null (system / no on-behalf-of). */

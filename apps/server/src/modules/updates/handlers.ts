@@ -5,12 +5,12 @@ import { buildsDiffer, isProvablyNewer, targetPlatforms } from '@podium/protocol
 import { stateDir } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'
 import { serverBuildSourceDigest, serverBuildVersion } from '../../build-version'
-import { attributionOf } from '../../command-principal'
+import { attributionOf, type CommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_CAPABILITIES } from '../../server-mode'
 import type { EffectRow } from '../../store/effects'
 import type { Context } from '../../trpc'
 import type { UpdateBackupStore } from '../../update-backup-control'
-import { familyState } from '../derived-family'
+import { type FamilyState, familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
 import { localRefreshOf } from '../local-refresh'
 import type { OperationsModule } from '../operations'
@@ -52,9 +52,11 @@ import {
 
 const log = createLogger('server:updates')
 
-export function serverPlacementOf(ctx: Context): ServerPlacement {
-  if (!ctx.serverPlacement) throw new Error('Server placement is not configured for updates')
-  return ctx.serverPlacement
+export function serverPlacementOf(request: {
+  serverPlacement?: Context['serverPlacement']
+}): ServerPlacement {
+  if (!request.serverPlacement) throw new Error('Server placement is not configured for updates')
+  return request.serverPlacement
 }
 
 const IN_FLIGHT: ReadonlySet<ConvergenceState> = new Set(['granted', 'downloading', 'restarting'])
@@ -393,33 +395,37 @@ export interface UpdateStartPorts {
   readonly updatePreparation?: Context['updatePreparation']
 }
 
-/** A request's update ports, read off its tRPC context. */
-export function updateStartPortsOf(ctx: Context): UpdateStartPorts {
-  const state = familyState(ctx)
-  const rollout = updateRolloutOf(ctx)
+/** A request's update ports, read off family state. */
+export function updateStartPortsOfState(state: FamilyState): UpdateStartPorts {
+  const rollout = updateRolloutOf(state)
   return {
     updates: rollout.updates,
     operations: rollout.operations,
-    store: ctx.updateBackup ?? state.store,
-    serverPlacement: serverPlacementOf(ctx),
-    ...(ctx.serverInstallKind ? { serverInstallKind: ctx.serverInstallKind } : {}),
-    ...(ctx.desktopSupervised ? { desktopSupervised: true } : {}),
-    ...(ctx.servedWebDigest ? { servedWebDigest: ctx.servedWebDigest } : {}),
-    ...(ctx.servedMobileWeb ? { servedMobileWeb: ctx.servedMobileWeb } : {}),
-    ...(ctx.prepareCoordinatorUpdate
-      ? { prepareCoordinatorUpdate: ctx.prepareCoordinatorUpdate }
+    store: state.updateBackup ?? state.store,
+    serverPlacement: serverPlacementOf(state),
+    ...(state.serverInstallKind ? { serverInstallKind: state.serverInstallKind } : {}),
+    ...(state.desktopSupervised ? { desktopSupervised: true } : {}),
+    ...(state.servedWebDigest ? { servedWebDigest: state.servedWebDigest } : {}),
+    ...(state.servedMobileWeb ? { servedMobileWeb: state.servedMobileWeb } : {}),
+    ...(state.prepareCoordinatorUpdate
+      ? { prepareCoordinatorUpdate: state.prepareCoordinatorUpdate }
       : {}),
-    ...(ctx.requestCoordinatorRestart
-      ? { requestCoordinatorRestart: ctx.requestCoordinatorRestart }
+    ...(state.requestCoordinatorRestart
+      ? { requestCoordinatorRestart: state.requestCoordinatorRestart }
       : {}),
-    ...(ctx.requestWebRebuild ? { requestWebRebuild: ctx.requestWebRebuild } : {}),
-    ...(ctx.requestDestBundle ? { requestDestBundle: ctx.requestDestBundle } : {}),
-    ...(ctx.updatePreparation ? { updatePreparation: ctx.updatePreparation } : {}),
+    ...(state.requestWebRebuild ? { requestWebRebuild: state.requestWebRebuild } : {}),
+    ...(state.requestDestBundle ? { requestDestBundle: state.requestDestBundle } : {}),
+    ...(state.updatePreparation ? { updatePreparation: state.updatePreparation } : {}),
   }
 }
 
+/** A request's update ports, read off its tRPC context. */
+export function updateStartPortsOf(ctx: Context): UpdateStartPorts {
+  return updateStartPortsOfState(familyState(ctx))
+}
+
 async function contextFor(
-  ctx: Context,
+  state: FamilyState,
   extra: {
     onlyMachines?: readonly string[]
     retryOf?: string
@@ -427,7 +433,7 @@ async function contextFor(
   } = {},
   options: { includeDatabaseSnapshot?: boolean } = {},
 ): Promise<UpdateOperationContext> {
-  return await contextFromPorts(updateStartPortsOf(ctx), extra, options)
+  return await contextFromPorts(updateStartPortsOfState(state), extra, options)
 }
 
 async function contextFromPorts(
@@ -615,8 +621,8 @@ export function missingTargetReason(channel: UpdateChannel, failureDetail?: stri
  * them. Asked first, so a member's refusal says nothing about which updates
  * exist.
  */
-export function assertMayUpdate(ctx: Context): void {
-  if (ctx.principal?.kind === 'user' && ctx.capability.role === 'admin') return
+export function assertMayUpdate(request: { principal?: CommandPrincipal }): void {
+  if (request.principal?.kind === 'user' && request.principal.capability.role === 'admin') return
   throw new TRPCError({
     code: 'FORBIDDEN',
     message: 'Only an administrator can update Podium.',
@@ -628,8 +634,8 @@ export function assertMayUpdate(ctx: Context): void {
  * c; POD-8408): a hosted installation is updated by its deployment, so the fleet's panel, a
  * check and the fleet's channel refuse there before any machine process is asked.
  */
-export function assertServerUpdatesHere(ctx: Context): void {
-  if ((familyState(ctx).capabilities ?? SELF_HOSTED_CAPABILITIES).serverUpdates) return
+export function assertServerUpdatesHere(state: Pick<FamilyState, 'capabilities'>): void {
+  if ((state.capabilities ?? SELF_HOSTED_CAPABILITIES).serverUpdates) return
   throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
 }
 
@@ -637,9 +643,11 @@ export function assertServerUpdatesHere(ctx: Context): void {
  * The self-hosted server's update rollout (`update-rollout.ts`), which its installation hands to
  * the requests it serves; refused with the self-hosted-only answer where there is none.
  */
-export function updateRolloutOf(ctx: Context): UpdateRollout {
-  assertServerUpdatesHere(ctx)
-  if (ctx.updateRollout) return ctx.updateRollout
+export function updateRolloutOf(
+  state: Pick<FamilyState, 'capabilities' | 'updateRollout'>,
+): UpdateRollout {
+  assertServerUpdatesHere(state)
+  if (state.updateRollout) return state.updateRollout
   throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
 }
 
@@ -808,19 +816,19 @@ async function describeWaveDecision(
 }
 
 /** The fleet read model used by the dialog and Settings. */
-export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
-  const rollout = updateRolloutOf(ctx)
+export async function updateFleet(state: FamilyState): Promise<UpdateFleetSnapshot> {
+  const rollout = updateRolloutOf(state)
   const updates = rollout.updates
-  const fleet = await fleetSnapshot(updates, serverPlacementOf(ctx))
-  const preparation = ctx.updatePreparation?.()
+  const fleet = await fleetSnapshot(updates, serverPlacementOf(state))
+  const preparation = state.updatePreparation?.()
   const active = await rollout.operations.engine.active(LIFECYCLE_EXCLUSION_GROUP)
   // The queued version belongs to the same authority as the counts above: a dev
   // publication is not what a stable host is waiting its turn for (POD-2222).
-  const hostChannel = await updates.operationChannel(serverPlacementOf(ctx))
+  const hostChannel = await updates.operationChannel(serverPlacementOf(state))
   const queued = updates.targets.nextTarget(hostChannel)
   const target = updates.target(hostChannel)
   const startability = target
-    ? updateStartability(await planInputFrom(await contextFor(ctx)))
+    ? updateStartability(await planInputFrom(await contextFor(state)))
     : {
         startable: false as const,
         reason:
@@ -830,12 +838,12 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
   let servedWebDigest: string | undefined
   let servedMobileWeb: MobileWebIdentity | undefined
   try {
-    servedWebDigest = ctx.servedWebDigest?.()
+    servedWebDigest = state.servedWebDigest?.()
   } catch {
     servedWebDigest = undefined
   }
   try {
-    servedMobileWeb = ctx.servedMobileWeb?.()
+    servedMobileWeb = state.servedMobileWeb?.()
   } catch {
     servedMobileWeb = undefined
   }
@@ -888,9 +896,13 @@ export async function updateFleet(ctx: Context): Promise<UpdateFleetSnapshot> {
  * Starting and retrying an update are effect records (POD-6358).
  */
 /** Read policy: a non-admin sees absence, not a control they cannot use. */
-export async function releaseProposalFor(ctx: Context) {
-  if (ctx.capability.role !== 'admin') return null
-  return (await ctx.releaseProposal?.()) ?? null
+export async function releaseProposalFor(request: {
+  principal: CommandPrincipal
+  releaseProposal?: Context['releaseProposal']
+}) {
+  if (request.principal.kind === 'system' || request.principal.capability.role !== 'admin')
+    return null
+  return (await request.releaseProposal?.()) ?? null
 }
 
 /** Write policy: re-check admin grade and derive attribution from the transport. */

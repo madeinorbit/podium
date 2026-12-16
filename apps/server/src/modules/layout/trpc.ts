@@ -18,10 +18,10 @@ import {
 import type { LayoutSnapshot } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { Context } from '../../trpc'
-import { t } from '../../trpc'
-import { familyState } from '../derived-family'
+import { derivedFamilyProcedures } from '../derived-family'
 import { answerAsRoute, syncRoute } from '../write-routes/sync'
 import { layoutActor, layoutAuthzDeps, layoutAuthzFailure } from './authz'
+import { LAYOUT_QUERIES } from './queries'
 
 async function authorizeWrite(
   ctx: Context,
@@ -43,10 +43,10 @@ async function authorizeWrite(
 /** Layout procedures for the root router under the `layout` namespace. */
 export function layoutFamilyProcedures() {
   return {
-    /** Bootstrap snapshot for the calling principal (tRPC read path). */
-    get: t.procedure.query(async ({ ctx }) => {
-      const { actor } = await authorizeWrite(ctx, layoutSetContract.name)
-      return await familyState(ctx).services.layout.getSnapshot(actor)
+    ...derivedFamilyProcedures({
+      family: 'layout',
+      service: (state) => state,
+      queries: LAYOUT_QUERIES,
     }),
 
     // THIN ADAPTERS ONTO `sync.submit` (POD-6350) until POD-6359 removes them:

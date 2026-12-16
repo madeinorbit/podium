@@ -117,6 +117,25 @@ export interface FamilyState {
   readonly requestCoordinatorRestart?: Context['requestCoordinatorRestart']
   readonly handOffActivation?: Context['handOffActivation']
   /**
+   * THE UPDATE AND OPERATION PORTS. The update fleet, space preview, proposal and
+   * operation reads run only in the process that holds the update rollout (the
+   * self-hosted machine child, POD-8168); a hosted or api-only process has none
+   * and refuses or reads rows as before. Named here so the families build their
+   * reads through the query table without reaching the request context.
+   */
+  readonly updateRollout?: Context['updateRollout']
+  readonly updateBackup?: Context['updateBackup']
+  readonly serverPlacement?: Context['serverPlacement']
+  readonly serverInstallKind?: Context['serverInstallKind']
+  readonly desktopSupervised?: Context['desktopSupervised']
+  readonly servedWebDigest?: Context['servedWebDigest']
+  readonly servedMobileWeb?: Context['servedMobileWeb']
+  readonly prepareCoordinatorUpdate?: Context['prepareCoordinatorUpdate']
+  readonly requestWebRebuild?: Context['requestWebRebuild']
+  readonly requestDestBundle?: Context['requestDestBundle']
+  readonly updatePreparation?: Context['updatePreparation']
+  readonly releaseProposal?: Context['releaseProposal']
+  /**
    * PODIUM CONNECT'S PUBLISHER, for one family: `setup.complete` writes the
    * public URL and prods it so the new URL is published now rather than on the
    * publisher's 5-minute tick (POD-4640). Optional, like `readiness`: a server
@@ -438,6 +457,20 @@ export const familyState = (ctx: Context): FamilyState => ({
     ? { requestCoordinatorRestart: ctx.requestCoordinatorRestart }
     : {}),
   ...(ctx.handOffActivation ? { handOffActivation: ctx.handOffActivation } : {}),
+  ...(ctx.updateRollout ? { updateRollout: ctx.updateRollout } : {}),
+  ...(ctx.updateBackup ? { updateBackup: ctx.updateBackup } : {}),
+  ...(ctx.serverPlacement ? { serverPlacement: ctx.serverPlacement } : {}),
+  ...(ctx.serverInstallKind ? { serverInstallKind: ctx.serverInstallKind } : {}),
+  ...(ctx.desktopSupervised ? { desktopSupervised: true } : {}),
+  ...(ctx.servedWebDigest ? { servedWebDigest: ctx.servedWebDigest } : {}),
+  ...(ctx.servedMobileWeb ? { servedMobileWeb: ctx.servedMobileWeb } : {}),
+  ...(ctx.prepareCoordinatorUpdate
+    ? { prepareCoordinatorUpdate: ctx.prepareCoordinatorUpdate }
+    : {}),
+  ...(ctx.requestWebRebuild ? { requestWebRebuild: ctx.requestWebRebuild } : {}),
+  ...(ctx.requestDestBundle ? { requestDestBundle: ctx.requestDestBundle } : {}),
+  ...(ctx.updatePreparation ? { updatePreparation: ctx.updatePreparation } : {}),
+  ...(ctx.releaseProposal ? { releaseProposal: ctx.releaseProposal } : {}),
   ...(ctx.loopAccounting ? { loopAccounting: ctx.loopAccounting } : {}),
   ...(ctx.answeringProcess ? { answeringProcess: ctx.answeringProcess } : {}),
   ...(ctx.linkedLoopMinutes ? { linkedLoopMinutes: ctx.linkedLoopMinutes } : {}),

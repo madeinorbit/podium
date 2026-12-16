@@ -57,11 +57,11 @@ export const UPDATE_PLAIN_HANDLERS = {
    * want to wait a day. Rate-limited per channel inside the service, so a
    * held-down button is one feed request, not a loop.
    */
-  checkNow: async (ctx) => await updateRolloutOf(ctx).updates.checkNow(),
+  checkNow: async (ctx) => await updateRolloutOf(familyState(ctx)).updates.checkNow(),
   /** Explicit byte repair: same target and same grant machinery, equality notwithstanding. */
   repairPayload: async (ctx, input) => {
     assertMayUpdate(ctx)
-    const { updates } = updateRolloutOf(ctx)
+    const { updates } = updateRolloutOf(familyState(ctx))
     const state = familyState(ctx)
     const machineId = input?.id ? asMachineId(input.id) : state.store.hostMachine?.id
     if (!machineId)
@@ -86,7 +86,7 @@ export const UPDATE_PLAIN_HANDLERS = {
               : `Payload repair is ${outcome.result}.`,
       })
     }
-    return { outcome, fleet: await updateFleet(ctx) }
+    return { outcome, fleet: await updateFleet(familyState(ctx)) }
   },
   repairCompatibility: async (ctx) => {
     assertMayUpdate(ctx)

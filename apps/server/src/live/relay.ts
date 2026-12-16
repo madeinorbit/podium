@@ -141,7 +141,7 @@ import { createGitReader, type GitReader, resolveGitMachine } from '../modules/g
 import { ParkingFacts, type ParkingFactsSession } from '../modules/hibernation/parking-facts'
 import { memoryBreakdownRoots } from '../modules/hosts/memory-roots'
 import { MachineProcessesTopic } from '../modules/hosts/processes-topic'
-import { HOST_COMMANDS_TRPC, type HostState } from '../modules/hosts/registry'
+import { type HostState, reclaimInventory } from '../modules/hosts/reclaim-inventory'
 import type { HostsService, MemoryBreakdown } from '../modules/hosts/service'
 import {
   type CompleteInput,
@@ -3485,8 +3485,7 @@ export class SessionRegistry {
     const processReadState: HostState = { hosts, issues }
     processTopic.installReaders({
       roots: (id) => memoryBreakdownRoots(this.store, id),
-      reclaim: (id) =>
-        HOST_COMMANDS_TRPC.reclaimInventory.handler(processReadState, { machineId: id }),
+      reclaim: (id) => reclaimInventory(processReadState, { machineId: id }),
       fallback: (id) => machineQueries.ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, id, {}),
     })
     // `records.session.*` is the api services' (POD-8158); what it still does through this
