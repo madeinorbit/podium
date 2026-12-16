@@ -2,8 +2,18 @@
   "version": 1,
   "entries": [
     {
+      "id": "GHSA-5p2g-fcmc-qvqq",
+      "reason": "image-size@1.2.1: no fixed 1.x exists; used only for build-time asset sizing inside metro 0.84.4, never shipped or fed untrusted input; removed when metro moves to image-size 2.",
+      "reviewBy": "2027-01-11"
+    },
+    {
       "id": "GHSA-mrhx-c7xc-m3w5",
       "reason": "zod@3.25.76: the fix requires Zod 4, whose schema internals and error behavior change the wire schema-digest walker, golden wire fixtures and shipped schema contracts; the major migration needs separate review.",
+      "reviewBy": "2027-01-11"
+    },
+    {
+      "id": "GHSA-w3rx-r6r6-pgpr",
+      "reason": "image-size@1.2.1: no fixed 1.x exists; used only for build-time asset sizing inside metro 0.84.4, never shipped or fed untrusted input; removed when metro moves to image-size 2.",
       "reviewBy": "2027-01-11"
     }
   ]
