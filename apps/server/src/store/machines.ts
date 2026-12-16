@@ -279,6 +279,7 @@ export const MACHINE_ID_SITES: readonly string[] = [
   'machine_quota_readings.machine_id',
   // Machine reports (POD-7725).
   'machine_report_heads.machine_id',
+  'machine_report_values.machine_id',
   'machine_reports_parked.machine_id',
   'machine_setting_state.machine_id',
   'machines.id',

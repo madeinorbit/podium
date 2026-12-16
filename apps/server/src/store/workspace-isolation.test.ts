@@ -1513,6 +1513,7 @@ const machineReportsGroup: Group = {
       },
       n,
     )
+    await store.machineReports.markValuesApplied(MACHINE, 'testKind', n, [{ key: 'value', seq: n }])
     await store.gitWatch.writeList(MACHINE, n, `[{"repoPath":"/r","ref":"${tag}"}]`, n)
     await store.gitWatch.writeTip(MACHINE, '/r', 'main', `${tag}-tip`, n)
     await store.parkingFacts.write(
@@ -1529,6 +1530,13 @@ const machineReportsGroup: Group = {
     machineReports: {
       read: async ({ store }) => ({
         heads: await store.machineReports.read(MACHINE),
+        applied: await store.machineReports.valueAppliedAtOrAfter(
+          MACHINE,
+          'testKind',
+          'value',
+          1,
+          1,
+        ),
         ofKind: await store.machineReports.parkedOfKind('testKind', 10),
         all: await store.machineReports.parkedAll(10),
       }),

@@ -77,11 +77,16 @@ describe('the saved-reading tables', () => {
 
 describe('only the repository names a saved-reading table', () => {
   const root = join(__dirname, '..')
-  /** The files that may name the table: its schema, the install manifests, the repository. */
+  /**
+   * The files that may name the table: its schema, the install manifests, the repository,
+   * and the machine-id sentinel census, which names the table only to list its machine_id
+   * column (not to read or write a row).
+   */
   const ALLOWED = new Set([
     'migrations/schema.ts',
     'migrations/pg/schema.ts',
     'migrations/pg/schema-classes.ts',
+    'store/machines.ts',
     'store/retention.ts',
     'store/workspace-manifest.ts',
     'store/saved-readings.ts',

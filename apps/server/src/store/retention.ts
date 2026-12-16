@@ -104,6 +104,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'At most one row per session; it goes when the session row is purged (POD-7776).',
   ),
   machine_report_heads: bounded('One row per machine that ever stated its report history.'),
+  machine_report_values: bounded(
+    'One row per machine, report kind and value key: the last applied report receipt, updated in place (POD-8225).',
+  ),
   machine_reports_parked: bounded(
     'Reports whose apply failed, until reapplyParkedReports applies them; bounded by the failures of known report kinds.',
   ),
@@ -204,6 +207,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   schema_floor: bounded('One row, id 1: the lowest schema level allowed to serve this database.'),
   workspace_usage: bounded(
     "One latest usage measurement and upload reservation per workspace; deleted by that workspace's purge.",
+  ),
+  workspace_upload_charges: pruned(
+    'The usage.prune job deletes reserved and old measured object charges in bounded batches as storage is measured (POD-8505), and a workspace purge removes its rows.',
   ),
   workspace_state: bounded(
     'One lifecycle row per provisioned workspace; a deleted workspace keeps its tombstone to refuse reprovisioning.',

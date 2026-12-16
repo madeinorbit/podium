@@ -69,16 +69,30 @@ describe('member invitations on shared identity', () => {
       }),
     ).rejects.toThrow()
   })
-  test('reinviting a removed member preserves its id and chosen role', async () => {
+  test('reinviting a removed member refuses its old id and gives it a fresh identity', async () => {
     const bob = await identity.addMember({
       name: 'Anna',
       email: person.email,
       password: person.password,
     })
     await identity.workspace.memberships.remove({ actor: actor(), memberId: bob })
-    const { invitation } = await create({ memberId: bob, role: 'admin' })
-    expect((await links().complete({ token: invitation.token, ...person })).userId).toBe(bob)
-    expect(await store.users.get(bob)).toMatchObject({ role: 'admin', email: person.email })
+    await expect(create({ memberId: bob, role: 'admin' })).rejects.toMatchObject({
+      code: 'not-allowed',
+    })
+    const { invitation, membership } = await create({ email: person.email, role: 'admin' })
+    expect(membership.memberId).not.toBe(bob)
+    const member = await links().complete({ token: invitation.token, ...person })
+    expect(member.userId).toBe(membership.memberId)
+    expect(member.userId).not.toBe(bob)
+    expect(await store.users.get(asUserId(member.userId))).toMatchObject({
+      role: 'admin',
+      email: person.email,
+    })
+    expect(
+      (await identity.workspace.memberships.list()).find((m) => m.memberId === bob),
+    ).toMatchObject({
+      status: 'removed',
+    })
   })
   test('a tokenless account claim is refused and cannot reassign a member', async () => {
     const before = await store.users.get(firstAdminMemberId())
