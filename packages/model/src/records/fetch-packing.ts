@@ -93,9 +93,7 @@ function packGroup(instance: PackableInstance): { group: string; key: string } |
  * the same holder) become one keyed instance, in the place of the first of
  * them; every other instance goes as it is.
  */
-export function packInstances<T extends PackableInstance>(
-  instances: readonly T[],
-): T[] {
+export function packInstances<T extends PackableInstance>(instances: readonly T[]): T[] {
   const out: T[] = []
   const groups = new Map<string, { at: number; keys: string[]; seen: Set<string> }>()
   for (const instance of instances) {
@@ -118,8 +116,7 @@ export function packInstances<T extends PackableInstance>(
     group.seen.add(packed.key)
     group.keys.push(packed.key)
   }
-  for (const group of groups.values())
-    out[group.at] = { ...out[group.at]!, keys: group.keys } as T
+  for (const group of groups.values()) out[group.at] = { ...out[group.at]!, keys: group.keys } as T
   return out
 }
 

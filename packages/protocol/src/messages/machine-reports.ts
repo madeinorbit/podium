@@ -35,13 +35,6 @@ import {
 import { z } from 'zod'
 import { GitRefTipReport } from './git-watch'
 import {
-  MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
-  MachineDiagnosticReport,
-  MachineHarnessVersionReport,
-  MachineQuotaHistoryReport,
-  MachineQuotaReport,
-} from './machine-report-bodies'
-import {
   MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
   MACHINE_INVENTORY_REPORT_MAX_BYTES,
   MACHINE_MODELS_REPORT_MAX_BYTES,
@@ -54,6 +47,13 @@ import {
   MachineCommandResultReport,
   MachineCommandStartedReport,
 } from './machine-commands'
+import {
+  MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
+  MachineDiagnosticReport,
+  MachineHarnessVersionReport,
+  MachineQuotaHistoryReport,
+  MachineQuotaReport,
+} from './machine-report-bodies'
 import { SessionEndedReport } from './machine-sessions-held'
 import {
   REPOSITORY_CHECKOUTS_REPORT_MAX_BYTES,

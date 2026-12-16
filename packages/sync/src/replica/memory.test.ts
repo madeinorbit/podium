@@ -14,6 +14,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { browserMemorySignals } from '../adapters/browser/memory-signals'
 import { CollectionServer, issue, WORLD_NOW, WORLD_POLICY } from '../conformance/collection-server'
 import { inMemoryInstantiation } from '../conformance/in-memory'
 import { instanceKey } from './cache-state'
@@ -23,7 +24,6 @@ import {
   type InstanceState,
   type RecordEntry,
 } from './disk-index'
-import { browserMemorySignals } from '../adapters/browser/memory-signals'
 import {
   IDLE_FALLBACK_MS,
   manualMemorySignals,

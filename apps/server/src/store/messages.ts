@@ -745,15 +745,17 @@ const waitingAddressKinds = prepared((db, t) => {
       kind === 'session'
         ? sql`${t.messages.toKind} = 'session'`
         : sql`${t.messages.toKind} = 'issue'`
-    return db
-      .select({ one: sql`1` })
-      .from(throughIndex(db, t.messages, 'idx_messages_delivery_order'))
-      .where(inWorkspace(t.messages, waiting(t), kindMatches))
-      // By time alone: the index's own order on both engines (Postgres sorts `id` in another
-      // collation than the index's), and which of two rows of one instant comes first does not
-      // matter to whether one waits.
-      .orderBy(asc(t.messages.createdAt))
-      .limit(1)
+    return (
+      db
+        .select({ one: sql`1` })
+        .from(throughIndex(db, t.messages, 'idx_messages_delivery_order'))
+        .where(inWorkspace(t.messages, waiting(t), kindMatches))
+        // By time alone: the index's own order on both engines (Postgres sorts `id` in another
+        // collation than the index's), and which of two rows of one instant comes first does not
+        // matter to whether one waits.
+        .orderBy(asc(t.messages.createdAt))
+        .limit(1)
+    )
   }
   return db
     .select({

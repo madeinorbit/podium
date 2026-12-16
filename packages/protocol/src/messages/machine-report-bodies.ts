@@ -59,7 +59,6 @@ export function equalMachineQuota(a: MachineQuotaReport, b: MachineQuotaReport):
 // Claude writes nothing anywhere and cannot be recovered. These samples are
 // folded by the server through the same identity rule live sampling uses.
 
-
 /** Recovered history is an event: every chunk arrives once. */
 export const MachineQuotaHistoryReport = z.object({
   samples: boundedArray(QuotaHistorySampleWire, WIRE_FRAME_LIST_MAX),

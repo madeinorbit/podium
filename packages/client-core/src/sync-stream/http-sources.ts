@@ -1,3 +1,4 @@
+import { packInstances } from '@podium/model'
 import {
   CLIENT_TYPE_HEADER,
   CLIENT_WIRE_VERSION,
@@ -10,7 +11,6 @@ import {
   SyncBootstrapRequired,
   type SyncMeta,
 } from '@podium/protocol'
-import { packInstances } from '@podium/model'
 import type {
   AuthorityReadPort,
   BootstrapChunk,

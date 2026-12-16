@@ -32,7 +32,9 @@ async function repositoryRoot(cwd: string, ctx: ForMachineContext) {
   return { repoRoot: root, worktreeRoot: worktree.path }
 }
 
-async function mayAskGitRead(input: MayAskInput<typeof K.gitRead> | MayAskInput<typeof K.fileSearch>) {
+async function mayAskGitRead(
+  input: MayAskInput<typeof K.gitRead> | MayAskInput<typeof K.fileSearch>,
+) {
   if (!(await input.mayUseMachine(input.member, input.machineId))) forbidden('checkout not found')
   await repositoryRoot(input.request.cwd, input)
   if (

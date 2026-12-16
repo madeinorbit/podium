@@ -1,3 +1,4 @@
+import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 import {
   asSessionId,
   type SessionId,
@@ -10,7 +11,6 @@ import { fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 
 const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
 import './test-support/client-core-mock'

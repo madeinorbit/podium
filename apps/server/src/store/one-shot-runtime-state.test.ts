@@ -8,15 +8,15 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   canonicalHeadlessContractFacts,
+  createHeadlessRuntime,
+  createMemoryAttachmentStager,
+  createMemoryDriverSlots,
   type HeadlessDriverHost,
   type HeadlessDriverRunners,
   type HeadlessPermissionRequest,
   type HeadlessTurnOutcome,
   type SessionSpec,
   type TurnInput,
-  createHeadlessRuntime,
-  createMemoryAttachmentStager,
-  createMemoryDriverSlots,
   testHarnessContext,
   testHarnessSnapshot,
   testSessionTerms,

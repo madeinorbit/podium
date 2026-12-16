@@ -185,9 +185,7 @@ const RAW_COLUMNS = sql.join(
       ['valid_until', 'validUntil'],
       ['pinned', 'pinned'],
     ] as const
-  ).map(
-    ([column, alias]) => sql`f.${sql.identifier(column)} AS ${sql.identifier(alias)}`,
-  ),
+  ).map(([column, alias]) => sql`f.${sql.identifier(column)} AS ${sql.identifier(alias)}`),
   sql`, `,
 )
 

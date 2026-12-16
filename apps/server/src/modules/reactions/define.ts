@@ -32,10 +32,10 @@ import type { CaptureDetailEntry } from '@podium/sync'
 import { z } from 'zod'
 import { CAPTURE_COLUMNS, type NamedCaptureColumns } from '../../sync/capture-columns'
 import {
+  type Column,
   RECORD_SOURCES,
   type RecordSource,
   type RecordSources,
-  type Column,
   type Table,
   tableHasColumn,
   tableNameOf,

@@ -61,9 +61,9 @@
 
 import { createLogger } from '@podium/logger'
 import type { MachineId, UserId, WorkspaceId } from '@podium/model'
+import { DEFAULT_WAKE_UP_POLL_MS } from '../wake-up-policy'
 import { bindLogContext, runOutsideLogContext } from '../workspace-log-context'
 import type { PolledMachine, PolledMachineNudge, WakeUpPoll } from './wake-up-reads'
-import { DEFAULT_WAKE_UP_POLL_MS } from '../wake-up-policy'
 
 const log = createLogger('server:wake-up')
 
@@ -133,7 +133,6 @@ type NamedSignal = 'saved-reading' | 'machine-link' | 'client-log-level'
 const NAMED_SIGNALS: readonly NamedSignal[] = ['saved-reading', 'machine-link', 'client-log-level']
 const isNamedSignal = (signal: WakeUpSignal): signal is NamedSignal =>
   (NAMED_SIGNALS as readonly WakeUpSignal[]).includes(signal)
-
 
 /**
  * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's

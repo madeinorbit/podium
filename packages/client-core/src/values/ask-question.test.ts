@@ -1,9 +1,10 @@
+import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 import type { TranscriptItem } from '@podium/model'
 import { PendingInteractionWire } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 
 const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
+
 import { TranscriptGraph } from '../conversation/transcript-graph'
 import {
   askQuestionAnswerText,

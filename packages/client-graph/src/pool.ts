@@ -24,8 +24,8 @@ import {
   IssueSessionFactsIndex,
 } from './shared/issue-session-facts'
 import { ISSUE_JOIN_FIELDS, joinedFields, SESSION_JOIN_FIELDS } from './shared/joined-fields'
-import { type PoolSourceRows, PoolSources, type SourceEntity } from './source-registry'
 import { isFinished } from './shared/predicates'
+import { type PoolSourceRows, PoolSources, type SourceEntity } from './source-registry'
 
 /**
  * POD-4565 (Ma1) — the MobX pool: one per principal. Entity tables from the

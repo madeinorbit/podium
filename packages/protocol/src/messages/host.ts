@@ -43,7 +43,6 @@ export const HostMetricsMessage = z.object({
   ...HostMetricsWire.shape,
 })
 
-
 // On-demand (chip click), not periodic — a full /proc walk is too heavy for the
 // 5s hostMetrics heartbeat. `roots` are the machine’s registered repo/worktree paths selected by the server;
 // the daemon attributes non-agent processes to them by working directory.

@@ -11,8 +11,11 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { harnessTerminalDriverId } from '@podium/harness/metadata'
-import { harnessAccepts, ISSUE_SYSTEM_POINTER } from '@podium/harness/metadata'
+import {
+  harnessAccepts,
+  harnessTerminalDriverId,
+  ISSUE_SYSTEM_POINTER,
+} from '@podium/harness/metadata'
 import {
   type AgentKind,
   asAccountId,

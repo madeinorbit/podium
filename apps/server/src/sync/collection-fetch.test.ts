@@ -49,11 +49,7 @@ import {
   testKind,
   type UserId,
 } from '@podium/model'
-import {
-  type CollectionInstance,
-  ISSUE_STUB_FIELDS,
-  type Principal,
-} from '@podium/protocol'
+import { type CollectionInstance, ISSUE_STUB_FIELDS, type Principal } from '@podium/protocol'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { shapedValue } from '@podium/sync/bootstrap-worker'
 import { fixtureWriteScope } from '@podium/sync/testing'

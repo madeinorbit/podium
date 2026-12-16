@@ -1,7 +1,8 @@
-import { expect, it } from 'vitest'
 import { transcriptRecordMapperFor } from '@podium/harness/metadata'
+import { expect, it } from 'vitest'
 
 const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
+
 import { transcriptSystemText } from './transcript-system-text'
 
 it('hides the successful compaction stdout captured by the simulator', () => {

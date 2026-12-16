@@ -3,26 +3,18 @@
  * state publication through this test-support surface. */
 export { shellCommand } from '../../../../packages/harness/src/bound-command.js'
 export {
+  canonicalHeadlessContractFacts,
+  type SessionSpec,
+  type TurnInput,
+} from '../../../../packages/harness/src/driver/contract.js'
+export type { AgentSessionHandle } from '../../../../packages/harness/src/driver/driver.js'
+export {
   type ClaudeSdkPermissionRequest,
   type ClaudeSdkRuntimeHost,
   type ClaudeSdkTurnHandle,
   type ClaudeSdkTurnResult,
   createClaudeSdkRuntime,
 } from '../../../../packages/harness/src/driver/families/claude-sdk/runtime.js'
-export {
-  canonicalHeadlessContractFacts,
-  type SessionSpec,
-  type TurnInput,
-} from '../../../../packages/harness/src/driver/contract.js'
-export {
-  createHeadlessRuntime,
-  type HeadlessDriverHost,
-  type HeadlessDriverRunners,
-  type HeadlessPermissionRequest,
-} from '../../../../packages/harness/src/driver/families/headless/runtime.js'
-export { testHarnessSnapshot } from '../../../../packages/harness/src/driver/families/headless/test-support.js'
-export type { HeadlessTurnOutcome } from '../../../../packages/harness/src/driver/families/headless/types.js'
-export type { AgentSessionHandle } from '../../../../packages/harness/src/driver/driver.js'
 export {
   type CodexRuntimeHost,
   createCodexRuntime,
@@ -33,6 +25,14 @@ export {
   type GrokAcpRuntimeHost,
 } from '../../../../packages/harness/src/driver/families/grok-acp/runtime.js'
 export { startFakeGrokAcpServer } from '../../../../packages/harness/src/driver/families/grok-acp/test-support/fake-acp-server.js'
+export {
+  createHeadlessRuntime,
+  type HeadlessDriverHost,
+  type HeadlessDriverRunners,
+  type HeadlessPermissionRequest,
+} from '../../../../packages/harness/src/driver/families/headless/runtime.js'
+export { testHarnessSnapshot } from '../../../../packages/harness/src/driver/families/headless/test-support.js'
+export type { HeadlessTurnOutcome } from '../../../../packages/harness/src/driver/families/headless/types.js'
 export type { OpencodeClient } from '../../../../packages/harness/src/driver/families/opencode/client.js'
 export type {
   OpencodeEvent,

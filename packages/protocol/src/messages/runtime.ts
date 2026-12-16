@@ -17,22 +17,18 @@ import {
   WIRE_RECORD_KEYS_MAX,
 } from '@podium/model'
 import { z } from 'zod'
-import { InteractionEvent, PendingInteraction } from './runtime-interactions'
-import {
-  CausalEnvelope,
-  refineMetadataContext,
-  SessionMetadataChange,
-} from './context-read'
+import { CausalEnvelope, refineMetadataContext, SessionMetadataChange } from './context-read'
 import { Refusal } from './refusal'
+import { InteractionEvent, PendingInteraction } from './runtime-interactions'
 import { ObservationInputOrigin, ProviderCursor } from './runtime-state'
 import { AccessField } from './session-access'
 
+export * from './context-read'
+export * from './refusal'
 // The interaction contract is one vocabulary with this file; it lives in its own
 // module only so the browser can take that half without the daemon plane
 // (POD-2470). Re-exported so every daemon-plane consumer still sees one surface.
 export * from './runtime-interactions'
-export * from './context-read'
-export * from './refusal'
 export * from './session-snapshot'
 
 /**
@@ -118,7 +114,6 @@ export type TurnDelivery = z.infer<typeof TurnDelivery>
  *  claimed in its capabilities. */
 export const SendProof = z.enum(['protocol-ack', 'sdk-callback', 'hook', 'transcript-echo'])
 export type SendProof = z.infer<typeof SendProof>
-
 
 /**
  * WHY A RETRACT CAME TOO LATE (POD-4776). A retract wins only while the daemon
@@ -257,7 +252,6 @@ export const ProcessEvent = z.discriminatedUnion('ev', [
 ])
 export type ProcessEvent = z.infer<typeof ProcessEvent>
 
-
 export const TranscriptItemDelta = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('complete'), item: TranscriptItem }),
   z.object({
@@ -280,7 +274,6 @@ export const GitActivity = z.object({
   commits: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
   touchedFiles: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
 })
-
 
 /**
  * WHY A `failed` DELIVERY FAILED, when the daemon can say (POD-4775).
@@ -659,7 +652,6 @@ export type RuntimeTurnRequest = z.infer<typeof RuntimeTurnRequest>
  * server negotiates one. `AttachEndpoint` gets a schema in the item that gives
  * it a remote caller.
  */
-
 
 /** Live-handle history only. Offline/lake/predecessor-chain and handle-free
  * archive reads remain transcriptRead responsibilities. These cursors belong to

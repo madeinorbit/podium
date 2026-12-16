@@ -3568,7 +3568,8 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
   {
     file: 'apps/server/src/migrations/session-asks-user.ts',
     owner: 'askingSelect',
-    argument: '`SELECT workspace_id, session_id,\n    CASE WHEN deleted_at IS NULL AND archived = ${d.bool(false)} AND (\n      offered OR ${phase} IN (\'needs_user\', \'errored\')\n      OR (${phase} = \'idle\' AND ${idle} IN (\'question\', \'approval\'))\n    ) THEN ${d.bool(true)} ELSE ${d.bool(false)} END AS asks\n    FROM (\n      SELECT ${row(\'workspace_id\')}, ${row(\'id\')} AS session_id, ${row(\'deleted_at\')}, ${row(\'archived\')},\n        EXISTS (SELECT 1 FROM ${relation(\'offers\')} AS o\n          WHERE ${same(\'o\')} AND o.created_at <> ${d.timestampFloor}\n            AND o.input_seen_at IS NULL) AS offered,\n        ${d.jsonObject(row(\'agent_state_json\'))} AS agent_state\n      FROM `',
+    argument:
+      "`SELECT workspace_id, session_id,\n    CASE WHEN deleted_at IS NULL AND archived = ${d.bool(false)} AND (\n      offered OR ${phase} IN ('needs_user', 'errored')\n      OR (${phase} = 'idle' AND ${idle} IN ('question', 'approval'))\n    ) THEN ${d.bool(true)} ELSE ${d.bool(false)} END AS asks\n    FROM (\n      SELECT ${row('workspace_id')}, ${row('id')} AS session_id, ${row('deleted_at')}, ${row('archived')},\n        EXISTS (SELECT 1 FROM ${relation('offers')} AS o\n          WHERE ${same('o')} AND o.created_at <> ${d.timestampFloor}\n            AND o.input_seen_at IS NULL) AS offered,\n        ${d.jsonObject(row('agent_state_json'))} AS agent_state\n      FROM `",
     count: 1,
     derivedBy: 'apps/server/src/store/session-asks-user.test.ts',
     reason:

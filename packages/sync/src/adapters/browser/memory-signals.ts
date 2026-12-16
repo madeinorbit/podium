@@ -1,4 +1,4 @@
-import { type MemorySignals, IDLE_FALLBACK_MS } from '../../replica/memory'
+import { IDLE_FALLBACK_MS, type MemorySignals } from '../../replica/memory'
 
 interface VisibilityPage {
   readonly visibilityState?: string

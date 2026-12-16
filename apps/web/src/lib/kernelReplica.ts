@@ -19,12 +19,12 @@ import {
   type TranscriptIdbKeyRange,
 } from '@podium/client-core/transcript-store'
 import { createLogger } from '@podium/logger'
+import { browserMemorySignals } from '@podium/sync/adapters/browser'
 import {
   type IdbFactoryLike,
   IndexedDbSyncStore,
   REPLICA_SCHEMA_VERSION,
 } from '@podium/sync/adapters/indexeddb'
-import { browserMemorySignals } from '@podium/sync/adapters/browser'
 import type { Trpc } from '@/app/trpc'
 import { expireSignedInRuntime } from './account-context'
 import { nativeDesktopBridge } from './nativeDesktop'

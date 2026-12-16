@@ -166,7 +166,6 @@ import {
   WakeUpHub,
   type WakeUpTransport,
 } from './store/workspace-wake-up'
-import { wakeUpPollMsFromEnvironment } from './wake-up-policy'
 import {
   type LocalWakeUpTransport,
   localWakeUpSocketPath,
@@ -174,6 +173,7 @@ import {
 } from './store/workspace-wake-up-local'
 import { pgWakeUpTransport } from './store/workspace-wake-up-pg'
 import { storeEngineFor } from './store-database'
+import { wakeUpPollMsFromEnvironment } from './wake-up-policy'
 import { WorkspaceLifecycle } from './workspace-lifecycle'
 
 const log = createLogger('server:store')

@@ -21,7 +21,6 @@ import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import type WebSocket from 'ws'
 import type { LiveCensus } from './live/live-census'
-import { DEFAULT_WAKE_UP_POLL_MS } from './wake-up-policy'
 import { liveProblems } from './test-support/api-alone'
 import type { CoreChangeRow } from './test-support/core-test-api-alone'
 import {
@@ -30,6 +29,7 @@ import {
   fetchCoreDiagnostics,
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
+import { DEFAULT_WAKE_UP_POLL_MS } from './wake-up-policy'
 
 const ENGINES = ['sqlite', 'pg'] as const
 const A = 0

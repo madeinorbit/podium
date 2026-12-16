@@ -55,8 +55,7 @@ export type { EffectAudience } from './store/effects'
 export type { MemberAccessChange } from './store/users'
 export type { WorkflowVisibilityFacts } from './store/workflows'
 
-export interface DaemonAdmissionStore
-  extends Pick<PairingCodeStore, 'workspaceId' | 'database'> {
+export interface DaemonAdmissionStore extends Pick<PairingCodeStore, 'workspaceId' | 'database'> {
   readonly machines: Pick<
     SessionStore['machines'],
     'getMachine' | 'getMachineByToken' | 'verifyMachineSignature'
@@ -71,7 +70,10 @@ export type MemberAccessWakeUpSubscriptions = Pick<WorkspaceWakeUps, 'subscribeM
 
 export type ActivityFeedWakeUpSubscriptions = Pick<
   WorkspaceWakeUps,
-  'subscribeSavedReadings' | 'subscribeMachineLinks' | 'subscribeVisibility' | 'subscribeMemberAccess'
+  | 'subscribeSavedReadings'
+  | 'subscribeMachineLinks'
+  | 'subscribeVisibility'
+  | 'subscribeMemberAccess'
 >
 
 export type ActivityFeedSourceStore = Pick<SessionStore, 'workspaceId' | 'sync'> & {

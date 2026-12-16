@@ -14,8 +14,15 @@ import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { mergeBuckets, type UsageBucketWire, type UsageModelTotalWire, type UsageSourceWire } from '@podium/model'
+import {
+  mergeBuckets,
+  type UsageBucketWire,
+  type UsageModelTotalWire,
+  type UsageSourceWire,
+} from '@podium/model'
+
 export { mergeBuckets } from '@podium/model'
+
 import { LineDecoder } from './jsonl-stream.js'
 
 export interface UsageRecord {
@@ -233,7 +240,6 @@ export function toSource(scan: UsageFileScan, sinceMs: number): UsageSourceWire 
     windowBuckets: window,
   }
 }
-
 
 /** Depth-first `.jsonl` walk; a directory that can't be read is simply absent. */
 export async function collectJsonlFiles(dir: string, out: string[]): Promise<void> {

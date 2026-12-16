@@ -27,10 +27,10 @@ import type {
   ServerFrame,
 } from '@podium/sync'
 import { extendBatch, FeedPublisher } from '@podium/sync'
+import type { WorkspaceWakeUpSubscription } from '../hot-path-ports'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
-import type { WorkspaceWakeUpSubscription } from '../hot-path-ports'
 import { type CatchUp, COLLAPSED_CATCH_UP } from '../sync/catch-up'
 import { carryFeedDeliveryTiming } from './feed-delivery-health'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'

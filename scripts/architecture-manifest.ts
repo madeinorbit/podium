@@ -1411,7 +1411,8 @@ export function findHarnessBranching(
 ): Violation[] {
   if (literals.length === 0) return []
   const workspace = workspaceOf(file)
-  if (workspace === HARNESS_ADAPTER_HOME || isTestFile(file) || isHarnessFixturePath(file)) return []
+  if (workspace === HARNESS_ADAPTER_HOME || isTestFile(file) || isHarnessFixturePath(file))
+    return []
 
   const stripped = stripComments(source)
   const alternation = literals.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')

@@ -21,7 +21,9 @@ function forbidden(message: string): never {
   throw new MachineQueryRefused('forbidden', message)
 }
 
-async function mayAskFileRead(input: MayAskInput<typeof K.fileRead> | MayAskInput<typeof K.fileList>) {
+async function mayAskFileRead(
+  input: MayAskInput<typeof K.fileRead> | MayAskInput<typeof K.fileList>,
+) {
   const { request, machineId, member, store, mayUseMachine, machines } = input
   if ('sessionId' in request) {
     const row = await store.sessions.loadSession(request.sessionId)

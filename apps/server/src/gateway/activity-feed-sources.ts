@@ -14,8 +14,9 @@
  * This process's own machine links reach the feed from the bus (`machine.conditionChanged`), not
  * from here.
  */
-import { type LocalRefreshStore, localRefreshOf } from '../modules/local-refresh'
+
 import type { ActivityFeedSourceStore } from '../hot-path-ports'
+import { type LocalRefreshStore, localRefreshOf } from '../modules/local-refresh'
 import { parseSavedReadingName } from '../saved-reading-name'
 import type { ActivityFeedInputs } from './activity-feed'
 

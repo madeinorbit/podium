@@ -9,12 +9,17 @@
 
 export * from './messages/control'
 export * from './messages/daemon'
+export {
+  encodeDaemonMessage,
+  parseControlMessage,
+  parseDaemonMessage,
+} from './messages/daemon-codec'
 export * from './messages/fleet-logs'
 export * from './messages/git-watch'
 export * from './messages/hibernation'
-export * from './messages/machine-report-bodies'
 export * from './messages/machine-command-files'
 export * from './messages/machine-commands'
+export * from './messages/machine-report-bodies'
 export * from './messages/machine-reports'
 export * from './messages/machine-sessions-held'
 export * from './messages/machine-settings'
@@ -27,9 +32,3 @@ export * from './messages/session-cwd'
 export * from './messages/session-facts'
 export * from './messages/session-run'
 export * from './messages/session-title'
-
-export {
-  encodeDaemonMessage,
-  parseControlMessage,
-  parseDaemonMessage,
-} from './messages/daemon-codec'

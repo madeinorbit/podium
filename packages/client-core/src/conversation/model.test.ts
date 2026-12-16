@@ -2,13 +2,14 @@ import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import type { TurnPreviewMessage } from '@podium/protocol'
 import { autorun, observable, runInAction, spy } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { transcriptRecordMapperFor } from '@podium/harness/metadata'
 
 const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
+
 import type { SocketHub } from '../socket-transport/socket-hub'
 import { DraftStore } from './draft-store'
 import {
