@@ -89,6 +89,31 @@ describe('phase-2 client audit — every detector can say NO', () => {
     expect(found).toEqual([])
   })
 
+  it('client-visibility-filter does NOT fire on a doc comment that mentions a filter', () => {
+    // `mission.ts` explains its indexed replacement in a comment that also says
+    // the array is SHARED. A mention of a filter in prose is not a visibility
+    // filter over client rows.
+    const found = clientVisibilityFilter(
+      lines(
+        'packages/client-core/src/values/mission.ts',
+        [
+          '/**',
+          ' * The O(1) replacement for `sessions.filter((s) => s.issueId === issue.id)`.',
+          ' * The array is SHARED and must not be mutated.',
+          ' */',
+        ].join('\n'),
+      ),
+    )
+    expect(found).toEqual([])
+  })
+
+  it('client-visibility-filter does NOT fire on a visibility word only in a string literal', () => {
+    const found = clientVisibilityFilter(
+      lines('apps/web/src/x.ts', "const rows = sessions.filter((s) => s.kind === 'private')"),
+    )
+    expect(found).toEqual([])
+  })
+
   it('per-user-state-local-home fires on a persisted key naming a moved member', () => {
     const found = perUserStateLocalHome(
       lines('apps/web/src/x.ts', "ui.set('podium.issue.readAt.' + id, String(now))"),
@@ -310,6 +335,47 @@ describe('phase-2 client audit — the composition-root detector', () => {
     write('apps/web/src/perf/bench.tsx', 'const r = createReplica({ storage })')
     expect(discoverCompositionRoots(root, ['apps/web/src'])).toEqual([])
   })
+
+  it('does NOT treat a platform store open or eraser as a replica root', () => {
+    // `mobile-entity-store.*.ts` and `accounts.ts` open the same durable store
+    // for a platform adapter or an account eraser. They construct no replica and
+    // adopt no slice; the shared assembly owns the principal question.
+    write(
+      'apps/web/src/lib/accounts.ts',
+      'const store = await IndexedDbSyncStore.open({ databaseName: KERNEL_REPLICA_DB })',
+    )
+    expect(discoverCompositionRoots(root, ['apps/web/src'])).toEqual([])
+    expect(unattributedStoreRead(root, ['apps/web/src/lib/accounts.ts'])).toEqual([])
+  })
+
+  it('discovers a root that composes through openReplicaAssembly', () => {
+    write(
+      'apps/web/src/lib/kernelReplica.ts',
+      [
+        'const assembly = await openReplicaAssembly({',
+        '  principal,',
+        '  evidence,',
+        '  openStore: () => IndexedDbSyncStore.open({ databaseName }),',
+        '})',
+      ].join('\n'),
+    )
+    expect(discoverCompositionRoots(root, ['apps/web/src'])).toContain(
+      'apps/web/src/lib/kernelReplica.ts',
+    )
+    expect(unattributedStoreRead(root, ['apps/web/src/lib/kernelReplica.ts'])).toEqual([])
+  })
+
+  it('does NOT count the DEFINITION of openReplicaAssembly as a root', () => {
+    write(
+      'apps/web/src/lib/assembly.ts',
+      [
+        'export async function openReplicaAssembly(options) {',
+        '  const decision = decideLegacyAdoption(options.evidence, store)',
+        '}',
+      ].join('\n'),
+    )
+    expect(discoverCompositionRoots(root, ['apps/web/src'])).toEqual([])
+  })
 })
 
 describe('phase-2 client audit — the POD-404 principal-boundary detectors', () => {
@@ -383,6 +449,31 @@ describe('phase-2 client audit — the POD-404 principal-boundary detectors', ()
       ...lines('apps/mobile/src/z.ts', 'const principal = payload.userId'),
     ])
     expect(found).toHaveLength(3)
+  })
+
+  it('does NOT fire when the identity comes from a parsed server response body', () => {
+    // Pairing completion returns the member id only after redeeming the claim
+    // secret, and `body` is that validated HTTP response, not a client payload.
+    const found = identityFromNonTransportSource(
+      lines(
+        'packages/client-core/src/accounts/pairing.ts',
+        [
+          'const body = MobilePairCompleteResponse.safeParse(await response.json())',
+          'return { status: "complete", userId: body.data.userId }',
+        ].join('\n'),
+      ),
+    )
+    expect(found).toEqual([])
+  })
+
+  it('STILL fires when body comes from an untrusted payload instead of a response', () => {
+    const found = identityFromNonTransportSource(
+      lines(
+        'apps/mobile/src/z.ts',
+        ['const body = JSON.parse(input)', 'return { userId: body.userId }'].join('\n'),
+      ),
+    )
+    expect(found).toHaveLength(1)
   })
 
   it('does NOT fire on the theme, the namespace markers, or the retirement of the old ledger', () => {

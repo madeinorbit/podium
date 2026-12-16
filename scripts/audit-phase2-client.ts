@@ -100,10 +100,19 @@ export const CLIENT_ROOTS = ['apps/web/src', 'apps/mobile/src', 'packages/client
 /**
  * How a composition root is RECOGNISED. Not a list — see {@link discoverCompositionRoots}.
  *
- * `createReplica` is the legacy adapter, `createKernelReplica` the facade, and
- * `<X>SyncStore.open` any kernel store. A root is any product file that calls one.
+ * A root is a product file that constructs a replica: `createReplica` (legacy
+ * adapter), `createKernelReplica` (facade), or `openReplicaAssembly` (the shared
+ * persisted-store assembly that now owns replica composition for web and mobile).
+ *
+ * A bare `<X>SyncStore.open` is NOT a replica construction. Platform storage
+ * adapters (`mobile-entity-store.*.ts`) and account erasers (`accounts.ts`) open
+ * the same store without constructing or adopting a slice; their callers, or the
+ * shared assembly, own the principal question. Grading every store open as a root
+ * turned those adapters into permanent false positives once composition moved
+ * behind `openReplicaAssembly`.
  */
-const BUILDS_A_REPLICA = /\bcreateReplica\s*\(|\bcreateKernelReplica\s*\(|SyncStore\.open\s*\(/
+const BUILDS_A_REPLICA =
+  /\bcreateReplica\s*\(|\bcreateKernelReplica\s*\(|\bopenReplicaAssembly\s*\(/
 
 /**
  * A DEFINITION of one of those functions, which is not a call to it.
@@ -115,7 +124,8 @@ const BUILDS_A_REPLICA = /\bcreateReplica\s*\(|\bcreateKernelReplica\s*\(|SyncSt
  * call shape, never to name those two files and skip them, because naming them would
  * also skip a real call that later appears in either.
  */
-const IS_A_DEFINITION = /\b(export\s+)?(async\s+)?function\s+(createReplica|createKernelReplica)\b/
+const IS_A_DEFINITION =
+  /\b(export\s+)?(async\s+)?function\s+(createReplica|createKernelReplica|openReplicaAssembly)\b/
 
 /**
  * The gate IN CALL POSITION, not by mention (POD-1239).
@@ -166,8 +176,15 @@ const IS_A_DEFINITION = /\b(export\s+)?(async\s+)?function\s+(createReplica|crea
  * So: if the helper pattern ever becomes the right factoring, widen this to name the
  * helper — never add an allowlist, which is where a genuine finding would hide, and
  * never contort a composition root to keep this regex happy.
+ *
+ * THE HELPER PATTERN BECAME THE RIGHT FACTORING (POD-8865). Both web and mobile now
+ * compose through `openReplicaAssembly`, which always runs `decideLegacyAdoption`
+ * over the root-supplied server-authored principal/evidence and fails closed when
+ * the store cannot be attributed. Naming that shared gate in call position keeps
+ * the attribution requirement where the decision actually lives; an import, a
+ * comment, or a definition still does not count.
  */
-const CALLS_THE_GATE = /\b(?:decideLegacyAdoption|migrateLegacyReplica)\s*\(/
+const CALLS_THE_GATE = /\b(?:decideLegacyAdoption|migrateLegacyReplica|openReplicaAssembly)\s*\(/
 
 /**
  * A construction that provably persists NOTHING (POD-1252).
@@ -362,6 +379,28 @@ export interface SourceLine {
   readonly text: string
 }
 
+/**
+ * Apply whole-file comment/string blanking to runs of lines from the same file,
+ * preserving each line's origin. A per-line regex cannot tell that a line sits
+ * inside a multi-line comment, and a documented example filter in a comment is
+ * not a client-side visibility filter.
+ */
+function withoutCommentsOrStringsLines(lines: readonly SourceLine[]): SourceLine[] {
+  const out: SourceLine[] = []
+  let start = 0
+  while (start < lines.length) {
+    let end = start + 1
+    while (end < lines.length && lines[end]?.file === lines[start]?.file) end += 1
+    const block = lines.slice(start, end)
+    const blanked = withoutCommentsOrStrings(block.map((line) => line.text).join('\n')).split('\n')
+    block.forEach((line, index) => {
+      out.push({ ...line, text: blanked[index] ?? '' })
+    })
+    start = end
+  }
+  return out
+}
+
 /** Every line of every source file under `roots`, with its origin. */
 export function readClientLines(repoRoot: string, roots: readonly string[]): SourceLine[] {
   const out: SourceLine[] = []
@@ -459,9 +498,20 @@ const CLIENT_VISIBILITY_FILTER = new RegExp(
 )
 
 export function clientVisibilityFilter(lines: readonly SourceLine[]): AuditFinding[] {
-  return lines
-    .filter((line) => CLIENT_VISIBILITY_FILTER.test(line.text))
-    .map(({ file, line, text }) => ({ file, line, text: text.trim() }))
+  // Comments and string literals are not filters. `mission.ts` records the
+  // indexed replacement for `sessions.filter(...)` in a doc comment whose next
+  // sentence says the array is SHARED; matching that as an ownership filter was
+  // a mention-is-not-a-filter false positive.
+  const blanked = withoutCommentsOrStringsLines(lines)
+  const out: AuditFinding[] = []
+  for (let index = 0; index < lines.length; index += 1) {
+    const source = blanked[index]
+    const original = lines[index]
+    if (!source || !original) continue
+    if (!CLIENT_VISIBILITY_FILTER.test(source.text)) continue
+    out.push({ file: original.file, line: original.line, text: original.text.trim() })
+  }
+  return out
 }
 
 /**
@@ -654,6 +704,12 @@ export function constructionOutsideProvider(lines: readonly SourceLine[]): Audit
  *     when exactly one principal has ever been retained on the device, and fails
  *     closed on ambiguity. It enumerates keys rather than reading an
  *     identity-named key, so form 1 does not see it — again by construction.
+ *   - A parsed HTTP RESPONSE body. `pollMobilePairing` returns `userId` from the
+ *     server's `/auth/mobile-pair/complete` answer after redeeming the claim
+ *     secret; that is the authenticated server answer, not a client-supplied
+ *     payload. A variable bound in the same file to `response.json()` is
+ *     therefore recognised as transport data below. A `body` parsed from
+ *     anything else still fires — this is not dropping the `body` spelling.
  */
 const IDENTITY_WORD = String.raw`user|principal|account|identity|signed-?in|whoami`
 const IDENTITY_FROM_STORAGE = new RegExp(
@@ -669,21 +725,37 @@ const IDENTITY_FROM_URL = new RegExp(
   'i',
 )
 const IDENTITY_FROM_PAYLOAD =
-  /\b(?:principal|userId|actor)\s*[:=]\s*[\w.]*\b(?:payload|body|frame|wire|input|message|params)\b/i
+  /\b(?:principal|userId|actor)\s*[:=]\s*[\w.]*\b(payload|body|frame|wire|input|message|params)\b/i
+const RESPONSE_BODY_BINDING =
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\b[^=\n]*=\s*[^\n]*\bresponse\s*\.\s*json\s*\(/
 
 export function identityFromNonTransportSource(lines: readonly SourceLine[]): AuditFinding[] {
-  return lines
-    .filter(
-      (line) =>
-        IDENTITY_FROM_STORAGE.test(line.text) ||
-        IDENTITY_FROM_URL.test(line.text) ||
-        IDENTITY_FROM_PAYLOAD.test(line.text),
-    )
-    .map(({ file, line, text }) => ({
-      file,
-      line,
-      text: `derives an identity from something other than the authenticated transport: ${text.trim()}`,
-    }))
+  const out: AuditFinding[] = []
+  const responseBodies = new Map<string, Set<string>>()
+  for (const line of lines) {
+    const binding = RESPONSE_BODY_BINDING.exec(line.text)
+    if (binding) {
+      const names = responseBodies.get(line.file) ?? new Set<string>()
+      names.add(binding[1] as string)
+      responseBodies.set(line.file, names)
+    }
+    const payload = IDENTITY_FROM_PAYLOAD.exec(line.text)
+    const fromResponseBody =
+      payload !== null && responseBodies.get(line.file)?.has(payload[1] as string) === true
+    if (
+      !IDENTITY_FROM_STORAGE.test(line.text) &&
+      !IDENTITY_FROM_URL.test(line.text) &&
+      (payload === null || fromResponseBody)
+    ) {
+      continue
+    }
+    out.push({
+      file: line.file,
+      line: line.line,
+      text: `derives an identity from something other than the authenticated transport: ${line.text.trim()}`,
+    })
+  }
+  return out
 }
 
 export function runPhase2ClientAudit(repoRoot: string): AuditItem[] {
