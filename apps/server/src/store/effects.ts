@@ -81,6 +81,12 @@ export interface EffectRow {
   /** Who acted: `session:<id>` for an agent, the user id for a person. */
   readonly actor: string | null
   /**
+   * The out-of-scope confirmation (`--outside-scope`) the create carried. A run
+   * that commits another issued write as this writer preserves it, and nothing
+   * else: an unconfirmed record keeps needing the confirmation.
+   */
+  readonly scopeConfirmed: boolean
+  /**
    * The machine whose command `effect:<id>` does the work (POD-8015); `undefined`: a server
    * executor does it. The effect runner never touches a record that has one.
    */
@@ -154,6 +160,7 @@ export function rowToEffect(r: EffectSelect): EffectRow {
     finishedAt: orUndefined(r.finishedAt),
     createdBy: r.createdBy,
     actor: r.actor,
+    scopeConfirmed: r.scopeConfirmed,
     machineId: orUndefined(r.machineId),
     createdAt: r.createdAt,
     updatedAt: r.updatedAt,
@@ -197,6 +204,7 @@ const insertEffect = prepared((db, t) =>
         deadlineAt: P('deadlineAt'),
         createdBy: P('createdBy'),
         actor: P('actor'),
+        scopeConfirmed: P('scopeConfirmed'),
         machineId: P('machineId'),
         createdAt: P('now'),
         updatedAt: P('now'),
@@ -934,6 +942,8 @@ export interface NewEffect {
   readonly deadlineAt: number | undefined
   readonly createdBy: UserId | null
   readonly actor?: string | null
+  /** The create's out-of-scope confirmation (`--outside-scope`), retained for its run. */
+  readonly scopeConfirmed?: boolean
   /** A human gate (POD-6674): the record waits `awaiting` its person's decision. */
   readonly gated?: boolean
   /** Its stage from the start (a gated record's `awaiting-approval`). */
@@ -1055,6 +1065,7 @@ export class EffectsRepository {
           deadlineAt: effect.deadlineAt ?? null,
           createdBy: effect.createdBy,
           actor: effect.actor ?? null,
+          scopeConfirmed: effect.scopeConfirmed === true,
           machineId: effect.machineId ?? null,
           now,
         }),

@@ -3702,6 +3702,12 @@ export const effects = sqliteTable(
      *  a person); `created_by` is its on-behalf-of half. Server-side only. */
     actor: text(),
     /**
+     * The out-of-scope confirmation (`--outside-scope`) the create carried: a
+     * command an effect runs later as its writer keeps the scope it was authorized
+     * under, never a fresh blanket override. Server-side only.
+     */
+    scopeConfirmed: integer('scope_confirmed', { mode: 'boolean' }).default(sql`0`).notNull(),
+    /**
      * The machine whose machine command does the record's work (POD-8015): the record and
      * the command `effect:<id>` are one. NULL: a server executor does it. The effect runner
      * never touches a record that has one; the command's moves move it.

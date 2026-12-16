@@ -1,0 +1,1 @@
+ALTER TABLE `effects` ADD `scope_confirmed` integer DEFAULT 0 NOT NULL;

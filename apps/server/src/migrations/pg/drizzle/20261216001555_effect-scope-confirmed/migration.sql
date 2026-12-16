@@ -1,0 +1,1 @@
+ALTER TABLE "effects" ADD COLUMN "scope_confirmed" boolean DEFAULT false NOT NULL;

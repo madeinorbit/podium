@@ -497,6 +497,7 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
             deadlineAt: effectDeadlineAt(now, input.deadlineMs ?? kind.deadlineMs),
             createdBy: onBehalfOfUser(ctx.principal),
             actor: attributionOf(ctx.principal).actor,
+            scopeConfirmed: ctx.confirmed,
           },
           now,
         )

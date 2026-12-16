@@ -194,6 +194,7 @@ export function registerIssueArtifactEffects(deps: IssueArtifactEffectDeps): voi
         command: 'issues.panelApply',
         version: 1,
         input: { id: record.target.id, op, effectId: record.id },
+        ...(record.scopeConfirmed ? { confirmed: true as const } : {}),
       },
       principal,
       principal.kind === 'agent' ? 'relay' : 'trpc',

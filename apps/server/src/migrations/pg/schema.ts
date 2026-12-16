@@ -949,6 +949,10 @@ export const effects = pgTable(
     finishedAt: int8('finished_at').$type<SqliteRow<'effects'>['finishedAt']>(),
     createdBy: textC('created_by').$type<SqliteRow<'effects'>['createdBy']>(),
     actor: textC('actor').$type<SqliteRow<'effects'>['actor']>(),
+    scopeConfirmed: boolean('scope_confirmed')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'effects'>['scopeConfirmed']>(),
     machineId: textC('machine_id').$type<SqliteRow<'effects'>['machineId']>(),
     createdAt: int8('created_at').notNull().$type<SqliteRow<'effects'>['createdAt']>(),
     updatedAt: int8('updated_at').notNull().$type<SqliteRow<'effects'>['updatedAt']>(),
