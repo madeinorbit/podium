@@ -440,6 +440,7 @@
     "apps/server/src/transcript-indexer.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/two-member-assignee.test.ts": "Transactional mail and audit rows must commit and roll back with their cause on both store engines (POD-7852).",
     "apps/server/src/two-member-session-reads.test.ts": "A member's ask enumeration is a store read joined to the session's owner (POD-8700); the join must hold on both store engines.",
+    "apps/server/src/workflow-records.statement-count.test.ts": "Workflow record writes pin portable statement counts and delivery windows on both store engines (POD-8944).",
     "apps/server/src/workflow-session-visibility.statement-count.test.ts": "Workflow feed visibility reads session owners and step pointers in grouped queries; its privacy and statement-count contracts must hold on Postgres (POD-8914).",
     "apps/server/src/workspace-edge.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/workspace-lifecycle.test.ts": "The workspace lifecycle (POD-8490): the suspension refusal at the write lock, the system write pass and provisioning run on both engines.",
