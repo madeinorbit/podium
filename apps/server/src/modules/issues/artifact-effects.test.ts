@@ -98,6 +98,119 @@ const stored = async (o: Oracle, id: IssueId, artifactId: ArtifactId, file: stri
   return found ? await new Response(found.body).text() : null
 }
 
+describe('an artifact on an issue outside the writer’s subtree', () => {
+  const ROOT_WORKTREE = '/r/.worktrees/cross-root'
+  const TARGET_WORKTREE = '/r/.worktrees/cross-target'
+
+  async function crossScope(files: Record<string, string> = { 'report.md': 'proof' }) {
+    const o = await makeBareOracle()
+    await o.store.repos.addRepo('/r', o.machineId)
+    const writer = o.reg.issues.reports.store.serverWriter
+    const root = await o.reg.issues.crud.create(writer, {
+      repoPath: '/r',
+      title: 'root',
+      startNow: false,
+    })
+    await o.reg.issues.crud.update(writer, root.id, { worktreePath: ROOT_WORKTREE })
+    const target = await o.reg.issues.crud.create(writer, {
+      repoPath: '/r',
+      title: 'target',
+      startNow: false,
+    })
+    await o.reg.issues.crud.update(writer, target.id, { worktreePath: TARGET_WORKTREE })
+    const rpc = fakeRpc(
+      Object.fromEntries(
+        Object.entries(files).map(([rel, text]) => [
+          `${TARGET_WORKTREE}/${rel}`,
+          Buffer.from(text),
+        ]),
+      ),
+    )
+    ;(o.reg.services.issueArtifacts as unknown as { rpc: ArtifactRpc }).rpc = rpc
+    const { sessionId } = await o.reg.live.sessions.createSession({
+      cwd: ROOT_WORKTREE,
+      agentKind: 'shell',
+    })
+    return { o, target, sessionId }
+  }
+
+  it('keeps the outside-scope confirmation through the artifact commit', async () => {
+    const { o, target, sessionId } = await crossScope()
+    const reply = await o.relay({
+      requestId: 'artifact-outside-add',
+      sessionId,
+      router: 'issues',
+      proc: 'panelApply',
+      input: { id: target.id, op: 'artifact-add', path: 'report.md' },
+      outsideScope: true,
+    })
+
+    expect(reply.ok, reply.error).toBe(true)
+    expect(await entries(o, asIssueId(target.id))).toEqual([
+      expect.objectContaining({ path: 'report.md' }),
+    ])
+  })
+
+  it('keeps the outside-scope confirmation through the upload publish commit', async () => {
+    const { o, target, sessionId } = await crossScope()
+    const uploadId = '7b0c4a3e-2d55-4c8e-9a51-0f3c1e2d4b6a'
+    const bytes = Buffer.from('report body')
+    const send = async (upload: object) =>
+      await o.relay({
+        requestId: `artifact-outside-upload-${(upload as { action: string }).action}`,
+        sessionId,
+        router: 'issues',
+        proc: 'panelApply',
+        input: { id: target.id, op: 'artifact-upload', upload },
+        outsideScope: true,
+      })
+
+    expect(
+      (
+        await send({
+          action: 'begin',
+          uploadId,
+          path: 'report.md',
+          entry: 'report.md',
+          files: [{ path: 'report.md', size: bytes.length }],
+        })
+      ).ok,
+    ).toBe(true)
+    expect(
+      (
+        await send({
+          action: 'chunk',
+          uploadId,
+          file: 'report.md',
+          offset: 0,
+          dataBase64: bytes.toString('base64'),
+        })
+      ).ok,
+    ).toBe(true)
+    const reply = await send({ action: 'commit', uploadId })
+
+    expect(reply.ok, reply.error).toBe(true)
+    expect(await entries(o, asIssueId(target.id))).toEqual([
+      expect.objectContaining({ path: 'report.md' }),
+    ])
+  })
+
+  it('still refuses the cross-issue write without the confirmation', async () => {
+    const { o, target, sessionId } = await crossScope()
+    const reply = await o.relay({
+      requestId: 'artifact-outside-unconfirmed',
+      sessionId,
+      router: 'issues',
+      proc: 'panelApply',
+      input: { id: target.id, op: 'artifact-add', path: 'report.md' },
+    })
+
+    expect(reply.ok).toBe(false)
+    expect(reply.error).toMatch(/outside your subtree/)
+    expect(await entries(o, asIssueId(target.id))).toEqual([])
+  })
+})
+
 describe('artifact-add as an issue.artifactAdd record', () => {
   it('preserves the storedBytes plan refusal through the artifact effect and tRPC route', async () => {
     const { o, issueId } = await setup({ 'report.md': 'x'.repeat(200) })
