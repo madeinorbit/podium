@@ -31,9 +31,16 @@
 import { asUserId } from '@podium/model'
 import { asCapabilityRef, asDeviceId } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { runtimeChecks, shippedKernel, type KernelUnderTest } from './audit-scoped-feed'
 import { Authority } from '../packages/sync/src/authority/authority'
 import { FeedPublisher } from '../packages/sync/src/feed'
+import {
+  deliveryShape,
+  type KernelUnderTest,
+  removeUsedForRevocation,
+  runtimeChecks,
+  shippedKernel,
+  unscopedPolicySites,
+} from './audit-scoped-feed'
 
 describe('the shipped kernel passes its own runtime audit', () => {
   it('filters, watermarks, and survives a suppressed firehose', async () => {
@@ -109,5 +116,48 @@ describe('the instrument can say YES — three broken kernels, three catches', (
       } as never as KernelUnderTest['FeedPublisher'],
     }))
     expect(findings.map((f) => f.check)).toContain('runtime-watermark')
+  })
+})
+
+describe('the source-text audit reads the current fixtures and delivery shape', () => {
+  it('spares test-support fixtures while still finding a planted production site', () => {
+    expect(
+      unscopedPolicySites(
+        new Map([
+          [
+            'apps/server/src/test-support/record-writer.ts',
+            'const p = new DeviceGradeUnscopedPolicy()\n',
+          ],
+          ['apps/server/src/gateway/planted.ts', 'const p = new DeviceGradeUnscopedPolicy()\n'],
+        ]),
+      ).map((finding) => finding.where),
+    ).toEqual(['apps/server/src/gateway/planted.ts:1'])
+  })
+
+  it('does not treat the conformance remove|evict union as an emitted remove', () => {
+    expect(
+      removeUsedForRevocation(
+        "drop(id: string, op: 'remove' | 'evict' = 'remove'): ChangeEnvelope { return { op } }",
+        '<probe>',
+      ),
+    ).toEqual([])
+    expect(
+      removeUsedForRevocation(
+        ['function onRevoke(ref) {', "  return { ...ref, op: 'remove' }", '}'].join('\n'),
+        '<probe>',
+      ),
+    ).not.toEqual([])
+  })
+
+  it('reads a batch arm whose documentation pushes its fields past 400 characters', () => {
+    const arm = [
+      'export type D = {',
+      "  readonly kind: 'batch'",
+      `  /** ${'documented #'.repeat(60)} */`,
+      '  readonly throughSeq: number',
+      '  readonly changes: readonly Row[]',
+      '}',
+    ].join('\n')
+    expect(deliveryShape(arm)).toEqual([])
   })
 })

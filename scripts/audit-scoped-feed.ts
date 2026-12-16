@@ -80,6 +80,11 @@ const UNSCOPED_POLICY_ALLOWLIST: ReadonlySet<string> = new Set([
 
 const SCANNED_DIRS = ['packages', 'apps'] as const
 
+const isTestFile = (file: string): boolean =>
+  file.includes('.test.') || file.includes('/test-support/') || file.includes('/test-support.')
+
+const isTestFixture = (file: string): boolean => isTestFile(file) || file.includes('/conformance/')
+
 export function unscopedPolicySites(
   files: ReadonlyMap<string, string>,
   allowlist: ReadonlySet<string> = UNSCOPED_POLICY_ALLOWLIST,
@@ -87,11 +92,12 @@ export function unscopedPolicySites(
   const findings: Finding[] = []
   for (const [file, source] of files) {
     if (allowlist.has(file)) continue
-    // Tests legitimately construct one to stand for the single-principal
-    // deployment; they cannot widen production, and forbidding it there would
-    // push every suite into inventing its own permissive fake — a SECOND
-    // definition of "everyone", which is strictly worse than the audited one.
-    if (file.includes('.test.') || file.includes('/conformance/')) continue
+    // Tests and their support fixtures legitimately construct one to stand for
+    // the single-principal deployment; they cannot widen production, and
+    // forbidding it there would push every suite into inventing its own
+    // permissive fake — a SECOND definition of "everyone", which is strictly
+    // worse than the audited one.
+    if (isTestFixture(file)) continue
     for (const match of source.matchAll(/new DeviceGradeUnscopedPolicy\s*\(/g)) {
       findings.push({
         check: 'unscoped-policy-sites',
@@ -167,14 +173,20 @@ export function unscopedReadSeams(source: string, file: string): Finding[] {
 // detector must cover how the CONCEPT can be written, not one syntax for it.
 const REVOCATION_WORDS = /(revoke|revoked|revocation|unshare|unshared|evict|eviction)/i
 
+const REMOVE_OP_IN_LINE = /op:\s*'remove'(?!\s*\|)/
+const REMOVE_OP_GLOBAL = /op:\s*'remove'(?!\s*\|)/g
+
 export function removeUsedForRevocation(source: string, file: string): Finding[] {
   const findings: Finding[] = []
   const lines = source.split('\n')
   const isComment = (line: string): boolean => /^\s*(\*|\/\/|\/\*)/.test(line)
 
   // (a) A `remove` on a line that also names revocation — the blunt spelling.
+  //     A union type (`op: 'remove' | 'evict'`, as in the conformance server's
+  //     explicit two-op parameter) is a declaration of the distinction, not an
+  //     emitted op, so the detector ignores a `remove` that is a union member.
   for (const [i, line] of lines.entries()) {
-    if (!/op:\s*'remove'/.test(line) || isComment(line)) continue
+    if (!REMOVE_OP_IN_LINE.test(line) || isComment(line)) continue
     if (!REVOCATION_WORDS.test(line)) continue
     findings.push({
       check: 'remove-for-revocation',
@@ -208,7 +220,7 @@ export function removeUsedForRevocation(source: string, file: string): Finding[]
       }
     }
     const body = source.slice(open, end)
-    for (const hit of body.matchAll(/op:\s*'remove'/g)) {
+    for (const hit of body.matchAll(REMOVE_OP_GLOBAL)) {
       const at = open + (hit.index ?? 0)
       if (isComment(lines[lineOf(source, at) - 1] ?? '')) continue
       findings.push({
@@ -235,10 +247,52 @@ export function removeUsedForRevocation(source: string, file: string): Finding[]
  * only rows, re-opens the protocol break — so the shape is checked here as well as
  * compiled.
  */
+function matchingBrace(source: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < source.length; i += 1) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === '/' && next === '/') {
+      const newline = source.indexOf('\n', i + 2)
+      if (newline === -1) return -1
+      i = newline
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      const close = source.indexOf('*/', i + 2)
+      if (close === -1) return -1
+      i = close + 1
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      for (i += 1; i < source.length; i += 1) {
+        if (source[i] === '\\') i += 1
+        else if (source[i] === ch) break
+      }
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+function batchArmOf(source: string): string | null {
+  const match = /kind:\s*'batch'/.exec(source)
+  if (match === null) return null
+  const open = source.lastIndexOf('{', match.index)
+  if (open === -1) return null
+  const close = matchingBrace(source, open)
+  return close === -1 ? null : source.slice(open, close + 1)
+}
+
 export function deliveryShape(source: string): Finding[] {
   const findings: Finding[] = []
-  const batchArm = /kind:\s*'batch'[\s\S]{0,400}?\}/.exec(source)
-  if (batchArm === null) {
+  const arm = batchArmOf(source)
+  if (arm === null) {
     return [
       {
         check: 'delivery-shape',
@@ -249,7 +303,6 @@ export function deliveryShape(source: string): Finding[] {
       },
     ]
   }
-  const arm = batchArm[0]
   if (!/readonly throughSeq:\s*number/.test(arm)) {
     findings.push({
       check: 'delivery-shape',
@@ -582,7 +635,7 @@ export function auditScopedFeedText(): Finding[] {
   findings.push(...unscopedReadSeams(read(authority), authority))
 
   for (const [file, source] of files) {
-    if (file.includes('.test.')) continue
+    if (isTestFile(file)) continue
     findings.push(...removeUsedForRevocation(source, file))
   }
 
@@ -633,6 +686,17 @@ function probe(): Finding[] {
       new Map([['packages/sync/src/ledger.ts', 'const p = new DeviceGradeUnscopedPolicy()\n']]),
     ),
   )
+  expectClean(
+    'unscoped-policy-sites',
+    unscopedPolicySites(
+      new Map([
+        [
+          'apps/server/src/test-support/record-writer.ts',
+          'const p = new DeviceGradeUnscopedPolicy()\n',
+        ],
+      ]),
+    ),
+  )
 
   expectFinds(
     'unscoped-read-seam',
@@ -680,6 +744,13 @@ function probe(): Finding[] {
       '<probe>',
     ),
   )
+  expectClean(
+    'remove-for-revocation',
+    removeUsedForRevocation(
+      "drop(id: string, op: 'remove' | 'evict' = 'remove'): ChangeEnvelope { return { op } }",
+      '<probe>',
+    ),
+  )
 
   expectFinds(
     'delivery-shape',
@@ -696,6 +767,32 @@ function probe(): Finding[] {
     deliveryShape(
       "export type D = { kind: 'batch'; readonly throughSeq: number; readonly changes: Row[] }",
     ),
+  )
+  expectClean(
+    'delivery-shape',
+    deliveryShape(
+      [
+        'export type D = {',
+        "  readonly kind: 'batch'",
+        `  /** ${'documented #'.repeat(60)} */`,
+        '  readonly throughSeq: number',
+        '  readonly changes: readonly Row[]',
+        '}',
+      ].join('\n'),
+    ),
+  )
+  expectFinds(
+    'delivery-shape',
+    deliveryShape(
+      [
+        'export type D = {',
+        "  readonly kind: 'batch'",
+        `  /** ${'documented #'.repeat(60)} */`,
+        '  readonly changes: readonly Row[]',
+        '}',
+      ].join('\n'),
+    ),
+    'batch arm with no certified range past a long comment',
   )
   return broken
 }
