@@ -2034,20 +2034,22 @@ describe('a record its board projection refuses (POD-7763)', () => {
 
   it('lets timers and I/O run between batches of a long backlog', async () => {
     // The store answers synchronously, so without a yield the whole backlog
-    // ran as one microtask chain and held the server's event loop.
+    // ran as one microtask chain and held the server's event loop. Observe the
+    // yield with setImmediate, the same phase the drain yields in: an interval
+    // can be clamped to 1ms, so a fast drain legitimately finishes before one fires.
     const log = Array.from({ length: PROJECTION_BATCH * 3 + 1 }, (_, index) => quiet(index + 1))
     const { gate, cursor } = gateOver(log, {})
-    const batchesSeenByTimers: number[] = []
-    const watch = setInterval(() => batchesSeenByTimers.push(cursor()), 0)
+    const batchesSeenByEventLoop: number[] = []
+    const watch = setImmediate(() => batchesSeenByEventLoop.push(cursor()))
     try {
       await gate.replayBoardProjection()
     } finally {
-      clearInterval(watch)
+      clearImmediate(watch)
     }
     // Records without effects save the cursor once per batch.
     expect(cursor()).toBe(PROJECTION_BATCH * 3)
-    // A timer ran while the drain was still short of the tail.
-    expect(batchesSeenByTimers.some((seen) => seen < PROJECTION_BATCH * 3)).toBe(true)
+    // The event loop ran while the drain was still short of the tail.
+    expect(batchesSeenByEventLoop.some((seen) => seen < PROJECTION_BATCH * 3)).toBe(true)
   })
 
   it('keeps a transient failure in place and replays it, without setting it aside', async () => {
