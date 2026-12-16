@@ -1321,7 +1321,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       await messages.onWakeUnavailable(sessionId, reason),
     now,
   }
-  const messages = new MessageDeliveryService({
+  const messages: MessageDeliveryService = new MessageDeliveryService({
     soleActiveMember: async () => {
       const sole = await store.users.soleActiveMember()
       return sole ? asUserId(sole.id) : undefined

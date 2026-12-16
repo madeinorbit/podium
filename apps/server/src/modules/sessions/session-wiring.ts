@@ -153,7 +153,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     daemonLinkKind: async (machineId) => await deps.daemonLinkKind?.(machineId),
     ...(deps.issueToken ? { issueToken: deps.issueToken } : {}),
   })
-  const machineReconciler = new SessionMachineReconciler({
+  const machineReconciler: SessionMachineReconciler = new SessionMachineReconciler({
     sessions: () => bag.sessions.values(),
     queuedMessageCounts: (sessionIds) => store.sync.queuedMessageCounts(sessionIds),
     runOpen: async (sessionId) =>
@@ -1286,7 +1286,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
   })
 
-  const sessionClientPlane = new SessionClientPlane({
+  const sessionClientPlane: SessionClientPlane = new SessionClientPlane({
     workspaceId: store.workspaceId,
     browserOpen: bag.browserOpen,
     clientControl: bag.clientControl,
