@@ -30,6 +30,8 @@ const BROWSER_HOSTILE_EXCEPTIONS = [
   'packages/harness/src/install-copy.ts',
   // Retired driver-id aliases: an import-free leaf reached through browser.ts.
   'packages/harness/src/driver-alias.ts',
+  // Per-harness presentation copy is pure data and string helpers, reached through browser.ts.
+  'packages/harness/src/adapters/presentation.ts',
 ] as const
 
 export function browserHostileSources(sources: readonly string[]): string[] {
