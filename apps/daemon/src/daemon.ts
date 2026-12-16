@@ -1,66 +1,23 @@
 import { createLogger } from '@podium/logger'
 import { asMachineId } from '@podium/model'
-import type { DaemonPtyOutputBatch } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { SUPERVISOR_MACHINE_ID_ENV } from '@podium/runtime/machine-supervisor'
-import { workspaceRequestUrl } from '@podium/runtime/workspace-target'
-import { createAgentStateOwner } from './agent-state'
 import { captureDaemonBootBuild } from './build-report'
 import { createRepositoryCheckoutWatch, type RepositoryCheckoutWatch } from './checkouts/watch'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
 import { disarmExitSeam } from './convergence'
+import { createDaemonHostConfig } from './daemon-host-config'
 import type { DaemonOptions } from './daemon-options'
-import {
-  type DaemonDatabase,
-  daemonDatabaseIdentity,
-  machineReportsOf,
-  openAgentStateStore,
-  openDaemonDatabaseAtStart,
-  openHeldSessionStore,
-  openMachineCommandStore,
-  openObservationCheckpointStore,
-  openReportStore,
-  openSessionRecordStore,
-} from './db'
+import { openDaemonServices } from './daemon-services'
+import { machineReportsOf } from './db'
 import { createDetachedRestart, waitForDetachedRestartParent } from './detached-restart'
 import { createGitRefWatch, type GitRefWatch } from './git-watch/watch'
 import { createDaemonHostRuntime } from './host-runtime'
 import { bootstrapDaemonInstance } from './instance-bootstrap'
-import { importLegacyReportFiles } from './legacy-report-files'
 import { plainRemoteServerWarning } from './link-warning'
-import {
-  CommandFileClient,
-  CommandFileWriter,
-  createCommandKinds,
-  MachineCommandRunner,
-  machineCommandKinds,
-} from './machine-commands'
-import { registerFolderCommands } from './machine-commands/folders'
-import { registerMachineOperationKinds } from './machine-commands/machine-operations'
-import { MachineReportSender } from './machine-reports'
 import type { PortableStateControl } from './portable-state-fence'
-import { createQueueDrainOutbox } from './queue-drain-outbox'
-import { createRuntimeEventOutbox, prepareRuntimeEventDelivery } from './runtime-event-outbox'
-import { createSessionActivityKeeper } from './session-activity'
-import { createSessionContextUse } from './session-context-use'
-import { createDaemonSettings } from './settings'
 
-export type { DurableBackend } from './control/context'
-export { sessionRelayEnv } from './control/session'
-export { normalizeAgentKind } from './control/transcripts'
-export type {
-  DaemonDiscoveryOptions,
-  DaemonHooksOptions,
-  DaemonMetricsOptions,
-  DaemonOptions,
-  ReconnectTimers,
-} from './daemon-options'
-export {
-  noDurableBackendWarning,
-  resolveDurableBackend,
-} from './durable-backend'
-export { controlFrameByteLength } from './frame-guards'
-export { createLimiter, createReattachGates } from './reattach-gates'
+export * from './daemon-exports'
 
 const log = createLogger('daemon')
 
@@ -166,206 +123,54 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // moves onto it finds it ready; closed after the last store that could use it. A failure to
   // open, or an old report file that cannot be read, stops the daemon: the error names the file
   // and the cause, and start-up rejects, which the entry points turn into a non-zero exit.
-  let database: DaemonDatabase | undefined
-  let reportStore: ReturnType<typeof openReportStore>
-  try {
-    database = openDaemonDatabaseAtStart({
-      dir: instance.runtimeDir,
-      guard: instance.stateRootGuard,
-      ...(build.appVersion ? { daemonVersion: build.appVersion } : {}),
-    })
-    log.info('daemon database open', { path: database.path })
-    reportStore = openReportStore(database)
-    importLegacyReportFiles(reportStore, instance.runtimeDir)
-  } catch (error) {
-    try {
-      database?.close()
-    } finally {
-      instance.releaseGuards()
-    }
-    throw error
-  }
+  const opened = openDaemonServices({ instance, build, connection: () => connection })
+  let services: ReturnType<typeof openDaemonServices> | undefined = opened
+  const {
+    reportStore,
+    machineSettings,
+    queueDrainOutbox,
+    runtimeEventOutbox,
+    machineReports,
+    commandKinds,
+    machineCommands,
+    agentState,
+    contextUse,
+    sessionActivity,
+  } = opened
   /** Close the database, then give up the guard that made this process its only writer. */
   const closeDatabaseAndReleaseGuards = (): void => {
     gitRefWatch?.close()
     repositoryCheckoutWatch?.close()
-    machineSettings.close()
-    machineCommands.close()
-    machineReports.close()
-    const open = database
-    database = undefined
+    const open = services
+    services = undefined
     try {
-      open?.close()
+      open?.closeStores()
     } finally {
       instance.releaseGuards()
     }
   }
   let gitRefWatch: GitRefWatch | undefined
   let repositoryCheckoutWatch: RepositoryCheckoutWatch | undefined
-  // SETTINGS HELD BY THE DAEMON (POD-7689), on the database. Features register their handlers
-  // while the host runtime is built; `start` then applies what is pending, link or no link.
-  // The database is always open since POD-7687, so the daemon always holds its settings.
-  const machineSettings = createDaemonSettings({
-    database: reportStore.db,
-    send: (message) => connection?.send(message),
-    canSend: () => connection?.acceptsMachineSettings() ?? false,
-  })
-  const queueDrainOutbox = createQueueDrainOutbox(reportStore)
-  const databaseId = daemonDatabaseIdentity(reportStore.db).databaseId
-  // The delivery journal names this database: the server records it with each row it hands
-  // over, so a row lost on the way can be told from one this database took (POD-7957).
-  const runtimeEventOutbox = createRuntimeEventOutbox(reportStore, { journalId: databaseId })
-  // MACHINE REPORTS (POD-7725): everything this machine reports to the server waits in the
-  // daemon database and goes through this one sender, after a handshake on every connect. Sends
-  // only on a link whose server accepted machine.reports.v1; without it the reports wait.
-  const machineReports = new MachineReportSender({
-    store: machineReportsOf(reportStore).store,
-    databaseId,
-    send: (message) => connection?.send(message),
-    linked: () => connection?.acceptsMachineReports() ?? false,
-  })
-  // MACHINE COMMANDS (POD-7688): held in the daemon database and run once; their started and
-  // result reports are machine reports.
-  // This daemon's kinds: the host registers the ones that need its sessions (POD-7675); the rest
-  // come from module load.
-  const commandKinds = createCommandKinds(machineCommandKinds)
-  registerFolderCommands(commandKinds, { stateDir: instance.runtimeDir })
-  // An operation on this machine a person approved (POD-8076): its update check reads this
-  // daemon's version.
-  registerMachineOperationKinds(commandKinds, { appVersion: build.appVersion })
-  const machineCommands = new MachineCommandRunner({
-    store: openMachineCommandStore(reportStore.db, reportStore),
-    kinds: commandKinds,
-    databaseId,
-    send: (message) => connection?.send(message),
-    linked: () => connection?.acceptsMachineCommands() ?? false,
-    // A running command's files, read from the server over the link (POD-8060).
-    files: new CommandFileClient({ send: (message) => connection?.send(message) }),
-    fileWriter: new CommandFileWriter({
-      stateDir: instance.runtimeDir,
-      send: (message) => connection?.send(message),
+  const host = await createDaemonHostRuntime(
+    createDaemonHostConfig({
+      options,
+      connection: () => connection,
+      instance,
+      build,
+      installDir,
+      runtimeEventOutbox,
+      queueDrainOutbox,
+      machineSettings,
+      machineCommands,
+      commandKinds,
+      agentState,
+      machineReports,
+      reportStore,
+      contextUse,
+      sessionActivity,
+      refreshCheckouts: async () => (await repositoryCheckoutWatch?.check()) ?? false,
     }),
-  })
-  // THE AGENT STATE THE DAEMON OWNS (POD-7682): one state per session, kept in the daemon
-  // database with its machine report in one transaction.
-  const agentState = createAgentStateOwner({
-    store: openAgentStateStore(reportStore.db, reportStore),
-  })
-  // The last real context measurement, beside the unchanged rich runtime path (POD-8046).
-  const contextUse = createSessionContextUse({
-    report: machineReportsOf(reportStore).kinds.sessionContextUse,
-    releaseGap: (key) => machineReports.releaseGap(key),
-  })
-  // THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679), seeded from the values it last
-  // set before any frame passes. Its fine activity time moves where every runtime event leaves
-  // the daemon and where every observation of a working agent is stored (POD-8054); the server
-  // stamps no time of its own on an event and the daemon sends no last-active time (POD-8055).
-  const sessionActivity = createSessionActivityKeeper({
-    report: machineReportsOf(reportStore).kinds.sessionActivity,
-  })
-  agentState.onChange((sessionId, state, replayed) =>
-    sessionActivity.observed(sessionId, state, replayed),
-  )
-  const host = await createDaemonHostRuntime({
-    options,
-    serverUrl: () => connection?.serverUrl ?? options.serverUrl,
-    instance,
-    build,
-    installDir,
-    deliveryJournal: (sessionId) => runtimeEventOutbox.deliveryJournal(sessionId),
-    send: (message) => {
-      contextUse.sent(message)
-      if (message.type === 'runtimeEvent') {
-        sessionActivity.sent(message)
-        const outgoing = prepareRuntimeEventDelivery(runtimeEventOutbox, message)
-        connection?.send(outgoing)
-        return
-      }
-      // The host exists briefly before its transport does. Persist the one frame
-      // whose producer drops its only copy even in that bootstrap window;
-      // connection.send repeats the idempotent enqueue once the transport exists.
-      if (message.type === 'runtimeQueueDrainAbandoned') {
-        if (!message.reportId) throw new Error('queue-drain abandonment requires reportId')
-        queueDrainOutbox.enqueue({ ...message, reportId: message.reportId })
-      }
-      connection?.send(message)
-    },
-    sendOutput: (batch: DaemonPtyOutputBatch) => connection?.sendOutput(batch),
-    isConnected: () => connection?.state === 'connected',
-    picturesAccepted: () => connection?.acceptsPictures() ?? false,
-    topicsAccepted: () => connection?.acceptsTopics() ?? false,
-    retryHandshake: () => connection?.retryHandshake(),
-    machineSettings,
-    refreshCheckouts: async () => (await repositoryCheckoutWatch?.check()) ?? false,
-    machineCommands,
-    machineCommandKinds: commandKinds,
-    agentState,
-    machineReports,
-    discoveryReports: machineReportsOf(reportStore),
-    observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
-    quotaReports: {
-      db: reportStore.db,
-      inventory: machineReportsOf(reportStore).kinds.machineInventory,
-      reading: machineReportsOf(reportStore).kinds.machineQuota,
-      history: machineReportsOf(reportStore).kinds.machineQuotaHistory,
-    },
-    inventoryValues: {
-      inventory: machineReportsOf(reportStore).kinds.machineInventory,
-      descriptors: machineReportsOf(reportStore).kinds.machineHarnessDescriptors,
-    },
-    sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
-    sessionActivity,
-    machineHarnessVersionReport: machineReportsOf(reportStore).kinds.machineHarnessVersion,
-    machineDiagnosticReport: machineReportsOf(reportStore).kinds.machineDiagnostic,
-    machineModelsReport: machineReportsOf(reportStore).kinds.machineModels,
-    sessionAuthReport: machineReportsOf(reportStore).kinds.sessionAuth,
-    sessionCwdReport: machineReportsOf(reportStore).kinds.sessionCwd,
-    sessionFactReports: {
-      model: machineReportsOf(reportStore).kinds.sessionModel,
-      mode: machineReportsOf(reportStore).kinds.sessionMode,
-      color: machineReportsOf(reportStore).kinds.sessionColor,
-    },
-    sessionContextUse: contextUse,
-    heldSessionStore: openHeldSessionStore(reportStore.db, reportStore),
-    deliveriesInFlight: () => reportStore.sessionsWithDeliveriesInFlight(),
-    sessionRecords: openSessionRecordStore(reportStore.db),
-    acknowledgeQueueDrainReport: (reportId) => {
-      if (connection) connection.acknowledgeQueueDrainReport(reportId)
-      else queueDrainOutbox.acknowledge(reportId)
-    },
-    acknowledgeRuntimeEvent: (deliveryId) => {
-      if (connection) connection.acknowledgeRuntimeEvent(deliveryId)
-      else runtimeEventOutbox.acknowledge(deliveryId)
-    },
-    endpointHandoff: {
-      probeServerTransferCandidate: async (input) => {
-        const endpoint = workspaceRequestUrl(
-          new URL(`/server-transfer/candidate/${input.transferId}`, input.publicUrl).toString(),
-          options.workspaceId,
-        )
-        const response = await fetch(endpoint, {
-          headers: { authorization: `Bearer ${input.reachabilityToken}` },
-          signal: AbortSignal.timeout(10_000),
-        })
-        if (!response.ok) throw new Error(`target candidate returned HTTP ${response.status}`)
-        const proof = (await response.json()) as Record<string, unknown>
-        if (
-          proof.transferId !== input.transferId ||
-          proof.manifestDigest !== input.manifestDigest ||
-          proof.targetMachineId !== input.targetMachineId
-        )
-          throw new Error('target candidate reachability proof does not match the move')
-      },
-      quiesceServerEndpoint: (transferId) => connection?.quiesceEndpoint(transferId),
-      resumeServerEndpoint: (transferId) => connection?.resumeEndpoint(transferId),
-      committedServerEndpoint: () => connection?.committedEndpoint(),
-      prepareServerEndpointCommit: (transferId, publicUrl) => {
-        if (!connection) throw new Error('daemon connection is unavailable')
-        return connection.prepareEndpointCommit(transferId, publicUrl)
-      },
-      activateServerEndpoint: (transferId) => connection?.activateEndpoint(transferId),
-    },
-  }).catch((error) => {
+  ).catch((error) => {
     closeDatabaseAndReleaseGuards()
     throw error
   })

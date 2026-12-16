@@ -1148,6 +1148,10 @@ export const CHECKS: AuditCheck[] = [
       const sites: AuditSite[] = []
       for (const f of ctx.files) {
         if (f.isTest || isFrozenFile(f.file)) continue
+        // Platform selector files (.web/.native/.ios/.android) are the build's
+        // platform binding, not a moved-module tombstone: their whole job is to
+        // choose the platform module under the caller's stable import path.
+        if (/\.(?:native|web|ios|android)\.tsx?$/.test(f.file)) continue
         // Barrels under `packages/*/src/**` are a legitimate public API surface,
         // not debt: `protocol/src/messages/index.ts` re-exports the domain split
         // precisely so `@podium/protocol`'s import path stays stable. Only
