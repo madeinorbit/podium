@@ -276,6 +276,10 @@ describe('POD-7014 — every query names its workspace', () => {
     expect(new Set(entries.map((entry) => entry.scope))).toContain('workspace')
   })
 
+  it('covers every production file that defines a query, including module stores', () => {
+    expect(trackedSources(SOURCE)).toContain('apps/server/src/modules/operations/store.ts')
+  })
+
   it('holds every statement to its kind, in every file', () => {
     const { entries, verdict } = audit()
     const files = [...new Set(entries.map((entry) => entry.file))]
@@ -393,6 +397,25 @@ describe('POD-7014 — every query names its workspace', () => {
       const failures = judge(planted('scopedUnmarked', newest()), () => false).failures
       expect(failures).toHaveLength(1)
       expect(failures[0]).toContain('lacks the marker')
+    })
+
+    it('a fixture definition outside store/ is tracked, and without the predicate fails', () => {
+      const OUTSIDE = 'apps/server/src/modules/planted/store.ts'
+      const source = [
+        "import { prepared } from '../../store/executor/sync-drizzle'",
+        'export const planted = prepared((db, t) => db.select().from(t.locks).prepare())',
+      ].join('\n')
+      const tree: SourceTree = {
+        list: (dir) => (OUTSIDE.startsWith(`${dir}/`) ? [OUTSIDE] : []),
+        read: (file) => (file === OUTSIDE ? source : ''),
+      }
+      expect(trackedSources(tree)).toContain(OUTSIDE)
+      prepared(unscopedRead)
+      const entries = entriesOf([{ key: `${OUTSIDE}:planted`, definition: newest() }]).entries
+      expect(entries).toHaveLength(1)
+      const verdict = judge(entries, () => true)
+      expect(verdict.failures).toHaveLength(1)
+      expect(verdict.failures[0]).toContain('unconstrained')
     })
 
     it('a planted definition held to its workspace passes in a marked file', () => {
