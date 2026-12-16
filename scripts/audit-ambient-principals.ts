@@ -233,26 +233,67 @@ export const census = (root = ROOT): Map<string, Site[]> => {
  */
 export const BASELINE: Readonly<Record<string, number>> = {
   /**
-   * 42 usage sites (A2). LOWERED FROM 46, and the four are real reductions —
-   * places that assumed the first admin and now RESOLVE a member instead. The
-   * spelling changed in the same commit (`FIRST_ADMIN_USER_ID` became
-   * `firstAdminMemberId()`), which moves no site: a rename is exactly the
-   * artefact this census was built to be immune to, and the file-by-file counts
-   * are unchanged apart from the four below.
+   * 45 usage sites, re-measured at POD-8868 (the old 42 was A2's count at
+   * e7371f6d02). The 45 are classified below: 4 declaration/export sites,
+   * 7 deliberate production recovery/policy sites, and 34 fixture-only sites.
    *
-   *   REMOVED (-4, callers now resolve)
-   *      -3  apps/server/src/server.ts   open mode, the setup bootstrap account
-   *                                      and its principal all read the earliest
-   *                                      admin member out of the store
-   *      -1  apps/server/src/auth-route.ts  a login with no identifier resolves
-   *                                      that member rather than defaulting to a
-   *                                      compiled-in id
+   * WHAT MOVED SINCE 42 (net +3 = 32 added against 29 retired):
+   *   RETIRED (-29): old production assumptions in relay.ts, superagent,
+   *     janitor, messages/service, sessions lifecycle/authz/view/start, issue
+   *     service/core and the daemon recovery fixture, as callers were resolved.
    *
-   * One of the 42 is the accessor's own definition in
-   * `packages/model/src/identity/first-admin.ts`. It is left in rather than
-   * special-cased: the census counts a spelling, and carving out the one file
-   * that may legitimately use it is the kind of exception that later hides a
-   * second one.
+   *   ADDED (+32), every one classified:
+   *     +2  packages/model/src/identity/first-admin.ts — the two overload
+   *         declarations added with the store-taking signature; the implementation
+   *         line was already the one definition site in the 42. Declarations of
+   *         the accessor, not new assumptions.
+   *     +25 fixture-only — 22 uses in 17 newly created fixture files (16 under
+   *         apps/server/src/test-support/ plus apps/web/harness/device-search.ts)
+   *         and 3 added uses in existing fixture helpers (messages/
+   *         characterization-support.ts +1, sessions/oracle-support.ts +1,
+   *         test-support/capabilities.ts +1 for OPERATOR's member-scope userId
+   *         after POD-6288 retired scope 'all'). None of these files has a
+   *         production importer: their non-test importers are only other
+   *         test-support/harness modules (and two type-only Oracle imports from
+   *         test-support.ts files). No request or caller exists to resolve.
+   *     +5  deliberate production uses in new locations:
+   *         - apps/server/src/api-services.ts `legacyRowOwner` — recovers message
+   *           rows written before per-message attribution; no caller exists.
+   *         - apps/server/src/modules/issues/service/assistant.ts — the background
+   *           digest has no requesting user; it acts for the member whose settings
+   *           and key name the background role (POD-469).
+   *         - apps/server/src/modules/issues/service/creation.ts (x2) — owner
+   *           fallback for system-created issues; every authenticated issue
+   *           create supplies ownerUserId at the registry.
+   *         - apps/server/src/modules/sessions/records.ts — legacy-row owner
+   *           fallback when reading a stored session that predates the owner
+   *           column; the schema/insert path requires owner_user_id.
+   *
+   * CURRENT 45, BY CATEGORY:
+   *   4 declaration/export:
+   *     3  packages/model/src/identity/first-admin.ts (two overload declarations
+   *        and the implementation — left counted rather than special-cased: the
+   *        census counts a spelling, and an exception for the one file that may
+   *        legitimately use it is how a second such file hides)
+   *     1  apps/server/src/command-principal.ts (re-export of the accessor)
+   *   7 deliberate production:
+   *     1  apps/server/src/api-services.ts (legacy row owner recovery)
+   *     1  apps/server/src/device-grade-owner.ts (deviceGradeSoleOwner placeholder)
+   *     1  apps/server/src/modules/issues/service/assistant.ts (background role)
+   *     2  apps/server/src/modules/issues/service/creation.ts (system owner fallback)
+   *     1  apps/server/src/modules/sessions/records.ts (legacy row owner fallback)
+   *     1  apps/server/src/modules/sessions/repository.ts (legacy row owner fallback)
+   *   34 fixture-only (no production importer):
+   *     27 across 19 apps/server/src/test-support/ files (agent-session-rows,
+   *        approvals, capabilities x3, chatgpt-renewal, client-principal,
+   *        client-transport x2, definition-census, host-daemon x2, issue-corpus x2,
+   *        model-ledger x2, relay-feed, session-corpus, session-facts,
+   *        session-follow-ups, session-move, session-state-principal x2,
+   *        session-views, sync-worker-server-process, two-member-instance x2)
+   *     3  apps/server/src/modules/messages/characterization-support.ts
+   *     2  apps/server/src/modules/sessions/oracle-support.ts
+   *     1  apps/server/src/gateway/feed-test-plumbing.ts
+   *     1  apps/web/harness/device-search.ts
    *
    * The journey to the original 41 is still the point:
    *   77  the hand grep everyone quoted (content filter dropped 2 lines)
@@ -270,7 +311,7 @@ export const BASELINE: Readonly<Record<string, number>> = {
    * hand-authored, so an ambient principal appearing in one is a property of its
    * GENERATOR and should be audited there, where a human could fix it.
    */
-  firstAdminMemberId: 42,
+  firstAdminMemberId: 45,
 }
 
 export const checkDrift = (
