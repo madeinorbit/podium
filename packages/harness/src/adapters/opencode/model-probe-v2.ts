@@ -72,3 +72,9 @@ export async function probeOpencode2Models(
     timeoutMs,
   )
 }
+
+/** OpenCode's preview builds list through their metadata query, which containment
+ *  was never measured on: they are listed as before. */
+export function usesOpencode2Probe(harness: string, version: string | undefined): boolean {
+  return harness === 'opencode' && /^0\.0\.0-beta-(?:18743|18866)$/.test(version ?? '')
+}

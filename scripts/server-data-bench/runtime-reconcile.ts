@@ -18,7 +18,12 @@
  */
 import '../../test-hermetic-env'
 import assert from 'node:assert/strict'
-import { firstAdminMemberId, type SessionId, type TranscriptItem } from '@podium/model'
+import {
+  CODEX_HARNESS_KIND,
+  firstAdminMemberId,
+  type SessionId,
+  type TranscriptItem,
+} from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { createTerminalRuntime, type TerminalHostPorts } from '../../apps/daemon/src/runtime/host'
@@ -82,15 +87,15 @@ async function fixture(): Promise<Fixture> {
     if (msg.type === 'runtimeEventAck') acks.push(msg)
   })
   const { sessionId } = await registry.live.sessions.createSession({
-    agentKind: 'codex',
+    agentKind: CODEX_HARNESS_KIND,
     cwd: '/project',
   })
   await registry.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
     sessionId,
-    cmd: 'codex',
+    cmd: CODEX_HARNESS_KIND,
     cwd: '/project',
-    agentKind: 'codex',
+    agentKind: CODEX_HARNESS_KIND,
     geometry: { cols: 80, rows: 24 },
     driverId: 'generic-pty',
   })
@@ -183,12 +188,12 @@ async function turnEndArm() {
     runtime.register(
       {
         sessionId: f.sessionId,
-        agentKind: 'codex',
+        agentKind: CODEX_HARNESS_KIND,
         cwd: '/project',
         resume: { kind: 'codex-session', value: 'native' },
         terminal: { live: true, writeBase64: () => {} },
       },
-      terminalProfileFor('codex')!,
+      terminalProfileFor(CODEX_HARNESS_KIND)!,
     )
     // The resume re-tails the newest 207 items.
     runtime.observe({
@@ -203,7 +208,7 @@ async function turnEndArm() {
       nextPhase: 'working' | 'idle',
     ): AgentObservation => ({
       podiumSessionId: f.sessionId,
-      provider: 'codex',
+      provider: CODEX_HARNESS_KIND,
       providerSessionId: 'native',
       bindingVersion: 1,
       providerTurnId: null,

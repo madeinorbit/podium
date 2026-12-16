@@ -619,13 +619,23 @@ export function isHarnessFixturePath(file: string): boolean {
   )
 }
 
-/** Sync's cursor vocabulary is unrelated to the Cursor harness. Classify syntax, never a whole file. */
-function syncCursorLiteralPositions(file: string, source: string): ReadonlySet<number> {
+/**
+ * Cursor homonyms are unrelated to the Cursor harness: sync pagination, the desktop pointer,
+ * mobile find, feed paging and authority positions. Classify exact syntax per file, never a
+ * whole file, so a harness comparison in the same file still fires.
+ */
+function nonHarnessCursorLiteralPositions(file: string, source: string): ReadonlySet<number> {
   const homes = new Set([
     'packages/sync/src/replica/cache-state.ts',
     'packages/sync/src/adapters/sqlite/sync-repository.ts',
     'packages/sync/src/replica/loader.ts',
     'packages/client-core/src/replica-assembly/assembly.ts',
+    'apps/cli/src/desktop-cli.ts',
+    'apps/daemon/src/desktop/manager.ts',
+    'apps/mobile/src/lib/conversation-presentation.ts',
+    'apps/server/src/gateway/feed-position.ts',
+    'apps/server/src/workspace-composition.ts',
+    'packages/protocol/src/messages/desktop.ts',
   ])
   const allowed = new Set<number>()
   if (!homes.has(file)) return allowed
@@ -694,6 +704,37 @@ function syncCursorLiteralPositions(file: string, source: string): ReadonlySet<n
       }
       return false
     }
+    if (file === 'apps/cli/src/desktop-cli.ts') {
+      return (
+        ts.isCaseClause(parent) ||
+        (ts.isArrayLiteralExpression(parent) &&
+          parent.elements.includes(node) &&
+          variableOf(node) === 'COMMANDS')
+      )
+    }
+    if (file === 'apps/daemon/src/desktop/manager.ts') return ts.isCaseClause(parent)
+    if (file === 'apps/mobile/src/lib/conversation-presentation.ts') {
+      return ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.InKeyword
+    }
+    if (
+      file === 'apps/server/src/gateway/feed-position.ts' ||
+      file === 'apps/server/src/workspace-composition.ts'
+    ) {
+      return ts.isLiteralTypeNode(parent)
+    }
+    if (file === 'packages/protocol/src/messages/desktop.ts') {
+      if (
+        ts.isCallExpression(parent) &&
+        parent.arguments[0] === node &&
+        path(parent.expression) === 'z.literal'
+      )
+        return true
+      return (
+        ts.isArrayLiteralExpression(parent) &&
+        parent.elements.includes(node) &&
+        ['DESKTOP_AGENT_ACTIONS', 'DESKTOP_PERSON_ACTIONS'].includes(variableOf(node) ?? '')
+      )
+    }
     if (
       !ts.isBinaryExpression(parent) ||
       parent.right !== node ||
@@ -759,13 +800,13 @@ export function checkHarnessVendorLiterals(
     .map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
     .join('|')
   const re = new RegExp(`(['"\`])(${alternation})\\1`, 'g')
-  const syncCursorPositions = syncCursorLiteralPositions(file, stripped)
+  const homonymCursorPositions = nonHarnessCursorLiteralPositions(file, stripped)
   const violations: Violation[] = []
   for (const m of stripped.matchAll(re)) {
     const quote = m[1] ?? ''
     const literal = m[2] ?? ''
     if (!literal) continue
-    if (literal === 'cursor' && syncCursorPositions.has(m.index)) continue
+    if (literal === 'cursor' && homonymCursorPositions.has(m.index)) continue
     void quote
     const line = stripped.slice(0, m.index).split('\n').length
     violations.push({

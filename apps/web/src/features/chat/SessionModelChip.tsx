@@ -9,7 +9,7 @@ import {
 } from '@podium/client-core/values'
 import type { EffectModel } from '@podium/client-graph/models'
 import { awaitEffect } from '@podium/client-graph/write/await-effect'
-import { cursorEffortVariant, cursorModelEffort } from '@podium/harness/browser'
+import { cursorEffortVariant, cursorModelEffort, isCursorHarness } from '@podium/harness/browser'
 import { observer } from 'mobx-react-lite'
 import type { JSX } from 'react'
 import { useCallback, useEffect, useState } from 'react'
@@ -206,7 +206,7 @@ const ConfigurableChip = observer(function ConfigurableChip({
           const levels = liveModels?.find((entry) => entry.value === next)?.efforts
           void configure({
             model: next,
-            ...(agentKind === 'cursor' && session.configureFields?.includes('effort')
+            ...(isCursorHarness(agentKind) && session.configureFields?.includes('effort')
               ? {
                   effort: levels?.includes(cursorModelEffort(next) ?? '')
                     ? cursorModelEffort(next)
@@ -243,7 +243,7 @@ const ConfigurableChip = observer(function ConfigurableChip({
         className="shrink-0"
         onChange={(next) => {
           if (next === effort) return
-          if (agentKind === 'cursor') {
+          if (isCursorHarness(agentKind)) {
             const variant = cursorEffortVariant(liveModels ?? [], model, next)
             if (variant) void configure({ model: variant, effort: next })
           } else void configure({ effort: next })

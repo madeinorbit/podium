@@ -28,7 +28,7 @@ import {
   opencodeModelProbeContainment,
   parseOpencodeModels,
 } from './adapters/opencode/model-probe.js'
-import { probeOpencode2Models } from './adapters/opencode/model-probe-v2.js'
+import { probeOpencode2Models, usesOpencode2Probe } from './adapters/opencode/model-probe-v2.js'
 import {
   parsePiModels,
   piModelProbeArgv,
@@ -260,11 +260,7 @@ export async function probeAgentModels(
   if (!command) return []
   // OpenCode's preview builds list through their metadata query, which
   // containment was never measured on: they are listed as before.
-  if (
-    kind === 'opencode' &&
-    context &&
-    /^0\.0\.0-beta-(?:18743|18866)$/.test(context.installation.version ?? '')
-  ) {
+  if (context && usesOpencode2Probe(kind, context.installation.version)) {
     try {
       return await (opts.opencode2 ?? probeOpencode2Models)(context, timeoutMs)
     } catch {

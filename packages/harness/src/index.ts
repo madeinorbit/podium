@@ -25,6 +25,7 @@ export {
   transcriptEchoAcceptCorrelation,
 } from './accept-correlation.js'
 export type { AgentManifest as HarnessAdapter } from './adapter.js'
+export { antigravityHomeSharing } from './adapters/antigravity/home.js'
 export * from './adapters/claude-code/credential-freshness.js'
 export {
   claudeHomeSharing,

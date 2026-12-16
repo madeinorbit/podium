@@ -94,7 +94,20 @@ export {
   codexQuestionReplyText,
   parseCodexQuestionReplies,
 } from './adapters/codex/interview'
-export { cursorEffortVariant, cursorModelEffort } from './adapters/cursor/model-variants'
+export {
+  cursorEffortVariant,
+  cursorModelEffort,
+  isCursorHarness,
+} from './adapters/cursor/model-variants'
+export {
+  HARNESS_SUGGESTED_KINDS,
+  harnessAgentHelp,
+  harnessAutonomyNotice,
+  harnessMaker,
+  harnessModeAction,
+  harnessModeMeaning,
+  harnessSignInWith,
+} from './adapters/presentation'
 /** Retired driver aliases resolve to the id a daemon keys its inventory by,
  *  so a client can look up a session bound before a rename (POD-7405). */
 export { canonicalDriverIdOf } from './driver-alias'

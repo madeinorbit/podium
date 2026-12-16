@@ -12,12 +12,13 @@
  *  - codex-app-server: `thread/compact/start` (codex 0.169.0 schema).
  *  - opencode-server: `POST /session/{id}/summarize` with the session's model.
  */
+import { CLAUDE_CODE_HARNESS_KIND, CODEX_HARNESS_KIND, OPENCODE_HARNESS_KIND } from '@podium/model'
 import { canonicalDriverIdOf } from '../driver-alias.js'
 
 const COMPACTABLE: Readonly<Record<string, readonly string[]>> = {
-  'claude-sdk': ['claude-code'],
-  'codex-app-server': ['codex'],
-  'opencode-server': ['opencode'],
+  'claude-sdk': [CLAUDE_CODE_HARNESS_KIND],
+  'codex-app-server': [CODEX_HARNESS_KIND],
+  'opencode-server': [OPENCODE_HARNESS_KIND],
 }
 
 export function compactSupported(harness: string, driver: string): boolean {

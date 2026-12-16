@@ -30,7 +30,12 @@ import {
   type LaunchSpec,
   shellCommand,
 } from '@podium/harness'
-import type { AgentKind, MachineId, SessionId } from '@podium/model'
+import {
+  type AgentKind,
+  CLAUDE_CODE_HARNESS_KIND,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 
 const argument = (name: string): string | undefined =>
@@ -40,7 +45,7 @@ if (!['A', 'B', 'C', 'D'].includes(scenario)) throw new Error('--scenario must b
 const minutes = Number(argument('minutes') ?? 5)
 const warmupMs = Number(argument('warmup-ms') ?? 30_000)
 const sessionsWanted = scenario === 'B' || scenario === 'C' ? 20 : 1
-const agentKind: AgentKind = scenario === 'D' ? 'shell' : 'claude-code'
+const agentKind: AgentKind = scenario === 'D' ? 'shell' : CLAUDE_CODE_HARNESS_KIND
 
 const STAND_IN = fileURLToPath(
   new URL('./fixtures/session-writes-claude-stand-in.cjs', import.meta.url),

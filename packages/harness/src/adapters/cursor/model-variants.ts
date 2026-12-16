@@ -52,3 +52,8 @@ export function cursorSelectedModel(model?: string, effort?: string): string {
   }
   return selected
 }
+
+/** Whether a session's harness is Cursor; its effort variants ride the model id. */
+export function isCursorHarness(harness: string): boolean {
+  return harness === 'cursor'
+}

@@ -15,9 +15,10 @@ export interface HarnessBoundaryAllowlistEntry {
 }
 
 // POD-5544 retired two cursor homonyms; POD-7196 removes five obsolete entries.
+// Constants must equal the seeded sums (policy 29, total 48), so lowering the list lowers them too.
 export const HARNESS_BASELINE_LEAK_COUNT = 19
-export const HARNESS_BASELINE_POLICY_COUNT = 36
-export const HARNESS_BASELINE_TOTAL = 55
+export const HARNESS_BASELINE_POLICY_COUNT = 29
+export const HARNESS_BASELINE_TOTAL = 48
 
 export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[] = [
   {

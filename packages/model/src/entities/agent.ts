@@ -60,6 +60,12 @@ export type HarnessAgent = z.infer<typeof HarnessAgent>
 /** Named identity for data consumers that cannot use the hyphenated enum member
  * as a property. Behavior still belongs in the harness adapter. */
 export const CLAUDE_CODE_HARNESS_KIND = HarnessAgent.enum['claude-code']
+export const CODEX_HARNESS_KIND = HarnessAgent.enum.codex
+export const GROK_HARNESS_KIND = HarnessAgent.enum.grok
+export const OPENCODE_HARNESS_KIND = HarnessAgent.enum.opencode
+export const CURSOR_HARNESS_KIND = HarnessAgent.enum.cursor
+export const PI_HARNESS_KIND = HarnessAgent.enum.pi
+export const ANTIGRAVITY_HARNESS_KIND = HarnessAgent.enum.antigravity
 
 /**
  * Product policy (POD-4737): Claude is the default for new work. The one

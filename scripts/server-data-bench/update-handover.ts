@@ -162,7 +162,7 @@ async function reattachProbe(arm: string, root: string): Promise<void> {
       const ids: string[] = []
       for (let n = 0; n < SESSIONS_PER_MACHINE; n++) {
         const { sessionId } = await first.live.sessions.createSession({
-          agentKind: 'claude-code',
+          agentKind: model.CLAUDE_CODE_HARNESS_KIND,
           cwd: `/bench/${n}`,
           credentialId: record.id,
           machineId,
@@ -172,7 +172,7 @@ async function reattachProbe(arm: string, root: string): Promise<void> {
           sessionId,
           cmd: 'claude',
           cwd: `/bench/${n}`,
-          agentKind: 'claude-code',
+          agentKind: model.CLAUDE_CODE_HARNESS_KIND,
           geometry: { cols: 80, rows: 24 },
           // A daemon binds a driver for every profiled agent; the row keeps it.
           driverId: 'generic-pty',
@@ -183,7 +183,11 @@ async function reattachProbe(arm: string, root: string): Promise<void> {
     }
     // One survivor with an observation lease, the template of the exited ones.
     const template = sessions.get(machineIds[0]!)![0]! as never
-    await store.observationCheckpoints.advanceGeneration(template, 'claude-code', 'bench-thread')
+    await store.observationCheckpoints.advanceGeneration(
+      template,
+      model.CLAUDE_CODE_HARNESS_KIND,
+      'bench-thread',
+    )
   } finally {
     await first.dispose()
   }
@@ -191,7 +195,7 @@ async function reattachProbe(arm: string, root: string): Promise<void> {
   const checkpoint = {
     schemaVersion: 1,
     podiumSessionId: '',
-    provider: 'claude-code',
+    provider: model.CLAUDE_CODE_HARNESS_KIND,
     providerSessionId: 'bench-thread',
     bindingVersion: 1,
     lifecycleObservationGeneration: 1,
@@ -245,7 +249,7 @@ async function reattachProbe(arm: string, root: string): Promise<void> {
                 sessionId,
                 cmd: 'claude',
                 cwd: '/bench/0',
-                agentKind: 'claude-code',
+                agentKind: model.CLAUDE_CODE_HARNESS_KIND,
                 geometry: { cols: 80, rows: 24 },
                 driverId: 'generic-pty',
               }

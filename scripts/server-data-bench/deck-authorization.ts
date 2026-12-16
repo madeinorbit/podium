@@ -13,7 +13,13 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asIssueId, asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import {
+  asIssueId,
+  asSessionId,
+  CODEX_HARNESS_KIND,
+  firstAdminMemberId,
+  type SessionId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { IssueCommandCtx } from '../../apps/server/src/modules/issues/command-ctx'
@@ -75,7 +81,7 @@ async function seed(store: SessionStore, issues: number) {
       await seedSessionRow(store, fixtureWriteScope(), {
         id,
         ownerUserId: owner,
-        agentKind: 'codex',
+        agentKind: CODEX_HARNESS_KIND,
         cwd: '/repo',
         title: `Historical session ${i}`,
         name: null,
@@ -96,11 +102,15 @@ async function seed(store: SessionStore, issues: number) {
         stoppedAt: null,
       })
       if (i >= CHECKPOINTS) continue
-      const lease = await store.observationCheckpoints.advanceGeneration(id, 'codex', null)
+      const lease = await store.observationCheckpoints.advanceGeneration(
+        id,
+        CODEX_HARNESS_KIND,
+        null,
+      )
       // The daemon's identity report binds the lease (POD-7757: the server keeps no checkpoint).
       await store.observationCheckpoints.applyIdentity({
         sessionId: id,
-        provider: 'codex',
+        provider: CODEX_HARNESS_KIND,
         providerSessionId: `thread-${id}`,
         bindingVersion: lease.bindingVersion,
         observationGeneration: lease.observationGeneration,

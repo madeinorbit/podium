@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import {
   asIssueId,
   asSessionId,
+  CODEX_HARNESS_KIND,
   firstAdminMemberId,
   type IssueId,
   type SessionId,
@@ -83,7 +84,7 @@ function missionRows(owner: UserId): { issues: IssueRow[]; sessions: SessionRow[
     return asSessionId(`m-${name}`)
   }
   add('root', { type: 'phase' })
-  seat('coord', ROOT, { status: 'live', resumeKind: 'codex', resumeValue: 'm-coord' })
+  seat('coord', ROOT, { status: 'live', resumeKind: CODEX_HARNESS_KIND, resumeValue: 'm-coord' })
   for (const phase of [1, 2]) {
     const phaseId = add(`phase${phase}`, { type: 'phase', parentId: ROOT })
     seat(`lead${phase}`, phaseId, { status: 'live' })
@@ -94,7 +95,7 @@ function missionRows(owner: UserId): { issues: IssueRow[]; sessions: SessionRow[
       })
       seat(`p${phase}t${t}`, task, {
         status: t % 3 === 0 ? 'live' : 'hibernated',
-        resumeKind: 'codex',
+        resumeKind: CODEX_HARNESS_KIND,
         resumeValue: `m-p${phase}t${t}`,
       })
     }
@@ -145,7 +146,7 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
   return {
     id: asSessionId(name),
     ownerUserId: owner,
-    agentKind: 'codex',
+    agentKind: CODEX_HARNESS_KIND,
     cwd: '/repo',
     title: `Session ${name}`,
     name: null,
@@ -169,11 +170,11 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
 }
 
 async function checkpoint(store: SessionStore, id: SessionId): Promise<void> {
-  const lease = await store.observationCheckpoints.advanceGeneration(id, 'codex', null)
+  const lease = await store.observationCheckpoints.advanceGeneration(id, CODEX_HARNESS_KIND, null)
   // The daemon's identity report binds the lease (POD-7757: the server keeps no checkpoint).
   await store.observationCheckpoints.applyIdentity({
     sessionId: id,
-    provider: 'codex',
+    provider: CODEX_HARNESS_KIND,
     providerSessionId: `thread-${id}`,
     bindingVersion: lease.bindingVersion,
     observationGeneration: lease.observationGeneration,
@@ -211,7 +212,7 @@ async function seed(store: SessionStore, scale: number) {
         fixtureWriteScope(),
         session(owner, `twin-${t}`, {
           issueId: other(10 * t + 1),
-          resumeKind: 'codex',
+          resumeKind: CODEX_HARNESS_KIND,
           resumeValue: `m-p1t${t}`,
           lastActiveAt: '2026-11-22T00:00:00.000Z',
         }),
@@ -224,7 +225,7 @@ async function seed(store: SessionStore, scale: number) {
         session(owner, `u-${n}`, {
           issueId: other(1 + (n % unrelatedIssues)),
           status: n % 7 === 0 ? 'live' : 'hibernated',
-          ...(n % 2 === 0 ? { resumeKind: 'codex', resumeValue: `u-${n}` } : {}),
+          ...(n % 2 === 0 ? { resumeKind: CODEX_HARNESS_KIND, resumeValue: `u-${n}` } : {}),
         }),
       )
     }

@@ -1,3 +1,4 @@
+import { harnessMaker, harnessSignInWith } from '@podium/harness/browser'
 import { machinePresence } from '@podium/model/browser'
 import { MachinePresenceDot } from '@/components/machine-presence'
 /**
@@ -52,22 +53,6 @@ import type { SetupAgentsRequest } from './open-setup-agents'
 // ---------------------------------------------------------------------------
 // Words the view model leaves to the screen
 // ---------------------------------------------------------------------------
-
-/** Who makes each harness, for the line beside its name. */
-const MAKER: Readonly<Partial<Record<BuiltinHarnessKind, string>>> = {
-  'claude-code': 'Anthropic',
-  codex: 'OpenAI',
-  grok: 'xAI',
-  antigravity: 'Google',
-}
-/** Whose account a harness's own browser sign-in uses. */
-const SIGN_IN_WITH: Readonly<Partial<Record<BuiltinHarnessKind, string>>> = {
-  'claude-code': 'Claude',
-  codex: 'ChatGPT',
-  grok: 'xAI',
-  cursor: 'Cursor',
-  antigravity: 'Google',
-}
 
 const MB = 1024 * 1024
 const megabytes = (bytes: number): string => String(Math.max(0, Math.round(bytes / MB)))
@@ -605,7 +590,7 @@ const Row = observer(function Row({
 }) {
   const line = statusLine(item)
   const step = item.status === 'installing' ? installStep(item) : undefined
-  const maker = MAKER[item.kind]
+  const maker = harnessMaker(item.kind)
   return (
     <div
       className={cn(
@@ -885,7 +870,7 @@ const DetailPage = observer(function DetailPage({
 }) {
   const item = detail.item
   const chip = STATUS_CHIP[item.status]
-  const maker = MAKER[item.kind]
+  const maker = harnessMaker(item.kind)
   const sections = new Map(detail.sections.map((section) => [section.key, section.actions]))
   const has = (key: string, action: HarnessAction) =>
     (sections.get(key as never) ?? []).includes(action)
@@ -1322,10 +1307,9 @@ const SignInPage = observer(function SignInPage({
     else if (saved.length === 1 && saved[0]) applySaved(saved[0].id)
     else setPicking(true)
   }
+  const signInWith = harnessSignInWith(item.kind)
   const title = (kind: 'browser' | 'saved' | 'later', fallback: string) =>
-    kind === 'browser' && SIGN_IN_WITH[item.kind]
-      ? `Sign in with ${SIGN_IN_WITH[item.kind]}`
-      : fallback
+    kind === 'browser' && signInWith ? `Sign in with ${signInWith}` : fallback
   // The opener can start this harness: it is the focus, or the person set it up
   // here instead, and "Start" retargets the hand-back to it (setFocus).
   const canHandBack = view.origin.kind !== 'settings' && view.origin.onStart !== undefined

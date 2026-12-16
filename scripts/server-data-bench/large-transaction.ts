@@ -28,7 +28,13 @@ import '../../test-hermetic-env'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import {
+  asSessionId,
+  CLAUDE_CODE_HARNESS_KIND,
+  CODEX_HARNESS_KIND,
+  firstAdminMemberId,
+  type SessionId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionStore } from '../../apps/server/src/store'
 import {
@@ -80,7 +86,7 @@ async function writeSession(store: SessionStore, n: number, owner: string, machi
   await seedSessionRow(store, fixtureWriteScope(), {
     id,
     ownerUserId: owner,
-    agentKind: n % 2 ? 'codex' : 'claude-code',
+    agentKind: n % 2 ? CODEX_HARNESS_KIND : CLAUDE_CODE_HARNESS_KIND,
     cwd: `/repo/.worktrees/issue-${n % 400}`,
     title: `Session ${n}`,
     name: null,
@@ -104,11 +110,11 @@ async function writeSession(store: SessionStore, n: number, owner: string, machi
     lastResumedAt: null,
     spawnedBy: null,
   } as never)
-  const lease = await store.observationCheckpoints.advanceGeneration(id, 'codex', null)
+  const lease = await store.observationCheckpoints.advanceGeneration(id, CODEX_HARNESS_KIND, null)
   // The daemon's identity report binds it (POD-7757: no checkpoint is kept on the server).
   await store.observationCheckpoints.applyIdentity({
     sessionId: id,
-    provider: 'codex',
+    provider: CODEX_HARNESS_KIND,
     providerSessionId: `thread-${id}`,
     bindingVersion: lease.bindingVersion,
     observationGeneration: lease.observationGeneration,

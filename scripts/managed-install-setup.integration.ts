@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 
 const args = process.argv.slice(2)
 const slot = args[args.indexOf('--slot') + 1]
@@ -91,7 +92,7 @@ if test -d "$1/.local/bin"; then find "$1/.local/bin" -printf '%y %P %l\\n' | so
     '--command',
     'podium',
     '--agents',
-    'claude-code',
+    CLAUDE_CODE_HARNESS_KIND,
     '--no-modify-path',
     '--no-interactive',
   ])
@@ -101,10 +102,10 @@ import { join } from 'node:path';
 import { defaultHarnessesDir, InstallLedger } from './packages/harness/src/inventory.ts';
 const ledger = InstallLedger.open();
 try {
-  const row = ledger.get('claude-code');
+  const row = ledger.get(${JSON.stringify(CLAUDE_CODE_HARNESS_KIND)});
   assert.equal(row?.requested.by, 'machine-setup');
   assert(row.current !== null);
-  const release = ledger.currentRelease('claude-code');
+  const release = ledger.currentRelease(${JSON.stringify(CLAUDE_CODE_HARNESS_KIND)});
   assert(release?.receipt);
   assert(release.dir.startsWith(defaultHarnessesDir() + '/'));
   assert(existsSync(join(release.dir, release.receipt.executable)));

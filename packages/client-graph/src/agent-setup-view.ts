@@ -13,7 +13,7 @@
  * a method a person's press calls.
  */
 
-import type { HarnessInstallBlock } from '@podium/harness/browser'
+import { HARNESS_SUGGESTED_KINDS, type HarnessInstallBlock } from '@podium/harness/browser'
 import { companion, lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, SessionId } from '@podium/model'
 import { type HarnessAction, type HarnessActionResult, submitNow } from '@podium/protocol'
@@ -69,11 +69,7 @@ export interface AgentSetupPreferences {
 }
 
 /** General-purpose harnesses that onboarding ticks when they can be installed here. */
-export const SUGGESTED_HARNESSES: readonly BuiltinHarnessKind[] = [
-  'claude-code',
-  'codex',
-  'opencode',
-]
+export const SUGGESTED_HARNESSES: readonly BuiltinHarnessKind[] = HARNESS_SUGGESTED_KINDS
 
 /** One line for an installing harness, and the bar's fill when it is known. */
 export interface AgentInstallStep {

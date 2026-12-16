@@ -7,7 +7,7 @@
  */
 import '../../test-hermetic-env'
 import assert from 'node:assert/strict'
-import { firstAdminMemberId, type TranscriptItem } from '@podium/model'
+import { CODEX_HARNESS_KIND, firstAdminMemberId, type TranscriptItem } from '@podium/model'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { SessionRegistry } from '../../apps/server/src/live/relay'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
@@ -53,15 +53,15 @@ try {
     if (msg.type === 'runtimeEventAck') acknowledgements.push(msg)
   })
   const { sessionId } = await registry.live.sessions.createSession({
-    agentKind: 'codex',
+    agentKind: CODEX_HARNESS_KIND,
     cwd: '/project',
   })
   await registry.gateway.routeDaemonFrame(machineId, {
     type: 'bind',
     sessionId,
-    cmd: 'codex',
+    cmd: CODEX_HARNESS_KIND,
     cwd: '/project',
-    agentKind: 'codex',
+    agentKind: CODEX_HARNESS_KIND,
     geometry: { cols: 80, rows: 24 },
     driverId: 'generic-pty',
   })

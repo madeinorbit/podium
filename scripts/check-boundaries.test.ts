@@ -2091,6 +2091,60 @@ describe('harness-vendor-boundary (POD-4467)', () => {
     }
   })
 
+  it('classifies the desktop, feed and mobile cursor homonyms without excusing harness checks', () => {
+    const sites = [
+      {
+        file: 'apps/cli/src/desktop-cli.ts',
+        source:
+          "const COMMANDS = ['click', 'cursor'] as const; function run(command: string) { switch (command) { case 'cursor': return } }",
+        refused: "const harness = 'cursor'",
+      },
+      {
+        file: 'apps/daemon/src/desktop/manager.ts',
+        source: "switch (action.kind) { case 'cursor': return done() }",
+        refused: "if (harness === 'cursor') return",
+      },
+      {
+        file: 'apps/mobile/src/lib/conversation-presentation.ts',
+        source:
+          "class Search { selection: { id: string } | { cursor: number } = { cursor: 0 }; has() { return 'cursor' in this.selection } }",
+        refused: "const agent = 'cursor'",
+      },
+      {
+        file: 'apps/server/src/gateway/feed-position.ts',
+        source: "type Deps = Pick<AuthorityPort, 'cursor' | 'head'>",
+        refused: "const selected = 'cursor'",
+      },
+      {
+        file: 'apps/server/src/workspace-composition.ts',
+        source: "type Authority = Pick<AuthorityPort, 'cursor' | 'head'>",
+        refused: "if (agentKind === 'cursor') return",
+      },
+      {
+        file: 'packages/protocol/src/messages/desktop.ts',
+        source:
+          "const Action = z.literal('cursor'); const DESKTOP_AGENT_ACTIONS = ['click', 'cursor'] as const;",
+        refused: "const harnessKind = 'cursor'",
+      },
+    ]
+    for (const { file, source, refused } of sites) {
+      const cursorCount = source.split("'cursor'").length - 1
+      expect(checkHarnessVendorLiterals(file, source, LITERALS), file).toEqual([])
+      expect(
+        checkHarnessVendorLiterals(file, `${source}\n${refused}`, LITERALS),
+        file,
+      ).toHaveLength(1)
+      expect(
+        checkHarnessVendorLiterals(file.replace('.ts', '-neighbor.ts'), source, LITERALS),
+        file,
+      ).toHaveLength(cursorCount)
+      expect(
+        checkHarnessVendorLiterals(file, readFileSync(join(REPO_ROOT, file), 'utf8'), LITERALS),
+        file,
+      ).toEqual([])
+    }
+  })
+
   it('stays quiet inside the two homes', () => {
     for (const file of [
       'packages/harness/src/adapters/codex/launch.ts',

@@ -18,7 +18,12 @@
  */
 
 import { join } from 'node:path'
-import { type HarnessEnvironment, harnessAccount } from '@podium/harness'
+import {
+  claudePodiumHomeFill,
+  type HarnessEnvironment,
+  harnessAccount,
+  opencodePodiumHomeFill,
+} from '@podium/harness'
 import { createLogger } from '@podium/logger'
 import { HOME_HARNESSES, type HomeHarness } from '@podium/protocol'
 import { type FillReport, fillPodiumHome, type PersonFolder, wasFilled } from './fill'
@@ -122,8 +127,8 @@ export function personFolderOf(
   const scope = harnessAccount(harness, account.home, account.env)
   // OpenCode's settings are its config folder; its state root is the data
   // folder, which holds the login and the conversations.
-  if (harness === 'opencode') return { dir: scope.roots.config ?? scope.roots.state }
-  if (harness !== 'claude-code') return { dir: scope.roots.state }
+  if (harness === opencodePodiumHomeFill[0]) return { dir: scope.roots.config ?? scope.roots.state }
+  if (harness !== claudePodiumHomeFill[0]) return { dir: scope.roots.state }
   const configDir = scope.env.CLAUDE_CONFIG_DIR?.trim()
   return {
     dir: scope.roots.state,

@@ -38,6 +38,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import {
+  antigravityHomeSharing,
   claudePodiumHomeFill,
   codexPodiumHomeFill,
   grokPodiumHomeFill,
@@ -86,7 +87,9 @@ export function fillPodiumHome(
   // Where in the home the person's folder lands: the home itself, or for
   // OpenCode its config folder two levels down (`config/opencode`).
   const target =
-    harness === 'opencode' ? join(homeDir, opencodePodiumHomeFill[1].homeConfigDir) : homeDir
+    harness === opencodePodiumHomeFill[0]
+      ? join(homeDir, opencodePodiumHomeFill[1].homeConfigDir)
+      : homeDir
   const copy = new Copier(person.dir, target)
   const entries = FILL_ENTRIES[harness]
   for (const entry of entries) {
@@ -98,7 +101,7 @@ export function fillPodiumHome(
     if (copy.writes > before) report.copied.push(entry)
     else if (problems.length === 0) report.unchanged.push(entry)
   }
-  if (harness === 'claude-code') {
+  if (harness === claudePodiumHomeFill[0]) {
     fillOne(report, 'settings.json', () => fillClaudeSettings(person.dir, homeDir))
     if (person.claudeState) {
       const personState = person.claudeState
@@ -106,16 +109,16 @@ export function fillPodiumHome(
         fillJsonServers(personState, join(homeDir, '.claude.json')),
       )
     }
-  } else if (harness === 'pi') {
+  } else if (harness === piPodiumHomeFill[0]) {
     const file = piPodiumHomeFill[1].serversFile
     fillOne(report, `${file} mcpServers`, () =>
       fillJsonServers(join(person.dir, file), join(homeDir, file)),
     )
-  } else if (harness === 'opencode') {
+  } else if (harness === opencodePodiumHomeFill[0]) {
     for (const file of opencodePodiumHomeFill[1].configFiles) {
       fillOne(report, file, () => fillOpencodeConfig(person.dir, target, file))
     }
-  } else if (harness !== 'antigravity') {
+  } else if (harness !== antigravityHomeSharing[0]) {
     const tables = CONFIG_TABLES[harness]
     fillOne(report, 'config.toml mcp_servers', () => fillTomlServers(person.dir, homeDir, tables))
   }
@@ -226,7 +229,7 @@ const FILL_ENTRIES = {
   [opencodePodiumHomeFill[0]]: opencodePodiumHomeFill[1].entries,
   // Antigravity's Podium home is filled by its own launch preparation
   // (customizations linked from the shared folder), not copied here.
-  antigravity: [],
+  [antigravityHomeSharing[0]]: [],
 } satisfies Readonly<Record<HomeHarness, readonly string[]>>
 
 /** The `config.toml` table each TOML harness's MCP servers sit under. */
@@ -234,7 +237,16 @@ const CONFIG_TABLES = {
   [codexPodiumHomeFill[0]]: codexPodiumHomeFill[1].configTables,
   [grokPodiumHomeFill[0]]: grokPodiumHomeFill[1].configTables,
 } satisfies Readonly<
-  Record<Exclude<HomeHarness, 'claude-code' | 'pi' | 'opencode' | 'antigravity'>, readonly string[]>
+  Record<
+    Exclude<
+      HomeHarness,
+      | (typeof claudePodiumHomeFill)[0]
+      | (typeof piPodiumHomeFill)[0]
+      | (typeof opencodePodiumHomeFill)[0]
+      | (typeof antigravityHomeSharing)[0]
+    >,
+    readonly string[]
+  >
 >
 
 /**

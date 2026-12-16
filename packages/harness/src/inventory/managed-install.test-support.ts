@@ -11,7 +11,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import type { BuiltinHarnessKind } from '@podium/model'
+import { type BuiltinHarnessKind, CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 import { antigravityVendorFixture } from '../adapters/antigravity/install.test-support.js'
 import { claudeVendorFixture } from '../adapters/claude-code/install.test-support.js'
 import { codexVendorFixture } from '../adapters/codex/install.test-support.js'
@@ -218,7 +218,7 @@ export function fakeTarget(
   } = {},
 ): ManagedInstallTarget {
   return {
-    kind: options.kind ?? 'claude-code',
+    kind: options.kind ?? CLAUDE_CODE_HARNESS_KIND,
     install: fakeHarnessInstall(options.observed),
     versionArgs: ['--version'],
     ...(options.versionPolicy ? { versionPolicy: options.versionPolicy } : {}),
@@ -249,7 +249,7 @@ export const fakeVendorFixture: VendorFixture = {
  */
 export const MANAGED_INSTALL_VENDOR_FIXTURES: Partial<Record<BuiltinHarnessKind, VendorFixture>> = {
   antigravity: antigravityVendorFixture,
-  'claude-code': claudeVendorFixture,
+  [CLAUDE_CODE_HARNESS_KIND]: claudeVendorFixture,
   codex: codexVendorFixture,
   cursor: cursorVendorFixture,
   grok: grokVendorFixture,
