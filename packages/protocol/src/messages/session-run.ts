@@ -245,6 +245,12 @@ export const SessionRunSetup = z.object({
   spawn: SessionRunSpawn,
   credential: SessionRunCredential,
   workFolder: SessionRunWorkFolderPlan.optional(),
+  /**
+   * Where the process starts when its folder does not exist on the machine (POD-8837), in
+   * order: the daemon takes the first that exists, else its home folder. A session always runs
+   * again; the folder it ran in is reported back as the run's `cwd`.
+   */
+  fallbackFolders: z.array(PathText).max(4).optional(),
   /** A resume's issue columns at the hand-over, for the end of its work folder (POD-8068). */
   issueWorktree: IssueWorktreeWrite.optional(),
   conversation: SessionRunConversationPlan.optional(),

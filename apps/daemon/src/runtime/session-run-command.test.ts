@@ -6,6 +6,10 @@
  * guard against a second process, the cancel before the start and the restart rule are the
  * kind's; the runner around it is tested in `../machine-commands/machine-commands.test.ts`.
  */
+
+import { mkdtemp, rm } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { IssueId, SessionId } from '@podium/model'
 import type {
   HeldSessionBind,
@@ -21,6 +25,7 @@ import {
   runSessionRun,
   type SessionRunCommandDeps,
   sessionRunCommand,
+  startFolder,
 } from './session-run-command'
 import { SessionStartMaterialClient } from './session-start-material'
 import type { WorkFolderOutcome, WorkFolderPlan } from './work-folder'
@@ -97,6 +102,8 @@ interface Fake {
   endConfirmed: boolean
   /** The transitions the session's binding recorded (a start records its own). */
   transitions: Set<string>
+  /** The folders that exist on the machine; absent: every folder does. */
+  existing?: Set<string>
 }
 
 function fake(): Fake {
@@ -122,6 +129,12 @@ function fake(): Fake {
     onOutcome: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    // Every folder exists unless a test says which do (POD-8837).
+    startFolder: async (cwd, fallbacks) => {
+      if (!f.existing) return cwd
+      const existing = f.existing
+      return [cwd, ...fallbacks].find((folder) => existing.has(folder)) ?? '/home/person'
     },
     ensureWorkFolder: async (plan) => {
       f.calls.push(
@@ -652,6 +665,48 @@ describe('a restart (POD-7759), on the daemon', () => {
       expect(f.calls).toEqual(['material:/old', 'start'])
       expect(f.starts).toHaveLength(1)
     })
+  })
+})
+
+describe('a session whose folder is gone (POD-8837)', () => {
+  it('starts in the first fallback that exists and reports it as the run’s folder', async () => {
+    const f = fake()
+    f.existing = new Set(['/repo'])
+    const outcome = await runSessionRun(
+      f.deps,
+      body({ fallbackFolders: ['/repo/.worktrees/gone', '/repo'] }),
+      context(),
+    )
+    expect(f.calls).toEqual(['material:/repo', 'start'])
+    expect(f.starts[0]).toMatchObject({ cwd: '/repo' })
+    expect(outcome).toEqual({ state: 'succeeded', result: { cwd: '/repo' } })
+  })
+
+  it('starts in the home folder when no fallback exists', async () => {
+    const f = fake()
+    f.existing = new Set()
+    const outcome = await runSessionRun(f.deps, body({ fallbackFolders: ['/gone'] }), context())
+    expect(f.starts[0]).toMatchObject({ cwd: '/home/person' })
+    expect(outcome).toEqual({ state: 'succeeded', result: { cwd: '/home/person' } })
+  })
+
+  it('keeps a folder that exists', async () => {
+    const f = fake()
+    f.existing = new Set(['/old', '/repo'])
+    await runSessionRun(f.deps, body({ fallbackFolders: ['/repo'] }), context())
+    expect(f.starts[0]).toMatchObject({ cwd: '/old' })
+  })
+
+  it('startFolder checks the disk: the folder, then each fallback, then home', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pod-8837-'))
+    try {
+      const gone = join(dir, 'gone')
+      expect(await startFolder(dir, [])).toBe(dir)
+      expect(await startFolder(gone, [join(dir, 'also-gone'), dir])).toBe(dir)
+      expect(await startFolder(gone, [])).toBe(homedir())
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
 

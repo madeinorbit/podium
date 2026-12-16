@@ -537,6 +537,10 @@ export class SessionRun {
         cwd = where.cwd
         workFolder = where.plan
       }
+      // A FOLDER THAT MAY BE GONE (POD-8837): where the daemon starts the session instead.
+      const fallbackFolders = wish.adoptedBinding
+        ? []
+        : (await this.ports.workspace.fallbackFolders(fresh)).filter((folder) => folder !== cwd)
       // The issue as it is now (POD-8068): the run's end writes its worktree columns from this,
       // each only while it still holds what it holds now.
       let issueWorktree: SessionRunSetup['issueWorktree']
@@ -617,6 +621,7 @@ export class SessionRun {
         },
         credential,
         ...(workFolder ? { workFolder } : {}),
+        ...(fallbackFolders.length ? { fallbackFolders } : {}),
         ...(issueWorktree ? { issueWorktree } : {}),
         ...(conversation ? { conversation } : {}),
         priorStatus: status,
