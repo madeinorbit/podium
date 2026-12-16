@@ -140,9 +140,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/settings/service.ts',
     {
-      sites: 2,
+      sites: 1,
       disposition:
-        'Preference patch writes return stored settings. emitSettingsChanged defers network/session reactions through afterCommit whenever a span remains open.',
+        'Preference patch writes return stored settings; reactions follow the preference record’s change in the machine process, and no live state is installed here.',
     },
   ],
   [
@@ -164,17 +164,17 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/sessions/session-state/service.ts',
     {
-      sites: 1,
+      sites: 3,
       disposition:
-        'Versioned draft persistence writes its stored document and captures its record; the live draft was already owned by the runtime and no projection is installed here.',
+        'Versioned draft persist, clear-if-text and restore-if-empty writes store the document and echo the stored draft over the live draft stream; the live draft is owned by the runtime and no process projection is installed here.',
     },
   ],
   [
     'apps/server/src/modules/sessions/session-meta-ops.ts',
     {
-      sites: 2,
+      sites: 1,
       disposition:
-        'Only parked-session offer set/clear use these commits and have no resident object to mutate. Resident sessions use the repository write and baseline-fold mechanism.',
+        'The direct commit clears an offer on a parked session with no resident object to mutate. Resident sessions use the repository write and baseline-fold mechanism; setOffer lives in session-column-writes.ts.',
     },
   ],
 
@@ -221,17 +221,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/effects/sync-write.ts',
     {
-      sites: 3,
+      sites: 4,
       disposition:
-        'Create, cancel and dismiss persist effect records and return their durable result. Execution belongs to the separately claimed runner, not the commit tail.',
-    },
-  ],
-  [
-    'apps/server/src/modules/effects/runner.ts',
-    {
-      sites: 2,
-      disposition:
-        'The runner and sweeper write through the same ledger facade; callbacks persist effect rows and return their result without a projection install.',
+        'Create, command-record cancel, requestCancel and dismiss persist effect and machine-command state and return their durable result. A command-record cancel flags the effect and cancels its machine command in the ambient transaction; execution belongs to the separately claimed runner, not the commit tail.',
     },
   ],
   [
@@ -245,9 +237,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/approvals/service.ts',
     {
-      sites: 3,
+      sites: 2,
       disposition:
-        'Request, decision and settlement write effect rows and durable issue events. Denial delivery uses ctx.afterCommit; no live state is installed on return.',
+        'Approval request and decision write effect rows, then append durable issue events and denial mail through the writer; no live state is installed on return. Settlement of a machine operation lives in approvals/machine-operations.ts.',
     },
   ],
   [
@@ -273,15 +265,6 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
       sites: 1,
       disposition:
         'THE MECHANISM, not a site: `WriteFunnel.run` opens the span the others nest inside.',
-    },
-  ],
-  [
-    'apps/server/src/modules/issue-session-lifecycle.ts',
-    {
-      sites: 2,
-      disposition:
-        'MOVED [POD-3366 Group D, audit sites 6 and 7]. The runtime plans run in the `apply` arm; ' +
-        'the broadcasts are mechanism 3 through `afterCommit`.',
     },
   ],
   [
@@ -314,11 +297,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/memory/service.ts',
     {
-      sites: 2,
+      sites: 4,
       disposition:
-        'MOVED [POD-3366 Group A, audit sites 9 and 10]. The conversation list is a ' +
-        '`StagedProjection` — the arm alone would break `setConversationMeta`’s own ' +
-        'precondition read.',
+        'Conversation discovery removals, restated-epoch deletion, indexing and metadata edits write only durable conversation/registry rows inside their commits; no in-memory conversation list or projection is installed here.',
     },
   ],
   [
@@ -332,9 +313,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/sessions/repository.ts',
     {
-      sites: 3,
+      sites: 2,
       disposition:
-        "Session persistence tracks live installs against the baseline fold so a rolled-back parent repairs only its fields. The second site clears stale boot offers before applying the loaded session; boot hydration is outside command spans. The third (POD-7678) commits a run of runtime events that changes no session field: it installs nothing, and hands the commit's changes to the projection as the persist path does.",
+        'Session persistence commits column writes and tracks live installs against the baseline fold so a rolled-back parent repairs only its fields. commitWithoutRow (POD-7678) commits runtime-event writes that change no session field, installs nothing and hands the committed changes to the projection listeners as the persist path does.',
     },
   ],
   [
@@ -352,6 +333,486 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
     {
       sites: 1,
       disposition: 'THE FACADE ITSELF: `Ledger.commit` delegating to `Authority.commit`.',
+    },
+  ],
+  [
+    'apps/server/src/api-services.ts',
+    {
+      sites: 1,
+      disposition:
+        'The effects.create helper writes an effect row only and returns its stored result; its caller owns delivery and no projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/live/effects-runner.ts',
+    {
+      sites: 2,
+      disposition:
+        'MOVED from modules/effects/runner.ts [POD-3366]: the runner and sweeper write through the ledger facade; callbacks persist effect rows and return their result without a projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/approvals/machine-operations.ts',
+    {
+      sites: 2,
+      disposition:
+        'Approved machine-operation decisions start the effect and store its machine command in one commit; command ends settle the effect record. Both only append durable events and issue mail after the commit and install no live state.',
+    },
+  ],
+  [
+    'apps/server/src/modules/credentials/chatgpt-plan/renew-job.ts',
+    {
+      sites: 1,
+      disposition:
+        'A ChatGPT credential renewal writes the attention flag, credential event and durable notice inside its commit; no process state is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/credentials/expiry-job.ts',
+    {
+      sites: 1,
+      disposition:
+        'Credential expiry and notice writes persist the attention flag, credential event and durable notice in one commit; no process state is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/credentials/sign-in-attempts.ts',
+    {
+      sites: 1,
+      disposition:
+        'Sign-in cleanup commits command cancellations, session row tombstones and queued-message deletion together; the machine follower tears down from the rows and no server projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/files/upload-move-job.ts',
+    {
+      sites: 1,
+      disposition:
+        'The upload-move job commits the final claim and issue-panel artifact row; the panel feed event is deferred through afterCommit and no in-memory projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/files/upload-move.ts',
+    {
+      sites: 1,
+      disposition:
+        'Releasing uploads commits issue-panel artifact removals; job scheduling follows as a durable row write and no process projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/housekeeping/jobs.ts',
+    {
+      sites: 3,
+      disposition:
+        'Message expiry, queued-message expiry and connect-scan jobs write their durable rows and events inside commits (the connect scan also records its run key in the outer job commit); they install no process-owned projection.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issue-session-rows.ts',
+    {
+      sites: 2,
+      disposition:
+        'MOVED from modules/issue-session-lifecycle.ts [POD-3366]: delete and restore write session rows plus the issue plan in one commit and defer the plan broadcast through afterCommit; no live state is installed on return.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/branch-transfer.ts',
+    {
+      sites: 1,
+      disposition:
+        'The system writer helper commits transfer, session and command rows inside the ending transaction; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/issue-git-commands.ts',
+    {
+      sites: 1,
+      disposition:
+        'The system writer helper commits issue worktree-end fields inside the ending transaction; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/service/creation.ts',
+    {
+      sites: 2,
+      disposition:
+        'Issue creation commits the issue row and text revisions, then appends the durable creation event; the second commit seeds creator and owner participation rows. Both are durable rows only with no process projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/service/sort-keys.ts',
+    {
+      sites: 1,
+      disposition:
+        'Sort-key compaction commits the updated issue rows; no post-commit work and no projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/service/worktree-gc.ts',
+    {
+      sites: 1,
+      disposition:
+        'The worktree-GC event helper commits a durable issue event row; no post-commit work and no projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/worktree-command-end.ts',
+    {
+      sites: 3,
+      disposition:
+        'Shell removal, worktree free and worktree remove all write session and issue rows, comments and durable events inside their commits; no process-owned projection is installed after return.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/worktree-ensure-command.ts',
+    {
+      sites: 1,
+      disposition:
+        'The worktree-ensure command commits applied issue worktree fields and session cwd columns together; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/issues/worktree-free-command.ts',
+    {
+      sites: 1,
+      disposition:
+        'The refused worktree-free record is created and settled failed inside one commit; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/machine-commands/command-status.ts',
+    {
+      sites: 3,
+      disposition:
+        'The system writer, writer-path record insert and answered-record insert persist effect and machine-command rows only; no projection is installed after return.',
+    },
+  ],
+  [
+    'apps/server/src/modules/records/session-lifecycle-record.ts',
+    {
+      sites: 1,
+      disposition:
+        'The session wish commit writes the desired lifecycle state; the machine link probe is deferred through ctx.afterCommit and no process projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/repos/register-cloned.ts',
+    {
+      sites: 1,
+      disposition:
+        'Repository registration commits the repo row and machine nudge inside the system write; no process projection is installed after return.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/clone-start.ts',
+    {
+      sites: 1,
+      disposition:
+        'Clone-of-start completion writes the session row, planned run and failure state inside one system commit; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/handoff/move-open.ts',
+    {
+      sites: 1,
+      disposition:
+        'Opening a handoff commits the session target, cancelled commands, repo ensure and move advance together; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/handoff/move.ts',
+    {
+      sites: 1,
+      disposition:
+        'The system writer helper commits move, session and command transitions inside the ending transaction; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/lifecycle.ts',
+    {
+      sites: 1,
+      disposition:
+        'Lifecycle acknowledgement commits the session observed-revision and failure columns and returns the outcome; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/model-commands.ts',
+    {
+      sites: 1,
+      disposition:
+        'The model and effort change command commits session requested columns and returns the write kind; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/naming.ts',
+    {
+      sites: 1,
+      disposition:
+        'Agent naming commits the session agent-name row and returns the precedence outcome; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/rename-target-path.ts',
+    {
+      sites: 1,
+      disposition:
+        'Human session rename commits the session name row and returns the outcome; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/run-end.ts',
+    {
+      sites: 1,
+      disposition:
+        'Session-run end writes the session and command end rows in one commit; follow-ups are deferred through afterCommit and no live projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-column-writes.ts',
+    {
+      sites: 6,
+      disposition:
+        'Work state, concertmaster, issue attachment, offer set and clear and offer dismissal each write only their session rows; setIssue may commit participant state after attach, and no process projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-handoff-effect.ts',
+    {
+      sites: 1,
+      disposition:
+        'Cancelling a handoff effect commits the move cancellation and returns the stored effect row or refuses; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-launch-effect.ts',
+    {
+      sites: 1,
+      disposition:
+        'Spawn settlement commits the applied issue worktree end for an unreached launch and returns the outcome; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-launch-kind.ts',
+    {
+      sites: 1,
+      disposition:
+        'A pending wake cancellation commits effect cancel and wake-spawn-failed writes together and returns the durable result; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-start.ts',
+    {
+      sites: 1,
+      disposition:
+        'Session start commits the session row, ref allocation, planned run and transfer commands and credential event; issue participation follows as a separate durable write and no live session object is installed on the server (the machine follower builds from rows).',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/session-user-state.ts',
+    {
+      sites: 8,
+      disposition:
+        'Read and unread, snooze and read/unread reset commits write only per-user session-state rows and return the stored result; no live mirror or projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/stop-rows.ts',
+    {
+      sites: 2,
+      disposition:
+        'Stop and archive commits write session rows, parked commands and related durable state inside the write span; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/switch-credential.ts',
+    {
+      sites: 1,
+      disposition:
+        'Credential switch commits the session credential plan, switch event and restart or interrupt command rows together; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/turn-rows.ts',
+    {
+      sites: 1,
+      disposition:
+        'Clearing snoozes for an inbox send commits the per-user snooze rows before the send writes its own message and event rows; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/modules/sessions/workspace-peek.ts',
+    {
+      sites: 2,
+      disposition:
+        'Peek settlement and creation commits write effect and machine-command rows; creation record and first leg share the enclosing transaction and no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/system-notices.ts',
+    {
+      sites: 1,
+      disposition:
+        'System notice queuing commits the message, durable event and issue-message rows in one writer commit; no post-commit projection install.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/api-process-proof/seed-records.ts',
+    {
+      sites: 5,
+      disposition:
+        'Test-support API-proof fixture seeding only: each commit writes fixture sessions, issues, effects or repos; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/core-test-api-alone.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support core-api-alone fixture seeding: commits issue suggested-stage and user-state rows; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/core-test-delivery.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support delivery fixture seeding and touch: commits fixture issue, session and message rows; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/core-test-git-watch.ts',
+    {
+      sites: 3,
+      disposition:
+        'Test-support git-watch fixture setup: commits repo parent/default branch and repo registration rows; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/core-test-job-kinds.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support job-kind fixture: commits an issue parent-branch fixture row; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/core-test-process.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support core-process fixture setup: commits an added repo and mail-move seed rows; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/credential-restart-scenarios.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support credential-restart fixture: commits the seeded live session row; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/dock-shell-scenarios.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support dock-shell fixture: one commit seeds dock and effect rows and the injected createShell writer commits an effect row; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/effect-once-scenarios.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support effect-once fixture seeding: commits seeded session and message rows; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/lifecycle-pass-scenarios.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support lifecycle-pass fixture seeding: commits session rows with pending stop wishes; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/mail-move.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support mail-move fixture: commits the issue or session row move; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/message-duplicate-guards.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support message-guard fixture: commits seeded session and retract-request rows; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/message-hop.ts',
+    {
+      sites: 3,
+      disposition:
+        'Test-support message-hop fixture: commits seeded or updated session rows and a fixture message; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/message-retract-scenarios.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support retract fixture: seeds a session row, and one commit deliberately rolls back its cancel write to prove retraction atomicity; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/message-spawn.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support spawn fixture: commits a spawned session row inside the hand-off span and a seeded message; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/message-wake-cooldown.ts',
+    {
+      sites: 2,
+      disposition:
+        'Test-support wake-cooldown fixture: commits seeded issue and session rows and the racing fixture message; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/queued-wake.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support queued-wake fixture: commits the seeded session row; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/send-once-scenarios.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support send-once fixture: commits the seeded live session row; no product projection is installed.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/session-move.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support session-move fixture: commits the deleted session rows and tombstones and then flushes its follower in the helper; no product projection is installed by the commit.',
+    },
+  ],
+  [
+    'apps/server/src/test-support/session-name.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support session-name helper: commits the rename row and then awaits follower catch-up; no product projection is installed by the commit.',
     },
   ],
 ])
