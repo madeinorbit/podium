@@ -258,6 +258,8 @@ describe('POD-1179: every wake-capable mail command declares machineVerb `use`',
 const ALLOWED_DIRECT_SENDERS: Record<string, string> = {
   'test-support/message-hop.ts':
     'Test-only Core-process triggers for the saved turn hop, including the next send after another process clears it.',
+  'test-support/message-retract-scenarios.ts':
+    'Test-only crash-window fixture for queued withdrawal: sends one message through the request-side service before retracting it.',
   'test-support/message-wake-cooldown.ts':
     'Test-only Core-process triggers for the wake claim: fresh sends must observe the other process’s cooldown row.',
   'test-support/core-test-api-alone.ts':
