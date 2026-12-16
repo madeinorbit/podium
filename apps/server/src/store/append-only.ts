@@ -5,6 +5,11 @@
  */
 export const GUARD_TEXT = {
   settingsAudit: 'settings audit events are immutable',
+  // SQLite's conditional trigger for the audit retention boundary (POD-8457): recent
+  // events stay until they expire or their workspace purge starts. It is not in
+  // APPEND_ONLY because writeGuard cannot see a delete's WHERE condition; Postgres
+  // enforces the same rules in its engine guard function.
+  settingsAuditRetained: 'settings audit events are retained',
   lifecycle: 'workspace lifecycle events are immutable',
 } as const
 
