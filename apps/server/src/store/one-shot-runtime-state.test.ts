@@ -8,24 +8,20 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   canonicalHeadlessContractFacts,
-  type SessionSpec,
-  type TurnInput,
-} from '../../../../packages/harness/src/driver/contract.js'
-import {
-  createHeadlessRuntime,
   type HeadlessDriverHost,
   type HeadlessDriverRunners,
   type HeadlessPermissionRequest,
-} from '../../../../packages/harness/src/driver/families/headless/runtime.js'
-import { testHarnessSnapshot } from '../../../../packages/harness/src/driver/families/headless/test-support.js'
-import type { HeadlessTurnOutcome } from '../../../../packages/harness/src/driver/families/headless/types.js'
-import {
+  type HeadlessTurnOutcome,
+  type SessionSpec,
+  type TurnInput,
+  createHeadlessRuntime,
   createMemoryAttachmentStager,
   createMemoryDriverSlots,
   testHarnessContext,
+  testHarnessSnapshot,
   testSessionTerms,
   testTurnPosturePort,
-} from '../../../../packages/harness/src/driver/testing/index.js'
+} from '../../../daemon/src/test-support/harness-drivers'
 import { SessionRegistry } from '../live/relay'
 import { attachTestClient } from '../test-support/client-transport'
 import { daemonAgentState } from '../test-support/daemon-agent-state'

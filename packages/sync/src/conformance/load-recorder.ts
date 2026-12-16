@@ -15,7 +15,7 @@
  *   answer) is counted: a screen that loses its data shows one.
  *
  * Simulated time moves only by what the test declares: the fake fetch time of
- * each answer, the loader's batch window, and a frame for each install burst
+ * each answer, the loader's batch loadWindow, and a frame for each install burst
  * the device runs (an install is a main-thread task followed by a render, so
  * an answer installed in many bursts keeps its screen LOADING for many frames:
  * the install freeze of POD-7165). It is a test check, not production code.
@@ -35,7 +35,7 @@ export const DISK_MS = 5
 
 /**
  * The longest LOADING an opening from the server may show: per hop, the
- * loader's batch window, the fake fetch time and one frame to install, plus
+ * loader's batch loadWindow, the fake fetch time and one frame to install, plus
  * the frame the screen opened in.
  */
 export function serverLoadingBudget(hops: number, fetchMs = FETCH_MS): number {
@@ -113,7 +113,7 @@ export interface RecordedLoad {
   answeredAt: number | undefined
   /** Asked for while the test had the device offline: refused, never served. */
   readonly offline: boolean
-  readonly window: number
+  readonly loadWindow: number
 }
 
 /** A point the recorder counts from (`mark`). */
@@ -203,25 +203,25 @@ export class LoadRecorder {
     }
   }
 
-  /** Start counting: what is asked for from here is in this window, from hop 1. */
+  /** Start counting: what is asked for from here is in this loadWindow, from hop 1. */
   mark(): LoadWindow {
     this.windowId += 1
     this.answeredHop = 0
     return { id: this.windowId, from: this.loads.length, at: this.clock.now() }
   }
 
-  loadsSince(window: LoadWindow): readonly RecordedLoad[] {
-    return this.loads.slice(window.from)
+  loadsSince(loadWindow: LoadWindow): readonly RecordedLoad[] {
+    return this.loads.slice(loadWindow.from)
   }
 
-  /** Every load asked for since the window, offline attempts included. */
-  requestsSince(window: LoadWindow): number {
-    return this.loadsSince(window).length
+  /** Every load asked for since the loadWindow, offline attempts included. */
+  requestsSince(loadWindow: LoadWindow): number {
+    return this.loadsSince(loadWindow).length
   }
 
-  /** The longest chain of loads since the window, each asked for once the one before it was in. */
-  hopsSince(window: LoadWindow): number {
-    return Math.max(0, ...this.loadsSince(window).map((load) => load.hop))
+  /** The longest chain of loads since the loadWindow, each asked for once the one before it was in. */
+  hopsSince(loadWindow: LoadWindow): number {
+    return Math.max(0, ...this.loadsSince(loadWindow).map((load) => load.hop))
   }
 
   /**
@@ -229,23 +229,23 @@ export class LoadRecorder {
    * declared maxima: deck 2, board 1, issue page 2, search 1).
    */
   async expectHops<T>(open: () => Promise<T>, max: number, what = 'the opening'): Promise<T> {
-    const window = this.mark()
+    const loadWindow = this.mark()
     const opened = await open()
-    const hops = this.hopsSince(window)
+    const hops = this.hopsSince(loadWindow)
     expect(
       hops,
-      `${what} took ${hops} load hops, more than ${max}:\n${this.describe(window)}`,
+      `${what} took ${hops} load hops, more than ${max}:\n${this.describe(loadWindow)}`,
     ).toBeLessThanOrEqual(max)
     return opened
   }
 
-  /** The loads since a window, one line each with the instances it named, for a failure message. */
-  describe(window: LoadWindow): string {
+  /** The loads since a loadWindow, one line each with the instances it named, for a failure message. */
+  describe(loadWindow: LoadWindow): string {
     const named = (instance: InstanceRequest) =>
       instance.args === undefined
         ? instance.collection
         : `${instance.collection}${JSON.stringify(instance.args)}`
-    return this.loadsSince(window)
+    return this.loadsSince(loadWindow)
       .map((load) => {
         const shown = load.instances.slice(0, 6).map(named).join(', ')
         const more = load.instances.length > 6 ? ` and ${load.instances.length - 6} more` : ''
@@ -255,12 +255,12 @@ export class LoadRecorder {
   }
 
   /**
-   * The instances asked for more than once since the window: data the device
+   * The instances asked for more than once since the loadWindow: data the device
    * had, lost and asked for again (the deck's tree under the trim, POD-7155).
    */
-  refetchesSince(window: LoadWindow): readonly string[] {
+  refetchesSince(loadWindow: LoadWindow): readonly string[] {
     const seen = new Map<string, number>()
-    for (const load of this.loadsSince(window))
+    for (const load of this.loadsSince(loadWindow))
       if (!load.offline)
         for (const instance of load.instances) {
           const key = instanceKey({ ...instance, part: instance.part ?? 'main' })
@@ -271,10 +271,10 @@ export class LoadRecorder {
 
   /** A screen opens now: its LOADING span and its loads are counted from here. */
   open(screen: string): LoadWindow {
-    const window = this.mark()
-    this.opened.set(screen, window)
+    const loadWindow = this.mark()
+    this.opened.set(screen, loadWindow)
     this.spans.delete(screen)
-    return window
+    return loadWindow
   }
 
   /** What a screen's readers answer now: LOADING or not. Call it from a reaction. */
@@ -311,19 +311,19 @@ export class LoadRecorder {
   /** Fail when a screen showed LOADING longer than `budgetMs` of simulated time. */
   expectLoadingWithin(screen: string, budgetMs: number): void {
     const ms = this.loadingMs(screen)
-    const window = this.opened.get(screen)
+    const loadWindow = this.opened.get(screen)
     expect(
       ms,
-      `${screen} showed LOADING for ${ms} ms, longer than its ${budgetMs} ms budget:\n${window === undefined ? '' : this.describe(window)}`,
+      `${screen} showed LOADING for ${ms} ms, longer than its ${budgetMs} ms budget:\n${loadWindow === undefined ? '' : this.describe(loadWindow)}`,
     ).toBeLessThanOrEqual(budgetMs)
   }
 
   /** Per screen opened: requests, hops, LOADING time and relapses. */
   report(): readonly ScreenReport[] {
-    return [...this.opened].map(([screen, window]) => ({
+    return [...this.opened].map(([screen, loadWindow]) => ({
       screen,
-      requests: this.requestsSince(window),
-      hops: this.hopsSince(window),
+      requests: this.requestsSince(loadWindow),
+      hops: this.hopsSince(loadWindow),
       loadingMs: this.loadingMs(screen),
       relapses: this.relapses(screen),
     }))
@@ -344,7 +344,7 @@ export class LoadRecorder {
       askedAt: this.clock.now(),
       answeredAt: undefined,
       offline: this.offline,
-      window: this.windowId,
+      loadWindow: this.windowId,
     }
     this.loads.push(load)
     return load
@@ -352,7 +352,7 @@ export class LoadRecorder {
 
   private answered(load: RecordedLoad): void {
     load.answeredAt = this.clock.now()
-    if (load.route !== 'query' && load.window === this.windowId)
+    if (load.route !== 'query' && load.loadWindow === this.windowId)
       this.answeredHop = Math.max(this.answeredHop, load.hop)
   }
 

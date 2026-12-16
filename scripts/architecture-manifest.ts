@@ -181,6 +181,27 @@ export function isTestFile(file: string): boolean {
 }
 
 /**
+ * Dev-harness entries and perf scaffolding (POD-4737 D4) — demonstrably
+ * fixtures, never shipped product: `apps/web/harness/` and
+ * `apps/mobile/harness/` hold only `*-entry` mounts, stores, stubs and shoot
+ * scripts for the screenshot/dev harnesses, and `apps/web/src/perf/` holds
+ * only `*.frontend-perf` / `*.probe` harnesses plus fixtures and tests.
+ *
+ * NARROW ON PURPOSE: exact directory prefixes with the trailing slash, so a
+ * product file with a similar name (`apps/web/src/harness-labels.ts`, a
+ * `perf/` file outside the perf dir, a sibling `harnessful/` dir) is still
+ * scanned. A product surface must never move into one of these dirs to escape
+ * the lint; that move is the violation, and review owns it.
+ */
+export function isHarnessFixturePath(file: string): boolean {
+  return (
+    file.startsWith('apps/web/harness/') ||
+    file.startsWith('apps/mobile/harness/') ||
+    file.startsWith('apps/web/src/perf/')
+  )
+}
+
+/**
  * `apps/<x>/scripts/**` is BUILD TIER, not app source (POD-335).
  *
  * The decision the POD-296 allowlist deferred to Phase 7, made here in the open.
@@ -207,7 +228,7 @@ const APP_BUILD_TIER_RE = /^apps\/[^/]+\/scripts\//
  * Dotted Vite variants (`vite.<purpose>.config.ts`, POD-5674's phone-stream
  * build) are the same kind of file under a more specific name. */
 const WORKSPACE_TOOLING_RE =
-  /^(?:apps|packages)\/[^/]+\/(?:vite(?:\.[a-z0-9-]+)?|vitest)\.config\.ts$/
+  /^(?:apps|packages)\/[^/]+\/(?:vite|vitest)(?:\.[a-z0-9-]+)?\.config\.ts$/
 
 /**
  * ARCHITECTURE GUARDS FILED UNDER A WORKSPACE ARE BUILD TIER (POD-2820).
@@ -240,6 +261,10 @@ export const ARCHITECTURE_GUARD_FILES: ReadonlySet<string> = new Set([
   // POD-2753's SDK isolation guard. Three parser primitives from this file, no
   // @podium package at all — its other imports are node builtins and vitest.
   'apps/daemon/src/claude-sdk-isolation.test.ts',
+  // Production bundle proof for standard decorators: composes Vite and the
+  // shared decorator lowering from scripts/ to prove the shipped bundle is
+  // valid syntax. Nothing here ships a runtime dependency on the build tier.
+  'apps/web/test/transcript-production-fields.test.ts',
 ])
 
 /** Workspace a repo-relative file path belongs to: 'apps/x', 'packages/y' or 'scripts'. */
@@ -477,6 +502,8 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
       'packages/protocol',
       'packages/runtime',
       'packages/model',
+      // POD-6963: the transcript lake writes through the blob store.
+      'packages/blob-store',
       // POD-1905: the ledger, the authority drain and the transcript mirror log
       // their own degradation. `packages/logger`'s barrel is the L0 leaf, so
       // this edge is available to the browser half too — the node-only sinks
@@ -644,6 +671,9 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
       'packages/sync',
       // POD-5615: pool feed diagnostics report through the logger barrel.
       'packages/logger',
+      // UserPreferencesModel resolves the effective role through the shared
+      // browser-safe settings resolver.
+      'packages/runtime',
     ],
   },
   'packages/terminal-client-react': {
@@ -802,6 +832,9 @@ export const BROWSER_ENTRYPOINTS: ReadonlyMap<string, string> = new Map([
   ['@podium/sync/span', 'packages/sync/src/span.ts'],
   // The side-state guard's collections and hook (POD-7454): no imports at all.
   ['@podium/sync/side-state', 'packages/sync/src/replica/side-state.ts'],
+  // The browser host-signal adapter (idle + visibility), moved out of the
+  // kernel so replica source stays DOM-global free.
+  ['@podium/sync/adapters/browser', 'packages/sync/src/adapters/browser/index.ts'],
   ['@podium/sync/adapters/indexeddb', 'packages/sync/src/adapters/indexeddb/index.ts'],
   ['@podium/sync/adapters/mobile-sqlite', 'packages/sync/src/adapters/mobile-sqlite/index.ts'],
 ])
@@ -1378,7 +1411,7 @@ export function findHarnessBranching(
 ): Violation[] {
   if (literals.length === 0) return []
   const workspace = workspaceOf(file)
-  if (workspace === HARNESS_ADAPTER_HOME || isTestFile(file)) return []
+  if (workspace === HARNESS_ADAPTER_HOME || isTestFile(file) || isHarnessFixturePath(file)) return []
 
   const stripped = stripComments(source)
   const alternation = literals.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
@@ -1408,6 +1441,15 @@ export function findHarnessBranching(
     const literal = m[1]
     const disc = enclosingSwitchDiscriminant(stripped, m.index)
     if (!literal || !disc || !HARNESS_CONTEXT_RE.test(disc)) continue
+    // The desktop pointer action is named 'cursor'; it is a pointer, not the
+    // Cursor harness. Classified by exact file and discriminant so a real
+    // harness branch in the same file still fires.
+    if (
+      file === 'apps/daemon/src/desktop/manager.ts' &&
+      literal === 'cursor' &&
+      disc.trim() === 'action.kind'
+    )
+      continue
     violations.push({
       file,
       specifier: literal,

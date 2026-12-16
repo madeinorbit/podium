@@ -740,18 +740,21 @@ const waitingAddressKinds = prepared((db, t) => {
   // message ever sent to that kind; Postgres takes the same index for the order. Each column has
   // its own name: unnamed, both are the same, and a driver that returns rows by column name
   // answers one for both.
-  const firstTo = (kind: 'session' | 'issue') =>
-    db
+  const firstTo = (kind: 'session' | 'issue') => {
+    const kindMatches =
+      kind === 'session'
+        ? sql`${t.messages.toKind} = 'session'`
+        : sql`${t.messages.toKind} = 'issue'`
+    return db
       .select({ one: sql`1` })
       .from(throughIndex(db, t.messages, 'idx_messages_delivery_order'))
-      .where(
-        inWorkspace(t.messages, waiting(t), sql`${t.messages.toKind} = ${sql.raw(`'${kind}'`)}`),
-      )
+      .where(inWorkspace(t.messages, waiting(t), kindMatches))
       // By time alone: the index's own order on both engines (Postgres sorts `id` in another
       // collation than the index's), and which of two rows of one instant comes first does not
       // matter to whether one waits.
       .orderBy(asc(t.messages.createdAt))
       .limit(1)
+  }
   return db
     .select({
       session: sql<number | null>`(${firstTo('session')})`.as('session_waits'),

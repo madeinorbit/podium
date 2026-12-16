@@ -95,8 +95,8 @@ function packGroup(instance: PackableInstance): { group: string; key: string } |
  */
 export function packInstances<T extends PackableInstance>(
   instances: readonly T[],
-): PackableInstance[] {
-  const out: PackableInstance[] = []
+): T[] {
+  const out: T[] = []
   const groups = new Map<string, { at: number; keys: string[]; seen: Set<string> }>()
   for (const instance of instances) {
     const packed = packGroup(instance)
@@ -111,14 +111,15 @@ export function packInstances<T extends PackableInstance>(
         collection: instance.collection,
         part: 'main',
         ...(instance.via === undefined ? {} : { via: instance.via }),
-      })
+      } as T)
       continue
     }
     if (group.seen.has(packed.key)) continue
     group.seen.add(packed.key)
     group.keys.push(packed.key)
   }
-  for (const group of groups.values()) out[group.at] = { ...out[group.at]!, keys: group.keys }
+  for (const group of groups.values())
+    out[group.at] = { ...out[group.at]!, keys: group.keys } as T
   return out
 }
 

@@ -75,7 +75,7 @@ const observeCharges = preparedGlobal((db, t) => {
     ? sql`json_to_recordset(CAST(${P('rows')} AS json)) AS entries(k text, b bigint)`
     : sql`json_each(${P('rows')}) AS entries`
   const field = (name: string) =>
-    pg ? sql`entries.${sql.raw(name)}` : sql`json_extract(entries.value, ${`$.${name}`})`
+    pg ? sql`entries.${sql.identifier(name)}` : sql`json_extract(entries.value, ${`$.${name}`})`
   const selected = db
     .select({
       workspaceId: sql`${P('workspace')}`.as('workspace_id'),

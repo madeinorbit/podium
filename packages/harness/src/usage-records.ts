@@ -14,7 +14,8 @@ import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { UsageBucketWire, UsageModelTotalWire, UsageSourceWire } from '@podium/model'
+import { mergeBuckets, type UsageBucketWire, type UsageModelTotalWire, type UsageSourceWire } from '@podium/model'
+export { mergeBuckets } from '@podium/model'
 import { LineDecoder } from './jsonl-stream.js'
 
 export interface UsageRecord {
@@ -233,29 +234,6 @@ export function toSource(scan: UsageFileScan, sinceMs: number): UsageSourceWire 
   }
 }
 
-/**
- * Re-fold already-bucketized lists into one. Two harnesses that ran the same
- * model in the same hour (nothing stops a future one) must land in a single
- * bucket, not two rows the sheet's model table would print twice.
- */
-export function mergeBuckets(buckets: UsageBucketWire[]): UsageBucketWire[] {
-  const merged = new Map<string, UsageBucketWire>()
-  for (const b of buckets) {
-    const key = `${b.hour}|${b.model}`
-    const seen = merged.get(key)
-    if (!seen) {
-      merged.set(key, { ...b })
-      continue
-    }
-    seen.inputTokens += b.inputTokens
-    seen.outputTokens += b.outputTokens
-    seen.cacheReadTokens += b.cacheReadTokens
-    seen.cacheCreationTokens += b.cacheCreationTokens
-    seen.cacheCreation1hTokens = (seen.cacheCreation1hTokens ?? 0) + (b.cacheCreation1hTokens ?? 0)
-    seen.messages += b.messages
-  }
-  return [...merged.values()].sort((a, b) => a.hour.localeCompare(b.hour))
-}
 
 /** Depth-first `.jsonl` walk; a directory that can't be read is simply absent. */
 export async function collectJsonlFiles(dir: string, out: string[]): Promise<void> {

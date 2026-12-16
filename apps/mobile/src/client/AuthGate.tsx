@@ -4,6 +4,7 @@ import {
   offlineProfileStatus,
 } from '@podium/client-core/accounts'
 import type { WorkspaceNoticeState } from '@podium/client-core/live-connection'
+import { createLogger } from '@podium/logger'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Platform } from 'react-native'
 import { BootTroubleScreen } from '../components/BootTroubleScreen'
@@ -28,6 +29,8 @@ import { discardRefusedMember, refusedPrincipal } from './refused-member'
 import { useServerProfile } from './server-profile-context'
 import { clearSignedOutNotice, signedOutNotice } from './signed-out-notice'
 import { mobileWorkspace } from './workspace-access'
+
+const log = createLogger('mobile:auth-gate')
 
 type GateState = 'checking' | 'open' | 'login' | 'membership-denied' | 'failed'
 
@@ -102,7 +105,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               // credentials belong to this saved profile; keep its server entry.
               clearCredential: () =>
                 Platform.OS === 'web' ? Promise.resolve() : owner.updateCredential(null),
-              report: (cause) => console.error('workspace data erasure failed', cause),
+              report: (cause) => log.error('workspace data erasure failed', { err: cause }),
             }),
         })
       },

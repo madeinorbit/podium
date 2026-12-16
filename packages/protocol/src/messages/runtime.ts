@@ -6,19 +6,10 @@ export { NativeBindingReceipt } from './native-binding'
 import {
   boundedArray,
   boundedRecord,
-  CONTEXT_MAX_ROWS,
-  ContextCausalIdentity,
-  ContextDetailResult,
-  ContextReason,
-  ContextSampleIdentity,
-  ContextSummary,
-  DriverFamilyWire,
   HarnessRef,
-  NOT_IN_CONVERSATION_CAUSES,
   type NotInConversationCause,
   ResumeRef,
   SessionIdField,
-  sameContextSample,
   TranscriptItem,
   TranscriptItemRef,
   WIRE_ANSWER_LIST_MAX,
@@ -27,13 +18,22 @@ import {
 } from '@podium/model'
 import { z } from 'zod'
 import { InteractionEvent, PendingInteraction } from './runtime-interactions'
-import { ObservationInputOrigin, ObservationProvenance, ProviderCursor } from './runtime-state'
+import {
+  CausalEnvelope,
+  refineMetadataContext,
+  SessionMetadataChange,
+} from './context-read'
+import { Refusal } from './refusal'
+import { ObservationInputOrigin, ProviderCursor } from './runtime-state'
 import { AccessField } from './session-access'
 
 // The interaction contract is one vocabulary with this file; it lives in its own
 // module only so the browser can take that half without the daemon plane
 // (POD-2470). Re-exported so every daemon-plane consumer still sees one surface.
 export * from './runtime-interactions'
+export * from './context-read'
+export * from './refusal'
+export * from './session-snapshot'
 
 /**
  * THE `runtime` MESSAGE FAMILY — the wire projection of the Agent Runtime
@@ -119,56 +119,6 @@ export type TurnDelivery = z.infer<typeof TurnDelivery>
 export const SendProof = z.enum(['protocol-ack', 'sdk-callback', 'hook', 'transcript-echo'])
 export type SendProof = z.infer<typeof SendProof>
 
-// ---------------------------------------------------------------------------
-// Refusals — synchronous and EXPECTED, not errors
-// ---------------------------------------------------------------------------
-
-export const RefusalReason = z.enum([
-  'needs_user',
-  'lease_held',
-  'unsupported',
-  'no_resume_ref',
-  'session_ended',
-  'not_running',
-  'staging_failed',
-  'busy',
-  // APPENDED, and the position matters: the golden fixture samples enum member
-  // `min(arm, len-1)` over arms 0..7, so a ninth member added at the END leaves
-  // every existing sample byte-identical. See __fixtures__/sampler.ts.
-  'no_archive_yet',
-  // APPENDED for the same reason, and behind `no_archive_yet` for the same
-  // arithmetic: a tenth member at the END leaves every existing golden sample
-  // byte-identical. `configure()` with a value the harness cannot take
-  // (POD-3081) — the field is real, the value is not.
-  'invalid_value',
-  // APPENDED, last for the same arithmetic. An interrupt named a turn
-  // (POD-6397) and that turn had already ended: nothing was stopped, and the
-  // turn running now, if any, was not touched.
-  'turn_ended',
-])
-export type RefusalReason = z.infer<typeof RefusalReason>
-
-export const DELIVERY_FAILURE_CAUSES = [
-  'not-accepting-input',
-  'unconfirmed',
-  'rejected-by-agent',
-  // A PROVEN "NO" FROM THE PROGRAM'S OWN EVIDENCE (POD-4887; POD-4819 §6.1 N2b,
-  // N3, N4): typed, and not in the agent's conversation. See
-  // `NOT_IN_CONVERSATION_CAUSES` for each, and CAP_DELIVERY_NOT_IN_CONVERSATION
-  // for who may be told.
-  ...NOT_IN_CONVERSATION_CAUSES,
-] as const
-export type DeliveryFailureCause = (typeof DELIVERY_FAILURE_CAUSES)[number]
-
-export const Refusal = z.object({
-  reason: RefusalReason,
-  /** Harness detail for diagnostics. NEVER parsed for control flow — that is
-   *  what the typed `reason` is for. */
-  detail: z.string().optional(),
-  /** Direct request-rejection evidence. A newer cause never costs the refusal. */
-  cause: z.enum(DELIVERY_FAILURE_CAUSES).optional().catch(undefined),
-})
-export type Refusal = z.infer<typeof Refusal>
 
 /**
  * WHY A RETRACT CAME TOO LATE (POD-4776). A retract wins only while the daemon
@@ -307,144 +257,6 @@ export const ProcessEvent = z.discriminatedUnion('ev', [
 ])
 export type ProcessEvent = z.infer<typeof ProcessEvent>
 
-// ---------------------------------------------------------------------------
-// The causal envelope and the event stream
-// ---------------------------------------------------------------------------
-
-/** Every read is causally enveloped. Reuses the neighbouring causal observation
- *  protocol rather than minting a second cursor vocabulary — only the cursor
- *  MATERIAL differs per family, and that difference is already inside
- *  `ProviderCursor`. */
-export const CausalEnvelope = z.object({
-  /** EVENT-time, never observe-time: observe-time stamping is what makes a
-   *  reattach restamp every session to "now". */
-  at: z.string().datetime(),
-  provenance: ObservationProvenance,
-  cursor: ProviderCursor,
-  observerGeneration: ContextCausalIdentity.shape.observerGeneration,
-  turnEpoch: ContextCausalIdentity.shape.turnEpoch,
-})
-export type CausalEnvelope = z.infer<typeof CausalEnvelope>
-
-/** Additive, versioned context vocabulary for delivery wiring. Only negotiate
- * this capability when clear observations and snapshot replay are both wired.
- * An older peer's absent field means unavailable, never a measured zero.
- * New frames/event arms must be capability gated; don't send them to old peers.
- */
-export const CAP_CONTEXT_OBSERVATION_V1 = 'context.observation.v1'
-function refineContextCausality(
-  value: CausalEnvelope,
-  context: ContextSummary,
-  ctx: z.RefinementCtx,
-): void {
-  const revision =
-    context.status === 'available'
-      ? context.sample
-      : context.status === 'pending' || context.status === 'unavailable'
-        ? context.revision
-        : undefined
-  if (
-    revision &&
-    (revision.observerGeneration !== value.observerGeneration ||
-      revision.turnEpoch !== value.turnEpoch)
-  ) {
-    ctx.addIssue({ code: 'custom', message: 'Context revision must match its causal envelope' })
-  }
-}
-export const ContextObservation = CausalEnvelope.extend({ context: ContextSummary }).superRefine(
-  (value, ctx) => refineContextCausality(value, value.context, ctx),
-)
-export type ContextObservation = z.infer<typeof ContextObservation>
-/** Signal is local-only and is never serialized. Transport deadlines may be
- * shorter. Summary is explicit/coalesced and must not imply a full native read.
- */
-export const ContextSummaryRequest = z.object({ timeoutMs: z.number().int().min(1).max(60_000) })
-export const ContextDetailRequest = ContextSummaryRequest.extend({
-  sample: ContextSampleIdentity,
-  maxRows: z.number().int().min(1).max(CONTEXT_MAX_ROWS),
-})
-export type ContextDetailRequest = z.infer<typeof ContextDetailRequest>
-export const ContextSummaryReadResult = z.union([
-  z.object({ status: z.literal('observation'), observation: ContextObservation }),
-  z.object({ status: z.enum(['cancelled', 'refused']), reason: ContextReason }),
-])
-export { ContextDetailResult }
-
-/** One generic read; no native operation or payload crosses this boundary. */
-export const ContextReadRequest = z.discriminatedUnion('intent', [
-  ContextSummaryRequest.extend({ intent: z.literal('summary') }),
-  ContextDetailRequest.extend({ intent: z.literal('breakdown') }),
-])
-export type ContextReadRequest = z.infer<typeof ContextReadRequest>
-export const ContextReadResult = z.discriminatedUnion('intent', [
-  z.object({ intent: z.literal('summary'), result: ContextSummaryReadResult }),
-  z.object({ intent: z.literal('breakdown'), result: ContextDetailResult }),
-])
-export type ContextReadResult = z.infer<typeof ContextReadResult>
-export const CONTEXT_READ_MAX_BYTES = 256 * 1024
-
-/** Failure answers describe this request, never a replacement session fact. */
-export function contextReadFailure(
-  read: ContextReadRequest,
-  status: 'cancelled' | 'refused' | 'superseded' | 'unavailable' | 'unsupported',
-  code: string,
-  message: string,
-): ContextReadResult {
-  const reason = { code, message }
-  return read.intent === 'breakdown'
-    ? { intent: 'breakdown', result: { version: 1, sample: read.sample, status, reason } }
-    : { intent: 'summary', result: { status: status === 'cancelled' ? status : 'refused', reason } }
-}
-
-/** Admit normalized answers only. Native payload validation stays in adapters.
- * Check size before walking the schema; never truncate accounting into a lie. */
-export function admitContextReadResult(
-  read: ContextReadRequest,
-  input: unknown,
-): ContextReadResult {
-  const refuse = () =>
-    contextReadFailure(
-      read,
-      'refused',
-      'invalid-response',
-      'Context answer exceeds its bounds or does not match the request',
-    )
-  try {
-    const json = JSON.stringify(input)
-    if (json === undefined || json.length > CONTEXT_READ_MAX_BYTES) return refuse()
-    let bytes = 0
-    for (const char of json) {
-      const cp = char.codePointAt(0) ?? 0
-      bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
-      if (bytes > CONTEXT_READ_MAX_BYTES) return refuse()
-    }
-    const parsed = ContextReadResult.safeParse(input)
-    if (!parsed.success || parsed.data.intent !== read.intent) return refuse()
-    const answer = parsed.data
-    if (read.intent === 'breakdown' && answer.intent === 'breakdown') {
-      if (!sameContextSample(read.sample, answer.result.sample))
-        return contextReadFailure(
-          read,
-          'superseded',
-          'superseded',
-          'The requested context sample changed',
-        )
-      if (
-        answer.result.status === 'available' &&
-        (answer.result.composition?.rows.length ?? 0) > read.maxRows
-      )
-        return refuse()
-    }
-    return answer
-  } catch {
-    return refuse()
-  }
-}
-export const SessionContextReadInput = z.object({
-  sessionId: z.string().min(1).max(256).pipe(SessionIdField),
-  read: ContextReadRequest,
-})
-export type SessionContextReadInput = z.infer<typeof SessionContextReadInput>
 
 export const TranscriptItemDelta = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('complete'), item: TranscriptItem }),
@@ -469,76 +281,6 @@ export const GitActivity = z.object({
   touchedFiles: boundedArray(z.string(), WIRE_FRAME_LIST_MAX).readonly(),
 })
 
-/**
- * ONE EVENT STREAM PER SESSION, every arm causally enveloped.
- *
- * The `state` arm carries the EXISTING normalized `AgentStateEvent` vocabulary
- * rather than a parallel one. It is typed here as an open record because that
- * vocabulary is defined in `packages/harness` (L2), which this package sits
- * below — the same directional constraint that put these schemas here in the
- * first place. the driver contract re-narrows it to `AgentStateEvent` at its
- * own boundary, where the import is legal.
- *
- * The title, model and colour are machine reports (`sessionTitle`, `sessionModel`,
- * `sessionColor`; POD-7671, POD-8002), not metadata on this stream.
- */
-export const SessionMetadataChange = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('context'), source: z.literal('transcript'), percent: z.number() }),
-  z.object({
-    kind: z.literal('context-observation'),
-    context: ContextSummary,
-    /** The native observation envelope when the runtime stream cursor differs.
-     * Omission means the event envelope itself is the observation source. */
-    source: CausalEnvelope.optional(),
-  }),
-])
-export type SessionMetadataChange = z.infer<typeof SessionMetadataChange>
-
-function refineMetadataContext(
-  value: CausalEnvelope & { change: SessionMetadataChange },
-  ctx: z.RefinementCtx,
-): void {
-  if (value.change.kind !== 'context-observation') return
-  const source = value.change.source ?? value
-  if (source.observerGeneration !== value.observerGeneration) {
-    ctx.addIssue({
-      code: 'custom',
-      path: ['change', 'source'],
-      message: 'Context source must belong to the admitted observer generation',
-    })
-    return
-  }
-  refineContextCausality(source, value.change.context, ctx)
-}
-
-export const SessionMetadataObservation = z
-  .intersection(
-    CausalEnvelope,
-    z.object({
-      t: z.literal('metadata'),
-      change: SessionMetadataChange,
-    }),
-  )
-  .superRefine(refineMetadataContext)
-export type SessionMetadataObservation = z.infer<typeof SessionMetadataObservation>
-
-/** Retain native event time/cursor while a runtime stream advances separately. */
-export function contextObservationFromMetadata(
-  event: SessionMetadataObservation,
-): ContextObservation | undefined {
-  if (event.change.kind !== 'context-observation') return undefined
-  const parsed = SessionMetadataObservation.safeParse(event)
-  if (!parsed.success || parsed.data.change.kind !== 'context-observation') return undefined
-  const source = parsed.data.change.source ?? parsed.data
-  return {
-    at: source.at,
-    provenance: source.provenance,
-    cursor: source.cursor,
-    observerGeneration: source.observerGeneration,
-    turnEpoch: source.turnEpoch,
-    context: parsed.data.change.context,
-  }
-}
 
 /**
  * WHY A `failed` DELIVERY FAILED, when the daemon can say (POD-4775).
@@ -918,63 +660,6 @@ export type RuntimeTurnRequest = z.infer<typeof RuntimeTurnRequest>
  * it a remote caller.
  */
 
-/**
- * The live identity half of the identity triangle — WHO and WHERE the process
- * is. Re-added under the header's rule (no producer, no schema) because W5's
- * snapshot frame carries one and the daemon produces it.
- *
- * `process.key` is OPAQUE AND DRIVER-PRIVATE by contract: a podium-host label, a
- * scope unit name, a socket path. The wire carries it without interpreting it,
- * which is what lets one schema serve every family.
- */
-export const SessionBinding = z.object({
-  sessionId: z.string().min(1).pipe(SessionIdField),
-  driver: z.string().min(1),
-  family: DriverFamilyWire,
-  harness: z.string().min(1),
-  workdir: z.string(),
-  /** NULLABLE, not optional: a harness that mints its resume ref lazily (Codex
-   *  rollout files) genuinely has none yet, and `null` says so where an absent
-   *  key would read as "not carried on this wire". */
-  resume: ResumeRef.nullable(),
-  principal: z.string().optional(),
-  process: z.object({
-    key: z.string().min(1),
-    scopeUnit: z.string().optional(),
-    pid: z.number().int().optional(),
-  }),
-  bindingVersion: z.number().int().nonnegative(),
-})
-export type SessionBinding = z.infer<typeof SessionBinding>
-
-/**
- * OBSERVATION BOOTSTRAP: what the causal contract needs to resume WATCHING.
- *
- * Exactly one of these opens an event stream, and everything after it is a
- * cursor-fenced live delta. That is the property the whole `stream.live`
- * classification rests on, and this schema is what makes it invocable across the
- * wire.
- */
-export const SessionSnapshot = z.object({
-  binding: SessionBinding,
-  /** The folded projection. An open record for the same directional reason
-   *  `RuntimeEventBody.change` is: `AgentRuntimeState` is `@podium/model`'s and
-   *  is re-narrowed at the driver contract boundary. */
-  state: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
-  cursor: ProviderCursor,
-  /** NON-NEGATIVE, matching the contract type exactly (POD-2023 review, 6a).
-   *  It was `positive()`, which made the wire NARROWER than the type it
-   *  projects — the one asymmetry the drift guard below would have caught, and
-   *  did once it existed. */
-  observerGeneration: z.number().int().nonnegative(),
-  turnEpoch: z.number().int().nonnegative(),
-  interactions: boundedArray(PendingInteraction, WIRE_FRAME_LIST_MAX).readonly(),
-  title: z.string().optional(),
-  metadata: boundedArray(SessionMetadataObservation, WIRE_FRAME_LIST_MAX).readonly().optional(),
-  context: ContextObservation.optional(),
-  at: z.string().datetime(),
-})
-export type SessionSnapshot = z.infer<typeof SessionSnapshot>
 
 /** Live-handle history only. Offline/lake/predecessor-chain and handle-free
  * archive reads remain transcriptRead responsibilities. These cursors belong to

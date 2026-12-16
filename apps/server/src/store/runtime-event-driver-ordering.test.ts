@@ -1,35 +1,27 @@
-import { testEngineTerms } from '@podium/harness/driver/testing'
 import { type AgentRuntimeState, firstAdminMemberId } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
-import type { AgentSessionHandle } from '../../../../packages/harness/src/driver/driver.js'
 import {
+  type AgentSessionHandle,
   type CodexRuntimeHost,
-  createCodexRuntime,
-} from '../../../../packages/harness/src/driver/families/codex/runtime.js'
-import { startFakeAppServer } from '../../../../packages/harness/src/driver/families/codex/test-support/fake-app-server.js'
-import {
-  createGrokAcpRuntime,
   type GrokAcpRuntimeHost,
-} from '../../../../packages/harness/src/driver/families/grok-acp/runtime.js'
-import { startFakeGrokAcpServer } from '../../../../packages/harness/src/driver/families/grok-acp/test-support/fake-acp-server.js'
-import type { OpencodeClient } from '../../../../packages/harness/src/driver/families/opencode/client.js'
-import type {
-  OpencodeEvent,
-  OpencodeMessageWithParts,
-} from '../../../../packages/harness/src/driver/families/opencode/protocol.js'
-import {
-  createOpencodeRuntime,
+  type OpencodeClient,
+  type OpencodeEvent,
+  type OpencodeMessageWithParts,
   type OpencodeRuntimeHost,
-} from '../../../../packages/harness/src/driver/families/opencode/runtime.js'
-import type { SessionSpec } from '../../../../packages/harness/src/driver/session-spec.js'
-import {
+  type SessionSpec,
+  createCodexRuntime,
+  createGrokAcpRuntime,
   createMemoryAttachmentStager,
   createMemoryDriverSlots,
+  createOpencodeRuntime,
+  startFakeAppServer,
+  startFakeGrokAcpServer,
+  testEngineTerms,
   testHarnessContext,
   testSessionTerms,
-} from '../../../../packages/harness/src/driver/testing/index.js'
+} from '../../../daemon/src/test-support/harness-drivers'
 import { SessionRegistry } from '../live/relay'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'

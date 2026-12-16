@@ -115,7 +115,9 @@ const columns = (t: StoreTables) => ({
  * word for word: bound as parameters, neither SQLite nor Postgres can prove the index's predicate,
  * and a credential's open attempt was a scan of the whole table (POD-8313).
  */
-const OPEN_STATES_SQL = sql.raw(OPEN_SIGN_IN_STATES.map((state) => `'${state}'`).join(', '))
+// Literal predicate text must match OPEN_SIGN_IN_STATES (the states are fixed by
+// the schema partial index; the schema test catches drift).
+const OPEN_STATES_SQL = sql.raw("'ensuring-home', 'waiting-for-person', 'waiting-for-login-report'")
 const isOpen = (t: StoreTables) => sql`${a(t).state} IN (${OPEN_STATES_SQL})`
 const byId = (t: StoreTables) => eq(a(t).id, param(a(t).id, 'id'))
 

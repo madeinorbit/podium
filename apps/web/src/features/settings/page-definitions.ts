@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react'
 import { modChord } from '@/lib/mod-chord'
+import { PERSONAL_SURFACE } from './surfaces'
 
 export type SettingsGroup = 'personal' | 'workspace'
 
@@ -62,7 +63,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
   {
     key: 'agents',
     label: 'Agents',
-    group: 'personal',
+    group: PERSONAL_SURFACE,
     icon: Bot,
     description:
       'What new sessions start with. Any task, session or message can still pick something else — Auto there means “use this”.',
@@ -143,7 +144,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
   {
     key: 'credentials',
     label: 'Credentials',
-    group: 'personal',
+    group: PERSONAL_SURFACE,
     icon: KeyRound,
     description:
       'The keys, tokens and subscriptions your agents and background jobs run on. Each starts private to you; you choose who else may use it and which other machines it may go to.',
@@ -173,7 +174,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     // What agents remember about you (POD-7748, person memory design §10).
     key: 'memory',
     label: 'Memory',
-    group: 'personal',
+    group: PERSONAL_SURFACE,
     icon: Brain,
     description:
       'What your agents remember about you between sessions. See what they are told, and edit, pin, correct, forget or export any fact.',
@@ -208,7 +209,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
   {
     key: 'notifications',
     label: 'Notifications',
-    group: 'personal',
+    group: PERSONAL_SURFACE,
     icon: Bell,
     description:
       'How Podium reaches you when an agent needs you. Nothing is sent while you have a Podium window in front of you.',
@@ -243,7 +244,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
   {
     key: 'appearance',
     label: 'Appearance',
-    group: 'personal',
+    group: PERSONAL_SURFACE,
     icon: Palette,
     description:
       'Theme, density and terminal are remembered on this device, so your phone and your desktop can differ. Sidebar sorting and tips follow you everywhere.',
@@ -288,7 +289,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
   {
     key: 'account',
     label: 'Account',
-    group: 'personal',
+    group: PERSONAL_SURFACE,
     icon: UserRound,
     description: 'Who you are here, how you sign in, and where you are signed in.',
     keywords: 'profile password security connected devices phone sign out',
@@ -722,7 +723,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
 export const SETTINGS_GROUPS = [
   {
     label: 'Personal',
-    surface: 'personal',
+    surface: PERSONAL_SURFACE,
     tabs: SETTINGS_PAGES.filter((p) => p.group === 'personal'),
   },
   {

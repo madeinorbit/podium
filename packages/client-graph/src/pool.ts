@@ -25,6 +25,7 @@ import {
 } from './shared/issue-session-facts'
 import { ISSUE_JOIN_FIELDS, joinedFields, SESSION_JOIN_FIELDS } from './shared/joined-fields'
 import { type PoolSourceRows, PoolSources, type SourceEntity } from './source-registry'
+import { isFinished } from './shared/predicates'
 
 /**
  * POD-4565 (Ma1) — the MobX pool: one per principal. Entity tables from the
@@ -868,7 +869,8 @@ export class MobxPool {
     // A pre-upgrade stub cannot distinguish tasks from phases until its shape reloads.
     if (this.collections.someIssue((stub) => stub.type === undefined) !== false) return LOADING
     return this.collections.countStubs('finished-tasks', (stub) => {
-      if (stub.stage !== 'done' || stub.deletedAt != null || stub.parentId != null) return false
+      if (!isFinished({ stage: stub.stage }) || stub.deletedAt != null || stub.parentId != null)
+        return false
       if (stub.isDraftVessel || stub.type === 'phase' || stub.type === 'milestone') return false
       const reason = canonicalIssueCloseReason(stub.closedReason)
       return reason === null || reason === 'done'

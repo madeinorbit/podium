@@ -337,12 +337,15 @@ const pruneOldestAudit = prepared((db, t) => {
   if (dialectOf(db) === 'pg') {
     // A WITH form is a write to the executor, so it takes the workspace lock;
     // the SECURITY DEFINER function is the app role's only retention delete.
-    return db.all<{ id: number }>(sql`WITH removed AS MATERIALIZED (
+    return db.all<{ id: number }>(
+      // CONSTANT-IDENTIFIER STATEMENT POD-8457
+      sql`WITH removed AS MATERIALIZED (
       SELECT public.podium_prune_settings_audit_events(
         ${WORKSPACE}, CAST(${sql.placeholder('cutoff')} AS timestamptz),
         CAST(${sql.placeholder('limit')} AS integer)
       ) AS id
-    ) SELECT id FROM removed`)
+    ) SELECT id FROM removed`,
+    )
   }
   const oldest = db
     .select({ id: t.settingsAuditEvents.id })

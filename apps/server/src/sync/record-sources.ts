@@ -54,6 +54,7 @@ import {
 import type { MetadataEntityKind } from '@podium/protocol'
 import type { CapturedRow } from '@podium/sync'
 import { type Column, getTableColumns, getTableName, type Table } from 'drizzle-orm'
+export type { Column, Table } from 'drizzle-orm'
 import {
   cloudMachines,
   concertmasterEntries,
@@ -1285,3 +1286,10 @@ export function watchedColumns(source: RecordSource): string[] {
 
 /** The table a source reads, by its SQL name. */
 export const sourceTableName = (source: RecordSource): string => getTableName(source.table)
+
+/** The SQL table name of a declared source table. */
+export const tableNameOf = (table: Table): string => getTableName(table)
+
+/** Whether a column belongs to a declared source table (by Drizzle identity). */
+export const tableHasColumn = (table: Table, column: Column): boolean =>
+  Object.values(getTableColumns(table)).includes(column)

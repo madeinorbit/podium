@@ -16,7 +16,7 @@ import {
 import { omitGone } from './lookup'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
-import { isFinished } from './shared/predicates'
+import { isClosed, isFinished } from './shared/predicates'
 import { defineSource, type PoolSource } from './source-registry'
 import { LOADING, type Loaded } from './worklist/rollup'
 
@@ -25,7 +25,7 @@ const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 /** In the sidebar collection (`SIDEBAR_WHERE`), which comes with the issue's unarchived sessions. */
 const inSidebar = (issue: IssueViewModel): boolean =>
   (SIDEBAR_STAGES as readonly string[]).includes(issue.stage) &&
-  !issue.closedReason &&
+  !isClosed(issue) &&
   !issue.archived &&
   !issue.deletedAt
 

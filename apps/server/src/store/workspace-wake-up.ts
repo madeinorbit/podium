@@ -63,6 +63,7 @@ import { createLogger } from '@podium/logger'
 import type { MachineId, UserId, WorkspaceId } from '@podium/model'
 import { bindLogContext, runOutsideLogContext } from '../workspace-log-context'
 import type { PolledMachine, PolledMachineNudge, WakeUpPoll } from './wake-up-reads'
+import { DEFAULT_WAKE_UP_POLL_MS } from '../wake-up-policy'
 
 const log = createLogger('server:wake-up')
 
@@ -71,17 +72,6 @@ const log = createLogger('server:wake-up')
  * the same transport. Local refresh re-reads them; the effect sweep heals a lost signal.
  * Their values remain outside the client change log, and they add no head read or poll.
  */
-/**
- * The poll's default period. Seconds, not milliseconds, on purpose: the poll only bounds
- * how late a LOST signal is healed, and signals are rarely lost (a dropped listener
- * connection, a notifier error). Its cost is one indexed read per process per period,
- * whatever the number of workspaces it serves: at 5 s that is a fifth of a statement per
- * second per process, 12 a minute (POD-8303; it was 3 s, 20 a minute). A lost signal is healed
- * within one period and the read: about 5 s. Shorter buys faster healing of a rare loss for
- * constant load on the database; longer makes a lost signal visible to a person as a stale
- * screen.
- */
-export const DEFAULT_WAKE_UP_POLL_MS = 5_000
 
 /**
  * Postgres NOTIFY has no sender ACL. Keep normal bursts immediate, but bound the reads a
@@ -90,9 +80,6 @@ export const DEFAULT_WAKE_UP_POLL_MS = 5_000
  */
 const RECEIVE_WINDOW_MS = 1_000
 const RECEIVE_BURST = 20
-
-/** The poll period, by environment (operators and tests). */
-export const WAKE_UP_POLL_MS_ENV = 'PODIUM_WAKE_UP_POLL_MS'
 
 /** Called when a workspace may have new log rows. Carries nothing; read after your cursor. */
 export type WakeUpSource = 'signal' | 'poll'
@@ -147,19 +134,6 @@ const NAMED_SIGNALS: readonly NamedSignal[] = ['saved-reading', 'machine-link', 
 const isNamedSignal = (signal: WakeUpSignal): signal is NamedSignal =>
   (NAMED_SIGNALS as readonly WakeUpSignal[]).includes(signal)
 
-/** The name a `saved-reading` signal carries for one record's value of one topic. */
-export function savedReadingName(topic: string, recordId: string): string {
-  return `${topic} ${recordId}`
-}
-
-/** A {@link savedReadingName} read back; undefined for anything else. */
-export function parseSavedReadingName(
-  name: string,
-): { topic: string; recordId: string } | undefined {
-  const at = name.indexOf(' ')
-  if (at <= 0 || at === name.length - 1) return undefined
-  return { topic: name.slice(0, at), recordId: name.slice(at + 1) }
-}
 
 /**
  * What a signal says about its workspace: `log`, new log rows; `machine-nudge`, a machine's
@@ -1331,17 +1305,4 @@ export function inProcessWakeUpTransport(): WakeUpTransport {
       receive = undefined
     },
   }
-}
-
-/** The poll period from the environment, or the default. Refuses a value that is not one. */
-export function wakeUpPollMsFromEnvironment(
-  env: Record<string, string | undefined> = process.env,
-): number {
-  const raw = env[WAKE_UP_POLL_MS_ENV]?.trim()
-  if (!raw) return DEFAULT_WAKE_UP_POLL_MS
-  const value = Number(raw)
-  if (!Number.isInteger(value) || value < 0) {
-    throw new Error(`${WAKE_UP_POLL_MS_ENV} must be a whole number of milliseconds, got '${raw}'`)
-  }
-  return value
 }

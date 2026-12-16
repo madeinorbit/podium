@@ -15,12 +15,12 @@
  * from here.
  */
 import { type LocalRefreshStore, localRefreshOf } from '../modules/local-refresh'
-import type { SessionStore } from '../store'
-import { parseSavedReadingName } from '../store/workspace-wake-up'
+import type { ActivityFeedSourceStore } from '../hot-path-ports'
+import { parseSavedReadingName } from '../saved-reading-name'
 import type { ActivityFeedInputs } from './activity-feed'
 
 export function activityFeedSources(
-  store: Pick<SessionStore, 'database' | 'workspaceId'> & LocalRefreshStore,
+  store: ActivityFeedSourceStore & LocalRefreshStore,
 ): (inputs: ActivityFeedInputs) => () => void {
   return (inputs) => {
     const wakeUps = store.database.wakeUps

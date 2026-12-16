@@ -23,23 +23,16 @@ import {
   type PeerHelloRejected,
 } from '@podium/protocol'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
-import { countPairingAttempt, type PairingCodeStore } from '../hub/pairing'
+import type { DaemonAdmissionStore } from '../hot-path-ports'
+import { countPairingAttempt } from '../pairing-admission'
 import type { ServerMode } from '../server-mode'
-import type { SessionStore } from '../store'
 import {
   createDaemonAcceptor,
   type PreparedDaemonAcceptor,
   prepareDaemonFrame,
 } from './peer-handshake'
 
-/** What the check reads: rows only. */
-export type DaemonAdmissionStore = Pick<PairingCodeStore, 'workspaceId' | 'database'> & {
-  readonly machines: Pick<
-    SessionStore['machines'],
-    'getMachine' | 'getMachineByToken' | 'verifyMachineSignature'
-  >
-  readonly machinePairingCodes: Pick<SessionStore['machinePairingCodes'], 'peek'>
-}
+export type { DaemonAdmissionStore }
 
 export type DaemonAdmission =
   | { readonly admitted: true; readonly challenge?: MachineChallenge }

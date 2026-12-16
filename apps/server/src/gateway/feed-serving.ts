@@ -30,7 +30,7 @@ import { extendBatch, FeedPublisher } from '@podium/sync'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
-import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
+import type { WorkspaceWakeUpSubscription } from '../hot-path-ports'
 import { type CatchUp, COLLAPSED_CATCH_UP } from '../sync/catch-up'
 import { carryFeedDeliveryTiming } from './feed-delivery-health'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
@@ -109,7 +109,7 @@ export interface FeedServingDeps {
    * POD-7288 — "tell me when this workspace has new log rows". Live deliveries come from
    * the log tail this signal wakes ({@link FeedTail}), whichever process wrote the rows.
    */
-  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
+  readonly wakeUps: WorkspaceWakeUpSubscription
 
   /**
    * POD-7766 (design 9) — where the feed stands, the unit the HTTP catch-up and the write

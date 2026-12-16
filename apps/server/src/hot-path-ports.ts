@@ -4,7 +4,9 @@
  * boundary (`checkHotPathStoreBoundary` in scripts/check-boundaries.ts). Every
  * read behind them asks the database.
  */
+import type { PairingCodeStore } from './pairing-admission'
 import type { SessionStore } from './store'
+import type { WorkspaceWakeUps } from './store/workspace-wake-up'
 
 export type { GrantRow } from './store/grants'
 export type { MessagePageCursor } from './store/messages'
@@ -52,3 +54,26 @@ export interface FeedVisibilityStore {
 export type { EffectAudience } from './store/effects'
 export type { MemberAccessChange } from './store/users'
 export type { WorkflowVisibilityFacts } from './store/workflows'
+
+export interface DaemonAdmissionStore
+  extends Pick<PairingCodeStore, 'workspaceId' | 'database'> {
+  readonly machines: Pick<
+    SessionStore['machines'],
+    'getMachine' | 'getMachineByToken' | 'verifyMachineSignature'
+  >
+  readonly machinePairingCodes: Pick<SessionStore['machinePairingCodes'], 'peek'>
+}
+
+export type WorkspaceWakeUpSubscription = Pick<WorkspaceWakeUps, 'subscribe'>
+
+export type MemberAccessWakeUpSubscriptions = Pick<WorkspaceWakeUps, 'subscribeMemberAccess'> &
+  Partial<Pick<WorkspaceWakeUps, 'subscribeVisibility'>>
+
+export type ActivityFeedWakeUpSubscriptions = Pick<
+  WorkspaceWakeUps,
+  'subscribeSavedReadings' | 'subscribeMachineLinks' | 'subscribeVisibility' | 'subscribeMemberAccess'
+>
+
+export type ActivityFeedSourceStore = Pick<SessionStore, 'workspaceId' | 'sync'> & {
+  readonly database: { readonly wakeUps: ActivityFeedWakeUpSubscriptions }
+}

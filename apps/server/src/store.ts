@@ -165,8 +165,8 @@ import {
   inProcessWakeUpTransport,
   WakeUpHub,
   type WakeUpTransport,
-  wakeUpPollMsFromEnvironment,
 } from './store/workspace-wake-up'
+import { wakeUpPollMsFromEnvironment } from './wake-up-policy'
 import {
   type LocalWakeUpTransport,
   localWakeUpSocketPath,

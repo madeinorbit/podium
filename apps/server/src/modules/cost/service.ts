@@ -40,7 +40,6 @@ import { readIssues } from '../issues/issue-reader'
  * stops being true.
  */
 
-import { mergeBuckets } from '@podium/harness/inventory'
 import { harnessTranscriptSiblingPaths } from '@podium/harness/metadata'
 import type { UserId } from '@podium/model'
 import {
@@ -52,6 +51,7 @@ import {
   foldModelTotals,
   type IssueId,
   type MachineId,
+  mergeBuckets,
   messagesOf,
   RATE_COHORT_MIN_REPLIES,
   type SessionCostWire,

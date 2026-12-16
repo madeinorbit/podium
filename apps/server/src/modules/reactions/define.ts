@@ -29,13 +29,16 @@
 
 import { MetadataEntityKind } from '@podium/protocol'
 import type { CaptureDetailEntry } from '@podium/sync'
-import { type Column, getTableColumns, getTableName, type Table } from 'drizzle-orm'
 import { z } from 'zod'
 import { CAPTURE_COLUMNS, type NamedCaptureColumns } from '../../sync/capture-columns'
 import {
   RECORD_SOURCES,
   type RecordSource,
   type RecordSources,
+  type Column,
+  type Table,
+  tableHasColumn,
+  tableNameOf,
   watchedColumns,
 } from '../../sync/record-sources'
 import {
@@ -281,7 +284,7 @@ function resolveSources(
     for (const op of ops) {
       if (!OPS.includes(op)) throw new Error(`reaction '${id}': '${op}' is not an operation`)
     }
-    const table = getTableName(filter.table)
+    const table = tableNameOf(filter.table)
     // A table may be several sources of one kind (the row itself, and a deletion that reaches
     // the record another way): the filter covers every one of them.
     const indexes = declared.flatMap((source, index) =>
@@ -303,7 +306,7 @@ function resolveSources(
       for (const [i, column] of (filter.columns ?? []).entries()) {
         const name = columns[i] as string
         const read =
-          Object.values(getTableColumns(filter.table)).includes(column) &&
+          tableHasColumn(filter.table, column) &&
           indexes.some((index) => watchedColumns(declared[index] as RecordSource).includes(name))
         if (!read) {
           throw new Error(

@@ -170,6 +170,7 @@ import {
   findRetiredFile,
   findRetiredImports,
   type ImportRef,
+  isHarnessFixturePath,
   isTestFile,
   loadHarnessLiterals,
   MANIFEST,
@@ -596,28 +597,7 @@ function isHarnessVendorExcluded(file: string): boolean {
   return false
 }
 
-/**
- * Dev-harness entries and perf scaffolding (POD-4737 D4) — demonstrably
- * fixtures, never shipped product: `apps/web/harness/` and
- * `apps/mobile/harness/` hold only `*-entry` mounts, stores, stubs and shoot
- * scripts for the screenshot/dev harnesses, and `apps/web/src/perf/` holds
- * only `*.frontend-perf` / `*.probe` harnesses plus fixtures and tests.
- *
- * NARROW ON PURPOSE: exact directory prefixes with the trailing slash, so a
- * product file with a similar name (`apps/web/src/harness-labels.ts`, a
- * `perf/` file outside the perf dir, a sibling `harnessful/` dir) is still
- * scanned — pinned by the test below. A product surface must never move into
- * one of these dirs to escape the lint; that move is the violation, and
- * review owns it. Test-support *directories* need no rule: no allow-listed
- * file lives under one (checked when this landed).
- */
-export function isHarnessFixturePath(file: string): boolean {
-  return (
-    file.startsWith('apps/web/harness/') ||
-    file.startsWith('apps/mobile/harness/') ||
-    file.startsWith('apps/web/src/perf/')
-  )
-}
+export { isHarnessFixturePath } from './architecture-manifest'
 
 /**
  * Cursor homonyms are unrelated to the Cursor harness: sync pagination, the desktop pointer,
@@ -1507,6 +1487,10 @@ function resolveHarnessRelative(fromFile: string, specifier: string): string | n
 
 function isHarnessOwnAdapterExcluded(file: string): boolean {
   if (isTestFile(file)) return true
+  // Named test-support helpers (e.g. managed-install.test-support.ts) are not
+  // collected as tests but are test scaffolding, never shipped capability code;
+  // they legitimately import every adapter's own test fixture.
+  if (/\.test-support\.tsx?$/.test(file)) return true
   if (
     file.includes('__fixtures__/') ||
     /(?:^|\/)fixtures\//.test(file) ||
@@ -1767,6 +1751,15 @@ function checkReplicaDirection(file: string, source: string): Violation[] {
       // Extensionless by convention here, so both spellings resolve to the same
       // module and both must be checked against the exact-path allowlist.
       if (REPLICA_NEUTRAL_PORTS.has(rel) || REPLICA_NEUTRAL_PORTS.has(`${rel}.ts`)) continue
+      // Tests exercise the Replica over the shared conformance fixtures and the
+      // browser adapter's host signals. They are never shipped in the role;
+      // production replica source stays locked to its own directory.
+      if (
+        isTest &&
+        (rel.startsWith('packages/sync/src/conformance/') ||
+          rel.startsWith('packages/sync/src/adapters/browser/'))
+      )
+        continue
       violations.push({
         file,
         specifier: ref.specifier,
@@ -2265,6 +2258,13 @@ const RAW_HANDLE_OWNERS: ReadonlySet<string> = new Set([
   // a ledger entry that can never clear would block Stage A's exit gate for
   // ever (POD-3416).
   'packages/sync/src/adapters/sqlite/test-support.ts',
+  // Legacy boot maintenance, deliberately on the raw boot connection before
+  // the store executor exists: secure_delete/VACUUM/WAL checkpoint and the
+  // pre-vault plaintext cleanup are driver-level operations no repository
+  // query layer can express (POD-7252, POD-7044, POD-8457).
+  'apps/server/src/store/legacy-plaintext.ts',
+  'apps/server/src/store/legacy-plaintext-jobs.ts',
+  'apps/server/src/store/native-login-transfer-sweep.ts',
 ])
 
 /**
@@ -2420,6 +2420,7 @@ const DRIZZLE_PERSISTENCE_FILES = new Set([
   'apps/server/src/sync/record-sources.ts',
   'apps/server/src/sync/workspace-capture.ts',
   'apps/server/src/sync/capture-pg.ts',
+  'apps/server/src/sync/asking-pg.ts',
 ])
 
 /**
@@ -2888,11 +2889,20 @@ function rawHandleViolations(file: string, source: string): Violation[] {
     for (let line = from; line <= to; line++) if (marked.has(line)) return true
     return false
   }
+  const sourceLines = source.split('\n')
   const spanHasUpdateConflictMarker = (start: number): boolean => {
     const [from, to] = spanLines(start)
-    const sourceLines = source.split('\n')
     for (let line = from; line <= to; line++) {
       if (UPDATE_CONFLICT_STATEMENT_MARKER.test(sourceLines[line - 1] ?? '')) return true
+    }
+    return false
+  }
+  const constant = CONSTANT_IDENTIFIER_STATEMENTS.get(file)
+  const spanHasConstantToken = (start: number): boolean => {
+    if (constant === undefined) return false
+    const [from, to] = spanLines(start)
+    for (let line = from; line <= to; line++) {
+      if ((sourceLines[line - 1] ?? '').includes(constant.token)) return true
     }
     return false
   }
@@ -2900,6 +2910,7 @@ function rawHandleViolations(file: string, source: string): Violation[] {
     const start = m.index ?? 0
     const at = lineAt(start)
     if (spanIsDecisionMarked(start)) continue
+    if (spanHasConstantToken(start)) continue
     const statementBody = stripped.slice(start + m[0].length)
     if (UPDATE_CONFLICT_SQL.test(statementBody) && spanHasUpdateConflictMarker(start)) continue
     add(
@@ -3184,6 +3195,13 @@ export function checkDrizzleTransaction(file: string, source: string): Violation
   if (!file.startsWith('apps/') && !file.startsWith('packages/')) return []
   if (TRANSACTION_OPENERS.has(file)) return []
   if (file.startsWith(DAEMON_DATABASE_ROOT)) return []
+  // Tests construct drizzle handles directly for fixtures and concurrency
+  // proofs; the store-boundary transaction port governs shipped repositories.
+  if (isTestFile(file)) return []
+  // packages/identity owns its TransactionPort and types its drizzle handles
+  // without `.transaction` (types.ts); its `runtime.transaction` /
+  // `database.transaction` calls are that port, not drizzle's.
+  if (file.startsWith('packages/identity/src/')) return []
   // Cheap first, because this rule's scope is derived from the import list and
   // {@link extractImports} over every file in apps/ and packages/ is the most
   // expensive thing in this script. The pre-filter runs on the RAW source, so
@@ -3311,6 +3329,37 @@ const CONSTANT_IDENTIFIER_STATEMENTS: ReadonlyMap<string, { token: string; deriv
       {
         token: 'CONSTANT-IDENTIFIER STATEMENT POD-7085',
         derivedBy: 'apps/server/src/sync/collection-fetch.test.ts',
+      },
+    ],
+    // Workspace purge (POD-8495): every identifier comes from the generated
+    // workspace manifest and SELF_REFERENCES; values stay bound or come from
+    // the workspace-scope constant. `workspace-purge.test.ts` holds the
+    // manifest and foreign-key guard.
+    [
+      'apps/server/src/store/workspace-purge.ts',
+      {
+        token: 'CONSTANT-IDENTIFIER STATEMENT POD-8495',
+        derivedBy: 'apps/server/src/store/workspace-purge.test.ts',
+      },
+    ],
+    // Settings audit retention (POD-8457): one Postgres SECURITY DEFINER
+    // function call in a MATERIALIZED CTE; the audit retention test derives
+    // the age/cutoff behaviour and the schema guard owns the function.
+    [
+      'apps/server/src/store/settings-audit.ts',
+      {
+        token: 'CONSTANT-IDENTIFIER STATEMENT POD-8457',
+        derivedBy: 'apps/server/src/store/settings-audit-retention.test.ts',
+      },
+    ],
+    // Conversation segment refresh (POD-7433): a MATERIALIZED offered_files
+    // rowset updating fixed schema columns; the workspace conversation suite
+    // exercises the refresh and its predicate.
+    [
+      'apps/server/src/store/conversations/registry.ts',
+      {
+        token: 'CONSTANT-IDENTIFIER STATEMENT POD-7433',
+        derivedBy: 'apps/server/src/store/conversations/conversations.workspace.test.ts',
       },
     ],
   ])
@@ -3496,6 +3545,33 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
     derivedBy: 'apps/server/src/store/conversations/search-contract.test.ts',
     reason:
       'The search expression is the schema-owned vector over fixed conversation columns; search terms stay bound.',
+  },
+  {
+    file: 'apps/server/src/store/person-memory.ts',
+    owner: 'recallFacts',
+    argument: 'memoryFactSearchVector((name) => `f."${name}"`)',
+    count: 1,
+    derivedBy: 'apps/server/src/store/person-memory.test.ts',
+    reason:
+      'The recall FTS expression is the schema-owned search vector over fixed memory-fact columns; query terms stay bound.',
+  },
+  {
+    file: 'apps/server/src/migrations/session-asks-user.ts',
+    owner: 'askingSelect',
+    argument: '`SELECT workspace_id, session_id,\n    CASE WHEN deleted_at IS NULL AND archived = ${d.bool(false)} AND (\n      offered OR ${phase} IN (\'needs_user\', \'errored\')\n      OR (${phase} = \'idle\' AND ${idle} IN (\'question\', \'approval\'))\n    ) THEN ${d.bool(true)} ELSE ${d.bool(false)} END AS asks\n    FROM (\n      SELECT ${row(\'workspace_id\')}, ${row(\'id\')} AS session_id, ${row(\'deleted_at\')}, ${row(\'archived\')},\n        EXISTS (SELECT 1 FROM ${relation(\'offers\')} AS o\n          WHERE ${same(\'o\')} AND o.created_at <> ${d.timestampFloor}\n            AND o.input_seen_at IS NULL) AS offered,\n        ${d.jsonObject(row(\'agent_state_json\'))} AS agent_state\n      FROM `',
+    count: 1,
+    derivedBy: 'apps/server/src/store/session-asks-user.test.ts',
+    reason:
+      'The asks_user view compiler is the schema-owned dialect renderer; identifiers are fixed and the census test compares its output to the installed schema.',
+  },
+  {
+    file: 'apps/server/src/migrations/session-asks-user.ts',
+    owner: 'askingSelect',
+    argument: "d.name === 'pg' ? ') AS __asks_state' : ')'",
+    count: 1,
+    derivedBy: 'apps/server/src/store/session-asks-user.test.ts',
+    reason:
+      'The asks_user view closes its FROM relation with the dialect-specific alias; the census test compares it to the installed schema.',
   },
 ]
 
@@ -4613,6 +4689,9 @@ export function checkHotPathStoreBoundary(file: string, source: string): Violati
  * oracles or test workspace. */
 export function checkClientGraphBoundaries(file: string, source: string): Violation[] {
   if (isTestFile(file) || /\/harness\//.test(file)) return []
+  // Vite/Vitest configs are build-tier tooling (workspaceOf === 'scripts'), not
+  // shipped app code; they may consume the pool's perf meter plugin.
+  if (workspaceOf(file) === 'scripts') return []
   const graph = file.startsWith('packages/client-graph/src/')
   const app = file.startsWith('apps/')
   if (!graph && !app) return []
@@ -4919,6 +4998,18 @@ const CONSOLE_EXEMPT_FILES: ReadonlySet<string> = new Set([
   'packages/api-types/build.ts',
   // Client-graph diagnostics replays (POD-5615): offline replay and measurement
   // tools whose printed evidence is the product.
+  'packages/client-graph/scripts/sidebar-burst-profile.ts',
+  'packages/client-graph/scripts/large-answer-profile.ts',
+  // Client-graph pool development guards: warn-once diagnostics asserted on
+  // console.warn by read-warnings.test.ts and phone-body-readers.test.ts.
+  'packages/client-graph/src/shared/raw-relation-warnings.ts',
+  'packages/client-graph/src/collections.ts',
+  // iOS startup reporter: writes one native OSLog line, falling back to
+  // console.info when the optional native writer is absent.
+  'apps/mobile/src/lib/startup-reporter.ios.ts',
+  // Child-process entry for live database file reads: stderr is its error
+  // channel to the parent process.
+  'apps/server/src/migrations/live-file-child.ts',
 ])
 
 /**
@@ -4940,6 +5031,10 @@ export function checkConsoleOwnership(file: string, source: string): Violation[]
   if (!CONSOLE_PRODUCT_ROOTS.some((p) => file.startsWith(p))) return []
   if (CONSOLE_EXEMPT_WORKSPACES.has(workspaceOf(file))) return []
   if (CONSOLE_EXEMPT_FILES.has(file)) return []
+  // Dev-harness fixtures and perf scaffolding are not shipped product code;
+  // their shot/probe output is evidence read by a human (see
+  // isHarnessFixturePath).
+  if (isHarnessFixturePath(file)) return []
   const segments = file.split('/')
   if (CONSOLE_TEST_DIR_SEGMENTS.some((d) => segments.includes(d))) return []
   const hit = CONSOLE_METHOD_CALL.exec(stripComments(source))
@@ -5229,6 +5324,10 @@ export function checkManifestFile(
   harnessLiterals: readonly string[] = [],
   ownedNames: ReadonlySet<string> = new Set(),
 ): Violation[] {
+  // Dev-harness entries, shot scripts and perf scaffolding are fixtures, never
+  // shipped product (POD-4737 D4): they may compose server/mobile fixtures and
+  // branch on fixture harnesses to render a scene.
+  if (isHarnessFixturePath(file)) return []
   const violations: Violation[] = [
     ...findHarnessBranching(file, source, harnessLiterals),
     ...checkHarnessClassifierBoundary(file, source),

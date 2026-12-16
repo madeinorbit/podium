@@ -67,7 +67,7 @@ export {
   codexModelProviderChange,
   codexProviderInPodiumHome,
 } from './adapters/codex/plan-provider.js'
-export type { AgentStateEvent } from './agent-state/types.js'
+export type { AgentStateEvent, ObservedAgentState } from './agent-state/types.js'
 // Two prompt-pointer string constants. Data the server renders into agent
 // prompts; they name no process and reach no host.
 export { ISSUE_SYSTEM_POINTER } from './issue-system-pointer.js'
@@ -137,6 +137,7 @@ export {
   harnessSupportsInitialPrompt,
   harnessSupportsMcp,
   harnessSupportsNoTools,
+  harnessTerminalDriverId,
   harnessTranscriptSiblingPaths,
   harnessUsesPromptTitleFallback,
   harnessUsesRawFirstTurn,

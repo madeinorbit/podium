@@ -7,7 +7,7 @@
  * sink does with every runtime event: the daemon's own owner observes it, a state event stops
  * there, and every state the owner stores reaches the server as a `sessionAgentState` report.
  */
-import type { ObservedAgentState } from '@podium/harness'
+import type { ObservedAgentState } from '@podium/harness/metadata'
 import type { MachineId, SessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { memoryAgentStateOwner } from '../../../daemon/src/agent-state/testing'

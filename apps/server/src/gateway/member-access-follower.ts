@@ -52,8 +52,8 @@
 import { createLogger } from '@podium/logger'
 import type { UserId, UserRole, WorkspaceId } from '@podium/model'
 import { runAtRoot } from '../publication-scope'
-import type { MemberAccessChange } from '../store/users'
-import { type WorkspaceWakeUps, wakeUpPollMsFromEnvironment } from '../store/workspace-wake-up'
+import type { MemberAccessChange, MemberAccessWakeUpSubscriptions } from '../hot-path-ports'
+import { wakeUpPollMsFromEnvironment } from '../wake-up-policy'
 /** What the follower reads of a connection: whose it is, and the generation it holds. */
 export interface FollowedConnection {
   readonly principal: { readonly user: UserId }
@@ -74,8 +74,7 @@ export interface MemberAccessRow {
 
 export interface MemberAccessFollowerDeps {
   readonly workspaceId: WorkspaceId
-  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribeMemberAccess'> &
-    Partial<Pick<WorkspaceWakeUps, 'subscribeVisibility'>>
+  readonly wakeUps: MemberAccessWakeUpSubscriptions
   /** This process's connections of this workspace. */
   readonly connections: () => Iterable<FollowedConnection>
   /** The rows of these members, in one statement; a member with no row is absent. */

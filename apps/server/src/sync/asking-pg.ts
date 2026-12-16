@@ -30,16 +30,15 @@ import type { PgWriteBuilder, RenderedWrite } from './capture-pg'
 const q = (name: string) => `"${name}"`
 const WRITE = '"__capture_w"'
 const OLD = '"__capture_old"'
-const VALUES = '"__asks_values"'
 export const ASKING_UPDATE_CTE = '"__asks_update"'
 
 /** The session values the derivation reads, with types for parameter-only projections. */
 const SESSION_VALUES = {
-  workspace_id: 'text COLLATE "C"',
-  id: 'text COLLATE "C"',
-  deleted_at: 'timestamptz',
-  archived: 'boolean',
-  agent_state_json: 'json',
+  workspace_id: sql.raw('text COLLATE "C"'),
+  id: sql.raw('text COLLATE "C"'),
+  deleted_at: sql.raw('timestamptz'),
+  archived: sql.raw('boolean'),
+  agent_state_json: sql.raw('json'),
 } as const
 
 /** Scalar boolean over the proposed values, preserving their original bound encoders. */
@@ -57,7 +56,7 @@ function sessionValue(
     if (value === undefined || (is(value, Param) && value.value === undefined)) {
       value = insert ? (column.default ?? sql.raw('NULL')) : column
     }
-    return sql`${value}::${sql.raw(type)} as ${sql.identifier(name)}`
+    return sql`${value}::${type} as ${sql.identifier(name)}`
   })
   const from = sql`(select ${sql.join(projection, sql`, `)}) AS r`
   return sql`(select asks from (${askingSelect(PG_RULE_SQL, from)}) AS __asks_value)`
@@ -186,30 +185,33 @@ export function askingSatelliteCtes(
   setColumns?: readonly string[],
 ): SQL {
   if (table === 'sessions' || !askingNeeded(table, op, setColumns)) return sql``
-  const old =
+  const writeIdent = sql.identifier('__capture_w')
+  const oldIdent = sql.identifier('__capture_old')
+  const targets =
     op === 'u'
-      ? ` UNION ALL select "__capture_o_workspace_id", "__capture_o_session_id" from ${OLD}`
-      : ''
-  const targets = `select workspace_id, session_id from ${WRITE}${old}`
+      ? sql`select workspace_id, session_id from ${writeIdent} UNION ALL select "__capture_o_workspace_id", "__capture_o_session_id" from ${oldIdent}`
+      : sql`select workspace_id, session_id from ${writeIdent}`
   const relation = (name: string) => (name === table ? satelliteImage(table, op) : q(name))
   // The written rows carry the workspace, including when a raw corpus builder has
   // no workspace placeholder to bind. Join on BOTH key columns, never session id alone.
   // OLD and NEW can name the same session: both compute the identical post-write
   // value, so UPDATE FROM may pick either, without a sort to de-duplicate keys.
-  const from = sql.raw(`"sessions" AS r inner join (${targets}) AS affected
-    on r.workspace_id = affected.workspace_id and r.id = affected.session_id`)
+  const from = sql`"sessions" AS r inner join (${targets}) AS affected
+    on r.workspace_id = affected.workspace_id and r.id = affected.session_id`
   const values = askingSelect(PG_RULE_SQL, from, askingRef('r'), relation)
+  const valuesIdent = sql.identifier('__asks_values')
+  const updateIdent = sql.identifier('__asks_update')
   // MATERIALIZED, so the value is computed for the affected sessions only (POD-7587).
   // Inlined, the planner may turn the UPDATE's `IS DISTINCT FROM` into a join filter on
   // `sessions` joined to itself, evaluating the value (a lookup in every input) for every
   // session before the join to the written rows narrows it: it does so whenever its row
   // estimates are low, as they are in a transaction that grew the tables, and the
   // statement then costs the table size times the lookups.
-  return sql`, ${sql.raw(VALUES)} as materialized (${values}), ${sql.raw(ASKING_UPDATE_CTE)} as (
-    update "sessions" set "asks_user" = ${sql.raw(VALUES)}.asks from ${sql.raw(VALUES)}
-      where "sessions".workspace_id = ${sql.raw(VALUES)}.workspace_id
-        and "sessions".id = ${sql.raw(VALUES)}.session_id
-        and "sessions".asks_user IS DISTINCT FROM ${sql.raw(VALUES)}.asks)`
+  return sql`, ${valuesIdent} as materialized (${values}), ${updateIdent} as (
+    update "sessions" set "asks_user" = ${valuesIdent}.asks from ${valuesIdent}
+      where "sessions".workspace_id = ${valuesIdent}.workspace_id
+        and "sessions".id = ${valuesIdent}.session_id
+        and "sessions".asks_user IS DISTINCT FROM ${valuesIdent}.asks)`
 }
 
 /** Writes a census must refuse: a trigger input without its in-statement maintenance. */

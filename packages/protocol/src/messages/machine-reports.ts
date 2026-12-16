@@ -40,7 +40,7 @@ import {
   MachineHarnessVersionReport,
   MachineQuotaHistoryReport,
   MachineQuotaReport,
-} from './host'
+} from './machine-report-bodies'
 import {
   MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
   MACHINE_INVENTORY_REPORT_MAX_BYTES,

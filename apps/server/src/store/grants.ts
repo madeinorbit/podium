@@ -130,11 +130,9 @@ const noteAudience = prepared((db, t) =>
  * custody index, one lookup per edge: an `EXISTS` under the `OR` lets Postgres hash the whole
  * index instead.
  */
-const OUTSIDE_CLOUD_FENCE: SQL = sql.raw(
-  `("grants"."resource_kind" <> 'machine' OR "grants"."custody"` +
-    ` OR NOT EXISTS (SELECT 1 FROM "cloud_machines" "cloud" WHERE "cloud"."workspace_id" = "grants"."workspace_id" AND "cloud"."machine_id" = "grants"."resource_id")` +
-    ` OR "grants"."grantee" = (SELECT "custodian"."grantee" FROM "grants" "custodian" WHERE "custodian"."workspace_id" = "grants"."workspace_id" AND "custodian"."resource_kind" = 'machine' AND "custodian"."resource_id" = "grants"."resource_id" AND "custodian"."custody"))`,
-)
+const OUTSIDE_CLOUD_FENCE: SQL = sql`("grants"."resource_kind" <> 'machine' OR "grants"."custody"
+  OR NOT EXISTS (SELECT 1 FROM "cloud_machines" "cloud" WHERE "cloud"."workspace_id" = "grants"."workspace_id" AND "cloud"."machine_id" = "grants"."resource_id")
+  OR "grants"."grantee" = (SELECT "custodian"."grantee" FROM "grants" "custodian" WHERE "custodian"."workspace_id" = "grants"."workspace_id" AND "custodian"."resource_kind" = 'machine' AND "custodian"."resource_id" = "grants"."resource_id" AND "custodian"."custody"))`
 
 // Edges written together share a created_at (an enrollment writes use and
 // manage at once), so the rest of the primary key breaks the tie: a resource's

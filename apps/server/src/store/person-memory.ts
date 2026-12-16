@@ -164,28 +164,31 @@ const FACT_COLUMNS = (t: StoreTables) => ({
 })
 
 /** The same columns in a raw statement over the alias `f`, named as {@link rowOfRaw} reads them. */
-const RAW_COLUMNS = sql.raw(
-  [
-    ['id', 'id'],
-    ['owner_user_id', 'ownerUserId'],
-    ['scope', 'scope'],
-    ['bot_id', 'botId'],
-    ['tier', 'tier'],
-    ['text', 'text'],
-    ['normalized', 'normalized'],
-    ['said_by_person', 'saidByPerson'],
-    ['learned_by_session_id', 'learnedBySessionId'],
-    ['learned_by_name', 'learnedByName'],
-    ['created_at', 'createdAt'],
-    ['half_life_ms', 'halfLifeMs'],
-    ['reinforced_at_ms', 'reinforcedAtMs'],
-    ['fades_at_ms', 'fadesAtMs'],
-    ['replaced_by', 'replacedBy'],
-    ['valid_until', 'validUntil'],
-    ['pinned', 'pinned'],
-  ]
-    .map(([column, alias]) => `f.${column} AS "${alias}"`)
-    .join(', '),
+const RAW_COLUMNS = sql.join(
+  (
+    [
+      ['id', 'id'],
+      ['owner_user_id', 'ownerUserId'],
+      ['scope', 'scope'],
+      ['bot_id', 'botId'],
+      ['tier', 'tier'],
+      ['text', 'text'],
+      ['normalized', 'normalized'],
+      ['said_by_person', 'saidByPerson'],
+      ['learned_by_session_id', 'learnedBySessionId'],
+      ['learned_by_name', 'learnedByName'],
+      ['created_at', 'createdAt'],
+      ['half_life_ms', 'halfLifeMs'],
+      ['reinforced_at_ms', 'reinforcedAtMs'],
+      ['fades_at_ms', 'fadesAtMs'],
+      ['replaced_by', 'replacedBy'],
+      ['valid_until', 'validUntil'],
+      ['pinned', 'pinned'],
+    ] as const
+  ).map(
+    ([column, alias]) => sql`f.${sql.identifier(column)} AS ${sql.identifier(alias)}`,
+  ),
+  sql`, `,
 )
 
 const idIs = (t: StoreTables) => eq(t.memoryFacts.id, param(t.memoryFacts.id, 'id'))

@@ -2,7 +2,7 @@ import { useRequestClient } from '@podium/client-core/react'
 import type { MobxPool } from '@podium/client-graph'
 import { headerModel } from '@podium/client-graph/header-companion'
 import { LOADING } from '@podium/client-graph/loading'
-import { canonicalIssueCloseReason } from '@podium/model/browser'
+import { canonicalIssueCloseReason, isFinished } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { usePanelVisible } from '@/app/panel-visible'
@@ -103,7 +103,7 @@ function useStarMoment(
 
 const readFinished = (pool: MobxPool) => {
   const issue = headerModel(pool).selectedIssue
-  if (!issue || issue === LOADING || issue.stage !== 'done' || !issue.closedAt) return null
+  if (!issue || issue === LOADING || !isFinished(issue) || !issue.closedAt) return null
   const reason = canonicalIssueCloseReason(issue.closedReason)
   return reason && reason !== 'done' ? null : issue
 }

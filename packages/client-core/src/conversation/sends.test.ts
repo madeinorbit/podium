@@ -7,7 +7,9 @@ import {
   type TranscriptItem,
 } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { claudeRecordToItems } from '../../../harness/src/adapters/claude-code/transcript'
+import { transcriptRecordMapperFor } from '@podium/harness/metadata'
+
+const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
 import type { OutboxChatSend } from '../conversation/sends'
 import { createSendsFixture } from './model-test-support'
 import type { ConversationPendingTurn } from './projection'

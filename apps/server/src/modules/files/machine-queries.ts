@@ -21,7 +21,7 @@ function forbidden(message: string): never {
   throw new MachineQueryRefused('forbidden', message)
 }
 
-async function mayRead(input: MayAskInput<typeof K.fileRead> | MayAskInput<typeof K.fileList>) {
+async function mayAskFileRead(input: MayAskInput<typeof K.fileRead> | MayAskInput<typeof K.fileList>) {
   const { request, machineId, member, store, mayUseMachine, machines } = input
   if ('sessionId' in request) {
     const row = await store.sessions.loadSession(request.sessionId)
@@ -89,14 +89,14 @@ export async function prepareFileRead(
 defineQueryKind({
   kind: K.fileRead,
   serverFields: ['cwd', 'knownPath', 'repoRoot'],
-  mayAsk: mayRead,
+  mayAsk: mayAskFileRead,
   forMachine: prepareFileRead,
 })
 
 defineQueryKind({
   kind: K.fileList,
   serverFields: ['repoRoot'],
-  mayAsk: mayRead,
+  mayAsk: mayAskFileRead,
   forMachine: async (request: ListRequest, ctx) => ({
     root: request.root,
     path: contained(request.root, request.path ?? request.root),

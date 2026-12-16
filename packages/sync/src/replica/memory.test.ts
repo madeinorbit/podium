@@ -23,8 +23,8 @@ import {
   type InstanceState,
   type RecordEntry,
 } from './disk-index'
+import { browserMemorySignals } from '../adapters/browser/memory-signals'
 import {
-  browserMemorySignals,
   IDLE_FALLBACK_MS,
   manualMemorySignals,
   memoryFactorOf,
@@ -469,16 +469,16 @@ describe('the browser tells memory when it may shrink', () => {
   })
 
   it('the page going hidden is the background; becoming visible is nothing; unsubscribe stops it', () => {
-    const document = page()
-    const signals = browserMemorySignals({ document })
+    const pageDoc = page()
+    const signals = browserMemorySignals({ visibilityDocument: pageDoc })
     const heard: string[] = []
     const stop = signals.subscribe((reason) => heard.push(reason))
-    document.change('hidden')
-    document.change('visible')
+    pageDoc.change('hidden')
+    pageDoc.change('visible')
     expect(heard).toEqual(['background'])
     stop()
-    expect(document.listening).toBe(0)
-    document.change('hidden')
+    expect(pageDoc.listening).toBe(0)
+    pageDoc.change('hidden')
     expect(heard).toEqual(['background'])
   })
 })

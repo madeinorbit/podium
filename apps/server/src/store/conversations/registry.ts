@@ -340,12 +340,15 @@ const refreshSegmentFiles = prepared((db, t) => {
     .getSQL()
   // The builder has no MATERIALIZED option; keep the update built from the
   // bound tables and prepare the enclosing SQL once on either engine.
-  return db.run(sql`WITH offered_files AS MATERIALIZED (
+  return db.run(
+    // CONSTANT-IDENTIFIER STATEMENT POD-7433
+    sql`WITH offered_files AS MATERIALIZED (
     SELECT ${offeredKey(db, 'nativeId')} AS native_id,
       ${offered(db, 'path')} AS path,
       ${offered(db, 'reportedBytes', 'bigint')} AS reported_bytes
     FROM ${offeredRows(db)}
-  ) ${update}`)
+  ) ${update}`,
+  )
 })
 
 const highestSeqInConversation = prepared((db, t) =>

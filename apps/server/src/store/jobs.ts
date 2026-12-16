@@ -206,7 +206,7 @@ const scheduleJobs = preparedGlobal((db, t) => {
   const now = dbNow(db)
   const pg = dialectOf(db) === 'pg'
   const field = (name: string) =>
-    pg ? sql`r.${sql.raw(name)}` : sql`json_extract(r.value, ${`$.${name}`})`
+    pg ? sql`r.${sql.identifier(name)}` : sql`json_extract(r.value, ${`$.${name}`})`
   const rows = pg
     ? sql`json_to_recordset(CAST(${P('rows')} AS json)) AS r(w text, k text, key text, lane text, due bigint, delay bigint, payload text)`
     : sql`json_each(${P('rows')}) AS r`

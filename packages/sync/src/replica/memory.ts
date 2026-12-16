@@ -222,43 +222,5 @@ export function manualMemorySignals(): MemorySignals & {
   }
 }
 
-/**
- * The browser's signals: `requestIdleCallback` (a timer where the host has
- * none, as Safari), and the page going hidden. A browser has no memory
- * warning.
- */
-export function browserMemorySignals(
-  host: {
-    readonly requestIdleCallback?: (run: () => void, options?: { timeout: number }) => number
-    readonly cancelIdleCallback?: (id: number) => void
-    readonly document?: {
-      readonly visibilityState?: string
-      addEventListener(type: 'visibilitychange', listener: () => void): void
-      removeEventListener(type: 'visibilitychange', listener: () => void): void
-    }
-  } = globalThis as never,
-): MemorySignals {
-  return {
-    requestIdle(run) {
-      if (typeof host.requestIdleCallback === 'function') {
-        const id = host.requestIdleCallback(run)
-        return () => host.cancelIdleCallback?.(id)
-      }
-      const timer = setTimeout(run, IDLE_FALLBACK_MS)
-      ;(timer as { unref?: () => void }).unref?.()
-      return () => clearTimeout(timer)
-    },
-    subscribe(listener) {
-      const document = host.document
-      if (document === undefined) return () => {}
-      const onChange = (): void => {
-        if (document.visibilityState === 'hidden') listener('background')
-      }
-      document.addEventListener('visibilitychange', onChange)
-      return () => document.removeEventListener('visibilitychange', onChange)
-    },
-  }
-}
-
 /** Where the host has no idle callback: a quiet moment after this long. */
 export const IDLE_FALLBACK_MS = 2_000

@@ -36,6 +36,11 @@
       "types": "./src/span.ts",
       "import": "./src/span.ts"
     },
+    "./adapters/browser": {
+      "@podium/source": "./src/adapters/browser/index.ts",
+      "types": "./src/adapters/browser/index.ts",
+      "import": "./src/adapters/browser/index.ts"
+    },
     "./adapters/indexeddb": {
       "@podium/source": "./src/adapters/indexeddb/index.ts",
       "types": "./src/adapters/indexeddb/index.ts",

@@ -42,6 +42,7 @@ import {
   keyedArgument,
   matchesWhere,
   memoryFactRowId,
+  packInstances,
   type RuleArgs,
   recordOf,
   type Scalar,
@@ -52,7 +53,6 @@ import {
   type CollectionInstance,
   ISSUE_STUB_FIELDS,
   type Principal,
-  packInstances,
 } from '@podium/protocol'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { shapedValue } from '@podium/sync/bootstrap-worker'

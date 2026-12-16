@@ -7,13 +7,11 @@ import {
   type ClaudeSdkTurnHandle,
   type ClaudeSdkTurnResult,
   createClaudeSdkRuntime,
-} from '../../../../packages/harness/src/driver/families/claude-sdk/runtime.js'
-import {
   createMemoryAttachmentStager,
   createMemoryDriverSlots,
   testHarnessContext,
   testSessionTerms,
-} from '../../../../packages/harness/src/driver/testing/index.js'
+} from '../../../daemon/src/test-support/harness-drivers'
 import { SessionRegistry } from '../live/relay'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { openTestStore } from '../test-support/open-test-store'

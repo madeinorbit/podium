@@ -13,7 +13,7 @@
  * reducer, and what a record may hold is listed ({@link RECORD_STATE_KEYS}).
  * Numbers in parentheses are the points of the POD-8052 acceptance list.
  */
-import { initialAgentState, reduceAgentState } from '@podium/harness'
+import { initialAgentState, reduceAgentState } from '@podium/harness/metadata'
 import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { collectRecords } from '@podium/sync/record-builders'

@@ -239,7 +239,6 @@ export function purgeDecisionGaps(
 }
 
 const ident = (name: string) => sql.identifier(name)
-const BATCH = sql.raw(String(PURGE_BATCH))
 /**
  * The physical rows of one batch: at most {@link PURGE_BATCH} of the workspace's rows of `table`,
  * named by row id (`ctid` on Postgres, `rowid` on SQLite), so the outer statement fetches each
@@ -252,21 +251,29 @@ function batchRows(
   where: SQL,
   workspace: SQL = sql`${WORKSPACE}`,
 ): SQL {
-  const of = sql`SELECT ${ROW_ID(db)} FROM ${ident(table)} WHERE workspace_id = ${workspace}${where} LIMIT ${BATCH}`
+  // PURGE_BATCH (5000) is inlined as a literal: SQLite and Postgres bind LIMIT
+  // differently and the literal keeps the single prepared shape.
+  const of = sql`SELECT ${ROW_ID(db)} FROM ${ident(table)} WHERE workspace_id = ${workspace}${where} LIMIT 5000`
   return dialectOf(db) === 'pg' ? sql`ctid = ANY(ARRAY(${of}))` : sql`rowid IN (${of})`
 }
-const ROW_ID = (db: StoreDrizzle): SQL => sql.raw(dialectOf(db) === 'pg' ? 'ctid' : 'rowid')
+const ROW_ID = (db: StoreDrizzle): SQL => sql.identifier(dialectOf(db) === 'pg' ? 'ctid' : 'rowid')
 
 /** One batch of a table's rows of the workspace, deleted; one row returned per row deleted. */
 const purgeBatch = preparedFamily((db, _t, table: string) => {
   if (table === 'settings_audit_events' && dialectOf(db) === 'pg') {
-    return db.all<{ one: number }>(sql`WITH removed AS MATERIALIZED (
+    return db.all<{ one: number }>(
+      // CONSTANT-IDENTIFIER STATEMENT POD-8495
+      sql`WITH removed AS MATERIALIZED (
       SELECT public.podium_purge_settings_audit_events(${WORKSPACE})
-    ) SELECT 1 AS one FROM removed`)
+    ) SELECT 1 AS one FROM removed`,
+    )
   }
-  return db.all<{ one: number }>(sql`DELETE FROM ${ident(table)}
+  return db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-8495
+    sql`DELETE FROM ${ident(table)}
     WHERE workspace_id = ${WORKSPACE} AND ${batchRows(db, table, sql``)}
-    RETURNING 1 AS one`)
+    RETURNING 1 AS one`,
+  )
 })
 
 /**
@@ -280,9 +287,12 @@ const clearSelfReferences = preparedFamily((db, _t, reference: string) => {
     throw new Error(`workspace purge: ${reference} is no reference of a table to itself`)
   }
   const named = sql` AND ${ident(column)} IS NOT NULL`
-  return db.all<{ one: number }>(sql`UPDATE ${ident(table)} SET ${ident(column)} = NULL
+  return db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-8495
+    sql`UPDATE ${ident(table)} SET ${ident(column)} = NULL
     WHERE workspace_id = ${WORKSPACE} AND ${batchRows(db, table, named)}
-    RETURNING 1 AS one`)
+    RETURNING 1 AS one`,
+  )
 })
 
 /** Every `<table>.<column>` that names a row of its own table. */
@@ -306,33 +316,42 @@ const P = (name: string) => sql.placeholder(name)
 
 /** One batch of the workspace's job rows, all but the purge's own. */
 const purgeJobsBatch = preparedGlobal((db, t) =>
-  db.all<{ one: number }>(sql`DELETE FROM ${t.jobs}
+  db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-8495
+    sql`DELETE FROM ${t.jobs}
     WHERE ${t.jobs.workspaceId} = ${P('workspace')} AND ${batchRows(
       db,
       'jobs',
       sql` AND NOT (kind = ${P('ownKind')} AND job_key = ${P('ownKey')})`,
       sql`${P('workspace')}`,
     )}
-    RETURNING 1 AS one`),
+    RETURNING 1 AS one`,
+  ),
 )
 
 /** One batch of the workspace's window leases. */
 const purgeWindowsBatch = preparedGlobal((db, t) =>
-  db.all<{ one: number }>(sql`DELETE FROM ${t.memberWindowPresence}
+  db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-8495
+    sql`DELETE FROM ${t.memberWindowPresence}
     WHERE ${t.memberWindowPresence.workspaceId} = ${P('workspace')} AND ${batchRows(
       db,
       'member_window_presence',
       sql``,
       sql`${P('workspace')}`,
     )}
-    RETURNING 1 AS one`),
+    RETURNING 1 AS one`,
+  ),
 )
 
 /** The workspace's usage row (one per workspace). */
 const purgeUsageRow = preparedGlobal((db, t) =>
-  db.all<{ one: number }>(sql`DELETE FROM ${t.workspaceUsage}
+  db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-8495
+    sql`DELETE FROM ${t.workspaceUsage}
     WHERE ${t.workspaceUsage.workspaceId} = ${P('workspace')}
-    RETURNING 1 AS one`),
+    RETURNING 1 AS one`,
+  ),
 )
 
 /** The purge's deletes of one workspace's tables, through a system write's handle. */

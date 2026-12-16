@@ -64,12 +64,14 @@ import {
 } from './desktop'
 import { GitReadOp } from './discovery'
 import { canonicalAssetType, DirListAnswer, FileReadAnswer } from './files'
-import { GitProbeTargetWire } from './git-watch'
+import { GitProbeTargetWire } from './git-probe'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
 import { HarnessActionResult, InstallHarness } from './installs'
 import { jsonByteLength } from './json-bytes'
-import { ContextReadResult, Refusal, SessionContextReadInput, SessionSnapshot } from './runtime'
+import { ContextReadResult, SessionContextReadInput } from './context-read'
+import { Refusal } from './refusal'
+import { SessionSnapshot } from './session-snapshot'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
 export const CAP_MACHINE_QUERIES_V1 = 'machine.queries.v1' as const

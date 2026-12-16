@@ -18,7 +18,6 @@ import {
   ChangeSeqField,
   FETCH_MAX_INSTANCES,
   FETCH_MAX_KEYS,
-  packInstances as packModelInstances,
   recordOf,
   SlimIssueProjection,
 } from '@podium/model'
@@ -100,15 +99,6 @@ export const CollectionFetchRequest = z.object({
     ),
 })
 export type CollectionFetchRequest = z.infer<typeof CollectionFetchRequest>
-
-/**
- * POD-7602 — the instances as they go on the wire: those of one keyed
- * collection (with the same holder) become one keyed instance; every other
- * instance goes as it is (`@podium/model` `packInstances`).
- */
-export function packInstances(instances: readonly CollectionInstance[]): CollectionInstance[] {
-  return packModelInstances(instances) as CollectionInstance[]
-}
 
 /** One step of the first download, in the order the policy loads it. */
 export const PolicyStep = z.object({

@@ -10,7 +10,9 @@ import { fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { claudeRecordToItems } from '../../../../../packages/harness/src/adapters/claude-code/transcript'
+import { transcriptRecordMapperFor } from '@podium/harness/metadata'
+
+const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
 import './test-support/client-core-mock'
 import { publishScreenPoolFixture } from '@/test-support/mock-screen-pool'
 import { fakeStoreHandle } from './test-support/fake-store-handle'

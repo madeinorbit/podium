@@ -6,7 +6,7 @@
  * planted secret, after a canary proves the search finds it where it is.
  */
 
-import { harnessTerminalDriverId } from '@podium/harness'
+import { harnessTerminalDriverId } from '@podium/harness/metadata'
 import {
   type AgentKind,
   asMachineId,

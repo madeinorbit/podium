@@ -32,7 +32,7 @@ async function repositoryRoot(cwd: string, ctx: ForMachineContext) {
   return { repoRoot: root, worktreeRoot: worktree.path }
 }
 
-async function mayRead(input: MayAskInput<typeof K.gitRead> | MayAskInput<typeof K.fileSearch>) {
+async function mayAskGitRead(input: MayAskInput<typeof K.gitRead> | MayAskInput<typeof K.fileSearch>) {
   if (!(await input.mayUseMachine(input.member, input.machineId))) forbidden('checkout not found')
   await repositoryRoot(input.request.cwd, input)
   if (
@@ -51,7 +51,7 @@ async function mayRead(input: MayAskInput<typeof K.gitRead> | MayAskInput<typeof
 defineQueryKind({
   kind: K.gitRead,
   serverFields: ['repoRoot', 'worktreeRoot'],
-  mayAsk: mayRead,
+  mayAsk: mayAskGitRead,
   forMachine: async (request, ctx) =>
     ctx.member === undefined
       ? request
@@ -63,6 +63,6 @@ defineQueryKind({ kind: K.gitState })
 defineQueryKind({
   kind: K.fileSearch,
   serverFields: ['repoRoot', 'worktreeRoot'],
-  mayAsk: mayRead,
+  mayAsk: mayAskGitRead,
   forMachine: async (request, ctx) => ({ ...request, ...(await repositoryRoot(request.cwd, ctx)) }),
 })

@@ -2,7 +2,8 @@
  * Every settings leaf keeps a declared page or an explicit absence reason. */
 import type { SettingsPage } from '@podium/client-core/ui-state'
 
-export const SETTINGS_SURFACES = ['personal', 'workspace'] as const
+export const PERSONAL_SURFACE = 'personal' as const
+export const SETTINGS_SURFACES = [PERSONAL_SURFACE, 'workspace'] as const
 export type SettingsSurface = (typeof SETTINGS_SURFACES)[number]
 export const TAB_PATHS = {
   agents: [
@@ -47,12 +48,12 @@ export const TAB_PATHS = {
 } as const satisfies Record<SettingsPage, readonly string[]>
 
 export const TAB_SURFACE = {
-  agents: 'personal',
-  credentials: 'personal',
-  memory: 'personal',
-  notifications: 'personal',
-  appearance: 'personal',
-  account: 'personal',
+  agents: PERSONAL_SURFACE,
+  credentials: PERSONAL_SURFACE,
+  memory: PERSONAL_SURFACE,
+  notifications: PERSONAL_SURFACE,
+  appearance: PERSONAL_SURFACE,
+  account: PERSONAL_SURFACE,
   machines: 'workspace',
   projects: 'workspace',
   members: 'workspace',

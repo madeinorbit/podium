@@ -1,7 +1,10 @@
+import { createLogger } from '@podium/logger'
 import { type EventSubscription, requireOptionalNativeModule } from 'expo-modules-core'
 import { findNodeHandle, Platform } from 'react-native'
 import type { AttachmentReadSource } from './composer-media-limits'
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_PICK } from './composer-media-limits'
+
+const log = createLogger('mobile:composer-image-paste')
 
 export type ImagePasteEvent = { target: number; pasteId: string } & (
   | { phase: 'preparing' }
@@ -61,14 +64,14 @@ export function onImagePaste(
   const bound = inputOperation(() =>
     nativePaste.bindInput(target, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_PICK),
   )
-  void bound.catch((error: unknown) => console.warn('Could not enable image paste', error))
+  void bound.catch((error: unknown) => log.warn('Could not enable image paste', { err: error }))
   return () => {
     listening = false
     subscription.remove()
     for (const resolve of pending.values()) resolve([])
     pending.clear()
     void inputOperation(() => nativePaste.unbindInput(target)).catch((error: unknown) =>
-      console.warn('Could not disable image paste', error),
+      log.warn('Could not disable image paste', { err: error }),
     )
   }
 }

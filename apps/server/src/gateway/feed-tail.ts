@@ -70,7 +70,7 @@ import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { type Principal, principalRoutingId } from '@podium/protocol'
 import type { AuthorityPort, ScopedDelivery, SequencedChange } from '@podium/sync'
-import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
+import type { WorkspaceWakeUpSubscription } from '../hot-path-ports'
 import { type FeedDeliveryTiming, timeFeedDelivery } from './feed-delivery-health'
 
 const log = createLogger('server:feed-tail')
@@ -87,7 +87,7 @@ export const FEED_TAIL_GAP_REASON = 'log-tail-gap'
 export interface FeedTailDeps {
   readonly workspaceId: WorkspaceId
   /** "Tell me when the workspace has new log rows": the store's wake-up hub. */
-  readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
+  readonly wakeUps: WorkspaceWakeUpSubscription
   readonly authority: Pick<AuthorityPort, 'committedAfter' | 'scopeEach'>
   /** The principals with a socket of this workspace on this process, now. */
   principals(): readonly Principal[]

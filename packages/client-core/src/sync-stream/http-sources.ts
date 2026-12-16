@@ -3,7 +3,6 @@ import {
   CLIENT_WIRE_VERSION,
   type ClientType,
   type CollectionInstance,
-  packInstances,
   SYNC_ACCESS_MOVED_HEADER,
   SYNC_BOOTSTRAP_SINCE_PARAMS,
   SYNC_CONTENT_TYPE,
@@ -11,6 +10,7 @@ import {
   SyncBootstrapRequired,
   type SyncMeta,
 } from '@podium/protocol'
+import { packInstances } from '@podium/model'
 import type {
   AuthorityReadPort,
   BootstrapChunk,

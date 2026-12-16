@@ -24,7 +24,7 @@ import {
 } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { type FieldSql, jsonTextPath, ruleSql, type SqlValueType } from './rule-sql'
+import { type FieldSql, jsonTextPath, ruleSql, type SqlValueType } from '../src/collections/rule-sql'
 
 type Row = Readonly<Record<string, unknown>>
 

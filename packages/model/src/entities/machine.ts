@@ -721,6 +721,29 @@ export const UsageBucketWire = z.object({
 export type UsageBucketWire = z.infer<typeof UsageBucketWire>
 
 /**
+ * Merge hourly usage buckets by `(hour, model)`. A single bucket per pair is the
+ * wire contract: the cost sheet's model table must never print one twice.
+ */
+export function mergeBuckets(buckets: UsageBucketWire[]): UsageBucketWire[] {
+  const merged = new Map<string, UsageBucketWire>()
+  for (const b of buckets) {
+    const key = `${b.hour}|${b.model}`
+    const seen = merged.get(key)
+    if (!seen) {
+      merged.set(key, { ...b })
+      continue
+    }
+    seen.inputTokens += b.inputTokens
+    seen.outputTokens += b.outputTokens
+    seen.cacheReadTokens += b.cacheReadTokens
+    seen.cacheCreationTokens += b.cacheCreationTokens
+    seen.cacheCreation1hTokens = (seen.cacheCreation1hTokens ?? 0) + (b.cacheCreation1hTokens ?? 0)
+    seen.messages += b.messages
+  }
+  return [...merged.values()].sort((a, b) => a.hour.localeCompare(b.hour))
+}
+
+/**
  * `USE` — one transcript file's usage, with the file kept as the key.
  *
  * The bucket set above answers "what did this host spend, by hour and model" and

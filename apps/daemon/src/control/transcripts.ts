@@ -218,13 +218,13 @@ function inReadHome(
   ctx: TranscriptAccountContext,
   sessionId: SessionId,
   agentKind: AgentKind,
-  scope: HarnessAccountScope,
+  accountScope: HarnessAccountScope,
 ): HarnessAccountScope {
   try {
     const home = sessionHomeFor(ctx, sessionId, agentKind)
-    return home ? withHomeScope(agentKind, scope, home.dir) : scope
+    return home ? withHomeScope(agentKind, accountScope, home.dir) : accountScope
   } catch {
-    return scope
+    return accountScope
   }
 }
 

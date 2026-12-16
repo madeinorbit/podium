@@ -49,11 +49,8 @@ import type {
   SavedSessionActivity,
   SavedSessionActivityRow,
 } from '../../store/saved-readings'
-import {
-  parseSavedReadingName,
-  type SavedReadingWakeUpListener,
-  savedReadingName,
-} from '../../store/workspace-wake-up'
+import { parseSavedReadingName, savedReadingName } from '../../saved-reading-name'
+import type { SavedReadingWakeUpListener } from '../../store/workspace-wake-up'
 
 const log = createLogger('server:saved-readings')
 
