@@ -827,7 +827,7 @@ const ISSUE_REPRESENTATIONS: readonly RetainedRepresentation[] = [
   {
     symbol: 'GitProbeTarget',
     entity: 'issue',
-    site: 'apps/server/src/modules/issues/git-state.ts',
+    site: 'packages/model/src/git-state-probe.ts',
     role: 'R5',
     purpose: "Where and how to probe git for an issue's merge/commit state.",
     distinctSemantics:

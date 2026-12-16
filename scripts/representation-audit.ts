@@ -254,6 +254,12 @@ export function entityShapedDeclarations(ctx: AuditContext): EntityShapedDecl[] 
       if (/=\s*\[/.test(line)) continue
 
       const text = declarationText(lines, n)
+      // A `const` only declares a TYPE when its initializer is a schema/table
+      // builder (zod, a schema derivation, drizzle DDL) or a hand-declared zod
+      // shape whose members are schemas. Plain value object literals, component
+      // wrappers, lookup maps and field-name arrays are values, not
+      // restatements — the inline pass separately sees any type literal in them.
+      if (m[1] === 'const' && !isRepresentationConst(line, text)) continue
       // A declaration must have either an object body or a TYPE OPERATOR
       // (`Pick<…>`, `Omit<…>`, a mapped type) to be a shape at all. Without this
       // a string-literal union — `type SessionVolatileField = 'geometry' |
@@ -347,6 +353,32 @@ function declarationText(lines: readonly string[], start: number): string {
  * failure mode (`docs/rearch-deletion-audit.md`: "not on formatting"). Caught by
  * the reformatting case in the test file rather than reasoned about.
  */
+/**
+ * Whether a `const` declaration's initializer builds a representation schema or
+ * drizzle table, rather than being a value object / function / name list.
+ * The named pass was widened to `const` for zod object schemas; without this
+ * distinction every fixture object literal, `observer(...)` component and
+ * `Readonly<Record<...>>` copy table looked like a hand-restated shape.
+ */
+function isRepresentationConst(line: string, text: string): boolean {
+  if (/=\s*\[/.test(line)) return false
+  if (
+    /=\s*(?:z\s*\.|[A-Za-z_$][\w$]*\s*\.\s*(?:omit|extend|pick|merge|partial|required|nullable)\s*\(|(?:[A-Za-z_$][\w$]*\s*\.\s*)?(?:sqliteTable|pgTable|mysqlTable)\s*\(|\)\s*\.\s*(?:extend|omit|pick|merge)\s*\()/.test(
+      line,
+    )
+  ) {
+    return true
+  }
+  // A raw zod shape object (e.g. `const TranscriptAddress = { sessionId: SessionIdField }`)
+  // names schemas as its values. A value literal names data.
+  if (/=\s*\{/.test(line)) {
+    return /:\s*(?:z\.|[A-Za-z_$][\w$]*Field\b|[A-Za-z_$][\w$]*\??\.\s*(?:optional|nullable)\s*\()/.test(
+      text,
+    )
+  }
+  return false
+}
+
 function declaredKeys(text: string): { properties: string[]; named: string[] } {
   const properties = new Set<string>()
   for (const m of text.matchAll(/[{;,\n]\s*(?:readonly\s+)?(\w+)\??\s*[:(]/g)) {
@@ -856,6 +888,47 @@ export const NOT_A_REPRESENTATION: readonly {
       '(inventory §3, and the audit\'s own "tests are excluded" counting rule). It lives in a ' +
       'file `isTestFile` does not match, so it is excluded by name instead of by path.',
   })),
+
+  // --- Client view models and rows that already carry the viewer's overlay.
+  // Same class as `IssueUserOverlay` above: these are per-principal client
+  // projections/rows assembled for one viewer from per-user state, not
+  // shared entity representations with singleton fields.
+  ...(
+    [
+      ['packages/client-core/src/values/issue-type.ts', 'IssueViewModel'],
+      ['packages/client-graph/src/shared/slice-types.ts', 'SliceIssue'],
+    ] as const
+  ).map(([file, symbol]) => ({
+    file,
+    symbol,
+    reason:
+      'a per-viewer client view model/row assembled for one principal (a view projection, not ' +
+      'a shared entity representation): its readAt/tuckedAt/pinned/snoozedUntil members are ' +
+      'the viewer overlay composed from the per-user state family, the disposition ' +
+      'NOT_A_REPRESENTATION already records for IssueUserOverlay and SessionUserOverlay.',
+  })),
+
+  // --- L1 request/transfer inputs and adjacent runtime rows whose key names
+  // describe launch policy or handle facts, not a serialized authority snapshot.
+  ...(
+    [
+      ['apps/daemon/src/binding-store.ts', 'SessionBindingTransition'],
+      ['apps/server/src/store/effects.ts', 'EffectRow'],
+      ['apps/server/src/test-support/api-alone-inputs.ts', 'ApiAloneFixtures'],
+      ['packages/harness/src/driver/families/headless/runtime.ts', 'HeadlessDriverSession'],
+      ['packages/harness/src/driver/families/headless/types.ts', 'HeadlessTurnSpec'],
+      ['packages/protocol/src/messages/handoff.ts', 'HandoffBindingTransfer'],
+      ['packages/protocol/src/messages/runtime.ts', 'RuntimeTurnRequest'],
+    ] as const
+  ).map(([file, symbol]) => ({
+    file,
+    symbol,
+    reason:
+      'an L1 request/transfer input or adjacent runtime/test fixture whose permission/scope ' +
+      'keys are launch policy or fixture references, not a serialized effective-capability ' +
+      "snapshot of an entity's authority; the capability-snapshots guard is about authority " +
+      'persisted on a session/issue representation (ADR 9 D5 A1), not request parameters.',
+  })),
 ]
 
 const excluded = new Set(NOT_A_REPRESENTATION.map((e) => `${e.file}::${e.symbol}`))
@@ -1091,13 +1164,18 @@ function assertPerUserAnchor(): void {
  * matrix requires.
  */
 const SERIALIZED_AUTHORITY_KEY =
-  /^(?:.*capabilit|.*effectiveright|rights?|.*permission|.*privileg|.*entitlement|grants?|scopes?|roles?|acl)/i
+  /^(?:.*capabilit(?:y|ies)|.*effectiverights?|rights?|.*permissions?|.*privileges?|.*entitlements?|grants?|scopes?|roles?|acl)$/i
+
+/** Driver handle facts (configureFields/attachKinds) are reported by a daemon
+ *  binding, not an effective authorization snapshot. */
+const DRIVER_CAPABILITY_KEY = /^boundDriverCapabilities$/
 
 export function capabilitySnapshots(ctx: AuditContext): AuditSite[] {
   const sites: AuditSite[] = []
   for (const d of entityShapedDeclarations(ctx)) {
     if (excluded.has(`${d.file}::${d.symbol}`)) continue
     for (const key of d.keys) {
+      if (DRIVER_CAPABILITY_KEY.test(key)) continue
       if (SERIALIZED_AUTHORITY_KEY.test(key)) {
         sites.push({ file: d.file, line: d.line, text: `${d.symbol}.${key}` })
       }
@@ -1316,6 +1394,11 @@ export function workspaceTablesWithoutWorkspaceId(
   const declared = new Set<string>()
   for (const t of physicalTables(ctx)) {
     if (!workspaceTables.has(t.table)) continue
+    // The daemon's machine-local database is a separate store: its
+    // `machine_commands` mirror carries the machine's partition, not the
+    // workspace database's `workspace_id`. Only the workspace schema files
+    // (server, Postgres twin and sync mirrors) declare the manifest tables.
+    if (t.file.startsWith('apps/daemon/src/db/')) continue
     declared.add(t.table)
     if (!t.columns.some((c) => c.column === 'workspace_id')) {
       sites.push({ file: t.file, line: t.line, text: `${t.table} (no workspace_id column)` })

@@ -5,6 +5,7 @@ import { hostname, loadavg } from 'node:os'
 import { resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { type CDPSession, chromium, type Page } from '@playwright/test'
+import { PANEL_MODE_KEY } from '@podium/client-core/ui-state'
 import { createLogger, preview } from 'vite'
 import { installCommitObserver, startCpu } from './full-screen-profile'
 
@@ -170,8 +171,8 @@ try {
       window.__speedFunctions = []
     })
   } else await installCommitObserver(page, true)
-  await page.addInitScript(() => {
-    localStorage.setItem('podium.panelMode', 'chat')
+  await page.addInitScript((panelModeKey: string) => {
+    localStorage.setItem(panelModeKey, 'chat')
     const state = {
       input: null as number | null,
       dom: null as number | null,
@@ -239,7 +240,7 @@ try {
         state.mutations.push(state.lastContentDom)
       }
     }).observe(document, { subtree: true, attributes: true, childList: true, characterData: true })
-  })
+  }, PANEL_MODE_KEY)
   await page.goto('http://127.0.0.1:55619/?e2e=1&switchTrace=1', { waitUntil: 'domcontentloaded' })
   await page
     .locator('[data-issue-row]')
@@ -292,13 +293,9 @@ try {
       selected: n.getAttribute('data-selected') === 'true',
       visible: n instanceof HTMLElement && n.getClientRects().length > 0,
       numbered: /\d$/.test(
-        n
-          .querySelector('[data-testid="row-id-number"]')
-          ?.textContent?.trim() ?? '',
+        n.querySelector('[data-testid="row-id-number"]')?.textContent?.trim() ?? '',
       ),
-      number: n
-        .querySelector('[data-testid="row-id-number"]')
-        ?.textContent?.trim(),
+      number: n.querySelector('[data-testid="row-id-number"]')?.textContent?.trim(),
       title: n.querySelector('.shell-work-row-title')?.textContent?.trim(),
       attributes: [...n.attributes].map((a) => a.name),
     })),
@@ -842,9 +839,7 @@ try {
               targetPresent: !!row,
               targetSelected: row?.getAttribute('data-selected') === 'true',
               numbered: /\d$/.test(
-                row
-                  ?.querySelector('[data-testid="row-id-number"]')
-                  ?.textContent?.trim() ?? '',
+                row?.querySelector('[data-testid="row-id-number"]')?.textContent?.trim() ?? '',
               ),
             }
           })

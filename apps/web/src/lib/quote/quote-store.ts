@@ -1,10 +1,11 @@
-import type { RoutedUiState } from '@podium/client-core/ui-state'
+import { QUOTES_KEY, type RoutedUiState } from '@podium/client-core/ui-state'
 import type { Quote } from './quote-sinks'
 
 /** Unsent passages belong to this member and workspace's device state. A send
  * clears its session, expiry bounds their lifetime, and account erase removes
  * the principal namespace. Unattributed raw keys from old builds are never read. */
-export const QUOTES_KEY = 'podium.quotes.v1'
+export { QUOTES_KEY }
+
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
 interface SavedQuotes {
   savedAt: number

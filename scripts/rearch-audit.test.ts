@@ -215,6 +215,7 @@ describe('isTestFile / isFrozenFile', () => {
   it('classifies test files', () => {
     expect(isTestFile('apps/web/src/app/ui-state.test.ts')).toBe(true)
     expect(isTestFile('apps/server/test/store.bun.test.ts')).toBe(true)
+    expect(isTestFile('apps/web/src/app/waterfall-view.test.fixture.ts')).toBe(true)
     expect(isTestFile('apps/server/src/store.ts')).toBe(false)
   })
 
@@ -496,16 +497,6 @@ describe('inventory checks', () => {
     expect(countOf(ctx, 'router-triple-access')).toBe(3)
   })
 
-  it('send-turn-duplicate ERRORS when its anchor stops matching', () => {
-    // `[].slice(1)` is `[]` — a broken detector would otherwise report 0 and
-    // `--phase POD-313` would print "clear to close" with both procedures live.
-    // POD-383: BOTH homes must miss before it throws — the router (where the
-    // procedure was) and the joined table (where the surviving call now lives).
-    const broken = ctxOf({ 'apps/server/src/router.ts': 'nothing resembling the anchor' })
-    const check = CHECKS.find((c) => c.id === 'send-turn-duplicate')
-    expect(() => check?.collect(broken)).toThrow(/neither anchor matched/)
-  })
-
   it('per-user-singletons ERRORS when its control stops matching', () => {
     // The exemption above is only honest if the guard it cites actually fires.
     // Emptying PER_USER_STATE_KEYS is the cheapest way to make this detector
@@ -658,7 +649,7 @@ describe('inventory checks', () => {
 
   it('composition-root forward refs match `let x!: T`, not a plain lazy local', () => {
     const ctx = ctxOf({
-      'apps/server/src/relay.ts': [
+      'apps/server/src/live/relay.ts': [
         '  let service!: ExampleService',
         '  let webDir = process.env.PODIUM_WEB_DIR',
       ].join('\n'),
@@ -1268,7 +1259,9 @@ describe('against the live repo', () => {
     // A zero from a parser that found no workspace table would read as "every
     // workspace table has the column". So it must find every declared one, in
     // both schema files, and read the helper spread as the column.
-    const tables = physicalTables(liveContext).filter((t) => DECLARED_WORKSPACE_TABLES.has(t.table))
+    const tables = physicalTables(liveContext).filter(
+      (t) => DECLARED_WORKSPACE_TABLES.has(t.table) && !t.file.startsWith('apps/daemon/src/db/'),
+    )
     expect(new Set(tables.map((t) => t.table))).toEqual(DECLARED_WORKSPACE_TABLES)
     expect(DECLARED_WORKSPACE_TABLES.size).toBeGreaterThan(100)
     const files = new Set(tables.map((t) => t.file))

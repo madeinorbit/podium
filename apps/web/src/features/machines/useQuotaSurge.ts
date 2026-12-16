@@ -1,7 +1,8 @@
+import { QUOTA_SURGE_SEEN_KEY } from '@podium/client-core/ui-state'
 import { quotaSurge } from '@podium/client-core/values'
 import { useEffect, useRef, useState } from 'react'
 
-const STORAGE_KEY = 'podium.quota.lastSeen.v1'
+const STORAGE_KEY = QUOTA_SURGE_SEEN_KEY
 const SURGE_MS = 1000
 
 function readLastSeen(): Record<string, number> {
@@ -29,7 +30,9 @@ function writeLastSeen(seen: Record<string, number>): void {
 }
 
 function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return (
+    typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
 }
 
 /**

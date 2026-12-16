@@ -283,7 +283,13 @@ export function stripComments(source: string): string {
 }
 
 export function isTestFile(file: string): boolean {
-  return /\.(test|spec|bun\.test)\.tsx?$/.test(file) || /\/(test|tests|__tests__)\//.test(file)
+  // `.test.fixture.ts` / `.before.test.fixture.ts` are test fixtures (the
+  // repository already uses `.fixtures.ts` for captured wire payloads, which
+  // this matches too), so both spellings belong to the test population.
+  return (
+    /\.(?:test|spec|bun\.test)(?:\.[\w.-]+)?\.tsx?$/.test(file) ||
+    /\/(test|tests|__tests__)\//.test(file)
+  )
 }
 
 /**
@@ -1374,7 +1380,17 @@ export const CHECKS: AuditCheck[] = [
         // The canonical exhaustive AgentManifest registry is the destination of
         // this fold, not another capability table. Keep BuiltinHarnessKind in the
         // matcher so any parallel table elsewhere still counts.
-        skip: (file) => file === 'packages/harness/src/registry.ts',
+        skip: (file) =>
+          file === 'packages/harness/src/registry.ts' ||
+          // The browser entrypoint's one-bit HARNESS_NO_TOOLS table is
+          // deliberately browser-safe and identity-tested against the
+          // manifests (browser.test.ts); it is not a second capability map.
+          file === 'packages/harness/src/browser.ts' ||
+          // Presentation strings for each harness, not capability data.
+          file === 'packages/harness/src/adapters/presentation.ts' ||
+          // Test doubles' fake binary paths, not product capability tables.
+          file.includes('/test-support/') ||
+          file.includes('/test-support.'),
       }),
   },
   {
