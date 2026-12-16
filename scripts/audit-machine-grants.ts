@@ -78,9 +78,19 @@ const INSTRUMENT = 'scripts/audit-machine-grants.ts'
  * exemption does not reach it — and naming it explicitly is the point: a
  * substring rule (`includes('oracle-')`) would silently exempt every future file
  * whose name happened to contain it.
+ *
+ * `session-facts.ts` converts fixture `SessionMeta` literals into `SessionFacts`;
+ * the owner it stamps is a SESSION fixture owner, and the helper is synchronous
+ * with no store or caller principal in scope. `issue-row.ts` is the row-shape
+ * fixture builder: its default sole-account owner stands in for a stored row and
+ * likewise has no store or principal to resolve. Both are unreachable from
+ * production. The store-backed measurement fixtures resolve the real principal
+ * from the store they open instead of using these placeholders.
  */
 const FIXTURE_BUILDERS: ReadonlySet<string> = new Set([
   'apps/server/src/modules/sessions/oracle-support.ts',
+  'apps/server/src/test-support/session-facts.ts',
+  'apps/server/src/test-support/issue-row.ts',
 ])
 
 // ---------------------------------------------------------------------------
@@ -414,6 +424,30 @@ function probe(): Finding[] {
     bareFirstAdminOwnerSites(
       one('upsertMachine({ ownerUserId: pairingGrant.ownerUserId ?? null })'),
     ),
+  )
+  // FIXTURE_BUILDERS, both directions: a listed builder is spared, and an
+  // unlisted neighbour sharing its directory and stem is still a finding. The
+  // probe names the oldest entry deliberately so removing a correct future
+  // exemption does not break the instrument.
+  expectClean(
+    'bare-sole-owner',
+    bareFirstAdminOwnerSites(
+      new Map([
+        ['apps/server/src/modules/sessions/oracle-support.ts', 'ownerUserId: firstAdminMemberId()'],
+      ]),
+    ),
+  )
+  expectFinds(
+    'bare-sole-owner',
+    bareFirstAdminOwnerSites(
+      new Map([
+        [
+          'apps/server/src/modules/sessions/oracle-support-neighbour.ts',
+          'ownerUserId: firstAdminMemberId()',
+        ],
+      ]),
+    ),
+    'owner invented in an UNLISTED neighbour of an exempted fixture builder',
   )
 
   expectFinds(

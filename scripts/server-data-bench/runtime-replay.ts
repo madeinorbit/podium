@@ -25,6 +25,7 @@ const item = (n: number): TranscriptItem => ({
 })
 
 const store = await openTestStore(':memory:')
+const ownerUserId = await firstAdminMemberId(store)
 let registry: SessionRegistry | undefined
 let heartbeat: ReturnType<typeof setInterval> | undefined
 try {
@@ -46,7 +47,7 @@ try {
     name: 'Replay fixture',
     hostname: 'test',
     tokenHash: 'test',
-    ownerUserId: firstAdminMemberId(),
+    ownerUserId,
     assignment: { server: true, agentExecution: true },
   })
   await registry.gateway.attachDaemon(machineId, (msg) => {
@@ -127,7 +128,7 @@ try {
   const expected = [...reset, ...replay]
   const transcript = await registry.services.transcripts.read(
     { sessionId, direction: 'before', limit: 2_000 },
-    { kind: 'user', id: firstAdminMemberId() },
+    { kind: 'user', id: ownerUserId },
   )
   assert.deepEqual(
     transcript.items.map((value) => value.id),

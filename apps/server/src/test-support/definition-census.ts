@@ -602,6 +602,7 @@ export async function reachMethodDefinitions(
   // The full-text tables are made at runtime when search is enabled, not by a migration.
   await target.conversations.ensureFts(true)
   const machineId = asMachineId(target.hostMachine!.id)
+  const ownerUserId = await firstAdminMemberId(target)
   const now = new Date().toISOString()
   database
     .prepare(
@@ -611,7 +612,7 @@ export async function reachMethodDefinitions(
   const auditIssue = (over: Parameters<typeof issueRowFixture>[0]) =>
     issueRowFixture({
       machineId,
-      ownerUserId: firstAdminMemberId(),
+      ownerUserId,
       createdByOnBehalfOf: null,
       parentId: null,
       supersededBy: null,

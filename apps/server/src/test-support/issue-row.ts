@@ -1,6 +1,9 @@
 import type { UnbrandIds } from '@podium/model'
 import type { IssueRow } from '../store/types'
 
+/** Row-shape fixture builder. Its sole-account owner is a declared fixture
+ *  placeholder (`FIXTURE_BUILDERS` in scripts/audit-machine-grants.ts); the
+ *  builder has no store or principal to resolve. */
 export function issueRowFixture(over: Partial<UnbrandIds<IssueRow>> = {}): IssueRow {
   return {
     id: 'iss_1',

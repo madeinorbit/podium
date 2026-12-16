@@ -23,6 +23,7 @@ import {
   firstAdminMemberId,
   type SessionId,
   type TranscriptItem,
+  type UserId,
 } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage, RuntimeEvent } from '@podium/protocol/daemon'
@@ -53,6 +54,7 @@ interface Fixture {
   store: Awaited<ReturnType<typeof openTestStore>>
   registry: SessionRegistry
   machineId: string
+  ownerUserId: UserId
   sessionId: SessionId
   acks: Extract<ControlMessage, { type: 'runtimeEventAck' }>[]
   /** Deliver a frame as the mux does: start it now, never wait for the last. */
@@ -74,13 +76,14 @@ async function fixture(): Promise<Fixture> {
   })
   const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   const machineId = store.hostMachine!.id
+  const ownerUserId = await firstAdminMemberId(store)
   const acks: Fixture['acks'] = []
   await store.machines.upsertMachine({
     id: machineId,
     name: 'Replay fixture',
     hostname: 'test',
     tokenHash: 'test',
-    ownerUserId: firstAdminMemberId(),
+    ownerUserId,
     assignment: { server: true, agentExecution: true },
   })
   await registry.gateway.attachDaemon(machineId, (msg) => {
@@ -118,6 +121,7 @@ async function fixture(): Promise<Fixture> {
     store,
     registry,
     machineId,
+    ownerUserId,
     sessionId,
     acks,
     deliver: (msg) => {
@@ -361,7 +365,7 @@ async function burstArm() {
     assert.equal(events.length - eventsBefore, BURST)
     const transcript = await f.registry.services.transcripts.read(
       { sessionId: f.sessionId, direction: 'before', limit: 2_000 },
-      { kind: 'user', id: firstAdminMemberId() },
+      { kind: 'user', id: f.ownerUserId },
     )
     assert.deepEqual(
       transcript.items.map((value) => value.id),
