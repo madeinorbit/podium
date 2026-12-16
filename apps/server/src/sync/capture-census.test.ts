@@ -190,15 +190,17 @@ function writeCensusSources(tree: SourceTree): string[] {
 describe('the write census (design 2.5)', () => {
   let store: SessionStore
   let keyed: KeyedDefinition[]
-  let outside: string[]
+  let sources: string[]
+  let shared: string[]
   beforeAll(async () => {
     store = await openTestStore(':memory:')
     await reachMethodDefinitions(store, (store as unknown as { db: SqlDatabase }).db)
-    const sources = writeCensusSources(SOURCE)
-    const shared = new Set(trackedSources(SOURCE))
-    outside = sources.filter((path) => !shared.has(path))
-    // A module outside the store registers its definitions when it is imported.
-    for (const file of outside) await import(pathToFileURL(join(REPO_ROOT, file)).href)
+    sources = writeCensusSources(SOURCE)
+    shared = trackedSources(SOURCE)
+    const sharedSet = new Set(shared)
+    // A module outside the shared census registers its definitions when it is imported.
+    for (const file of sources.filter((path) => !sharedSet.has(path)))
+      await import(pathToFileURL(join(REPO_ROOT, file)).href)
     keyed = keyedDefinitions(sources, SOURCE).keyed
   }, 60_000)
   afterAll(async () => {
@@ -227,9 +229,12 @@ describe('the write census (design 2.5)', () => {
   })
 
   it('reads the definitions of every server file that defines a query', () => {
-    expect(outside).toContain('apps/server/src/modules/operations/store.ts')
+    expect(shared).toContain('apps/server/src/modules/operations/store.ts')
     const keyedFiles = new Set(keyed.map(({ key }) => fileOf(key)))
-    expect(outside.filter((file) => !keyedFiles.has(file))).toEqual([])
+    const defining = sources.filter(
+      (file) => queryDefinitionSites(file, SOURCE.read(file)).length > 0,
+    )
+    expect(defining.filter((file) => !keyedFiles.has(file))).toEqual([])
   })
 
   it('maintains asks_user in every Postgres definition that writes a trigger input', () => {

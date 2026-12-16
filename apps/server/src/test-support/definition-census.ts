@@ -514,11 +514,47 @@ export interface SourceTree {
   read(file: string): string
 }
 
-/** The repository sources the definition census covers. */
+/**
+ * Production sources that may define queries: the raw SQL census's production scope,
+ * without spikes or the helper modules that call `prepared` to build another helper
+ * rather than a definition site of their own.
+ */
+const DEFINITION_HELPERS: ReadonlySet<string> = new Set([
+  'apps/server/src/store/executor/dialect-prepared.ts',
+  'packages/sync/src/adapters/pg/dialect.ts',
+])
+
+const DEFINITION_CALL =
+  /\b(?:prepared|preparedFamily|preparedGlobal|preparedAcross|dialectPrepared)\b/
+
+function definitionSourcePaths(paths: readonly string[]): string[] {
+  return rawSqlScope(paths).filter(
+    (path) => !path.includes('/spike/') && !DEFINITION_HELPERS.has(path),
+  )
+}
+
+function isDefinitionSource(path: string): boolean {
+  return definitionSourcePaths([path]).length === 1
+}
+
+/**
+ * The repository sources the definition census covers: the repositories, and every
+ * production server/sync file that defines a query, such as a module store.
+ */
 export function trackedSources(tree: SourceTree): string[] {
-  return censusScope(
+  const repositories = censusScope(
     ['apps/server/src/store', 'packages/sync/src/adapters/sqlite'].flatMap((dir) => tree.list(dir)),
   )
+  const covered = new Set(repositories)
+  const elsewhere = definitionSourcePaths([
+    ...tree.list('apps/server/src'),
+    ...tree.list('packages/sync/src'),
+  ]).filter((file) => {
+    if (covered.has(file)) return false
+    const source = tree.read(file)
+    return DEFINITION_CALL.test(source) && queryDefinitionSites(file, source).length > 0
+  })
+  return [...new Set([...repositories, ...elsewhere])].sort()
 }
 
 /** Every raw SQL statement in the server's and the sync package's production source [POD-6227]. */
@@ -708,25 +744,37 @@ export interface KeyedDefinition {
 export function keyedDefinitions(
   sources: readonly string[],
   tree: SourceTree,
+  definitions: readonly PreparedDefinition[] = preparedDefinitions(),
 ): {
   sites: QueryDefinitionSite[]
   keyed: KeyedDefinition[]
   unregisteredSites: string[]
   unmapped: string[]
+  untracked: string[]
 } {
   const sites = sources.flatMap((file) => queryDefinitionSites(file, tree.read(file)))
+  const sourceSet = new Set(sources)
   const sitesByFile = new Map<string, QueryDefinitionSite[]>()
   for (const site of sites)
     sitesByFile.set(site.file, [...(sitesByFile.get(site.file) ?? []), site])
   const unmapped = new Set<string>()
+  const untracked = new Set<string>()
   const registered = new Set<QueryDefinitionSite>()
   const keyed: KeyedDefinition[] = []
-  for (const definition of preparedDefinitions()) {
+  for (const definition of definitions) {
     const frame = definitionFrame(definition.site, REPO_ROOT)
-    const fileSites = frame && sitesByFile.get(frame.file)
-    if (!frame || !fileSites) continue
-    const site = siteContaining(fileSites, frame.line)
+    if (!frame) continue
     const at = `${frame.file}:${frame.line}:${frame.column}`
+    const fileSites = sitesByFile.get(frame.file)
+    if (!fileSites) {
+      if (sourceSet.has(frame.file)) {
+        unmapped.add(`${at}: a ${definition.kind} definition in a tracked file with no site`)
+      } else if (isDefinitionSource(frame.file)) {
+        untracked.add(`${at}: a ${definition.kind} definition in an untracked file`)
+      }
+      continue
+    }
+    const site = siteContaining(fileSites, frame.line)
     if (!site) {
       unmapped.add(`${at}: a ${definition.kind} definition on no definition site`)
       continue
@@ -745,6 +793,7 @@ export function keyedDefinitions(
       .filter((site) => !registered.has(site))
       .map((site) => `${site.file}:${site.startLine} ${site.name}`),
     unmapped: [...unmapped],
+    untracked: [...untracked],
   }
 }
 

@@ -264,12 +264,21 @@ const audit = () => {
 
 describe('POD-7014 — every query names its workspace', () => {
   it('builds every definition with its kind, and every planned raw statement', () => {
-    const { sites, keyed, unregisteredSites, unmapped, entries, buildErrors, missingShapes } =
-      audit()
+    const {
+      sites,
+      keyed,
+      unregisteredSites,
+      unmapped,
+      untracked,
+      entries,
+      buildErrors,
+      missingShapes,
+    } = audit()
     // A census that read nothing would pass; the covered set is hundreds of definitions.
     expect(sites.length).toBeGreaterThan(500)
     expect(unmapped).toEqual([])
     expect(unregisteredSites).toEqual([])
+    expect(untracked).toEqual([])
     expect(missingShapes).toEqual([])
     expect(buildErrors).toEqual([])
     expect(entries.length).toBeGreaterThan(keyed.length)
@@ -278,6 +287,15 @@ describe('POD-7014 — every query names its workspace', () => {
 
   it('covers every production file that defines a query, including module stores', () => {
     expect(trackedSources(SOURCE)).toContain('apps/server/src/modules/operations/store.ts')
+  })
+
+  it('reports a definition in an untracked file instead of skipping it', () => {
+    const operationStore = 'apps/server/src/modules/operations/store.ts'
+    const sources = trackedSources(SOURCE).filter((file) => file !== operationStore)
+    const result = keyedDefinitions(sources, SOURCE)
+    expect(result.untracked).toHaveLength(14)
+    expect(result.untracked.every((site) => site.startsWith(`${operationStore}:`))).toBe(true)
+    expect(result.keyed.some(({ key }) => key.startsWith(`${operationStore}:`))).toBe(false)
   })
 
   it('holds every statement to its kind, in every file', () => {
