@@ -459,6 +459,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
       'Install-level storage measurements and upload reservations, one row per workspace, used to admit writes against the workspace plan. Service accounting, never a replicated entity.',
   },
   {
+    store: 'workspace_upload_charges',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'Per-object upload accounting (POD-8505): outstanding upload reservations and bounded, versioned storage snapshots used to admit writes against the workspace plan. Service accounting, never a replicated entity.',
+  },
+  {
     store: 'workspace_state',
     kind: 'drizzle-table',
     row: null,
@@ -802,6 +809,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     row: null,
     notEntityState:
       "What the server saved of one machine's reports (POD-7725): the epoch, the daemon database id and the number saved through. Sequencing state of the reports, not an entity.",
+  },
+  {
+    store: 'machine_report_values',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'The last successfully applied report for each machine value key, including removed keys (POD-8225), kept so replayed reports are recognised. A per-key receipt of what was applied, not an entity; the report content belongs to the classes it applies to.',
   },
   {
     store: 'machine_reports_parked',

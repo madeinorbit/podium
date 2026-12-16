@@ -115,7 +115,8 @@ import {
  * edited by each of them — which is the failure the shard manifest already
  * teaches (a file nobody added runs nowhere and still reports green). A
  * directory filter grows on its own; what it cannot cover is a repository with
- * no test, and `audit:store-census` is the check that watches for that.
+ * no test, which the store coverage census measured historically (its Stage A
+ * live-tree gate is retired).
  */
 const CORPUS = 'apps/server/src/store/'
 

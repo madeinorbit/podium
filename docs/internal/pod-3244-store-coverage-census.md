@@ -2,7 +2,7 @@
 
 Measured coverage of every public method on every repository class under the store, so each Stage A conversion brief can carry its repository's unguarded methods. Measured, not grepped: the "named in a test file" column is kept beside the measurement so the two can be compared.
 
-**It is regenerated, not maintained.** The first edition of this document was measured once and edited by hand, and by the time POD-3292 recounted it, seven current members had no row at all (POD-3360) — never classified as executed, indirectly guarded or unguarded, so a brief generated from it would have skipped them and nothing would have said so. The inventory, the naming column and every table below are now derived by `scripts/store-coverage-census.ts`, and `bun run audit:store-census` fails when the committed document stops describing the tree.
+**It is historical evidence, not a live gate.** The first edition of this document was measured once and edited by hand, and by the time POD-3292 recounted it, seven current members had no row at all (POD-3360) — never classified as executed, indirectly guarded or unguarded, so a brief generated from it would have skipped them and nothing would have said so. The inventory, the naming column and every table below were derived by `scripts/store-coverage-census.ts`, and `bun run audit:store-census` once failed when the committed document stopped describing the tree. That live-tree gate was retired with coordinator approval (commit fd1d5f96d2): the Stage A conversion is complete and the repository has moved on, so this document is no longer expected to describe today's tree. The scanner and drift counterexamples remain exercised against explicit fixtures in `scripts/store-coverage-census.test.ts`.
 
 ## What was measured, and how
 
@@ -16,7 +16,7 @@ Measured coverage of every public method on every repository class under the sto
 
 Re-running the census is two things: a measurement, which needs the lanes, and a derivation, which does not.
 
-**The derivation, and the gate.** `bun run audit:store-census` re-derives the inventory and the naming column from the tree and reports what the committed document no longer describes. It fails on membership — a member with no row, a row with no member — and on a member that has LOST its last naming test. It does not fail on a line number that moved (`bun scripts/store-coverage-census.ts sync-lines` rewrites those) or on a member that has GAINED a naming test, because that direction only makes this document pessimistic. The same check runs as a test in the `scripts` lane, so CI executes it.
+**The derivation tool.** `bun scripts/store-coverage-census.ts check` re-derives the inventory and the naming column from the current tree and reports what the committed document no longer describes. It fails on membership — a member with no row, a row with no member — and on a member that has LOST its last naming test. It does not fail on a line number that moved (`bun scripts/store-coverage-census.ts sync-lines` rewrites those) or on a member that has GAINED a naming test, because that direction only makes this document pessimistic. This is a manual comparison tool, not a CI gate: the live-tree gate is retired (see above), and the drift counterexamples run against explicit fixtures in `scripts/store-coverage-census.test.ts`.
 
 **The measurement.** Install `@vitest/coverage-istanbul` (deliberately not a repository dependency — install it into `node_modules` and remove it afterwards so `package.json` and `bun.lock` stay untouched) and run each lane once:
 

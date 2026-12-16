@@ -7,16 +7,22 @@
  * Stage A is planned from therefore did not describe the code. A hand-maintained
  * count drifts silently, so the inventory half of the census is derived here
  * instead — from the same TypeScript AST rules the document states — and `check`
- * fails when the committed document stops matching the tree.
+ * reports when the committed document stops matching the tree.
+ *
+ * THE LIVE-TREE GATE IS RETIRED (coordinator approval, fd1d5f96d2). The Stage A
+ * conversion is complete and the document is preserved as historical evidence;
+ * the repository has moved on, so `scripts/store-coverage-census.test.ts`
+ * exercises this scanner and the drift math against explicit fixtures instead
+ * of today's tree. `check` remains available for manual comparison.
  *
  * WHAT IS DERIVED HERE AND WHAT IS NOT. The member inventory (which files, which
  * classes, which public members, at which line) and the "named in a test file"
  * heuristic are computed from the source tree, so they can be re-derived in
- * seconds and checked in CI. Whether a member is EXECUTED is a measurement — it
- * needs six instrumented lanes — so it is read back out of the committed
- * document rather than recomputed, and `check` reports a member with no measured
- * verdict as drift. That is the split that matters: a member can appear without
- * anyone re-running coverage, and that is exactly the case this catches.
+ * seconds. Whether a member is EXECUTED is a measurement — it needs six
+ * instrumented lanes — so it is read back out of the committed document rather
+ * than recomputed, and `check` reports a member with no measured verdict as
+ * drift. That is the split that matters: a member can appear without anyone
+ * re-running coverage, and that is exactly the case this catches.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
