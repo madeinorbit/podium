@@ -284,6 +284,8 @@ describe('workspace table manifest', () => {
       'workspace_lifecycle_events',
       'workspace_state',
       'workspace_suspensions',
+      // Per-object upload charge ownership (POD-8979): removed by workspace purge.
+      'workspace_upload_charges',
       'workspace_usage',
     ])
   })

@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { PodiumPlugin } from '../../plugins'
 import type { SessionStore, StoreDatabase } from '../../store'
 import { WorkspaceSuspendedError } from '../../store/executor/errors'
+import { UploadChargeStatements } from '../../store/upload-charges'
 import {
   PURGE_BATCH,
   PURGE_KEEP,
@@ -350,6 +351,36 @@ describe('workspace.purge', () => {
       expect(blobJob?.dueAt).toBeLessThanOrEqual(Date.now() + DELAY_DAYS * DAY_MS)
     })
   }
+
+  it('deletes workspace_upload_charges rows of the purged workspace, and only those', async () => {
+    const seeded = await openSeeded(undefined, [], new MemoryBlobStorage(), async (a) => {
+      const charges = new UploadChargeStatements(a.database.queries.db)
+      await charges.observe(A, 0, [
+        { key: blobKey('artifacts/a/measured-1'), size: 11 },
+        { key: blobKey('artifacts/a/measured-2'), size: 22 },
+      ])
+      await charges.reserve(A, blobKey('artifacts/a/reserved'), 1, 5)
+      await charges.observe(B, 0, [{ key: blobKey('artifacts/b/measured'), size: 33 }])
+    })
+    const { b, database } = seeded
+    const chargesOf = async (id: WorkspaceId) =>
+      await storeSql(b).all(
+        sql`SELECT workspace_id, storage_key, kind, generation, bytes FROM workspace_upload_charges WHERE workspace_id = ${id} ORDER BY storage_key, kind, generation`,
+      )
+    const beforeA = await chargesOf(A)
+    const beforeB = await chargesOf(B)
+    expect(beforeA).toHaveLength(3)
+    expect(beforeB).toHaveLength(1)
+    const key = await scheduleDeletion(database, A)
+    await purge(seeded, A, key)
+    expect(await chargesOf(A)).toEqual([])
+    expect(await chargesOf(B)).toEqual(beforeB)
+    const events = await eventsOf(b, A)
+    const finished = JSON.parse(
+      events.find((e) => e.event === 'purge finished')?.detail ?? '{}',
+    ) as { deleted: Record<string, number> }
+    expect(finished.deleted.workspace_upload_charges).toBe(beforeA.length)
+  })
 
   it('the seeds fill most tables the purge empties', () => {
     // Runs after the groups above. What no seed fills is emptied all the same; this only
