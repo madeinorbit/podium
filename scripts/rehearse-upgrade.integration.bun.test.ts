@@ -366,6 +366,7 @@ describe('upgrade rehearsal', () => {
       durationMs: number
       stageDurationMs: number
     }[]
+    // Required startup on the isolated copy.
     for (const stage of [
       'store open',
       'backup',
@@ -373,16 +374,18 @@ describe('upgrade rehearsal', () => {
       'imports',
       'backfill',
       'planner statistics',
-      'sessions recovery',
-      'issues catch-up',
       'setup enrollment',
-      'machines updates adoption',
       'listen',
       'health exposed',
     ]) {
       expect(
         stages.some((row) => row.stage === stage && row.durationMs >= row.stageDurationMs),
       ).toBe(true)
+    }
+    // Rehearsal fences the live machine composition and its background recovery: these must
+    // not run against the copied state.
+    for (const stage of ['sessions recovery', 'issues catch-up', 'machines updates adoption']) {
+      expect(stages.some((row) => row.stage === stage)).toBe(false)
     }
     const copied = openDatabase(join(output, 'state', 'podium.db'), { readOnly: true })
     try {
