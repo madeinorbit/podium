@@ -11,6 +11,7 @@ import {
   type SessionId,
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import { loadConfig } from '@podium/runtime/config'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
@@ -496,7 +497,7 @@ describe('SessionInbox archived boundary', () => {
       }),
     ).toEqual({
       ok: false,
-      reason: 'session is archived',
+      reason: sessionRunStatus.reasons['session-archived'],
     })
     expect(
       await h.inbox.queueText({
@@ -506,7 +507,7 @@ describe('SessionInbox archived boundary', () => {
       }),
     ).toEqual({
       ok: false,
-      reason: 'session is archived',
+      reason: sessionRunStatus.reasons['session-archived'],
     })
     expect(
       await h.inbox.resumeAndSend({
@@ -516,7 +517,7 @@ describe('SessionInbox archived boundary', () => {
       }),
     ).toEqual({
       ok: false,
-      reason: 'session is archived',
+      reason: sessionRunStatus.reasons['session-archived'],
     })
     expect(h.rows).toEqual([])
   })

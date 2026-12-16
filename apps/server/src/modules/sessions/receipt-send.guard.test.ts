@@ -25,6 +25,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import { describe, expect, it } from 'vitest'
 import { messageTestWriter } from '../../test-support/message-writer'
 import { ReceiptSender } from './receipt-send'
@@ -196,7 +197,9 @@ describe('W4 guard: every agent send is one durable row (C5, POD-4795)', () => {
     false,
     true,
   ])('refuses an archived session before the contract=%s send seam', async (onContract) => {
-    const { s, rows, legacy } = sender(onContract, { archive: 'session is archived' })
+    const { s, rows, legacy } = sender(onContract, {
+      archive: sessionRunStatus.reasons['session-archived'],
+    })
     for (const via of ['now', 'queue', 'interrupt', 'wake'] as const) {
       expect(
         await s.send(via, {
@@ -206,7 +209,7 @@ describe('W4 guard: every agent send is one durable row (C5, POD-4795)', () => {
         }),
       ).toEqual({
         ok: false,
-        reason: 'session is archived',
+        reason: sessionRunStatus.reasons['session-archived'],
       })
     }
     expect(rows).toEqual([])

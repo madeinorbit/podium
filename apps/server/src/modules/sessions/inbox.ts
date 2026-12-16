@@ -38,6 +38,7 @@ import {
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
 import { asDelegationRef, type DelegationRef } from '@podium/protocol'
+import { sessionRunStatus } from '@podium/protocol/command-status'
 import type { MessageFailedCause, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
@@ -538,12 +539,13 @@ const promptFailure = (
 ): PromptFailure | undefined => (tellOwner ? { reason, unconfirmed } : undefined)
 
 /** The one send refusal the server owns: an archived session is retired by a
- * person. Everything about what the agent is doing — a stored `errored` phase,
- * a native view holding the controller lease — is the daemon's to answer when
- * it types (POD-4775): the server never holds a message on its view of the
- * agent. */
+ * person. Its words are the shared declared session-archived reason, so a send
+ * and a start refuse an archived session in the same sentence. Everything about
+ * what the agent is doing — a stored `errored` phase, a native view holding the
+ * controller lease — is the daemon's to answer when it types (POD-4775): the
+ * server never holds a message on its view of the agent. */
 export function archivedSessionSendReason(session: Pick<Session, 'archived'>): string | undefined {
-  return session.archived ? 'session is archived' : undefined
+  return session.archived ? sessionRunStatus.reasons['session-archived'] : undefined
 }
 
 export class SessionInbox {
