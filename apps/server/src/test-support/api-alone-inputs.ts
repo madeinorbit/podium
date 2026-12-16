@@ -28,6 +28,8 @@ export interface ApiAloneFixtures {
   readonly sessionId: string
   /** A second session of that machine whose row says `live` (POD-8187: a lock's other agent). */
   readonly otherSessionId: string
+  /** A running session attached to the fixture issue, for the agent issue-write branches (POD-8328). */
+  readonly writeAgentId: string
   /** Shell continuation fixtures: running/parked, with the last turn errored. */
   readonly erroredShellId: string
   readonly parkedShellId: string
@@ -70,6 +72,22 @@ export interface ApiAloneFixtures {
   readonly issueId: string
   /** Required inputs from the composed sync registry; only the full surface proof asks for them. */
   readonly surfaceInputs?: Readonly<Record<string, unknown>>
+  /** Existing comments, mail, text revision and workflow targets for the issue writes (POD-8328). */
+  readonly issueWrites: {
+    readonly editCommentId: string
+    readonly moderatedCommentId: string
+    readonly deleteCommentId: string
+    readonly moderatedDeleteCommentId: string
+    readonly syncDeleteCommentId: string
+    readonly syncModeratedDeleteCommentId: string
+    readonly textRevisionId: number
+    readonly mailClaimId: string
+    readonly syncMailClaimId: string
+  }
+  /** Seeded workflow definitions and their unpublished first revisions (POD-8328). */
+  readonly workflows: Readonly<
+    Record<'trpc' | 'sync', { readonly workflowId: string; readonly revisionId: string }>
+  >
   /** Additional existing records for the complete surface proof, seeded before the copy. */
   readonly surface?: {
     readonly credentialId: string
@@ -140,8 +158,101 @@ export const API_ALONE_ISSUES = [
   'spawnAuto',
   // The task of a parked agent that lost its conversation: a wake spawns onto it (POD-8388).
   'wakeSpawn',
+  // The issue writes and reads (POD-8328): a seeded target per branch and surface.
+  'add_comment',
+  'add_comment_sync',
+  'needs_human',
+  'needs_human_sync',
+  'needs_human_none',
+  'defer',
+  'comments_edit',
+  'comments_delete',
+  'comments_delete_sync',
+  'dep_add_from',
+  'dep_add_to',
+  'dep_remove_from',
+  'dep_remove_to',
+  'dep_remove_from_sync',
+  'dep_remove_to_sync',
+  'dep_cycle_a',
+  'dep_cycle_b',
+  'dismiss_assignment',
+  'dismiss_assignment_sync',
+  'dismiss_assignment_none',
+  'suggestion',
+  'suggestion_sync',
+  'suggestion_none',
+  'mark_unread',
+  'mark_unread_sync',
+  'move_parent',
+  'move_child',
+  'move_target',
+  'move_anchor',
+  'panel',
+  'reparent_parent',
+  'reparent_child',
+  'reparent_parent_sync',
+  'reparent_child_sync',
+  'reparent_move',
+  'reparent_move_sync',
+  'restore_text',
+  'set_coordinator',
+  'set_coordinator_sync',
+  'set_labels',
+  'set_labels_sync',
+  'set_needs_human',
+  'set_needs_human_sync',
+  'placement_origin',
+  'placement_origin_sync',
+  'placement_own',
+  'placement_own_sync',
+  'placement_own_child',
+  'placement_mission',
+  'placement_mission_sync',
+  'set_state',
+  'set_tucked',
+  'set_tucked_closed',
+  'share',
+  'subscription_add',
+  'undefer',
+  'undefer_sync',
+  'undefer_none',
+  'mail_writes',
+  'collaborators',
+  'epic_parent',
+  'epic_child_done',
+  'epic_parent_open',
+  'epic_child_open',
+  'workflow_task',
 ] as const
 export type ApiAloneIssue = (typeof API_ALONE_ISSUES)[number]
+
+/**
+ * The parent and suggestion fields the issue-write fixtures are seeded with before the copy
+ * (POD-8328). The parent must appear before its children in {@link API_ALONE_ISSUES}.
+ */
+export interface ApiAloneIssueSeed {
+  readonly parent?: ApiAloneIssue
+  readonly suggestedStage?: 'backlog' | 'planning' | 'in_progress' | 'review' | 'done'
+  readonly suggestedReason?: string
+}
+
+export const API_ALONE_ISSUE_SEEDS: Partial<Record<ApiAloneIssue, ApiAloneIssueSeed>> = {
+  move_child: { parent: 'move_parent' },
+  reparent_child: { parent: 'reparent_parent' },
+  reparent_child_sync: { parent: 'reparent_parent_sync' },
+  placement_own_child: { parent: 'placement_origin' },
+  suggestion: { suggestedStage: 'review', suggestedReason: 'api-alone suggestion' },
+  suggestion_sync: { suggestedStage: 'done', suggestedReason: 'api-alone sync suggestion' },
+  epic_child_done: { parent: 'epic_parent' },
+  epic_child_open: { parent: 'epic_parent_open' },
+}
+
+/** The global workflow names the issue-write fixtures seed before the copy (POD-8328). */
+export const API_ALONE_WORKFLOW_NAMES = {
+  trpc: 'api-alone issue writes workflow',
+  sync: 'api-alone issue writes workflow sync',
+} as const
 
 /** The issues with a running session of the person on them: the write reaches the session. */
 export const ISSUES_WITH_A_SESSION: readonly ApiAloneIssue[] = [
@@ -648,7 +759,991 @@ const ABSENT_LIFECYCLE: readonly ApiAloneCase[] = [
   { name: 'a session that does not exist', input: () => ({ sessionId: ABSENT_SESSION }) },
 ]
 
+/** A mutation id unique to one issue write, case and transport (POD-8328). */
+const writeMutation = (via: string, command: string, index: number) =>
+  `mut_api_alone_${via}_${command}_${index}`
+
+const PANEL_UPLOAD_ID = '81690000-0000-4000-8000-0000000000a1'
+const PANEL_ABSENT_UPLOAD_ID = '81690000-0000-4000-8000-0000000000a2'
+const PANEL_UPLOAD_BYTES = Buffer.from('api-alone upload')
+
+/**
+ * The issue writes (POD-8328): each branch the command can take, against issues, comments,
+ * mail, revisions and workflows seeded before the copy. Both the tRPC route and its sync.submit
+ * registration take the same branches; destructive cases use their own seeded target.
+ */
+function issueWriteInputs(via: 'trpc' | 'sync'): Record<string, readonly ApiAloneCase[]> {
+  const sync = via === 'sync'
+  const key = (name: string) => `${via}:issues.${name}`
+  const agent = { agent: ({ writeAgentId }: ApiAloneFixtures) => writeAgentId }
+  const entries: Record<string, readonly ApiAloneCase[]> = {
+    [key('addComment')]: [
+      {
+        name: 'a comment on the seeded issue',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.add_comment_sync : fixtures.issues.add_comment,
+          body: `api-alone comment via ${via}`,
+          mutationId: writeMutation(via, 'addComment', 0),
+        }),
+      },
+      {
+        name: 'a blank comment',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.add_comment_sync : fixtures.issues.add_comment,
+          body: '',
+          mutationId: writeMutation(via, 'addComment', 1),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({
+          id: ABSENT_ISSUE,
+          body: 'api-alone comment on an absent issue',
+          mutationId: writeMutation(via, 'addComment', 2),
+        }),
+      },
+    ],
+    [key('clearNeedsHuman')]: [
+      {
+        name: 'an issue waiting for a human',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.needs_human_sync : fixtures.issues.needs_human,
+        }),
+      },
+      {
+        name: 'an issue with no pending question',
+        input: (fixtures) => ({ id: fixtures.issues.needs_human_none }),
+      },
+      { name: 'an issue that is not there', input: () => ({ id: ABSENT_ISSUE }) },
+    ],
+    [key('defer')]: [
+      {
+        name: 'deferred until a date',
+        input: (fixtures) => ({
+          id: fixtures.issues.defer,
+          until: '2099-01-01T00:00:00.000Z',
+          mutationId: writeMutation(via, 'defer', 0),
+        }),
+      },
+      {
+        name: 'the defer cleared',
+        input: (fixtures) => ({
+          id: fixtures.issues.defer,
+          until: null,
+          mutationId: writeMutation(via, 'defer', 1),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({
+          id: ABSENT_ISSUE,
+          until: null,
+          mutationId: writeMutation(via, 'defer', 2),
+        }),
+      },
+    ],
+    [key('deleteComment')]: [
+      {
+        name: "the caller's own comment",
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.comments_delete_sync : fixtures.issues.comments_delete,
+          commentId: sync
+            ? fixtures.issueWrites.syncDeleteCommentId
+            : fixtures.issueWrites.deleteCommentId,
+          mutationId: writeMutation(via, 'deleteComment', 0),
+        }),
+      },
+      {
+        name: "another member's comment, moderated by an admin",
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.comments_delete_sync : fixtures.issues.comments_delete,
+          commentId: sync
+            ? fixtures.issueWrites.syncModeratedDeleteCommentId
+            : fixtures.issueWrites.moderatedDeleteCommentId,
+          mutationId: writeMutation(via, 'deleteComment', 1),
+        }),
+      },
+      {
+        name: 'a comment that is not there',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.comments_delete_sync : fixtures.issues.comments_delete,
+          commentId: 'cmt_api_alone_absent',
+          mutationId: writeMutation(via, 'deleteComment', 2),
+        }),
+      },
+    ],
+    [key('depAdd')]: [
+      {
+        name: 'a blocked-by edge',
+        input: (fixtures) => ({
+          fromId: fixtures.issues.dep_add_from,
+          toId: fixtures.issues.dep_add_to,
+          type: 'blocked-by',
+        }),
+      },
+      {
+        name: 'a related edge',
+        input: (fixtures) => ({
+          fromId: fixtures.issues.dep_add_from,
+          toId: fixtures.issues.dep_add_to,
+          type: 'related',
+        }),
+      },
+      {
+        name: 'an issue depending on itself',
+        input: (fixtures) => ({
+          fromId: fixtures.issues.dep_add_from,
+          toId: fixtures.issues.dep_add_from,
+        }),
+      },
+      {
+        name: 'a dependency cycle',
+        input: (fixtures) => ({
+          fromId: fixtures.issues.dep_cycle_a,
+          toId: fixtures.issues.dep_cycle_b,
+          type: 'blocked-by',
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({ fromId: ABSENT_ISSUE, toId: ABSENT_ISSUE }),
+      },
+    ],
+    [key('depRemove')]: [
+      {
+        name: 'the seeded related edge',
+        input: (fixtures) => ({
+          fromId: sync ? fixtures.issues.dep_remove_from_sync : fixtures.issues.dep_remove_from,
+          toId: sync ? fixtures.issues.dep_remove_to_sync : fixtures.issues.dep_remove_to,
+          type: 'related',
+        }),
+      },
+      {
+        name: 'the same edge again (nothing to remove)',
+        input: (fixtures) => ({
+          fromId: sync ? fixtures.issues.dep_remove_from_sync : fixtures.issues.dep_remove_from,
+          toId: sync ? fixtures.issues.dep_remove_to_sync : fixtures.issues.dep_remove_to,
+          type: 'related',
+        }),
+      },
+      {
+        name: 'every edge between the pair',
+        input: (fixtures) => ({
+          fromId: sync ? fixtures.issues.dep_remove_from_sync : fixtures.issues.dep_remove_from,
+          toId: sync ? fixtures.issues.dep_remove_to_sync : fixtures.issues.dep_remove_to,
+        }),
+      },
+      {
+        name: 'parent-child is not a dependency',
+        input: (fixtures) => ({
+          fromId: sync ? fixtures.issues.dep_remove_from_sync : fixtures.issues.dep_remove_from,
+          toId: sync ? fixtures.issues.dep_remove_to_sync : fixtures.issues.dep_remove_to,
+          type: 'parent-child',
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({ fromId: ABSENT_ISSUE, toId: ABSENT_ISSUE }),
+      },
+    ],
+    [key('dismissAssignment')]: [
+      {
+        name: 'an assignment another member made',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.dismiss_assignment_sync : fixtures.issues.dismiss_assignment,
+          mutationId: writeMutation(via, 'dismissAssignment', 0),
+        }),
+      },
+      {
+        name: 'an issue with no assignment to dismiss',
+        input: (fixtures) => ({
+          id: fixtures.issues.dismiss_assignment_none,
+          mutationId: writeMutation(via, 'dismissAssignment', 1),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({
+          id: ABSENT_ISSUE,
+          mutationId: writeMutation(via, 'dismissAssignment', 2),
+        }),
+      },
+    ],
+    [key('dismissSuggestion')]: [
+      {
+        name: 'an issue with a suggestion',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.suggestion_sync : fixtures.issues.suggestion,
+        }),
+      },
+      {
+        name: 'an issue with no suggestion',
+        input: (fixtures) => ({ id: fixtures.issues.suggestion_none }),
+      },
+      { name: 'an issue that is not there', input: () => ({ id: ABSENT_ISSUE }) },
+    ],
+    [key('editComment')]: [
+      {
+        name: "the caller's own comment",
+        input: (fixtures) => ({
+          id: fixtures.issues.comments_edit,
+          commentId: fixtures.issueWrites.editCommentId,
+          body: `api-alone edited via ${via}`,
+          mutationId: writeMutation(via, 'editComment', 0),
+        }),
+      },
+      {
+        name: "another member's comment, moderated by an admin",
+        input: (fixtures) => ({
+          id: fixtures.issues.comments_edit,
+          commentId: fixtures.issueWrites.moderatedCommentId,
+          body: `api-alone moderated via ${via}`,
+          mutationId: writeMutation(via, 'editComment', 1),
+        }),
+      },
+      {
+        name: 'a comment that is not there',
+        input: (fixtures) => ({
+          id: fixtures.issues.comments_edit,
+          commentId: 'cmt_api_alone_absent',
+          body: 'api-alone edited missing comment',
+          mutationId: writeMutation(via, 'editComment', 2),
+        }),
+      },
+    ],
+    [key('markUnread')]: [
+      {
+        name: 'an issue the person has read',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.mark_unread_sync : fixtures.issues.mark_unread,
+          mutationId: writeMutation(via, 'markUnread', 0),
+        }),
+      },
+      {
+        name: 'an issue already unread',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.mark_unread_sync : fixtures.issues.mark_unread,
+          mutationId: writeMutation(via, 'markUnread', 1),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({ id: ABSENT_ISSUE, mutationId: writeMutation(via, 'markUnread', 2) }),
+      },
+    ],
+    [key('move')]: [
+      {
+        name: 'before its sibling',
+        input: (fixtures) => ({
+          id: fixtures.issues.move_target,
+          before: fixtures.issues.move_anchor,
+        }),
+      },
+      {
+        name: 'after its sibling',
+        input: (fixtures) => ({
+          id: fixtures.issues.move_target,
+          after: fixtures.issues.move_anchor,
+        }),
+      },
+      {
+        name: 'both before and after',
+        input: (fixtures) => ({
+          id: fixtures.issues.move_target,
+          before: fixtures.issues.move_anchor,
+          after: fixtures.issues.move_anchor,
+        }),
+      },
+      {
+        name: 'relative to itself',
+        input: (fixtures) => ({
+          id: fixtures.issues.move_target,
+          before: fixtures.issues.move_target,
+        }),
+      },
+      {
+        name: 'an anchor under another parent',
+        input: (fixtures) => ({
+          id: fixtures.issues.move_target,
+          before: fixtures.issues.move_child,
+        }),
+      },
+      {
+        name: 'a move reference that is not there',
+        input: (fixtures) => ({
+          id: fixtures.issues.move_target,
+          before: ABSENT_ISSUE,
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: (fixtures) => ({
+          id: ABSENT_ISSUE,
+          before: fixtures.issues.move_anchor,
+        }),
+      },
+    ],
+    [key('panelApply')]: [
+      {
+        name: 'a todo added',
+        input: (fixtures) => ({
+          id: fixtures.issues.panel,
+          op: 'todo-add',
+          text: 'api-alone todo',
+        }),
+      },
+      {
+        name: 'a todo checked',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'todo-done', index: 1 }),
+      },
+      {
+        name: 'a todo unchecked',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'todo-undone', index: 1 }),
+      },
+      {
+        name: 'a todo cleared',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'todo-clear' }),
+      },
+      {
+        name: 'a todo removal of an item not there',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'todo-remove', index: 1 }),
+      },
+      {
+        name: 'a deferred item added and removed',
+        input: (fixtures) => ({
+          id: fixtures.issues.panel,
+          op: 'deferred-add',
+          text: 'api-alone later',
+        }),
+      },
+      {
+        name: 'a deferred item removed',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'deferred-remove', index: 1 }),
+      },
+      {
+        name: 'an artifact with no path',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'artifact-add' }),
+      },
+      {
+        name: 'an artifact removal with no position',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'artifact-remove' }),
+      },
+      {
+        name: 'an artifact removal of a missing item',
+        input: (fixtures) => ({ id: fixtures.issues.panel, op: 'artifact-remove', index: 1 }),
+      },
+      {
+        name: 'an artifact upload begun',
+        input: (fixtures) => ({
+          id: fixtures.issues.panel,
+          op: 'artifact-upload',
+          upload: {
+            action: 'begin',
+            uploadId: PANEL_UPLOAD_ID,
+            path: 'report.md',
+            entry: 'report.md',
+            files: [{ path: 'report.md', size: PANEL_UPLOAD_BYTES.length }],
+          },
+        }),
+      },
+      {
+        name: 'an artifact upload chunk',
+        input: (fixtures) => ({
+          id: fixtures.issues.panel,
+          op: 'artifact-upload',
+          upload: {
+            action: 'chunk',
+            uploadId: PANEL_UPLOAD_ID,
+            file: 'report.md',
+            offset: 0,
+            dataBase64: PANEL_UPLOAD_BYTES.toString('base64'),
+          },
+        }),
+      },
+      {
+        name: 'an artifact upload aborted',
+        input: (fixtures) => ({
+          id: fixtures.issues.panel,
+          op: 'artifact-upload',
+          upload: { action: 'abort', uploadId: PANEL_UPLOAD_ID },
+        }),
+      },
+      {
+        name: 'an artifact upload committed with nothing staged',
+        input: (fixtures) => ({
+          id: fixtures.issues.panel,
+          op: 'artifact-upload',
+          upload: { action: 'commit', uploadId: PANEL_ABSENT_UPLOAD_ID },
+        }),
+      },
+    ],
+    [key('reparent')]: [
+      {
+        name: 'a parent moved under its own child (a cycle)',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.reparent_parent_sync : fixtures.issues.reparent_parent,
+          parentId: sync ? fixtures.issues.reparent_child_sync : fixtures.issues.reparent_child,
+        }),
+      },
+      {
+        name: 'a top-level issue moved under a parent',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.reparent_move_sync : fixtures.issues.reparent_move,
+          parentId: sync ? fixtures.issues.reparent_parent_sync : fixtures.issues.reparent_parent,
+        }),
+      },
+      {
+        name: 'a child detached to the top level',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.reparent_child_sync : fixtures.issues.reparent_child,
+          parentId: null,
+        }),
+      },
+      {
+        name: 'an issue moved under itself',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.reparent_move_sync : fixtures.issues.reparent_move,
+          parentId: sync ? fixtures.issues.reparent_move_sync : fixtures.issues.reparent_move,
+        }),
+      },
+      {
+        name: 'a parent that is not there',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.reparent_move_sync : fixtures.issues.reparent_move,
+          parentId: ABSENT_ISSUE,
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({ id: ABSENT_ISSUE, parentId: null }),
+      },
+    ],
+    [key('restoreTextRevision')]: [
+      {
+        name: 'a recorded description revision',
+        input: (fixtures) => ({
+          id: fixtures.issues.restore_text,
+          revisionId: fixtures.issueWrites.textRevisionId,
+          mutationId: writeMutation(via, 'restoreTextRevision', 0),
+        }),
+      },
+      {
+        name: 'a revision that is not on the issue',
+        input: (fixtures) => ({
+          id: fixtures.issues.restore_text,
+          revisionId: 999_999,
+          mutationId: writeMutation(via, 'restoreTextRevision', 1),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: (fixtures) => ({
+          id: ABSENT_ISSUE,
+          revisionId: fixtures.issueWrites.textRevisionId,
+          mutationId: writeMutation(via, 'restoreTextRevision', 2),
+        }),
+      },
+    ],
+    [key('setCoordinator')]: [
+      {
+        name: 'a session named as coordinator',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_coordinator_sync : fixtures.issues.set_coordinator,
+          sessionId: fixtures.sessionId,
+        }),
+      },
+      {
+        name: 'the coordinator cleared',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_coordinator_sync : fixtures.issues.set_coordinator,
+          sessionId: null,
+        }),
+      },
+      {
+        name: 'neither claim nor a session',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_coordinator_sync : fixtures.issues.set_coordinator,
+        }),
+      },
+      ...(sync
+        ? [
+            {
+              name: 'an agent claims the seat for its own session',
+              agent: (fixtures: ApiAloneFixtures) => fixtures.writeAgentId,
+              input: (fixtures: ApiAloneFixtures) => ({
+                id: fixtures.issueId,
+                claim: true,
+              }),
+            },
+          ]
+        : [
+            {
+              name: 'a person claims the seat (no session-bound caller)',
+              input: (fixtures: ApiAloneFixtures) => ({
+                id: fixtures.issues.set_coordinator,
+                claim: true,
+              }),
+            },
+          ]),
+      {
+        name: 'an issue that is not there',
+        input: () => ({ id: ABSENT_ISSUE, sessionId: null }),
+      },
+    ],
+    [key('setLabels')]: [
+      {
+        name: 'a label set that creates names',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_labels_sync : fixtures.issues.set_labels,
+          labels: [`api-alone-${via}-one`, `api-alone-${via}-two`],
+          mutationId: writeMutation(via, 'setLabels', 0),
+        }),
+      },
+      {
+        name: 'a label set picking an existing name',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_labels_sync : fixtures.issues.set_labels,
+          labels: [`api-alone-${via}-one`],
+          mutationId: writeMutation(via, 'setLabels', 1),
+        }),
+      },
+      {
+        name: 'the labels cleared',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_labels_sync : fixtures.issues.set_labels,
+          labels: [],
+          mutationId: writeMutation(via, 'setLabels', 2),
+        }),
+      },
+      ...(sync
+        ? [
+            {
+              name: 'an agent naming a label that does not exist',
+              ...agent,
+              input: (fixtures: ApiAloneFixtures) => ({
+                id: fixtures.issueId,
+                labels: ['api-alone-agent-unknown'],
+                mutationId: writeMutation(via, 'setLabels', 3),
+              }),
+            },
+          ]
+        : []),
+      {
+        name: 'an issue that is not there',
+        input: () => ({
+          id: ABSENT_ISSUE,
+          labels: ['api-alone-missing'],
+          mutationId: writeMutation(via, 'setLabels', 4),
+        }),
+      },
+    ],
+    [key('setNeedsHuman')]: [
+      {
+        name: 'a question with options and an asking session',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_needs_human_sync : fixtures.issues.set_needs_human,
+          question: `api-alone question via ${via}`,
+          options: ['ship', 'wait'],
+          askedBy: fixtures.sessionId,
+        }),
+      },
+      {
+        name: 'flagged again with no question',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.set_needs_human_sync : fixtures.issues.set_needs_human,
+        }),
+      },
+      { name: 'an issue that is not there', input: () => ({ id: ABSENT_ISSUE }) },
+    ],
+    [key('setPlacement')]: [
+      {
+        name: 'discovered work made its own task',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.placement_own_sync : fixtures.issues.placement_own,
+          originId: sync ? fixtures.issues.placement_origin_sync : fixtures.issues.placement_origin,
+          placement: 'own',
+          mutationId: writeMutation(via, 'setPlacement', 0),
+        }),
+      },
+      {
+        name: 'discovered work made a sub-issue',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.placement_mission_sync : fixtures.issues.placement_mission,
+          originId: sync ? fixtures.issues.placement_origin_sync : fixtures.issues.placement_origin,
+          placement: 'mission',
+          mutationId: writeMutation(via, 'setPlacement', 1),
+        }),
+      },
+      ...(via === 'trpc'
+        ? [
+            {
+              name: 'a child made its own task',
+              input: (fixtures: ApiAloneFixtures) => ({
+                id: fixtures.issues.placement_own_child,
+                originId: fixtures.issues.placement_origin,
+                placement: 'own',
+                mutationId: writeMutation(via, 'setPlacement', 2),
+              }),
+            },
+          ]
+        : [
+            {
+              name: 'an agent tries to decide placement',
+              ...agent,
+              input: (fixtures: ApiAloneFixtures) => ({
+                id: fixtures.issueId,
+                originId: fixtures.issues.placement_origin_sync,
+                placement: 'own',
+                mutationId: writeMutation(via, 'setPlacement', 2),
+              }),
+            },
+          ]),
+      {
+        name: 'an issue cannot be its own origin',
+        input: (fixtures) => ({
+          id: fixtures.issues.placement_own,
+          originId: fixtures.issues.placement_own,
+          placement: 'own',
+          mutationId: writeMutation(via, 'setPlacement', 3),
+        }),
+      },
+      {
+        name: 'an origin that is not there',
+        input: (fixtures) => ({
+          id: fixtures.issues.placement_own,
+          originId: ABSENT_ISSUE,
+          placement: 'mission',
+          mutationId: writeMutation(via, 'setPlacement', 4),
+        }),
+      },
+    ],
+    [key('setState')]: [
+      {
+        name: 'a state note',
+        input: (fixtures) => ({
+          id: fixtures.issues.set_state,
+          text: `api-alone state via ${via}`,
+        }),
+      },
+      {
+        name: 'the state note replaced',
+        input: (fixtures) => ({ id: fixtures.issues.set_state, text: '' }),
+      },
+      { name: 'an issue that is not there', input: () => ({ id: ABSENT_ISSUE, text: 'x' }) },
+    ],
+    [key('setTucked')]: [
+      {
+        name: 'a finished issue tucked',
+        input: (fixtures) => ({
+          id: fixtures.issues.set_tucked_closed,
+          tucked: true,
+          mutationId: writeMutation(via, 'setTucked', 0),
+        }),
+      },
+      {
+        name: 'an open issue cannot be tucked',
+        input: (fixtures) => ({
+          id: fixtures.issues.set_tucked,
+          tucked: true,
+          mutationId: writeMutation(via, 'setTucked', 1),
+        }),
+      },
+      {
+        name: 'the finished issue brought back',
+        input: (fixtures) => ({
+          id: fixtures.issues.set_tucked_closed,
+          tucked: false,
+          mutationId: writeMutation(via, 'setTucked', 2),
+        }),
+      },
+      {
+        name: 'an open issue brought back',
+        input: (fixtures) => ({
+          id: fixtures.issues.set_tucked,
+          tucked: false,
+          mutationId: writeMutation(via, 'setTucked', 3),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({
+          id: ABSENT_ISSUE,
+          tucked: false,
+          mutationId: writeMutation(via, 'setTucked', 4),
+        }),
+      },
+    ],
+    [key('share')]: [
+      {
+        name: 'a task the caller can write',
+        input: (fixtures) => ({
+          id: fixtures.issues.share,
+          grantee: fixtures.granteeId,
+          verb: 'read',
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: (fixtures) => ({
+          id: ABSENT_ISSUE,
+          grantee: fixtures.granteeId,
+          verb: 'read',
+        }),
+      },
+    ],
+    [key('unshare')]: [
+      {
+        name: 'a task the caller can write',
+        input: (fixtures) => ({
+          id: fixtures.issues.share,
+          grantee: fixtures.granteeId,
+          verb: 'read',
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: (fixtures) => ({
+          id: ABSENT_ISSUE,
+          grantee: fixtures.granteeId,
+          verb: 'read',
+        }),
+      },
+    ],
+    [key('subscriptionAdd')]: [
+      {
+        name: 'a person watches a task from their own session',
+        input: (fixtures) => ({
+          event: `issue.updated.${via}`,
+          source: { kind: 'issue', ref: fixtures.issues.subscription_add },
+          subscriber: { kind: 'session', id: fixtures.sessionId },
+          deliver: { notify: true },
+        }),
+      },
+      {
+        name: 'a person watches their own session',
+        input: (fixtures) => ({
+          event: `session.activity.${via}`,
+          source: { kind: 'session', ref: fixtures.sessionId },
+          subscriber: { kind: 'session', id: fixtures.sessionId },
+          deliver: { nudge: true },
+        }),
+      },
+      {
+        name: 'a task assigned to the person as subscriber',
+        input: (fixtures) => ({
+          event: `issue.comment.${via}`,
+          source: { kind: 'issue', ref: fixtures.issues.subscription_add },
+          subscriber: { kind: 'issue', id: fixtures.issues.subscription_add },
+        }),
+      },
+      {
+        name: "another member's session as subscriber",
+        input: (fixtures) => ({
+          event: `issue.updated.${via}`,
+          source: { kind: 'issue', ref: fixtures.issues.subscription_add },
+          subscriber: { kind: 'session', id: fixtures.granteeSessionId },
+        }),
+      },
+      {
+        name: 'a subscription source that is not there',
+        input: (fixtures) => ({
+          event: `issue.updated.${via}`,
+          source: { kind: 'issue', ref: ABSENT_ISSUE },
+          subscriber: { kind: 'session', id: fixtures.sessionId },
+        }),
+      },
+      ...(sync
+        ? [
+            {
+              name: 'an agent watches its own issue',
+              ...agent,
+              input: (fixtures: ApiAloneFixtures) => ({
+                event: `issue.updated.${via}.agent`,
+                source: { kind: 'issue', ref: fixtures.issueId },
+              }),
+            },
+          ]
+        : [
+            {
+              name: 'a person names no subscriber',
+              input: (fixtures: ApiAloneFixtures) => ({
+                event: `issue.updated.${via}`,
+                source: { kind: 'issue', ref: fixtures.issues.subscription_add },
+              }),
+            },
+          ]),
+    ],
+    [key('undefer')]: [
+      {
+        name: 'a deferred issue',
+        input: (fixtures) => ({
+          id: sync ? fixtures.issues.undefer_sync : fixtures.issues.undefer,
+          mutationId: writeMutation(via, 'undefer', 0),
+        }),
+      },
+      {
+        name: 'an issue that is not deferred',
+        input: (fixtures) => ({
+          id: fixtures.issues.undefer_none,
+          mutationId: writeMutation(via, 'undefer', 1),
+        }),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({
+          id: ABSENT_ISSUE,
+          mutationId: writeMutation(via, 'undefer', 2),
+        }),
+      },
+    ],
+    [key('mailClaim')]: [
+      {
+        name: 'an unread message claimed for the first time',
+        input: (fixtures) => ({
+          messageId: sync ? fixtures.issueWrites.syncMailClaimId : fixtures.issueWrites.mailClaimId,
+        }),
+      },
+      {
+        name: 'the same message claimed again',
+        input: (fixtures) => ({
+          messageId: sync ? fixtures.issueWrites.syncMailClaimId : fixtures.issueWrites.mailClaimId,
+        }),
+      },
+      {
+        name: 'a message that is not there',
+        input: () => ({ messageId: 'msg_api_alone_absent' }),
+      },
+    ],
+    [key('mailInbox')]: [
+      {
+        name: 'the seeded issue mailbox',
+        input: (fixtures) => ({
+          id: fixtures.issues.mail_writes,
+        }),
+      },
+      {
+        name: 'no issue named',
+        input: () => ({}),
+      },
+      {
+        name: 'an issue that is not there',
+        input: () => ({ id: ABSENT_ISSUE }),
+      },
+    ],
+  }
+  return entries
+}
+
+/** The issue reads (POD-8328): their seeded and absent cases. */
+const issueReadInputs = (): Record<string, readonly ApiAloneCase[]> => ({
+  'trpc:issues.closeEligibleEpics': [
+    {
+      name: 'the fixture repository',
+      input: () => ({ repoPath: '/srv/repo' }),
+    },
+    {
+      name: 'every repository',
+      input: () => ({}),
+    },
+  ],
+  'trpc:issues.collaborators': [
+    {
+      name: 'an issue with collaborators',
+      input: ({ issues }) => ({ id: issues.collaborators }),
+    },
+    {
+      name: 'an issue that is not there',
+      input: () => ({ id: ABSENT_ISSUE }),
+    },
+  ],
+  'trpc:issues.linearSearch': [
+    {
+      name: 'a search with no stored Linear key',
+      input: () => ({ query: 'api-alone' }),
+    },
+  ],
+})
+
+/** The workflow library writes (POD-8328), on their seeded definitions and revisions. */
+function workflowWriteInputs(via: 'trpc' | 'sync'): Record<string, readonly ApiAloneCase[]> {
+  return {
+    [`${via}:workflows.fork`]: [
+      {
+        name: 'forked into a global workflow',
+        input: (fixtures) => ({
+          scope: 'global',
+          name: `api-alone ${via} fork`,
+          revisionId: fixtures.workflows[via].revisionId,
+        }),
+      },
+      {
+        name: 'forked into a task scope',
+        input: (fixtures) => ({
+          scope: 'task',
+          scopeRef: fixtures.issues.workflow_task,
+          name: `api-alone ${via} task fork`,
+          revisionId: fixtures.workflows[via].revisionId,
+        }),
+      },
+      {
+        name: 'a name an active workflow already holds',
+        input: (fixtures) => ({
+          scope: 'global',
+          name: API_ALONE_WORKFLOW_NAMES[via],
+          revisionId: fixtures.workflows[via].revisionId,
+        }),
+      },
+      {
+        name: 'a revision that is not there',
+        input: () => ({
+          scope: 'global',
+          name: `api-alone ${via} missing fork`,
+          revisionId: 'wfr_api_alone_absent',
+        }),
+      },
+    ],
+    [`${via}:workflows.publish`]: [
+      {
+        name: 'the unpublished seeded revision',
+        input: (fixtures) => ({ revisionId: fixtures.workflows[via].revisionId }),
+      },
+      {
+        name: 'the same revision published again',
+        input: (fixtures) => ({ revisionId: fixtures.workflows[via].revisionId }),
+      },
+      {
+        name: 'a revision that is not there',
+        input: () => ({ revisionId: 'wfr_api_alone_absent' }),
+      },
+    ],
+    [`${via}:workflows.revise`]: [
+      {
+        name: 'a new revision of the seeded workflow',
+        input: (fixtures) => ({
+          workflowId: fixtures.workflows[via].workflowId,
+          instructions: `Revised workflow via ${via}`,
+          steps: [{ id: 'one', title: 'The fixture step' }],
+        }),
+      },
+      {
+        name: 'a workflow that is not there',
+        input: () => ({
+          workflowId: 'wf_api_alone_absent',
+          instructions: 'Nowhere',
+          steps: [],
+        }),
+      },
+    ],
+  }
+}
+
 export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>> = {
+  // The issue and workflow writes and reads (POD-8328).
+  ...issueWriteInputs('trpc'),
+  ...issueWriteInputs('sync'),
+  ...issueReadInputs(),
+  ...workflowWriteInputs('trpc'),
+  ...workflowWriteInputs('sync'),
   // A session's lifecycle wish, by row (POD-8158). The fixture daemon answers nothing, so a
   // driven stop or hibernate of the live session would only time out: those are driven against
   // real machines in `lifecycle-wish-across-processes.test.ts`. A resume of the live session is

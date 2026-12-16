@@ -64,8 +64,10 @@ import { API_ALONE_FIRST_FRAMES, apiAloneDaemon } from './api-alone-daemon'
 import {
   API_ALONE_AUTOMATION_RUN_AT,
   API_ALONE_INPUTS,
+  API_ALONE_ISSUE_SEEDS,
   API_ALONE_ISSUES,
   API_ALONE_OFFER_AT,
+  API_ALONE_WORKFLOW_NAMES,
   type ApiAloneCase,
   type ApiAloneFixtures,
   type ApiAloneIssue,
@@ -1129,7 +1131,15 @@ export async function startApiAlone(
       })
       return id
     }
-    const issue = async (title: string, extra: { stage?: 'proposed' } = {}) =>
+    const issue = async (
+      title: string,
+      extra: {
+        stage?: 'proposed'
+        parentId?: string
+        suggestedStage?: 'backlog' | 'planning' | 'in_progress' | 'review' | 'done'
+        suggestedReason?: string
+      } = {},
+    ) =>
       (await world.apiAlone(M, {
         op: 'issue',
         repoPath: '/srv/repo',
@@ -1139,10 +1149,13 @@ export async function startApiAlone(
       })) as string
     const issues: Record<ApiAloneIssue, string> = {} as Record<ApiAloneIssue, string>
     for (const name of API_ALONE_ISSUES) {
-      issues[name] = await issue(
-        `api-alone ${name}`,
-        name === 'proposed' || name === 'startProposed' ? { stage: 'proposed' } : {},
-      )
+      const seed = API_ALONE_ISSUE_SEEDS[name]
+      issues[name] = await issue(`api-alone ${name}`, {
+        ...(name === 'proposed' || name === 'startProposed' ? { stage: 'proposed' } : {}),
+        ...(seed?.parent ? { parentId: issues[seed.parent] } : {}),
+        ...(seed?.suggestedStage ? { suggestedStage: seed.suggestedStage } : {}),
+        ...(seed?.suggestedReason ? { suggestedReason: seed.suggestedReason } : {}),
+      })
     }
     // A parked agent that lost its conversation, on its own task (POD-8388).
     const unresumableAgentId = `sess-api-alone-${mintDeviceId('ua_').slice(3, 15)}`
@@ -1195,6 +1208,211 @@ export async function startApiAlone(
         credentialId: sharedCredentialId,
       },
     })
+    // THE ISSUE-WRITE FIXTURES (POD-8328): comments, mail, text revisions, workflow definitions,
+    // assignment rows and edges, all committed before the copy so A and C start equal.
+    const seedA = async <T>(
+      name: string,
+      input: unknown,
+      type: 'mutation' | 'query' = 'mutation',
+    ): Promise<T> => {
+      const answer = await sendProcedure(
+        { name: 'A', route: world.route(A), op: (op) => world.apiAlone(A, op) },
+        name,
+        type,
+        input,
+      )
+      const body = answer.body as { result?: { data?: T }; error?: unknown }
+      if (answer.status !== 200 || !body.result || body.error)
+        throw new Error(`api-alone seed ${name}: ${JSON.stringify(answer)}`)
+      return body.result.data as T
+    }
+    const seedUserIssueWrite = async <T>(
+      userId: string,
+      command: string,
+      mutationId: string,
+      input: unknown,
+    ): Promise<T> =>
+      (await world.apiAlone(M, {
+        op: 'issueWrite',
+        userId,
+        command,
+        mutationId,
+        input,
+      })) as T
+    let seedMutation = 0
+    const seedComment = async (
+      issueId: string,
+      body: string,
+      as: 'admin' | 'grantee',
+    ): Promise<void> => {
+      const mutationId = `mut_api_alone_seed_comment_${++seedMutation}`
+      if (as === 'admin') {
+        await seedA('issues.addComment', { id: issueId, body, mutationId })
+        return
+      }
+      await seedUserIssueWrite(granteeId, 'issues.addComment', mutationId, {
+        id: issueId,
+        body,
+        mutationId,
+      })
+    }
+    const seedComments = async (
+      issueId: string,
+      own: string,
+      other: string,
+    ): Promise<{ own: string; other: string }> => {
+      await seedComment(issueId, own, 'admin')
+      await seedComment(issueId, other, 'grantee')
+      const comments = await seedA<{ id: string; body: string }[]>(
+        'issues.comments',
+        { id: issueId },
+        'query',
+      )
+      const idOf = (body: string) => {
+        const found = comments.find((comment) => comment.body === body)
+        if (!found) throw new Error(`seeded comment '${body}' is missing`)
+        return found.id
+      }
+      return { own: idOf(own), other: idOf(other) }
+    }
+    await seedComment(issues.add_comment, 'api-alone seeded add comment', 'admin')
+    const editComments = await seedComments(
+      issues.comments_edit,
+      'api-alone edit own',
+      'api-alone edit other',
+    )
+    const deleteComments = await seedComments(
+      issues.comments_delete,
+      'api-alone delete own',
+      'api-alone delete other',
+    )
+    const syncDeleteComments = await seedComments(
+      issues.comments_delete_sync,
+      'api-alone sync delete own',
+      'api-alone sync delete other',
+    )
+    await seedA('issues.update', {
+      id: issues.restore_text,
+      patch: { description: 'api-alone first description' },
+      mutationId: 'mut_api_alone_seed_text_first',
+    })
+    await seedA('issues.update', {
+      id: issues.restore_text,
+      patch: { description: 'api-alone second description' },
+      mutationId: 'mut_api_alone_seed_text_second',
+    })
+    const revisions = await seedA<{ id: number; body?: string }[]>(
+      'issues.textRevisions',
+      { id: issues.restore_text, field: 'description' },
+      'query',
+    )
+    const textRevisionId =
+      revisions.find((revision) => revision.body === 'api-alone first description')?.id ??
+      revisions[0]?.id
+    if (textRevisionId === undefined) throw new Error('the restore-text fixture has no revision')
+    const firstMail = await seedA<{ id: string }>('issues.mailSend', {
+      id: issues.mail_writes,
+      body: 'api-alone mail to claim first',
+    })
+    const secondMail = await seedA<{ id: string }>('issues.mailSend', {
+      id: issues.mail_writes,
+      body: 'api-alone mail to claim second',
+    })
+    const workflows = {
+      trpc: { workflowId: '', revisionId: '' },
+      sync: { workflowId: '', revisionId: '' },
+    }
+    for (const via of ['trpc', 'sync'] as const) {
+      const created = await seedA<{ workflow: { id: string }; revision: { id: string } }>(
+        'workflows.create',
+        {
+          scope: 'global',
+          name: API_ALONE_WORKFLOW_NAMES[via],
+          instructions: `A workflow used only by the ${via} issue-write cases.`,
+          steps: [{ id: 'one', title: 'The fixture step' }],
+        },
+      )
+      workflows[via] = {
+        workflowId: created.workflow.id,
+        revisionId: created.revision.id,
+      }
+    }
+    for (const issueId of [issues.dismiss_assignment, issues.dismiss_assignment_sync]) {
+      await world.apiAlone(M, { op: 'issueAssigned', issueId, userId, assignedBy: granteeId })
+    }
+    await seedUserIssueWrite(granteeId, 'issues.join', 'mut_api_alone_seed_collab_join', {
+      id: issues.collaborators,
+      mutationId: 'mut_api_alone_seed_collab_join_inner',
+    })
+    for (const [name, issueId] of [
+      ['mark_unread', issues.mark_unread],
+      ['mark_unread_sync', issues.mark_unread_sync],
+    ] as const) {
+      await seedA('issues.markRead', {
+        id: issueId,
+        readAt: '2026-12-01T00:00:00.000Z',
+        mutationId: `mut_api_alone_seed_read_${name}`,
+      })
+    }
+    for (const [name, issueId] of [
+      ['undefer', issues.undefer],
+      ['undefer_sync', issues.undefer_sync],
+    ] as const) {
+      await seedA('issues.defer', {
+        id: issueId,
+        until: '2099-01-01T00:00:00.000Z',
+        mutationId: `mut_api_alone_seed_defer_${name}`,
+      })
+    }
+    for (const [name, issueId] of [
+      ['needs_human', issues.needs_human],
+      ['needs_human_sync', issues.needs_human_sync],
+    ] as const) {
+      await seedA('issues.setNeedsHuman', {
+        id: issueId,
+        question: `api-alone seeded question ${name}`,
+        options: ['Continue'],
+        askedBy: sessionId,
+      })
+    }
+    for (const [name, issueId] of [
+      ['set_tucked_closed', issues.set_tucked_closed],
+      ['epic_child_done', issues.epic_child_done],
+    ] as const) {
+      await seedA('issues.close', {
+        id: issueId,
+        reason: 'done',
+        mutationId: `mut_api_alone_seed_close_${name}`,
+      })
+    }
+    await seedA('issues.depAdd', {
+      fromId: issues.dep_cycle_b,
+      toId: issues.dep_cycle_a,
+      type: 'blocked-by',
+    })
+    for (const [fromId, toId] of [
+      [issues.dep_remove_from, issues.dep_remove_to],
+      [issues.dep_remove_from_sync, issues.dep_remove_to_sync],
+    ] as const) {
+      await seedA('issues.depAdd', { fromId, toId, type: 'related' })
+    }
+    for (const [fromId, toId] of [
+      [issues.placement_mission, issues.placement_origin],
+      [issues.placement_mission_sync, issues.placement_origin_sync],
+    ] as const) {
+      await seedA('issues.depAdd', { fromId, toId, type: 'discovered-from' })
+    }
+    const issueWrites: ApiAloneFixtures['issueWrites'] = {
+      editCommentId: editComments.own,
+      moderatedCommentId: editComments.other,
+      deleteCommentId: deleteComments.own,
+      moderatedDeleteCommentId: deleteComments.other,
+      syncDeleteCommentId: syncDeleteComments.own,
+      syncModeratedDeleteCommentId: syncDeleteComments.other,
+      textRevisionId,
+      mailClaimId: firstMail.id,
+      syncMailClaimId: secondMail.id,
+    }
     // An issue the session's agent creates, on that machine: the issue and deck reads read its
     // sessions (POD-8162).
     const created = (await world.apiAlone(M, {
@@ -1215,6 +1433,17 @@ export async function startApiAlone(
     const issueId = JSON.stringify(created.ok?.result ?? null).match(/"id":"([^"]+)"/)?.[1]
     if (created.ok?.outcome !== 'applied' || issueId === undefined)
       throw new Error(`the machine process created no issue: ${JSON.stringify(created)}`)
+    // An agent attached to the fixture issue, for the agent issue-write branches (POD-8328).
+    const writeAgentId = `sess-api-alone-${mintDeviceId('wa_').slice(3, 15)}`
+    await world.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId: writeAgentId,
+        machineId: daemon.machineId,
+        status: 'live',
+        issueId,
+      },
+    })
     // The records `effects.wait` reads (POD-8164): a stop of the second session's turn, ended,
     // pending, and pending until a case ends it while it waits.
     for (const [effectId, ended] of [
@@ -1454,6 +1683,9 @@ export async function startApiAlone(
       sharedCredentialId,
       granteeSessionId,
       issueId,
+      writeAgentId,
+      issueWrites,
+      workflows,
       ...(surfaceFixtures ? { surface: surfaceFixtures } : {}),
     }
     const fixtures: ApiAloneFixtures = opts.surfaceFixtures

@@ -72,7 +72,13 @@ export type CoreApiAloneOp =
       title: string
       stage?: 'proposed' | 'backlog'
       parentId?: string
+      suggestedStage?: 'backlog' | 'planning' | 'in_progress' | 'review' | 'done'
+      suggestedReason?: string
     }
+  /** Give a member an "assigned to you by" row on a seeded issue (POD-8328). */
+  | { op: 'issueAssigned'; issueId: string; userId: string; assignedBy: string }
+  /** Submit one issue command as a seeded member (POD-8328). */
+  | { op: 'issueWrite'; userId: string; command: string; mutationId: string; input: unknown }
   /** Delete an issue with its sessions, as a person does: a restore's fixture (POD-8156). */
   | { op: 'deleteIssue'; issueId: string }
   /** Seed an agent's offer on a session, stamped `createdAt` (POD-8156). */
@@ -345,7 +351,65 @@ export function coreTestApiAlone(deps: {
       ...(op.stage ? { stage: op.stage } : {}),
       ...(op.parentId ? { parentId: asIssueId(op.parentId) } : {}),
     })
+    if (op.suggestedStage !== undefined || op.suggestedReason !== undefined) {
+      const row = await store.issues.getIssue(created.id)
+      if (!row) throw new Error(`seeded issue ${created.id} disappeared`)
+      await writer.commit({
+        write: async (scope) =>
+          await store.issues.upsertIssue(scope, {
+            ...row,
+            suggestedStage: op.suggestedStage ?? null,
+            suggestedReason: op.suggestedReason ?? null,
+          }),
+      })
+    }
     return created.id
+  }
+
+  async function seedIssueAssigned(
+    op: Extract<CoreApiAloneOp, { op: 'issueAssigned' }>,
+  ): Promise<null> {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const writer = services.issues.reports.store.serverWriter
+    await writer.commit({
+      write: async (scope) => {
+        const current = await store.issues.getIssueUserState(
+          asUserId(op.userId),
+          asIssueId(op.issueId),
+        )
+        await store.issues.setIssueUserState(
+          scope,
+          asUserId(op.userId),
+          asIssueId(op.issueId),
+          {
+            assignedAt: '2026-12-01T00:00:00.000Z',
+            assignedBy: asUserId(op.assignedBy),
+          },
+          current ?? null,
+        )
+      },
+    })
+    return null
+  }
+
+  async function seedIssueWrite(
+    op: Extract<CoreApiAloneOp, { op: 'issueWrite' }>,
+  ): Promise<unknown> {
+    if (services === undefined) throw new Error('this core holds no data composition')
+    const principal = userCommandPrincipal(store.workspaceId, asUserId(op.userId), 'member')
+    const reply = await services.syncWrite.submit(
+      {
+        mutationId: asMutationId(op.mutationId),
+        command: op.command,
+        version: 1,
+        input: op.input,
+      },
+      principal,
+      'trpc',
+    )
+    if (reply.outcome !== 'applied')
+      throw new Error(`api-alone seed ${op.command}: ${JSON.stringify(reply)}`)
+    return reply.result
   }
 
   const engine = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '')
@@ -504,6 +568,10 @@ export function coreTestApiAlone(deps: {
       }
       case 'issue':
         return await seedIssue(op)
+      case 'issueAssigned':
+        return await seedIssueAssigned(op)
+      case 'issueWrite':
+        return await seedIssueWrite(op)
       case 'deleteIssue': {
         if (services === undefined) throw new Error('this core holds no data composition')
         await services.issueSessions.deleteIssue(
