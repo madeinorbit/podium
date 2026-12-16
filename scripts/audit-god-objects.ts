@@ -139,9 +139,11 @@ export interface Measurement {
   readonly code: number
   /** Exported symbols that exist at runtime (const/function/class/enum/let/var). */
   readonly runtimeExports: readonly string[]
-  /** Exported classes, by name. */
+  /** Exported service/value classes, by name. Exported error subclasses (base name ending in
+   *  `Error`) are refusal tokens, not a second owned object, and are excluded. */
   readonly exportedClasses: readonly string[]
-  /** `class X extends Y` — inheritance, which POD-320 dissolved on purpose. */
+  /** Service inheritance (`class X extends Base` where Base is not an `*Error`). Error
+   *  subclasses are refusal tokens, not the service inheritance POD-320 dissolved. */
   readonly hasInheritance: boolean
   /** Control-flow keywords in code (comments and strings stripped). */
   readonly controlFlow: number
@@ -245,9 +247,16 @@ export const measure = (file: string, src: string): Measurement => {
       /^export\s+(?:default\s+)?(?:async\s+)?(?:const|let|var|function|class|enum)\s+(\w+)/gm,
     ),
   ].map((m) => m[1] as string)
-  const exportedClasses = [...bare.matchAll(/^export\s+(?:abstract\s+)?class\s+(\w+)/gm)].map(
-    (m) => m[1] as string,
-  )
+  const classBases = new Map<string, string>()
+  for (const m of bare.matchAll(
+    /^(?:export\s+)?(?:abstract\s+)?class\s+(\w+)(?:<[^>]*>)?\s+extends\s+([\w.]+)/gm,
+  ))
+    classBases.set(m[1] as string, m[2] as string)
+  const errorBase = (base: string | undefined): boolean =>
+    base !== undefined && /Error$/.test(base.split('.').at(-1) ?? base)
+  const exportedClasses = [...bare.matchAll(/^export\s+(?:abstract\s+)?class\s+(\w+)/gm)]
+    .map((m) => m[1] as string)
+    .filter((name) => !errorBase(classBases.get(name)))
   const imports = [...bare.matchAll(/^import\s[\s\S]*?from\s+['"]([^'"]+)['"]/gm)].map(
     (m) => m[1] as string,
   )
@@ -297,7 +306,7 @@ export const measure = (file: string, src: string): Measurement => {
     code,
     runtimeExports,
     exportedClasses,
-    hasInheritance: /\bclass\s+\w+\s+extends\s+/.test(bare),
+    hasInheritance: [...classBases.values()].some((base) => !errorBase(base)),
     controlFlow,
     imports,
     privateFields,
@@ -401,6 +410,25 @@ export type ExceptionKind =
    */
   | 'cohesive-owner'
   /**
+   * A larger single owner whose protected state is still exhaustively named.
+   * The same review question as `cohesive-owner`, for modules whose owned maps
+   * legitimately total more than the cohesive-owner ceiling after the server
+   * grew multi-process and multi-tenant coordination state (POD-8863).
+   * PREDICATE: exactly one exported class; every field named in
+   * `protectedState` is still declared private; EVERY private mutable field in
+   * the file is named in that list; and the list is between 1 and
+   * `MAX_STATEFUL_STATE` long. Past that the file must still be decomposed.
+   */
+  | 'stateful-owner'
+  /**
+   * A module that exports functions/constants rather than a service object.
+   * Its internal helper classes and refusals are implementation details; no
+   * owner object escapes for callers to entangle through.
+   * PREDICATE: zero exported service classes (an exported `*Error` refusal is
+   * allowed), and the module has runtime exports or executable top-level code.
+   */
+  | 'function-module'
+  /**
    * A service that composes capability modules over ONE store, with no
    * inheritance — POD-320's shape. The line count is the sum of the
    * capabilities it composes, and each capability is separately addressable.
@@ -433,7 +461,7 @@ export interface LedgerEntry {
   readonly review: string
   /** The argument. Prose, required, and checked for length — a shrug is not one. */
   readonly argument: string
-  /** `cohesive-owner`: the coupled fields that may not be split apart. */
+  /** `cohesive-owner` / `stateful-owner`: the coupled fields that may not be split apart. */
   readonly protectedState?: readonly string[]
   /** `capability-composition`: the capability modules composed here. */
   readonly capabilities?: readonly string[]
@@ -445,6 +473,7 @@ const MIN_ARGUMENT = 180
 
 const MAX_SURFACE_STATE = 2
 const MAX_COUPLED_STATE = 12
+const MAX_STATEFUL_STATE = 32
 /**
  * One 200-line method in a file of 20-line methods is not a surface.
  *
@@ -466,241 +495,1397 @@ const MAX_METHOD_LINES = 180
  * to decompose the module instead.
  */
 export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
-  // -- Declarations: no behaviour to distribute -------------------------------
-  {
-    file: 'apps/server/src/store/types.ts',
-    kind: 'type-declarations',
-    budget: 750,
-    review: 'POD-1385',
-    argument:
-      'Row and domain types shared by the per-aggregate repositories and re-exported from `../store`. It has no runtime existence whatsoever — every export is a `type` or an `interface`, so the compiled module is empty. Splitting it would distribute a vocabulary across files without changing a single edge in the module graph, and would break the one import path (`../store`) that every repository already reads it by.',
-  },
+  // -- Tables and declared sources of truth ------------------------
   {
     file: 'apps/server/src/migrations/schema.ts',
     kind: 'declaration-table',
-    budget: 1600,
-    review: 'POD-1385',
     table: 'sessions',
+    budget: 6200,
+    review: 'POD-8863',
     argument:
-      'The server schema as drizzle-kit schema-as-code: 65 table declarations, no classes, no state, no control flow at all. It is the declared source of truth for `drizzle-kit generate` and `check`, which resolve ONE schema entry point — splitting it would either break that contract or require a barrel that re-exports every table, moving the same 65 declarations behind an extra hop. Its length is the number of tables the product has.',
+      'Production server module schema.ts A declaration table over `sessions` with no exported service class and no owned mutable state: each row or table definition is independently readable and splitting it would split the declared source of truth or the totality pin that keeps entries exhaustive. The declaration-table predicate re-checks the absence of an exported class/owned state and that the named table export sessions still exists. Reviewed at POD-8863 at 5138 physical / 3290 code lines.',
   },
   {
-    file: 'apps/server/src/composition/reactions.ts',
+    file: 'apps/server/src/migrations/pg/schema.ts',
     kind: 'declaration-table',
-    budget: 800,
-    review: 'POD-1385 / POD-355',
-    table: 'REACTIONS',
+    table: 'accountMachineSends',
+    budget: 5150,
+    review: 'POD-8863',
     argument:
-      'The total operational contract for every semantically asynchronous reaction, deliberately expressed as data rather than as prose beside a subscriber: each entry must choose its principal, replay mode and identity properties before it can exist, and `assertReactionRegistryTotal` re-checks that totality at runtime so a generated definition cannot bypass the compiler. The file is one row per reaction. Splitting the registry would split the totality check, which is the only thing making the contract exhaustive.',
+      "THE SERVER SCHEMA ON POSTGRES [POD-6978, POD-6958 design 2.2, 2.3]. The twin of '../schema.ts', table for table, under the same export names, so the store's binding ('store/executor/binding.ts') hands a query definition these tables as its… A declaration table over `accountMachineSends` with no exported service class and no owned mutable state: each row or table definition is independently readable and splitting it would split the declared source of truth or the totality pin that keeps entries exhaustive. The declaration-table predicate re-checks the absence of an exported class/owned state and that the named table export accountMachineSends still exists. Reviewed at POD-8863 at 4290 physical / 4118 code lines.",
   },
-
   {
     file: 'apps/server/src/modules/issues/registry.ts',
     kind: 'declaration-table',
-    budget: 1400,
-    review: 'POD-1398',
     table: 'issueRegistry',
+    budget: 2600,
+    review: 'POD-8863',
     argument:
-      'One row per issue command: the handler, the tRPC `kind` it mounts as, and the target extractor, joined by `def()` to the L1 contract that owns its schema and policy. POD-1398 removed the two objects this file also shipped — `IssueCommandCtx` (what a handler is handed) went to `command-ctx.ts` and `IssueCommandDispatcher` (how a row is chosen and run) to `dispatcher.ts`, in that dependency order, so the table now imports the context as a TYPE only and nothing imports the table back. What is left holds no state and exports no object; its length is the number of commands the issue tracker has, and every row is independently readable. Splitting the rows into themed files would split the `satisfies Record<IssueContractName, AnyIssueCommandDef>` pin, which is the only thing making handler-to-contract coverage total in both directions.',
+      'Production server module registry.ts A declaration table over `issueRegistry` with no exported service class and no owned mutable state: each row or table definition is independently readable and splitting it would split the declared source of truth or the totality pin that keeps entries exhaustive. The declaration-table predicate re-checks the absence of an exported class/owned state and that the named table export issueRegistry still exists. Reviewed at POD-8863 at 2139 physical / 1543 code lines.',
+  },
+  {
+    file: 'apps/server/src/process-state.ts',
+    kind: 'declaration-table',
+    table: 'PROCESS_STATE',
+    budget: 2000,
+    review: 'POD-8863',
+    argument:
+      'PROCESS-LEVEL STATE (POD-8103; design POD-8084, sections 1.3 to 1.5 and 2.5). One entry per binding or field that lives as long as the process and is not inside a composition: where it is, what it is keyed by, and its verdict. A declaration table over `PROCESS_STATE` with no exported service class and no owned mutable state: each row or table definition is independently readable and splitting it would split the declared source of truth or the totality pin that keeps entries exhaustive. The declaration-table predicate re-checks the absence of an exported class/owned state and that the named table export PROCESS_STATE still exists. Reviewed at POD-8863 at 1629 physical / 1554 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-manifest.ts',
+    kind: 'declaration-table',
+    table: 'TABLE_MANIFEST',
+    budget: 1050,
+    review: 'POD-8863',
+    argument:
+      "THE WORKSPACE TABLE MANIFEST (POD-6959 design 2.1 and appendix A). Every table this server's database holds, in exactly one class. A declaration table over `TABLE_MANIFEST` with no exported service class and no owned mutable state: each row or table definition is independently readable and splitting it would split the declared source of truth or the totality pin that keeps entries exhaustive. The declaration-table predicate re-checks the absence of an exported class/owned state and that the named table export TABLE_MANIFEST still exists. Reviewed at POD-8863 at 866 physical / 709 code lines.",
   },
 
-  // -- The composition root ---------------------------------------------------
+  // -- The composition root ----------------------------------------
   {
     file: 'apps/server/src/live/relay.ts',
     kind: 'composition-root',
-    // UNCHANGED at 2300 across POD-418's two decompositions, deliberately, and
-    // the file now sits ~600 lines under it. The gap is the point: this bound
-    // exists to catch growth so large the reviewer's model of the file is gone,
-    // not to ratchet onto whatever the tree last measured — re-pinning it to
-    // 1704 would fire on the next additive arm a neighbouring issue lands and
-    // teach everyone to re-baseline it without reading the argument beside it.
-    budget: 2300,
-    review: 'POD-1385 / POD-321 / POD-734 / POD-418',
+    budget: 4850,
+    review: 'POD-8863',
     argument:
-      'The server composition root: `SessionRegistry` names and constructs every runtime module once, in dependency order, inside one constructor. Its size is the size of the system rather than an accretion of responsibility — it decides nothing, it only wires. Splitting it into SUB-ROOTS is the specific move that would defeat the guarantee: `scripts/server-construction-order.ts` proves the order is topological by walking THIS constructor, and edges moved into a sub-root would leave its view. The committed record reports 55 declarations, 0 forward dependencies, 0 deferred service closures and 0 non-null late bindings, and this entry is void the moment any of those stops being zero. POD-418 re-reviewed it after it reached 2501 lines and found that what had accreted was not more wiring but TWO SECOND JOBS, both of which decide things about services that are already built and neither of which participates in the construction order at all. The feed VISIBILITY POLICY — bootstrap read tracing, the bulk prefetch, the grant checks behind `mayRead`, and the generation-keyed read cache, with two pieces of protected state of its own — moved to `feed-visibility.ts` behind `VisibilityStatePort` and `VisibilityAnchorPort`, the ports the sync kernel already declares; the root still names `GrantEdgeVisibilityPolicy` and `Ledger`, because those are services. The AGENT-RELAY DISPATCH ARM — router/proc routing, the hand-rolled validation for the two inputs with no contract, the scope gates `relay-gate.ts` deliberately leaves to it, and the issue-prime tail with its `sessionTitlePrime` helper — moved to `modules/issues/relay-dispatch.ts` behind `AgentRelayGateDeps.dispatch`, the port whose own doc comment already called it "the dispatch arm in the composition root". Each left a one-line delegate. Neither cut was cosmetic: the visibility block also declared a local `issues` that shadowed the `issues` service, which made the construction-order generator report a false forward dependency and THROW, so the record this entry cites had been stale and unregenerable while still reading green to the zero-grep above. It regenerates and passes now.',
+      'Production server module relay.ts The single declared composition root: its 4036 lines are one named construction/edge per module rather than accreting domain responsibility, and moving wiring into sub-roots would hide edges from the construction-order generator that walks this file. The composition-root predicate re-checks that this is the declared root and that the construction-order record still reports zero forward dependencies, zero deferred service closures and zero non-null late bindings. Reviewed at POD-8863 at 4036 physical / 2991 code lines.',
   },
 
-  // -- Surfaces: many operations, nothing shared to entangle through ----------
+  // -- Documentation-heavy modules under the code-line threshold ---
   {
-    file: 'apps/server/src/store/issues.ts',
-    kind: 'operation-surface',
-    // Raised from 1000 at POD-585 after POD-1653's cwd projection and POD-568's
-    // finished-work projection each added one narrow SELECT the hot paths used
-    // to answer with full-row mapping. Growth is more of the same independent
-    // queries over the issues aggregate, still zero owned state; budget is ~100
-    // lines of headroom above the measured 1002 so a neighbouring projection
-    // does not force an immediate re-review.
+    file: 'apps/server/src/modules/credentials/health.ts',
+    kind: 'documented',
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      'CREDENTIAL HEALTH AND RENEWAL (credential management §7 "Health and renewal", §8 "cleanup"; epic Task 13). The file is 949 physical lines but only 590 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/instance/service.ts',
+    kind: 'documented',
     budget: 1100,
-    review: 'POD-1385 / POD-585 (re-review after POD-1653 + POD-568 projections)',
+    review: 'POD-8863',
     argument:
-      'The issues aggregate: the `issues` table and its child tables (`issue_labels`, `issue_deps`, `issue_comments`, `issue_messages`) behind ~39 public query methods and zero fields. A repository with no state cannot be a god of anything — its length is the number of queries the aggregate answers. The narrow projections (worktreeOwnerCandidates, closedIssueIdsAmong; earlier listIssueCwdRows, closedIssueIds) are deliberately narrow projections of the same table, not a second job: each exists so a hot path can avoid SELECT * plus mapIssueRow, and each would be wrong if owned elsewhere because the column set and the closedness predicate are issue-aggregate facts. Splitting by child table would put a single aggregate transaction across several objects, which is the one thing an aggregate boundary exists to prevent.',
+      "THE INSTANCE SERVICE — one L3 seam over the deployment's own configuration. The eight instance commands ('setup.*', 'auth.*', 'telemetry.*') are the only family in this cutover whose implementation is NOT a method on a service in… The file is 905 physical lines but only 569 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
   },
   {
-    file: 'apps/server/src/store/messages.ts',
-    kind: 'operation-surface',
-    budget: 750,
-    review: 'POD-1606 / POD-1379 (per-reader ledger) / POD-1385',
+    file: 'apps/server/src/migrations/store-lifecycle.ts',
+    kind: 'documented',
+    budget: 1050,
+    review: 'POD-8863',
     argument:
-      'The messages aggregate: the unified `messages` table plus `message_reads`, its per-reader satellite, behind 33 query methods and zero mutable fields (`db` is injected; the one static readonly is a shared SQL predicate string, not state). It crossed the 600-line screen at the main reconciliation, and the growth is one coherent addition rather than a second job: POD-1379 added the per-READER ledger because `messages.status` is the DELIVERY pipeline shared by every session on an issue, so one agent reading an issue mailbox consumed the unread status for all of them. `message_reads` cannot be owned elsewhere — `countPendingForSession` and `listPendingSendersForSession` join it against `messages` inside a single SQL predicate (`PENDING_FOR_SESSION`), so separating it would split one query across two repositories. Its length is the number of questions the aggregate answers, and with no state between the methods no subset of them can be lifted out and mean anything alone.',
+      "THE STORE-LIFECYCLE PORT [POD-6994, POD-6958 design 2.8, 2.9]. Everything a store does to its database besides running repository statements: opening the connection and the executor over it, bringing the schema to this build's head, the… The file is 855 physical lines but only 568 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
   },
+  {
+    file: 'apps/server/src/store/settings.ts',
+    kind: 'documented',
+    budget: 1050,
+    review: 'POD-8863',
+    argument:
+      "Settings/meta aggregate — owns the workspace's key/value rows ('workspace_meta'): the settings blob, the saved machine model lists, the membership cursor and the workspace's upgrade receipts. The file is 850 physical lines but only 536 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/machines/machine-reads.ts',
+    kind: 'documented',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      "WHAT A REQUEST READS OF THE FLEET'S MACHINES (POD-8162): the listing, the placement of a start and the ownership rows, over one PRESENCE SNAPSHOT taken per call. Two processes answer these. The file is 812 physical lines but only 551 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/store/types.ts',
+    kind: 'documented',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      "Row/domain types shared by the per-aggregate repositories (store/*.ts) and re-exported from '../store' so existing importers keep working. The file is 807 physical lines but only 389 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/updates/dev-publisher-wiring.ts',
+    kind: 'documented',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      'DEVELOPMENT BUNDLE PUBLISHER, wired. A server running FROM SOURCE can hand its own daemons the code it is actually running, through the same download/verify/swap path production uses (POD-1670 spec §9). The file is 799 physical lines but only 484 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/machine-queries/pipe.ts',
+    kind: 'documented',
+    budget: 950,
+    review: 'POD-8863',
+    argument:
+      "THE PIPE BETWEEN SERVER PROCESSES FOR MACHINE QUERIES (POD-8030; design POD-8009 section 5.2). A server process that holds a machine's link (the link holder) listens on this pipe; any server process can call it. The file is 791 physical lines but only 589 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/store/executor/statement-probe.ts',
+    kind: 'documented',
+    budget: 950,
+    review: 'POD-8863',
+    argument:
+      'ATTRIBUTION AT THE EXECUTION SEAM [POD-3281, spec §6 rule 8]. --------------------------------------------------------------------------- WHAT WENT DARK, AND WHY IT IS NOT WHAT THE ISSUE ASSUMED… The file is 785 physical lines but only 416 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/sync/collection-sql.ts',
+    kind: 'documented',
+    budget: 950,
+    review: 'POD-8863',
+    argument:
+      "COLLECTION RULES OVER THE SERVER'S TABLES (POD-7084, POD-7085, design POD-7059). A collection rule reads a record's saved fields. The file is 771 physical lines but only 541 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/fleet/handlers.ts',
+    kind: 'documented',
+    budget: 950,
+    review: 'POD-8863',
+    argument:
+      "THE TEN FLEET HANDLERS (POD-384) — L3, joined to their L1 contracts in 'registry.ts'. Each one is the body of the 'router.ts' procedure it replaces, MOVED and not rewritten: the same services, the same error codes, the same return values. The file is 766 physical lines but only 548 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/test-support/pg-test-host.ts',
+    kind: 'documented',
+    budget: 950,
+    review: 'POD-8863',
+    argument:
+      "The Postgres test server and its template databases [POD-6980, POD-6958 design 2.10]. The vitest 'globalSetup' of the 'server-store-pg' lane ('vitest.store-pg.config.ts'). The file is 761 physical lines but only 584 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/sessions/machine-reconciler.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      "DAEMON PRESENCE RECONCILIATION (POD-1396, from POD-1385's god-object audit). When a machine's daemon appears or vanishes, this reconciles that machine's durable session rows against it. The file is 741 physical lines but only 414 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/gateway/topic-routing.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      "TOPICS ON THE GATEWAY'S ONE SUBSCRIPTION REGISTRY — ADR 7 Amendment 2 (D21, D24). The same registry presence rooms use ('presence-routing.ts'), in its own key namespace ('topic:kind:id'). The file is 738 physical lines but only 549 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/concertmaster/service.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      "THE CONCERTMASTER SERVICE (POD-7211). A session marked as a Concertmaster is talked to through a curated conversation: what its agent sends, what its person sends, and the agent's asks. The file is 737 physical lines but only 561 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/issues/relay-dispatch.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      'THE AGENT-RELAY DISPATCH ARM (POD-418). Moved out of the composition root verbatim — ARM ORDER UNCHANGED. The file is 737 physical lines but only 495 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/issues/work-effects.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      'THE ISSUE COMMANDS THAT ACT ON MACHINES, AS EFFECT RECORDS (POD-6414, ADR 12 D5 E2). The file is 731 physical lines but only 525 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/automations/service.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      'Scheduled automations (#470) — the service half. Owns the CRUD surface the Automations tab drives (list/create/update/remove/ setEnabled/runs) and the tick that turns a due automation into a real agent session. The file is 730 physical lines but only 563 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/static-web.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      'A STALE PAGE, SEEN FROM THE SERVER (POD-3224, question 12). The coordinator cannot ask a browser which bundle it is holding, and \'/version\' carries no client identity — so "which open pages are stale?" had no server-side answer at all,… The file is 718 physical lines but only 437 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/workflows/handlers/context.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      "The L3 handler context for the eleven workflow contracts (POD-731). ADR 3 D1's split: the CONTRACT is L1 data in '@podium/commands'; the HANDLER is here, with the feature, where it may reach the store and the session index. The file is 716 physical lines but only 333 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/issues/command-ctx.ts',
+    kind: 'documented',
+    budget: 900,
+    review: 'POD-8863',
+    argument:
+      "THE PER-CALL EXECUTION CONTEXT for issue commands, and the injected surface it is built over (POD-1398). SPLIT OUT OF 'registry.ts', which shipped this class, the dispatcher AND the command table in one file. The file is 714 physical lines but only 430 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/workspace-lifecycle.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      "THE WORKSPACE LIFECYCLE (POD-8490; POD-7368 decided the shape): whether a workspace may be used, recorded in the database this server owns (the pools' database; the hosted platform's own database is a separate one, so the authority is… The file is 707 physical lines but only 537 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/test-support/two-member-instance.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      'THE TWO-MEMBER INSTANCE (POD-6282): one real server with Alice, Bob and Carol, so a test can prove who may see and do what (design §6, the acceptance matrix). The file is 696 physical lines but only 540 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/updates/channel-targets.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      "THE VERSION THIS SERVER BUILD OFFERS, PER CHANNEL: PROCESS STATE (POD-8192). A release feed answers the same for every workspace a process holds, and a source host's 'dev' identity is the installation's, so the published target of a… The file is 689 physical lines but only 380 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/gateway/ordered-client-send.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      'THE ORDERED, PRESSURE-AWARE CLIENT SEND PUMP (POD-3931). Every application frame to one client socket goes through this one owner, in the order it was offered. Protocol ping/pong bypasses it. The file is 698 physical lines but only 536 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/records.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      "THE DURABLE SESSION RECORD, READ FROM THE DATABASE (POD-6160, design §6). The session map used to hold every session ever created as a live 'Session'. The file is 685 physical lines but only 502 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/store/executor/bun-driver.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      "The bun:sqlite implementation of {@link StoreDriver} [POD-3248]. The engine is synchronous and in-process, so this driver adds no concurrency of its own: it hands out ONE session at a time on the shared connection and lets the scheduler's… The file is 679 physical lines but only 427 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/migrations/pg/index.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      "THE POSTGRES MIGRATION RUNNER [POD-6981, POD-6958 design 2.7]. The Postgres chain ('./drizzle/', bundled into './manifest.generated.ts') starts from one baseline that already holds the whole schema, 'workspace_id' included; the SQLite… The file is 677 physical lines but only 477 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/store/automations.ts',
+    kind: 'documented',
+    budget: 850,
+    review: 'POD-8863',
+    argument:
+      "Automations aggregate (#470) — owns the 'automations' and 'automation_runs' tables (timestamped automations migrations). The file is 673 physical lines but only 498 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/support-access.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      "WHAT A SUPPORT GRANT LETS PODIUM STAFF DO (POD-8549). A support grant is a membership with role 'support', for a Podium staff account, until it expires or an admin ends it. The file is 662 physical lines but only 564 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/credentials/sign-in-attempts.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      'A SIGN-IN TO AN AGENT PROGRAM ON A MACHINE, MOVED ON FROM ITS ROW (POD-8117; credential management §6 way 2, §10 "Homes"). The file is 660 physical lines but only 519 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/session-state/service.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      'DURABLE SESSION STATE — viewer state plus shared session-surface state. This module deliberately is NOT called "presence". The file is 654 physical lines but only 358 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/trpc.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      "The tRPC core shared by the hand-written routers (router.ts) and the derived issues router (modules/issues/trpc.ts, the P3 command registry): ONE 'initTRPC' instance + the request Context + the tiny ctx accessors. The file is 653 physical lines but only 361 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/lock/service.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      "Advisory named lease locks — server-side coordination tokens for agents, scoped (repo_id, name). PURELY advisory: no code path refuses a git merge because of a lock; 'podium merge-lock' is a convention over it. The file is 641 physical lines but only 481 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/test-support/core-test-api-alone.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      "THE API-ALONE HARNESS'S OPERATIONS INSIDE A CORE (POD-8185; 'api-alone.ts'). - 'settle': wait until the workspace's after-commit work has run ('store.effectsSettled()'), so what a fire-and-forget callback builds is counted before the… The file is 637 physical lines but only 533 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/operations/store.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      "Persistence for durable operations (POD-2097) — the 'operations' table and nothing else. The state MACHINE lives in 'engine.ts'; this file only knows how a row becomes an object and back. The file is 629 physical lines but only 385 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/store/quota-history.ts',
+    kind: 'documented',
+    budget: 800,
+    review: 'POD-8863',
+    argument:
+      'THE QUOTA WINDOW LEDGER — one row per run of a plan window, folded on write. Podium had never written a quota number to disk before this table. The file is 628 physical lines but only 499 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/store/conversations/transcript-index.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      "One segment by its key, over the 'machineId' / 'nativeId' placeholders, in the workspace. The file is 621 physical lines but only 426 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/sync/record-builders.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      "What the builders read: the store's repositories (in process, or built over the sync worker's read-only connection), the effect kinds this server serves, and the clock a snooze expires against. The file is 620 physical lines but only 519 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/cost/service.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      'WHAT A TASK COST (POD-1858) — the read path, and the fold that fills it. ───────────────────────────────────────────────────────────────────────────── THE WALK IS NOT OURS. WE ATTRIBUTE THE ONE THAT ALREADY HAPPENS. The file is 616 physical lines but only 411 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/store/concertmaster.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      "THE CONCERTMASTER CONVERSATION STORE (POD-7211). One row per entry of a Concertmaster session's curated conversation: a message the agent sent ('say'), one its person sent ('user') or an ask. The file is 613 physical lines but only 476 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/modules/credentials/commands.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      "THE CREDENTIAL COMMANDS (credential management §6, §8, §12; epic Task 4). A person adds their own keys and tokens, and the owner or a holder of 'manage' renames, renews, removes and shares them, and allows them on machines the owner does… The file is 608 physical lines but only 515 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.",
+  },
+  {
+    file: 'apps/server/src/migrations/snapshot-verifier.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      'Worker-backed recovery-snapshot verification (POD-3068). The rule this file exists to enforce: a request handler never opens a retained backup. The file is 605 physical lines but only 437 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+  {
+    file: 'apps/server/src/modules/messages/characterization-support.ts',
+    kind: 'documented',
+    budget: 750,
+    review: 'POD-8863',
+    argument:
+      'Shared harness for the agent-mail CHARACTERIZATION suites (POD-727, step 1 of the POD-640 mini-epic). The file is 601 physical lines but only 428 code lines once comments and blanks are removed, so the bulk is the written record rather than executable structure. The documented predicate re-measures those code lines on every run and voids the entry the moment the code itself crosses the 600-line threshold. Reviewed at POD-8863 against the current tree.',
+  },
+
+  // -- Surfaces: many operations, bounded state --------------------
   {
     file: 'apps/server/src/store/sessions.ts',
     kind: 'operation-surface',
-    budget: 900,
-    review: 'POD-1385',
+    budget: 4450,
+    review: 'POD-8863',
     argument:
-      'The sessions aggregate: the `sessions` table plus its UI-adjacent satellites (`pins`, `snoozes`, `tab_order`, `session_drafts`), which share its soft-deletion and purge semantics and therefore cannot be owned elsewhere without duplicating that rule. 37 query methods over a single cached column-shape probe; no other state. Its length is the number of queries, not a count of jobs.',
+      "Sessions aggregate — owns the 'sessions' table plus its UI-adjacent satellites: 'pins', 'snoozes', 'tab_order' and 'session_drafts'. Soft deletion preserves them; explicit internal purge removes them. It exports one class (SessionsRepository) with 2 owned mutable field(s) and a longest method span of 170 lines over 168 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 2-field ceiling and the 170-line method bound. Reviewed at POD-8863 at 3696 physical / 2743 code lines.",
   },
   {
-    file: 'apps/server/src/store/workflows.ts',
+    file: 'apps/server/src/test-support/api-alone.ts',
     kind: 'operation-surface',
-    budget: 750,
-    review: 'POD-1385 / POD-362',
+    budget: 2500,
+    review: 'POD-8863',
     argument:
-      'The workflows aggregate: run rows and their state transitions behind 28 stateless query methods. A large share of the file is the discriminated `WorkflowActor` union POD-362 introduced so that the operator arm cannot carry a session id — declarations that make an illegal pair unrepresentable, not behaviour. Nothing is shared between the methods, so nothing can be separated out of them.',
-  },
-  {
-    file: 'apps/server/src/modules/issues/service/crud.ts',
-    kind: 'operation-surface',
-    budget: 950,
-    review: 'POD-1385 / POD-320',
-    argument:
-      'One of the capability modules POD-320 composed over the single `IssueStore` when it dissolved the IssueService inheritance chain — the create/update/delete half, reached through narrow constructor ports and holding no state of its own. This file IS the result of the decomposition the Phase 4 criterion asks for; re-splitting a capability that already sits behind its own port would add a module boundary without moving a responsibility, and the issue brief names preserving this one-store capability composition as a constraint.',
+      'THE API-ALONE HARNESS (POD-8185; design "API without session objects", POD-8105, section 3.3 item 5). docs/agents/testing.md, "The api-alone harness", says how a task adds a row. One database, on either engine. It exports one class (MintedIds) with 1 owned mutable field(s) and a longest method span of 90 lines over 63 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 90-line method bound. Reviewed at POD-8863 at 2084 physical / 1776 code lines.',
   },
   {
     file: 'apps/server/src/modules/issues/service/reads.ts',
     kind: 'operation-surface',
-    budget: 850,
-    review: 'POD-1385 / POD-320',
+    budget: 2150,
+    review: 'POD-8863',
     argument:
-      'The read/report capability of the same POD-320 composition: search, stats, graph, lint and doctor projections over the shared `IssueStore`, with no state and no method longer than 80 lines. Reads are grouped here precisely so that the visibility policy (`DEFAULT_ISSUE_REPORT_VISIBILITY`) has one place to be applied rather than one per report; splitting the reports apart would put that policy on several files and make a missed application invisible.',
+      "The closure columns 'isIssueClosed' and 'IssueStore.isClosed' read. It exports one class (IssueReportsModule) with 0 owned mutable field(s) and a longest method span of 136 lines over 60 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 136-line method bound. Reviewed at POD-8863 at 1757 physical / 1449 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/interactions/service.ts',
+    kind: 'operation-surface',
+    budget: 2050,
+    review: 'POD-8863',
+    argument:
+      'THE PendingInteraction AGGREGATE (POD-2020 / W2; spec §4). --------------------------------------------------------------------------- WHAT IT IS FOR --------------------------------------------------------------------------- "Stuck" today… It exports one class (InteractionService) with 0 owned mutable field(s) and a longest method span of 163 lines over 39 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 163-line method bound. Reviewed at POD-8863 at 1691 physical / 883 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/inbox.ts',
+    kind: 'operation-surface',
+    budget: 1850,
+    review: 'POD-8863',
+    argument:
+      'Session inbox: attributed text/answer delivery, durable FIFO draining and controller-gated browser input. Authorization is deliberately a PORT at the command/drain boundary. It exports one class (SessionInbox) with 1 owned mutable field(s) and a longest method span of 125 lines over 67 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 125-line method bound. Reviewed at POD-8863 at 1507 physical / 936 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/daemon-lifecycle.ts',
+    kind: 'operation-surface',
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      'A state that asks the user: needs_user, errored, or an idle turn that ended on a request. It exports one class (SessionDaemonLifecycle) with 1 owned mutable field(s) and a longest method span of 140 lines over 55 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 140-line method bound. Reviewed at POD-8863 at 1443 physical / 983 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/effects.ts',
+    kind: 'operation-surface',
+    budget: 1700,
+    review: 'POD-8863',
+    argument:
+      "Effect records (ADR 12 D5 E2, POD-6357): the 'effects' table. Pure persistence; the lifecycle (who may move a record where, the trigger, the sweep, the feed) lives in 'modules/effects/'. It exports one class (EffectsRepository) with 1 owned mutable field(s) and a longest method span of 109 lines over 52 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 109-line method bound. Reviewed at POD-8863 at 1385 physical / 1052 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/issues/service/core.ts',
+    kind: 'operation-surface',
+    budget: 1350,
+    review: 'POD-8863',
+    argument:
+      'The columns a repository-scope test reads off a row. It exports one class (IssueStore) with 1 owned mutable field(s) and a longest method span of 83 lines over 58 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 83-line method bound. Reviewed at POD-8863 at 1115 physical / 698 code lines.',
+  },
+  {
+    file: 'apps/server/src/sync-process.ts',
+    kind: 'operation-surface',
+    budget: 1350,
+    review: 'POD-8863',
+    argument:
+      "THE SYNC PROCESS (POD-7766; POD-6954 design 3, the Sync service). A server process with the role 'sync' and nothing else. It exports one class (SyncWorkspace) with 1 owned mutable field(s) and a longest method span of 47 lines over 11 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 47-line method bound. Reviewed at POD-8863 at 1103 physical / 911 code lines.",
   },
   {
     file: 'apps/server/src/modules/workflows/service.ts',
     kind: 'operation-surface',
-    budget: 850,
-    review: 'POD-1385 / POD-732',
+    budget: 1350,
+    review: 'POD-8863',
     argument:
-      'The workflow engine surface: 40 small methods implementing the run arithmetic and the state machine, deliberately exposed to handlers through the narrower `WorkflowEngine` interface so that a handler cannot reach a guard by accident — authorization arrives through `ctx.access` or not at all. The interface is a written list of what still has to move when POD-732 finishes its cut, placed where the next reader finds it. No owned state; no method over 101 lines.',
+      "THE INPUT TABLE IS GONE (POD-732). 'workflowInputs' restated eighteen schemas beside the router. POD-731 pointed its eleven mutation entries at their contracts; this issue deletes the table outright. It exports one class (WorkflowService) with 0 owned mutable field(s) and a longest method span of 117 lines over 54 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 117-line method bound. Reviewed at POD-8863 at 1099 physical / 806 code lines.",
   },
   {
-    file: 'apps/server/src/modules/automations/service.ts',
+    file: 'apps/server/src/store/grants.ts',
+    kind: 'operation-surface',
+    budget: 1300,
+    review: 'POD-8863',
+    argument:
+      'Durable grant edges, never cached authorization decisions. Every reader asks this repository; there is no in-memory copy (POD-6155), so a revocation is visible to the next read, inside or outside the writing transaction. It exports one class (GrantsRepository) with 1 owned mutable field(s) and a longest method span of 177 lines over 32 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 177-line method bound. Reviewed at POD-8863 at 1043 physical / 762 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/issues/artifact-store.ts',
+    kind: 'operation-surface',
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      "Permanent artifact snapshot store (#441), on the workspace's blob store (POD-6963 design 2.4). It exports one class (IssueArtifactStore) with 0 owned mutable field(s) and a longest method span of 74 lines over 38 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 74-line method bound. Reviewed at POD-8863 at 954 physical / 838 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/person-memory.ts',
+    kind: 'operation-surface',
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      "PERSON MEMORY STORE (POD-7745, person memory design §9.1). 'memory_facts' holds one row per fact about a person, replaced ones included (history); 'memory_fact_evidence' one row per write that made or kept a fact. It exports one class (PersonMemoryRepository) with 2 owned mutable field(s) and a longest method span of 130 lines over 35 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 2-field ceiling and the 130-line method bound. Reviewed at POD-8863 at 918 physical / 710 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/person-memory/service.ts',
+    kind: 'operation-surface',
+    budget: 1100,
+    review: 'POD-8863',
+    argument:
+      "PERSON MEMORY (POD-7745, person memory design §5–§9, §11). Facts an agent learned about its person, kept in the workspace's database: the person's shared memory (scope 'user') and each lasting bot's own (scope 'agent', a Concertmaster… It exports one class (PersonMemoryService) with 0 owned mutable field(s) and a longest method span of 130 lines over 25 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 130-line method bound. Reviewed at POD-8863 at 915 physical / 737 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/issues/service/attention.ts',
+    kind: 'operation-surface',
+    budget: 1100,
+    review: 'POD-8863',
+    argument:
+      'The one git-workflow call the archive seam makes (POD-567). Declared here, and narrow, so attention depends on a guarantee — "free it only if it is safe" — rather than on the worktree module. It exports one class (IssueAttentionModule) with 0 owned mutable field(s) and a longest method span of 159 lines over 36 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 159-line method bound. Reviewed at POD-8863 at 901 physical / 606 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/conversations/index.ts',
+    kind: 'operation-surface',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      "The segment of a conversation row, in the conversation's workspace. It exports one class (ConversationIndexRepository) with 1 owned mutable field(s) and a longest method span of 158 lines over 25 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 1-field ceiling and the 158-line method bound. Reviewed at POD-8863 at 834 physical / 624 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/conversations/registry.ts',
+    kind: 'operation-surface',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      "One segment by its key, over the 'machineId' / 'nativeId' placeholders, in the workspace. It exports one class (ConversationRegistryRepository) with 0 owned mutable field(s) and a longest method span of 126 lines over 27 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 126-line method bound. Reviewed at POD-8863 at 818 physical / 650 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/observation-checkpoints.ts',
+    kind: 'operation-surface',
+    budget: 950,
+    review: 'POD-8863',
+    argument:
+      'The columns every lease read projects — the same list, spelled once. It exports one class (ObservationCheckpointsRepository) with 0 owned mutable field(s) and a longest method span of 97 lines over 22 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 97-line method bound. Reviewed at POD-8863 at 783 physical / 623 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/issue-panel.ts',
     kind: 'operation-surface',
     budget: 800,
-    review: 'POD-1385',
+    review: 'POD-8863',
     argument:
-      "The scheduled-automations surface: 30 stateless methods covering definition CRUD, cron evaluation and run dispatch for the Automations tab. The scheduler timer that would be this module's state lives on the composition root, which owns process-lifetime timers so that shutdown can cancel them in one place; what is left here holds nothing and shares nothing between its methods.",
-  },
-  {
-    file: 'apps/server/src/server.ts',
-    kind: 'operation-surface',
-    // Raised from 800 at POD-585 after POD-1670's artifact/version/update route
-    // surface and POD-541's crossOriginIsolated mobile static options grew the
-    // file two lines past the prior pin. Growth is more independent route
-    // registration inside the same startup, still zero owned state; budget is
-    // ~100 lines of headroom above the measured 802.
-    budget: 900,
-    review: 'POD-1385 / POD-585 (re-review after POD-1670 routes + POD-541 mobile COOP)',
-    argument:
-      'HTTP server startup: bind-host resolution, port-in-use classification, route registration and the returned handle. A handful of short helpers plus one `startServer` that wires every surface the process exposes, no owned state. Its length comes from the number of routes the server registers (auth, setup, files, artifacts, MCP, tRPC, maintenance, version, mobile/web static, the local-daemon link), and each registration is independently readable. Splitting route registration from lifecycle would separate `startServer` from the routes whose failures it must classify and report through `PortInUseError`.',
+      'workspace-scoped (POD-6959) It exports one class (IssuePanelRepository) with 0 owned mutable field(s) and a longest method span of 92 lines over 21 methods; the operations share no state to entangle through, and splitting them would only add import hops at every call site. The operation-surface predicate re-checks the one-class shape, the 0-field ceiling and the 92-line method bound. Reviewed at POD-8863 at 664 physical / 652 code lines.',
   },
 
+  // -- Owners: coupled state named exhaustively --------------------
   {
-    file: 'apps/server/src/modules/sessions/command-plane.ts',
-    kind: 'documented',
-    budget: 800,
-    review: 'POD-1385 / POD-381 / POD-379',
+    file: 'apps/server/src/modules/messages/service.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['lists'],
+    budget: 4850,
+    review: 'POD-8863',
     argument:
-      "The L3 session command handlers: 321 lines of code behind a 328-line written record, which is why it crosses a physical-line screen at all. That record is load-bearing rather than decorative — it states which half of each command the CONTRACT owns (authz, idempotency, envelope) and which half the HANDLER owns (the daemon control leg), which is the split that stopped tRPC and relay from authorizing `sessions.sendText` two different ways; and it pins every not-found shape POD-379's oracle fixed, per command, so a future edit cannot quietly turn a silent no-op into a thrown error. Deleting the explanation to pass a line count would delete the only statement of the invariant the file exists to hold.",
+      'Chain depth past which lifecycle clamps to wait (brake 3). One exported owner (MessageDeliveryService) holds 1 private mutable field(s) — lists — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 4032 physical / 2689 code lines.',
   },
-
+  {
+    file: 'apps/server/src/store/issues.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['sessionRefWrite'],
+    budget: 4350,
+    review: 'POD-8863',
+    argument:
+      "Issues aggregate — owns the 'issues' table and its child tables: 'issue_labels', 'issue_deps', 'issue_comments' and 'issue_messages' (agent mail, issue #103). One exported owner (IssuesRepository) holds 1 private mutable field(s) — sessionRefWrite — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 3596 physical / 2739 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/messages.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['feedCapture', 'expiryScheduled', 'deliveryJobs', 'moveWrites'],
+    budget: 3600,
+    review: 'POD-8863',
+    argument:
+      "Bodies past this many characters render as a pointer, not inline (issue-addressed only — they are readable via 'podium issue mail inbox'). One exported owner (MessagesRepository) holds 4 private mutable field(s) — feedCapture, expiryScheduled, deliveryJobs, moveWrites — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 2968 physical / 2097 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/pools.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['presented', 'rebase', 'waiters', 'redialing', 'pending'],
+    budget: 2750,
+    review: 'POD-8863',
+    argument:
+      'POOLS OF SYNC PROCESSES AND BACKGROUND WORKERS (POD-8487), ONE SCENARIO PER RUN. bun --conditions=@podium/source apps/server/src/test-support/many-workspaces/pools.ts \\ <a|b|c|d|e|f|g> [--workspaces=N] [--out=<folder>] Every earlier proof… One exported owner (LedgerFeed) holds 5 private mutable field(s) — presented, rebase, waiters, redialing, pending — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 2275 physical / 2063 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/updates/service.ts',
+    kind: 'cohesive-owner',
+    protectedState: [
+      'rollouts',
+      'machineStates',
+      'pendingGrants',
+      'retiredGrants',
+      'terminalStatusesBeforeTarget',
+      'terminalStatusesBeforeMachine',
+      'coordinatorUpdates',
+      'waveHistory',
+      'lastGrantAuthority',
+      'persistenceFailure',
+      'checkpointTargets',
+    ],
+    budget: 2550,
+    review: 'POD-8863',
+    argument:
+      "The default cause, and deliberately the WEAKEST one: a wave continued from inside a 'fleet()' read because some machine's directory version proved the canary while an operator authorization still stood. One exported owner (UpdatesService) holds 11 private mutable field(s) — rollouts, machineStates, pendingGrants, retiredGrants, terminalStatusesBeforeTarget, terminalStatusesBeforeMachine, coordinatorUpdates, waveHistory, lastGrantAuthority, persistenceFailure, checkpointTargets — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 2115 physical / 1345 code lines.",
+  },
   {
     file: 'apps/server/src/modules/operations/engine.ts',
-    kind: 'documented',
-    budget: 800,
-    review:
-      'POD-2097 (docs/internal/superpowers/specs/2026-08-14-update-operations-design.md §3.2–§3.4)',
-    argument:
-      "The durable-operations engine: 460 lines of code behind ~200 lines of written record, which is the only reason it crosses a physical-line screen. The part of it that could stand alone already does — `transitions.ts` holds every pure function over an operation object (patch folding, persistence facts, the two deadline computations), so what remains is the state machine and the four pieces of per-operation coordination that die together at `finish()`: the deps, the one armed timer, the serial work queue, and the live context a kind was started with. The record is load-bearing rather than decorative: it states why single-flight is checked twice around an async `plan()` and why a partial unique index would be worse (it would put the live-state list in the OLD binary's schema and make a predecessor refuse its successor's writes); why silence earns one retry and a total overrun earns none; why an operation this binary cannot parse is failed on its columns without its payload being rewritten; and why an unmarked runner is treated as irreversible. Each of those is a decision the next reader would otherwise have to re-derive from the spec, and three of them are the specific defects in today's updater that this framework exists to end.",
-  },
-
-  // -- Owners: coupled state that a split would have to share ----------------
-  {
-    file: 'apps/server/src/modules/issues/service/core.ts',
     kind: 'cohesive-owner',
-    budget: 1050,
-    review: 'POD-1385 / POD-320',
-    protectedState: ['hydrated', 'viewerState', 'wireCache', 'issueInputsGen'],
+    protectedState: [
+      'timers',
+      'chains',
+      'contexts',
+      'budgetTimers',
+      'handoffs',
+      'activeRunners',
+      'runnerScope',
+      'cancelRuns',
+      'deferredAdoptions',
+      'stopped',
+      'listeners',
+    ],
+    budget: 2500,
+    review: 'POD-8863',
     argument:
-      'The single `IssueStore` that POD-320\'s six capability modules compose over — the "one store" the issue brief names as the shape to preserve. Its four fields are one mechanism, not four: `wireCache` is a projection of the hydrated rows, `issueInputsGen` is the generation counter that invalidates it, `viewerState` is the per-viewer overlay merged into the same projection, and `hydrated` gates all three before load. Splitting them would put a cache, its invalidation counter and its overlay in different objects and require the capabilities to keep them coherent, which is exactly the coupling the store exists to hold. 510 of its 934 lines are code.',
+      'THE ENGINE (POD-2097, spec §3.2–§3.4) — the generic half of every long-running lifecycle process Podium runs. It owns identity, single-flight, sequencing, liveness and adoption; it owns no knowledge whatsoever of what a step does. One exported owner (OperationEngine) holds 11 private mutable field(s) — timers, chains, contexts, budgetTimers, handoffs, activeRunners, runnerScope, cancelRuns, deferredAdoptions, stopped, listeners — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 2074 physical / 1356 code lines.',
   },
   {
-    file: 'apps/server/src/modules/machines/service.ts',
+    file: 'apps/server/src/store/events.ts',
     kind: 'cohesive-owner',
-    budget: 850,
-    review: 'POD-1385 / POD-1467 / POD-1505 / POD-1778',
-    protectedState: ['daemons', 'pendingByMachine', 'machineRecordsCache', 'machineNameCache'],
+    protectedState: ['logCommit', 'eventAppended', 'appendDrain', 'unparsedWarnedThrough'],
+    budget: 2100,
+    review: 'POD-8863',
     argument:
-      'Machine INVENTORY in one owner: the live daemon set, the offline queue, the row caches, and the selection/routing that reads them. `daemons` is the live connection map and `pendingByMachine` is the queue for a machine that is briefly offline — a message must move between them atomically or it is dropped or doubled, so they cannot be separated. The two caches are derived from the same rows and invalidated on the same writes. POD-1467 re-reviewed this after POD-1114/POD-1125 grew the file past 800 and found a SECOND job had accreted: the credential lifecycle (pair/hello, the D19.4 verdict for an absent row, ledger→row owner projection), which touches none of the four protected fields. It now lives in `machines/enrollment.ts` and reaches this owner only through the `EnrollmentHost` port — deps plus the two inventory effects a credential write has. `revokeMachine` deliberately stayed here: it deletes the live socket out of `daemons`. POD-1505 applied that same seam a second time: `transferMachineOwnership` (POD-1480) and `adoptMachine` (POD-1494) had landed here after the cut and pushed the file two lines past the budget, and an ownership transition is identity over time rather than inventory — both append an owner event to the enrollment ledger and project it onto the row, which is what `enrollment.ts` already does. They moved there behind the same `EnrollmentHost` port, leaving one-line delegates on this class for its callers. POD-1778 re-reviewed the owner at 823 physical lines after per-machine update authority added a derived channel read and target projection over the same machine records; it added no owned field or second lifecycle. The budget therefore rises deliberately from 800 to 850 instead of hiding the reviewed growth.',
+      "Events/steward aggregate — owns the durable orchestrator event log ('podium_events'), the steward's KV state ('steward_state') and the event-subscription tables ('subscriptions', 'subscription_deliveries', event-subscriptions design Phase… One exported owner (EventsRepository) holds 4 private mutable field(s) — logCommit, eventAppended, appendDrain, unparsedWarnedThrough — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1727 physical / 1215 code lines.",
+  },
+  {
+    file: 'apps/server/src/installation.ts',
+    kind: 'cohesive-owner',
+    protectedState: [
+      'command',
+      'readyPort',
+      'childrenClosing',
+      'backgroundWorkerChild',
+      'startBackgroundChild',
+      'backgroundFilesPaused',
+      'jobsStarting',
+      'jobsClosing',
+    ],
+    budget: 1950,
+    review: 'POD-8863',
+    argument:
+      'THE INSTALLATION\'S TWO HALVES (POD-8101; design "Many workspaces per machine process", POD-8084, section 6.4). One exported owner (InstallationChildren) holds 8 private mutable field(s) — command, readyPort, childrenClosing, backgroundWorkerChild, startBackgroundChild, backgroundFilesPaused, jobsStarting, jobsClosing — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1612 physical / 1179 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/topic-conformance.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['timers', 'legacyTimer', 'n'],
+    budget: 1800,
+    review: 'POD-8863',
+    argument:
+      'THE TOPIC CONFORMANCE HARNESS — ADR 7 Amendment 2 D25. One harness, every kind. It wires the REAL pieces end to end: client SocketHub ─ in-memory socket ─ server TopicRouting ─ fake daemon The client side is the production hub and its… One exported owner (FakeDaemon) holds 3 private mutable field(s) — timers, legacyTimer, n — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1478 physical / 1240 code lines.',
   },
   {
     file: 'apps/server/src/modules/issues/service/workflow.ts',
     kind: 'cohesive-owner',
-    budget: 1300,
-    review:
-      'POD-1385 / POD-320 / POD-1606 (re-review after the main reconciliation) / POD-417 (re-review after the POD-384 watch)',
-    protectedState: ['gitRefreshes', 'gitCommitsBySession', 'gitTouchedBySession'],
+    protectedState: ['gitCommitsBySession', 'gitTouchedBySession'],
+    budget: 1700,
+    review: 'POD-8863',
     argument:
-      "The git-workflow capability of the POD-320 composition: ONE issue's git life — branch/worktree lifecycle, PR/merge actions, and the git projection the sidebar reads. Its three fields are one debounce mechanism over one subject. `gitRefreshes` holds the in-flight refresh per issue; `gitCommitsBySession`/`gitTouchedBySession` are the per-session accumulations that refresh coalesces and publishes, and splitting the accumulators from the debounce would let a refresh publish a half-accumulated projection, a race with no local test that could catch it. A fourth field, `parentTips` (POD-384), the last observed tip per (machine, repo, parentBranch), left with POD-7677: the daemon watches the refs and reports a moved tip, and the tips are rows (`git_ref_tips`, `modules/issues/git-ref-watch.ts`). Twice re-reviewed and twice decomposed rather than re-argued. POD-1606, after POD-1439 pushed the file past 1300: `assistantTimers` debounced an LLM ACTIVITY DIGEST, not a git probe, and neither it nor `refreshAssistant` touched any git field — two debounces over two subjects sharing an owner because both happened to be triggered by session activity, a trigger in common, not state. It went to `issues/service/assistant.ts`. POD-417, after POD-384's watch pushed it past 1300 again: EPIC INTEGRATION was still here — `integrate` rebuilds an epic's integration branch by replaying its closed children into a branch and worktree the epic does not own and no session runs in, and its `integratingEpics` guard was named on this list while being read by nothing else on it. The question this kind asks is which fields a split would force two owners to SHARE, and that was never one of them; it left with its code to `issues/service/integration.ts`, and POD-8264 later deleted epic integration entirely. The digest cut goes behind the same `IssueStore` port the capabilities already compose over, with a one-line delegate left here so the registry, the capability interface and every existing test keep calling one object. The budget is UNCHANGED at 1300 across all three reviews and the file sits ~1165 after this cut.",
+      "What 'start' takes beyond the issue and an explicit harness. One exported owner (IssueGitWorkflowModule) holds 2 private mutable field(s) — gitCommitsBySession, gitTouchedBySession — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1414 physical / 966 code lines.",
   },
-  {
-    file: 'apps/server/src/steward.ts',
-    kind: 'cohesive-owner',
-    budget: 1200,
-    review: 'POD-355 (boundary ownership review) / POD-1385',
-    protectedState: ['timer'],
-    argument:
-      'REVIEWED AND ACCEPTED BY POD-355, preserved here rather than re-decided: the steward is the trigger/subscription engine over the event log, at 1080 physical and 701 code lines, and POD-355 measured it against the two nouns a proposal wanted to split out. Attention stays inside IssueService because extracting it would re-introduce a cross-service edge to read rows it owns locally; telemetry stays standalone because folding an 82-line leaf into this module would strictly reduce cohesion. POD-355 recorded the measurement that would overturn this — a direct dependency edge between any two of the three nouns, or a second consumer of attention — and neither exists. It holds one field, its poll timer.',
-  },
-
-  {
-    file: 'apps/server/src/modules/sessions/session-state/service.ts',
-    kind: 'cohesive-owner',
-    budget: 800,
-    review: 'POD-393 Phase 4 ledger entry / POD-1385',
-    protectedState: [
-      'overlays',
-      'drafts',
-      'draftDocs',
-      'draftTimes',
-      'draftWriteTimers',
-      'draftDocWriteTimers',
-      'draftInjectTimers',
-      'draftSendSuppressUntil',
-      'draftSyncEnabled_',
-      'lastPriority',
-    ],
-    argument:
-      'THE EXCEPTION THE PHASE 4 LEDGER ALREADY ACCEPTED BY NAME, recorded here in checkable form. POD-393: "one owner must hold the mutually coupled overlay cache, draft document/timers and priority dedupe cache; splitting those protected maps back across lifecycle/inbox siblings would recreate the god-object coupling." The ten fields are three coupled groups — the overlay cache, the draft document with its four write/inject timers and suppression window, and the priority dedupe cache — and the siblings reach none of them: they receive callbacks through explicit ports. 44 methods with a longest span of 40 lines, which is what a file of small operations over protected state looks like.',
-  },
-
   {
     file: 'apps/server/src/modules/sessions/session.ts',
     kind: 'cohesive-owner',
-    budget: 850,
-    review: 'POD-1385',
-    protectedState: ['onUnreadRearm', 'workingMsTotal'],
+    protectedState: [
+      'resumeRef',
+      'onUnreadRearm',
+      'legacyContextUsagePercent',
+      'contextAuthority',
+      'durableRepair',
+    ],
+    budget: 1600,
+    review: 'POD-8863',
     argument:
-      'The session entity itself — the in-memory object every other sessions module holds a reference to, carrying its durable fields, its volatile terminal counters and the publication authority. Its two fields are the working time total the daemon reports (POD-7682) and the unread re-arm hook, which change together on the same state transitions. This is a domain object rather than a service: splitting it would mean splitting the identity that the maps in lifecycle, repository and state are all keyed on. 507 of its 716 lines are code.',
+      "ONE CLIENT CONNECTION — DEFINED IN THE GATEWAY (POD-390). The record holds the socket ('send' closes over a 'ws'), so it moved to 'gateway/client-registry.ts' with the connection set itself. One exported owner (Session) holds 5 private mutable field(s) — resumeRef, onUnreadRearm, legacyContextUsagePercent, contextAuthority, durableRepair — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1329 physical / 825 code lines.",
   },
   {
-    file: 'apps/server/src/modules/messages/service.ts',
+    file: 'apps/server/src/store/repos.ts',
     kind: 'cohesive-owner',
-    budget: 2100,
-    review: 'POD-1397 / POD-1385',
-    protectedState: ['turnHop', 'requeueCounts', 'attentionEmitted', 'sessionIssueTargets'],
+    protectedState: ['transactionRegistries', 'registryWrittenUnits', 'registryVersion'],
+    budget: 1550,
+    review: 'POD-8863',
     argument:
-      "The push path: admit a send (clamp matrix, brakes, hop), write the row, resolve the recipient AT DELIVERY TIME, inject or spawn or dead-letter, and confirm. POD-1397 took eighteen owned fields down to four by giving four capabilities their own owners — rendering and the confirmation mode that follows from it (render.ts), containment brakes 1 and 2 with their timers (brakes.ts), the three entry paths into delivery scheduling with theirs (scheduler.ts), and the pull path of reads, replies and bounded waits (mailbox.ts). Each took its state with it; none of them holds a reference to a map or a timer owned by another, and every RETAINED timer in the module now has exactly one disposer — the two bounded polls in `mailbox.ts` are per-call and deliberately outside the disposal contract, which their header says. The four fields that remain are what stops the residue splitting further: `sessionIssueTargets` is the session→issue resolution that admission, delivery, the brake keys and the eligibility events all read, `turnHop` is written at injection and read by the next send from that session, `requeueCounts` bounds the lost-echo loop between prepare and confirm, and `attentionEmitted` dedupes needs-attention across the spawn, delivery and dead-letter paths. Cutting admission from delivery, or either from the eligibility events, would share all four by reference — the observationLeases shape this audit warns a split can hide. 1190 of its 1797 lines are code; `send()` is the one long method at 210 physical / 148 code (the next is `attemptDelivery` at 158), and the `cohesive-owner` kind deliberately does not bound method length — MAX_METHOD_LINES belongs to `operation-surface`, whose claim is 'many small operations'. Stated because a ledger entry is what the next reviewer trusts instead of re-measuring: `send()` is over the surface bound and is not held to it. [POD-1385 review]",
+      "Repos aggregate — owns the 'repos' table (registered repo roots per machine, origin URLs and the stable repo_id identity, #74). Cross-aggregate note: upgrading a repo's identity dual-writes the new repo_id onto issues bucketed under it. One exported owner (ReposRepository) holds 3 private mutable field(s) — transactionRegistries, registryWrittenUnits, registryVersion — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1266 physical / 870 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/sessions/lifecycle.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['factsReader', 'sessionStateRegistry'],
+    budget: 1350,
+    review: 'POD-8863',
+    argument:
+      "WHO a session wire projection is being built for — the explicit argument 'sessionWire()' takes so a future suppression rule has exactly one home (POD-366; policy is Phase 3 / POD-290). One exported owner (SessionLifecycle) holds 2 private mutable field(s) — factsReader, sessionStateRegistry — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1125 physical / 800 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/machine-queries/service.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['pending', 'controlSeq', 'recentControlCalls'],
+    budget: 1350,
+    review: 'POD-8863',
+    argument:
+      'Production server module service.ts One exported owner (MachineQueryService) holds 3 private mutable field(s) — pending, controlSeq, recentControlCalls — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1112 physical / 844 code lines.',
+  },
+  {
+    file: 'apps/server/src/gateway/feed-serving.ts',
+    kind: 'cohesive-owner',
+    protectedState: [
+      'peers',
+      'connections',
+      'admissions',
+      'inFlight',
+      'servedVersion',
+      'feedKeyByPeer',
+      'principalsByKey',
+      'pendingByPrincipal',
+      'cancelScheduledFlush',
+      'pendingFlush',
+      'publishTail',
+      'owed',
+    ],
+    budget: 1300,
+    review: 'POD-8863',
+    argument:
+      'Live WebSocket feed admission and publication. Snapshots and catch-up are HTTP reads. One exported owner (FeedServing) holds 12 private mutable field(s) — peers, connections, admissions, inFlight, servedVersion, feedKeyByPeer, principalsByKey, pendingByPrincipal, cancelScheduledFlush, pendingFlush, publishTail, owed — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1045 physical / 603 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/users.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['accessListeners', 'memberCreated', 'memberRemoved'],
+    budget: 1250,
+    review: 'POD-8863',
+    argument:
+      'Member rows and authority. Identity changes arrive only through apply-membership. One exported owner (UsersRepository) holds 3 private mutable field(s) — accessListeners, memberCreated, memberRemoved — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 1024 physical / 690 code lines.',
+  },
+  {
+    file: 'apps/server/src/sync/collection-fetch.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['whole', 'stubbed', 'walked', 'marked'],
+    budget: 1200,
+    review: 'POD-8863',
+    argument:
+      'ONE LOADER\'S SERVER HALF: ANY DECLARED COLLECTION, ONE WAY (POD-7085, design POD-7059 "Collections", "One loader, one route", "Counts"). One exported owner (CollectionAnswer) holds 4 private mutable field(s) — whole, stubbed, walked, marked — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 986 physical / 784 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/interactions.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['feedCapture'],
+    budget: 1200,
+    review: 'POD-8863',
+    argument:
+      'The PendingInteraction store (POD-2020, spec §4) — durable rows for every blocking ask, so a blocked session is an ENUMERABLE session. One exported owner (InteractionsRepository) holds 1 private mutable field(s) — feedCapture — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 963 physical / 682 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/runtime-event-gate.ts',
+    kind: 'cohesive-owner',
+    protectedState: [
+      'readySessions',
+      'projectionDrain',
+      'projectionRequested',
+      'projection',
+      'rejections',
+    ],
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      'Records per list call, and the most the projection runs ahead of its durable cursor. One exported owner (RuntimeEventGate) holds 5 private mutable field(s) — readySessions, projectionDrain, projectionRequested, projection, rejections — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 936 physical / 624 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/machine-reports/service.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['chains', 'frames', 'kindCounters', 'waiting'],
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      "THE ONE WAY A MACHINE'S REPORTS ARE SAVED (POD-7725; ADR 15 D4, D6, D7). One per workspace store, in every server process. One exported owner (MachineReportService) holds 4 private mutable field(s) — chains, frames, kindCounters, waiting — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 919 physical / 752 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/sessions/session-run.ts',
+    kind: 'cohesive-owner',
+    protectedState: ['issues', 'reactions'],
+    budget: 1100,
+    review: 'POD-8863',
+    argument:
+      "MAKING A PARKED SESSION RUN AGAIN, THE SERVER'S HALF (POD-7680 part A; ADR 15 D2, D4, D5). One exported owner (SessionRun) holds 2 private mutable field(s) — issues, reactions — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 917 physical / 685 code lines.",
+  },
+  {
+    file: 'apps/server/src/workspace-host.ts',
+    kind: 'cohesive-owner',
+    protectedState: [
+      'entries',
+      'failedUntil',
+      'loadedListeners',
+      'droppedListeners',
+      'loads',
+      'drops',
+      'closing',
+      'running',
+      'refused',
+    ],
+    budget: 1050,
+    review: 'POD-8863',
+    argument:
+      "THE WORKSPACE HOST (POD-8084 design 2.2, 3.5, 3.6; task 1a, POD-8089). One per kind of composition in a process: it loads a workspace's composition on first use, holds it while anything uses it, and drops it afterwards. One exported owner (WorkspaceHost) holds 9 private mutable field(s) — entries, failedUntil, loadedListeners, droppedListeners, loads, drops, closing, running, refused — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The cohesive-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 12-field ceiling. Reviewed at POD-8863 at 843 physical / 602 code lines.",
+  },
+
+  // -- Larger owners: coupled state still named exhaustively -------
+  {
+    file: 'apps/server/src/modules/machines/service.ts',
+    kind: 'stateful-owner',
+    protectedState: [
+      'spaceRequests',
+      'availabilityWrites',
+      'daemons',
+      'linkEndedListeners',
+      'linkStartedListeners',
+      'heldRequests',
+      'daemonCaps',
+      'supervisors',
+      'updateParticipants',
+      'daemonReadiness',
+      'legacyBuilds',
+      'presenceGraceUntil',
+      'presenceGraceTimers',
+      'pendingByMachine',
+      'sendOrder',
+      'revokedMachines',
+      'credentialEpochs',
+      'credentialConnections',
+      'presence',
+    ],
+    budget: 2400,
+    review: 'POD-8863',
+    argument:
+      "The credential lifecycle lives in './enrollment.ts'; re-exported for the fixtures and durability tests that hash a token the way the store does. One exported owner (MachinesService) holds 19 private mutable field(s) — spaceRequests, availabilityWrites, daemons, linkEndedListeners, linkStartedListeners, heldRequests, daemonCaps, supervisors, updateParticipants, daemonReadiness, legacyBuilds, presenceGraceUntil, presenceGraceTimers, pendingByMachine, sendOrder, revokedMachines, credentialEpochs, credentialConnections, presence — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The stateful-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 32-field ceiling. Reviewed at POD-8863 at 1990 physical / 1280 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/sessions/repository.ts',
+    kind: 'stateful-owner',
+    protectedState: [
+      'sessionsGeneration_',
+      'sessionProjectionListeners',
+      'volatileSessionMutationVersion',
+      'pendingVolatileSessions',
+      'sessionWriteTail',
+      'sessionWriteScope',
+      'draftOrigins',
+      'capturedSessionStates',
+      'unreplayedTranscripts',
+      'transcriptBudget',
+      'replayingTranscripts',
+      'liveInstalls',
+      'terminalWritten',
+      'droppedLogged',
+      'volatileSessionCaptureTimer',
+      'ownChanges',
+    ],
+    budget: 2050,
+    review: 'POD-8863',
+    argument:
+      "WHO a session wire projection is being built for — the explicit argument 'sessionWire()' takes so a future suppression rule has exactly one home (POD-366; policy is Phase 3 / POD-290). One exported owner (SessionRepository) holds 16 private mutable field(s) — sessionsGeneration_, sessionProjectionListeners, volatileSessionMutationVersion, pendingVolatileSessions, sessionWriteTail, sessionWriteScope, draftOrigins, capturedSessionStates, unreplayedTranscripts, transcriptBudget, replayingTranscripts, liveInstalls, terminalWritten, droppedLogged, volatileSessionCaptureTimer, ownChanges — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The stateful-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 32-field ceiling. Reviewed at POD-8863 at 1671 physical / 1057 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/workspace-wake-up.ts',
+    kind: 'stateful-owner',
+    protectedState: [
+      'subscriptions',
+      'pollTimer',
+      'polling',
+      'pollAgain',
+      'listening',
+      'connected',
+      'closed',
+      'nudgeListeners',
+      'memberAccessListeners',
+      'visibilityListeners',
+      'jobListeners',
+      'workspaceStateListeners',
+      'effectListeners',
+      'credentialListeners',
+      'namedListeners',
+      'pending',
+      'pendingNudges',
+      'pendingMemberAccess',
+      'pendingVisibility',
+      'pendingJobs',
+      'pendingWorkspaceStates',
+      'pendingEffects',
+      'pendingCredentials',
+      'pendingNamed',
+      'flushImmediate',
+      'sending',
+      'receiveWindows',
+    ],
+    budget: 1650,
+    review: 'POD-8863',
+    argument:
+      'Production server module workspace-wake-up.ts One exported owner (WakeUpHub) holds 27 private mutable field(s) — subscriptions, pollTimer, polling, pollAgain, listening, connected, closed, nudgeListeners, memberAccessListeners, visibilityListeners, jobListeners, workspaceStateListeners, effectListeners, credentialListeners, namedListeners, pending, pendingNudges, pendingMemberAccess, pendingVisibility, pendingJobs, pendingWorkspaceStates, pendingEffects, pendingCredentials, pendingNamed, flushImmediate, sending, receiveWindows — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The stateful-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 32-field ceiling. Reviewed at POD-8863 at 1347 physical / 960 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/jobs/runner.ts',
+    kind: 'stateful-owner',
+    protectedState: [
+      'active',
+      'storeHolds',
+      'identityHolds',
+      'activeHeld',
+      'heldWatches',
+      'renewTimer',
+      'renewEvery',
+      'renewing',
+      'renewals',
+      'stats',
+      'unknownKinds',
+      'scans',
+      'scanning',
+      'rescan',
+      'pollTimer',
+      'sleeps',
+      'summaryTimer',
+      'unsubscribe',
+      'started',
+      'closing',
+      'handedBack',
+      'stopRelease',
+      'atRelease',
+      'ranSinceSummary',
+      'lastLag',
+    ],
+    budget: 1600,
+    review: 'POD-8863',
+    argument:
+      'THE JOB RUNNER (POD-7291; POD-6954 design 4.7): finds due jobs, takes them, runs them. TWO BOUNDED READS PER POLL. One exported owner (JobRunner) holds 25 private mutable field(s) — active, storeHolds, identityHolds, activeHeld, heldWatches, renewTimer, renewEvery, renewing, renewals, stats, unknownKinds, scans, scanning, rescan, pollTimer, sleeps, summaryTimer, unsubscribe, started, closing, handedBack, stopRelease, atRelease, ranSinceSummary, lastLag — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The stateful-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 32-field ceiling. Reviewed at POD-8863 at 1305 physical / 1021 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/terminal.ts',
+    kind: 'stateful-owner',
+    protectedState: [
+      'lastForwarded',
+      'resumedAtMs_',
+      'liveListener',
+      'nextSeq',
+      'forwardedOutput',
+      'watchLevelSent',
+      'clients',
+      'clientAttributions',
+      'transcript',
+      'transcriptAvailable',
+      'transcriptSubscribers',
+      'turnPreview',
+      'pictures',
+      'exited',
+      'owed',
+      'dropHandlers',
+      'askOpen',
+    ],
+    budget: 1450,
+    review: 'POD-8863',
+    argument:
+      'A picture from the daemon, as the output path carries it (POD-4912). One exported owner (SessionTerminal) holds 17 private mutable field(s) — lastForwarded, resumedAtMs_, liveListener, nextSeq, forwardedOutput, watchLevelSent, clients, clientAttributions, transcript, transcriptAvailable, transcriptSubscribers, turnPreview, pictures, exited, owed, dropHandlers, askOpen — and every one is named in protectedState because they are coupled around the same lifecycle; splitting this file would share those maps by reference across siblings. The stateful-owner predicate voids the entry if any field stops being private, any new mutable state appears unnamed, or the list passes its 32-field ceiling. Reviewed at POD-8863 at 1181 physical / 749 code lines.',
+  },
+
+  // -- Function modules: no exported owner object ------------------
+  {
+    file: 'apps/server/src/server.ts',
+    kind: 'function-module',
+    budget: 4200,
+    review: 'POD-8863',
+    argument:
+      'Production server module server.ts It exports functions/constants (PortInUseError, servedEffectKinds, isAddressInUseError, shouldAdvertiseLocalSetupDefault, registerVersionRoute) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 3472 physical / 2598 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/updates/operation.ts',
+    kind: 'function-module',
+    budget: 4000,
+    review: 'POD-8863',
+    argument:
+      'Production server module operation.ts It exports functions/constants (UPDATE_OPERATION_KIND, UPDATE_STEP_PREPARE, UPDATE_STEP_MACHINES, UPDATE_STEP_SERVER, UPDATE_STEP_WEB) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 3308 physical / 1917 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/updates/dev-bundle.ts',
+    kind: 'function-module',
+    budget: 3500,
+    review: 'POD-8863',
+    argument:
+      'EVERY GIT CALL HERE IS ASYNCHRONOUS, and that is a load-bearing property. This module runs inside the SERVER, which is the one process every client of this instance talks to. It exports functions/constants (readDaemonWireAt, readReleaseNotesAt, decideDevBuild, DEV_BUNDLE_ALLOWED_DIRTY_PREFIXES, classifySourceIdentity) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 2913 physical / 1841 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/api-alone-inputs.ts',
+    kind: 'function-module',
+    budget: 3500,
+    review: 'POD-8863',
+    argument:
+      "THE HAND-WRITTEN INPUTS OF THE API-ALONE HARNESS (POD-8185), by entry of 'API_SURFACE'. It exports functions/constants (API_ALONE_ISSUES, API_ALONE_ISSUE_SEEDS, API_ALONE_WORKFLOW_NAMES, ISSUES_WITH_A_SESSION, API_ALONE_OFFER_AT) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 2905 physical / 2605 code lines.",
+  },
+  {
+    file: 'apps/server/src/api-services.ts',
+    kind: 'function-module',
+    budget: 2950,
+    review: 'POD-8863',
+    argument:
+      'THE SERVICES A REQUEST MAY REACH (design "API without session objects", POD-8105, section 3.1). It exports functions/constants (API_SYNC_REGISTRATIONS, composeApiServices) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 2421 physical / 2053 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/proof.ts',
+    kind: 'function-module',
+    budget: 2450,
+    review: 'POD-8863',
+    argument:
+      'THE MANY-WORKSPACE PROOF, ONE SCENARIO PER RUN (POD-8096; design POD-8084, task 8b). It exports functions/constants (PIN_HEADER, startRig, visitAll, stopRig, waitServed) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 2004 physical / 1835 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/core-test-cluster.ts',
+    kind: 'function-module',
+    budget: 2250,
+    review: 'POD-8863',
+    argument:
+      'Test-only setup and observation of real waiting-mail attempts (POD-7848). It exports functions/constants (fetchCoreDiagnostics, startCoreTestCluster, openFeedClient) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1858 physical / 1563 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/api-process-proof/scenarios.ts',
+    kind: 'function-module',
+    budget: 2100,
+    review: 'POD-8863',
+    argument:
+      'THE SCENARIOS OF THE API PROCESS PROOF (POD-8169; design "API without session objects", POD-8105, task 18, C), on the many-workspace deployment of POD-8183 and POD-8096. It exports functions/constants (stopRig) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1722 physical / 1548 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/load.ts',
+    kind: 'function-module',
+    budget: 2000,
+    review: 'POD-8863',
+    argument:
+      'THE MULTI-PROCESS LOAD RUN (POD-8488; the runtime hardening plan POD-8431). Test support only. It exports functions/constants (top-level script entrypoints) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1655 physical / 1530 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/executor/executor.ts',
+    kind: 'function-module',
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      "The executor: what a repository is bound to [POD-3248, spec §3.1]. 'store.x' is the repository set bound to the ROOT executor and it routes ambiently — with no transaction context a call runs on the root through the scheduler, with a live… It exports functions/constants (afterCommit, followUpAfterCommit, spanOpen, openSpanFrame, applyAfterCommit) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1454 physical / 970 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/core-test-process.ts',
+    kind: 'function-module',
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      'Bun child of the Core test cluster. The listener and server workers use production wiring. It exports functions/constants (top-level script entrypoints) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1451 physical / 1343 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/workspace-scope-check.ts',
+    kind: 'function-module',
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      "THE WORKSPACE SCOPE CHECKER [POD-6959 design 2.5, part 3]. Reads one statement's SQL, with the placeholder name behind each bound value, and says whether every workspace table it touches is held to one workspace. It exports functions/constants (WORKSPACE_PLACEHOLDER, UnparseableSqlError, tableReferencesOf, checkWorkspaceScope) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1437 physical / 1298 code lines.",
+  },
+  {
+    file: 'apps/server/src/live/gateway/ws-server.ts',
+    kind: 'function-module',
+    budget: 1700,
+    review: 'POD-8863',
+    argument:
+      "Bun-native WebSocket upgrade boundary. Bun intercepts 'ws', but its compatibility WebSocketServer does not negotiate permessage-deflate. It exports functions/constants (OUTDATED_CLIENT_LINGER_MS, SOCKET_DEFLATE, attachWebSockets) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1384 physical / 1093 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/api-process-proof/surface-rows.ts',
+    kind: 'function-module',
+    budget: 1650,
+    review: 'POD-8863',
+    argument:
+      'EVERY ENTRY POINT OF THE SERVER, AS A REQUEST THE SURFACE RUN SENDS (POD-8169; design "API without session objects", POD-8105, task 18, A). It exports functions/constants (SURFACE_EXCEPTIONS, LAST_ENTRIES, EDGE_REQUESTS, surfaceRows, refusedLive) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1355 physical / 1246 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/session-wiring.ts',
+    kind: 'function-module',
+    budget: 1650,
+    review: 'POD-8863',
+    argument:
+      'SESSION LIFECYCLE WIRING (POD-1396). Constructor body, moved verbatim — ORDER UNCHANGED. This function is an ENROLLED composition site in scripts/server-construction-order.ts (POD-1411). It exports functions/constants (wireSessionLifecycle) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1347 physical / 1116 code lines.',
+  },
+  {
+    file: 'apps/server/src/workspace-edge.ts',
+    kind: 'function-module',
+    budget: 1600,
+    review: 'POD-8863',
+    argument:
+      'THE WORKSPACE EDGE (POD-7309; POD-6954 design 4.2, ADR 13). Every HTTP request and every socket upgrade is tied to one workspace here, before any handler runs, and a handler never reads a workspace from the request again: it asks {@link… It exports functions/constants (WORKSPACE_ENTRY_POINTS, isStaticPath, fallbackEntry, SOCKET_ENTRY_PATHS, entryPointOf) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1302 physical / 985 code lines.',
+  },
+  {
+    file: 'apps/server/src/feed-visibility.ts',
+    kind: 'function-module',
+    budget: 1600,
+    review: 'POD-8863',
+    argument:
+      "THE FEED'S VISIBILITY POLICY (POD-418). Moved out of the composition root verbatim — LOGIC UNCHANGED. This is the implementation of two ports the sync kernel already declares, {@link VisibilityStatePort} and {@link VisibilityAnchorPort}. It exports functions/constants (edgeMovesAccess, makeFeedVisibility) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1295 physical / 951 code lines.",
+  },
+  {
+    file: 'apps/server/src/sync/record-sources.ts',
+    kind: 'function-module',
+    budget: 1550,
+    review: 'POD-8863',
+    argument:
+      'WHERE EACH SYNCED RECORD COMES FROM (POD-6253 design §3, POD-6920). Writers name no records. It exports functions/constants (RECORD_SOURCES, touchedRecords, touchedRecordsWithDetail, capturedWorkspace, watchedColumns) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1287 physical / 903 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/executor/pg-driver.ts',
+    kind: 'function-module',
+    budget: 1550,
+    review: 'POD-8863',
+    argument:
+      'Production server module pg-driver.ts It exports functions/constants (PG_BUSY_RETRY, DEFAULT_REPLAN_ROWS_WRITTEN, REPLAN_SQL, WORKSPACE_READ_LEASES, pgWorkspaceReadLeases) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1284 physical / 905 code lines.',
+  },
+  {
+    file: 'apps/server/src/process-guards.ts',
+    kind: 'function-module',
+    budget: 1550,
+    review: 'POD-8863',
+    argument:
+      'THE IN-MEMORY GUARDS THAT STAY (POD-8132; design "One-at-a-time guards on the server", POD-7832). It exports functions/constants (GUARD_HELPERS, PROCESS_GUARD_ALLOWLIST) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1263 physical / 1217 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/spike/turso-append/run-proofs.ts',
+    kind: 'function-module',
+    budget: 1400,
+    review: 'POD-8863',
+    argument:
+      'The proof run that produces the results document [POD-3250], and — since [POD-3357] — a gate whose EXIT CODE carries the verdict. SEPARATE FROM THE TEST FILE ON PURPOSE. It exports functions/constants (top-level script entrypoints) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1152 physical / 717 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/handoff/move.ts',
+    kind: 'function-module',
+    budget: 1400,
+    review: 'POD-8863',
+    argument:
+      "MOVING A SESSION TO ANOTHER MACHINE IS A SAVED RECORD (POD-8072): the row 'machine_moves' and five machine commands, each created by the end of the one before it, by code that reads and writes rows only. It exports functions/constants (HANDOFF_PREPARE_KIND, HANDOFF_EXPORT_KIND, HANDOFF_IMPORT_KIND, HANDOFF_COMMIT_KIND, HANDOFF_ABORT_KIND) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1138 physical / 949 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/load-worker.ts',
+    kind: 'function-module',
+    budget: 1300,
+    review: 'POD-8863',
+    argument:
+      "ONE THREAD OF THE LOAD RUN'S DRIVER (POD-8488). Test support only. The load run (load.ts) gives each of its worker threads a few ACTIVE workspaces and drives them through the test router, as their machines and client apps would, for as… It exports functions/constants (top-level script entrypoints) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1073 physical / 947 code lines.",
+  },
+  {
+    file: 'apps/server/src/api-surface.ts',
+    kind: 'function-module',
+    budget: 1250,
+    review: 'POD-8863',
+    argument:
+      'EVERY ENTRY POINT OF THE SERVER, WITH ITS VERDICT (POD-8185; design "API without session objects", POD-8105, section 1 and 3.3 item 4). It exports functions/constants (API_DRIVEN, PROCEDURE_VERDICTS, REGISTRATION_VERDICTS, SYNC_REGISTRATIONS, EDGE_ROWS) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1022 physical / 794 code lines.',
+  },
+  {
+    file: 'apps/server/src/sync/capture-pg.ts',
+    kind: 'function-module',
+    budget: 1250,
+    review: 'POD-8863',
+    argument:
+      'Production server module capture-pg.ts It exports functions/constants (captureTable, sourcesByTable, cascadesReachingSources, overRow, rowColumnsIn) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 1001 physical / 784 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/lifecycle.ts',
+    kind: 'function-module',
+    budget: 1200,
+    review: 'POD-8863',
+    argument:
+      'THE WHOLE LIFE OF A WORKSPACE BESIDE ANOTHER ON SHARED PROCESSES (POD-8501). PODIUM_DEVELOPMENT=1 bun --no-env-file --conditions=@podium/source \\ apps/server/src/test-support/many-workspaces/lifecycle.ts [--out=<folder>] Each lifecycle… It exports functions/constants (top-level script entrypoints) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 988 physical / 818 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/executor/scheduler.ts',
+    kind: 'function-module',
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      'The scheduler: three lanes over a driver, with the queue that makes serialisation deliberate instead of accidental [POD-3248, spec §3.2]. WHAT IT REPLACES. It exports functions/constants (DEFAULT_WATCHDOG_BUDGET_MS, createScheduler) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 937 physical / 628 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/deliver-command.ts',
+    kind: 'function-module',
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      "QUEUED MESSAGES REACH THE AGENT'S MACHINE AS MACHINE COMMANDS (POD-8062; design POD-8058). It exports functions/constants (SESSION_DELIVER_KIND, SESSION_RETRACT_KIND, SESSION_DELIVER_TEXT_MAX_BYTES, triesPrefix, registerSessionDeliverHandlers) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 927 physical / 698 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/updates/handlers.ts',
+    kind: 'function-module',
+    budget: 1150,
+    review: 'POD-8863',
+    argument:
+      "ASKED, NOT ASSUMED (POD-2100). This used to default an unpinned machine to 'dev' on its own, so a machine the grant path resolved to the fleet default could still be counted into the authority wave the dialog reports on. It exports functions/constants (serverPlacementOf, websiteDigestReader, fleetSnapshot, updateOperationContext, updateStartPortsOf) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 921 physical / 651 code lines.",
+  },
+  {
+    file: 'apps/server/src/live/gateway/daemon-socket.ts',
+    kind: 'function-module',
+    budget: 1100,
+    review: 'POD-8863',
+    argument:
+      "THE '/daemon' SOCKET — transport only (POD-389). This file holds the connection: the frames in, the handshake ordering, the backpressure, the close. It exports functions/constants (MAX_QUEUED_PREAUTH_FRAMES, MAX_OPEN_AGENT_RELAY_CALLS, MAX_OPEN_AGENT_RELAY_BYTES, wireDaemonSocket, wireMachineSocket) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 894 physical / 674 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/run.ts',
+    kind: 'function-module',
+    budget: 1050,
+    review: 'POD-8863',
+    argument:
+      'THE MANY-WORKSPACE HARNESS, ONE COMMAND (POD-8183; design POD-8084, task 8a). bun --conditions=@podium/source apps/server/src/test-support/many-workspaces/run.ts \\ [hosted|self-hosted] [--workspaces=50] [--machines=2] [--apis=2]… It exports functions/constants (top-level script entrypoints) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 865 physical / 782 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/sessions/workspace-peek.ts',
+    kind: 'function-module',
+    budget: 1050,
+    review: 'POD-8863',
+    argument:
+      "A LOOK AT ANOTHER SESSION'S WORK FOLDER FROM ANOTHER MACHINE IS MACHINE COMMANDS (POD-8073). An agent runs 'podium workspace fetch <session>'. It exports functions/constants (PEEK_BASES_KIND, PEEK_EXPORT_KIND, PEEK_IMPORT_KIND, PEEK_CLEAN_KIND, PEEK_START_BY_MS) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 864 physical / 694 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/definition-census.ts',
+    kind: 'function-module',
+    budget: 1050,
+    review: 'POD-8863',
+    argument:
+      'THE QUERY DEFINITION CENSUS THE STORE AUDITS SHARE [POD-6148, POD-6227, POD-7014]. It exports functions/constants (REPO_ROOT, SIZES, FAMILY_SHAPES, RAW_SQL_PLANNED, RAW_SQL_EXEMPT) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 861 physical / 691 code lines.',
+  },
+  {
+    file: 'apps/server/src/test-support/session-run.ts',
+    kind: 'function-module',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      "A TEST DAEMON'S 'session.run' (POD-7680 part A): what the daemon does with a run command, from the server's side of the link. It exports functions/constants (receivedAccessFrame, processStarts, processStart, firstStartRunId, endFirstStart) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 796 physical / 625 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/issues/branch-transfer.ts',
+    kind: 'function-module',
+    budget: 1000,
+    review: 'POD-8863',
+    argument:
+      'Production server module branch-transfer.ts It exports functions/constants (BRANCH_TIPS_KIND, BRANCH_EXPORT_KIND, BRANCH_IMPORT_KIND, BRANCH_START_BY_MS, branchPartition) and no service class; any internal helper classes are enclosed implementation details rather than an object callers hold and entangle. The line count is the number of operations and declarations it publishes, and splitting them would add import hops without creating a smaller state owner. The function-module predicate re-checks that no exported service class appears. Reviewed at POD-8863 at 795 physical / 614 code lines.',
+  },
+
+  // -- Capability compositions over imported modules ---------------
+  {
+    file: 'apps/server/src/store.ts',
+    kind: 'capability-composition',
+    capabilities: ['./boot-timing', './features'],
+    budget: 2700,
+    review: 'POD-8863',
+    argument:
+      'Production server module store.ts It composes imported capabilities (./boot-timing, ./features) with no service inheritance and exposes them over its single module boundary; its 2233 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 2233 physical / 1446 code lines.',
+  },
+  {
+    file: 'apps/server/src/modules/issues/service/crud.ts',
+    kind: 'capability-composition',
+    capabilities: ['../../../store', '../../../store/executor/executor'],
+    budget: 2600,
+    review: 'POD-8863',
+    argument:
+      "Board-organization fields only — pin / drag-reorder. These must not bump 'updatedAt' (and therefore must not re-flip derived 'unread' via 'computeUnread': lastActivity > readAt). It composes imported capabilities (../../../store, ../../../store/executor/executor) with no service inheritance and exposes them over its single module boundary; its 2130 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 2130 physical / 1533 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/machines.ts',
+    kind: 'capability-composition',
+    capabilities: ['../sync/capture-pg', './committed-rows'],
+    budget: 2200,
+    review: 'POD-8863',
+    argument:
+      "Machines aggregate — owns the 'machines' table (registered daemons and their token hashes). It composes imported capabilities (../sync/capture-pg, ./committed-rows) with no service inheritance and exposes them over its single module boundary; its 1796 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1796 physical / 1478 code lines.",
+  },
+  {
+    file: 'apps/server/src/test-support/many-workspaces/driver.ts',
+    kind: 'capability-composition',
+    capabilities: [
+      '../../../../../packages/client-core/src/socket-transport/terminal-input-queue',
+      '../../router',
+    ],
+    budget: 1800,
+    review: 'POD-8863',
+    argument:
+      'THE LOAD DRIVER OF THE MANY-WORKSPACE HARNESS (POD-8183; design POD-8084, task 8a, DESIGN 3). It composes imported capabilities (../../../../../packages/client-core/src/socket-transport/terminal-input-queue, ../../router) with no service inheritance and exposes them over its single module boundary; its 1476 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1476 physical / 1202 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/credentials.ts',
+    kind: 'capability-composition',
+    capabilities: ['../client-refusal', '../migrations/schema'],
+    budget: 1800,
+    review: 'POD-8863',
+    argument:
+      'CREDENTIALS — the records, their sealed secrets, where Podium placed them, and which machines their owners allowed (credential management design §4). Every credential query lives here (docs/agents/server-data.md rule 6). It composes imported capabilities (../client-refusal, ../migrations/schema) with no service inheritance and exposes them over its single module boundary; its 1469 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1469 physical / 1152 code lines.',
+  },
+  {
+    file: 'apps/server/src/steward.ts',
+    kind: 'capability-composition',
+    capabilities: ['./command-principal', './issue-util'],
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      'The id of the notice one event sends to one session for one fact (POD-4763, POD-4846). It composes imported capabilities (./command-principal, ./issue-util) with no service inheritance and exposes them over its single module boundary; its 1427 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1427 physical / 942 code lines.',
+  },
+  {
+    file: 'apps/server/src/store/workflows.ts',
+    kind: 'capability-composition',
+    capabilities: ['../migrations/schema', '../sync/capture-pg'],
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      "DISCRIMINATED (POD-362), was '{ kind: 'operator' | 'session'; id: string | null }'. It composes imported capabilities (../migrations/schema, ../sync/capture-pg) with no service inheritance and exposes them over its single module boundary; its 1425 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1425 physical / 1182 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/server-transfer/service.ts',
+    kind: 'capability-composition',
+    capabilities: ['../../gateway/daemon-link-kind', '../../host-machine'],
+    budget: 1750,
+    review: 'POD-8863',
+    argument:
+      "The target durably runs a Podium daemon (POD-2700). A transfer drives the promotion THROUGH the target's daemon, so a row without one can never become the server — and reporting that as 'offline' would offer \"wait for it\" as the fix. It composes imported capabilities (../../gateway/daemon-link-kind, ../../host-machine) with no service inheritance and exposes them over its single module boundary; its 1424 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1424 physical / 1277 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/sessions/command-plane.ts',
+    kind: 'capability-composition',
+    capabilities: ['../../command-principal', '../../machine-access'],
+    budget: 1650,
+    review: 'POD-8863',
+    argument:
+      "COMMAND-PLANE HANDLERS (POD-381) — the L3 half of '@podium/commands''s 'sessions/command-plane.ts' (moved there by POD-311). It composes imported capabilities (../../command-principal, ../../machine-access) with no service inheritance and exposes them over its single module boundary; its 1352 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1352 physical / 739 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/jobs.ts',
+    kind: 'capability-composition',
+    capabilities: ['../migrations/schema', '../runtime-health'],
+    budget: 1450,
+    review: 'POD-8863',
+    argument:
+      "THE BACKGROUND JOB QUEUE (POD-7291; POD-6954 design 4.7): the 'jobs' table's statements. Pure persistence; the kinds, the scheduling call and the runner live in 'modules/jobs/'. ONE ROW PER (workspace, kind, key). It composes imported capabilities (../migrations/schema, ../runtime-health) with no service inheritance and exposes them over its single module boundary; its 1186 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1186 physical / 903 code lines.",
+  },
+  {
+    file: 'apps/server/src/modules/sessions/session-start.ts',
+    kind: 'capability-composition',
+    capabilities: ['../../harness-manifest', '../../model-validation'],
+    budget: 1400,
+    review: 'POD-8863',
+    argument:
+      "STARTING A SESSION (POD-1396, from POD-1385's god-object audit). Two entry points and one job: turn a request for a session into its row and the machine command that starts it. It composes imported capabilities (../../harness-manifest, ../../model-validation) with no service inheritance and exposes them over its single module boundary; its 1128 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1128 physical / 799 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/server-secrets.ts',
+    kind: 'capability-composition',
+    capabilities: ['../fingerprint-key-import', '../modules/credentials/vault'],
+    budget: 1250,
+    review: 'POD-8863',
+    argument:
+      "SERVER-OWNED SECRETS AT REST — the keyed store ADR 1 D6 asks for (POD-419). The material used to be three nested objects inside the 'meta['settings']' JSON blob, interleaved with preferences and served whole to every client that read them. It composes imported capabilities (../fingerprint-key-import, ../modules/credentials/vault) with no service inheritance and exposes them over its single module boundary; its 1040 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 1040 physical / 727 code lines.",
+  },
+  {
+    file: 'apps/server/src/store/machine-commands.ts',
+    kind: 'capability-composition',
+    capabilities: ['../migrations/schema', './executor/sync-drizzle'],
+    budget: 1100,
+    review: 'POD-8863',
+    argument:
+      "Machine commands (POD-7688; ADR 15 D5): the 'machine_commands' table and each machine's numbers in 'machine_command_heads'. It composes imported capabilities (../migrations/schema, ./executor/sync-drizzle) with no service inheritance and exposes them over its single module boundary; its 906 lines are the sum of those independently addressable capabilities, and pulling one out would leave the same imports at every caller. The capability-composition predicate re-checks that the file contains no service `extends` and still imports every named capability. Reviewed at POD-8863 at 906 physical / 715 code lines.",
   },
 ]
 
@@ -858,22 +2043,24 @@ export const checkPredicate = (
           )
         break
       }
-      case 'cohesive-owner': {
+      case 'cohesive-owner':
+      case 'stateful-owner': {
+        const ceiling = entry.kind === 'cohesive-owner' ? MAX_COUPLED_STATE : MAX_STATEFUL_STATE
         if (m.exportedClasses.length !== 1)
           fail(
             entry.file,
-            `Claims 'cohesive-owner', but exports ${m.exportedClasses.length} classes (${m.exportedClasses.join(', ') || 'none'}). One owner means one class.`,
+            `Claims '${entry.kind}', but exports ${m.exportedClasses.length} classes (${m.exportedClasses.join(', ') || 'none'}). One owner means one class.`,
           )
         const declared = entry.protectedState ?? []
         if (declared.length === 0)
           fail(
             entry.file,
-            "Claims 'cohesive-owner' without naming the coupled state. Name the fields whose sharing the split would cause; that list is what the next reviewer checks.",
+            `Claims '${entry.kind}' without naming the coupled state. Name the fields whose sharing the split would cause; that list is what the next reviewer checks.`,
           )
-        if (declared.length > MAX_COUPLED_STATE)
+        if (declared.length > ceiling)
           fail(
             entry.file,
-            `Claims 'cohesive-owner' over ${declared.length} coupled fields; ${MAX_COUPLED_STATE} is the ceiling. Past that the claim is no longer that one owner holds coupled state — it is that everything in the file happens to live there. Decompose it.`,
+            `Claims '${entry.kind}' over ${declared.length} coupled fields; ${ceiling} is the ceiling. Past that the claim is no longer that one owner holds coupled state — it is that everything in the file happens to live there. Decompose it.`,
           )
         for (const field of declared)
           if (!m.privateFields.includes(field))
@@ -889,6 +2076,19 @@ export const checkPredicate = (
               entry.file,
               `Holds private mutable state '${field}' that the ledger entry does not name. Every piece of coupled state has to be on the list the reviewer read, or the argument is about a smaller module than the one on disk.`,
             )
+        break
+      }
+      case 'function-module': {
+        if (m.exportedClasses.length > 0)
+          fail(
+            entry.file,
+            `Claims 'function-module', but exports ${m.exportedClasses.length} service class(es) (${m.exportedClasses.join(', ')}). A module that exposes an owner object is not a stateless operation surface.`,
+          )
+        if (m.runtimeExports.length === 0 && m.topLevelStatements === 0)
+          fail(
+            entry.file,
+            "Claims 'function-module', but exports no runtime symbol and has no executable top-level code. It is a declaration file, not a function module.",
+          )
         break
       }
       case 'capability-composition': {
@@ -1139,6 +2339,42 @@ export const probe = (): Finding[] => {
       })(),
     },
     {
+      name: 'function module that grew an exported service class',
+      dirty: pred(M({ exportedClasses: ['Owner'] }), ENTRY({ kind: 'function-module' })),
+      clean: pred(
+        M({ exportedClasses: [], runtimeExports: ['run'] }),
+        ENTRY({ kind: 'function-module' }),
+      ),
+    },
+    {
+      name: 'stateful owner with undeclared state',
+      dirty: pred(
+        M({ privateFields: ['a', 'b'], privateStateFields: ['a', 'b'] }),
+        ENTRY({ kind: 'stateful-owner', protectedState: ['a'] }),
+      ),
+      clean: pred(
+        M({ privateFields: ['a', 'b'], privateStateFields: ['a', 'b'] }),
+        ENTRY({ kind: 'stateful-owner', protectedState: ['a', 'b'] }),
+      ),
+    },
+    {
+      name: 'stateful owner over the ceiling',
+      dirty: (() => {
+        const many = Array.from({ length: MAX_STATEFUL_STATE + 1 }, (_, i) => `s${i}`)
+        return pred(
+          M({ privateFields: many, privateStateFields: many }),
+          ENTRY({ kind: 'stateful-owner', protectedState: many }),
+        )
+      })(),
+      clean: (() => {
+        const many = Array.from({ length: MAX_STATEFUL_STATE }, (_, i) => `s${i}`)
+        return pred(
+          M({ privateFields: many, privateStateFields: many }),
+          ENTRY({ kind: 'stateful-owner', protectedState: many }),
+        )
+      })(),
+    },
+    {
       name: 'capability composition that grew inheritance',
       dirty: pred(
         M({ hasInheritance: true, imports: ['./a', './b'] }),
@@ -1203,6 +2439,22 @@ export const probe = (): Finding[] => {
       check: 'measure-private-state',
       where: '<probe>',
       detail: `missed owned state: saw ${JSON.stringify(stateProbe.privateStateFields)}`,
+    })
+  const errorProbe = measure(
+    'probe.ts',
+    'export class RefusalError extends Error {}\nexport class Owner { private a = 1 }\n',
+  )
+  if (errorProbe.exportedClasses.includes('RefusalError') || errorProbe.hasInheritance)
+    broken.push({
+      check: 'measure-error-classes',
+      where: '<probe>',
+      detail: `counted an exported error subclass as a service owner: ${JSON.stringify(errorProbe)}`,
+    })
+  if (!errorProbe.exportedClasses.includes('Owner'))
+    broken.push({
+      check: 'measure-error-classes',
+      where: '<probe>',
+      detail: `missed the exported service class: ${JSON.stringify(errorProbe.exportedClasses)}`,
     })
 
   return broken

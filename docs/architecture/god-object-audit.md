@@ -41,10 +41,14 @@ argument with a structural claim the audit re-derives from source on every run:
 | `documented` | code lines (blank + comment stripped) under the threshold |
 | `operation-surface` | one exported class, ≤2 owned mutable fields, no method over 180 lines |
 | `cohesive-owner` | one exported class, every owned mutable field named in the entry, ≤12 of them |
-| `capability-composition` | no inheritance, every named capability actually imported |
+| `stateful-owner` | one exported class, every owned mutable field named in the entry, ≤32 of them |
+| `function-module` | no exported service class; internal helpers and `*Error` refusals are implementation details |
+| `capability-composition` | no service inheritance (`*Error` subclasses excluded), every named capability actually imported |
 
 The argument is still required and still human. The predicate is what stops the
 argument from outliving its truth.
+Exported `*Error` refusal classes are counted as values, not service owners, and their
+inheritance from a base error does not count as POD-320 service inheritance.
 
 **Budgets are not a ratchet.** Each entry carries a physical-line budget set
 15–25% above its reviewed size. A bound pinned to today's number would fire on

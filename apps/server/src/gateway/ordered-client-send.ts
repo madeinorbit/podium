@@ -51,75 +51,21 @@ import {
   recordFeedDelivery,
 } from './feed-delivery-health'
 import type { PlaneSink } from './plane-liveness'
+import { sharedBudget } from './send-budget'
+import { type SendSequenceSource, SequenceBinary } from './send-sequence'
+
+export {
+  OrderedSendBudget,
+  WORKSPACE_SEND_BUDGET_SHARE,
+  WorkspaceSendBudget,
+  workspaceSendBudget,
+} from './send-budget'
+export { type SendSequenceSource, SequenceBinary } from './send-sequence'
+
 import { type SendSocket, shouldCompressWebSocketFrame } from './ws-send'
 
 const log = createLogger('server:gateway')
 type Message = Parameters<PlaneSink['send']>[0]
-
-/** Shared queued-byte accounting for all client traffic, without compression jobs. */
-export class OrderedSendBudget {
-  bytes = 0
-  private readonly listeners = new Set<() => void>()
-  constructor(readonly maxBytes = 256 * 1024 * 1024) {}
-  reserve(bytes: number): boolean {
-    if (this.bytes + bytes > this.maxBytes) return false
-    this.bytes += bytes
-    return true
-  }
-  release(bytes: number): void {
-    this.bytes -= bytes
-    for (const listener of [...this.listeners]) listener()
-  }
-  onRelease(listener: () => void): () => void {
-    this.listeners.add(listener)
-    return () => this.listeners.delete(listener)
-  }
-}
-const sharedBudget = new OrderedSendBudget()
-
-/**
- * ONE WORKSPACE'S SHARE OF THE PROCESS'S BUDGET (POD-8093): at most `share` bytes of the
- * process's queued client bytes. A reliable frame that cannot reserve because its workspace is
- * over its share ends its socket, as a full process budget does; the sockets of other
- * workspaces are not ended for it. Its releases wake every waiter of the process budget.
- */
-export class WorkspaceSendBudget extends OrderedSendBudget {
-  constructor(
-    private readonly whole: OrderedSendBudget,
-    share: number,
-  ) {
-    super(share)
-  }
-  override reserve(bytes: number): boolean {
-    if (this.bytes + bytes > this.maxBytes) return false
-    if (!this.whole.reserve(bytes)) return false
-    this.bytes += bytes
-    return true
-  }
-  override release(bytes: number): void {
-    this.bytes -= bytes
-    this.whole.release(bytes)
-  }
-  override onRelease(listener: () => void): () => void {
-    return this.whole.onRelease(listener)
-  }
-}
-
-/** The part of the process budget one workspace may hold, of several in a process. */
-export const WORKSPACE_SEND_BUDGET_SHARE = 0.25
-
-/**
- * The budget a workspace's client sockets reserve from (POD-8093): a quarter of the process's,
- * or the whole of it for a self-hosted server's one workspace.
- */
-export function workspaceSendBudget(
-  wholeBudget: boolean,
-  whole: OrderedSendBudget = sharedBudget,
-): OrderedSendBudget {
-  return wholeBudget
-    ? whole
-    : new WorkspaceSendBudget(whole, Math.floor(whole.maxBytes * WORKSPACE_SEND_BUDGET_SHARE))
-}
 
 export type SendFailureReason =
   | 'send-not-accepted'
@@ -133,21 +79,6 @@ export type SendFailureReason =
   | 'binary-unsupported'
 
 export type SendOutcome = { ok: true } | { ok: false; reason: SendFailureReason }
-
-/**
- * An already-framed BINARY message inside a pulled sequence (POD-4912): a
- * viewer's catch-up is a picture and a tail of binary PTY envelopes, served in
- * order with the JSON around them. Written with the socket's `sendBinary`.
- */
-export class SequenceBinary {
-  constructor(readonly bytes: Uint8Array) {}
-}
-
-/** A lazy producer of ordered messages: asked for the next one only when the
- * pump has room to prepare it. `undefined` ends the sequence. */
-export interface SendSequenceSource<M extends Message = Message> {
-  next(): M | SequenceBinary | undefined
-}
 
 export interface OrderedSendTimers {
   setTimeout(fn: () => void, ms: number): unknown

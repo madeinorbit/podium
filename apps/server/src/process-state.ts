@@ -306,7 +306,7 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the refusal code of an answer; goes with the answer',
   ),
   nothing(
-    `${S}gateway/ordered-client-send.ts`,
+    `${S}gateway/send-budget.ts`,
     'sharedBudget',
     'none: one byte count',
     "the queued client bytes of the process; a workspace's sockets reserve at most a quarter through their composition's budget (POD-8093)",
