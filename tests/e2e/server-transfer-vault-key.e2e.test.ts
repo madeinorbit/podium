@@ -34,6 +34,7 @@ import { asMachineId, firstAdminMemberId, primeFirstAdminMember, type UserId } f
 import { wireSchemaDigest } from '@podium/protocol'
 import { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { saveConfig } from '@podium/runtime/config'
+import { readWrappedInstallDataKey } from '@podium/runtime/install-vault'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fileKeyProvider, readWrappedDataKey } from '@podium/runtime/vault-key'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -267,6 +268,9 @@ async function openSource(): Promise<{ source: SessionStore; owner: UserId }> {
       assignment: { server: false, agentExecution: true },
     })
   })
+  // Production's writer seals the install secrets at boot (POD-8454), creating the
+  // install vault's own data key; the move hands both vaults' keys over.
+  await source.database.sealInstallSecrets()
   return { source, owner }
 }
 
@@ -309,7 +313,14 @@ async function moveServer(source: SessionStore, options: { loseCommitAnswerOf?: 
     targetState: target,
     targetStateResolver: () => target,
     targetLinkKind: () => 'encrypted',
-    vault: source.vault,
+    // The same two-vault adapter installation-services.ts supplies: the install's
+    // secrets have their own data key (POD-8454), which the transfer also hands over.
+    vault: {
+      state: () => source.vault.state(),
+      loadedStatus: () => source.vault.loadedStatus(),
+      exportDataKey: () => source.vault.exportDataKey(),
+      exportInstallDataKey: () => source.database.installSecrets.installVault.exportDataKey(),
+    },
     localPromotedTransfer: () => undefined,
     sourceHealthy: () => source.checkpointForTransfer(),
     checkpoint: () => source.checkpointForTransfer(),
@@ -368,6 +379,11 @@ describe('server transfer moves the vault key', () => {
     expect(await sealCredentialSecret(source, credential, SECRET, 0)).toBe(1)
     const dataKey = source.vault.exportDataKey()
     if (!dataKey) throw new Error('the source vault has no data key')
+    const sourceInstallVault = source.database.installSecrets.installVault
+    const installDataKey = sourceInstallVault.exportDataKey()
+    if (!installDataKey) throw new Error('the source install vault has no data key')
+    expect(sourceInstallVault.state()).toBe('ready')
+    const sourceIdentity = await source.database.installationIdentity()
     expect(statSync(sourceKeyPath).isFile()).toBe(true)
 
     const outcome = await moveServer(source)
@@ -386,6 +402,19 @@ describe('server transfer moves the vault key', () => {
       expect(
         (installed.prepare('SELECT count(*) AS n FROM vault_key').get() as { n: number }).n,
       ).toBe(1)
+      const installRow = readWrappedInstallDataKey(installed)
+      expect(installRow).not.toBeNull()
+      if (!installRow) throw new Error('the target has no wrapped install data key')
+      expect(installRow.keyId).toBe(targetProvider.keyId)
+      expect(
+        (installed.prepare('SELECT count(*) AS n FROM install_vault_key').get() as { n: number }).n,
+      ).toBe(1)
+      const unwrappedInstall = await targetProvider.unwrap(installRow.wrapped)
+      try {
+        expect(unwrappedInstall.equals(installDataKey)).toBe(true)
+      } finally {
+        unwrappedInstall.fill(0)
+      }
     } finally {
       installed.close()
     }
@@ -398,6 +427,11 @@ describe('server transfer moves the vault key', () => {
     )
     try {
       expect(target.vault.state()).toBe('ready')
+      expect(target.database.installSecrets.installVault.state()).toBe('ready')
+      expect(await target.database.installationIdentity()).toEqual({
+        ...sourceIdentity,
+        generation: sourceIdentity.generation + 1,
+      })
       expect(
         await withSecret(target, credential.id, async (secret) => secret.toString('utf8')),
       ).toBe(SECRET)
@@ -425,22 +459,32 @@ describe('server transfer moves the vault key', () => {
     expect(logsHolding(canary)).toBe(1)
     expect(records.length).toBeGreaterThan(1)
 
-    // ...and the data key in none of them.
-    for (const dir of Object.values(places)) expect(filesHolding(dir, dataKey)).toEqual([])
+    // ...and neither the workspace nor the install data key in any of them.
+    for (const dir of Object.values(places)) {
+      expect(filesHolding(dir, dataKey)).toEqual([])
+      expect(filesHolding(dir, installDataKey)).toEqual([])
+    }
     expect(logsHolding(dataKey)).toBe(0)
+    expect(logsHolding(installDataKey)).toBe(0)
     dataKey.fill(0)
+    installDataKey.fill(0)
   }, 120_000)
 
-  it('moves an empty vault; the target makes its own data key at its first seal', async () => {
+  it('moves an empty workspace vault; the target makes its own data key at its first seal', async () => {
     useFreshMachines()
     const { source, owner } = await openSource()
     expect(source.vault.state()).toBe('empty')
+    expect(source.database.installSecrets.installVault.state()).toBe('ready')
+    const sourceIdentity = await source.database.installationIdentity()
 
     const outcome = await moveServer(source)
     expect(outcome, JSON.stringify(outcome.error)).toMatchObject({ ok: true, state: 'committed' })
     expectOthersOnTheNewServer(outcome.daemons)
     await source.close()
-    expect(existsSync(targetKeyPath)).toBe(false)
+    // The install vault's key moved, so the target has its own outside key file;
+    // the workspace vault is still empty until its first seal.
+    expect(statSync(targetKeyPath).mode & 0o777).toBe(0o600)
+    const targetProvider = await fileKeyProvider(targetKeyPath)
 
     const target = await SessionStore.open(
       join(targetRoot, 'podium.db'),
@@ -451,6 +495,11 @@ describe('server transfer moves the vault key', () => {
     )
     try {
       expect(target.vault.state()).toBe('empty')
+      expect(target.database.installSecrets.installVault.state()).toBe('ready')
+      expect(await target.database.installationIdentity()).toEqual({
+        ...sourceIdentity,
+        generation: sourceIdentity.generation + 1,
+      })
       const credential = await target.credentials.insert({
         ownerUserId: owner,
         label: 'Added after the move',
@@ -459,7 +508,7 @@ describe('server transfer moves the vault key', () => {
       expect(await sealCredentialSecret(target, credential, `${SECRET}-new`, 0)).toBe(1)
       expect(target.vault.state()).toBe('ready')
       expect(statSync(targetKeyPath).mode & 0o777).toBe(0o600)
-      expect((await target.vault.status()).keyId).toBe((await fileKeyProvider(targetKeyPath)).keyId)
+      expect((await target.vault.status()).keyId).toBe(targetProvider.keyId)
       expect(
         await withSecret(target, credential.id, async (secret) => secret.toString('utf8')),
       ).toBe(`${SECRET}-new`)
