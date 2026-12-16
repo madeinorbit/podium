@@ -677,7 +677,7 @@ it('replaces a live window when paging switches to archive history', async () =>
   const starting = controller.start()
   io.pending[0]?.resolve({
     items: [item('live', 'native-live')],
-    head: 'runtime-history:head',
+    head: 'native-window-head',
     hasMore: true,
   })
   await starting

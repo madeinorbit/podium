@@ -1062,7 +1062,7 @@ interface AgentConcurrencyHistoryResult {
 
 /** A page of a session's transcript as the server answers it. */
 interface TranscriptSlice {
-    /** The client's buffer is replaced: a retired cursor was read as a first page. */
+    /** The client's buffer is replaced: the read answers a fresh first page. */
     reset?: boolean;
     items: TranscriptItem[];
     head?: string;

@@ -197,7 +197,7 @@ describe('read toolkit opaque history boundaries', () => {
 it('restarts recap watermarks when history switches to the archive source', async () => {
   const { reads, watermarks } = harness({ pageCursors: true, sourceReset: true })
   const recap = await reads.recap(
-    { sessionId: asSessionId('s1'), since: 'runtime-history:old' },
+    { sessionId: asSessionId('s1'), since: 'old-watermark' },
     'operator',
   )
   expect(recap).toMatchObject({ delta: false, watermark: 'history:c2', newItems: 2 })

@@ -35,7 +35,7 @@ import { mergeLatestTranscriptPage } from './transcript-merge'
 
 /** A page of a session's transcript as the server answers it. */
 export interface TranscriptSlice {
-  /** The client's buffer is replaced: a retired cursor was read as a first page. */
+  /** The client's buffer is replaced: the read answers a fresh first page. */
   reset?: boolean
   items: TranscriptItem[]
   head?: string
@@ -54,10 +54,6 @@ export interface TranscriptReadInput {
   direction: 'before' | 'after'
   limit: number
 }
-
-/** Prefix of the retired runtime-history cursor namespace (POD-4783). Only this prefix check
- *  remains, so a client holding an old cursor gets a clean first page instead of an error. */
-const LEGACY_RUNTIME_HISTORY_PREFIX = 'runtime-history:'
 
 type AddressedRequest = QueryParsedRequest<typeof K.transcriptRead>
 
@@ -163,17 +159,8 @@ export class SessionTranscripts {
       : await this.deps.machineName(machineId)
     const withOffline = (slice: TranscriptSlice): TranscriptSlice =>
       offlineName ? { ...slice, offline: { machineName: offlineName } } : slice
-    // Retired runtime-history cursors have no Store interpretation. A client holding one gets
-    // a clean first page (latest window + reset) rather than an error.
-    let sourceReset = false
-    if (input.anchor?.startsWith(LEGACY_RUNTIME_HISTORY_PREFIX)) {
-      input = { sessionId: input.sessionId, direction: 'before', limit: input.limit }
-      sourceReset = true
-    }
-    const archivePage = async (page: TranscriptSlice): Promise<TranscriptSlice> => {
-      const projected = await this.withRuntimeItems(page, input)
-      return sourceReset ? { ...projected, reset: true } : projected
-    }
+    const archivePage = async (page: TranscriptSlice): Promise<TranscriptSlice> =>
+      await this.withRuntimeItems(page, input)
     // Leg timing [POD-701]: transcriptRead.daemon / transcriptRead.lake record the leg that
     // served the response; transcriptRead.items carries the item count in the ms slot. The
     // `.wait` phases also record a leg that returned an empty page and lost to the other.

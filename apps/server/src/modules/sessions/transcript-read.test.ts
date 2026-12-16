@@ -161,29 +161,13 @@ describe('a session transcript read from its row', () => {
     expect(lake.readWindow).not.toHaveBeenCalled()
   })
 
-  it('gives a client holding a retired runtime cursor a clean first page, not an error', async () => {
-    const { transcripts, lake, ask, answerMachine } = setup()
-    answerMachine([machineRow])
-    for (const direction of ['before', 'after'] as const) {
-      const page = await transcripts.read(
-        { ...input, direction, anchor: 'runtime-history:garbage' },
-        reader,
-      )
-      expect(page).toMatchObject({ reset: true, items: [machineRow] })
-    }
-    // The retired cursor never reaches the machine or the lake as an anchor.
-    for (const call of ask.mock.calls as unknown as [unknown, unknown, { anchor?: string }][]) {
-      expect(call[2].anchor).toBeUndefined()
-    }
-    expect(lake.readWindow).not.toHaveBeenCalled()
-  })
-
   it('checks permission before any row, lake, machine or cursor operation', async () => {
     const { transcripts, lake, ask, canReadSession, getSession } = setup()
     canReadSession.mockResolvedValue(false)
-    expect(
-      await transcripts.read({ ...input, anchor: 'runtime-history:garbage' }, reader),
-    ).toEqual({ items: [], hasMore: false })
+    expect(await transcripts.read({ ...input, anchor: 'native-anchor' }, reader)).toEqual({
+      items: [],
+      hasMore: false,
+    })
     expect(getSession).not.toHaveBeenCalled()
     expect(ask).not.toHaveBeenCalled()
     expect(lake.readWindow).not.toHaveBeenCalled()
