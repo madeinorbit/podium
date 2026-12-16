@@ -163,7 +163,7 @@ describe('the loader batches lookups', () => {
     return { server, d }
   }
 
-  it('many lookups within the window make one request, with no duplicate instance', async () => {
+  it('many lookups within the batch interval make one request, with no duplicate instance', async () => {
     const { server, d } = await liveDevice()
     const before = server.fetches.length
     for (let round = 0; round < 3; round += 1)

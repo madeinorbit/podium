@@ -382,13 +382,15 @@ describe('MU-17 (claims): concurrent reassignments resolve by revision, no recei
   it('two reassignments cut from one revision: one applies, the other is refused', async () => {
     const task = await aliceTask('race for it')
     const { revision } = await read(task.id)
+    const aliceClient = await trpc('alice')
+    const bobClient = await trpc('bob')
     const results = await Promise.allSettled([
-      (await trpc('alice')).issues.update.mutate({
+      aliceClient.issues.update.mutate({
         id: task.id,
         patch: { assignee: bob },
         expectedRevision: revision,
       } as never),
-      (await trpc('bob')).issues.claim.mutate({
+      bobClient.issues.claim.mutate({
         id: task.id,
         expectedRevision: revision,
       } as never),

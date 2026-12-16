@@ -294,13 +294,15 @@ describe('MU-17 (edits): concurrent edits resolve by revision, attributed, nothi
   it('two edits cut from one revision: one applies, the other is refused, history has the winner only', async () => {
     const task = await aliceTask('race: description', { description: 'base' })
     const { revision } = await read(task.id)
+    const aliceClient = await trpc('alice')
+    const bobClient = await trpc('bob')
     const results = await Promise.allSettled([
-      (await trpc('alice')).issues.update.mutate({
+      aliceClient.issues.update.mutate({
         id: task.id,
         patch: { description: 'alice wins?' },
         expectedRevision: revision,
       } as never),
-      (await trpc('bob')).issues.update.mutate({
+      bobClient.issues.update.mutate({
         id: task.id,
         patch: { description: 'bob wins?' },
         expectedRevision: revision,
