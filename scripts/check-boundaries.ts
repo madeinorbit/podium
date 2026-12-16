@@ -2768,6 +2768,16 @@ function balancedArgument(code: string, open: number): string | null {
   let depth = 0
   for (let i = open; i < code.length; i++) {
     const ch = code[i]
+    // Quotes and template bodies are data, not delimiters: a `)` inside a SQL
+    // string or a `(` inside a template must not close or open the call.
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch
+      for (i += 1; i < code.length; i++) {
+        if (code[i] === '\\') i++
+        else if (code[i] === quote) break
+      }
+      continue
+    }
     if (ch === '(' || ch === '[' || ch === '{') depth++
     else if (ch === ')' || ch === ']' || ch === '}') {
       depth--
