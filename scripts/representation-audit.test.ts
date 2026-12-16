@@ -146,6 +146,27 @@ export function exitedRecovery(opts: {
     }
   })
 
+  it('does not count a value object literal or function wrapper as a restatement', () => {
+    const source = `
+export const fixture = { sessionId: 's1', cwd: '/tmp', agentKind: 'claude-code' }
+const Session = observer(function Session({ sessionId, cwd, agentKind }: Props) {
+  return { sessionId, cwd, agentKind }
+})
+export const FIELD_NAMES = new Set(['sessionId', 'cwd', 'agentKind'])
+`
+    expect(entityShapedDeclarations(ctxOf(source))).toEqual([])
+  })
+
+  it('still counts a zod schema const declared inline', () => {
+    const source = `
+export const SessionRow = z.object({
+  sessionId: z.string(),
+  cwd: z.string(),
+  agentKind: z.string(),
+})`
+    expect(entityShapedDeclarations(ctxOf(source)).map((d) => d.symbol)).toEqual(['SessionRow'])
+  })
+
   it('does not count a field group as a restatement of itself', () => {
     expect(
       entityShapedDeclarations(ctxOf(RESTATED, 'packages/model/src/fields/session.ts')),
@@ -353,6 +374,37 @@ describe('the forbidden key classes fire on planted keys', () => {
         key,
       ).toEqual([`WhateverWeCallIt.${key}`])
     }
+  })
+
+  it('does not fire on prefix lookalikes or driver capability descriptors', () => {
+    const planted = RESTATED.replace(
+      'cwd: string',
+      [
+        'granteeId: string',
+        'scopeOverrideConfirmed: boolean',
+        'scopedMutationId: string',
+        'permissionMode: string',
+        'boundDriverCapabilities: string | null',
+        'cwd: string',
+      ].join('\n  '),
+    )
+    expect(capabilitySnapshots(ctxOf(planted))).toEqual([])
+  })
+
+  it('does not count per-viewer client view models as per-user singletons', () => {
+    const source = `
+export interface IssueViewModel {
+  id: string
+  title: string
+  stage: string
+  closedReason: string | null
+  closedAt: string | null
+  parentId?: string | null
+  readAt: string | null
+  tuckedAt: string | null
+}`
+    const ctx = ctxOf(source, 'packages/client-core/src/values/issue-type.ts')
+    expect(perUserSingletons(ctx)).toEqual([])
   })
 
   it('does NOT fire on the attribution pair — it must survive export', () => {
@@ -655,6 +707,28 @@ export const meta = sqliteTable('meta', { key: text().primaryKey() })
     expect(sites).toEqual([
       expect.objectContaining({ line: 6, text: 'issues (no workspace_id column)' }),
     ])
+  })
+
+  it('ignores the daemon machine-local database mirror of a workspace table', () => {
+    const files: SourceFile[] = [
+      {
+        file: 'apps/server/src/migrations/schema.ts',
+        stripped: stripComments(`export const sessions = sqliteTable('sessions', {
+  id: text().primaryKey(),
+  ...workspaceColumn(),
+})`),
+        isTest: false,
+      },
+      {
+        file: 'apps/daemon/src/db/schema.ts',
+        stripped: stripComments(`export const sessions = sqliteTable('sessions', {
+  id: text().primaryKey(),
+})`),
+        isTest: false,
+      },
+    ]
+    const ctx: AuditContext = { repoRoot: REPO_ROOT, files, listDir: () => [] }
+    expect(workspaceTablesWithoutWorkspaceId(ctx, new Set(['sessions']))).toEqual([])
   })
 
   it('reports a workspace table no file declares', () => {

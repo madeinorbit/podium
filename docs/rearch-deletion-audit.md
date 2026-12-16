@@ -230,6 +230,78 @@ table is the defect.** The rule the rows apply:
   is recorded *and* filed, so the phase that owns the deletion inherits it
   instead of it riding along invisibly inside a larger number.
 
+### 2026-12-16 — POD-8907 classifies v3/cloud-hosting growth and corrects detector false positives
+
+The integration tree after the v3 rewrite and cloud-hosting work carried eight
+deletion-audit items above their August caps. The audit was re-measured at
+baseline `78fc2c746d` and at the test-repair tip; the counts were identical on
+both, so none of this was introduced by the test repair sweep.
+
+**Detector corrections (these lowered counts, not merely the baseline):**
+
+- `session-shapes` / `issue-shapes` named pass now counts `const` declarations
+  only when their initializer is a schema/table builder or a zod-shape object.
+  Value object literals, component wrappers, lookup maps and field-name arrays
+  were being read as restatements (the named pass previously matched every key
+  in their declaration text); inline type literals still count through the
+  inline pass. `.test.fixture.ts` test fixtures join the test population in
+  `isTestFile`, matching the audit's tests-are-excluded rule.
+- `per-user-singletons` no longer counts the two per-viewer client view models
+  (`IssueViewModel`, `SliceIssue`), which join the already-excluded per-viewer
+  overlays: they assemble a viewer's overlay from the per-user state family
+  rather than persisting a singleton on a shared representation.
+- `capability-snapshots` now anchors its authority-key words at the end of the
+  key, so suffix matches like `granteeId`, `scopeOverrideConfirmed`,
+  `scopedMutationId` and `permissionMode` no longer read as effective-authority
+  snapshots. Driver capability descriptors (`boundDriverCapabilities`,
+  configureFields/attachKinds) are runtime handle facts, not authority.
+  L1 request/transfer inputs and adjacent runtime/test rows whose permission or
+  scope keys are launch policy are recorded in `NOT_A_REPRESENTATION` with that
+  reason; the planted authority-key tests still fire.
+- `capability-tables` spares the documented browser-safe one-bit
+  `HARNESS_NO_TOOLS` table (identity-tested against the manifests), the
+  presentation help-copy map, and test-support fake binary paths.
+- `workspace-tables-without-workspace-id` checks the workspace schema files
+  (server, Postgres twin and sync mirrors), not the daemon's separate
+  machine-local database mirror of `machine_commands`.
+- `reexport-shims` spares platform selector files (`.web`/`.native`/`.ios`/
+  `.android`), which bind the platform module under a stable path rather than
+  tombstoning a moved module.
+- `representation-registry-rot` repaired `GitProbeTarget`'s registered site to
+  its actual home `packages/model/src/git-state-probe.ts`.
+- `panel-mode-duality` and `web-storage-keys` fixed the three new stray keys:
+  the live-sidebar harness now uses `PANEL_MODE_KEY`; `QUOTES_KEY` and
+  `QUOTA_SURGE_SEEN_KEY` live in `packages/client-core/src/ui-state.ts` and the
+  web quote/quota modules import them.
+- `oversized-daemon-composition-root` returned to 292 lines by extracting
+  `daemon-services.ts`, `daemon-host-config.ts` and `daemon-exports.ts`; the
+  composition root still wires the same ports.
+
+**Genuinely inherited growth recorded (and filed under the owning items):**
+These are real new debt added by the v3/cloud-hosting code after the August
+baseline, not relocations of old sites. They are recorded here with their
+current breakdown so the owning phases cannot close green and the ratchet still
+refuses any further increase. The old caps are raised only to the re-measured
+tree; lowering any count below is still a failure until it is re-banked.
+
+| Item | Old cap → recorded | Where the sites are | Owner |
+|---|---:|---|---|
+| `session-shapes` | 37 → 127 | server 68, harness 17, client-core 12, daemon 11, protocol 7, client-graph 6, model 4, cli 1 | POD-302 |
+| `issue-shapes` | 9 → 30 | protocol 7, server 5, client-core 5, client-graph 5, model 4, mobile 3, web 1 | POD-302 |
+| `change-row-typings` | 0 → 9 | server 5 (artifact reaction, feed stub, spike copies, sync adapter mapper), sync 3, protocol 1 | POD-1251 |
+| `reexport-shims` | 0 → 40 | web 15, mobile 6, harness 6, daemon 5, server 3, client-graph 3, protocol 2 | POD-333 |
+| `raw-string-entity-ids` | 0 → 64 | protocol 31, server 18, harness 6, model 5, commands 4 | POD-301 |
+| `machine-id-unbranded-fields` | 0 → 24 | protocol 11, server 10, runtime 2, commands 1 | POD-1361 |
+| `unbranded-db-columns` | 0 → 39 | identity 23 (new identity schemas), server 10, daemon 6 | POD-1938 |
+| `unbranded-ts-id-members` | 0 → 1,427 | server 511, web 175, identity 158, client-graph 157, client-core 118, harness 105, daemon 88, mobile 50, rest 65 | POD-1937 |
+
+The two independent wins were banked downward as usual: `per-user-singletons`
+1 → 0 and `unbranded-by-decision-ids` 95 → 94. The other seven previously
+growing categories (`capability-snapshots`, `representation-registry-rot`,
+`workspace-tables-without-workspace-id`, `capability-tables`,
+`panel-mode-duality`, `web-storage-keys`, `oversized-daemon-composition-root`)
+are back at their recorded caps (zero or their existing cap).
+
 ### 2026-08-12 — POD-1938 brands the table PKs: `unbranded-db-columns` 9 → 0, `unbranded-by-decision-ids` 24 → 25
 
 Eight Podium-owned table identities now carry their existing model brands:
