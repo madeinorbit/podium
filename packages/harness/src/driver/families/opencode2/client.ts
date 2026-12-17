@@ -288,13 +288,19 @@ export function createOpencode2Client(config: OpencodeClientConfig): OpencodeCli
             ...(model?.id ? { modelID: model.id } : {}),
             ...(model?.providerID ? { providerID: model.providerID } : {}),
           },
-          parts: parts.map((part, index) => ({
-            ...part,
-            id: partId(id, index),
-            messageID: id,
-            sessionID: sessionId,
-            type: String(part.type ?? 'text'),
-          })),
+          parts: historyPartIds(id, parts).map((partID, index) => {
+            const part = parts[index] ?? {}
+            const type = String(part.type ?? 'text')
+            const span = type === 'reasoning' ? reasoningSpan(part.time) : undefined
+            return {
+              ...part,
+              id: partID,
+              messageID: id,
+              sessionID: sessionId,
+              type,
+              ...(span ? { time: span } : {}),
+            }
+          }),
         }
       })
     },
@@ -366,6 +372,36 @@ function partId(messageId: string, index: number | string): string {
 /** A message's reasoning part, numbered apart from its text parts (POD-9068). */
 function reasoningPartId(messageId: string, index: number | string): string {
   return `${messageId}:reasoning:${index}`
+}
+
+/**
+ * The ids of a stored message's parts, as the live events name them.
+ * opencode2 numbers a message's text parts and its reasoning parts each from
+ * zero (its `ordinal`), so a text part's id counts only text parts and a
+ * reasoning part's only reasoning parts. Any other kind is named by its kind
+ * and place, so it never takes a text part's id (POD-9068).
+ */
+/** A stored thought's times, `{created, completed}` in opencode2, as a part's
+ *  `{start, end}`: a thought without an end is still being written (POD-9068). */
+function reasoningSpan(time: unknown): { start: number; end?: number } | undefined {
+  if (typeof time !== 'object' || time === null) return undefined
+  const { created, completed } = time as { created?: unknown; completed?: unknown }
+  if (typeof created !== 'number') return undefined
+  return { start: created, ...(typeof completed === 'number' ? { end: completed } : {}) }
+}
+
+function historyPartIds(
+  messageId: string,
+  parts: ReadonlyArray<Record<string, unknown>>,
+): string[] {
+  let text = 0
+  let reasoning = 0
+  return parts.map((part, index) => {
+    const type = String(part.type ?? 'text')
+    if (type === 'text') return partId(messageId, text++)
+    if (type === 'reasoning') return reasoningPartId(messageId, reasoning++)
+    return partId(messageId, `${type}:${index}`)
+  })
 }
 
 function userTextPartId(messageId: string): string {

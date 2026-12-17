@@ -7,6 +7,7 @@ import { asSessionId, type TranscriptItem } from '@podium/model'
 import type { TurnPreviewItem, TurnPreviewMessage } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SocketHub } from '../socket-transport/socket-hub'
+import { thinkingElapsedMs, thinkingTimeLabel } from '../values/chat'
 import { DraftStore } from './draft-store'
 import {
   Conversation,
@@ -14,6 +15,7 @@ import {
   TURN_PREVIEW_DONE_HOLD_MS,
   TURN_PREVIEW_HOLD_MS,
 } from './model'
+import { buildTurnPreviewMembers, type TurnPreview } from './turn-preview'
 
 vi.mock('@podium/harness/browser', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@podium/harness/browser')>()
@@ -128,6 +130,26 @@ const cases: Case[] = [
       toolName: 'Bash',
       toolInput: 'ls',
       toolResult: 'README.md',
+    },
+  },
+  {
+    // A thought being written (POD-9068): Claude streams it under the API
+    // message id, and the record's `streamId` carries that name.
+    name: 'thinking',
+    identity: 'msg-1:thinking',
+    row: {
+      kind: 'thinking',
+      itemId: 'msg-1:thinking',
+      text: 'Checking the guard',
+      startedAt: '2026-12-18T09:00:01.000Z',
+    },
+    finished: {
+      id: 'uuid-1:thinking:0',
+      streamId: 'msg-1:thinking',
+      role: 'thinking',
+      text: 'Checking the guard first.',
+      ts: '2026-12-18T09:00:01.000Z',
+      thinking: { visibility: 'summary', endTs: '2026-12-18T09:00:13.000Z' },
     },
   },
 ]
@@ -294,5 +316,42 @@ describe('the cost of a frame', () => {
     } finally {
       f.dispose()
     }
+  })
+})
+
+describe('a thought being written, as a chat member (POD-9068)', () => {
+  const row: TurnPreviewItem = {
+    kind: 'thinking',
+    itemId: 'rs_1',
+    text: 'Checking',
+    startedAt: '2026-12-18T09:00:01.000Z',
+  }
+
+  it('is a running thought from its start, never answer text', () => {
+    const preview: TurnPreview = {
+      turnEpoch: 1,
+      items: [row, { kind: 'text', itemId: 'msg_1', text: 'Fixed' }],
+      working: true,
+    }
+    const members = buildTurnPreviewMembers(preview)
+    expect(
+      members.map((member) => [member.key, member.block.item.role, member.block.running]),
+    ).toEqual([
+      ['rs_1', 'thinking', true],
+      ['msg_1', 'assistant', undefined],
+    ])
+    expect(members[0]?.block.item).toMatchObject({
+      id: 'rs_1',
+      ts: '2026-12-18T09:00:01.000Z',
+      text: 'Checking',
+    })
+  })
+
+  it('counts its time from when the thought began, on the shared clock', () => {
+    const item = { id: 'rs_1', role: 'thinking' as const, text: '', ts: row.startedAt }
+    const opened = Date.parse(row.startedAt) + 7_400
+    expect(thinkingElapsedMs(item, opened)).toBe(7_400)
+    expect(thinkingTimeLabel(item, opened)).toBe(thinkingTimeLabel(item, opened + 500))
+    expect(thinkingTimeLabel(item, opened + 1_000)).not.toBe(thinkingTimeLabel(item, opened))
   })
 })

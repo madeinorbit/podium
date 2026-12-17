@@ -105,3 +105,68 @@ it('copies the opened text through its own action', async () => {
   })
   expect(clipboard.written).toEqual(['the ONLYINTHINKING branch is dead'])
 })
+
+// WHILE THE AGENT THINKS (POD-9068): "Thinking…" with a time from the shared
+// one-second clock, opened text that grows, and "Thought for Ns" in place when
+// the finished thought arrives, still open if it was.
+
+const STREAM = 'msg-1:thinking'
+const running = (text: string): TranscriptItem => ({
+  id: STREAM,
+  role: 'thinking',
+  text,
+  ts: T0,
+  thinking: { visibility: 'full' },
+})
+const finished = (): TranscriptItem => ({
+  id: 'uuid-1:thinking:0',
+  streamId: STREAM,
+  role: 'thinking',
+  text: 'Checking the guard first.',
+  ts: T0,
+  thinking: { visibility: 'summary', endTs: after(12_000) },
+})
+
+function rowFor(host: ThoughtHost, item: TranscriptItem, live: boolean) {
+  return (
+    <ThoughtHostContext value={host}>
+      <ThoughtRow block={live ? { item, running: true } : { item }} />
+    </ThoughtHostContext>
+  )
+}
+
+it('reads "Thinking…" with a time that advances, counted from when the thought began', () => {
+  vi.useFakeTimers()
+  // A chat opened 47 s into the thought.
+  vi.setSystemTime(Date.parse(T0) + 47_000)
+  try {
+    render(rowFor({ thoughts: new ThoughtDisclosure() }, running(''), true))
+    expect(screen.getByTestId('thought-row').textContent).toBe('Thinking…47s')
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByTestId('thinking-time').textContent).toBe('48s')
+    act(() => {
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(screen.getByTestId('thinking-time').textContent).toBe('50s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('grows its opened text, then becomes "Thought for Ns" in place, still open', () => {
+  const host: ThoughtHost = { thoughts: new ThoughtDisclosure() }
+  const view = render(rowFor(host, running('Checking'), true))
+  fireEvent.click(screen.getByLabelText('Expand thinking: Thinking…'))
+  expect(screen.getByTestId('thought-text').textContent).toContain('Checking')
+  const drawn = screen.getByTestId('thought-row')
+  view.rerender(rowFor(host, running('Checking the guard'), true))
+  expect(screen.getByTestId('thought-text').textContent).toContain('Checking the guard')
+  expect(screen.getByTestId('thought-row')).toBe(drawn)
+  view.rerender(rowFor(host, finished(), false))
+  expect(screen.getByTestId('thought-row')).toBe(drawn)
+  expect(screen.queryByTestId('thinking-time')).toBeNull()
+  expect(screen.getByLabelText('Collapse thinking: Thought for 12s')).toBeTruthy()
+  expect(screen.getByTestId('thought-text').textContent).toContain('Checking the guard first.')
+})

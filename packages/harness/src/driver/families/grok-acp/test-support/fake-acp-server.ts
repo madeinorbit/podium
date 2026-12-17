@@ -102,6 +102,8 @@ export interface FakeGrokAcpServer {
    *  itself is not pushed — this family flushes its buffer at the fence, which
    *  is the behaviour the corpus is there to hold. */
   streamAgentText(chunks: readonly string[]): void
+  /** One thought, chunk by chunk, as `agent_thought_chunk` updates (POD-9068). */
+  streamThought(chunks: readonly string[]): void
   /** Replay the most recent provider update with the same wire identity. */
   replayLastUpdate(): void
   toolCall(input: {
@@ -542,6 +544,14 @@ export function startFakeGrokAcpServer(
       for (const chunk of chunks) {
         notifyUpdate({
           sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: chunk },
+        })
+      }
+    },
+    streamThought(chunks) {
+      for (const chunk of chunks) {
+        notifyUpdate({
+          sessionUpdate: 'agent_thought_chunk',
           content: { type: 'text', text: chunk },
         })
       }

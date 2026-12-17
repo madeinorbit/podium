@@ -383,16 +383,23 @@ it('gives SSE live, REST replay, and the file mapper identical deterministic ite
     { type: 'text', text: 'Hello' },
     { type: 'text', text: 'World' },
   ]
-  const frames = content.flatMap((part, ordinal) => [
+  // opencode2 numbers each kind of part from zero (POD-9068).
+  const ordinals = [0, 0, 1]
+  const frames = content.flatMap((part, index) => [
     {
-      id: `delta-${ordinal}`,
+      id: `delta-${index}`,
       type: `session.${part.type}.delta`,
-      data: { sessionID, assistantMessageID: messageID, ordinal, delta: part.text },
+      data: {
+        sessionID,
+        assistantMessageID: messageID,
+        ordinal: ordinals[index],
+        delta: part.text,
+      },
     },
     {
-      id: `ended-${ordinal}`,
+      id: `ended-${index}`,
       type: `session.${part.type}.ended`,
-      data: { sessionID, assistantMessageID: messageID, ordinal, text: part.text },
+      data: { sessionID, assistantMessageID: messageID, ordinal: ordinals[index], text: part.text },
     },
   ])
   const historyBytes = JSON.stringify({
@@ -460,5 +467,124 @@ describe('OpenCode 2 failure answers (POD-4839)', () => {
         client.prompt('ses_v2', { messageID: 'msg_ours', parts: [{ type: 'text', text: 'x' }] }),
       ).rejects.toMatchObject({ name: 'OpencodeHttpError', status })
     }
+  })
+})
+
+describe('OpenCode 2 thinking (POD-9068)', () => {
+  it('streams a thought as its own reasoning part, apart from the answer, with its start and end', async () => {
+    const sessionID = 'ses_v2'
+    const messageID = 'msg_t'
+    const at = (s: number) => 1_786_700_000_000 + s * 1000
+    const frames = [
+      {
+        id: 'r-start',
+        type: 'session.reasoning.started',
+        created: at(1),
+        data: { sessionID, assistantMessageID: messageID, ordinal: 0 },
+      },
+      {
+        id: 'r-delta',
+        type: 'session.reasoning.delta',
+        created: at(2),
+        data: { sessionID, assistantMessageID: messageID, ordinal: 0, delta: 'Hmm' },
+      },
+      {
+        id: 'r-end',
+        type: 'session.reasoning.ended',
+        created: at(13),
+        data: { sessionID, assistantMessageID: messageID, ordinal: 0, text: 'Hmm.' },
+      },
+      {
+        id: 't-delta',
+        type: 'session.text.delta',
+        created: at(14),
+        data: { sessionID, assistantMessageID: messageID, ordinal: 0, delta: 'Done' },
+      },
+    ]
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('')),
+    )
+    const controller = new AbortController()
+    const iterator = makeClient(fetch).events(controller.signal)[Symbol.asyncIterator]()
+    const events = []
+    for (let i = 0; i < frames.length; i++) events.push((await iterator.next()).value)
+    controller.abort()
+    await iterator.return?.()
+
+    expect(events[0]).toMatchObject({
+      type: 'message.part.updated',
+      properties: {
+        part: { id: 'msg_t:reasoning:0', type: 'reasoning', text: '', time: { start: at(1) } },
+      },
+    })
+    expect(events[1]).toMatchObject({
+      type: 'message.part.delta',
+      properties: { partID: 'msg_t:reasoning:0', field: 'reasoning', delta: 'Hmm' },
+    })
+    expect(events[2]).toMatchObject({
+      type: 'message.part.updated',
+      properties: {
+        part: {
+          id: 'msg_t:reasoning:0',
+          type: 'reasoning',
+          text: 'Hmm.',
+          time: { start: at(1), end: at(13) },
+        },
+      },
+    })
+    // The answer's first part has ordinal 0 too, and a part of its own.
+    expect(events[3]).toMatchObject({
+      type: 'message.part.delta',
+      properties: { partID: 'msg_t:0', field: 'text', delta: 'Done' },
+    })
+
+    // The finished part is a thinking item under the fragments' identity.
+    const ended = events[2]
+    if (ended?.type !== 'message.part.updated') throw new Error('no finished part')
+    const items = partToItems(
+      sessionID,
+      { id: messageID, sessionID, role: 'assistant', time: { created: at(0) } },
+      ended.properties.part,
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      id: deltaItemIdForPart(sessionID, 'msg_t:reasoning:0'),
+      role: 'thinking',
+      text: 'Hmm.',
+      ts: new Date(at(1)).toISOString(),
+      thinking: { endTs: new Date(at(13)).toISOString() },
+    })
+  })
+
+  it('reads a stored thought under the same name and times as the live one', async () => {
+    const sessionID = 'ses_v2'
+    const historyBytes = JSON.stringify({
+      data: [
+        {
+          id: 'msg_t',
+          type: 'assistant',
+          time: { created: 1 },
+          content: [
+            { type: 'reasoning', text: 'Hmm.', time: { created: 1000, completed: 13_000 } },
+            { type: 'tool', callID: 'call_1' },
+            { type: 'text', text: 'Done' },
+          ],
+        },
+      ],
+      cursor: { next: null },
+    })
+    const client = makeClient(
+      vi.fn<typeof globalThis.fetch>(
+        async () => new Response(historyBytes, { headers: { 'content-type': 'application/json' } }),
+      ),
+    )
+    const [message] = await client.messages(sessionID)
+    expect(message?.parts.map((part) => part.id)).toEqual([
+      'msg_t:reasoning:0',
+      'msg_t:tool:1',
+      'msg_t:0',
+    ])
+    expect(message?.parts[0]?.time).toEqual({ start: 1000, end: 13_000 })
   })
 })

@@ -484,3 +484,104 @@ describe('turn preview — replay and teardown', () => {
     expect(w.sent).toHaveLength(after)
   })
 })
+
+describe('turn preview — a thought being written (POD-9068)', () => {
+  beforeEach(() => {
+    seq = 0
+    written.clear()
+  })
+
+  const STARTED = '2026-12-18T09:00:01.000Z'
+  const thought = (turnEpoch: number, itemId: string, offset: number, textDelta: string) =>
+    ({
+      ...envelope(turnEpoch),
+      t: 'item',
+      item: { kind: 'delta', itemId, offset, textDelta, thinking: { startedAt: STARTED } },
+    }) as RuntimeEvent
+  const rows = (w: World) => w.sent.at(-1)?.items
+
+  it('keeps a thought in a thinking row beside the text, never as text', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, ''))
+    w.tick(100)
+    // "Thinking…" shows before the first word.
+    expect(rows(w)).toEqual([{ kind: 'thinking', itemId: 'rs_1', text: '', startedAt: STARTED }])
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, 'Checking'))
+    w.fold.record(SESSION, thought(1, 'rs_1', 8, ' the guard'))
+    w.fold.record(SESSION, fragment(1, 'msg_1', 0, 'Fixed'))
+    w.tick(100)
+    expect(rows(w)).toEqual([
+      { kind: 'thinking', itemId: 'rs_1', text: 'Checking the guard', startedAt: STARTED },
+      { kind: 'text', itemId: 'msg_1', text: 'Fixed' },
+    ])
+    expect(w.sent.flatMap((frame) => frame.items ?? [])).not.toContainEqual(
+      expect.objectContaining({ kind: 'text', itemId: 'rs_1' }),
+    )
+  })
+
+  it('drops the thinking row when the finished thought arrives, and keeps the text', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, 'Checking'))
+    w.fold.record(SESSION, fragment(1, 'msg_1', 0, 'Fixed'))
+    w.tick(100)
+    w.fold.record(
+      SESSION,
+      complete(1, {
+        id: 'rs_1',
+        role: 'thinking',
+        text: 'Checking',
+        ts: STARTED,
+        thinking: { visibility: 'summary', endTs: '2026-12-18T09:00:13.000Z' },
+      }),
+    )
+    w.tick(100)
+    expect(rows(w)).toEqual([{ kind: 'text', itemId: 'msg_1', text: 'Fixed' }])
+    // A resend after the record never brings the thought back.
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, 'Checking'))
+    w.tick(100)
+    expect(rows(w)).toEqual([{ kind: 'text', itemId: 'msg_1', text: 'Fixed' }])
+  })
+
+  it('restores the whole thought after a reconnect in the middle of it', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, 'Check'))
+    // The link broke: 'ing the' never came. This fragment does not fit.
+    w.fold.record(SESSION, thought(1, 'rs_1', 12, ' guard'))
+    w.tick(100)
+    expect(rows(w)).toEqual([
+      { kind: 'thinking', itemId: 'rs_1', text: 'Check', startedAt: STARTED },
+    ])
+    // The driver's resend on the new link: the thought so far, whole.
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, 'Checking the guard'))
+    w.fold.record(SESSION, thought(1, 'rs_1', 18, ' first'))
+    w.tick(100)
+    expect(rows(w)).toEqual([
+      { kind: 'thinking', itemId: 'rs_1', text: 'Checking the guard first', startedAt: STARTED },
+    ])
+  })
+
+  it('after a restart, shows the whole thought of a turn still open, from its start', async () => {
+    const w = world({ readCheckpoint: async () => ({ turnEpoch: 3, closedTurnEpoch: 2 }) })
+    await w.fold.record(SESSION, thought(3, 'rs_1', 0, 'Checking the guard'))
+    w.tick(100)
+    expect(rows(w)).toEqual([
+      { kind: 'thinking', itemId: 'rs_1', text: 'Checking the guard', startedAt: STARTED },
+    ])
+  })
+
+  it('parks a thought for a turn not yet admitted, and keeps it a thought', () => {
+    const w = world()
+    w.fold.record(SESSION, thought(1, 'rs_1', 0, 'Checking'))
+    w.fold.record(SESSION, thought(1, 'rs_1', 8, ' it'))
+    w.tick(1000)
+    expect(w.sent).toEqual([])
+    w.fold.record(SESSION, turnStart(1))
+    w.tick(100)
+    expect(rows(w)).toEqual([
+      { kind: 'thinking', itemId: 'rs_1', text: 'Checking it', startedAt: STARTED },
+    ])
+  })
+})

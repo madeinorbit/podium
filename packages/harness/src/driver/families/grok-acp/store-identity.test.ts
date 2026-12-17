@@ -261,3 +261,87 @@ describe('a Grok item has one name, live and on disk (POD-7003)', () => {
     }
   })
 })
+
+describe('a Grok thought streams live (POD-9068)', () => {
+  it('streams the thought under the name its item keeps as streamId, from its first chunk to what follows it', async () => {
+    const w = world()
+    const runtime = createGrokAcpRuntime(w.host, createMemoryDriverSlots())
+    try {
+      const handle = await runtime.driver.create(spec())
+      const release = await handle.watch('fine')
+      const before = await handle.snapshot()
+      await handle.send(
+        { id: 'msg_think', text: 'why?' },
+        { origin: 'human', delivery: 'when-ready' },
+      )
+      const server = w.serverFor(handle.binding.sessionId)
+      server.streamThought(['Look', 'ing at it.'])
+      server.streamAgentText(['Fixed.'])
+      server.completeTurn()
+
+      const events: RuntimeEvent[] = []
+      const iterator = handle.events(before.cursor as never)[Symbol.asyncIterator]()
+      const deadline = Date.now() + 3_000
+      const done = () =>
+        events.some(
+          (event) =>
+            event.t === 'item' &&
+            event.item.kind === 'complete' &&
+            event.item.item.role === 'assistant',
+        )
+      try {
+        while (!done() && Date.now() < deadline) {
+          const next = await Promise.race([
+            iterator.next(),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), deadline - Date.now())),
+          ])
+          if (next === null || next.done) break
+          events.push(next.value)
+        }
+      } finally {
+        void iterator.return?.()
+      }
+
+      const deltas = events.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'delta' ? [event.item] : [],
+      )
+      const thought = deltas.filter((delta) => delta.thinking)
+      const startedAt = thought[0]?.thinking?.startedAt
+      expect(thought.map((delta) => [delta.offset, delta.textDelta])).toEqual([
+        [0, ''],
+        [0, 'Look'],
+        [4, 'ing at it.'],
+      ])
+      expect(new Set(thought.map((delta) => delta.thinking?.startedAt))).toEqual(
+        new Set([startedAt]),
+      )
+      // The answer never carries the mark, and the thought never reaches it.
+      const text = deltas.filter((delta) => !delta.thinking)
+      expect(text.map((delta) => delta.textDelta).join('')).toBe('Fixed.')
+
+      const items = events.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'complete' ? [event.item.item] : [],
+      )
+      const finished = items.filter((item) => item.role === 'thinking')
+      expect(finished).toHaveLength(1)
+      const item = finished[0]!
+      expect(item.text).toBe('Looking at it.')
+      expect(new Set(thought.map((delta) => delta.itemId))).toEqual(new Set([streamItemIdOf(item)]))
+      expect(item.ts).toBe(startedAt)
+      // It ended when the reply's first chunk came.
+      const reply = items.find((entry) => entry.role === 'assistant')
+      expect(item.thinking?.endTs).toBe(reply?.ts)
+      const endMs = Date.parse(item.thinking?.endTs ?? '')
+      const startMs = Date.parse(item.ts ?? '')
+      expect(endMs).toBeGreaterThanOrEqual(startMs)
+      // The finished thought lasts as long as it streamed: from its first
+      // chunk to what came after it.
+      expect(
+        Math.abs(endMs - startMs - (Date.parse(reply?.ts ?? '') - Date.parse(startedAt ?? ''))),
+      ).toBeLessThan(1000)
+      release()
+    } finally {
+      runtime.dispose()
+    }
+  })
+})

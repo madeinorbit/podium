@@ -258,6 +258,18 @@ export interface FakeAppServer {
     itemId?: string,
   ): { complete: () => void; id: string }
   emitDelta(itemId: string, delta: string): void
+  /**
+   * Start a reasoning item as Codex does (POD-9068): `item/started` at
+   * `startedAtMs`, then summary or content fragments, then `item/completed`
+   * at `completedAtMs` with the finished parts. Fragments a handshake muted
+   * are not sent, as the real server does not send them.
+   */
+  emitReasoning(options: { id?: string; startedAtMs: number }): {
+    id: string
+    summary(delta: string, index?: number): void
+    content(delta: string, index?: number): void
+    complete(final: { summary: string[]; content: string[]; completedAtMs: number }): void
+  }
   /** Did this connection's handshake opt out of the ASSISTANT-MESSAGE deltas?
    *  The one `emitDelta` speaks, and so the one a fragment test turns on. */
   optedOutOfDeltas: boolean
@@ -583,6 +595,34 @@ export function startFakeAppServer(options: FakeAppServerOptions = {}): FakeAppS
         itemId,
         delta,
       })
+    },
+    emitReasoning({ id: given, startedAtMs }) {
+      const id = given ?? `rs_${++itemSeq}`
+      const turnId = openTurn
+      notify('item/started', {
+        threadId: server.threadId,
+        turnId,
+        item: { type: 'reasoning', id, summary: [], content: [] },
+        startedAtMs,
+      })
+      const fragment = (method: string, delta: string, key: string, index: number) => {
+        if (server.mutedNotificationMethods.includes(method)) return
+        notify(method, { threadId: server.threadId, turnId, itemId: id, delta, [key]: index })
+      }
+      return {
+        id,
+        summary: (delta, index = 0) =>
+          fragment('item/reasoning/summaryTextDelta', delta, 'summaryIndex', index),
+        content: (delta, index = 0) =>
+          fragment('item/reasoning/textDelta', delta, 'contentIndex', index),
+        complete: ({ summary, content, completedAtMs }) =>
+          notify('item/completed', {
+            threadId: server.threadId,
+            turnId,
+            item: { type: 'reasoning', id, summary, content },
+            completedAtMs,
+          }),
+      }
     },
     crash() {
       server.alive = false

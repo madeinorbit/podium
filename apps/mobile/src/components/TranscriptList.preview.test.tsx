@@ -398,6 +398,53 @@ const rect = (top: number, height: number) =>
     toJSON() {},
   }) as DOMRect
 
+describe('phone thought being written (POD-9068)', () => {
+  const STARTED = '2026-12-17T10:00:00.000Z'
+  const row = (text: string) => ({
+    kind: 'thinking' as const,
+    itemId: 'msg-1:thinking',
+    text,
+    startedAt: STARTED,
+  })
+  const finished: TranscriptItem = {
+    id: 'uuid-1:thinking:0',
+    streamId: 'msg-1:thinking',
+    role: 'thinking',
+    text: 'Checking the guard first.',
+    ts: STARTED,
+    thinking: { visibility: 'summary', endTs: '2026-12-17T10:00:12.000Z' },
+  }
+
+  it('draws "Thinking…" as a thought line, never as answer text, and hands it to the finished thought', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(STARTED) + 5_000)
+    const chat = await phoneConversation([{ id: 'ask', role: 'user', text: 'Why?' }])
+    try {
+      render(list(chat))
+      chat.frame([row('')])
+      expect(screen.getAllByTestId('transcript-preview-thought')).toHaveLength(1)
+      expect(screen.getByTestId('transcript-preview-thought').textContent).toContain('Thinking…5s')
+      expect(screen.queryByTestId('transcript-preview-text')).toBeNull()
+
+      chat.frame([row('Checking the guard'), { kind: 'text', itemId: 'reply', text: 'Fixed' }])
+      fireEvent.click(screen.getByLabelText('Expand thinking: Thinking…'))
+      expect(screen.getByTestId('thought-text').textContent).toContain('Checking the guard')
+      // The thought is never part of the answer being written.
+      expect(screen.getByTestId('transcript-preview-text').textContent).not.toContain('Checking')
+
+      chat.deliver([finished])
+      expect(screen.queryByTestId('transcript-preview-thought')).toBeNull()
+      expect(screen.getAllByTestId('thought-row')).toHaveLength(1)
+      // Still open, now under its finished name.
+      expect(screen.getByLabelText('Collapse thinking: Thought for 12s')).toBeTruthy()
+      expect(screen.getAllByTestId('thought-text')).toHaveLength(1)
+    } finally {
+      chat.dispose()
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('phone web viewport while an answer is written', () => {
   beforeEach(() => {
     eventTime = 10_000

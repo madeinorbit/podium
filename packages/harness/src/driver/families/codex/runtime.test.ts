@@ -2589,3 +2589,118 @@ describe("Codex's own ids for our message", () => {
     w.dispose()
   })
 })
+
+describe('a reasoning item streamed as thinking (POD-9068)', () => {
+  const deltas = (events: RuntimeEvent[]) =>
+    events.flatMap((event) =>
+      event.t === 'item' && event.item.kind === 'delta' ? [event.item] : [],
+    )
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  it('shows the thought from its start, its summary as it streams, and stamps its times', async () => {
+    const w = await world()
+    await w.handle.watch('fine')
+    await w.handle.send({ text: 'go' }, { origin: 'human', delivery: 'when-ready' })
+    await settle()
+    const started = 1_786_700_080_000
+    const reasoning = w.liveServer().emitReasoning({ id: 'rs_1', startedAtMs: started })
+    await settle()
+    reasoning.content('raw words ')
+    reasoning.summary('**Checking')
+    reasoning.summary(' the guard**')
+    await settle()
+    // The answer streams beside it, under its own identity.
+    w.liveServer().emitDelta('msg_1', 'Fixed.')
+    await settle()
+
+    const thought = deltas(w.events()).filter((delta) => delta.thinking)
+    expect(thought[0]).toEqual({
+      kind: 'delta',
+      itemId: 'rs_1',
+      offset: 0,
+      textDelta: '',
+      thinking: { startedAt: iso(started) },
+    })
+    // Content shows until a summary comes; the summary then replaces it whole.
+    expect(thought.map((delta) => [delta.offset, delta.textDelta])).toEqual([
+      [0, ''],
+      [0, 'raw words'],
+      [0, '**Checking'],
+      [10, ' the guard**'],
+    ])
+    expect(thought.every((delta) => delta.itemId === 'rs_1')).toBe(true)
+    expect(deltas(w.events()).filter((delta) => !delta.thinking)).toEqual([
+      { kind: 'delta', itemId: 'msg_1', offset: 0, textDelta: 'Fixed.' },
+    ])
+
+    // A reconnect mid-thought sends the thought again, whole.
+    w.handle.resendInProgress?.()
+    await settle()
+    expect(deltas(w.events()).slice(-2)).toContainEqual({
+      kind: 'delta',
+      itemId: 'rs_1',
+      offset: 0,
+      textDelta: '**Checking the guard**',
+      thinking: { startedAt: iso(started) },
+    })
+
+    reasoning.complete({
+      summary: ['**Checking the guard**'],
+      content: ['raw words'],
+      completedAtMs: started + 12_000,
+    })
+    await settle()
+    const finished = w
+      .events()
+      .flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'complete' && event.item.item.role === 'thinking'
+          ? [event.item.item]
+          : [],
+      )
+    expect(finished).toEqual([
+      expect.objectContaining({
+        id: 'rs_1',
+        role: 'thinking',
+        text: '**Checking the guard**',
+        ts: iso(started),
+        thinking: { visibility: 'summary', endTs: iso(started + 12_000) },
+      }),
+    ])
+    const item = finished[0]!
+    expect(streamItemIdOf(item)).toBe('rs_1')
+    expect(Date.parse(item.thinking!.endTs!) - Date.parse(item.ts!)).toBe(12_000)
+    w.dispose()
+  })
+
+  it('shows "Thinking…" for a reasoning item that never streams a summary', async () => {
+    const w = await world()
+    await w.handle.watch('fine')
+    await w.handle.send({ text: 'go' }, { origin: 'human', delivery: 'when-ready' })
+    await settle()
+    const reasoning = w
+      .liveServer()
+      .emitReasoning({ id: 'rs_quiet', startedAtMs: 1_786_700_090_000 })
+    await settle()
+    expect(deltas(w.events())).toEqual([
+      {
+        kind: 'delta',
+        itemId: 'rs_quiet',
+        offset: 0,
+        textDelta: '',
+        thinking: { startedAt: iso(1_786_700_090_000) },
+      },
+    ])
+    reasoning.complete({ summary: [], content: [], completedAtMs: 1_786_700_093_000 })
+    await settle()
+    const item = w
+      .events()
+      .flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'complete' && event.item.item.role === 'thinking'
+          ? [event.item.item]
+          : [],
+      )[0]
+    expect(item?.thinking).toEqual({ visibility: 'redacted', endTs: iso(1_786_700_093_000) })
+    expect(item?.ts).toBe(iso(1_786_700_090_000))
+    w.dispose()
+  })
+})

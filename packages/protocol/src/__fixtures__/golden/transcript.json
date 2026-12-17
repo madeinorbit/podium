@@ -683,267 +683,43 @@
       "schema": "TurnPreviewItem",
       "variant": "full/arm2",
       "wire": {
-        "kind": "running",
+        "kind": "thinking",
         "itemId": "itemId",
-        "item": {
-          "id": "item.id",
-          "streamId": "item.streamId",
-          "cursor": "item.cursor",
-          "role": "tool",
-          "promptEntry": true,
-          "harnessRef": [
-            {
-              "kind": "item.harnessRef[0].kind",
-              "id": "item.harnessRef[0].id"
-            }
-          ],
-          "queued": true,
-          "dropped": true,
-          "ts": "item.ts",
-          "text": "item.text",
-          "toolName": "item.toolName",
-          "toolInput": "item.toolInput",
-          "toolTitle": "item.toolTitle",
-          "toolInputJson": "item.toolInputJson",
-          "toolResult": "item.toolResult",
-          "toolEffects": [
-            {
-              "kind": "background-task",
-              "taskId": "item.toolEffects[0].taskId"
-            }
-          ],
-          "toolUseId": "item.toolUseId",
-          "toolExecution": {
-            "kind": "continuation",
-            "inputs": [
-              {
-                "kind": "continuation",
-                "toolName": "item.toolExecution.inputs[0].toolName",
-                "text": "item.toolExecution.inputs[0].text",
-                "description": "item.toolExecution.inputs[0].description",
-                "capture": "unknown"
-              }
-            ],
-            "omittedInputs": 3,
-            "status": "failed",
-            "exitCode": 3,
-            "durationMs": 3,
-            "output": {
-              "capture": "unavailable",
-              "note": "item.toolExecution.output.note"
-            }
-          },
-          "toolBatch": {
-            "id": "item.toolBatch.id",
-            "kind": "step"
-          },
-          "tags": [
-            {
-              "kind": "file",
-              "label": "item.tags[0].label"
-            }
-          ],
-          "toolPaths": ["item.toolPaths[0]"],
-          "event": "interrupt",
-          "answer": true,
-          "systemKind": "compaction",
-          "summarizes": ["item.summarizes[0]"],
-          "compaction": {
-            "trigger": "item.compaction.trigger",
-            "preTokens": 3,
-            "postTokens": 3,
-            "idle": true,
-            "notice": "item.compaction.notice"
-          },
-          "durationMs": 3,
-          "thinking": {
-            "visibility": "redacted",
-            "endTs": "item.thinking.endTs"
-          }
-        }
+        "text": "text",
+        "startedAt": "startedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"item.toolEffects[0].taskId\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"item.compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"item.thinking.endTs\"}}}"
+      "encoded": "{\"kind\":\"thinking\",\"itemId\":\"itemId\",\"text\":\"text\",\"startedAt\":\"startedAt\"}"
     },
     {
       "schema": "TurnPreviewItem",
       "variant": "full/arm3",
       "wire": {
-        "kind": "running",
+        "kind": "thinking",
         "itemId": "itemId",
-        "item": {
-          "id": "item.id",
-          "streamId": "item.streamId",
-          "cursor": "item.cursor",
-          "role": "system",
-          "promptEntry": false,
-          "harnessRef": [
-            {
-              "kind": "item.harnessRef[0].kind",
-              "id": "item.harnessRef[0].id"
-            }
-          ],
-          "queued": false,
-          "dropped": false,
-          "ts": "item.ts",
-          "text": "item.text",
-          "toolName": "item.toolName",
-          "toolInput": "item.toolInput",
-          "toolTitle": "item.toolTitle",
-          "toolInputJson": "item.toolInputJson",
-          "toolResult": "item.toolResult",
-          "toolEffects": [
-            {
-              "kind": "termination",
-              "interrupted": true,
-              "timedOutAfterMs": 4,
-              "interpretation": "item.toolEffects[0].interpretation"
-            }
-          ],
-          "toolUseId": "item.toolUseId",
-          "toolExecution": {
-            "kind": "continuation",
-            "inputs": [
-              {
-                "kind": "continuation",
-                "toolName": "item.toolExecution.inputs[0].toolName",
-                "text": "item.toolExecution.inputs[0].text",
-                "description": "item.toolExecution.inputs[0].description",
-                "capture": "unknown"
-              }
-            ],
-            "omittedInputs": 4,
-            "status": "interrupted",
-            "exitCode": 4,
-            "durationMs": 4,
-            "output": {
-              "capture": "unknown",
-              "note": "item.toolExecution.output.note"
-            }
-          },
-          "toolBatch": {
-            "id": "item.toolBatch.id",
-            "kind": "step"
-          },
-          "tags": [
-            {
-              "kind": "file",
-              "label": "item.tags[0].label"
-            }
-          ],
-          "toolPaths": ["item.toolPaths[0]"],
-          "event": "interrupt",
-          "answer": false,
-          "systemKind": "file-changed",
-          "summarizes": ["item.summarizes[0]"],
-          "compaction": {
-            "trigger": "item.compaction.trigger",
-            "preTokens": 4,
-            "postTokens": 4,
-            "idle": false,
-            "notice": "item.compaction.notice"
-          },
-          "durationMs": 4,
-          "thinking": {
-            "visibility": "redacted",
-            "endTs": "item.thinking.endTs"
-          }
-        }
+        "text": "text",
+        "startedAt": "startedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"item.toolEffects[0].interpretation\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"item.compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"item.thinking.endTs\"}}}"
+      "encoded": "{\"kind\":\"thinking\",\"itemId\":\"itemId\",\"text\":\"text\",\"startedAt\":\"startedAt\"}"
     },
     {
       "schema": "TurnPreviewItem",
       "variant": "full/arm4",
       "wire": {
-        "kind": "running",
+        "kind": "thinking",
         "itemId": "itemId",
-        "item": {
-          "id": "item.id",
-          "streamId": "item.streamId",
-          "cursor": "item.cursor",
-          "role": "thinking",
-          "promptEntry": true,
-          "harnessRef": [
-            {
-              "kind": "item.harnessRef[0].kind",
-              "id": "item.harnessRef[0].id"
-            }
-          ],
-          "queued": true,
-          "dropped": true,
-          "ts": "item.ts",
-          "text": "item.text",
-          "toolName": "item.toolName",
-          "toolInput": "item.toolInput",
-          "toolTitle": "item.toolTitle",
-          "toolInputJson": "item.toolInputJson",
-          "toolResult": "item.toolResult",
-          "toolEffects": [
-            {
-              "kind": "unknown",
-              "key": "item.toolEffects[0].key"
-            }
-          ],
-          "toolUseId": "item.toolUseId",
-          "toolExecution": {
-            "kind": "continuation",
-            "inputs": [
-              {
-                "kind": "continuation",
-                "toolName": "item.toolExecution.inputs[0].toolName",
-                "text": "item.toolExecution.inputs[0].text",
-                "description": "item.toolExecution.inputs[0].description",
-                "capture": "unknown"
-              }
-            ],
-            "omittedInputs": 5,
-            "status": "interrupted",
-            "exitCode": 5,
-            "durationMs": 5,
-            "output": {
-              "capture": "unknown",
-              "note": "item.toolExecution.output.note"
-            }
-          },
-          "toolBatch": {
-            "id": "item.toolBatch.id",
-            "kind": "step"
-          },
-          "tags": [
-            {
-              "kind": "file",
-              "label": "item.tags[0].label"
-            }
-          ],
-          "toolPaths": ["item.toolPaths[0]"],
-          "event": "interrupt",
-          "answer": true,
-          "systemKind": "tool-summary",
-          "summarizes": ["item.summarizes[0]"],
-          "compaction": {
-            "trigger": "item.compaction.trigger",
-            "preTokens": 5,
-            "postTokens": 5,
-            "idle": true,
-            "notice": "item.compaction.notice"
-          },
-          "durationMs": 5,
-          "thinking": {
-            "visibility": "redacted",
-            "endTs": "item.thinking.endTs"
-          }
-        }
+        "text": "text",
+        "startedAt": "startedAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"item.toolEffects[0].key\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"item.compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"item.thinking.endTs\"}}}"
+      "encoded": "{\"kind\":\"thinking\",\"itemId\":\"itemId\",\"text\":\"text\",\"startedAt\":\"startedAt\"}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1099,84 +875,10 @@
         "seq": 3,
         "items": [
           {
-            "kind": "running",
+            "kind": "thinking",
             "itemId": "items[0].itemId",
-            "item": {
-              "id": "items[0].item.id",
-              "streamId": "items[0].item.streamId",
-              "cursor": "items[0].item.cursor",
-              "role": "tool",
-              "promptEntry": true,
-              "harnessRef": [
-                {
-                  "kind": "items[0].item.harnessRef[0].kind",
-                  "id": "items[0].item.harnessRef[0].id"
-                }
-              ],
-              "queued": true,
-              "dropped": true,
-              "ts": "items[0].item.ts",
-              "text": "items[0].item.text",
-              "toolName": "items[0].item.toolName",
-              "toolInput": "items[0].item.toolInput",
-              "toolTitle": "items[0].item.toolTitle",
-              "toolInputJson": "items[0].item.toolInputJson",
-              "toolResult": "items[0].item.toolResult",
-              "toolEffects": [
-                {
-                  "kind": "background-task",
-                  "taskId": "items[0].item.toolEffects[0].taskId"
-                }
-              ],
-              "toolUseId": "items[0].item.toolUseId",
-              "toolExecution": {
-                "kind": "continuation",
-                "inputs": [
-                  {
-                    "kind": "continuation",
-                    "toolName": "items[0].item.toolExecution.inputs[0].toolName",
-                    "text": "items[0].item.toolExecution.inputs[0].text",
-                    "description": "items[0].item.toolExecution.inputs[0].description",
-                    "capture": "unknown"
-                  }
-                ],
-                "omittedInputs": 3,
-                "status": "failed",
-                "exitCode": 3,
-                "durationMs": 3,
-                "output": {
-                  "capture": "unavailable",
-                  "note": "items[0].item.toolExecution.output.note"
-                }
-              },
-              "toolBatch": {
-                "id": "items[0].item.toolBatch.id",
-                "kind": "step"
-              },
-              "tags": [
-                {
-                  "kind": "file",
-                  "label": "items[0].item.tags[0].label"
-                }
-              ],
-              "toolPaths": ["items[0].item.toolPaths[0]"],
-              "event": "interrupt",
-              "answer": true,
-              "systemKind": "compaction",
-              "summarizes": ["items[0].item.summarizes[0]"],
-              "compaction": {
-                "trigger": "items[0].item.compaction.trigger",
-                "preTokens": 3,
-                "postTokens": 3,
-                "idle": true,
-                "notice": "items[0].item.compaction.notice"
-              },
-              "durationMs": 3,
-              "thinking": {
-                "visibility": "redacted",
-                "endTs": "items[0].item.thinking.endTs"
-              }
-            }
+            "text": "items[0].text",
+            "startedAt": "items[0].startedAt"
           }
         ],
         "done": true
@@ -1184,7 +886,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":3,\"seq\":3,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"items[0].item.toolEffects[0].taskId\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":true}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":3,\"seq\":3,\"items\":[{\"kind\":\"thinking\",\"itemId\":\"items[0].itemId\",\"text\":\"items[0].text\",\"startedAt\":\"items[0].startedAt\"}],\"done\":true}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1196,86 +898,10 @@
         "seq": 4,
         "items": [
           {
-            "kind": "running",
+            "kind": "thinking",
             "itemId": "items[0].itemId",
-            "item": {
-              "id": "items[0].item.id",
-              "streamId": "items[0].item.streamId",
-              "cursor": "items[0].item.cursor",
-              "role": "system",
-              "promptEntry": false,
-              "harnessRef": [
-                {
-                  "kind": "items[0].item.harnessRef[0].kind",
-                  "id": "items[0].item.harnessRef[0].id"
-                }
-              ],
-              "queued": false,
-              "dropped": false,
-              "ts": "items[0].item.ts",
-              "text": "items[0].item.text",
-              "toolName": "items[0].item.toolName",
-              "toolInput": "items[0].item.toolInput",
-              "toolTitle": "items[0].item.toolTitle",
-              "toolInputJson": "items[0].item.toolInputJson",
-              "toolResult": "items[0].item.toolResult",
-              "toolEffects": [
-                {
-                  "kind": "termination",
-                  "interrupted": true,
-                  "timedOutAfterMs": 4,
-                  "interpretation": "items[0].item.toolEffects[0].interpretation"
-                }
-              ],
-              "toolUseId": "items[0].item.toolUseId",
-              "toolExecution": {
-                "kind": "continuation",
-                "inputs": [
-                  {
-                    "kind": "continuation",
-                    "toolName": "items[0].item.toolExecution.inputs[0].toolName",
-                    "text": "items[0].item.toolExecution.inputs[0].text",
-                    "description": "items[0].item.toolExecution.inputs[0].description",
-                    "capture": "unknown"
-                  }
-                ],
-                "omittedInputs": 4,
-                "status": "interrupted",
-                "exitCode": 4,
-                "durationMs": 4,
-                "output": {
-                  "capture": "unknown",
-                  "note": "items[0].item.toolExecution.output.note"
-                }
-              },
-              "toolBatch": {
-                "id": "items[0].item.toolBatch.id",
-                "kind": "step"
-              },
-              "tags": [
-                {
-                  "kind": "file",
-                  "label": "items[0].item.tags[0].label"
-                }
-              ],
-              "toolPaths": ["items[0].item.toolPaths[0]"],
-              "event": "interrupt",
-              "answer": false,
-              "systemKind": "file-changed",
-              "summarizes": ["items[0].item.summarizes[0]"],
-              "compaction": {
-                "trigger": "items[0].item.compaction.trigger",
-                "preTokens": 4,
-                "postTokens": 4,
-                "idle": false,
-                "notice": "items[0].item.compaction.notice"
-              },
-              "durationMs": 4,
-              "thinking": {
-                "visibility": "redacted",
-                "endTs": "items[0].item.thinking.endTs"
-              }
-            }
+            "text": "items[0].text",
+            "startedAt": "items[0].startedAt"
           }
         ],
         "done": false
@@ -1283,7 +909,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":4,\"seq\":4,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"items[0].item.toolEffects[0].interpretation\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":false}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":4,\"seq\":4,\"items\":[{\"kind\":\"thinking\",\"itemId\":\"items[0].itemId\",\"text\":\"items[0].text\",\"startedAt\":\"items[0].startedAt\"}],\"done\":false}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1295,84 +921,10 @@
         "seq": 5,
         "items": [
           {
-            "kind": "running",
+            "kind": "thinking",
             "itemId": "items[0].itemId",
-            "item": {
-              "id": "items[0].item.id",
-              "streamId": "items[0].item.streamId",
-              "cursor": "items[0].item.cursor",
-              "role": "thinking",
-              "promptEntry": true,
-              "harnessRef": [
-                {
-                  "kind": "items[0].item.harnessRef[0].kind",
-                  "id": "items[0].item.harnessRef[0].id"
-                }
-              ],
-              "queued": true,
-              "dropped": true,
-              "ts": "items[0].item.ts",
-              "text": "items[0].item.text",
-              "toolName": "items[0].item.toolName",
-              "toolInput": "items[0].item.toolInput",
-              "toolTitle": "items[0].item.toolTitle",
-              "toolInputJson": "items[0].item.toolInputJson",
-              "toolResult": "items[0].item.toolResult",
-              "toolEffects": [
-                {
-                  "kind": "unknown",
-                  "key": "items[0].item.toolEffects[0].key"
-                }
-              ],
-              "toolUseId": "items[0].item.toolUseId",
-              "toolExecution": {
-                "kind": "continuation",
-                "inputs": [
-                  {
-                    "kind": "continuation",
-                    "toolName": "items[0].item.toolExecution.inputs[0].toolName",
-                    "text": "items[0].item.toolExecution.inputs[0].text",
-                    "description": "items[0].item.toolExecution.inputs[0].description",
-                    "capture": "unknown"
-                  }
-                ],
-                "omittedInputs": 5,
-                "status": "interrupted",
-                "exitCode": 5,
-                "durationMs": 5,
-                "output": {
-                  "capture": "unknown",
-                  "note": "items[0].item.toolExecution.output.note"
-                }
-              },
-              "toolBatch": {
-                "id": "items[0].item.toolBatch.id",
-                "kind": "step"
-              },
-              "tags": [
-                {
-                  "kind": "file",
-                  "label": "items[0].item.tags[0].label"
-                }
-              ],
-              "toolPaths": ["items[0].item.toolPaths[0]"],
-              "event": "interrupt",
-              "answer": true,
-              "systemKind": "tool-summary",
-              "summarizes": ["items[0].item.summarizes[0]"],
-              "compaction": {
-                "trigger": "items[0].item.compaction.trigger",
-                "preTokens": 5,
-                "postTokens": 5,
-                "idle": true,
-                "notice": "items[0].item.compaction.notice"
-              },
-              "durationMs": 5,
-              "thinking": {
-                "visibility": "redacted",
-                "endTs": "items[0].item.thinking.endTs"
-              }
-            }
+            "text": "items[0].text",
+            "startedAt": "items[0].startedAt"
           }
         ],
         "done": true
@@ -1380,7 +932,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":5,\"seq\":5,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].item.toolEffects[0].key\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":true}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":5,\"seq\":5,\"items\":[{\"kind\":\"thinking\",\"itemId\":\"items[0].itemId\",\"text\":\"items[0].text\",\"startedAt\":\"items[0].startedAt\"}],\"done\":true}"
     }
   ]
 }

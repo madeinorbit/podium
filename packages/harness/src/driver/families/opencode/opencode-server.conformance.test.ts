@@ -33,6 +33,7 @@
 
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import { streamItemIdOf } from '../../../store/stream-identity.js'
 import { DriverRefusalError } from '../../errors.js'
 import type { RuntimeEvent } from '../../events.js'
 // `assertAttachHonoursOneControlLease` is the assertion, not a copy of it: the
@@ -112,6 +113,8 @@ function makeWorld(options: WorldOptions = {}): {
   /** The same channel with the error the caller names — `MessageAborted` is the
    *  one opencode sends for a cancelled turn (POD-2792). */
   emitSessionError(sessionId: SessionId, error: { name: string; message: string }): void
+  /** One raw event on the session's server, under its opencode id (POD-9068). */
+  emit(sessionId: SessionId, type: string, properties: (opencodeId: string) => unknown): void
 } {
   const hostsClientTerminals = options.hostsClientTerminals ?? true
   let runtime: OpencodeRuntime | undefined
@@ -608,6 +611,8 @@ function makeWorld(options: WorldOptions = {}): {
         sessionID: opencodeIdFor(sessionId),
         error,
       }),
+    emit: (sessionId, type, properties) =>
+      serverFor(sessionId).emit(type, properties(opencodeIdFor(sessionId))),
 
     target: {
       name: 'opencode-server',
@@ -1252,6 +1257,116 @@ describe('opencode compaction on request (POD-7657)', () => {
       expect(world.summaries(handle.binding.sessionId)).toEqual([
         { providerID: 'anthropic', modelID: 'claude-opus-4-1' },
       ])
+    } finally {
+      world.target.reset()
+    }
+  })
+})
+
+describe('an opencode thought streams live (POD-9068)', () => {
+  it('shows it from the part start, its words, never as text, and the finished part keeps the times', async () => {
+    const world = makeWorld()
+    const { driver } = world.target.createDriver()
+    try {
+      const handle = await driver.create(world.target.spec())
+      const release = await handle.watch('fine')
+      const events: RuntimeEvent[] = []
+      const collect = (async () => {
+        for await (const event of handle.events('bootstrap')) {
+          events.push(event)
+          if (
+            event.t === 'item' &&
+            event.item.kind === 'complete' &&
+            event.item.item.role === 'thinking'
+          )
+            break
+        }
+      })()
+      await handle.send({ text: 'why?' }, { origin: 'human', delivery: 'when-ready' })
+      const sessionId = handle.binding.sessionId
+      const start = Date.UTC(2026, 11, 18, 9, 0, 1)
+      const end = start + 12_000
+      const message = (id: string) => ({
+        id: 'msg_think',
+        role: 'assistant',
+        sessionID: id,
+        time: { created: start },
+      })
+      const reasoning = (id: string, text: string, time: Record<string, number>) => ({
+        type: 'reasoning',
+        text,
+        messageID: 'msg_think',
+        sessionID: id,
+        id: 'prt_reason',
+        time,
+      })
+      world.emit(sessionId, 'message.updated', (id) => ({ sessionID: id, info: message(id) }))
+      world.emit(sessionId, 'message.part.updated', (id) => ({
+        sessionID: id,
+        part: reasoning(id, '', { start }),
+        time: start,
+      }))
+      // A reasoning part's words, whatever field they arrive in: here 'text'.
+      for (const delta of ['Look', 'ing.'])
+        world.emit(sessionId, 'message.part.delta', (id) => ({
+          sessionID: id,
+          messageID: 'msg_think',
+          partID: 'prt_reason',
+          field: 'text',
+          delta,
+        }))
+      // The answer is a part of its own in the same message.
+      world.emit(sessionId, 'message.part.updated', (id) => ({
+        sessionID: id,
+        part: {
+          type: 'text',
+          text: '',
+          messageID: 'msg_think',
+          sessionID: id,
+          id: 'prt_answer',
+          time: { start: end },
+        },
+        time: end,
+      }))
+      world.emit(sessionId, 'message.part.delta', (id) => ({
+        sessionID: id,
+        messageID: 'msg_think',
+        partID: 'prt_answer',
+        field: 'text',
+        delta: 'Fixed.',
+      }))
+      world.emit(sessionId, 'message.part.updated', (id) => ({
+        sessionID: id,
+        part: reasoning(id, 'Looking.', { start, end }),
+        time: end,
+      }))
+      await collect
+
+      const deltas = events.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'delta' ? [event.item] : [],
+      )
+      const thought = deltas.filter((delta) => delta.thinking)
+      expect(thought.map((delta) => [delta.offset, delta.textDelta])).toEqual([
+        [0, ''],
+        [0, 'Look'],
+        [4, 'ing.'],
+      ])
+      expect(thought[0]?.thinking).toEqual({ startedAt: new Date(start).toISOString() })
+      const answer = deltas.filter((delta) => !delta.thinking)
+      expect(answer.map((delta) => delta.textDelta).join('')).toBe('Fixed.')
+      expect(new Set(answer.map((delta) => delta.itemId)).has(thought[0]!.itemId)).toBe(false)
+
+      const finished = events.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'complete' && event.item.item.role === 'thinking'
+          ? [event.item.item]
+          : [],
+      )
+      expect(finished).toHaveLength(1)
+      const item = finished[0]!
+      expect(new Set(thought.map((delta) => delta.itemId))).toEqual(new Set([streamItemIdOf(item)]))
+      expect(item.ts).toBe(new Date(start).toISOString())
+      expect(item.thinking?.endTs).toBe(new Date(end).toISOString())
+      release()
     } finally {
       world.target.reset()
     }

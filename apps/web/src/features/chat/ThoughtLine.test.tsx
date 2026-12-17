@@ -261,3 +261,125 @@ it('keeps thinking out of the answer: no quote or copy of its own text, never se
   )
   expect(rule).toContain('user-select: none')
 })
+
+// WHILE THE AGENT THINKS (POD-9068): the line reads "Thinking…" with a time
+// from the shared one-second clock, its opened text grows, and when the
+// finished thought takes its place it becomes "Thought for Ns" where it stands.
+
+const STREAM = 'msg-1:thinking'
+const running = (text: string, ts = T0): TranscriptItem => ({
+  id: STREAM,
+  role: 'thinking',
+  text,
+  ts,
+  thinking: { visibility: 'full' },
+})
+const finished = (): TranscriptItem => ({
+  id: 'uuid-1:thinking:0',
+  streamId: STREAM,
+  role: 'thinking',
+  text: 'Checking the guard first.',
+  ts: T0,
+  thinking: { visibility: 'summary', endTs: after(12_000) },
+})
+
+function renderBlock(block: { item: TranscriptItem; running?: true }, thoughts: ThoughtHost) {
+  act(() => {
+    root.render(
+      <ThoughtHostContext value={thoughts}>
+        <ThoughtLine block={block} />
+      </ThoughtHostContext>,
+    )
+  })
+}
+
+const phrase = () => line().querySelector('.work-line-phrase')?.textContent
+const clockText = () => host.querySelector('[data-testid="thinking-time"]')?.textContent
+
+it('reads "Thinking…" with a time that advances on the shared clock', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.parse(T0) + 3_200)
+  try {
+    renderBlock({ item: running(''), running: true }, { thoughts: new ThoughtDisclosure() })
+    expect(phrase()).toBe('Thinking…')
+    expect(line().dataset.running).toBe('true')
+    expect(clockText()).toBe('3s')
+    act(() => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(clockText()).toBe('4s')
+    act(() => {
+      vi.advanceTimersByTime(2_000)
+    })
+    expect(clockText()).toBe('6s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('counts from when the thought began, for a chat opened in the middle of it', () => {
+  vi.useFakeTimers()
+  // The chat opens 47 s into the thought: the time does not start at zero.
+  vi.setSystemTime(Date.parse(T0) + 47_000)
+  try {
+    renderBlock({ item: running('Half way'), running: true }, { thoughts: new ThoughtDisclosure() })
+    expect(phrase()).toBe('Thinking…')
+    expect(clockText()).toBe('47s')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('grows its opened text, then becomes "Thought for Ns" in place, still open', () => {
+  const thoughts: ThoughtHost = { thoughts: new ThoughtDisclosure() }
+  renderBlock({ item: running('Checking'), running: true }, thoughts)
+  click(opener())
+  expect(text()?.textContent).toContain('Checking')
+  const drawn = line()
+  renderBlock({ item: running('Checking the guard'), running: true }, thoughts)
+  expect(text()?.textContent).toContain('Checking the guard')
+  // The same element: the text grew inside the line, nothing was remounted.
+  expect(line()).toBe(drawn)
+
+  renderBlock({ item: finished() }, thoughts)
+  expect(line()).toBe(drawn)
+  expect(phrase()).toBe('Thought for 12s')
+  expect(line().dataset.running).toBeUndefined()
+  expect(clockText()).toBeUndefined()
+  expect(opener()?.getAttribute('aria-expanded')).toBe('true')
+  expect(text()?.textContent).toContain('Checking the guard first.')
+})
+
+it('keeps the reading place when the finished thought takes the running line’s place', () => {
+  const thoughts: ThoughtHost = { thoughts: new ThoughtDisclosure() }
+  const scroller = document.createElement('div')
+  scroller.setAttribute('data-feed-scroller', '')
+  let scrollTop = 500
+  Object.defineProperty(scroller, 'scrollTop', {
+    configurable: true,
+    get: () => scrollTop,
+    set: (value: number) => {
+      scrollTop = value
+    },
+  })
+  host.appendChild(scroller)
+  const inner = createRoot(scroller)
+  const draw = (block: { item: TranscriptItem; running?: true }) =>
+    act(() =>
+      inner.render(
+        <ThoughtHostContext value={thoughts}>
+          <ThoughtLine block={block} />
+        </ThoughtHostContext>,
+      ),
+    )
+  draw({ item: running('Checking the guard'), running: true })
+  click(scroller.querySelector('button.work-line-row'))
+  const moved = scrollTop
+  draw({ item: finished() })
+  // Finishing changes no open state, so nothing corrects the scroller.
+  expect(scrollTop).toBe(moved)
+  expect(scroller.querySelector('[data-testid="thought-line"]')?.getAttribute('data-open')).toBe(
+    'true',
+  )
+  act(() => inner.unmount())
+})
