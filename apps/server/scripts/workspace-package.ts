@@ -18,6 +18,7 @@
  * `--state` is the server state directory the workspace's files live under (local storage).
  * The workspace's vault data key travels in a file of its own, never in argv or the package:
  * `export` writes it (mode 0600) to `--data-key-out`, `import` reads it from `--data-key-in`.
+ * A workspace that never sealed a secret has no key: no file is written, and none is read.
  * `export` refuses a workspace without the transfer fence or a suspension; `--suspend` places
  * a `billing` suspension first (a development database only).
  *
@@ -94,6 +95,7 @@ async function main(): Promise<void> {
         writer: new DirectoryPackage(need('out')),
         progress,
       })
+      // A workspace that never sealed a secret has no data key: no file, and none to hand on.
       if (key !== null) await writeFile(need('data-key-out'), key, { mode: 0o600 })
       console.log(
         JSON.stringify({
@@ -101,6 +103,7 @@ async function main(): Promise<void> {
           digest: result.digest,
           parts: result.manifest.parts.length,
           rows: result.manifest.tables.reduce((sum, table) => sum + table.rows, 0),
+          dataKey: key !== null,
         }),
       )
     } finally {
@@ -118,7 +121,11 @@ async function main(): Promise<void> {
         database: store.database,
         reader,
         files: files.forWorkspace(asWorkspaceId(manifest.workspaceId)),
-        vaultKey: new Uint8Array(await readFile(need('data-key-in'))),
+        // No vault in the package: no key file is needed (a wrong absence is refused, `vault-key`).
+        vaultKey:
+          manifest.vaultCheck === null && !args.has('data-key-in')
+            ? null
+            : await readFile(need('data-key-in')),
         by: 'workspace-package.ts',
         progress,
       })
