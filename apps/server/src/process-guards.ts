@@ -770,6 +770,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     until: 'POD-7710',
   },
   {
+    file: 'apps/server/src/modules/sessions/drive-verdicts.ts',
+    name: 'DriveVerdicts.allowed',
+    reason: 'cache-fill',
+    why: "This process's declared cache of drive allows (POD-8862, docs/agents/server-data.md Caching 8): a held allow skips this process's own full read, and another process reads its own; nothing waits on it.",
+  },
+  {
     file: 'apps/server/src/modules/sessions/activity-history.ts',
     name: 'SessionActivityHistory.recording',
     reason: 'coalescing',

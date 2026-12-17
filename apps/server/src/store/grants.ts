@@ -169,8 +169,9 @@ const grantsOfResources = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
-// THE GRANTS OF RESOURCES, LESS THE EDGES OF MEMBERS WHO MAY NOT ACT (POD-8449): what a live
-// drive check reads with each terminal frame. A disable keeps a member's edges (an enable gives
+// THE GRANTS OF RESOURCES, LESS THE EDGES OF MEMBERS WHO MAY NOT ACT (POD-8449): what the full
+// live drive check reads (a terminal frame reads it on a miss of the drive verdicts, POD-8862;
+// `role`/`disabled_at` changes reach those as `machineAccess`). A disable keeps a member's edges (an enable gives
 // them back), so the gate drops them here, in the same statement: an anti-join on the member's
 // row by its key. A custody edge stays, so the shares of a disabled custodian's machine keep
 // their meaning for everyone else; a grantee with no member row (a group) is kept.

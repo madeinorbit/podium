@@ -731,6 +731,37 @@ class Sampler {
     }))
   }
 
+  /**
+   * The selects of `grants` and `machines` since the last reset (pg_stat_statements), by calls:
+   * the live drive check read both once per keystroke before POD-8862.
+   */
+  async grantsAndMachinesSelects(): Promise<
+    { query: string; calls: number; table: string; actingGrants: boolean }[]
+  > {
+    // Classified on the whole text; the query shown is its start.
+    const rows = await this.sql.unsafe<{
+      query: string
+      calls: string
+      grants: boolean
+      acting: boolean
+    }>(
+      `SELECT left(regexp_replace(query, '\\s+', ' ', 'g'), 200) AS query, calls,
+              query ILIKE '%from "grants"%' AS grants,
+              query ILIKE '%from "grants"%' AND query ILIKE '%not exists%' AS acting
+       FROM pg_stat_statements s JOIN pg_database d ON d.oid = s.dbid
+       WHERE d.datname = $1 AND query ILIKE 'select%'
+         AND (query ILIKE '%from "grants"%' OR query ILIKE '%from "machines"%')
+       ORDER BY calls DESC LIMIT 20`,
+      [this.databaseName],
+    )
+    return rows.map((row) => ({
+      query: row.query,
+      calls: Number(row.calls),
+      table: row.grants ? 'grants' : 'machines',
+      actingGrants: row.acting,
+    }))
+  }
+
   /** The statements touching `sync_feed` (pg_stat_statements), by total time. */
   async syncFeedStatements(): Promise<Record<string, unknown>[]> {
     const rows = await this.sql.unsafe<Record<string, unknown>>(
@@ -890,6 +921,9 @@ const pct = (values: readonly number[]) => ({
 function samplesIn(batches: readonly Batch[], test: (batch: Batch) => boolean): LoadSamples {
   const out: LoadSamples = {
     echo: [],
+    echoQueued: [],
+    echoFromSend: [],
+    inputAnswer: [],
     promptToDaemon: [],
     mailToDaemon: [],
     automationToDaemon: [],
@@ -902,7 +936,7 @@ function samplesIn(batches: readonly Batch[], test: (batch: Batch) => boolean): 
   for (const batch of batches) {
     if (!test(batch)) continue
     for (const key of Object.keys(out) as (keyof LoadSamples)[]) {
-      for (const value of batch.samples[key]) out[key].push(value)
+      for (const value of batch.samples[key] ?? []) out[key].push(value)
     }
   }
   return out
@@ -920,6 +954,10 @@ function countsIn(batches: readonly Batch[], test: (batch: Batch) => boolean): L
 function latencySummary(samples: LoadSamples) {
   return {
     keystrokeEchoMs: pct(samples.echo),
+    // POD-8862: the echo split at the client app's first send, and the daemon's answer.
+    keystrokeQueuedMs: pct(samples.echoQueued ?? []),
+    keystrokeEchoFromSendMs: pct(samples.echoFromSend ?? []),
+    keystrokeAnswerMs: pct(samples.inputAnswer ?? []),
     promptAcceptToDaemonMs: pct(samples.promptToDaemon),
     mailAcceptToDaemonMs: pct(samples.mailToDaemon),
     automationDueToDaemonMs: pct(samples.automationToDaemon),
@@ -1189,6 +1227,13 @@ interface LoadRaw {
   readonly statements: StatementMinute[]
   readonly marks: Marker[]
   readonly topStatements: Record<string, unknown>[]
+  /** POD-8862: the steady window's selects of `grants` and `machines`, by calls. */
+  readonly grantsAndMachinesSelects?: {
+    query: string
+    calls: number
+    table?: string
+    actingGrants?: boolean
+  }[]
   readonly syncFeedStatements: Record<string, unknown>[]
   readonly lockWaits: LockWait[]
 }
@@ -1235,6 +1280,22 @@ function summarize(raw: LoadRaw): void {
     topStatements: raw.topStatements,
     syncFeedStatements: raw.syncFeedStatements,
   })
+  // POD-8862: the selects of `grants` and `machines` per keystroke in the steady window (the
+  // drive check read one of each per keystroke before its cache); every such select is counted.
+  const steadyKeystrokes = countsIn(batches, steadyBatches).keystrokes ?? 0
+  const selects = raw.grantsAndMachinesSelects ?? []
+  const callsOf = (table: string) =>
+    selects.filter((row) => row.table === table).reduce((sum, row) => sum + row.calls, 0)
+  const perKeystroke = (calls: number) =>
+    steadyKeystrokes ? Math.round((calls / steadyKeystrokes) * 1000) / 1000 : null
+  number('steady_drive_check_selects', {
+    keystrokes: steadyKeystrokes,
+    grantsSelects: callsOf('grants'),
+    machinesSelects: callsOf('machines'),
+    grantsPerKeystroke: perKeystroke(callsOf('grants')),
+    machinesPerKeystroke: perKeystroke(callsOf('machines')),
+    selects,
+  })
   for (const arm of ['on', 'off'] as const) {
     const name = `burst-signal-${arm}`
     const inArm = (batch: Batch) => batch.phase === name
@@ -1244,6 +1305,13 @@ function summarize(raw: LoadRaw): void {
       seconds: round((window.to - window.from) / 1000),
       confirmedWritesPerS: round((counts.burstWrites ?? 0) / ((window.to - window.from) / 1000)),
       failed: counts.burstFailed ?? 0,
+      // POD-8862: whether typing was resent or answered `retry` in this arm.
+      keystrokes: {
+        sent: counts.keystrokes ?? 0,
+        resent: counts.keystrokesResent ?? 0,
+        retries: counts.inputRetries ?? 0,
+        lost: counts.keystrokesLost ?? 0,
+      },
       latency: latencySummary(samplesIn(batches, inArm)),
       database: databaseSummary(
         raw.samples.filter((sample) => sample.phase === name),
@@ -1404,6 +1472,7 @@ async function main(): Promise<boolean> {
     await delay(STEADY_S * 1000)
     const steadyTo = Date.now()
     const topStatements = await sampler.topStatements().catch(() => [])
+    const grantsAndMachinesSelects = await sampler.grantsAndMachinesSelects().catch(() => [])
     const syncFeedStatements = await sampler.syncFeedStatements().catch(() => [])
 
     // 2. write throughput with the wake-up signal on, then off
@@ -1601,6 +1670,7 @@ async function main(): Promise<boolean> {
       statements: sampler.statements,
       marks: sampler.marks,
       topStatements,
+      grantsAndMachinesSelects,
       syncFeedStatements,
       lockWaits: pg ? await pg.lockWaitLog().catch(() => [] as LockWait[]) : [],
     }

@@ -314,6 +314,7 @@
     "apps/server/src/modules/sessions/conversation-move.test.ts": "A login switch's compare-and-set and the run end's conditional clear of sessions.pending_conversation_move_json, a text column on Postgres (POD-8118).",
     "apps/server/src/modules/sessions/daemon-projection.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/deliver-command.test.ts": "Session delivery and retraction machine commands, queue ordering and settlement must hold on both store engines.",
+    "apps/server/src/modules/sessions/drive-verdicts.refresh.test.ts": "Pins 0 statements for held drive allows and the refusal after another process's commit on both engines (POD-8862, acceptance 1 and 2).",
     "apps/server/src/modules/sessions/durable-write-ordering.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/effective-auth.test.ts": "Sign-in reports (POD-8003): credential judgement, session ownership, deduplication and applying to an unloaded session must hold on both engines.",
     "apps/server/src/modules/sessions/handoff/move.end-to-end.test.ts": "Moving a session (POD-8326): every leg's end, the worker's expiry job, a machine's delete, the session's and the issue's delete and the column statements of the re-home must hold on both store engines, and legs applied by other OS processes on the same database.",

@@ -458,9 +458,15 @@ export interface SessionInboxDeps {
   /**
    * Live take-control / hold-control gate (POD-1081). When omitted, controller
    * identity is still stamped but policy is open — unit fixtures without a
-   * grant table. Production always injects it.
+   * grant table. Production always injects it, answered from this process's
+   * drive verdicts (`drive-verdicts.ts`, POD-8862) where they hold an allow;
+   * `fresh` reads in full whatever is held, and keeps the allow it finds.
    */
-  authorizeDrive?(principal: ClientPrincipal, sessionId: SessionId): Promise<boolean>
+  authorizeDrive?(
+    principal: ClientPrincipal,
+    sessionId: SessionId,
+    fresh?: boolean,
+  ): Promise<boolean>
 
   /** Bind-reported contract delivery: true means the daemon built a driver handle
    * for this session and the contract is its only delivery. Shells and unbound
@@ -1350,7 +1356,11 @@ export class SessionInbox {
       return
     }
     // Live re-auth at apply: a revoked human (or their agent) loses control here
-    // rather than via a reaper (ADR 9 D5 A1 / ADR 3 D8).
+    // rather than via a reaper (ADR 9 D5 A1 / ADR 3 D8). The allow comes from this
+    // process's drive verdicts (POD-8862) while one is held, with no statement: a
+    // revocation is refused from the first frame after this process's local refresh
+    // has heard its commit (the workspace wake-up, healed by its poll), and a refused
+    // frame reads in full every time.
     if (this.deps.authorizeDrive && !(await this.deps.authorizeDrive(principal, sessionId))) {
       if (session.terminal.controllerId === client.id) session.terminal.revokeController()
       answer('rejected')
@@ -1385,7 +1395,8 @@ export class SessionInbox {
 
   /**
    * Preemptive take-control (POD-1081 §3). The current controller cannot refuse;
-   * rights are re-checked live against owner/grants + machine use.
+   * rights are re-checked live against owner/grants + machine use, in full (never a
+   * held verdict), and the allow is kept so the next keystroke is a hit (POD-8862).
    */
   async requestControl(
     principal: ClientPrincipal,
@@ -1395,7 +1406,7 @@ export class SessionInbox {
   ): Promise<void> {
     const session = this.deps.getSession(sessionId)
     if (!session) return
-    if (this.deps.authorizeDrive && !(await this.deps.authorizeDrive(principal, sessionId))) {
+    if (this.deps.authorizeDrive && !(await this.deps.authorizeDrive(principal, sessionId, true))) {
       client.send({
         type: 'terminalOutcome',
         sessionId,

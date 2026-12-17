@@ -295,6 +295,14 @@ When the Authority applies a command — including every Outbox drain replay:
 **Rejected:** authorize only at enqueue; trust outbox contents as pre-authorized
 through arbitrary offline duration (finding 7).
 
+**Live terminal input (POD-8862, 2026-12-17).** A controller's keystrokes are applied against a
+held ALLOW of the live drive check, not a fresh read per frame: the machine process keeps a
+declared cache whose entries the local refresh removes after the commit of any change the check
+reads (`modules/sessions/drive-verdicts.ts`). Revocation then reaches a keystroke once that
+process has heard the commit (the workspace wake-up, healed by its poll), not on the first frame
+after the commit itself. The "never a precomputed allow bit" rule above is about stored offline
+entries and is unchanged.
+
 ### D9 — Outbox states
 
 Normative lifecycle for client (and kernel) Outbox entries. Terminal states are

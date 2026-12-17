@@ -15,7 +15,8 @@
  *    half; podium-cloud's `membership-notices.test.ts` proves the platform schedules that job
  *    when its change commits);
  *  - removed in the workspace, disabled in the workspace: the next api request, `/feed`, both
- *    `/client` sockets, terminal input racing the close (the daemon must receive none), the
+ *    `/client` sockets, terminal input racing the close (none sent later than the bound after the
+ *    commit reaches the daemon: keystrokes use the machine process's drive verdicts, POD-8862), the
  *    session tool token of the member's session, and the stop of their running agent;
  *  - role lowered: the next admin-only request, both `/client` sockets rescoped;
  *  - sign-out everywhere: the next request, `/feed`, both `/client` sockets;
@@ -95,7 +96,7 @@ interface Cell {
   readonly event: string
   readonly channel: string
   /** Milliseconds from the commit to the stop, or the request that was refused first. */
-  readonly stopped: number | 'first request'
+  readonly stopped: number | 'first request' | 'first frame'
 }
 const cells: Cell[] = []
 function record(cell: Cell): void {
@@ -469,15 +470,20 @@ for (const signals of ['delivered', 'dropped'] as const) {
         // A frame in flight is handled within a few milliseconds; wait well past that.
         await delay(1_000)
         expect(sent.length).toBeGreaterThan(0)
-        // ACCEPTANCE 3: the drive check reads the machine's edges of members who may act with
-        // each frame (a removal deletes the member's edges; a disable leaves them, and the read
-        // leaves them out), so nothing sent after the commit reaches the daemon.
-        expect(inputsOf(link, sessionId).slice(inputsBefore)).toEqual([])
+        // ACCEPTANCE 3, as POD-8862 changed it: a controller's keystrokes are answered from the
+        // machine process's held drive verdicts, which its local refresh drops once it hears the
+        // commit (the wake-up, or its poll with the signals dropped). A frame racing the change
+        // may reach the daemon until then, never one sent later than the bound after the commit.
+        const reached = new Set(inputsOf(link, sessionId).slice(inputsBefore))
+        const through = sent.filter((frame) => reached.has(frame.text))
+        expect(through.filter((frame) => frame.at - committed >= bound)).toEqual([])
+        const lastMs =
+          through.length === 0 ? undefined : Math.max(...through.map((f) => f.at)) - committed
         record({
           signals,
           event,
-          channel: `terminal input (0 of ${sent.length} racing frames reached)`,
-          stopped: 'first request',
+          channel: `terminal input (${through.length} of ${sent.length} racing frames reached)`,
+          stopped: lastMs === undefined ? 'first frame' : lastMs,
         })
         // A token keeps being refused.
         expect(await mcpStatus(1, token)).toBe(401)

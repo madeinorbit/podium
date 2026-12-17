@@ -90,6 +90,7 @@ export { DEFAULT_GEOMETRY }
 
 import type { SessionActivityHistory } from './activity-history'
 import type { AgentConcurrencyHistory } from './concurrency-history'
+import type { DriveVerdicts } from './drive-verdicts'
 import type { SessionLaunchConfig } from './launch-config'
 import type { SessionLiveTopics } from './live-topics'
 import type { SessionMachineReconciler } from './machine-reconciler'
@@ -373,6 +374,8 @@ export class SessionLifecycle {
   readonly records!: SessionRecords
   /** Which parked sessions stay in memory: leases and viewers (POD-6160 D2f). */
   readonly residency!: SessionResidency
+  /** The allows of the live drive check held in this process (POD-8862, `drive-verdicts.ts`). */
+  readonly driveVerdicts!: DriveVerdicts
   readonly broadcasts!: SessionBroadcastCoordinator
   /** The `session.terminalState` and `session.condition` producers (POD-6764). */
   readonly liveTopics!: SessionLiveTopics
@@ -421,6 +424,7 @@ export class SessionLifecycle {
     // right after this call. Stopping it loses nothing — the row is durable and
     // the next bind re-drains it.
     this.inbox.dispose()
+    this.driveVerdicts.stop()
     this.concurrencyHistory.dispose()
     this.activityHistory.dispose()
     this.autoContinueSettings.close()

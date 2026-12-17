@@ -177,6 +177,8 @@ export interface SessionRepositoryPorts {
   savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'referencingIssues'>
+  /** A resident session left this process (`evictResident`): what it held here goes. */
+  residentEvicted?(sessionId: SessionId): void
   /** Run `fn` with a session resident, restored from its row when parked. */
   withSession?<T>(
     sessionId: SessionId,
@@ -1501,6 +1503,7 @@ export class SessionRepository {
     this.unobserveSessionLive(session)
     this.sessions.delete(session.sessionId)
     this.forget(session.sessionId)
+    this.ports.residentEvicted?.(session.sessionId)
   }
 
   /**

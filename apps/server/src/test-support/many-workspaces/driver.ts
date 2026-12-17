@@ -812,6 +812,9 @@ export class FakeClient {
   takeControl = false
   keepOutput = true
   onOutput: ((sessionId: string, text: string) => void) | undefined
+  /** POD-8862: each send of a keystroke batch (a resend too), and each answer to one. */
+  onInputSend: ((data: string, inputSeq: number) => void) | undefined
+  onInputResult: ((inputSeq: number, outcome: string) => void) | undefined
   /** The `welcome` of the current `/client` socket acknowledged binary terminal input. */
   private binaryInput = false
   private clientId = ''
@@ -822,6 +825,7 @@ export class FakeClient {
       throw new Error('terminal input refused')
     },
     send: ({ data, input }) => {
+      this.onInputSend?.(data, input.seq)
       const bytes = Buffer.from(data, 'utf8')
       if (this.binaryInput)
         this.socket?.send(
@@ -950,8 +954,11 @@ export class FakeClient {
             this.controllerId = typeof frame.controllerId === 'string' ? frame.controllerId : null
             this.inputQueue.flush()
           }
-          if (frame.type === 'terminalInputResult')
-            this.inputQueue.result(TerminalInputResultMessage.parse(frame))
+          if (frame.type === 'terminalInputResult') {
+            const result = TerminalInputResultMessage.parse(frame)
+            this.onInputResult?.(result.input.seq, result.outcome)
+            this.inputQueue.result(result)
+          }
         }
         log.push(frame)
       } catch {

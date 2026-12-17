@@ -37,6 +37,7 @@ import {
   registerSessionDeliverHandlers,
   withdrawQueuedRow,
 } from './deliver-command'
+import { DriveVerdicts } from './drive-verdicts'
 import {
   archivedSessionSendReason,
   type InboxQueuePort,
@@ -370,7 +371,12 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return (await transcriptContext(deps.machineQueries, sessionId, row.machineId))?.context
     },
   })
+  // The allows of the live drive check (POD-8862): per workspace store, dropped by its local
+  // refresh, and with a session that leaves this process.
+  const driveVerdicts = new DriveVerdicts({ store })
+  bag.driveVerdicts = driveVerdicts
   bag.repository = new SessionRepository({
+    residentEvicted: (sessionId) => driveVerdicts.forgetSession(sessionId),
     sessions: bag.sessions,
     store,
     memory: bag.deps.memory,
@@ -745,8 +751,25 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     onWakeUnavailable: async (sessionId, reason) =>
       await deps.onWakeUnavailable?.(sessionId, reason),
-    // Take-control / hold-control re-auth at every apply (POD-1081).
-    authorizeDrive: (principal, sessionId) => ownership.authorizeClientDrive(principal, sessionId),
+    // Take-control / hold-control re-auth at every apply (POD-1081), answered from the drive
+    // verdicts while they hold an allow for this person on this resident session (POD-8862).
+    // A session that is not resident is read in full: it has no terminal to drive.
+    authorizeDrive: async (principal, sessionId, fresh) => {
+      const read = () => ownership.authorizeClientDrive(principal, sessionId)
+      const session: Session | undefined = bag.sessions.get(sessionId)
+      if (!session) return await read()
+      return await driveVerdicts.authorize(
+        {
+          sessionId,
+          user: asUserId(principal.user),
+          role: principal.role,
+          owner: session.ownerUserId,
+          machineId: session.machineId,
+        },
+        read,
+        fresh,
+      )
+    },
     // There is one route (POD-4427): agents go through the runtime gateway, and a
     // plain-terminal shell's rows are typed by its machine (POD-8383). The
     // routing predicate this replaced is deleted with the routing gate.

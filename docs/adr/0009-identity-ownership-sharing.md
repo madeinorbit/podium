@@ -346,6 +346,16 @@ frozen at spawn.
 > resolves a delegation chain instead of reading a stored capability. This is the case D8 was
 > over-engineered for under single-user, arriving.
 
+> *Live terminal input (POD-8862, 2026-12-17).* A keystroke is an apply too, and re-reading the
+> machines and machine grants for each one put two statements on every keystroke. The machine
+> process now answers a controller's input frames from a declared cache of drive ALLOWS
+> (`modules/sessions/drive-verdicts.ts`, docs/agents/server-data.md "Caching"), removed after the
+> commit of any change the check reads, whichever process wrote it. So a revoked person is no
+> longer refused on the very next frame after the commit: they are refused from the first frame
+> after this process's local refresh has heard it (the workspace wake-up, milliseconds; healed by
+> its poll when a signal is lost), the window the member-access follower already has. A denial is
+> never held, taking control always reads in full, and there is still no reaper.
+
 **A2 — The human is a ceiling, not the default grant.** An agent may never exceed its
 delegator, but its **default scope is what it was spawned for** — its session, its issue, that
 issue's subtree — not everything its human can see. Widening is **explicit** and goes through

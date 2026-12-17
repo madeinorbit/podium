@@ -16,6 +16,7 @@
  *   | update execution checkpoints           | per workspace; channel targets are process-wide |
  *   | kind schemas                           | code; the generations are per workspace        |
  *   | access stop holds (POD-7880)           | per workspace store (local refresh of its own) |
+ *   | drive verdicts (POD-8862)              | per workspace store (local refresh of its own) |
  *
  * FINDINGS, reported to the coordinator:
  *   - Perf principal digests (`modules/perf/principal.ts`) were keyed by the principal alone, so
@@ -54,9 +55,11 @@ import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { type MachineRowSource, ownershipFromMachinesPerPass } from '../machine-access'
 import { ModelCatalog } from '../model-catalog'
+import { localRefreshOf } from '../modules/local-refresh'
 import { perfPrincipal } from '../modules/perf/principal'
 import { PerfRegistry } from '../modules/perf/registry'
 import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
+import { DriveVerdicts } from '../modules/sessions/drive-verdicts'
 import type { SessionStore } from '../store'
 import { kindGenerationBump } from '../sync/kind-tokens'
 import { seedSessionRow } from '../test-support/session-row-seed'
@@ -175,6 +178,40 @@ describe('the cache table of design 2.8, each row with the same key in both work
     await stores.a.sessions.setStopping(SID, null)
     expect((await holdsOf('a')).holds(SID, null)).toBe(false)
     expect((await holdsOf('b')).holds(SID, null)).toBe(true)
+  })
+
+  it('drive verdicts are the workspace store’s: an allow in A answers nothing in B', async () => {
+    // One cache per workspace's session lifecycle, each on its own store's local refresh
+    // (`drive-verdicts.refresh.test.ts` has the drops); the same key in B is never A's allow.
+    const question = {
+      sessionId: SID,
+      user: ALICE,
+      role: 'member' as const,
+      owner: ALICE,
+      machineId: MACHINE,
+    }
+    const verdictsOf = async (tag: Tag) => {
+      const verdicts = new DriveVerdicts({ store: stores[tag] })
+      await verdicts.authorize(question, async () => false)
+      await localRefreshOf(stores[tag]).positioned()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return verdicts
+    }
+    const a = await verdictsOf('a')
+    const b = await verdictsOf('b')
+    const reads = { a: 0, b: 0 }
+    expect(await a.authorize(question, async () => ++reads.a > 0)).toBe(true)
+    expect(a.size).toBe(1)
+    expect(await b.authorize(question, async () => (++reads.b, false))).toBe(false)
+    expect(reads).toEqual({ a: 1, b: 1 })
+    expect(await a.authorize(question, async () => ++reads.a > 0)).toBe(true)
+    expect(reads.a).toBe(1)
+    // A session leaving A's process takes A's allow, never B's.
+    expect(await b.authorize(question, async () => ++reads.b > 0)).toBe(true)
+    a.forgetSession(SID)
+    expect([a.size, b.size]).toEqual([0, 1])
+    a.stop()
+    b.stop()
   })
 
   it('the layered settings are the repository’s: each workspace reads its own blob', async () => {

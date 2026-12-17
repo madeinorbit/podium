@@ -86,8 +86,11 @@ export class SessionAuthz {
    *
    * Judged on the edges of members who may act (POD-8449): a removal deletes the member's edges
    * and a disable leaves them in place, and both commit before this process's member-access
-   * follower ends the member's sockets. A terminal frame that races that close is refused from
-   * the first frame after either commit, with no read beyond the one grants read.
+   * follower ends the member's sockets. This read is the full check; controller input frames are
+   * answered from this process's drive verdicts while they hold an allow (POD-8862,
+   * `drive-verdicts.ts`), so a terminal frame that races that close is refused from the first
+   * frame after this process's local refresh has heard either commit (the workspace wake-up,
+   * healed by its poll), the window of the member-access follower itself.
    */
   async machineUseForClient(
     principal: ClientPrincipal,

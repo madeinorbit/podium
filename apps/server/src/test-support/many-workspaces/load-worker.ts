@@ -112,6 +112,12 @@ export interface ClientEvent {
 /** One window's samples (ms), by what they time. */
 export interface LoadSamples {
   echo: number[]
+  /** POD-8862: the part of an echo spent in the client app's queue, before its first send. */
+  echoQueued: number[]
+  /** POD-8862: from the keystroke's last send to its echo. */
+  echoFromSend: number[]
+  /** POD-8862: from a keystroke's send to the daemon's answer for it reaching the client app. */
+  inputAnswer: number[]
   promptToDaemon: number[]
   mailToDaemon: number[]
   automationToDaemon: number[]
@@ -126,6 +132,9 @@ export interface LoadCounts {
   keystrokes: number
   keystrokesUnsent: number
   keystrokesLost: number
+  /** POD-8862: keystrokes the client app sent more than once, and `retry` answers it had. */
+  keystrokesResent: number
+  inputRetries: number
   outputFrames: number
   outputBytes: number
   reportsSent: number
@@ -210,6 +219,9 @@ loop.enable()
 
 const emptySamples = (): LoadSamples => ({
   echo: [],
+  echoQueued: [],
+  echoFromSend: [],
+  inputAnswer: [],
   promptToDaemon: [],
   mailToDaemon: [],
   automationToDaemon: [],
@@ -223,6 +235,8 @@ const emptyCounts = (): LoadCounts => ({
   keystrokes: 0,
   keystrokesUnsent: 0,
   keystrokesLost: 0,
+  keystrokesResent: 0,
+  inputRetries: 0,
   outputFrames: 0,
   outputBytes: 0,
   reportsSent: 0,
@@ -447,6 +461,29 @@ class ActiveWorkspace {
       app.keepOutput = false
       const pending = new Map<number, number>()
       this.pendingKeys.push(pending)
+      // POD-8862: when each keystroke left the client app's queue (first and last send), so an
+      // echo splits into its wait in the queue and the rest.
+      const sends = new Map<number, { first: number; last: number }>()
+      // The daemon echoes before it answers, so the answer is timed from its own send.
+      const byInputSeq = new Map<number, number>()
+      app.onInputSend = (data, inputSeq) => {
+        const match = /~k(\d+)~/.exec(data)
+        if (!match) return
+        const seq = Number(match[1])
+        const now = performance.now()
+        const sent = sends.get(seq)
+        if (sent) {
+          if (sent.last === sent.first) counts.keystrokesResent++
+          sent.last = now
+        } else sends.set(seq, { first: now, last: now })
+        byInputSeq.set(inputSeq, now)
+      }
+      app.onInputResult = (inputSeq, outcome) => {
+        if (outcome === 'retry') counts.inputRetries++
+        const sentAt = byInputSeq.get(inputSeq)
+        if (sentAt !== undefined) samples.inputAnswer.push(performance.now() - sentAt)
+        byInputSeq.delete(inputSeq)
+      }
       app.onOutput = (on, text) => {
         if (on !== sessionId) return
         const now = performance.now()
@@ -456,6 +493,12 @@ class ActiveWorkspace {
           if (sent === undefined) continue
           pending.delete(seq)
           samples.echo.push(now - sent)
+          const sentAt = sends.get(seq)
+          if (sentAt) {
+            samples.echoQueued.push(sentAt.first - sent)
+            samples.echoFromSend.push(now - sentAt.last)
+            sends.delete(seq)
+          }
         }
       }
       this.apps.push(app)

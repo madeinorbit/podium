@@ -1741,8 +1741,9 @@ export class MachinesService extends MachineReads {
 
   /**
    * {@link grantsForMachines} less the edges of members who are disabled or removed, custody
-   * edges kept, in the same one query (POD-8449): what the live drive check reads with each
-   * terminal frame, so a disable is refused from the first frame after its commit.
+   * edges kept, in the same one query (POD-8449): what the full drive check reads. Terminal frames
+   * are answered from the drive verdicts while they hold an allow (POD-8862), so a disable is
+   * refused from the first frame after this process's local refresh has heard its commit.
    */
   async actingGrantsForMachines(
     machineIds: readonly MachineId[],
