@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
+import { SYNC_WIRE_HEADERS } from './test-support/sync-wire-header'
 
 const { startServer } = await import('./server')
 const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store')
@@ -39,6 +40,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       fetch(`${origin()}${path}`, {
         headers: {
           ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
+          ...(path.startsWith('/sync/') ? SYNC_WIRE_HEADERS : {}),
           ...member,
           ...headers,
         },

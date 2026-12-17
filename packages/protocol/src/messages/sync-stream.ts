@@ -92,9 +92,7 @@ export const SyncBootstrapRequiredReason = z.enum([
   'invalid-target',
   /**
    * POD-7979: the range is longer than the server's gap cutoff, so a reload costs less than
-   * the replay. Sent only to a client of {@link SYNC_GAP_TOO_LARGE_WIRE_VERSION} or later
-   * ({@link syncRefusalReasonFor}); an older one, whose parser refuses an unknown reason,
-   * is told `compacted-or-unknown`, which it already answers by reloading.
+   * the replay.
    */
   'gap-too-large',
 ])
@@ -107,9 +105,8 @@ export type SyncBootstrapRequired = z.infer<typeof SyncBootstrapRequired>
 
 /**
  * POD-7979 — the client wire version an HTTP sync request states. The window is
- * `[MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]`; an answer is written in the version the
- * request states (its `syncMeta.wireVersion` and its refusal reasons), because a client
- * checks `wireVersion` against its own and parses refusal reasons strictly.
+ * `[MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]`; an answer names the version the request
+ * states in its `syncMeta.wireVersion`, because a client checks it against its own.
  */
 export const SYNC_WIRE_VERSION_HEADER = 'Podium-Wire-Version'
 /**
@@ -118,8 +115,6 @@ export const SYNC_WIRE_VERSION_HEADER = 'Podium-Wire-Version'
  * request without the header comes from a client outside the window.
  */
 export const SYNC_UNSTATED_WIRE_VERSION = 6
-/** The first client wire version that knows the `gap-too-large` refusal (POD-7979). */
-export const SYNC_GAP_TOO_LARGE_WIRE_VERSION = 7
 
 /**
  * The client wire version a sync request states: {@link SYNC_UNSTATED_WIRE_VERSION} when it
@@ -133,16 +128,6 @@ export function syncRequestWireVersion(stated: string | null): number | undefine
 }
 function inWindow(version: number): number | undefined {
   return version >= MIN_CLIENT_WIRE_VERSION && version <= CLIENT_WIRE_VERSION ? version : undefined
-}
-
-/** A refusal reason in the vocabulary of the client wire version that receives it. */
-export function syncRefusalReasonFor(
-  reason: SyncBootstrapRequiredReason,
-  wireVersion: number,
-): SyncBootstrapRequiredReason {
-  return reason === 'gap-too-large' && wireVersion < SYNC_GAP_TOO_LARGE_WIRE_VERSION
-    ? 'compacted-or-unknown'
-    : reason
 }
 
 export const SyncErrorReason = z.enum([

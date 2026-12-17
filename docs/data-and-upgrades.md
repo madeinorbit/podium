@@ -212,13 +212,23 @@ A client app and the server speak a numbered wire. `/version` reports the server
 (`wireVersion`, `minSupportedVersion`); a client app outside it is refused, not served data it
 cannot read. Each socket upgrade (`/client`, `/feed`) names the app's wire, and the server
 answers one outside its window with HTTP 426, whose body names the window it speaks
-(`Upgrade Required: this server speaks wire 6 to 7`). A saved-data download over HTTP
+(`Upgrade Required: this server speaks wire 8 to 8`). A saved-data download over HTTP
 (`/sync/bootstrap`, `/sync/delta`) names a wire in its first record, and an app on another
 wire refuses it. Since wire 7 an app states its wire on each such request
-(`Podium-Wire-Version`) and the answer is written in it; a request that states none is
-answered as wire 6, and one outside the window is refused with 426.
+(`Podium-Wire-Version`) and the answer is written in it; a request that states none comes
+from a wire-6 app, and it and any other request outside the window are refused with 426.
 
-Wire 7 (POD-7979) keeps the floor at 6. It adds one refusal a wire-7 app can read: a catch-up
+Wire 8 (the transcript set, POD-7320) raised the floor to 8. A transcript item may be a
+thought (role `thinking`), and later items of the set follow. A wire-7 app's parser
+refuses an item it does not know, and no server translates the new items for it, so a
+wire-7 app is refused and asked to update, as the list for wire 6 below describes.
+Machines have a wire of their own: daemon wire 5 adds a required position (`offset`) to
+each fragment of text in progress. The server still links a wire-3 or wire-4 daemon on a
+self-hosted install so it can be sent its update; until it updates, the frames it sends in
+the old shape are dropped. A hosted server links only the current daemon wire and answers
+an older daemon with 426 and a link to the installer.
+
+Wire 7 (POD-7979) kept the floor at 6. It added one refusal a wire-7 app can read: a catch-up
 longer than the server's bound is refused as `gap-too-large`, and a wire-6 app is told
 `compacted-or-unknown` for the same case. Both reload. Socket frames are the same on both
 wires ([configuration.md](configuration.md#the-collapsed-delta--syncdeltacollapsescanbound)).

@@ -349,10 +349,10 @@ is always on; there is no switch.
   with `feedResyncRequired` (reason `gap-too-large`) and the client reloads. An access change
   inside the gap makes either answer a rescope, as for a position past retention.
   `GET /sync/delta` is bounded by the scan bound alone.
-- **Client versions.** A client of wire version 7 or later states its version on every
-  sync request (`Podium-Wire-Version`) and is told `gap-too-large`. An older client sends
-  no version and is told `compacted-or-unknown`; both reload. The client keeps its rows on
-  screen during the reload and keeps its queued changes.
+- **Client versions.** A client states its wire version on every sync request
+  (`Podium-Wire-Version`) and is told `gap-too-large`; it reloads. A request that states
+  no version comes from a client below the window and is refused with 426. The client keeps
+  its rows on screen during the reload and keeps its queued changes.
 - **Logs.** Every `sync transfer finished` line of a delta carries `gap`. A refused one has
   outcome `gap-too-large` and recovery reason `gap-cutoff`.
 

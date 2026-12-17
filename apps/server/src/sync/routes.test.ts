@@ -8,6 +8,7 @@ import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
+import { withSyncWire } from '../test-support/sync-wire-header'
 import { bindRequestsTo, boundWorkspaceForTests } from '../test-support/workspace-binding'
 import { observeSyncTransfer, type SyncTransferMetrics, transferLog } from './route-support'
 import { registerSyncRoutes, type SyncRouteDeps } from './routes'
@@ -61,9 +62,23 @@ function fixture() {
   const app = new Hono()
   bindRequestsTo(app)
   registerSyncRoutes(app, deps)
+  // Every request states the client's wire, as a client app's does.
+  const stating = {
+    request: (path: string, init?: RequestInit) => app.request(path, withSyncWire(init)),
+  }
   const request = (query = 'feedId=f&epoch=e&from=0', coding = 'identity') =>
-    app.request(`/sync/delta?${query}`, { headers: { 'accept-encoding': coding } })
-  return { app, deps, transfer, delta, bootstrap, collections, forbidden, accessMoved, request }
+    stating.request(`/sync/delta?${query}`, { headers: { 'accept-encoding': coding } })
+  return {
+    app: stating,
+    deps,
+    transfer,
+    delta,
+    bootstrap,
+    collections,
+    forbidden,
+    accessMoved,
+    request,
+  }
 }
 
 describe('sync transfer diagnostic fields', () => {

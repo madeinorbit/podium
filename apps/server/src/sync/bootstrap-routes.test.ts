@@ -12,6 +12,7 @@ import {
   type SyncMetaSummary,
   SyncWorkerError,
 } from '../sync-worker/worker-client'
+import { SYNC_WIRE_HEADERS } from '../test-support/sync-wire-header'
 import { memberResolution, stubMemberOfRequest } from '../test-support/test-identity'
 import { bindRequestsTo, boundWorkspaceForTests } from '../test-support/workspace-binding'
 import { registerSyncRoutes, type SyncRouteDeps } from './routes'
@@ -148,6 +149,7 @@ function fixture() {
           signal,
           headers: {
             'accept-encoding': coding,
+            ...SYNC_WIRE_HEADERS,
             ...(client ? { 'podium-sync-client': client } : {}),
           },
         },

@@ -12,7 +12,7 @@ import {
   ISSUE_BOARD_SOURCE_KEY,
 } from '@podium/client-graph/issue-board-schema'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, SYNC_WIRE_VERSION_HEADER } from '@podium/protocol'
 import { inBoardCheck } from '../../../tests/worklist/diagnostics/issue-board-check'
 import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import type { ReferenceState as Store } from '../../../tests/worklist/diagnostics/reference-state'
@@ -31,7 +31,10 @@ async function main() {
     readFileSync(join(homedir(), '.podium/cli-session.json'), 'utf8'),
   ) as { token: string }
   const response = await fetch(`${origin}/sync/bootstrap`, {
-    headers: { cookie: `podium_session=${token}` },
+    headers: {
+      cookie: `podium_session=${token}`,
+      [SYNC_WIRE_VERSION_HEADER]: String(CLIENT_WIRE_VERSION),
+    },
     signal: AbortSignal.timeout(120_000),
   })
   if (!response.ok || !response.body) throw new Error('Bootstrap unavailable')

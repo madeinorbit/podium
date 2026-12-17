@@ -38,6 +38,7 @@ import type { CoreSettingsOp } from './core-test-settings'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
+import { SYNC_WIRE_HEADERS } from './sync-wire-header'
 
 /** Test-only setup and observation of real waiting-mail attempts (POD-7848). */
 export type CoreMailMoveOp =
@@ -700,6 +701,7 @@ function spawnCore(
       workspaceId,
       clientHeaders: {
         ...TRPC_REQUEST_HEADERS,
+        ...SYNC_WIRE_HEADERS,
         ...routedHeaders(workspaceId),
         ...(signIn.cookie === undefined ? {} : { cookie: signIn.cookie }),
       },
@@ -1597,6 +1599,7 @@ export async function startCoreTestCluster(
         workspaceId,
         clientHeaders: {
           ...TRPC_REQUEST_HEADERS,
+          ...SYNC_WIRE_HEADERS,
           ...routedHeaders(workspaceId),
           ...(cookie === undefined ? {} : { cookie }),
         },

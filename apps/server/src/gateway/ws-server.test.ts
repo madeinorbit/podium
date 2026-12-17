@@ -217,7 +217,7 @@ it('keeps self-hosted URL admission open to both wire-3 and wire-4 daemons', asy
   }
 })
 
-it('tells wire-3 hosted daemons to update before binding or upgrading', async () => {
+it('tells wire-3 and wire-4 hosted daemons to update before binding or upgrading', async () => {
   const { attachWebSockets } = await import('../live/gateway/ws-server')
   const bindWorkspace = vi.fn(async () => ({ workspaceId: SELF_HOSTED_WORKSPACE_ID }))
   const handle = attachWebSockets(
@@ -231,7 +231,7 @@ it('tells wire-3 hosted daemons to update before binding or upgrading', async ()
   )
   const upgrade = vi.fn(() => true)
   try {
-    for (const path of ['/daemon?v=3', '/machine?v=3&vmin=1']) {
+    for (const path of ['/daemon?v=3', '/machine?v=3&vmin=1', '/daemon?v=4&vmin=3']) {
       const response = await handle.handleRequest(new Request(`https://podium.example${path}`), {
         upgrade,
         port: 0,

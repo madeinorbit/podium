@@ -13,7 +13,6 @@ import {
   SYNC_WIRE_VERSION_HEADER,
   SyncBootstrapRequiredReason,
   syncRecoveryReason,
-  syncRefusalReasonFor,
   syncRequestWireVersion,
 } from '@podium/protocol'
 import type { Hono } from 'hono'
@@ -372,7 +371,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           (await servingOf(c.req.raw).accessMovedAfter(principal, query.data.from))
         )
           return syncRefusal('bootstrapRequired', 'rescope')
-        return syncRefusal('bootstrapRequired', syncRefusalReasonFor(refusal.data, wireVersion))
+        return syncRefusal('bootstrapRequired', refusal.data)
       }
       throw error
     }

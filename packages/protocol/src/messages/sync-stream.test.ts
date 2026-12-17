@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   parseSyncDeltaQuery, parseSyncRecord, SyncMeta, SyncRecord, SyncErrorReason,
   SyncBootstrapRequired, SYNC_LINE_MAX_BYTES, validateSyncDeltaChain,
-  type SyncRecordLenient, SyncBootstrapRequiredReason, syncRecoveryReason, syncRefusalReasonFor,
-  syncRequestWireVersion, SYNC_GAP_TOO_LARGE_WIRE_VERSION, SYNC_UNSTATED_WIRE_VERSION,
+  type SyncRecordLenient, syncRecoveryReason,
+  syncRequestWireVersion, SYNC_UNSTATED_WIRE_VERSION,
 } from './sync-stream'
 import { CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION } from '../version'
 import { SYNC_WIRE_FIXTURES } from './sync-stream.fixtures'
@@ -182,20 +182,12 @@ describe('the gap cutoff refusal and the stated wire version (POD-7979)', () => 
     expect(syncRecoveryReason('compacted-or-unknown')).toBe('retention')
   })
 
-  it('reads the version a request states; none is version 6; outside the window is none', () => {
+  it('reads the version a request states; none is version 6, now outside the window', () => {
     expect(SYNC_UNSTATED_WIRE_VERSION).toBe(6)
-    expect(syncRequestWireVersion(null)).toBe(6)
-    expect(syncRequestWireVersion('6')).toBe(6)
+    expect(SYNC_UNSTATED_WIRE_VERSION).toBeLessThan(MIN_CLIENT_WIRE_VERSION)
+    expect(syncRequestWireVersion(null)).toBeUndefined()
     expect(syncRequestWireVersion(String(CLIENT_WIRE_VERSION))).toBe(CLIENT_WIRE_VERSION)
-    for (const stated of [String(MIN_CLIENT_WIRE_VERSION - 1), String(CLIENT_WIRE_VERSION + 1), '', '07', 'x', '7.0'])
+    for (const stated of ['6', '7', String(MIN_CLIENT_WIRE_VERSION - 1), String(CLIENT_WIRE_VERSION + 1), '', '08', 'x', '8.0'])
       expect(syncRequestWireVersion(stated)).toBeUndefined()
-  })
-
-  it('tells gap-too-large only to a client that knows it', () => {
-    expect(SYNC_GAP_TOO_LARGE_WIRE_VERSION).toBe(7)
-    expect(syncRefusalReasonFor('gap-too-large', 7)).toBe('gap-too-large')
-    expect(syncRefusalReasonFor('gap-too-large', 6)).toBe('compacted-or-unknown')
-    for (const reason of SyncBootstrapRequiredReason.options.filter((r) => r !== 'gap-too-large'))
-      expect(syncRefusalReasonFor(reason, 6)).toBe(reason)
   })
 })

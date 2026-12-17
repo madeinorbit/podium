@@ -42,6 +42,7 @@ import { issueRowFixture } from './test-support/issue-row'
 import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import { seedSessionRow } from './test-support/session-row-seed'
+import { SYNC_WIRE_HEADERS } from './test-support/sync-wire-header'
 
 const { startServer } = await import('./server')
 const { SessionRegistry } = await import('./live/relay')
@@ -570,7 +571,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
       it('builds no registry, writes nothing and keeps no composition for a refused daemon or client', async () => {
         // A's first data load ever writes its one-time identity import marks (report.md,
         // "Writes that remain"); a refused dial after that writes nothing.
-        await (await fetch(`${origin()}/sync/bootstrap`, { headers: proxied(A) })).arrayBuffer()
+        await (
+          await fetch(`${origin()}/sync/bootstrap`, {
+            headers: { ...proxied(A), ...SYNC_WIRE_HEADERS },
+          })
+        ).arrayBuffer()
         await until(() => server.hosts.data.loaded(A) === undefined, 'A is dropped', 5_000)
         const registries = SessionRegistry.constructed
         const liveLoads = server.hosts.live?.counts().loads

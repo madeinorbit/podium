@@ -31,7 +31,7 @@
  * ---------------------------------------------------------------------------
  *
  * A hello without a version means wire 1. The previous bundled build announces
- * wire 3. Both are below the new floor and receive no entity frames. The minimum
+ * the wire below the floor. Both are refused and receive no entity frames. The minimum
  * supported build receives bootstrap and live updates; a future version is
  * refused too. Authentication and welcome remain available to refused peers so
  * their version guard can display the update state.
@@ -52,6 +52,7 @@ import {
   CAP_METADATA_DELTA,
   CLIENT_WIRE_VERSION,
   MIN_CLIENT_WIRE_VERSION,
+  SYNC_WIRE_VERSION_HEADER,
   TRPC_REQUEST_HEADERS,
 } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
@@ -206,7 +207,11 @@ describe('the wire window, over real sockets', () => {
     if (admitted.type !== 'feedResume') throw new Error('missing resume grant')
     // Initial rows are fetched through HTTP, independently of live-feed admission.
     const response = await fetch(`http://127.0.0.1:${handle.port}/sync/bootstrap`, {
-      headers: { ...TRPC_REQUEST_HEADERS, Cookie: cookieHeader },
+      headers: {
+        ...TRPC_REQUEST_HEADERS,
+        Cookie: cookieHeader,
+        [SYNC_WIRE_VERSION_HEADER]: String(CLIENT_WIRE_VERSION),
+      },
     })
     expect(response.status).toBe(200)
     const records = (await response.text())

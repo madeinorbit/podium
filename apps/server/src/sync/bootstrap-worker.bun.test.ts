@@ -13,6 +13,7 @@ import { Hono } from 'hono'
 import WebSocket from 'ws'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { seedSessionRow } from '../test-support/session-row-seed'
+import { SYNC_WIRE_HEADERS, withSyncWire } from '../test-support/sync-wire-header'
 
 // With PODIUM_TEST_STORE_ENGINE=pg the stores are Postgres clones (POD-6994).
 const { pgBunTestRun } = await import('../test-support/pg-test-host')
@@ -328,7 +329,10 @@ it('changes only the token whose generation was bumped, on the first download an
     await f.seedIssue('first', 12)
     await f.moveHead()
     const records = async (path: string) => {
-      const response = await f.app.request(path, { headers: { 'accept-encoding': 'identity' } })
+      const response = await f.app.request(
+        path,
+        withSyncWire({ headers: { 'accept-encoding': 'identity' } }),
+      )
       expect(response.status).toBe(200)
       return (await response.text())
         .trim()
@@ -382,9 +386,10 @@ it.each([
     const head = await f.store.sync.maxChangeSeq()
     // The first download is the policy's collections (POD-7085): the open
     // issues whole, without their bodies.
-    const response = await f.app.request('/sync/bootstrap', {
-      headers: { 'accept-encoding': coding },
-    })
+    const response = await f.app.request(
+      '/sync/bootstrap',
+      withSyncWire({ headers: { 'accept-encoding': coding } }),
+    )
     expect(response.status).toBe(200)
     const bytes = Buffer.from(await response.arrayBuffer())
     const decoded =
@@ -433,7 +438,7 @@ it.each([
 it('worker shutdown terminates an admitted HTTP body without reader demand', async () => {
   const f = await fixture()
   try {
-    const response = await f.app.request('/sync/bootstrap')
+    const response = await f.app.request('/sync/bootstrap', withSyncWire())
     expect(response.status).toBe(200)
     await f.worker.close()
     await expect(response.text()).rejects.toMatchObject({ reason: 'shutdown' })
@@ -570,7 +575,7 @@ it(
       probes = Promise.all([healthLoop(), pingLoop()])
       // The first download (the policy set, POD-7085): the large stream this measures.
       const response = await fetch(`${origin}/sync/bootstrap`, {
-        headers: { 'accept-encoding': 'identity' },
+        headers: { 'accept-encoding': 'identity', ...SYNC_WIRE_HEADERS },
       })
       expect(response.status).toBe(200)
       const reader = response.body!.getReader()

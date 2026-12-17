@@ -4,8 +4,7 @@
  * which collapses and refuses, is pinned in `sync-worker/producer.engines.test.ts`); no switch
  * and no settings row is read. The scan bound is the delta's only bound (coordinator decision
  * 2a): a gap past the gap cutoff and inside the scan bound is served collapsed, and only a gap
- * past the scan bound is refused, as `gap-too-large`. The answer needs no wire change: a client
- * one version behind is served the same collapsed bytes. The 'sync transfer finished' line
+ * past the scan bound is refused, as `gap-too-large`. The 'sync transfer finished' line
  * says whether the answer was collapsed, the names it scanned, the rows it sent and its time
  * to first byte. The LEGACY replay fallback, chosen once at startup, is pinned last.
  */
@@ -150,13 +149,13 @@ async function finished(log: { mock: { calls: unknown[][] } }): Promise<Record<s
   return calls[0]![1] as Record<string, unknown>
 }
 
-const v7 = String(CLIENT_WIRE_VERSION)
+const current = String(CLIENT_WIRE_VERSION)
 
 describe('the collapsed delta, always', () => {
   it('with nothing wired, every delta is collapsed and bounded by the configured scan bound', async () => {
     const f = fixture()
     const log = vi.spyOn(transferLog, 'info')
-    const response = await f.request(0, v7)
+    const response = await f.request(0, current)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
     const scanBound = resolveSyncDeltaCollapseScanBound(loadConfig())
@@ -167,8 +166,8 @@ describe('the collapsed delta, always', () => {
   it('reads the scan bound once per request and hands it to the job; the gap cutoff is not read', async () => {
     const catchUp = catchUpOf(20_000)
     const f = fixture(catchUp)
-    await (await f.request(5, v7)).text()
-    await (await f.request(6, v7)).text()
+    await (await f.request(5, current)).text()
+    await (await f.request(6, current)).text()
     expect(catchUp.scanBound).toHaveBeenCalledTimes(2)
     expect(catchUp.gapCutoff).not.toHaveBeenCalled()
     expect(f.delta.mock.calls.map(([job]) => job.collapse)).toEqual([
@@ -180,7 +179,7 @@ describe('the collapsed delta, always', () => {
   it('gap == scan bound: served collapsed; the line carries collapsed, scanned, rows and first byte', async () => {
     const f = fixture(catchUpOf(HEAD))
     const log = vi.spyOn(transferLog, 'info')
-    const response = await f.request(0, v7)
+    const response = await f.request(0, current)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
     const line = await finished(log)
@@ -199,7 +198,7 @@ describe('the collapsed delta, always', () => {
   it('gap == scan bound + 1: refused as gap-too-large', async () => {
     const f = fixture(catchUpOf(HEAD - 1))
     const log = vi.spyOn(transferLog, 'info')
-    const response = await f.request(0, v7)
+    const response = await f.request(0, current)
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ kind: 'bootstrap-required', reason: 'gap-too-large' })
     expect(await finished(log)).toMatchObject({
@@ -214,7 +213,7 @@ describe('the collapsed delta, always', () => {
     const catchUp = catchUpOf(HEAD, 5)
     const f = fixture(catchUp)
     const log = vi.spyOn(transferLog, 'info')
-    const response = await f.request(0, v7)
+    const response = await f.request(0, current)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
     // The job is bounded by the scan bound alone; the gap cutoff bounds a socket resume only.
@@ -223,27 +222,10 @@ describe('the collapsed delta, always', () => {
     expect(await finished(log)).not.toHaveProperty('gapCutoff')
   })
 
-  it('a client one version behind (no version header) is served the same collapsed answer', async () => {
-    const f = fixture(catchUpOf(HEAD))
-    const response = await f.request(0)
-    expect(response.status).toBe(200)
-    expect(await response.text()).toBe('collapsed bytes\n')
-    expect(f.delta.mock.calls[0]?.[0]).toMatchObject({
-      wireVersion: 6,
-      collapse: { scanBound: HEAD },
-    })
-    // Refused, it is told in its own vocabulary, as for the cutoff.
-    const refused = fixture(catchUpOf(HEAD - 1))
-    expect(await (await refused.request(0)).json()).toEqual({
-      kind: 'bootstrap-required',
-      reason: 'compacted-or-unknown',
-    })
-  })
-
   it("past the scan bound, a move of the viewer's access in the gap answers rescope", async () => {
     const f = fixture(catchUpOf(HEAD - 1))
     f.accessMoved.mockImplementation(async () => true)
-    expect(await (await f.request(0, v7)).json()).toEqual({
+    expect(await (await f.request(0, current)).json()).toEqual({
       kind: 'bootstrap-required',
       reason: 'rescope',
     })
@@ -270,7 +252,7 @@ describe('the replay fallback, config.json `sync.deltaCatchUp: "replay"`', () =>
     const catchUp = { ...catchUpOf(1, 1), replay: true }
     const f = fixture(catchUp)
     const log = vi.spyOn(transferLog, 'info')
-    const response = await f.request(0, v7)
+    const response = await f.request(0, current)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('every change\n')
     expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('collapse')

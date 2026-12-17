@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { followStart } from './test-support/session-run'
+import { SYNC_WIRE_HEADERS } from './test-support/sync-wire-header'
 
 const { startServer } = await import('./server')
 const { DATABASE_URL_ENV } = await import('./store')
@@ -83,7 +84,9 @@ describe('a server started on a Postgres URL', () => {
       sessionId,
     )
 
-    const response = await fetch(`http://127.0.0.1:${server.port}/sync/bootstrap`)
+    const response = await fetch(`http://127.0.0.1:${server.port}/sync/bootstrap`, {
+      headers: SYNC_WIRE_HEADERS,
+    })
     expect(response.status).toBe(200)
     const changes = (await response.text())
       .trim()

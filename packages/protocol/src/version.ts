@@ -44,13 +44,19 @@
  *
  * Concrete translators carry mechanical expiry. When the support floor passes
  * their version, remove them and keep the registry, telemetry and 426 backstop
- * for the next rollout. The current window is [6, 7]. Version 7 (POD-7979) is
- * version 6 plus one HTTP sync fact: the client states its version on every sync
- * request (`Podium-Wire-Version`), and the server answers in that version: a
- * delta longer than the gap cutoff is refused as `gap-too-large` to a version-7
- * client and as `compacted-or-unknown` to a version-6 one, and `syncMeta`
- * carries the version the request stated. Socket framing is unchanged, so the
- * version-6 feed adapter is the identity. Version 6 is saved data
+ * for the next rollout. The current window is [8, 8]. Version 8 is the
+ * transcript set (POD-7320): a transcript item may have the role `thinking`
+ * and a `thinking` field, a session descriptor states `capabilities.thinking`,
+ * and later lanes of the set add more items. A wire-7 app parses transcript
+ * items strictly and would misread them, and no adapter serves it a translated
+ * transcript, so the floor rose with it: a wire-7 app is refused with 426 (or
+ * the `/client` rejection frame) and asked to update. Raising the floor
+ * expired the version-6 feed adapter and the version-6 sync refusal reason.
+ *
+ * Version 7 (POD-7979) was version 6 plus one HTTP sync fact: the client
+ * states its version on every sync request (`Podium-Wire-Version`) and the
+ * server answers in that version, so a request that states none now comes from
+ * outside the window and is refused with 426. Version 6 is saved data
  * on a connection of its own to the Sync process (POD-7766 to POD-7769): a
  * client app opens `/client` for requests, terminals, rooms and topics, and
  * `/feed` for the change feed; `/client` carries no saved data, its `hello`
@@ -74,7 +80,7 @@ import { z } from 'zod'
 /** Client framing evolves independently of daemon framing. Bump only for breaking
  * changes; additive features negotiate capabilities. Each floor retains the edge
  * adapters needed for cached clients and rolling daemon upgrades. */
-export const CLIENT_WIRE_VERSION = 7
+export const CLIENT_WIRE_VERSION = 8
 
 /**
  * @deprecated Use {@link versionSupport}. This equality check is NOT what the
@@ -102,7 +108,7 @@ export function isProtocolCompatible(a: number, b: number): boolean {
  * fails while an adapter for a version below this floor still exists, so the
  * floor and the adapter set cannot drift apart.
  */
-export const MIN_CLIENT_WIRE_VERSION = 6
+export const MIN_CLIENT_WIRE_VERSION = 8
 
 /**
  * Every version inside the window, ascending.
@@ -131,10 +137,14 @@ export const WireVersionOffer = z.union([z.number().int(), WireVersionRange])
 export type WireVersionRange = z.infer<typeof WireVersionRange>
 export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 
-// Wire 4 identifies builds serving the hosted machine value-report contract.
-// Current self-hosted wire-3 builds already speak it and must link in either rollout
-// order; hosted admission requires wire 4 separately. No inventory translator.
-export const DAEMON_WIRE_VERSION = 4
+// Wire 5 is the transcript set (POD-7320): a runtime event's text fragment
+// (`delta`) carries a required `offset` (POD-9051), and transcript items may be
+// `thinking`. Wire 4 identified builds serving the hosted machine value-report
+// contract. The floor stays at 3 so an older self-hosted daemon still links and
+// can be sent its update; its frames that no longer parse are dropped, never
+// translated. Hosted admission requires the current wire and tells an older
+// daemon to update with a 426 that links the installer.
+export const DAEMON_WIRE_VERSION = 5
 export const MIN_DAEMON_WIRE_VERSION = 3
 
 export function versionSupport(

@@ -60,6 +60,7 @@ import type { AppRouter } from '../../router'
 import { WORKSPACE_ID_HEADER, WORKSPACE_QUERY } from '../../workspace-edge'
 import { fixtureInventory } from '../daemon-inventory'
 import { inventoryValueItems } from '../machine-reports'
+import { SYNC_WIRE_HEADERS } from '../sync-wire-header'
 import { markersIn, type ProvisionedWorkspace } from './provision'
 import { HarnessReportSender } from './report-sender'
 
@@ -1208,7 +1209,7 @@ export class FakeClient {
   async bootstrap(): Promise<string> {
     const response = await fetch(
       `${this.routerUrl()}/sync/bootstrap?${WORKSPACE_QUERY}=${this.workspace.id}`,
-      { headers: { cookie: this.cookie, [CALLER_HEADER]: this.caller } },
+      { headers: { cookie: this.cookie, [CALLER_HEADER]: this.caller, ...SYNC_WIRE_HEADERS } },
     )
     const body = await response.text()
     this.countForeign(body, 'foreignRecords')
@@ -1299,6 +1300,7 @@ export class FakeClient {
       method: init.method ?? 'GET',
       headers: {
         ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
+        ...(path.startsWith('/sync/') ? SYNC_WIRE_HEADERS : {}),
         ...this.headers(),
         ...(init.selector === undefined ? {} : { [WORKSPACE_ID_HEADER]: init.selector }),
         ...(init.cookie === undefined ? {} : { cookie: init.cookie }),

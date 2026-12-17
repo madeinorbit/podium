@@ -83,6 +83,7 @@ import { syncFeedPrincipal } from '../sync/route-support'
 import { worldSnapshot } from './bootstrap-snapshot'
 import { attachDaemonWithInventory } from './daemon-inventory'
 import { reportToServer } from './machine-reports'
+import { SYNC_WIRE_HEADERS } from './sync-wire-header'
 
 export type MemberName = 'alice' | 'bob' | 'carol'
 
@@ -553,6 +554,7 @@ export async function startTwoMemberInstance(
             ...init,
             headers: {
               ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
+              ...(path.startsWith('/sync/') ? SYNC_WIRE_HEADERS : {}),
               ...(init?.headers as Record<string, string> | undefined),
               cookie,
             },

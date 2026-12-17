@@ -18,7 +18,7 @@ import {
   createSessionExitSource,
   SESSION_EXIT_SOURCE_KEY,
 } from '@podium/client-graph/session-exit-source'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, SYNC_WIRE_VERSION_HEADER } from '@podium/protocol'
 import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import type { ReferenceState as Store } from '../../../tests/worklist/diagnostics/reference-state'
 import { dedupeSessions } from '../../../tests/worklist/diagnostics/reference-state'
@@ -34,7 +34,10 @@ async function main() {
     readFileSync(join(homedir(), '.podium/cli-session.json'), 'utf8'),
   ) as { token: string }
   const response = await fetch('http://127.0.0.1:18787/sync/bootstrap', {
-    headers: { cookie: `podium_session=${token}` },
+    headers: {
+      cookie: `podium_session=${token}`,
+      [SYNC_WIRE_VERSION_HEADER]: String(CLIENT_WIRE_VERSION),
+    },
     signal: AbortSignal.timeout(120000),
   })
   httpStatus = response.status

@@ -18,6 +18,7 @@ import {
 } from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { SYNC_WIRE_HEADERS } from './test-support/sync-wire-header'
 import {
   MEMBERS,
   type MemberName,
@@ -41,7 +42,11 @@ const cookieOf = (response: Response): string => {
 
 const get = (path: string, headers: Record<string, string> = {}) =>
   fetch(new URL(path, f.origin), {
-    headers: { ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}), ...headers },
+    headers: {
+      ...(path.startsWith('/trpc/') ? TRPC_REQUEST_HEADERS : {}),
+      ...(path.startsWith('/sync/') ? SYNC_WIRE_HEADERS : {}),
+      ...headers,
+    },
   })
 
 /** Open `/client` with these headers; the outcome of the upgrade, and the socket when it opened. */
