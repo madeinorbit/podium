@@ -73,12 +73,33 @@ try {
             const top = scroller.getBoundingClientRect().top
             return rows().find((row) => row.getBoundingClientRect().bottom > top + 1) ?? null
           }
-          const samples: number[] = []
+          const reply = () => {
+            const walker = document.createTreeWalker(scroller, NodeFilter.SHOW_TEXT)
+            for (let node = walker.nextNode(); node; node = walker.nextNode())
+              if (node.textContent?.includes(MARK))
+                return node.parentElement?.closest<HTMLElement>(
+                  '[data-turn-preview], [data-transcript-member-key], .transcript-row',
+                )
+            return null
+          }
+          const samples: { drawn: number; lastLine: number | null; atEnd: number }[] = []
           let sampling = true
           const sample = () => {
             if (!sampling) return
-            samples.push(count())
+            const bottom = lastLine()
+            samples.push({
+              drawn: count(),
+              lastLine: bottom === null ? null : scroller.getBoundingClientRect().bottom - bottom,
+              atEnd: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+            })
             requestAnimationFrame(sample)
+          }
+          const settled = async () => {
+            await frames(2)
+            await Promise.all(
+              document.getAnimations().map((animation) => animation.finished.catch(() => null)),
+            )
+            await frames(2)
           }
           const row = (body: string) => ({ kind: 'text', itemId: 'msg-final', text: body })
           handover.frame({ turnEpoch: 1, seq: 1, items: [row(text.slice(0, 40))] })
@@ -90,11 +111,21 @@ try {
             position === 'follow'
               ? scroller.scrollHeight
               : scroller.scrollHeight - scroller.clientHeight - 60
-          await frames(3)
+          await settled()
           const measure = (anchor: HTMLElement | null) => {
             const box = scroller.getBoundingClientRect()
             const bottom = lastLine()
+            const row = reply()
+            const rowBox = row?.getBoundingClientRect()
             return {
+              replyRow: row
+                ? {
+                    kind: row.hasAttribute('data-turn-preview') ? 'preview' : 'finished',
+                    top: (rowBox?.top ?? 0) - box.top,
+                    height: rowBox?.height ?? 0,
+                    contentToRowBottom: (rowBox?.bottom ?? 0) - (bottom ?? 0),
+                  }
+                : null,
               drawn: count(),
               scrollTop: scroller.scrollTop,
               scrollHeight: scroller.scrollHeight,
@@ -121,16 +152,25 @@ try {
               answer,
             },
           ])
-          await frames(2)
+          const swapAt = samples.length
+          await settled()
           const finished = measure(anchor)
           handover.frame({ turnEpoch: 1, seq: 4, items: [], done: true })
-          await frames(2)
+          await settled()
           const done = measure(anchor)
           sampling = false
+          const lastLines = samples
+            .slice(Math.max(0, swapAt - 2))
+            .map((entry) => entry.lastLine)
+            .filter((value): value is number => value !== null)
           return {
             samples: samples.length,
-            drawnMin: Math.min(...samples),
-            drawnMax: Math.max(...samples),
+            drawnMin: Math.min(...samples.map((entry) => entry.drawn)),
+            drawnMax: Math.max(...samples.map((entry) => entry.drawn)),
+            lastLineAcrossSwapPerFrame: lastLines,
+            atEndAcrossSwapPerFrame: samples
+              .slice(Math.max(0, swapAt - 2))
+              .map((entry) => entry.atEnd),
             streaming,
             held,
             finished,
