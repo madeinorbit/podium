@@ -397,9 +397,9 @@ describe('runIssueCli', () => {
     await expect(runIssueCli(['list', 'scroll', '--repoPath', '/r'], c)).rejects.toThrow(
       'podium issue list: unexpected argument "scroll"; it takes no positional arguments',
     )
-    await expect(
-      runIssueCli(['search', 'scroll', 'bar', '--repoPath', '/r'], c),
-    ).rejects.toThrow('unexpected argument "bar"; it takes <text> (quote text that has spaces)')
+    await expect(runIssueCli(['search', 'scroll', 'bar', '--repoPath', '/r'], c)).rejects.toThrow(
+      'unexpected argument "bar"; it takes <text> (quote text that has spaces)',
+    )
     expect(list).not.toHaveBeenCalled()
     expect(search).not.toHaveBeenCalled()
   })

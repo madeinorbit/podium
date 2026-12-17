@@ -2,10 +2,10 @@ import { asMachineId, asSessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
+import { DAEMON_PLANE_LIVENESS } from '../../gateway/plane-liveness'
 import type { Capability } from '../../issue-authz'
 import { PlanLimitReached } from '../../plan-limits'
 import { captureLogs } from '../../test-support/capture-logs'
-import { DAEMON_PLANE_LIVENESS } from '../../gateway/plane-liveness'
 import { AGENT_RELAY_REPLY_MAX_BYTES, AgentRelayGate } from './relay-gate'
 import { IssueRefusal } from './service/refusal'
 // Declares `worktree.free`, whose command status a person (or an agent) may ask for.
@@ -365,7 +365,9 @@ describe('a relayed answer over the reply limit', () => {
       expect(answer.result).toBeUndefined()
       expect(answer.error).toContain('issues.list')
       expect(answer.error).toContain('smaller --limit')
-      const line = logs.at('warn').find((r) => r.msg === 'an agent command answer is too large to send')
+      const line = logs
+        .at('warn')
+        .find((r) => r.msg === 'an agent command answer is too large to send')
       expect(line).toMatchObject({ router: 'issues', proc: 'list', maxBytes: 1024 })
       expect(line?.bytes as number).toBeGreaterThan(4096)
     } finally {

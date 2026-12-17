@@ -193,8 +193,7 @@ export function definePlaneLiveness(spec: {
           if (!sent) onDrop?.()
           return sent
         },
-        sendBinary: (bytes) =>
-          safeSendBinary(ws, bytes, policy.sendBufferLimitBytes, policy.peer),
+        sendBinary: (bytes) => safeSendBinary(ws, bytes, policy.sendBufferLimitBytes, policy.peer),
         sendBinaryLossy: (bytes, onDrop) => {
           const sent = safeSendBinaryLossy(ws, bytes, policy.lossySendBufferLimitBytes)
           if (!sent) onDrop?.()

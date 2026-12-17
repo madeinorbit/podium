@@ -1,3 +1,4 @@
+import { ISSUE_LISTING_LIMIT_DEFAULT } from '@podium/commands'
 import {
   asUserId,
   type DoctorReport,
@@ -26,7 +27,6 @@ import {
   toIssueTreeSession,
   type UserId,
 } from '@podium/model'
-import { ISSUE_LISTING_LIMIT_DEFAULT } from '@podium/commands'
 import {
   COORDINATION_RULE,
   DELEGATION_RULE,

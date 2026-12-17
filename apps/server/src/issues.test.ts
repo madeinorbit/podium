@@ -4723,9 +4723,10 @@ describe('IssueService search/count/stats (P2b)', () => {
       'three',
       'four',
     ])
-    expect(
-      (await svc.reports.search({ repoPath: '/r', limit: 2 })).map((w) => w.title),
-    ).toEqual(['two', 'three'])
+    expect((await svc.reports.search({ repoPath: '/r', limit: 2 })).map((w) => w.title)).toEqual([
+      'two',
+      'three',
+    ])
     // A search a JavaScript filter decides (non-ASCII text) is cut after the filter.
     await svc.crud.create(svc.reports.store.serverWriter, {
       repoPath: '/r',
