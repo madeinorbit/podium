@@ -170,13 +170,14 @@ Object.assign(window, {
             invoker?: string
             sourceFunctionName?: string
             sourceCharPosition?: number
+            forcedStyleAndLayoutDuration?: number
           }[]
         })[])
           frames.push({
             atMs: Math.round(entry.startTime - started),
             scripts: (entry.scripts ?? []).map(
               (script) =>
-                `${Math.round(script.duration)}ms ${script.invoker ?? ''} ${script.sourceFunctionName ?? ''}@${script.sourceCharPosition ?? ''}`,
+                `${Math.round(script.duration)}ms (layout ${Math.round(script.forcedStyleAndLayoutDuration ?? 0)}) ${script.invoker ?? ''} ${script.sourceFunctionName ?? ''}@${script.sourceCharPosition ?? ''}`,
             ),
             durationMs: entry.duration,
             scriptMs: (entry.scripts ?? []).reduce((sum, script) => sum + script.duration, 0),
