@@ -2555,7 +2555,7 @@ export const TranscriptList = observer(function TranscriptList({
               {viewportIndex === 0 && !moreAbove && thinkingNote ? (
                 // Not a transcript row: one quiet line at the very start of a
                 // conversation whose harness records no thinking (POD-9063).
-                <Text testID="thinking-note" style={styles.thinkingNote}>
+                <Text testID="thinking-note" numberOfLines={1} style={styles.thinkingNote}>
                   {thinkingNote}
                 </Text>
               ) : null}
@@ -2678,6 +2678,8 @@ const styles = StyleSheet.create({
     color: color.textMicro,
     fontSize: 12,
     lineHeight: 17,
+    // One line of a known height: it lands with the first page's rows.
+    height: 17,
     textAlign: 'center',
     marginBottom: space.md,
   },

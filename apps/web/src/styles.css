@@ -5237,10 +5237,18 @@ button.pane-branch:hover {
 /* THE AGENT'S FINISHED THINKING (POD-9063): one quiet line that opens below
    itself. Never part of a selection of the answer around it — the opened text
    carries its own copy action instead. */
+/* One line of a height known before paint: it appears in the same commit as
+   the first page's rows while the reader pages up, so a late font or a wrap
+   must not change it (POD-9008's scroll hold sees one change). */
 .thinking-note {
+  box-sizing: content-box;
+  height: 18px;
   margin: 6px 0 10px;
+  overflow: hidden;
   font-size: 12px;
   line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--quiet-mark);
   text-align: center;
 }
