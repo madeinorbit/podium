@@ -54,6 +54,16 @@ installStreamDriver(source, () => root.unmount())
 const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()))
 Object.assign(window, {
   __conversationPreview: {
+    /** The chat is drawn and its transcript subscription is live. */
+    ready: () => listeners.size > 0 && document.querySelectorAll('[data-row-key]').length > 1,
+    diagnose: () => ({
+      listeners: listeners.size,
+      rowKeys: [...document.querySelectorAll('[data-row-key]')]
+        .slice(0, 5)
+        .map((node) => node.getAttribute('data-row-key')),
+      errors: [...errors],
+      body: document.body.innerText.slice(0, 600),
+    }),
     async run({ chars = 5_000, step = 20, intervalMs = 16 } = {}) {
       const emit = (liveHub as { emit(kind: string, ...payload: unknown[]): void }).emit.bind(
         liveHub,

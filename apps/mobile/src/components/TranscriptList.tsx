@@ -2156,7 +2156,8 @@ export const TranscriptList = observer(function TranscriptList({
     const row = typeof entry === 'string' ? presentation?.row(entry) : entry
     if (!row) return false
     if (previewDrawn.current.has(streamItemIdOf(row.item))) return true
-    return (row.blocks ?? []).some((block) => previewDrawn.current.has(streamItemIdOf(block.item)))
+    const blocks = row.kind === 'pending' ? undefined : row.blocks
+    return (blocks ?? []).some((block) => previewDrawn.current.has(streamItemIdOf(block.item)))
   }
   // THE ONE LIVE TURN LINE (C1). While the turn works and its newest settled
   // row is a tool run, that run draws the live line itself and the tail steps
