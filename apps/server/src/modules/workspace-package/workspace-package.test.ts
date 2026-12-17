@@ -343,12 +343,21 @@ describe('workspace package on real rows', () => {
     await seedMessage(source.messages, waitingMessage('m-moved', issueId))
     const admin = await source.users.earliestAdmin()
     if (!admin) throw new Error('the self-hosted image seeds an administrator')
-    await source.automations.insert(events.scope, {
-      ...events.automation('a', 1),
-      ownerUserId: asUserId(admin.id),
-      createdByOnBehalfOf: asUserId(admin.id),
-      nextRunAt: '2026-01-01T00:00:00.000Z',
-    })
+    await source.automations
+      .insert(events.scope, {
+        ...events.automation('a', 1),
+        ownerUserId: asUserId(admin.id),
+        createdByOnBehalfOf: asUserId(admin.id),
+        nextRunAt: '2026-01-01T00:00:00.000Z',
+      })
+      .catch(async (error: unknown) => {
+        // DIAGNOSTIC (temporary): which key the engine refuses.
+        const check =
+          engine === 'pg'
+            ? []
+            : await storeSql(source, engine).all(sql`PRAGMA foreign_key_list(automations)`)
+        throw new Error(`automation insert refused: ${JSON.stringify(check)}`, { cause: error })
+      })
     await putFiles(files, ws)
     const exported = await exportOf(source, ws, files)
     expect(exported.manifest.vaultCheck).not.toBeNull()

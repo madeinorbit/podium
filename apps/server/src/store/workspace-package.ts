@@ -133,39 +133,70 @@ const P = (name: string) => sql.placeholder(name)
 const list = (parts: readonly SQL[]): SQL => sql.join([...parts], sql`, `)
 
 /** A column as the page reads it: integers as decimal text, identity timestamps as epoch ms. */
-function readExpression(db: StoreDrizzle, column: ColumnPlan): SQL {
+function readField(db: StoreDrizzle, column: ColumnPlan): SQL {
   const name = ident(column.name)
-  if (column.carrier === 'int') return sql`CAST(${name} AS TEXT) AS ${name}`
+  if (column.carrier === 'int') return sql`CAST(${name} AS TEXT)`
   if (column.carrier === 'ms') {
     return dialectOf(db) === 'pg'
-      ? sql`CAST(CAST(ROUND(EXTRACT(EPOCH FROM ${name}) * 1000) AS BIGINT) AS TEXT) AS ${name}`
-      : sql`CAST(${name} AS TEXT) AS ${name}`
+      ? sql`CAST(CAST(ROUND(EXTRACT(EPOCH FROM ${name}) * 1000) AS BIGINT) AS TEXT)`
+      : sql`CAST(${name} AS TEXT)`
   }
-  return sql`${name}`
+  return name
+}
+
+/** What the page families need of the engine's query builder (any table of the engine). */
+interface SelectBuilder {
+  select(fields: Record<string, SQL>): {
+    from(table: object): {
+      where(condition: SQL): {
+        orderBy(...order: SQL[]): {
+          limit(n: number): { prepare(): PreparedPage }
+        }
+      }
+    }
+  }
+}
+interface PreparedPage {
+  all(values?: Record<string, unknown>): Promise<Record<string, unknown>[]>
+}
+
+/** The engine's table object named `name`, among the family's tables. */
+function engineTable(tables: object, name: string): object {
+  for (const value of Object.values(tables)) {
+    if (value !== null && typeof value === 'object' && getTableName(value as never) === name) {
+      return value as object
+    }
+  }
+  throw new Error(`workspace package: the store has no table ${name}`)
 }
 
 /**
  * ONE KEYSET PAGE of a table's rows of the workspace. The shape is `<table>` for the first page
  * and `<table>|after` for a page after the key `k0`, `k1`, … (the last row's key, as read).
  * A seek on the primary key (or, for an auto-numbered table, the unique (workspace_id, id)
- * index) from the workspace's first row; never a scan of other workspaces' rows.
+ * index) from the workspace's first row; never a scan of other workspaces' rows. Built with the
+ * query builder so the engine knows it reads: it runs in a read lease (the exporter's one
+ * consistent read).
  */
-const pageRows = preparedFamily((db, _t, shape: string) => {
+const pageRows = preparedFamily((db, t, shape: string) => {
   const [table = '', after] = shape.split('|')
   const plan = tablePlan(table)
-  const keys = list((plan.key.length === 0 ? ['workspace_id'] : plan.key).map(ident))
+  const keyColumns = (plan.key.length === 0 ? ['workspace_id'] : plan.key).map(ident)
+  const keys = list(keyColumns)
   const from =
     after === 'after'
       ? sql` AND (${keys}) > (${list(plan.key.map((_, i) => sql`${P(`k${i}`)}`))})`
       : sql``
-  return db.all<Record<string, unknown>>(
-    // CONSTANT-IDENTIFIER STATEMENT POD-9039
-    sql`SELECT ${list(plan.columns.map((column) => readExpression(db, column)))}
-    FROM ${ident(table)}
-    WHERE workspace_id = ${WORKSPACE}${from}
-    ORDER BY ${keys}
-    LIMIT 500`,
+  const fields = Object.fromEntries(
+    plan.columns.map((column) => [column.name, readField(db, column)]),
   )
+  return (db as unknown as SelectBuilder)
+    .select(fields)
+    .from(engineTable(t, table))
+    .where(sql`workspace_id = ${WORKSPACE}${from}`)
+    .orderBy(...keyColumns)
+    .limit(PACKAGE_PAGE)
+    .prepare()
 })
 
 /**
@@ -173,7 +204,7 @@ const pageRows = preparedFamily((db, _t, shape: string) => {
  * `<table>.<column>` and `<table>.<column>|after`; the key and the column, only rows whose
  * column is set.
  */
-const pageSelfReferences = preparedFamily((db, _t, shape: string) => {
+const pageSelfReferences = preparedFamily((db, t, shape: string) => {
   const [reference = '', after] = shape.split('|')
   const [table = '', column = ''] = reference.split('.')
   const plan = tablePlan(table)
@@ -182,14 +213,13 @@ const pageSelfReferences = preparedFamily((db, _t, shape: string) => {
     throw new Error(`workspace package: ${reference} is no self-reference of a one-column key`)
   }
   const from = after === 'after' ? sql` AND ${ident(key)} > ${P('k0')}` : sql``
-  return db.all<{ k: string; v: string }>(
-    // CONSTANT-IDENTIFIER STATEMENT POD-9039
-    sql`SELECT ${ident(key)} AS k, ${ident(column)} AS v
-    FROM ${ident(table)}
-    WHERE workspace_id = ${WORKSPACE} AND ${ident(column)} IS NOT NULL${from}
-    ORDER BY ${ident(key)}
-    LIMIT 500`,
-  )
+  return (db as unknown as SelectBuilder)
+    .select({ k: ident(key), v: ident(column) })
+    .from(engineTable(t, table))
+    .where(sql`workspace_id = ${WORKSPACE} AND ${ident(column)} IS NOT NULL${from}`)
+    .orderBy(ident(key))
+    .limit(PACKAGE_PAGE)
+    .prepare()
 })
 
 /** Element `i` of a carried row, as the engine's JSON reads it, cast to the column's type. */
@@ -504,12 +534,12 @@ export class WorkspacePackageStatements {
     table: string,
     after: readonly unknown[] | undefined,
   ): Promise<Record<string, unknown>[]> {
-    if (after === undefined) return await executeRaw(pageRows(this.db, table))
+    if (after === undefined) return await pageRows(this.db, table).all()
     const values: Record<string, unknown> = {}
     after.forEach((value, i) => {
       values[`k${i}`] = value
     })
-    return await executeRaw(pageRows(this.db, `${table}|after`), values)
+    return await pageRows(this.db, `${table}|after`).all(values)
   }
 
   /** One page of `table.column`'s set self-references after the key `after`. */
@@ -517,8 +547,13 @@ export class WorkspacePackageStatements {
     reference: string,
     after: unknown | undefined,
   ): Promise<{ k: string; v: string }[]> {
-    if (after === undefined) return await executeRaw(pageSelfReferences(this.db, reference))
-    return await executeRaw(pageSelfReferences(this.db, `${reference}|after`), { k0: after })
+    if (after === undefined) {
+      return (await pageSelfReferences(this.db, reference).all()) as { k: string; v: string }[]
+    }
+    return (await pageSelfReferences(this.db, `${reference}|after`).all({ k0: after })) as {
+      k: string
+      v: string
+    }[]
   }
 
   /** Write a batch of carried rows of `table` (JSON array text); how many went in. */
