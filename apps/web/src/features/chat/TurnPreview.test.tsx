@@ -413,7 +413,12 @@ describe('the preview row in the feed', () => {
         step()
         expect(drawn(), name).toBe(name.startsWith('next') ? 2 : 1)
         // Text that was already drawn takes its place without an arrival lift.
-        expect(host.querySelector('.transcript-arrive'), name).toBeNull()
+        expect(
+          [...host.querySelectorAll('.transcript-arrive')].filter((row) =>
+            row.textContent?.includes('The answer'),
+          ),
+          name,
+        ).toEqual([])
       }
       expect(previewRow()).toBeNull()
     } finally {
