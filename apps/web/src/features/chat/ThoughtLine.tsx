@@ -70,17 +70,21 @@ export const ThoughtLine = observer(function ThoughtLine({
   const bodyId = useId()
   const root = useRef<HTMLDivElement>(null)
   const topBefore = useRef<number | null>(null)
+  const drawnOpen = useRef(open)
 
   const onToggle = useCallback(() => {
     topBefore.current = root.current?.getBoundingClientRect().top ?? null
     toggle()
   }, [toggle])
 
-  // Runs in the commit that opened or closed the text, before paint.
+  // Runs in the commit that opened or closed the text, before paint. A
+  // mount draws nothing new for the feed to measure.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the open state is the trigger; the measurements are read from the DOM.
   useLayoutEffect(() => {
     const before = topBefore.current
     topBefore.current = null
+    if (drawnOpen.current === open) return
+    drawnOpen.current = open
     const line = root.current
     const scroller = line?.closest<HTMLElement>('[data-feed-scroller]')
     if (!line || !scroller) return

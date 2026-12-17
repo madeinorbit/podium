@@ -1,0 +1,99 @@
+// THE THOUGHT ROW (POD-9063) in the real phone transcript. Browser layout only.
+// ?theme=light|dark  ?open=1 opens the first two thoughts  ?kind=cursor shows the note
+import { ThoughtDisclosure, TranscriptGraph } from '@podium/client-core/conversation'
+import type { TranscriptItem } from '@podium/model'
+import { createRoot } from 'react-dom/client'
+import { View } from 'react-native'
+import { TranscriptList } from '../src/components/TranscriptList'
+import { MobileConversationPresentation } from '../src/lib/conversation-presentation'
+import { shapeMobileChatRow } from '../src/lib/transcript-feed'
+import { color } from '../src/theme/theme'
+
+const params = new URLSearchParams(location.search)
+const light = params.get('theme') === 'light'
+document.body.style.background = light ? '#ffffff' : '#000000'
+const t = (s: number) => new Date(Date.UTC(2026, 11, 17, 10, 4, s)).toISOString()
+const items: TranscriptItem[] = [
+  {
+    id: 'ask',
+    role: 'user',
+    ts: t(0),
+    text: 'The first send after a restart fails the guard. Fix it.',
+  },
+  {
+    id: 'think-1',
+    role: 'thinking',
+    ts: t(1),
+    text: 'The guard runs before the session row exists, so the first send has nothing to check against.\n\nTwo ways out: move the guard after the insert, or let the insert carry the check. The second keeps one transaction.',
+    thinking: { visibility: 'full', endTs: t(13) },
+  },
+  {
+    id: 'c1',
+    role: 'tool',
+    ts: t(14),
+    text: '',
+    toolName: 'Read',
+    toolUseId: 'c1',
+    toolInput: 'apps/server/src/sends.ts',
+    durationMs: 400,
+  },
+  {
+    id: 'think-2',
+    role: 'thinking',
+    ts: t(15),
+    text: 'The insert already takes the session lock; the check fits there.',
+    thinking: { visibility: 'summary', endTs: t(15.4) },
+  },
+  {
+    id: 'c2',
+    role: 'tool',
+    ts: t(16),
+    text: '',
+    toolName: 'Bash',
+    toolUseId: 'c2',
+    toolInput: 'bun run test:file -- apps/server/src/sends.test.ts',
+    durationMs: 9_000,
+  },
+  {
+    id: 'think-3',
+    role: 'thinking',
+    ts: t(26),
+    text: '',
+    thinking: { visibility: 'redacted', endTs: t(29) },
+  },
+  {
+    id: 'answer',
+    role: 'assistant',
+    ts: t(30),
+    answer: true,
+    text: 'Fixed: the insert now carries the guard, so the first send passes.',
+  },
+]
+const graph = new TranscriptGraph(items)
+const presentation = new MobileConversationPresentation(
+  graph,
+  shapeMobileChatRow,
+  (id) => graph.blockPosition(id) ?? -1,
+)
+const thoughts = new ThoughtDisclosure()
+if (params.get('open') === '1') {
+  thoughts.setOpen('think-1', true)
+  thoughts.setOpen('think-2', true)
+}
+const App = () => (
+  <View style={{ width: 402, height: 874, backgroundColor: color.bg, overflow: 'hidden' }}>
+    <TranscriptList
+      presentation={presentation}
+      thoughts={thoughts}
+      agentKind={params.get('kind') ?? 'claude-code'}
+      moreAbove={false}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+      onQuote={() => {}}
+      topInset={44}
+    />
+  </View>
+)
+const root = document.getElementById('root')
+if (root) createRoot(root).render(<App />)
