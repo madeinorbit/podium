@@ -38,6 +38,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { type MessageRow, SessionStore } from '../../store'
+import { tablePlan } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
 import {
   clonePgTestDatabase,
@@ -306,10 +307,10 @@ describe('workspace package round trip', () => {
 
 describe('workspace package on real rows', () => {
   it('opens the vault with the handed key, finds a word, and hands on mail and an automation', async () => {
-    // The self-hosted workspace: its image seeds the administrator the mail service needs.
-    const ws = SELF_HOSTED_WORKSPACE_ID
+    const ws = asWorkspaceId('ws_real')
     const files = new MemoryBlobStorage()
     const source = await openStore(engine, ws)
+    await copyMembers(source, SELF_HOSTED_WORKSPACE_ID, ws)
     // A sealed secret, under the workspace's vault data key.
     await source.secrets.set(
       'integrations.linearApiKey',
@@ -435,6 +436,26 @@ describe('workspace package on real rows', () => {
     ])
   })
 })
+
+/**
+ * The members of `from` made members of `to` too: the test image seeds the self-hosted
+ * workspace's people (an administrator the mail service needs), with logins on every database
+ * made from the image, so an import of `to` finds them on its target.
+ */
+async function copyMembers(store: SessionStore, from: WorkspaceId, to: WorkspaceId) {
+  const columns = sql.join(
+    tablePlan('identity_membership').columns.map((column) => sql.identifier(column.name)),
+    sql`, `,
+  )
+  const run = storeSql(store, engine)
+  await run.transaction(async () => {
+    await run.run(
+      sql`INSERT INTO identity_membership (workspace_id, ${columns})
+        SELECT ${to}, ${columns} FROM identity_membership WHERE workspace_id = ${from}`,
+    )
+    if (engine === 'sqlite') await run.run(sql`DELETE FROM sync_capture`)
+  })
+}
 
 function waitingMessage(id: string, toId: ReturnType<typeof asIssueId>): MessageRow {
   return {
