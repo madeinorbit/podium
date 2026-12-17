@@ -238,16 +238,23 @@ export async function fillEveryTable(
       )
     }
   }
-  // DERIVED ON POSTGRES BY THE WRITE BUILDERS (POD-7123), which the raw inserts above bypass:
-  // `sessions.asks_user` set from its inputs, as a real Postgres store always holds it (SQLite's
-  // triggers derive it on every write, these included).
+  // DERIVED ON POSTGRES BY THE WRITERS, which the raw inserts above bypass; SQLite's triggers
+  // derive them on every write, these included. Set as a real Postgres store always holds them:
+  // `sessions.asks_user` from its inputs (POD-7123), and a panel artifact's file reference from
+  // its value (the panel write passes both).
   if (dialectOf(queries.db.drizzle) === 'pg') {
     const workspace = (queries.db as unknown as { context: { workspaceId: string } }).context
       .workspaceId
-    await storeSql(store, 'pg').run(
+    const run = storeSql(store, 'pg')
+    await run.run(
       sql`UPDATE sessions AS s SET asks_user = a.asks
         FROM (${askingSelect(PG_RULE_SQL, sql`sessions AS r WHERE r.workspace_id = ${workspace}`)}) AS a
         WHERE s.workspace_id = a.workspace_id AND s.id = a.session_id`,
+    )
+    await run.run(
+      sql`UPDATE issue_panel_artifacts SET artifact_id = CASE
+          WHEN json_typeof(value -> 'artifactId') = 'string' THEN value ->> 'artifactId' END
+        WHERE workspace_id = ${workspace}`,
     )
   }
   return { rows, failed }
