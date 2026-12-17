@@ -512,7 +512,8 @@ describe('transcript scrolling', () => {
     it('retains a fractional reading position when its row is rekeyed', () => {
       renderHarness(<Harness />)
       useRoundedScrollOffsets()
-      scrollTo(320)
+      // row-3 is on the reading line.
+      scrollTo(220)
       heights.set('row-0', 100.4)
       resize()
       renderHarness(
@@ -526,7 +527,7 @@ describe('transcript scrolling', () => {
         resize()
         deliverScroll()
       }
-      expect(Math.abs(top('merged') + 20)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(top('merged') - 80)).toBeLessThanOrEqual(0.5)
       expect(api.atBottom).toBe(false)
     })
 
@@ -545,6 +546,9 @@ describe('transcript scrolling', () => {
     })
   })
   it('finds the retained item when prepending merges it into a differently keyed tool row', () => {
+    // The merged row is the one on the reading line.
+    heights.set('row-0', 400)
+    heights.set('regrouped', 400)
     renderHarness(<Harness />)
     scrollTo(80)
     renderHarness(
@@ -559,6 +563,8 @@ describe('transcript scrolling', () => {
   })
 
   it('resolves a rekeyed anchor through the retained model without a DOM alias list', () => {
+    heights.set('row-0', 400)
+    heights.set('regrouped', 400)
     renderHarness(<Harness />)
     scrollTo(80)
     const lookupAnchorRow = vi.fn((key: string) => (key === 'row-0' ? 2 : undefined))
@@ -661,6 +667,8 @@ describe('transcript scrolling', () => {
   })
 
   it('anchors to the stable window shell when its rich row is folded away', () => {
+    // Tall enough to be the row on the reading line.
+    heights.set('row-0', 400)
     renderHarness(<Harness />)
     const rich = row('row-0')
     const shell = document.createElement('div')
@@ -694,6 +702,8 @@ describe('transcript scrolling', () => {
 
   it('resolves a rekeyed window anchor to its shell rather than the inset rich body', () => {
     const lookupAnchorRow = () => 0
+    heights.set('row-0', 400)
+    heights.set('merged', 400)
     renderHarness(<Harness lookupAnchorRow={lookupAnchorRow} />)
     row('row-0').dataset.transcriptRow = 'row-0'
     scrollTo(80)
@@ -771,6 +781,34 @@ describe('transcript scrolling', () => {
     expect(top('row-3')).toBe(-20 + 50)
     resize()
     expect(scroller().scrollTop).toBe(395)
+  })
+
+  it('holds the row on the reading line when a row between it and the top edge grows', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    // row-3 is cut by the top edge; row-4 is on the reading line at 40 %.
+    expect(top('row-4')).toBe(80)
+    heights.set('row-3', 160)
+    resize()
+    expect(top('row-4')).toBe(80)
+    expect(scroller().scrollTop).toBe(380)
+  })
+
+  it('keeps a pressed row in place while it grows, until the reader scrolls', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    act(() => row('row-3').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    heights.set('row-3', 300)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-3')).toBe(-20)
+    // After a scroll the row being read is held again.
+    scrollTo(500)
+    expect(top('row-4')).toBe(100)
+    heights.set('row-3', 340)
+    resize()
+    expect(top('row-4')).toBe(100)
+    expect(scroller().scrollTop).toBe(540)
   })
 
   it('does not resume follow merely because shrinking content comes near the reader', () => {

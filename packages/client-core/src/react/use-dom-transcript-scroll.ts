@@ -52,6 +52,53 @@ const SCROLL_ROUNDING_EPSILON = 1
 // Chromium and WebKit land element scroll offsets on whole CSS pixels.
 const SUBPIXEL_HOLD = 0.5
 const HISTORY_EDGE = 120
+// Where the reader's eye rests, as a fraction of the viewport from its top.
+// The anchor is the row on this line: growth in rows between the viewport's
+// top edge and the line moves what is being read, so it is held as well.
+const READING_LINE = 0.4
+
+const isRow = (element: Element): boolean =>
+  element.hasAttribute('data-transcript-row') || element.hasAttribute('data-block')
+
+/** The outermost transcript row containing `element`: a window shell, or else
+ *  the outermost `[data-block]` (an open turn nests its members' blocks). */
+function outerRow(element: Element | null): HTMLElement | undefined {
+  const shell = element?.closest<HTMLElement>('[data-transcript-row]')
+  if (shell) return shell
+  let row = element?.closest<HTMLElement>('[data-block]') ?? undefined
+  for (let up = row?.parentElement?.closest<HTMLElement>('[data-block]'); up; ) {
+    row = up
+    up = up.parentElement?.closest<HTMLElement>('[data-block]')
+  }
+  return row
+}
+
+/**
+ * The row crossing `line` (viewport coordinates), or the nearest row to it.
+ * Rows are the content column's children in flow order, so a binary search
+ * reads a dozen rects rather than one per loaded row.
+ */
+function rowAtLine(
+  scroller: HTMLElement,
+  content: HTMLElement | null,
+  line: number,
+): HTMLElement | undefined {
+  const rows: HTMLElement[] = []
+  if (content?.isConnected && scroller.contains(content)) {
+    for (const child of content.children) if (isRow(child)) rows.push(child as HTMLElement)
+  } else {
+    for (const row of scroller.querySelectorAll<HTMLElement>('[data-transcript-row], [data-block]'))
+      if (outerRow(row) === row) rows.push(row)
+  }
+  let low = 0
+  let high = rows.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (rows[mid]!.getBoundingClientRect().bottom <= line) low = mid + 1
+    else high = mid
+  }
+  return rows[Math.min(low, rows.length - 1)]
+}
 
 // Every move of the transcript's scroll offset, and every change of follow
 // intent behind it, is recorded at `trace`. Scroll events fire per frame, so
@@ -157,6 +204,8 @@ export function useDomTranscriptScroll(
   const restoring = useRef(false)
   const hidden = useRef(false)
   const selectionPaused = useRef(false)
+  // The row the reader last pressed or activated, until they scroll again.
+  const priorityRow = useRef<HTMLElement | null>(null)
 
   const setScrollerRef = useCallback<RefCallback<HTMLDivElement>>(
     (element) => {
@@ -170,10 +219,11 @@ export function useDomTranscriptScroll(
     [scrollerRef],
   )
 
-  const setContentRef = useCallback<RefCallback<HTMLDivElement>>(
-    (element) => setContent(element),
-    [],
-  )
+  const contentRef = useRef<HTMLDivElement | null>(null)
+  const setContentRef = useCallback<RefCallback<HTMLDivElement>>((element) => {
+    contentRef.current = element
+    setContent(element)
+  }, [])
 
   const setFollowing = useCallback((next: boolean, reason: string) => {
     if (following.current === next) return
@@ -190,27 +240,47 @@ export function useDomTranscriptScroll(
       if (!scroller) return
       const viewport = scroller.getBoundingClientRect()
       readingAnchor.current = null
-      for (const row of scroller.querySelectorAll<HTMLElement>('[data-block]')) {
+      const visible = (row: HTMLElement | undefined): DOMRect | undefined => {
+        if (!row?.isConnected) return undefined
         const rect = row.getBoundingClientRect()
-        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
-        // The rich row can leave the window during a prepend. Its measured shell
-        // stays connected and includes the same margins/day mark before and after.
-        const retained = row.closest<HTMLElement>('[data-transcript-row]') ?? row
-        readingAnchor.current = {
-          element: retained,
-          shell: retained.hasAttribute('data-transcript-row'),
-          key: row.dataset.rowKey ?? retained.dataset.transcriptRow,
-          offset: retained.getBoundingClientRect().top - viewport.top - unappliedOffset,
-          scrollTop: scroller.scrollTop,
-        }
-        traceScroll('anchor captured', sessionRef.current, scroller, {
-          anchorKey: readingAnchor.current.key,
-          anchorBlock: row.dataset.block,
-          anchorOffset: readingAnchor.current.offset,
-          unappliedOffset,
-        })
-        return
+        return rect.bottom > viewport.top && rect.top < viewport.bottom ? rect : undefined
       }
+      // A row the reader just activated (a fold, a tool run) keeps its place while
+      // it grows; otherwise the row being read does.
+      let retained = priorityRow.current ?? undefined
+      let rect = visible(retained)
+      const priority = rect !== undefined
+      if (!rect) {
+        priorityRow.current = null
+        const line = viewport.top + scroller.clientHeight * READING_LINE
+        retained = rowAtLine(scroller, contentRef.current, line)
+        rect = visible(retained)
+        // The line can fall below the last row of a short or trailing view.
+        if (!rect && retained?.previousElementSibling && isRow(retained.previousElementSibling)) {
+          retained = retained.previousElementSibling as HTMLElement
+          rect = visible(retained)
+        }
+      }
+      if (!retained || !rect) return
+      // The rich row can leave the window during a prepend. Its measured shell
+      // stays connected and includes the same margins/day mark before and after.
+      const block = retained.hasAttribute('data-block')
+        ? retained
+        : (retained.querySelector<HTMLElement>('[data-block]') ?? retained)
+      readingAnchor.current = {
+        element: retained,
+        shell: retained.hasAttribute('data-transcript-row'),
+        key: block.dataset.rowKey ?? retained.dataset.transcriptRow,
+        offset: rect.top - viewport.top - unappliedOffset,
+        scrollTop: scroller.scrollTop,
+      }
+      traceScroll('anchor captured', sessionRef.current, scroller, {
+        anchorKey: readingAnchor.current.key,
+        anchorBlock: block.dataset.block,
+        anchorOffset: readingAnchor.current.offset,
+        anchorPriority: priority,
+        unappliedOffset,
+      })
     },
     [scrollerRef],
   )
@@ -425,6 +495,7 @@ export function useDomTranscriptScroll(
     readingAnchor.current = saved ? { ...saved, element: undefined, scrollTop: 0 } : null
     selectionPaused.current = false
     userScrolling.current = false
+    priorityRow.current = null
     writtenTop.current = null
     rowHeights.current = new WeakMap()
     setFollowing(!saved, saved ? 'remembered position' : 'session opened')
@@ -547,6 +618,7 @@ export function useDomTranscriptScroll(
     if (layoutChanged || restoring.current) reconcileLayout()
     const readerMoved = !ownWrite && !layoutChanged && !restoring.current && userScrolling.current
     if (readerMoved) {
+      priorityRow.current = null
       const gap = element.scrollHeight - element.clientHeight - top
       // Upward input already released follow before scrolling. Settling back
       // within the tail (an elastic bounce, subpixel rounding) is not leaving it.
@@ -624,8 +696,18 @@ export function useDomTranscriptScroll(
       }
       return target === scroller
     }
+    // The reader pressed or activated this row: it keeps its place while it
+    // grows, even above the reading line, until the reader scrolls again.
+    // While following it waits for the release its activation usually brings.
+    const prioritize = (target: EventTarget | null): void => {
+      const row = target instanceof Element ? outerRow(target) : undefined
+      if (!row || !scroller.contains(row)) return
+      priorityRow.current = row
+      if (!following.current) reanchor()
+    }
     const onWheel = (event: WheelEvent): void => {
       if (!scrollsFeed(event)) return
+      priorityRow.current = null
       userScrolling.current = true
       restoring.current = false
       if (event.deltaY < 0) onUpwardInput('wheel up')
@@ -636,6 +718,7 @@ export function useDomTranscriptScroll(
     const onTouchMove = (event: TouchEvent): void => {
       if (!scrollsFeed(event)) return
       const y = event.touches[0]?.clientY
+      priorityRow.current = null
       userScrolling.current = true
       restoring.current = false
       if (y !== undefined && touchY !== undefined && y > touchY) onUpwardInput('touch drag down')
@@ -647,7 +730,17 @@ export function useDomTranscriptScroll(
         event.target.closest('input, textarea, [contenteditable="true"]')
       )
         return
+      if (
+        (event.key === 'Enter' || event.key === ' ') &&
+        event.target instanceof Element &&
+        event.target !== scroller &&
+        event.target.closest('button, summary, a[href], [role="button"]')
+      ) {
+        prioritize(event.target)
+        return
+      }
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+        priorityRow.current = null
         userScrolling.current = true
         restoring.current = false
         if (
@@ -672,7 +765,7 @@ export function useDomTranscriptScroll(
           right: rect.right,
         })
         releaseFollow('pointer down at scroller edge')
-      }
+      } else prioritize(event.target)
     }
     scroller.addEventListener('wheel', onWheel, { passive: true })
     scroller.addEventListener('touchstart', onTouchStart, { passive: true })
@@ -692,7 +785,16 @@ export function useDomTranscriptScroll(
       scroller.removeEventListener('podium-transcript-layout', onWindowLayout)
       scroller.removeEventListener('beforematch', onNativeFind, true)
     }
-  }, [active, scroller, releaseFollow, loadOlderAnchored, setFollowing, reconcileLayout, trace])
+  }, [
+    active,
+    scroller,
+    reanchor,
+    releaseFollow,
+    loadOlderAnchored,
+    setFollowing,
+    reconcileLayout,
+    trace,
+  ])
 
   const onPointerUp = useCallback(() => {
     const selection = window.getSelection()
@@ -733,6 +835,7 @@ export function useDomTranscriptScroll(
 
   const jumpToBottom = useCallback(() => {
     trace('jump to bottom', { caller: callerOf() })
+    priorityRow.current = null
     userScrolling.current = false
     readingAnchor.current = null
     setFollowing(true, 'jump to bottom')
@@ -744,6 +847,7 @@ export function useDomTranscriptScroll(
       const scroller = scrollerRef.current
       if (!scroller) return
       trace('scroll to offset', { offset, caller: callerOf() })
+      priorityRow.current = null
       userScrolling.current = true
       restoring.current = false
       // Only a move toward the tail can resume following; a small step up from
@@ -810,6 +914,7 @@ export function useDomTranscriptScroll(
         })
         return
       }
+      priorityRow.current = null
       releaseFollow('scroll to block')
       userScrolling.current = false
       const viewport = scroller.getBoundingClientRect()
