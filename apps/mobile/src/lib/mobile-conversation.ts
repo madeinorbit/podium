@@ -1,6 +1,17 @@
-import { type ConversationOptions, ConversationService } from '@podium/client-core/conversation'
+import {
+  buildTurnPreviewMembers,
+  type ConversationOptions,
+  ConversationService,
+  type TurnPreviewMember,
+} from '@podium/client-core/conversation'
+import { lazy } from '@podium/mobx-helpers'
+import { compareShallow } from 'mobx'
 import { MobileConversationPresentation } from './conversation-presentation'
 import { shapeMobileChatRow } from './transcript-feed'
+
+/** The preview row kinds the phone draws (POD-9050). A kind the wire gains
+ *  later is not drawn until the phone learns it. */
+const DRAWN_PREVIEW_KINDS: ReadonlySet<string> = new Set(['text', 'running'])
 
 /** The conversation owns phone row membership in the same source action. */
 export class MobileConversation extends ConversationService {
@@ -39,6 +50,29 @@ export class MobileConversation extends ConversationService {
           : undefined,
       },
     )
+  }
+
+  /** The streamed turn as the phone draws it: the engine's preview, already
+   *  without rows whose finished item is in the window (POD-9049), in its order. */
+  @lazy({ equals: compareShallow }) get previewRows(): readonly TurnPreviewMember[] {
+    const preview = this.preview
+    if (!preview) return []
+    const items = preview.items.filter((item) => DRAWN_PREVIEW_KINDS.has(item.kind))
+    return buildTurnPreviewMembers(
+      items.length === preview.items.length ? preview : { ...preview, items },
+    ).filter((row) => row.block.item.role === 'assistant' || row.block.item.role === 'tool')
+  }
+
+  /** The agent is still writing: false while every drawn row is only held
+   *  text waiting for its finished item. */
+  @lazy get previewWorking(): boolean {
+    return this.preview?.working ?? false
+  }
+
+  /** There is streamed text on screen. Changes when text starts or ends, not
+   *  per frame. */
+  @lazy get hasPreviewText(): boolean {
+    return this.previewRows.some((row) => row.block.item.role === 'assistant')
   }
 
   addReader(retainHistory: () => boolean): () => void {

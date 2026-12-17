@@ -93,6 +93,17 @@ export class MobileChatViewModel {
   @lazy get presentation() {
     return this.service.presentation
   }
+  // Preview port (POD-9050): the answer being written. Only the footer's
+  // observer reads the rows; the screen reads whether there is text.
+  @lazy get previewRows() {
+    return this.service.previewRows
+  }
+  @lazy get previewWorking() {
+    return this.service.previewWorking
+  }
+  @lazy get hasPreviewText() {
+    return this.service.hasPreviewText
+  }
   markRendered(): void {
     this.service.transcript.markRendered()
   }

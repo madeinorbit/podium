@@ -28,13 +28,13 @@ import {
 import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
-import { sessionInterruptStatus } from '@podium/protocol/command-status'
 import {
   asMutationId,
   asSessionId,
   isMachineOfflineForLiveTerminal,
   type MessageDeliveryStatus,
 } from '@podium/model'
+import { sessionInterruptStatus } from '@podium/protocol/command-status'
 import * as Haptics from 'expo-haptics'
 import { observer } from 'mobx-react-lite'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -813,18 +813,29 @@ const SessionConversationBody = observer(function SessionConversationBody({
     }),
     [activity, conversation.session?.agentPhase, conversation.session?.agentSince, session.status],
   )
-  const streamingActive = activity?.tone === 'working'
+  // Flips when the first streamed text starts or the last ends, not per frame.
+  const previewText = model.hasPreviewText
   const emptyState = useMemo(
     () =>
       loaded &&
       !readOnly &&
       itemCount === 0 &&
       pendingTurns.length === 0 &&
+      !previewText &&
       !offer &&
       !pendingQuestion ? (
         <EmptyTranscript warming={warming} />
       ) : undefined,
-    [loaded, readOnly, itemCount, pendingTurns.length, offer, pendingQuestion, warming],
+    [
+      loaded,
+      readOnly,
+      itemCount,
+      pendingTurns.length,
+      previewText,
+      offer,
+      pendingQuestion,
+      warming,
+    ],
   )
   const footerNode = useMemo(
     () =>
@@ -903,6 +914,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
               <TranscriptList
                 transcript={transcript}
                 presentation={model.presentation}
+                preview={model}
                 transcriptQuestion={transcriptQuestion}
                 live={session.status === 'live'}
                 assetContext={assetContext}
@@ -925,7 +937,6 @@ const SessionConversationBody = observer(function SessionConversationBody({
                       : undefined
                 }
                 topInset={transcriptTopInset}
-                streaming={streamingActive}
                 tail={tailState}
                 refreshControl={refreshControl}
                 refreshAccessibilityProps={refreshAccessibilityProps}

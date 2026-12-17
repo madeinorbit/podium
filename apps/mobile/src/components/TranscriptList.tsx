@@ -3,6 +3,7 @@ import {
   conversationBubblePosition,
   type TranscriptActivityRun,
   type TranscriptLog,
+  type TurnPreviewMember,
 } from '@podium/client-core/conversation'
 import { useActivityDisclosure, useMailBody } from '@podium/client-core/react'
 import { dayKey, dayMarksByPosition } from '@podium/client-core/transcript-time'
@@ -24,6 +25,7 @@ import {
   toolRunFailures,
 } from '@podium/client-core/values'
 import type { MailReply } from '@podium/client-graph/mail-reply'
+import { streamItemIdOf } from '@podium/harness/browser'
 import { machinePathBasename, type TranscriptItem } from '@podium/model'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
@@ -64,7 +66,6 @@ import {
   appendedTranscriptArrivals,
   buildMobileTranscript,
   envelopePrincipal,
-  liveAssistantRow,
   type MobileTranscriptRow,
   matchMobileTranscript,
   messageContextOf,
@@ -1650,13 +1651,150 @@ function JumpToNewest({
   )
 }
 
+/** The streamed turn as the phone conversation publishes it (POD-9050). */
+export interface TranscriptPreviewSource {
+  readonly previewRows: readonly TurnPreviewMember[]
+  readonly previewWorking: boolean
+}
+
+/** A long answer re-parses its markdown at most this often while it grows. */
+export const PREVIEW_TEXT_INTERVAL_MS = 50
+/** Streamed identities remembered for the hand-over to their finished rows. */
+const PREVIEW_DRAWN_LIMIT = 256
+
+/** The newest value, re-published at most once per interval. The first value
+ *  shows at once; the last is never dropped, only delayed. */
+function useThrottledValue<T>(value: T, interval: number): T {
+  const [shown, setShown] = useState(value)
+  const shownAt = useRef(0)
+  // The first value was shown at mount.
+  useEffect(() => {
+    shownAt.current = Date.now()
+  }, [])
+  useEffect(() => {
+    if (Object.is(value, shown)) return
+    const publish = () => {
+      shownAt.current = Date.now()
+      setShown(value)
+    }
+    const wait = shownAt.current + interval - Date.now()
+    if (wait <= 0) {
+      publish()
+      return
+    }
+    const timer = setTimeout(publish, wait)
+    return () => clearTimeout(timer)
+  }, [value, shown, interval])
+  return shown
+}
+
+type PreviewRowContext = Pick<
+  TranscriptFeedRowProps,
+  | 'dimmed'
+  | 'reduceMotion'
+  | 'mailReply'
+  | 'onQuoteText'
+  | 'assetContext'
+  | 'onAnswer'
+  | 'onRefPress'
+  | 'onHold'
+>
+
+/** One answer being written, drawn as the finished row will be drawn. */
+const PreviewTextRow = memo(function PreviewTextRow({
+  rowKey,
+  text,
+  caret,
+  ...context
+}: PreviewRowContext & { rowKey: string; text: string; caret: boolean }) {
+  const shown = useThrottledValue(text, PREVIEW_TEXT_INTERVAL_MS)
+  const row = useMemo<Row>(
+    () => ({
+      key: rowKey,
+      kind: 'prose',
+      item: { id: rowKey, role: 'assistant', text: shown },
+      blockIndices: [],
+      turn: 'beat',
+    }),
+    [rowKey, shown],
+  )
+  return (
+    <View testID="transcript-preview-text">
+      <TranscriptFeedRow
+        row={row}
+        arrived={false}
+        highlighted={false}
+        liveQuestion={false}
+        streaming={caret}
+        {...context}
+      />
+    </View>
+  )
+})
+
+/** The calls in flight, as one muted line: the newest names itself. */
+function PreviewToolLine({ items }: { items: readonly TranscriptItem[] }) {
+  const newest = items.at(-1)
+  if (!newest) return null
+  const phrase = toolCallPhrase(newest)
+  const label = items.length > 1 ? `${phrase} · ${items.length - 1} more` : phrase
+  return (
+    <View style={styles.tailWrap} testID="transcript-preview-tools">
+      <MurmurLine glyph={null} label={label} accessibilityLabel={label} />
+    </View>
+  )
+}
+
+/**
+ * The answer being written (POD-9050). The only reader of the streamed turn:
+ * it redraws per frame, the list body and its settled rows never do. Text rows
+ * draw as the finished answer will, with the caret on the newest while the
+ * agent writes; calls in flight are one muted line.
+ */
+const TurnPreviewRows = observer(function TurnPreviewRows({
+  source,
+  drawn,
+  ...context
+}: PreviewRowContext & { source: TranscriptPreviewSource; drawn: Set<string> }) {
+  const rows = source.previewRows
+  const working = source.previewWorking
+  useLayoutEffect(() => {
+    for (const row of rows) {
+      drawn.delete(row.key)
+      drawn.add(row.key)
+    }
+    for (const key of drawn) {
+      if (drawn.size <= PREVIEW_DRAWN_LIMIT) break
+      drawn.delete(key)
+    }
+  }, [rows, drawn])
+  if (rows.length === 0) return null
+  const texts = rows.filter((row) => row.block.item.role === 'assistant')
+  const tools = rows.filter((row) => row.block.item.role === 'tool').map((row) => row.block.item)
+  const caretKey = working ? texts.at(-1)?.key : undefined
+  return (
+    <>
+      {texts.map((row) => (
+        <PreviewTextRow
+          key={row.key}
+          rowKey={row.key}
+          text={row.block.item.text}
+          caret={row.key === caretKey}
+          {...context}
+        />
+      ))}
+      {tools.length > 0 ? <PreviewToolLine items={tools} /> : null}
+    </>
+  )
+})
+
 export const TranscriptList = observer(function TranscriptList({
   items: suppliedItems,
   transcript,
   presentation,
   find: suppliedFind,
   transcriptQuestion,
-  liveItem,
+  preview,
   live,
   onAnswer,
   answerInteractionId,
@@ -1678,7 +1816,6 @@ export const TranscriptList = observer(function TranscriptList({
   onQuote,
   tail,
   mailReply,
-  streaming = false,
   refreshControl,
   refreshAccessibilityProps,
   emptyComponent,
@@ -1696,8 +1833,9 @@ export const TranscriptList = observer(function TranscriptList({
   find?: MobileTranscriptSearch
   /** Source-owned raw-order answer; every host supplies its addressed fact. */
   transcriptQuestion: TranscriptItem | null
-  /** In-progress assistant prose, kept outside the stable settled item array. */
-  liveItem?: TranscriptItem
+  /** The answer being written (POD-9050). Its own observer in the footer
+   *  draws it; the list body never reads it. */
+  preview?: TranscriptPreviewSource
   live: boolean
   answerInteractionId?: string
   onAnswer: (answer: AskQuestionAnswer) => Promise<void>
@@ -1738,8 +1876,6 @@ export const TranscriptList = observer(function TranscriptList({
   onQuote?: (markdown: string) => void
   /** Live/idle state rendered as the transcript's final line. */
   tail?: TranscriptTailState
-  /** The latest assistant row is actively receiving text, not merely a live session. */
-  streaming?: boolean
   /** Native pull control; web uses the pointer boundary around this list. */
   refreshControl?: ReactElement<RefreshControlProps>
   refreshAccessibilityProps?: RefreshAccessibilityProps
@@ -1884,16 +2020,14 @@ export const TranscriptList = observer(function TranscriptList({
     }
     return sources
   }, [items, model, presentation, transcript])
-  const blockCount = presentation ? presentation.graph.blockIds.length : model!.blocks.length
   const membershipVersion = presentation?.version
   const itemCount = transcript?.ids.length ?? items.length
-  const liveRow = useMemo(() => liveAssistantRow(liveItem, blockCount), [liveItem, blockCount])
   const statePendingKey = pendingAsk ? transcriptItemKey(pendingAsk) : null
   // The settled rows remain stable viewport data while transport text changes.
   // Tail-only rows are a bounded suffix rendered in the footer, in the same
   // order they had when all rows shared one array.
   const tailRows = useMemo(() => {
-    const built: Row[] = liveRow ? [liveRow] : []
+    const built: Row[] = []
     for (const turn of pendingTurns ?? []) {
       built.push({
         key: `pending:${turn.id}`,
@@ -1931,7 +2065,7 @@ export const TranscriptList = observer(function TranscriptList({
       })
     }
     return built
-  }, [hidePendingQuestion, liveRow, pendingAsk, pendingTurns])
+  }, [hidePendingQuestion, pendingAsk, pendingTurns])
   const rows: readonly (string | Row)[] = presentation ? presentation.keys : model!.rows
   // biome-ignore lint/correctness/useExhaustiveDependencies: positionOfKey reads the source-owned membership version; its observable keys retain their identity.
   const { suffixRows, placedPendingRows } = useMemo(() => {
@@ -2013,9 +2147,17 @@ export const TranscriptList = observer(function TranscriptList({
     suffixCommitted.current = true
     for (const row of suffixRows) seenSuffixKeys.current.add(row.key)
   }, [suffixRows])
-  const latestAssistantKey = presentation
-    ? presentation.latestAssistantKey
-    : model!.latestAssistantKey
+  // Streamed rows this phone drew, by stream identity: the finished row that
+  // takes one's place appears in place, without the arrival lift (POD-9050).
+  const previewDrawn = useRef(new Set<string>())
+  const tookPreviewPlace = (entry: string | Row): boolean => {
+    if (previewDrawn.current.size === 0) return false
+    // Read in the viewport's cell, only for a row that just arrived.
+    const row = typeof entry === 'string' ? presentation?.row(entry) : entry
+    if (!row) return false
+    if (previewDrawn.current.has(streamItemIdOf(row.item))) return true
+    return (row.blocks ?? []).some((block) => previewDrawn.current.has(streamItemIdOf(block.item)))
+  }
   // THE ONE LIVE TURN LINE (C1). While the turn works and its newest settled
   // row is a tool run, that run draws the live line itself and the tail steps
   // aside, so the feed never shows the same work twice.
@@ -2232,7 +2374,7 @@ export const TranscriptList = observer(function TranscriptList({
         liveQuestion={
           statePendingKey === row.key || (live && pendingKey !== null && pendingKey === row.key)
         }
-        streaming={streaming && row.key === liveRow?.key}
+        streaming={false}
         mailReply={mailReply}
         onQuoteText={onQuote}
         assetContext={assetContext}
@@ -2296,6 +2438,20 @@ export const TranscriptList = observer(function TranscriptList({
         keyboardShouldPersistTaps="handled"
         ListFooterComponent={
           <>
+            {preview ? (
+              <TurnPreviewRows
+                source={preview}
+                drawn={previewDrawn.current}
+                dimmed={query.trim().length > 0}
+                reduceMotion={reduceMotion}
+                mailReply={mailReply}
+                onQuoteText={onQuote}
+                assetContext={assetContext}
+                onAnswer={answerRow}
+                onRefPress={onRefPress ? pressRowRef : undefined}
+                onHold={holdMessage}
+              />
+            ) : null}
             {suffixRows.map((row, index) => renderTailRow(row, rows.length + index))}
             <TranscriptTail state={liveRunKey === undefined ? tail : undefined} />
             {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -2327,13 +2483,15 @@ export const TranscriptList = observer(function TranscriptList({
           }
           const key = typeof entry === 'string' ? entry : entry.key
           const props = {
-            arrived: arrivedKeys.has(key),
+            arrived: arrivedKeys.has(key) && !tookPreviewPlace(entry as string | Row),
             highlighted: search.activeRow === index,
             dimmed: query.trim().length > 0 && !search.matchingRows.has(index),
             reduceMotion,
             liveQuestion:
               statePendingKey === key || (live && pendingKey !== null && pendingKey === key),
-            streaming: streaming && liveRow === undefined && key === latestAssistantKey,
+            // The caret belongs to the answer being written, never to a
+            // finished one (POD-9050).
+            streaming: false,
             liveRun: key === liveRunKey,
             runExpanded: viewportRows.expandedKeys.has(key),
             onToggleRun: toggleRun,

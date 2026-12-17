@@ -279,7 +279,7 @@ describe('TranscriptList pendingAsk', () => {
       expect(onAnswer).toHaveBeenCalledWith({ choices: [{ optionIndices: [1] }] }),
     )
   })
-  it('reads the published assistant key without copying retained rows at 1x/4x', () => {
+  it('draws no caret on a finished answer, without copying retained rows at 1x/4x', () => {
     const samples = []
     const onAnswer = async () => {}
     for (const scale of [1, 4] as const) {
@@ -299,28 +299,21 @@ describe('TranscriptList pendingAsk', () => {
         { id: 'tail', role: 'user', text: 'After the answer' },
       ]
       const { rerender, unmount } = render(
-        <TranscriptList
-          transcriptQuestion={null}
-          items={items}
-          live
-          streaming
-          onAnswer={onAnswer}
-        />,
+        <TranscriptList transcriptQuestion={null} items={items} live onAnswer={onAnswer} />,
       )
-      expect(screen.getByText('▋').closest('[data-row-key]')?.textContent).toContain(
-        'Latest answer',
-      )
+      // The caret belongs to the answer being written (POD-9050), never to a
+      // finished answer, however recent.
+      expect(screen.queryByText('▋')).toBeNull()
       expect(tailWork.rowIterations).toBe(0)
       rerender(
         <TranscriptList
           transcriptQuestion={null}
           items={[...items, { id: 'new', role: 'assistant', text: 'Newest prose' }]}
           live
-          streaming
           onAnswer={onAnswer}
         />,
       )
-      expect(screen.getAllByText('▋')).toHaveLength(1)
+      expect(screen.queryByText('▋')).toBeNull()
       expect(tailWork.rowIterations).toBe(0)
       samples.push({ scale, retainedRowIterations: tailWork.rowIterations })
       unmount()
@@ -533,45 +526,6 @@ describe('TranscriptList pendingAsk', () => {
     )
 
     expect(screen.queryByText('Which database?')).toBeNull()
-  })
-
-  it('shapes settled history once while live text changes', () => {
-    const settled = Array.from({ length: 64 }, (_, index) => ({
-      id: `settled:${index}`,
-      role: 'assistant' as const,
-      text: `Settled answer ${index}`,
-    }))
-    const onAnswer = async () => {}
-    const { rerender } = render(
-      <TranscriptList
-        transcriptQuestion={null}
-        items={settled}
-        liveItem={{ id: 'headless:live', role: 'assistant', text: 'Live one' }}
-        live
-        streaming
-        onAnswer={onAnswer}
-      />,
-    )
-    const initialViewportData = viewportData.at(-1)
-
-    rerender(
-      <TranscriptList
-        transcriptQuestion={null}
-        items={settled}
-        liveItem={{ id: 'headless:live', role: 'assistant', text: 'Live two' }}
-        live
-        streaming
-        onAnswer={onAnswer}
-      />,
-    )
-
-    expect(transcriptBuilds).toHaveBeenCalledTimes(1)
-    expect(transcriptBuilds).toHaveBeenCalledWith(settled)
-    expect(initialViewportData).toBeDefined()
-    expect(viewportData.at(-1)).toBe(initialViewportData)
-    expect(markdownRenders.get('Settled answer 0')).toBe(1)
-    expect(markdownRenders.get('Live one')).toBe(1)
-    expect(markdownRenders.get('Live two')).toBe(1)
   })
 
   it('routes a memoized question row to the latest committed answer handler', async () => {
