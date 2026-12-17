@@ -342,8 +342,10 @@ describe('workspace package: the reactions the export fenced', () => {
       await run.run(sql`UPDATE locks SET holder_session_id = ${session} WHERE ${on}`)
       await run.run(sql`UPDATE pending_interactions SET status = 'asked', session_id = ${session}
         WHERE ${on} AND id = ${await first('pending_interactions')}`)
-      await run.run(sql`UPDATE native_login_attempts SET state = 'running', session_id = ${session}
-        WHERE ${on} AND id = ${await first('native_login_attempts')}`)
+      // Keyed by (user, harness, machine): every row of the fill is the one session's.
+      await run.run(
+        sql`UPDATE native_login_attempts SET state = 'running', session_id = ${session} WHERE ${on}`,
+      )
       await run.run(sql`INSERT INTO podium_events (workspace_id, ts, kind, subject, payload)
         VALUES (${ws}, '2026-12-01T00:00:00.000Z', 'session.phase_sample', ${session},
           ${engine === 'pg' ? sql`CAST('{"phase":"working"}' AS json)` : sql`'{"phase":"working"}'`})`)
