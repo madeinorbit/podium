@@ -9,7 +9,13 @@
  * `has_transcript` with its first row, and the session's purge takes its rows.
  */
 
-import { asSessionId, asUserId, type SessionId, type TranscriptItem } from '@podium/model'
+import {
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type SessionId,
+  type TranscriptItem,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -53,6 +59,7 @@ async function sessionRow(store: SessionStore, id: string): Promise<SessionId> {
     lastResumedAt: null,
     archived: false,
     workState: null,
+    machineId: asMachineId('chat-items-machine'),
   })
   return asSessionId(id)
 }

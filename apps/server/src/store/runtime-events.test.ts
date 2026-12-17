@@ -2949,11 +2949,17 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
     seq: number
     turnEpoch: number
     observerGeneration?: number
+    text?: string
   }): RuntimeEvent => ({
     t: 'item',
     item: {
       kind: 'complete',
-      item: { id: input.key, cursor: `native:${input.key}`, role: 'assistant', text: input.key },
+      item: {
+        id: input.key,
+        cursor: `native:${input.key}`,
+        role: 'assistant',
+        text: input.text ?? input.key,
+      },
     },
     at: AT,
     provenance: 'live',
@@ -3059,13 +3065,10 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toEqual(before)
       expect(await f.store.events.listRuntimeEvents(f.sessionId, 100)).toHaveLength(rows)
       // Insert-only: an older observer never replaces what a newer one stored.
-      await f.send('stale-first', {
-        ...itemAt({ key: 'first', seq: 10, turnEpoch: 1, observerGeneration: 0 }),
-        item: {
-          kind: 'complete',
-          item: { id: 'first', cursor: 'native:first', role: 'assistant', text: 'older text' },
-        },
-      })
+      await f.send(
+        'stale-first',
+        itemAt({ key: 'first', seq: 10, turnEpoch: 1, observerGeneration: 0, text: 'older text' }),
+      )
       expect(f.ack('stale-first')).toMatchObject([{ outcome: 'committed' }])
       const body = await storeSql(f.store).get<{ body: string }>(
         drizzleSql`SELECT CAST(body AS TEXT) AS body FROM chat_items WHERE session_id = ${f.sessionId} AND item_key = 'first'`,
@@ -3112,13 +3115,17 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
         seen.push({ kinds: events.map((event) => event.t), positions: [...positions] })
       })
       await f.send('reset', {
-        ...itemAt({ key: 'reset', seq: 3, turnEpoch: 2 }),
         t: 'transcript-reset',
         items: [
           { id: 'first', cursor: 'native:first', role: 'assistant', text: 'a new body' },
           { id: 'second', cursor: 'native:second', role: 'user', text: 'second' },
         ],
-      } as unknown as RuntimeEvent)
+        at: AT,
+        provenance: 'live',
+        cursor: { segmentId: 'runtime-segment', components: { seq: 3 } },
+        observerGeneration: 1,
+        turnEpoch: 2,
+      })
       expect(f.ack('reset')).toMatchObject([{ outcome: 'committed' }])
       expect(await f.stored()).toEqual(['first', 'second'])
       expect(seen.at(-1)).toEqual({
