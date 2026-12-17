@@ -866,6 +866,14 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected lifecycle clock for transaction timestamps; it publishes nothing.',
   },
+  'apps/server/src/workspace-lifecycle.ts#WorkspaceLifecycle.write': {
+    kind: 'opaque',
+    why: "The importer's last writes, supplied to finishImport and run in the workspace's system write; their bodies are checked where the importer declares them, and the job wake-up waits for the outer commit.",
+  },
+  'apps/server/src/workspace-lifecycle.ts#WorkspaceLifecycle.deleteFeed': {
+    kind: 'opaque',
+    why: "The aborted import's last purge delete (the feed row), supplied to forgetAbortedImport and run in the workspace's system write; it is SQL in that transaction and publishes nothing.",
+  },
   'apps/server/src/workspace-lifecycle.ts#WorkspaceLifecycle.change': {
     kind: 'opaque',
     why: 'The operation supplied to inSystemWrite; its body is checked at that declared span opener, and the workspace-state wake-up waits for the outer commit.',
@@ -1032,9 +1040,13 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'The locally typed crypto.randomUUID generates a record identifier in memory; no value is published until the surrounding write commits.',
   },
-  'apps/server/src/modules/workspace-purge/purge-job.ts#<module>.write': {
+  'apps/server/src/modules/workspace-purge/purge-rows.ts#<module>.write': {
     kind: 'opaque',
     why: 'The purge batch callback, supplied by untilEmpty for bounded SQL deletes; the batch runs in the declared job checkpoint and system transaction.',
+  },
+  'apps/server/src/modules/workspace-purge/purge-rows.ts#PurgeRowsInput.run': {
+    kind: 'opaque',
+    why: "The caller's wrapper of one purge transaction: the purge job's checkpoint under its hold, or the import abort's plain call; it runs the checked batch body inside the declared system transaction.",
   },
   'packages/sync/src/adapters/sqlite/prepared.ts#<module>.queryHandle': {
     kind: 'contained',
