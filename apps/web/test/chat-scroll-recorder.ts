@@ -86,6 +86,18 @@ export interface Timeline {
   marks: RecordedMark[]
   longTasks: { t: number; duration: number }[] | null
   fontLoads: { t: number; families: string[] }[]
+  /** Sampled by the runner 500 ms after the scenario's last input (POD-9066). */
+  atRest?: AtRest | null
+}
+
+export interface AtRest {
+  /** Rows intersecting the viewport that are unmounted shells: blank space. */
+  unmountedInView: number
+  inView: number
+  keys: string[]
+  /** Rich rows more than four viewports outside the window: never released. */
+  strandedRich: number
+  strandedKeys: string[]
 }
 
 export interface RecorderOptions {

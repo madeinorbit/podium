@@ -7,14 +7,19 @@ import { TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
 let host: HTMLDivElement, root: Root, top = 0
 let frames: FrameRequestCallback[], rowHeight = 80
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose' }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', duplicate }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; duplicate?: number }) {
   const scroll = useRef<HTMLDivElement | null>(null)
   const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
-  const windowing = useTranscriptWindow(keys, scroll, mode)
+  // A second row under an existing key, as the feed's preview seed is while its
+  // item has already landed on the transcript (POD-9066).
+  const ordered = useMemo(() => duplicate === undefined ? keys : [...keys, `row-${duplicate}`], [keys, duplicate])
+  const windowing = useTranscriptWindow(ordered, scroll, mode)
+  const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
+    {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button></div>}
+  </TranscriptWindowRow>
   return <div ref={scroll} data-scroller>
-    {keys.map((key, index) => <TranscriptWindowRow key={key} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
-      {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button></div>}
-    </TranscriptWindowRow>)}
+    {keys.map((key, index) => row(key, index))}
+    {duplicate !== undefined && row(`row-${duplicate}`, count, 'duplicate')}
   </div>
 }
 const paint = () => act(() => { const pending = frames; frames = []; pending.forEach(callback => callback(0)) })
@@ -231,4 +236,19 @@ it('leaves app-handled Find in the buffer and releases an empty native Find on E
   act(() => document.body.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true })))
   paint()
   expect(host.querySelectorAll('[data-message]').length).toBeLessThan(25)
+})
+
+it('keeps windowing a row after a duplicate of its key unmounts (POD-9066)', () => {
+  act(() => root.render(<Fixture count={100} />))
+  // The duplicate registers last under row-25, then unmounts again.
+  act(() => root.render(<Fixture count={100} duplicate={25} />))
+  act(() => root.render(<Fixture count={100} />))
+  // Rows 24-28 fill the viewport. The window's bottom boundary probes row-25.
+  scroll(1_920)
+  for (const index of [24, 25, 26, 27, 28])
+    expect(host.querySelector(`[data-transcript-row="row-${index}"] [data-message]`)).not.toBeNull()
+  // Far away, row-25 is released like every other row.
+  scroll(6_000)
+  expect(host.querySelector('[data-transcript-row="row-25"] [data-message]')).toBeNull()
+  expect(host.querySelector('[data-transcript-row="row-75"] [data-message]')).not.toBeNull()
 })

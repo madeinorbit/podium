@@ -113,6 +113,7 @@ numbers show layout and controller behaviour, not WebKit's own scrolling or mome
 | keys | keys | composer blurred, click in the feed's left padding, PageUp ×4, PageDown ×4 (reading), then Home and End (jumps) | — |
 | read-while-streaming(-composer) | read-while-streaming | tail streaming, scroll up 900 px, read for 6 s; composer blurred / focused | — |
 | send-while-up / newest-while-up | send-while-up | composer focused with text, tail streaming, 1200 px up, then Enter / click "Jump to bottom"; reports time to tail and whether it held | — |
+| turn-finish | turn-finish | at the tail, follow on, no reader input: two live turns stream through turn-preview frames (prompt, narration, 6 tool calls that fold, the answer, the duration note). Each item lands on the transcript under its preview identity, and the preview retires it 150 ms later, as the server's retirement follows the item | — |
 | hide-show | hide-show | reader mid-history; pane `display:none` + `active=false` for 700 ms, then shown | — |
 | width-change | width-change | pane narrowed by 120 px for 1.5 s, then restored | — |
 | font-late | font-late | history loaded down to 50–450 items short of the first non-Latin row, reader near its top; bursts of 300 px up until the next page brings non-Latin rows and their font subsets load (≤ 30 s), then 4 more bursts. Shell text stays in the DOM for Find, so preloading those rows would load the fonts before the recording | — |
@@ -173,6 +174,11 @@ Per frame *i*, against frame *i−1*:
   placeholder (blank space shown), overall and during input; controller row-observer
   rebuilds, ResizeObserver deliveries that resized ≥ 50 rows, reconciles deferred while the
   composer had focus; jitter flips (unexplained movement reversed within 3 frames).
+- **unmounted in view at rest** (POD-9066): 500 ms after a scenario's last step, the rows
+  intersecting the feed's viewport that are unmounted shells. Anything above 0 is blank space
+  the reader sees with nothing moving. Each run's `outcome.atRest` also lists their keys and
+  `strandedRich`: rich rows more than four viewports outside the window, which the window
+  never released (a row the window lost track of, or one retained on purpose).
 - **long tasks** (Chromium only; WebKit has no `longtask` entries) and CDP `Performance`
   counters (`LayoutCount`, `RecalcStyleCount`, `LayoutDuration`, …) over the recorded part.
 - **repeatability**: each number is the median over `--runs` runs with [min–max]. A number is

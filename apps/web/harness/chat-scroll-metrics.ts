@@ -75,6 +75,9 @@ export interface RunMetrics {
   /** Frames where a probe line (of five) hit an unmounted placeholder (A7). */
   blankFrames: number
   blankFramesDuringInput: number
+  /** Rows in the viewport left as unmounted shells 500 ms after the last input
+   *  (POD-9066); null when the page has no feed. */
+  unmountedInViewAtRest: number | null
   /** Controller: row ResizeObserver rebuilds (A5), deliveries resizing ≥ 50 rows (A2),
    *  reconciles deferred while the composer had focus (A6). */
   observerRebuilds: number
@@ -283,6 +286,7 @@ export function runMetrics(recorded: Timeline): RunMetrics {
     longestFrameMs: round(longestFrameMs),
     blankFrames,
     blankFramesDuringInput,
+    unmountedInViewAtRest: timeline.atRest?.unmountedInView ?? null,
     observerRebuilds: eventCount('row observer attached'),
     massResizes: eventCount('resize observed', (fields) => Number(fields.resizedRows ?? 0) >= 50),
     deferredReconciles: eventCount('reconcile deferred while editing'),

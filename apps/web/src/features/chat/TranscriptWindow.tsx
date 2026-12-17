@@ -76,12 +76,29 @@ export function useTranscriptWindow(
   const selectingAll = useRef(false)
   const armingSelectAll = useRef(false)
   const nativeFinding = useRef(false)
+  // Every live row registered under a key, newest last. The feed can briefly
+  // render two rows under one key: its preview seed while the same item has
+  // already landed (POD-9066). Unmounting one must hand the key back to the
+  // other, or that row has no entry: it never unmounts and boundary() reads it
+  // as past the edge, leaving every later row in view a blank shell.
+  const owners = useRef(new Map<string, Entry[]>())
   const register = useCallback((key: string, entry: Entry) => {
+    owners.current.set(key, [...(owners.current.get(key) ?? []), entry])
     entries.current.set(key, entry)
     mounted.current.add(key)
     return () => {
-      entries.current.delete(key)
-      mounted.current.delete(key)
+      const rest = (owners.current.get(key) ?? []).filter((owner) => owner !== entry)
+      const current = rest.at(-1)
+      if (!current) {
+        owners.current.delete(key)
+        entries.current.delete(key)
+        mounted.current.delete(key)
+        return
+      }
+      owners.current.set(key, rest)
+      entries.current.set(key, current)
+      if (current.mounted) mounted.current.add(key)
+      else mounted.current.delete(key)
     }
   }, [])
   const beginFind = useCallback(() => {

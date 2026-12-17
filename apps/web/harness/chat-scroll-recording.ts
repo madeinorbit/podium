@@ -22,7 +22,7 @@ import {
   type Page,
   webkit,
 } from '@playwright/test'
-import type { Timeline } from '../test/chat-scroll-recorder'
+import type { AtRest, Timeline } from '../test/chat-scroll-recorder'
 import { deriveFrames, type RunMetrics, round, runMetrics, summarize } from './chat-scroll-metrics'
 
 const webRoot = resolve(import.meta.dirname, '..')
@@ -311,6 +311,28 @@ const SCENARIOS: Record<string, Scenario> = {
     group: 'send-while-up',
     composer: true,
     record: (ctx) => sendWhileUp(ctx, 'newest'),
+  },
+  'turn-finish': {
+    group: 'turn-finish',
+    // POD-9066: at the tail with follow on, two live turns stream through the
+    // turn preview and land on the transcript (narration, a run of tool calls
+    // that folds, the answer). The preview retires each landed item in a later
+    // frame, as the server's retirement does. The reader does not scroll.
+    record: async (ctx) => {
+      await ctx.phase('follow')
+      await sleep(300)
+      type Played = { narration: string; answer: string; duplicated: string }
+      const first = await ctx.call<Played>('__chatScroll.turn.play()')
+      await sleep(400)
+      const second = await ctx.call<Played>('__chatScroll.turn.play()')
+      await ctx.phase('rest')
+      await sleep(1000)
+      return {
+        turnRows: [first.narration, first.answer, second.narration, second.answer].join(' '),
+        // Keys rendered twice at once while their item landed (preview seed + row).
+        duplicatedKeys: [first.duplicated, second.duplicated].filter(Boolean).join(' '),
+      }
+    },
   },
   'hide-show': {
     group: 'hide-show',
@@ -871,7 +893,14 @@ async function runOnce(
     }
     await call('__chatScroll.recorder.start()')
     const outcome = ((await scenario.record(ctx)) ?? {}) as Outcome
+    // POD-9066: rows in view must not stay blank once input stops.
+    await sleep(500)
+    const atRest = scenario.selfCheck
+      ? null
+      : await call<AtRest | null>('__chatScroll.unmountedInView?.() ?? null')
     const timeline = await call<Timeline>('__chatScroll.recorder.stop()')
+    timeline.atRest = atRest
+    if (atRest) Object.assign(outcome, { atRest })
     const after = await cdpMetrics(cdp)
     let profileSummary: ProfileSummary | undefined
     if (profile && cdp) {
@@ -936,6 +965,7 @@ const NUMBERS: (keyof RunMetrics)[] = [
   'longestFrameMs',
   'blankFrames',
   'blankFramesDuringInput',
+  'unmountedInViewAtRest',
   'observerRebuilds',
   'massResizes',
   'deferredReconciles',
@@ -1028,14 +1058,14 @@ function markdown(summary: Summary): string {
     '',
     '## Cause evidence (median [min–max])',
     '',
-    '| scenario | project | max mounted step | longest frame ms | blank frames | blank during input | observer rebuilds | mass resizes | deferred reconciles | jitter flips |',
-    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+    '| scenario | project | max mounted step | longest frame ms | blank frames | blank during input | unmounted in view at rest | observer rebuilds | mass resizes | deferred reconciles | jitter flips |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
   )
   for (const entry of summary.results) {
     if (!entry.aggregate) continue
     const n = entry.aggregate.numbers
     lines.push(
-      `| ${entry.scenario} | ${entry.project} | ${cell(n.maxMountedStep)} | ${cell(n.longestFrameMs)} | ${cell(n.blankFrames)} | ${cell(n.blankFramesDuringInput)} | ${cell(n.observerRebuilds)} | ${cell(n.massResizes)} | ${cell(n.deferredReconciles)} | ${cell(n.jitterFlips)} |`,
+      `| ${entry.scenario} | ${entry.project} | ${cell(n.maxMountedStep)} | ${cell(n.longestFrameMs)} | ${cell(n.blankFrames)} | ${cell(n.blankFramesDuringInput)} | ${cell(n.unmountedInViewAtRest)} | ${cell(n.observerRebuilds)} | ${cell(n.massResizes)} | ${cell(n.deferredReconciles)} | ${cell(n.jitterFlips)} |`,
     )
   }
   lines.push('', '## Controller writes during reader input, by reason (median [min–max])', '')

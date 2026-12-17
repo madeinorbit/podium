@@ -359,6 +359,7 @@ function installChat() {
   })
 
   // A live tail: the last item grows on a timer and new items are appended.
+  let hub: { emit(kind: string, ...payload: unknown[]): void } | null = null
   let streamTimers: ReturnType<typeof setInterval>[] = []
   let streamSeq = 0
   const random = seededRandom(seed + 1)
@@ -399,6 +400,113 @@ function installChat() {
     },
   }
 
+  /** One live turn as the server delivers it (POD-9066): a prompt, narration and
+   *  an answer that stream through turn-preview frames and then land on the
+   *  transcript under the same identity, tool calls that run in the preview
+   *  before they land. The preview retires each landed item `retireMs` later, in
+   *  its own frame, as a server retirement arrives after the item. */
+  let turnEpoch = 0
+  const turn = {
+    async play(options: { tools?: number; retireMs?: number; wordMs?: number } = {}) {
+      const { tools = 6, retireMs = 150, wordMs = 60 } = options
+      stream.stop()
+      if (!hub) throw new Error('No hub')
+      const epoch = ++turnEpoch
+      let seq = 0
+      const preview = (previewItems: unknown[], done = false) =>
+        hub!.emit('turnPreview', id, {
+          type: 'turnPreview',
+          sessionId: id,
+          turnEpoch: epoch,
+          seq: ++seq,
+          items: previewItems,
+          ...(done ? { done: true } : {}),
+        })
+      const nextId = () => `r-${items.length}`
+      // Evidence: the most feed rows rendered at once under each landed item's
+      // key while the preview still held it (2 = the preview seed duplicated it).
+      const copies: Record<string, number> = {}
+      const watch = async (key: string) => {
+        for (let n = 0; n < 12; n += 1) {
+          const count =
+            feedScroller()?.querySelectorAll(`[data-transcript-row="${CSS.escape(key)}"]`).length ??
+            0
+          copies[key] = Math.max(copies[key] ?? 0, count)
+          await nextFrame()
+        }
+      }
+      const watches: Promise<void>[] = []
+      const land = (item: Partial<TranscriptItem>) => {
+        const index = items.length
+        const next = {
+          ...item,
+          id: `r-${index}`,
+          cursor: `c-${index}`,
+          ts: new Date().toISOString(),
+        } as TranscriptItem
+        items = [...items, next]
+        for (const listener of listeners) listener([next], { reset: false })
+        watches.push(watch(next.id))
+        return next
+      }
+      const streamText = async (itemId: string, words: number) => {
+        let text = ''
+        for (let n = 0; n < words; n += 1) {
+          text += `${n ? ' ' : ''}word${n}${n % 9 === 8 ? '.' : ''}`
+          preview([{ kind: 'text', itemId, text }])
+          await sleep(wordMs)
+        }
+        return `${text}.`
+      }
+      recorder.mark('turn prompt', { epoch })
+      land({ role: 'user', promptEntry: true, text: `Synthetic prompt for live turn ${epoch}.` })
+      await sleep(400)
+      const narration = nextId()
+      const narrationText = await streamText(narration, 16)
+      recorder.mark('turn narration lands', { id: narration })
+      land({ role: 'assistant', text: narrationText })
+      await sleep(retireMs)
+      for (let n = 0; n < tools; n += 1) {
+        const toolId = nextId()
+        const call = {
+          role: 'tool',
+          text: '',
+          toolName: 'Bash',
+          toolInput: 'git status --short',
+          toolUseId: `use-${toolId}`,
+        } as const
+        preview([
+          {
+            kind: 'running',
+            itemId: toolId,
+            item: {
+              ...call,
+              id: toolId,
+              cursor: `c-${toolId.slice(2)}`,
+              ts: new Date().toISOString(),
+            },
+          },
+        ])
+        await sleep(200)
+        land({ ...call, toolResult: 'ok' })
+        await sleep(retireMs)
+      }
+      const answer = nextId()
+      const answerText = await streamText(answer, 40)
+      recorder.mark('turn answer lands', { id: answer })
+      land({ role: 'assistant', answer: true, text: answerText })
+      await sleep(retireMs)
+      preview([], true)
+      land({ role: 'system', systemKind: 'duration', text: '', durationMs: 42_000 })
+      recorder.mark('turn done', { epoch })
+      await Promise.all(watches)
+      const duplicated = Object.entries(copies)
+        .filter(([, count]) => count > 1)
+        .map(([key, count]) => `${key}×${count}`)
+      return { narration, answer, duplicated: duplicated.join(' ') }
+    },
+  }
+
   function Pane(): JSX.Element {
     const state = usePane()
     return (
@@ -431,6 +539,9 @@ function installChat() {
       onFatalError={(error) => errors.push(String(error))}
       attachRuntime={(runtime) => {
         fixture.bindHub(runtime.services.connection.hub, undefined, runtime.live)
+        // The hub's typed emit is private; the turn player raises turnPreview
+        // frames through it as the socket would.
+        hub = runtime.services.connection.hub as unknown as typeof hub
         fixture.publishMachines()
         runtime.services.connection.hub.subscribeTranscript = (_id, _since, listener) => {
           listeners.add(listener)
@@ -529,6 +640,34 @@ function installChat() {
         return target.dataset.transcriptRow
       },
       stream,
+      turn,
+      /** Rows intersecting the feed's viewport that are unmounted shells (blank
+       *  space), and rich rows stranded far outside the window buffer. */
+      unmountedInView() {
+        const scroller = feedScroller()
+        if (!scroller || scroller.clientHeight === 0) return null
+        const box = scroller.getBoundingClientRect()
+        const reach = scroller.clientHeight * 4
+        const shells: string[] = []
+        const stranded: string[] = []
+        let inView = 0
+        for (const row of scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')) {
+          const rect = row.getBoundingClientRect()
+          const shell = row.hasAttribute('data-transcript-placeholder')
+          if (rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1) {
+            inView += 1
+            if (shell) shells.push(row.dataset.transcriptRow!)
+          } else if (!shell && (rect.bottom < box.top - reach || rect.top > box.bottom + reach))
+            stranded.push(row.dataset.transcriptRow!)
+        }
+        return {
+          unmountedInView: shells.length,
+          inView,
+          keys: shells.slice(0, 12),
+          strandedRich: stranded.length,
+          strandedKeys: stranded.slice(0, 12),
+        }
+      },
       setPane,
       composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
     },
