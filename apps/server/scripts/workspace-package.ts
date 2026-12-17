@@ -18,7 +18,7 @@
  * `--state` is the server state directory the workspace's files live under (local storage).
  * The workspace's vault data key travels in a file of its own, never in argv or the package:
  * `export` writes it (mode 0600) to `--data-key-out`, `import` reads it from `--data-key-in`.
- * A workspace that never sealed a secret has no key: no file is written, and none is read.
+ * A package without a vault check value has no key: no file is written, and none is read.
  * `export` refuses a workspace without the transfer fence or a suspension; `--suspend` places
  * a `billing` suspension first (a development database only).
  *
@@ -86,7 +86,6 @@ async function main(): Promise<void> {
           by: 'workspace-package.ts',
         })
       }
-      const key = workspace.vault.exportDataKey()
       const result = await exportWorkspace({
         database: store.database,
         workspaceId,
@@ -95,7 +94,9 @@ async function main(): Promise<void> {
         writer: new DirectoryPackage(need('out')),
         progress,
       })
-      // A workspace that never sealed a secret has no data key: no file, and none to hand on.
+      // Read after the export, which opens the vault for its check value. A workspace without a
+      // vault has no data key: no file, and none to hand on.
+      const key = workspace.vault.exportDataKey()
       if (key !== null) await writeFile(need('data-key-out'), key, { mode: 0o600 })
       console.log(
         JSON.stringify({
