@@ -40,7 +40,7 @@ const items: TranscriptItem[] = [
     id: 'think-2',
     role: 'thinking',
     ts: t(14),
-    text: 'Summary: the insert already takes the session lock; the check fits there.',
+    text: 'The insert already takes the session lock; the check fits there.',
     thinking: { visibility: 'summary', endTs: t(14.4) },
   },
   {

@@ -1,5 +1,6 @@
 // THE THOUGHT ROW (POD-9063) in the real phone transcript. Browser layout only.
 // ?theme=light|dark  ?open=1 opens the first two thoughts  ?kind=cursor shows the note
+// ?long=1 puts earlier turns above, so the list scrolls
 import { ThoughtDisclosure, TranscriptGraph } from '@podium/client-core/conversation'
 import type { TranscriptItem } from '@podium/model'
 import { createRoot } from 'react-dom/client'

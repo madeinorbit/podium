@@ -50,7 +50,7 @@ for (const theme of ['dark', 'light']) {
   // Phone: unfold the run, then shoot closed and open.
   for (const open of ['0', '1']) {
     const p = await page(
-      `${phone}/thought-harness.html?theme=${theme}&open=${open}`,
+      `${phone}/thought-harness.html?theme=${theme}&open=${open}&long=1`,
       { width: 402, height: 874 },
       theme,
     )
@@ -61,13 +61,35 @@ for (const theme of ['dark', 'light']) {
     await p.waitForTimeout(400)
     if (open === '0') {
       const row = p.getByTestId('thought-row').first()
+      // The first row whose top is inside the list: the reading place.
+      const firstVisible = () =>
+        p.evaluate(() => {
+          // Text leaves: an element whose own first child is a text node.
+          const cells = [...document.querySelectorAll('div, span')].filter(
+            (el) => el.firstChild?.nodeType === 3 && el.textContent.trim().length > 12,
+          )
+          const seen = cells
+            .map((el) => ({ id: el.textContent.slice(0, 40), top: el.getBoundingClientRect().top }))
+            .filter((c) => c.top >= 0)
+            .sort((a, b) => a.top - b.top)[0]
+          return seen ?? null
+        })
       const before = await top(row)
+      const firstBefore = await firstVisible()
       await p.getByLabel('Expand thinking: Thought for 12s').click()
       await p.waitForTimeout(300)
       const opened = await top(row)
+      const firstOpened = await firstVisible()
       await p.getByLabel('Collapse thinking: Thought for 12s').click()
       await p.waitForTimeout(300)
       const closed = await top(row)
+      const firstClosed = await firstVisible()
+      report.firstVisible ??= {}
+      report.firstVisible[`phone-${theme}`] = {
+        before: firstBefore,
+        opened: firstOpened,
+        closed: firstClosed,
+      }
       report.moves[`phone-${theme}`] = { open: opened - before, close: closed - before }
     }
     await p.screenshot({ path: `${out}/phone-${theme}-${open === '1' ? 'open' : 'closed'}.png` })
