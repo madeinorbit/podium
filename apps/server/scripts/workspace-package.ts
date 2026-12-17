@@ -114,7 +114,7 @@ async function main(): Promise<void> {
   }
   if (command === 'import') {
     const reader = new DirectoryPackage(need('package'))
-    const manifest = await readManifest(reader)
+    const { manifest } = await readManifest(reader)
     // The store boots a workspace that exists: never the one being imported.
     const store = await openStore(args.get('boot-workspace') || SELF_HOSTED_WORKSPACE_ID)
     try {
