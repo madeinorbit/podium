@@ -13,10 +13,12 @@
  */
 
 import * as sqliteIdentity from '@podium/identity/schema/sqlite'
+import { PG_RULE_SQL } from '@podium/sync/collections'
 import { getTableName, is, type SQL, sql } from 'drizzle-orm'
 import { getTableConfig } from 'drizzle-orm/pg-core'
 import { getTableConfig as getSqliteTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
 import * as sqliteSchema from '../migrations/schema'
+import { askingSelect } from '../migrations/session-asks-user'
 import { type Carried, encodeValue } from '../modules/workspace-package/format'
 import {
   AUTOINC_REFERENCES,
@@ -24,8 +26,10 @@ import {
   exportedTables,
 } from '../modules/workspace-package/tables'
 import type { SessionStore } from '../store'
+import { dialectOf } from '../store/executor/dialect-prepared'
 import type { WorkspaceQueries } from '../store/executor/sync-drizzle'
 import { pgTableNamed, tablePlan, WorkspacePackageStatements } from '../store/workspace-package'
+import { storeSql } from './store-sql'
 
 /** The first auto-numbered id the generator writes in each table. */
 export const FIRST_ID = 1000
@@ -233,6 +237,18 @@ export async function fillEveryTable(
             : String(error),
       )
     }
+  }
+  // DERIVED ON POSTGRES BY THE WRITE BUILDERS (POD-7123), which the raw inserts above bypass:
+  // `sessions.asks_user` set from its inputs, as a real Postgres store always holds it (SQLite's
+  // triggers derive it on every write, these included).
+  if (dialectOf(queries.db.drizzle) === 'pg') {
+    const workspace = (queries.db as unknown as { context: { workspaceId: string } }).context
+      .workspaceId
+    await storeSql(store, 'pg').run(
+      sql`UPDATE sessions AS s SET asks_user = a.asks
+        FROM (${askingSelect(PG_RULE_SQL, sql`sessions AS r WHERE r.workspace_id = ${workspace}`)}) AS a
+        WHERE s.workspace_id = a.workspace_id AND s.id = a.session_id`,
+    )
   }
   return { rows, failed }
 }
