@@ -1,7 +1,11 @@
 -- POD-9039: admit the suspension kind 'importing' (a workspace being imported from a package).
 -- SQLite cannot change a CHECK in place, so the table is rebuilt with its rows. The settings
 -- audit trigger names this table: it is dropped first (a rename re-checks every trigger of the
--- schema) and created again unchanged after the rebuild.
+-- schema) and created again unchanged after the rebuild. Every existing row satisfies the wider
+-- CHECK, and the build before this one never writes 'importing', so it runs on the rebuilt table
+-- unchanged. The audit counts a rebuild as a contract step, hence the mark and the floor raise
+-- to this build's level (1), as 20261214114210_cloud-machines did.
+-- podium:contract
 DROP TRIGGER settings_audit_events_retained_delete;--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_workspace_suspensions` (
@@ -33,3 +37,5 @@ WHEN OLD.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-400 days')
 BEGIN
   SELECT RAISE(ABORT, 'settings audit events are retained');
 END;
+--> statement-breakpoint
+INSERT INTO schema_floor (id, floor) VALUES (1, 1) ON CONFLICT (id) DO UPDATE SET floor = excluded.floor WHERE schema_floor.floor < excluded.floor;
