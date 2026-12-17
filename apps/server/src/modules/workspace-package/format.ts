@@ -306,8 +306,7 @@ export class WorkspacePackageRefusal extends Error {
       | 'vault-key'
       | 'row-too-large'
       | 'unknown-file'
-      | 'account-missing'
-      | 'ids',
+      | 'account-missing',
     message: string,
   ) {
     super(message)

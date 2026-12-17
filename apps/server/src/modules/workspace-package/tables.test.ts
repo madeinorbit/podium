@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { TABLE_MANIFEST } from '../../store/workspace-manifest'
-import { IMPLIED_JOB_CASES, tablePlan } from '../../store/workspace-package'
+import { IMPLIED_JOB_CASES, NOT_IMPLIED_JOB_KINDS, tablePlan } from '../../store/workspace-package'
 import { jobKinds } from '../jobs/kinds'
 import { loadServerJobKinds } from '../jobs/server-kinds'
 import {
@@ -98,5 +98,18 @@ describe('the jobs an import schedules', () => {
       expect(jobKinds.get(name), name).toBeDefined()
       expect(tables.has(rule.from), `${name} reads ${rule.from}`).toBe(true)
     }
+  })
+
+  it('cover every job kind the server defines: scheduled, or named with why not', async () => {
+    await loadServerJobKinds()
+    const defined = jobKinds.all().map((kind) => kind.kind)
+    const unclassified = defined.filter(
+      (kind) => !(kind in IMPLIED_JOB_CASES) && !(kind in NOT_IMPLIED_JOB_KINDS),
+    )
+    expect(unclassified.sort()).toEqual([])
+    const both = Object.keys(NOT_IMPLIED_JOB_KINDS).filter((kind) => kind in IMPLIED_JOB_CASES)
+    expect(both).toEqual([])
+    const stale = Object.keys(NOT_IMPLIED_JOB_KINDS).filter((kind) => !jobKinds.get(kind))
+    expect(stale).toEqual([])
   })
 })

@@ -735,7 +735,7 @@ async function scaleRun(options: {
       },
     })
     const exportSeconds = (performance.now() - exportStart) / 1000
-    const packageBytes = exported.manifest.parts.reduce((sum, part) => sum + part.length, 0)
+    const packageBytes = exported.manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
     const messageRows = exported.manifest.tables.find((t) => t.name === 'messages')?.rows ?? 0
     const totalRows = exported.manifest.tables.reduce((sum, t) => sum + t.rows, 0)
     expect(messageRows).toBe(bulk + (filled.rows.get('messages') ?? 0))

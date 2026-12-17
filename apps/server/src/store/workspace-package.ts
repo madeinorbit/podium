@@ -495,6 +495,13 @@ export const IMPLIED_JOB_CASES = {
   'quota-history.prune': { from: 'quota_windows', where: 'true', key: `''` },
   'identity.invitation-expiry': { from: 'identity_invitation', where: 'true', key: `''` },
 } as const satisfies Record<string, ImpliedJobCase>
+
+/**
+ * EVERY OTHER JOB KIND, with why an import does not schedule it. `tables.test.ts` holds this list
+ * and {@link IMPLIED_JOB_CASES} to the kinds the server defines, both ways: a new job kind is
+ * either scheduled from the rows that imply it or named here with the reason.
+ */
+export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {}
 /** An implied-job case; its name is its job kind. */
 export type ImpliedJobCaseName = keyof typeof IMPLIED_JOB_CASES
 
