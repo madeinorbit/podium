@@ -199,8 +199,8 @@ export interface CodexInitializeParams {
 }
 
 /**
- * The ONLY notifications this driver ever opts out of — and it opts out of them
- * at EVERY watch level, because it has no arm that reads any of them.
+ * The ONLY notification this driver ever opts out of — and it opts out of it
+ * at EVERY watch level, because it has no arm that reads it.
  *
  * A CLOSED LIST, and closed on purpose: `optOutNotificationMethods` takes any
  * method name, so the failure mode of a typo or an over-eager addition is a
@@ -224,14 +224,12 @@ export interface CodexInitializeParams {
  * asks — which is what opencode and grok have always done, since neither has a
  * server-side knob and both filter in user space.
  *
- * The three that remain have no such counterpart: nothing in `ingest` parses
- * reasoning or plan fragments, so receiving them would be waste at any level.
+ * The two reasoning fragments came off this list with POD-9068: `ingest` reads
+ * them as the thinking the chat shows while the agent thinks. The one that
+ * remains has no such counterpart: nothing in `ingest` parses plan fragments,
+ * so receiving them would be waste at any level.
  */
-export const DELTA_NOTIFICATIONS = [
-  'item/reasoning/textDelta',
-  'item/reasoning/summaryTextDelta',
-  'item/plan/delta',
-] as const
+export const DELTA_NOTIFICATIONS = ['item/plan/delta'] as const
 
 export const CodexInitializeResponse = z.object({
   userAgent: z.string(),
@@ -343,7 +341,7 @@ export function userMessageClientId(item: CodexThreadItem): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// Notifications — the ten arms this driver consumes
+// Notifications — the twelve arms this driver consumes
 // ---------------------------------------------------------------------------
 
 const threadScoped = { threadId: CodexThreadId }
@@ -410,6 +408,29 @@ export const CodexNotification = z.discriminatedUnion('method', [
       delta: z.string(),
     }),
   }),
+  /** A fragment of a reasoning item's SUMMARY, part `summaryIndex` (POD-9068). */
+  z.object({
+    method: z.literal('item/reasoning/summaryTextDelta'),
+    params: z.object({
+      ...threadScoped,
+      turnId: CodexTurnId.optional(),
+      itemId: z.string(),
+      delta: z.string(),
+      summaryIndex: z.number().int().nonnegative().optional(),
+    }),
+  }),
+  /** A fragment of a reasoning item's raw CONTENT, part `contentIndex`
+   *  (POD-9068): shown only while the item has no summary. */
+  z.object({
+    method: z.literal('item/reasoning/textDelta'),
+    params: z.object({
+      ...threadScoped,
+      turnId: CodexTurnId.optional(),
+      itemId: z.string(),
+      delta: z.string(),
+      contentIndex: z.number().int().nonnegative().optional(),
+    }),
+  }),
   z.object({
     /** How an ask CLOSES — including when somebody else answered it. The id is
      *  the JSON-RPC request id of the server→client request. */
@@ -440,6 +461,8 @@ export const CODEX_NOTIFICATION_METHODS = [
   'item/started',
   'item/completed',
   'item/agentMessage/delta',
+  'item/reasoning/summaryTextDelta',
+  'item/reasoning/textDelta',
   'serverRequest/resolved',
   'error',
 ] as const satisfies readonly CodexNotificationMethod[]

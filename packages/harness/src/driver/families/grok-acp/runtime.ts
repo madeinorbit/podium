@@ -377,8 +377,11 @@ interface DriverSession {
   assistantBuffer: { id: string; text: string; at: string; lastEventId?: string } | undefined
   /** A thought being streamed (POD-9052): kept whole and flushed as ONE
    *  thinking item, under the chunk Grok files it under, when anything else
-   *  arrives. Never previewed: only finished thinking is shown. */
-  thoughtBuffer: { text: string; at: string; lastEventId?: string } | undefined
+   *  arrives. Streamed live under `id`, its first chunk's name, from
+   *  `startedAt`, the first chunk's time (POD-9068). */
+  thoughtBuffer:
+    | { id: string; text: string; startedAt: string; at: string; lastEventId?: string }
+    | undefined
   /** The prompt out to Grok and not yet finished (POD-4837). The session is
    *  `busy` from the write, before the ack opens its turn. */
   prompt: PromptDelivery | undefined
@@ -707,39 +710,73 @@ export function createGrokAcpRuntime(
     else if (update.sessionUpdate === 'turn_completed') flushUser(session, provenance)
   }
 
-  /** Close whichever text segment is open: a reply or a thought. */
+  /** Close whichever text segment is open: a reply or a thought. `endAt` is
+   *  the time of what closed it: a thought ends there (POD-9068). */
   function flushText(
     session: DriverSession,
     provenance: ObservationProvenance,
     native?: NativeObservation,
+    endAt?: string,
   ): void {
-    flushThought(session, provenance, native)
+    flushThought(session, provenance, native, endAt)
     flushAssistant(session, provenance, native)
   }
 
   /** The finished thought as one item, named as the file reader names it:
-   *  `grok-thinking-<last chunk's eventId>` (POD-9052). */
+   *  `grok-thinking-<last chunk's eventId>` (POD-9052). It began at its first
+   *  chunk and ended when what followed it came, or at its last chunk; its
+   *  `streamId` is the name it streamed under (POD-9068). */
   function flushThought(
     session: DriverSession,
     provenance: ObservationProvenance,
     native?: NativeObservation,
+    endAt?: string,
   ): void {
     const buffer = session.thoughtBuffer
     if (!buffer) return
     session.thoughtBuffer = undefined
     const text = buffer.text.trim()
+    const id = buffer.lastEventId ? grokThinkingItemId(buffer.lastEventId) : buffer.id
     addItem(
       session,
       {
-        id: buffer.lastEventId
-          ? grokThinkingItemId(buffer.lastEventId)
-          : `grok-thinking-${session.seq + 1}`,
+        id,
+        ...(id !== buffer.id ? { streamId: buffer.id } : {}),
         role: 'thinking',
         text,
-        ts: buffer.at,
-        thinking: { visibility: text ? 'summary' : 'redacted', endTs: buffer.at },
+        ts: buffer.startedAt,
+        thinking: { visibility: text ? 'summary' : 'redacted', endTs: endAt ?? buffer.at },
       },
       buffer.at,
+      provenance,
+      native,
+    )
+  }
+
+  /** One fragment of the open thought on the fine plane (POD-9068). */
+  function emitThought(
+    session: DriverSession,
+    offset: number,
+    textDelta: string,
+    at: string,
+    provenance: ObservationProvenance,
+    native?: NativeObservation,
+  ): void {
+    const buffer = session.thoughtBuffer
+    if (!buffer || session.watchers.fine <= 0 || session.openTurnEpoch === undefined) return
+    emit(
+      session,
+      {
+        t: 'item',
+        item: {
+          kind: 'delta',
+          itemId: buffer.id,
+          offset,
+          textDelta,
+          thinking: { startedAt: buffer.startedAt },
+        },
+      },
+      at,
       provenance,
       native,
     )
@@ -850,24 +887,33 @@ export function createGrokAcpRuntime(
         const text = updateText(update)
         const current = session.thoughtBuffer
         if (current) {
+          const offset = current.text.length
           current.text += text
           // The file names the thought by its last chunk and stamps that
           // chunk's time, so the live item does too.
           current.at = at
           if (native.eventId) current.lastEventId = native.eventId
+          if (text) emitThought(session, offset, text, at, provenance, native)
         } else {
           session.thoughtBuffer = {
+            id: native.eventId
+              ? grokThinkingItemId(native.eventId)
+              : `grok-thinking-${session.seq + 1}`,
             text,
+            startedAt: at,
             at,
             ...(native.eventId ? { lastEventId: native.eventId } : {}),
           }
+          // "Thinking…" shows from the first chunk, then its words (POD-9068).
+          emitThought(session, 0, '', at, provenance, native)
+          if (text) emitThought(session, 0, text, at, provenance, native)
         }
         return
       }
       case 'agent_message_chunk': {
         const text = updateText(update)
         if (!text) return
-        flushThought(session, provenance, native)
+        flushThought(session, provenance, native, at)
         const current = session.assistantBuffer
         // Where this chunk starts in the reply (POD-9051): the buffer IS the
         // reply's text so far, kept at every watch level.
@@ -914,7 +960,7 @@ export function createGrokAcpRuntime(
         return
       }
       case 'tool_call': {
-        flushText(session, provenance, native)
+        flushText(session, provenance, native, at)
         const id =
           (typeof update.toolCallId === 'string' && update.toolCallId) ||
           (typeof update.tool_call_id === 'string' && update.tool_call_id) ||
@@ -993,7 +1039,7 @@ export function createGrokAcpRuntime(
       }
       case 'response_completed':
       case 'turn_completed':
-        flushText(session, provenance, native)
+        flushText(session, provenance, native, at)
         return
       default:
         return
@@ -1474,7 +1520,7 @@ export function createGrokAcpRuntime(
          * instead of appearing before the assistant text it interrupted.
          */
         const at = iso()
-        flushText(session, 'live')
+        flushText(session, 'live', undefined, at)
         addInterruptMarker(session, epoch, at)
       },
       notification(frame) {
@@ -1680,7 +1726,7 @@ export function createGrokAcpRuntime(
     await syncNativeArchiveOnce(session).catch(() => undefined)
     if (session.disposed || session.openTurnEpoch !== epoch) return
     const at = iso()
-    flushText(session, 'live')
+    flushText(session, 'live', undefined, at)
     session.busy = false
     session.prompt = undefined
     session.openTurnEpoch = undefined
@@ -2458,11 +2504,15 @@ export function createGrokAcpRuntime(
       },
 
       /** The reply still being written, whole (POD-9051): the buffer is the one
-       *  open item, and its flush is the record that ends it. */
+       *  open item, and its flush is the record that ends it. A thought being
+       *  written is sent the same way (POD-9068). */
       resendInProgress(): void {
+        if (session.watchers.fine <= 0 || session.openTurnEpoch === undefined) return
+        // The open thought, with or without words yet (POD-9068).
+        const thought = session.thoughtBuffer
+        if (thought) emitThought(session, 0, thought.text, iso(), 'live')
         const buffer = session.assistantBuffer
-        if (!buffer?.text || session.watchers.fine <= 0) return
-        if (session.openTurnEpoch === undefined) return
+        if (!buffer?.text) return
         emit(
           session,
           {

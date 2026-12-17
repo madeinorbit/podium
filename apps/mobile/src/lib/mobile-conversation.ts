@@ -11,7 +11,7 @@ import { shapeMobileChatRow } from './transcript-feed'
 
 /** The preview row kinds the phone draws (POD-9050). A kind the wire gains
  *  later is not drawn until the phone learns it. */
-const DRAWN_PREVIEW_KINDS: ReadonlySet<string> = new Set(['text', 'running'])
+const DRAWN_PREVIEW_KINDS: ReadonlySet<string> = new Set(['text', 'running', 'thinking'])
 
 /** The conversation owns phone row membership in the same source action. */
 export class MobileConversation extends ConversationService {
@@ -53,14 +53,20 @@ export class MobileConversation extends ConversationService {
   }
 
   /** The streamed turn as the phone draws it: the engine's preview, already
-   *  without rows whose finished item is in the window (POD-9049), in its order. */
+   *  without rows whose finished item is in the window (POD-9049), in its order.
+   *  A thought being written is a row too (POD-9068). */
   @lazy({ equals: compareShallow }) get previewRows(): readonly TurnPreviewMember[] {
     const preview = this.preview
     if (!preview) return []
     const items = preview.items.filter((item) => DRAWN_PREVIEW_KINDS.has(item.kind))
     return buildTurnPreviewMembers(
       items.length === preview.items.length ? preview : { ...preview, items },
-    ).filter((row) => row.block.item.role === 'assistant' || row.block.item.role === 'tool')
+    ).filter(
+      (row) =>
+        row.block.item.role === 'assistant' ||
+        row.block.item.role === 'tool' ||
+        row.block.item.role === 'thinking',
+    )
   }
 
   /** The agent is still writing: false while every drawn row is only held

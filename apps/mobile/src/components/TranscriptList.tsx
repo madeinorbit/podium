@@ -118,7 +118,7 @@ import { RichMarkdown, RichMarkdownInline } from './RichMarkdown'
 import { SelectTextSheet } from './SelectTextSheet'
 import { SharedFiles } from './SharedFiles'
 import { StreamingCaret } from './StreamingCaret'
-import { ToolCallRow } from './ToolCallRow'
+import { ThoughtRow, ToolCallRow } from './ToolCallRow'
 import { TranscriptViewport } from './TranscriptViewport'
 import type { TranscriptViewportHandle } from './TranscriptViewport.types'
 import { ActivityLine } from './transcript-activity'
@@ -1742,6 +1742,17 @@ const PreviewTextRow = memo(function PreviewTextRow({
   )
 })
 
+/** A thought being written (POD-9068): the thought line in its running form,
+ *  "Thinking…" and its time, opening to the text as it grows. Never drawn as
+ *  answer text; its finished item takes over in the work run. */
+const PreviewThoughtRow = memo(function PreviewThoughtRow({ block }: { block: ChatBlock }) {
+  return (
+    <View style={styles.tailWrap} testID="transcript-preview-thought">
+      <ThoughtRow block={block} />
+    </View>
+  )
+})
+
 /** The calls in flight, as one muted line: the newest names itself. */
 function PreviewToolLine({ items }: { items: readonly TranscriptItem[] }) {
   const newest = items.at(-1)
@@ -1784,15 +1795,19 @@ const TurnPreviewRows = observer(function TurnPreviewRows({
   const caretKey = working ? texts.at(-1)?.key : undefined
   return (
     <>
-      {texts.map((row) => (
-        <PreviewTextRow
-          key={row.key}
-          rowKey={row.key}
-          text={row.block.item.text}
-          caret={row.key === caretKey}
-          {...context}
-        />
-      ))}
+      {rows.map((row) =>
+        row.block.item.role === 'assistant' ? (
+          <PreviewTextRow
+            key={row.key}
+            rowKey={row.key}
+            text={row.block.item.text}
+            caret={row.key === caretKey}
+            {...context}
+          />
+        ) : row.block.item.role === 'thinking' ? (
+          <PreviewThoughtRow key={row.key} block={row.block} />
+        ) : null,
+      )}
       {tools.length > 0 ? <PreviewToolLine items={tools} /> : null}
     </>
   )

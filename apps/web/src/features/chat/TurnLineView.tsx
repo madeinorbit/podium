@@ -1,5 +1,10 @@
 import { buildTurnPreviewMembers } from '@podium/client-core/conversation'
-import { isToolPending, toolSubject, transcriptActivityFacts } from '@podium/client-core/values'
+import {
+  isToolPending,
+  THINKING_LABEL,
+  toolSubject,
+  transcriptActivityFacts,
+} from '@podium/client-core/values'
 import { ChevronRight } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -204,10 +209,15 @@ export const TurnLineView = observer(function TurnLineView({
   // names the call in flight and a settled one names its calls: the
   // harness's summary when it wrote one, else Podium's own subjects.
   const liveTool = tail.lastRow?.kind === 'tools' ? tail.lastRow.blocks[0]?.item : undefined
+  // The agent thinking right now names the line (POD-9068).
+  const thought = live ? previewMembers(props).at(-1)?.block : undefined
+  const thinking = thought?.running === true ? thought.item : undefined
   const settledBad = !live && !paused && (failed || stopped)
   const phrase =
     live || paused
-      ? (liveTool ? toolSubject(liveTool, Infinity) : undefined) || model.eventPhrase
+      ? thinking
+        ? THINKING_LABEL
+        : (liveTool ? toolSubject(liveTool, Infinity) : undefined) || model.eventPhrase
       : settledBad
         ? lead
         : model.countTitle
@@ -291,7 +301,7 @@ export const TurnLineView = observer(function TurnLineView({
               code={(live || paused) && (liveTool ?? model.firstEvent?.item)?.toolName === 'Bash'}
               phraseKey={
                 live || paused
-                  ? (liveTool?.id ?? model.firstEvent?.item.id ?? fold.key)
+                  ? (thinking?.id ?? liveTool?.id ?? model.firstEvent?.item.id ?? fold.key)
                   : `${mode}:${phrase}`
               }
             >

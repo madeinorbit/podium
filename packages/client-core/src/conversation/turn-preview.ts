@@ -233,22 +233,39 @@ export interface TurnPreviewMember {
   readonly preview?: true
 }
 
-/** Interactive tools are answered on their finished item, never from a preview. */
+/** Interactive tools are answered on their finished item, never from a
+ *  preview. A thought being written is drawn as the thought line its finished
+ *  item will be, running from when it began, never as answer text (POD-9068). */
 export function buildTurnPreviewMembers(
   preview: TurnPreview | null | undefined,
 ): TurnPreviewMember[] {
   const entries =
-    preview?.items.filter((item) => item.kind === 'text' || !isInteractiveTool(item.item)) ?? []
+    preview?.items.filter((item) => item.kind !== 'running' || !isInteractiveTool(item.item)) ?? []
   return entries.map((entry) => ({
-    id: entry.kind === 'text' ? entry.itemId : entry.item.id,
+    id: entry.kind === 'running' ? entry.item.id : entry.itemId,
     key: entry.itemId,
     index: -1,
     preview: true,
-    block: {
-      item:
-        entry.kind === 'text'
-          ? { id: entry.itemId, role: 'assistant', text: entry.text }
-          : entry.item,
-    },
+    block: previewBlock(entry),
   }))
+}
+
+function previewBlock(entry: TurnPreviewItem): ChatBlock {
+  switch (entry.kind) {
+    case 'text':
+      return { item: { id: entry.itemId, role: 'assistant', text: entry.text } }
+    case 'thinking':
+      return {
+        item: {
+          id: entry.itemId,
+          role: 'thinking',
+          ts: entry.startedAt,
+          text: entry.text,
+          thinking: { visibility: 'full' },
+        },
+        running: true,
+      }
+    case 'running':
+      return { item: entry.item }
+  }
 }

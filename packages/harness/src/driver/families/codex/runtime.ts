@@ -84,6 +84,7 @@ import type {
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
 import { CODEX_PLAN_PROVIDER_ID } from '../../../adapters/codex/plan-provider.js'
+import { codexReasoningText } from '../../../adapters/codex/reasoning.js'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
 import { reduceAgentState } from '../../../observer.js'
@@ -650,6 +651,10 @@ interface DriverSession {
   /** The text of the open turn's agent messages still being written, kept at
    *  every watch level so a snapshot can be sent again (POD-9051). */
   inProgress: InProgressText
+  /** The parts of each reasoning item still being written (POD-9068): its
+   *  summary and its content, by index. The thought shows its summary when it
+   *  has one, else its content, the choice its finished item makes. */
+  reasoningParts: Map<string, { summary: string[]; content: string[] }>
   log: { seq: number; event: RuntimeEvent }[]
   wakers: Set<() => void>
   state: AgentRuntimeState
@@ -775,12 +780,32 @@ export function createCodexRuntime(
     // all of it: neither may be sent again as a snapshot (POD-9051).
     if (body.t === 'item' && body.item.kind === 'complete') {
       session.inProgress.finish(streamItemIdOf(body.item.item))
-    } else if (body.t === 'turn') session.inProgress.clear()
+    } else if (body.t === 'turn') {
+      session.inProgress.clear()
+      session.reasoningParts.clear()
+    }
     if (session.log.length > CODEX_EVENT_LOG_LIMIT) {
       session.log.splice(0, session.log.length - CODEX_EVENT_LOG_LIMIT)
     }
     for (const wake of [...session.wakers]) wake()
     persist(session)
+  }
+
+  /**
+   * A FINISHED THOUGHT TAKES THE TIMES OF ITS ITEM (POD-9068): it began at its
+   * `item/started` and ended at its `item/completed`, the two times the
+   * streamed thought was shown between.
+   */
+  function withThoughtTimes(session: DriverSession, item: TranscriptItem): TranscriptItem {
+    if (item.role !== 'thinking') return item
+    const times = session.inProgress.thinkingTimes(item.id)
+    if (!times) return item
+    const endTs = times.endedAt ?? item.ts
+    return {
+      ...item,
+      ts: times.startedAt,
+      thinking: { visibility: item.thinking?.visibility ?? 'full', ...(endTs ? { endTs } : {}) },
+    }
   }
 
   /**
@@ -915,6 +940,13 @@ export function createCodexRuntime(
          * durable transcript path has never carried partial items.
          */
         if (note.method !== 'item/completed') {
+          // A REASONING ITEM BEGAN (POD-9068): the chat shows "Thinking…" from
+          // here, even when no summary ever streams. Kept at every level.
+          if (note.params.item.type === 'reasoning' && session.openTurnId !== undefined) {
+            const delta = session.inProgress.startThinking(note.params.item.id, at)
+            if (delta && session.watchers.fine > 0) emit(session, { t: 'item', item: delta }, at)
+            break
+          }
           /**
            * EXCEPT AS A LIVE-ONLY PARTIAL, WHICH IS NOT THE SAME THING
            * (POD-2293).
@@ -965,7 +997,10 @@ export function createCodexRuntime(
           }
           break
         }
-        for (const item of threadItemToItems(note.params.item, at)) {
+        if (note.params.item.type === 'reasoning')
+          session.inProgress.endThinking(note.params.item.id, at)
+        for (const mapped of threadItemToItems(note.params.item, at)) {
+          const item = withThoughtTimes(session, mapped)
           emit(session, { t: 'item', item: { kind: 'complete', item } }, at)
           if (item.role === 'user' && note.params.turnId)
             noteUserItem(session, note.params.turnId, item, userMessageClientId(note.params.item))
@@ -999,6 +1034,28 @@ export function createCodexRuntime(
          */
         if (session.watchers.fine <= 0) break
         emit(session, { t: 'item', item: delta }, iso())
+        break
+      }
+      case 'item/reasoning/summaryTextDelta':
+      case 'item/reasoning/textDelta': {
+        // THE THOUGHT AS IT IS WRITTEN (POD-9068), under the reasoning item's
+        // id, which its `item/completed` carries too. Not into a closed turn,
+        // like an answer's fragments.
+        if (session.openTurnId === undefined) break
+        const { itemId, delta: fragment } = note.params
+        const parts = session.reasoningParts.get(itemId) ?? { summary: [], content: [] }
+        session.reasoningParts.set(itemId, parts)
+        const [list, index] =
+          note.method === 'item/reasoning/summaryTextDelta'
+            ? [parts.summary, note.params.summaryIndex ?? 0]
+            : [parts.content, note.params.contentIndex ?? 0]
+        list[index] = (list[index] ?? '') + fragment
+        // The words its finished item will show: the summary when there is
+        // one, else the content.
+        const { text } = codexReasoningText(parts.summary, parts.content)
+        const at = iso()
+        const delta = session.inProgress.set(itemId, text, { startedAt: at })
+        if (delta && session.watchers.fine > 0) emit(session, { t: 'item', item: delta }, at)
         break
       }
       case 'serverRequest/resolved': {
@@ -2927,6 +2984,7 @@ export function createCodexRuntime(
       lease: null,
       watchers: { coarse: 0, fine: 0 },
       inProgress: new InProgressText(),
+      reasoningParts: new Map(),
       log: [],
       wakers: new Set(),
       state: { phase: 'idle', since: iso(), nativeSubagentCount: 0 },

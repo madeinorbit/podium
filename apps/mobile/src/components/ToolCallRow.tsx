@@ -6,16 +6,20 @@ import {
   formatClock,
   isThoughtBlock,
   resolveToolEdit,
+  THINKING_LABEL,
   THOUGHT_SUMMARY_LABEL,
+  thinkingTimeLabel,
   thoughtLabel,
   thoughtOpens,
   toolSubject,
   toolVerdict,
 } from '@podium/client-core/values'
+import { streamItemIdOf } from '@podium/harness/browser'
 import * as Clipboard from 'expo-clipboard'
 import { observer } from 'mobx-react-lite'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
+import { useClock } from '../lib/clock-hooks'
 import { color, mono, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import {
@@ -65,6 +69,11 @@ const COPY_ACK_MS = 1400
  * message: no hold menu, so quoting or selecting an answer never takes it;
  * the opened text has its own copy action. A redacted thought has its line
  * and duration and nothing to open.
+ *
+ * While the agent thinks (POD-9068) the line reads "Thinking…" with its
+ * running time, and opened, its text grows. The choice is kept under the
+ * thought's stream identity, which the finished item carries too, so it is
+ * still open when the finished thought replaces the running one.
  */
 export const ThoughtRow = observer(function ThoughtRow({
   block,
@@ -75,10 +84,11 @@ export const ThoughtRow = observer(function ThoughtRow({
   forceOpen?: boolean
 }) {
   const { item } = block
+  const running = block.running === true
   const opens = thoughtOpens(item)
-  const { open: wantsOpen, toggle } = useThoughtDisclosure(item.id, forceOpen)
+  const { open: wantsOpen, toggle } = useThoughtDisclosure(streamItemIdOf(item), forceOpen)
   const open = opens && wantsOpen
-  const label = thoughtLabel(item)
+  const label = running ? THINKING_LABEL : thoughtLabel(item)
   const summary = item.thinking?.visibility === 'summary'
   const face = (
     <>
@@ -86,6 +96,7 @@ export const ThoughtRow = observer(function ThoughtRow({
       <Text style={styles.thought} numberOfLines={1}>
         {label}
       </Text>
+      {running ? <ThinkingTime since={item.ts} /> : null}
       {opens ? (
         <Icon as={open ? ChevronDown : ChevronRight} size={12} color={color.textMicro} />
       ) : null}
@@ -113,6 +124,16 @@ export const ThoughtRow = observer(function ThoughtRow({
     </View>
   )
 })
+
+/** How long the thought has run so far, from the shared one-second clock. */
+function ThinkingTime({ since }: { since: string | undefined }) {
+  const now = useClock(1_000)
+  return (
+    <Text testID="thinking-time" style={styles.meta}>
+      {thinkingTimeLabel({ ts: since }, now)}
+    </Text>
+  )
+}
 
 function ThoughtText({ text, summary }: { text: string; summary: boolean }) {
   const [copied, setCopied] = useState(false)

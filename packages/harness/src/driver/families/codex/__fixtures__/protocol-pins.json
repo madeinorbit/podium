@@ -33,6 +33,8 @@
       "item/started",
       "item/completed",
       "item/agentMessage/delta",
+      "item/reasoning/summaryTextDelta",
+      "item/reasoning/textDelta",
       "serverRequest/resolved",
       "error"
     ]

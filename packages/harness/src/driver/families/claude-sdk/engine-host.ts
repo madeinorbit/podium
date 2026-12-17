@@ -899,6 +899,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
           content,
           {
             onPartialText: input.onPartialText,
+            ...(input.onThinking ? { onThinking: input.onThinking } : {}),
             onPermission: input.onPermission,
             ...(input.onToolSummary ? { onToolSummary: input.onToolSummary } : {}),
             ...(input.onMode ? { onMode: input.onMode } : {}),

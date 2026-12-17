@@ -144,6 +144,7 @@ import {
   eventTimeMs,
   type OpencodeEvent,
   type OpencodeMessageInfo,
+  type OpencodePart,
   type OpencodePromptAdmission,
   type OpencodeQuestionInfo,
   type OpencodeSessionId,
@@ -556,6 +557,10 @@ interface DriverSession {
   /** The text of the open turn's parts still being written, kept at every
    *  watch level so a snapshot can be sent again (POD-9051). */
   inProgress: InProgressText
+  /** Each part's type as its first update named it (POD-9068): a delta names
+   *  only its part, and a reasoning part's fragments are thinking, never
+   *  answer text, whatever field they arrive in. */
+  partTypes: Map<string, string>
   log: { seq: number; event: RuntimeEvent }[]
   wakers: Set<() => void>
   state: AgentRuntimeState
@@ -701,7 +706,10 @@ export function createOpencodeRuntime(
     // all of it: neither may be sent again as a snapshot (POD-9051).
     if (body.t === 'item' && body.item.kind === 'complete') {
       session.inProgress.finish(streamItemIdOf(body.item.item))
-    } else if (body.t === 'turn') session.inProgress.clear()
+    } else if (body.t === 'turn') {
+      session.inProgress.clear()
+      session.partTypes.clear()
+    }
     if (session.log.length > OPENCODE_EVENT_LOG_LIMIT) {
       session.log.splice(0, session.log.length - OPENCODE_EVENT_LOG_LIMIT)
     }
@@ -748,6 +756,28 @@ export function createOpencodeRuntime(
   // -- SSE ingestion --------------------------------------------------------
 
   /**
+   * A PART'S TYPE, AND A THOUGHT'S START (POD-9068). The first update of a
+   * reasoning part opens the thought, from the part's own start time, so the
+   * chat shows "Thinking…" before any text; a later update with its text so
+   * far keeps the thought whole when no delta carried it. A part with an end
+   * is finished, and its item says so.
+   */
+  function notePart(session: DriverSession, part: OpencodePart): void {
+    if (!session.partTypes.has(part.id)) session.partTypes.set(part.id, part.type)
+    if (part.type !== 'reasoning' || part.time?.end !== undefined) return
+    const streamSessionId = session.opencodeSessionId
+    if (!streamSessionId || session.turnEpoch <= session.fencedTurnEpoch) return
+    const itemId = deltaItemIdForPart(streamSessionId, part.id)
+    const startedAt = iso(part.time?.start)
+    const started = session.inProgress.startThinking(itemId, startedAt)
+    const text = typeof part.text === 'string' ? part.text : ''
+    const grown = text ? session.inProgress.set(itemId, text, { startedAt }) : undefined
+    if (session.watchers.fine <= 0) return
+    for (const delta of [started, grown])
+      if (delta) emit(session, { t: 'item', item: delta }, startedAt)
+  }
+
+  /**
    * Fold one opencode event into the session.
    *
    * THE FIRST LINE IS THE CHILD-SESSION FILTER, and it is not defensive
@@ -786,6 +816,7 @@ export function createOpencodeRuntime(
         break
       }
       case 'message.part.updated': {
+        notePart(session, event.properties.part)
         const info = session.messages.get(event.properties.part.messageID)
         // No message info yet means we have not seen this part's message — the
         // item's ROLE is unknowable, and an item with a guessed role is worse
@@ -809,7 +840,12 @@ export function createOpencodeRuntime(
         break
       }
       case 'message.part.delta': {
-        if (event.properties.field !== 'text') break
+        // A reasoning part's fragments are the thought (POD-9068); a text
+        // part's `text` fragments are the answer. Nothing else is shown.
+        const thinking =
+          session.partTypes.get(event.properties.partID) === 'reasoning' ||
+          event.properties.field === 'reasoning'
+        if (!thinking && event.properties.field !== 'text') break
         const delta = event.properties.delta
         if (!delta) break
         // No opencode session id means no cursor namespace, so no identity a
@@ -836,6 +872,7 @@ export function createOpencodeRuntime(
         const fragment = session.inProgress.append(
           deltaItemIdForPart(streamSessionId, event.properties.partID),
           delta,
+          thinking ? { startedAt: at } : undefined,
         )
         // FINE WATCH ONLY. Token fragments are live-only by nature and exist to
         // make a viewer's chat feel live; emitting them with nobody watching is
@@ -2888,6 +2925,7 @@ export function createOpencodeRuntime(
       lease: null,
       watchers: { coarse: 0, fine: 0 },
       inProgress: new InProgressText(),
+      partTypes: new Map(),
       log: [],
       wakers: new Set(),
       state: { phase: 'idle', since: iso(), nativeSubagentCount: 0 },

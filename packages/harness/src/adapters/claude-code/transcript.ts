@@ -647,6 +647,17 @@ function queuedCommandItems(
   ]
 }
 
+/**
+ * The stream identity of a message's thought (POD-9068): what the SDK driver
+ * names the thinking it streams, and what the record of that thought carries
+ * as `streamId`, so the finished thought retires its live row. Claude writes
+ * each block as its own record, and a message rarely holds two thoughts; a
+ * second one streams under this name too and is shown when its record lands.
+ */
+export function claudeThinkingStreamId(messageId: string): string {
+  return `${messageId}:thinking`
+}
+
 function assistantItems(
   uuid: string | undefined,
   ts: string | undefined,
@@ -712,10 +723,17 @@ function assistantItems(
   // the record's uuid like a text item does. A record holding more than one
   // item-producing block (the SDK can) gives each thought a slot of its own.
   const shareRecord = thoughts.length > 1 || text !== ''
+  // The API message id names the thought's live stream (POD-9068), as it names
+  // the text's: the first thought of a message streams under it.
+  const thoughtStream =
+    typeof message.id === 'string' && message.id ? claudeThinkingStreamId(message.id) : undefined
   items.unshift(
     ...thoughts.map(
       (thinking, slot): TranscriptItem => ({
         id: uuid ? (shareRecord ? `${uuid}:thinking:${slot}` : uuid) : '',
+        ...(thoughtStream
+          ? { streamId: slot === 0 ? thoughtStream : `${thoughtStream}:${slot}` }
+          : {}),
         role: 'thinking',
         ts,
         text: thoughtTexts[slot] ?? '',

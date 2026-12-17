@@ -971,7 +971,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                         {turnPreview.items.map((item) =>
                           item.kind === 'text' ? (
                             <StreamingMarkdown key={item.itemId} text={item.text} />
-                          ) : (
+                          ) : item.kind === 'thinking' ? null : (
                             <div
                               key={item.itemId}
                               className="mt-1 text-xs text-muted-foreground italic"

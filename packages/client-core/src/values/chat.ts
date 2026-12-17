@@ -94,6 +94,9 @@ export interface ChatBlock {
     readonly text: string
     readonly toolUseIds?: readonly string[]
   }
+  /** A thought still being written (POD-9068): drawn "Thinking…" with its
+   *  running time from `item.ts`, when it began. Set only on a preview row. */
+  running?: true
 }
 
 /** A harness's summary of a batch of calls: metadata for the run those calls
@@ -575,6 +578,21 @@ export function thoughtLabel(item: Pick<TranscriptItem, 'ts' | 'thinking'>): str
   return ms === undefined
     ? THOUGHT_LABEL
     : `${THOUGHT_LABEL} for ${formatWorkDuration(Math.ceil(ms / 1000) * 1000)}`
+}
+
+/** What a thought still being written says (POD-9068). */
+export const THINKING_LABEL = 'Thinking…'
+
+/** How long a thought still being written has run, from when it began; 0
+ *  before it began or when its start is unreadable. */
+export function thinkingElapsedMs(item: Pick<TranscriptItem, 'ts'>, now: number): number {
+  const start = item.ts ? Date.parse(item.ts) : Number.NaN
+  return Number.isFinite(start) ? Math.max(0, now - start) : 0
+}
+
+/** The running time beside "Thinking…": whole seconds so far, "0s" at first. */
+export function thinkingTimeLabel(item: Pick<TranscriptItem, 'ts'>, now: number): string {
+  return formatWorkDuration(thinkingElapsedMs(item, now))
 }
 
 /** Whether the line opens: a redacted thought has no text anyone can read, so

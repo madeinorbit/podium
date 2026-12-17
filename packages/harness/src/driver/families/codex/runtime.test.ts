@@ -998,17 +998,14 @@ describe('the fine watch, which takes effect where the viewer is', () => {
    * that never goes idle, if `turn/completed` ever landed on it. Asserting the
    * exact list is the only check that fails loudly instead.
    *
-   * The three that remain have no ingest arm at all, so receiving them would be
-   * waste at every level; the assistant one is absent because muting it is what
-   * made the level connection-scoped.
+   * The one that remains has no ingest arm at all, so receiving it would be
+   * waste at every level; the assistant and reasoning ones are absent because
+   * muting them is what made the level connection-scoped, and the reasoning
+   * ones are the thinking the chat streams (POD-9068).
    */
   it('mutes only the fragments it never reads, and never the assistant ones', async () => {
     const w = await world()
-    expect([...w.server.mutedNotificationMethods]).toEqual([
-      'item/reasoning/textDelta',
-      'item/reasoning/summaryTextDelta',
-      'item/plan/delta',
-    ])
+    expect([...w.server.mutedNotificationMethods]).toEqual(['item/plan/delta'])
     expect(w.server.optedOutOfDeltas).toBe(false)
     w.dispose()
   })
@@ -1026,11 +1023,7 @@ describe('the fine watch, which takes effect where the viewer is', () => {
     const release = await resumed.watch('fine')
     await resumed.send({ text: 'go' }, { origin: 'human', delivery: 'when-ready' })
     await settle()
-    expect([...w.liveServer().mutedNotificationMethods]).toEqual([
-      'item/reasoning/textDelta',
-      'item/reasoning/summaryTextDelta',
-      'item/plan/delta',
-    ])
+    expect([...w.liveServer().mutedNotificationMethods]).toEqual(['item/plan/delta'])
 
     const collected: RuntimeEvent[] = []
     void (async () => {

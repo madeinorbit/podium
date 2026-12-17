@@ -252,6 +252,11 @@ export const ProcessEvent = z.discriminatedUnion('ev', [
 ])
 export type ProcessEvent = z.infer<typeof ProcessEvent>
 
+/** The mark a fragment of thinking carries (POD-9068): when the thought
+ *  began, as the harness reported it, else as its first fragment came. */
+export const DeltaThinking = z.object({ startedAt: z.string().min(1).max(128) })
+export type DeltaThinking = z.infer<typeof DeltaThinking>
+
 export const TranscriptItemDelta = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('complete'), item: TranscriptItem }),
   z.object({
@@ -261,6 +266,10 @@ export const TranscriptItemDelta = z.discriminatedUnion('kind', [
      *  with the whole text so far is a snapshot and replaces the row. */
     offset: z.number().int().nonnegative(),
     textDelta: z.string(),
+    /** The fragment is the agent's THINKING, not its answer (POD-9068), and
+     *  `startedAt` is when the thought began. Every fragment of a thought
+     *  carries it; the first is an empty snapshot. */
+    thinking: DeltaThinking.optional(),
   }),
   /** An item that EXISTS and is still running — a tool call between its start
    *  and its result. Live-only, like `delta`, and superseded by the `complete`
@@ -488,6 +497,7 @@ export const RuntimeFineEvent = z.intersection(
         itemId: z.string().min(1),
         offset: z.number().int().nonnegative(),
         textDelta: z.string(),
+        thinking: DeltaThinking.optional(),
       }),
       z.object({ kind: z.literal('partial'), item: TranscriptItem }),
     ]),

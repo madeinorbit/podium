@@ -43,8 +43,9 @@ export type TranscriptUnsubscribeMessage = z.infer<typeof TranscriptUnsubscribeM
 /**
  * One row of the preview: content the agent is producing RIGHT NOW.
  *
- * Two arms, because the drivers produce two shapes and folding them into one
- * would lose what a viewer needs to render. `text` is an assistant message being
+ * Three arms, because the drivers produce three shapes and folding them into
+ * one would lose what a viewer needs to render. `thinking` is text like
+ * `text`, but the agent's reasoning, never its answer (POD-9068). `text` is an assistant message being
  * written, accumulated from token fragments — there is no item yet, only the
  * characters. `running` is a whole item that exists and has not finished, which
  * for every family in the fleet means a tool call between its start and its
@@ -58,6 +59,15 @@ export type TranscriptUnsubscribeMessage = z.infer<typeof TranscriptUnsubscribeM
 export const TurnPreviewItem = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), itemId: z.string().min(1), text: z.string() }),
   z.object({ kind: z.literal('running'), itemId: z.string().min(1), item: TranscriptItem }),
+  /** The agent's thought still being written (POD-9068): its text so far,
+   *  which may be empty, and when it began. Never answer text: a client app
+   *  draws it as the thought line its finished `thinking` item will be. */
+  z.object({
+    kind: z.literal('thinking'),
+    itemId: z.string().min(1),
+    text: z.string(),
+    startedAt: z.string().min(1).max(128),
+  }),
 ])
 export type TurnPreviewItem = z.infer<typeof TurnPreviewItem>
 

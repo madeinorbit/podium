@@ -82,6 +82,8 @@ interface ParkedText {
   turnEpoch: number
   text: string
   seq: number
+  /** A thought's mark (POD-9068): the row it makes is a thinking row. */
+  thinking?: { startedAt: string }
 }
 
 type TextDelta = Extract<Extract<RuntimeEvent, { t: 'item' }>['item'], { kind: 'delta' }>
@@ -245,6 +247,7 @@ export class TurnPreviewAccumulator {
         delta.offset,
         delta.textDelta,
         seq,
+        delta.thinking,
       )
       return
     }
@@ -256,7 +259,12 @@ export class TurnPreviewAccumulator {
       for (const [itemId, other] of state.parked) {
         if (other.turnEpoch < turnEpoch) state.parked.delete(itemId)
       }
-      state.parked.set(delta.itemId, { turnEpoch, text: delta.textDelta, seq: seq ?? 0 })
+      state.parked.set(delta.itemId, {
+        turnEpoch,
+        text: delta.textDelta,
+        seq: seq ?? 0,
+        ...(delta.thinking ? { thinking: delta.thinking } : {}),
+      })
     } else if (parked?.turnEpoch === turnEpoch && parked.text.length === delta.offset) {
       parked.text += delta.textDelta
       parked.seq = seq ?? parked.seq
@@ -295,7 +303,16 @@ export class TurnPreviewAccumulator {
       state.parked.delete(itemId)
       if (parked.turnEpoch < state.admitted || parked.turnEpoch <= state.fencedThrough) continue
       if (state.finished.get(parked.turnEpoch)?.has(itemId)) continue
-      this.applyText(sessionId, state, parked.turnEpoch, itemId, 0, parked.text, parked.seq)
+      this.applyText(
+        sessionId,
+        state,
+        parked.turnEpoch,
+        itemId,
+        0,
+        parked.text,
+        parked.seq,
+        parked.thinking,
+      )
     }
   }
 
@@ -307,19 +324,24 @@ export class TurnPreviewAccumulator {
     offset: number,
     text: string,
     seq: number | undefined,
+    thinking?: { startedAt: string },
   ): void {
+    const held = existing.turnEpoch === turnEpoch ? existing.rows.get(itemId) : undefined
     if (offset !== 0) {
-      const row = existing.turnEpoch === turnEpoch ? existing.rows.get(itemId) : undefined
-      if (row?.kind !== 'text' || row.text.length !== offset) return
+      if (!isTextRow(held) || held.text.length !== offset) return
     }
     const state = this.open(sessionId, turnEpoch)
     if (!state) return
     const before = state.rows.get(itemId)
-    const row: TurnPreviewItem = {
-      kind: 'text',
-      itemId,
-      text: offset === 0 ? text : textOf(before) + text,
-    }
+    const whole = offset === 0 ? text : textOf(before) + text
+    // A thought's row stays a thought: a fragment that fits it keeps its kind
+    // and its start, and a snapshot carries its own mark (POD-9068). Thinking
+    // is never drawn as answer text.
+    const mark =
+      thinking ?? (before?.kind === 'thinking' ? { startedAt: before.startedAt } : undefined)
+    const row: TurnPreviewItem = mark
+      ? { kind: 'thinking', itemId, text: whole, startedAt: mark.startedAt }
+      : { kind: 'text', itemId, text: whole }
     if (!before) state.order.push(itemId)
     state.rows.set(itemId, row)
     this.schedule(sessionId, state, seq ?? state.seq + 1)
@@ -451,7 +473,13 @@ export class TurnPreviewAccumulator {
   }
 }
 
-const textOf = (row: TurnPreviewItem | undefined): string => (row?.kind === 'text' ? row.text : '')
+/** A row of text being written: an answer's or a thought's (POD-9068). */
+const isTextRow = (
+  row: TurnPreviewItem | undefined,
+): row is Extract<TurnPreviewItem, { kind: 'text' | 'thinking' }> =>
+  row?.kind === 'text' || row?.kind === 'thinking'
+
+const textOf = (row: TurnPreviewItem | undefined): string => (isTextRow(row) ? row.text : '')
 
 /** A session the accumulator has seen nothing of: no turn admitted, none fenced. */
 const blankState = (): SessionPreview => ({

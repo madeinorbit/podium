@@ -363,6 +363,11 @@ function partId(messageId: string, index: number | string): string {
   return `${messageId}:${index}`
 }
 
+/** A message's reasoning part, numbered apart from its text parts (POD-9068). */
+function reasoningPartId(messageId: string, index: number | string): string {
+  return `${messageId}:reasoning:${index}`
+}
+
 function userTextPartId(messageId: string): string {
   return partId(messageId, 0)
 }
@@ -439,6 +444,8 @@ async function* events(
   if (!reader) return
   const decoder = new TextDecoder()
   let buffer = ''
+  /** When each open reasoning part began, for its finished part (POD-9068). */
+  const reasoningStarts = new Map<string, number>()
   try {
     while (!signal.aborted) {
       const next = await reader.read()
@@ -574,11 +581,12 @@ async function* events(
               },
             },
           }
-        } else if (
-          (raw.type === 'session.text.ended' || raw.type === 'session.reasoning.ended') &&
-          sessionID
-        ) {
+        } else if (raw.type === 'session.reasoning.started' && sessionID) {
+          // A thought began (POD-9068): the part exists, with its start and
+          // no text yet, so the chat shows "Thinking…" before any words.
           const messageID = String(data.assistantMessageID)
+          const id = reasoningPartId(messageID, String(data.ordinal ?? 0))
+          if (typeof raw.created === 'number') reasoningStarts.set(id, raw.created)
           mapped = {
             id: eventID,
             type: 'message.part.updated',
@@ -586,11 +594,43 @@ async function* events(
               sessionID,
               time: raw.created,
               part: {
-                id: partId(messageID, String(data.ordinal ?? 0)),
+                id,
                 messageID,
                 sessionID,
-                type: raw.type === 'session.text.ended' ? 'text' : 'reasoning',
+                type: 'reasoning',
+                text: '',
+                ...(typeof raw.created === 'number' ? { time: { start: raw.created } } : {}),
+              },
+            },
+          }
+        } else if (
+          (raw.type === 'session.text.ended' || raw.type === 'session.reasoning.ended') &&
+          sessionID
+        ) {
+          const messageID = String(data.assistantMessageID)
+          const reasoning = raw.type === 'session.reasoning.ended'
+          const id = reasoning
+            ? reasoningPartId(messageID, String(data.ordinal ?? 0))
+            : partId(messageID, String(data.ordinal ?? 0))
+          // A finished thought carries when it began and ended, as a part
+          // does on the first flavour; without an end it is no item at all.
+          const start = reasoning ? (reasoningStarts.get(id) ?? raw.created) : undefined
+          if (reasoning) reasoningStarts.delete(id)
+          mapped = {
+            id: eventID,
+            type: 'message.part.updated',
+            properties: {
+              sessionID,
+              time: raw.created,
+              part: {
+                id,
+                messageID,
+                sessionID,
+                type: reasoning ? 'reasoning' : 'text',
                 text: String(data.text ?? ''),
+                ...(reasoning && typeof raw.created === 'number'
+                  ? { time: { start: start ?? raw.created, end: raw.created } }
+                  : {}),
               },
             },
           }
@@ -599,14 +639,20 @@ async function* events(
           sessionID
         ) {
           const messageID = String(data.assistantMessageID)
+          const reasoning = raw.type === 'session.reasoning.delta'
           mapped = {
             id: eventID,
             type: 'message.part.delta',
             properties: {
               sessionID,
               messageID,
-              partID: partId(messageID, String(data.ordinal ?? 0)),
-              field: 'text',
+              // opencode2 numbers a message's text parts and its reasoning
+              // parts separately, so each kind takes its own part id: under
+              // one, a thought and the answer after it were one row of text.
+              partID: reasoning
+                ? reasoningPartId(messageID, String(data.ordinal ?? 0))
+                : partId(messageID, String(data.ordinal ?? 0)),
+              field: reasoning ? 'reasoning' : 'text',
               delta: String(data.delta ?? ''),
             },
           }

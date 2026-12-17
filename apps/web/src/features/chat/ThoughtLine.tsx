@@ -1,10 +1,13 @@
 import { useThoughtDisclosure } from '@podium/client-core/react'
 import {
   type ChatBlock,
+  THINKING_LABEL,
   THOUGHT_SUMMARY_LABEL,
+  thinkingTimeLabel,
   thoughtLabel,
   thoughtOpens,
 } from '@podium/client-core/values'
+import { streamItemIdOf } from '@podium/harness/browser'
 import type { SessionId } from '@podium/model/browser'
 import { Brain, ChevronRight } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -17,6 +20,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { useClock } from '@/lib/clock-hooks'
 import { renderMarkdown } from '@/lib/markdown'
 import { handleChatMdClick } from './chat-md-click'
 import { MetaGlyph } from './MetaGlyph'
@@ -45,6 +49,12 @@ export function keepLineTop(scroller: HTMLElement, line: HTMLElement, topBefore:
  * Open or closed is the reader's choice, kept on the conversation, so it
  * outlives the row leaving the window and a chat switch. A redacted thought
  * shows its line and duration and nothing to open.
+ *
+ * WHILE THE AGENT THINKS (POD-9068) the same line reads "Thinking…" with its
+ * running time, and opened, its text grows. The choice is kept under the
+ * thought's stream identity, which its finished item carries too, so when the
+ * finished thought takes the row's place the line becomes "Thought for 12s"
+ * where it stands, still open if it was.
  */
 export const ThoughtLine = observer(function ThoughtLine({
   block,
@@ -63,10 +73,11 @@ export const ThoughtLine = observer(function ThoughtLine({
   openFile?: (sessionId: SessionId, path: string) => void
 }) {
   const { item } = block
+  const running = block.running === true
   const opens = thoughtOpens(item)
-  const { open: wantsOpen, toggle } = useThoughtDisclosure(item.id, forceOpen)
+  const { open: wantsOpen, toggle } = useThoughtDisclosure(streamItemIdOf(item), forceOpen)
   const open = opens && wantsOpen
-  const label = thoughtLabel(item)
+  const label = running ? THINKING_LABEL : thoughtLabel(item)
   const bodyId = useId()
   const root = useRef<HTMLDivElement>(null)
   const topBefore = useRef<number | null>(null)
@@ -98,6 +109,7 @@ export const ThoughtLine = observer(function ThoughtLine({
         <Brain size={15} strokeWidth={1.5} aria-hidden="true" />
       </span>
       <span className="work-line-phrase">{label}</span>
+      {running && <ThinkingTime since={item.ts} />}
       {opens && (
         <ChevronRight className="work-line-chev" size={12} strokeWidth={1.5} aria-hidden="true" />
       )}
@@ -110,6 +122,7 @@ export const ThoughtLine = observer(function ThoughtLine({
       data-block={index !== undefined && index >= 0 ? index : undefined}
       data-open={open ? 'true' : 'false'}
       data-thought={item.thinking?.visibility ?? 'full'}
+      data-running={running || undefined}
       data-testid="thought-line"
     >
       {opens ? (
@@ -139,6 +152,16 @@ export const ThoughtLine = observer(function ThoughtLine({
     </div>
   )
 })
+
+/** How long the thought has run so far, from the shared one-second clock. */
+function ThinkingTime({ since }: { since: string | undefined }) {
+  const now = useClock(1_000)
+  return (
+    <span className="work-line-time thought-line-time" data-testid="thinking-time">
+      {thinkingTimeLabel({ ts: since }, now)}
+    </span>
+  )
+}
 
 function ThoughtText({
   id,

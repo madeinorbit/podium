@@ -13,6 +13,7 @@ import type {
   RuntimeHistoryPage,
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
+import { claudeThinkingStreamId } from '../../../adapters/claude-code/transcript.js'
 import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { ContextReadOptions } from '../../../context-types.js'
 import { reduceAgentState } from '../../../observer.js'
@@ -60,6 +61,7 @@ import type { SessionDriverSlots } from '../session-slots.js'
 import { claudeSdkCapabilities } from './capabilities.js'
 import { classifyClaudeSdkFailure, redactClaudeSdkFailureDetail } from './classify.js'
 import { claudeUserMessageUuid } from './message-uuid.js'
+import type { ClaudeStreamThinking } from './protocol.js'
 import { claudeTranscriptReceipts } from './transcript-receipt.js'
 
 const RECEIPT_WATCH_MS = 120_000
@@ -227,6 +229,8 @@ export interface ClaudeSdkRuntimeHost {
     userMessageUuid: string
     onTypingStarted?: SendOptions['onTypingStarted']
     onPartialText(text: string, itemHint?: string): void
+    /** The model's thinking as it streams (POD-9068). */
+    onThinking?(step: ClaudeStreamThinking): void
     onPermission(request: ClaudeSdkPermissionRequest): void
     /** The CLI's summary of a step's calls, after their results. */
     onToolSummary?(summary: ClaudeSdkToolSummary): void
@@ -680,7 +684,8 @@ export function createClaudeSdkRuntime(
    * under the same identity with new content, and replaces the row it was.
    */
   function emitFileItems(core: SessionCore, items: readonly TranscriptItem[]): void {
-    for (const item of items) {
+    for (const read of items) {
+      const item = withThoughtTimes(core, read)
       const identity = item.cursor ?? item.id
       const version = JSON.stringify(item)
       if (core.fileItems.get(identity) === version) continue
@@ -701,6 +706,24 @@ export function createClaudeSdkRuntime(
         core.recordWaiters.delete(item.id)
         for (const wake of waiting) wake()
       }
+    }
+  }
+
+  /**
+   * A THOUGHT THIS DRIVER WATCHED STREAM (POD-9068) is stamped with the times
+   * of its stream: it began at its block's start and ended at its block's
+   * stop. The record alone has one time, written as the block ended, so a
+   * thought read only from the file keeps that and no duration.
+   */
+  function withThoughtTimes(core: SessionCore, item: TranscriptItem): TranscriptItem {
+    if (item.role !== 'thinking') return item
+    const times = core.inProgress.thinkingTimes(streamItemIdOf(item))
+    if (!times) return item
+    const endTs = times.endedAt ?? item.ts
+    return {
+      ...item,
+      ts: times.startedAt,
+      thinking: { visibility: item.thinking?.visibility ?? 'full', ...(endTs ? { endTs } : {}) },
     }
   }
 
@@ -1081,6 +1104,22 @@ export function createClaudeSdkRuntime(
           // Kept whether or not anyone watches: a watch taken mid-message
           // starts from a snapshot of all of it (POD-9051).
           const delta = core.inProgress.set(core.partialItemId, text)
+          if (delta && (core.watchers.get('fine') ?? 0) > 0) push(core, { t: 'item', item: delta })
+        },
+        onThinking(step) {
+          if (!core.turnOpen || core.turnEpoch !== epoch) return
+          // The thought streams under the name its record will carry
+          // (POD-9068). Kept whether or not anyone watches, like text.
+          const itemId = claudeThinkingStreamId(step.messageId || core.partialItemId)
+          const at = host.now()
+          if (step.phase === 'end') {
+            core.inProgress.endThinking(itemId, at)
+            return
+          }
+          const delta =
+            step.phase === 'start'
+              ? core.inProgress.startThinking(itemId, at)
+              : core.inProgress.set(itemId, step.text, { startedAt: at })
           if (delta && (core.watchers.get('fine') ?? 0) > 0) push(core, { t: 'item', item: delta })
         },
         onPermission(request) {

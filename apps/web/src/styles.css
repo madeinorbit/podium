@@ -5259,6 +5259,11 @@ button.pane-branch:hover {
 .thought-line-still {
   cursor: default;
 }
+/* The running time of a thought still being written (POD-9068). */
+.thought-line-time {
+  margin-left: 8px;
+  font-size: 11px;
+}
 .thought-body {
   position: relative;
   margin: 0 0 6px 7px;

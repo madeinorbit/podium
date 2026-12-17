@@ -425,8 +425,22 @@ export type ClaudeStreamInterruptAck =
   | { outcome: 'rejected'; detail: string }
   | { outcome: 'unconfirmed'; detail: string }
 
+/**
+ * ONE STEP OF A THINKING BLOCK AS THE CLI STREAMS IT (POD-9068): its
+ * `content_block_start`, each `thinking_delta` (with the block's text so far)
+ * and its `content_block_stop`. `messageId` is the API message the block is
+ * in: the record of the block carries it too, so the finished thought joins
+ * its stream.
+ */
+export type ClaudeStreamThinking =
+  | { phase: 'start'; messageId: string }
+  | { phase: 'text'; messageId: string; text: string }
+  | { phase: 'end'; messageId: string }
+
 export interface ClaudeStreamTurnCallbacks {
   onPartialText(text: string, itemHint?: string): void
+  /** The model's thinking as it streams (POD-9068). */
+  onThinking?(step: ClaudeStreamThinking): void
   onPermission(request: ClaudeStreamPermissionRequest): void
   onToolCall?(call: ClaudeStreamToolCall): void
   onToolResult?(result: ClaudeStreamToolResult): void
@@ -607,6 +621,9 @@ export function createClaudeStreamClient(
         output: string
         partial: string
         partialMessageId: string
+        /** The thinking block streaming now (POD-9068): its content-block
+         *  index and its text so far. */
+        thinking?: { index: number; text: string }
         /** See {@link ClaudeStreamTurnOutcome.textRecordUuid}. */
         textRecordUuid: string
         observedModel?: string
@@ -1028,11 +1045,37 @@ export function createClaudeStreamClient(
         if (ev?.type === 'message_start') {
           if (turn) {
             turn.partial = ''
+            turn.thinking = undefined
             // The API message id, not this stream line's own uuid: the file
             // record of the message carries it too (measured on 2.1.317), so
             // the preview built from these deltas joins the record (POD-6280).
             const messageId = (ev as { message?: { id?: unknown } }).message?.id
             turn.partialMessageId = typeof messageId === 'string' ? messageId : ''
+          }
+        } else if (ev?.type === 'content_block_start') {
+          // A thinking block began (POD-9068). A redacted one streams no
+          // text, but the chat still shows that the model is thinking.
+          const block = ev as { index?: unknown; content_block?: { type?: unknown } }
+          const kind = block.content_block?.type
+          if (turn && (kind === 'thinking' || kind === 'redacted_thinking')) {
+            turn.thinking = { index: typeof block.index === 'number' ? block.index : -1, text: '' }
+            turn.callbacks.onThinking?.({ phase: 'start', messageId: turn.partialMessageId })
+          }
+        } else if (ev?.type === 'content_block_delta' && ev.delta?.type === 'thinking_delta') {
+          const thinking = (ev.delta as { thinking?: unknown }).thinking
+          if (turn?.thinking && typeof thinking === 'string' && thinking) {
+            turn.thinking.text += thinking
+            turn.callbacks.onThinking?.({
+              phase: 'text',
+              messageId: turn.partialMessageId,
+              text: turn.thinking.text,
+            })
+          }
+        } else if (ev?.type === 'content_block_stop') {
+          const index = (ev as { index?: unknown }).index
+          if (turn?.thinking && (turn.thinking.index < 0 || index === turn.thinking.index)) {
+            turn.thinking = undefined
+            turn.callbacks.onThinking?.({ phase: 'end', messageId: turn.partialMessageId })
           }
         } else if (ev?.type === 'content_block_delta' && ev.delta?.type === 'text_delta') {
           if (turn) {

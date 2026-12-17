@@ -184,8 +184,20 @@ export type TranscriptItemDelta =
    * replaces whatever the consumer holds for the item. A driver keeps the text
    * of its open items and sends one snapshot per item from
    * `AgentSessionHandle.resendInProgress()`.
+   *
+   * `thinking` marks the agent's REASONING still being written (POD-9068),
+   * never its answer: `startedAt` is when the thought began. Every fragment of
+   * a thought carries it, and its first is an empty snapshot so the thought
+   * shows the moment it starts. `itemId` is the stream identity of the
+   * finished `thinking` item, like any fragment's.
    */
-  | { kind: 'delta'; itemId: string; offset: number; textDelta: string }
+  | {
+      kind: 'delta'
+      itemId: string
+      offset: number
+      textDelta: string
+      thinking?: { startedAt: string }
+    }
   /**
    * AN ITEM THAT EXISTS AND IS STILL RUNNING (POD-2293) — a tool call between
    * its start and its result, carrying whatever the provider knows so far.
