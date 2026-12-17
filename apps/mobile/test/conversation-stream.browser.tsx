@@ -29,10 +29,11 @@ root.render(
     createReplicaFn={() => source.replica()}
     onFatalError={(error) => errors.push(error)}
     attachRuntime={(runtime) => {
-      liveHub = runtime.hub
-      fixture.bindHub(runtime.hub, undefined, runtime.live)
+      const hub = runtime.services.connection.hub
+      liveHub = hub
+      fixture.bindHub(hub, undefined, runtime.live)
       fixture.publishMachines()
-      runtime.hub.subscribeTranscript = (_id, _since, listener) => {
+      hub.subscribeTranscript = (_id, _since, listener) => {
         listeners.add(listener)
         return () => {
           listeners.delete(listener)
