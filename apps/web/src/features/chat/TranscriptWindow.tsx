@@ -77,6 +77,9 @@ function reserveImageBoxes(row: HTMLElement) {
   }
 }
 interface Entry {
+  key: string
+  /** The row's absolute index, as its `data-block` carries it. */
+  index: number
   node: HTMLDivElement
   mounted: boolean
   height: number
@@ -111,6 +114,43 @@ function boundary(
   }
   return low
 }
+/**
+ * The window's offset table (POD-9017): every loaded row's measured height and
+ * its offset in scroll coordinates (the space of `scrollTop`), from prefix sums
+ * kept up to date on measure. Readers that need where rows are (the transcript
+ * map, the pinned prompt, the harness) binary-search it instead of reading a
+ * rect per row on every frame. Shells hold their heights in style, so the table
+ * and the DOM agree; the harness checks that.
+ */
+export interface TranscriptLayout {
+  /** Row keys in feed order. */
+  readonly keys: readonly string[]
+  /** Positions in `keys` of operator prompt rows, in order. */
+  readonly prompts: readonly number[]
+  /** Shells measured under an older layout generation (see `Entry`). */
+  readonly stale: number
+  /** Scroll-space top of row `i`. */
+  top(i: number): number
+  height(i: number): number
+  /** Position of a key in `keys`, or -1. */
+  indexOf(key: string): number
+  /** The row holding a scroll-space offset: -1 above the first row, the last
+   *  row below the end. */
+  rowAt(offset: number): number
+  /** The row's absolute index (`data-block`). */
+  block(i: number): number
+  node(i: number): HTMLElement | undefined
+}
+export interface TranscriptGeometry {
+  /** Measure the mounted rows and return the table, or null while the
+   *  scroller is hidden or empty. Rows that did not change cost nothing. */
+  read(): TranscriptLayout | null
+}
+const geometries = new WeakMap<Element, TranscriptGeometry>()
+/** The offset table of the transcript window that owns `scroller`, if any. */
+export function transcriptGeometry(scroller: Element | null | undefined) {
+  return scroller ? geometries.get(scroller) : undefined
+}
 interface TranscriptWindow {
   register: (key: string, entry: Entry) => () => void
   measure: (entry: Entry) => void
@@ -129,6 +169,7 @@ export function useTranscriptWindow(
   const ordered = useRef<readonly string[]>(keys)
   const mounted = useRef(new Set<string>())
   const operators = useRef<readonly string[]>([])
+  const promptPositions = useRef<readonly number[]>([])
   const previousLayoutKey = useRef(layoutKey)
   // Bumped when the measured heights stop matching the layout: a width,
   // font or presentation change. Only mounted rows are measured again then.
@@ -143,26 +184,41 @@ export function useTranscriptWindow(
   // other, or that row has no entry: it never unmounts and boundary() reads it
   // as past the edge, leaving every later row in view a blank shell.
   const owners = useRef(new Map<string, Entry[]>())
-  const register = useCallback((key: string, entry: Entry) => {
-    entry.generation = generation.current
-    owners.current.set(key, [...(owners.current.get(key) ?? []), entry])
-    entries.current.set(key, entry)
-    mounted.current.add(key)
-    return () => {
-      const rest = (owners.current.get(key) ?? []).filter((owner) => owner !== entry)
-      const current = rest.at(-1)
-      if (!current) {
-        owners.current.delete(key)
-        entries.current.delete(key)
-        mounted.current.delete(key)
-        return
-      }
-      owners.current.set(key, rest)
-      entries.current.set(key, current)
-      if (current.mounted) mounted.current.add(key)
-      else mounted.current.delete(key)
-    }
+  // The offset table: positions of keys, prefix sums of heights, and the
+  // first row whose height changed since the sums were last built.
+  const positions = useRef(new Map<string, number>())
+  const starts = useRef(new Float64Array(1))
+  const validTo = useRef(0)
+  const changed = useCallback((key: string) => {
+    const at = positions.current.get(key)
+    if (at !== undefined && at < validTo.current) validTo.current = at
   }, [])
+  const register = useCallback(
+    (key: string, entry: Entry) => {
+      entry.generation = generation.current
+      entry.key = key
+      changed(key)
+      owners.current.set(key, [...(owners.current.get(key) ?? []), entry])
+      entries.current.set(key, entry)
+      mounted.current.add(key)
+      return () => {
+        changed(key)
+        const rest = (owners.current.get(key) ?? []).filter((owner) => owner !== entry)
+        const current = rest.at(-1)
+        if (!current) {
+          owners.current.delete(key)
+          entries.current.delete(key)
+          mounted.current.delete(key)
+          return
+        }
+        owners.current.set(key, rest)
+        entries.current.set(key, current)
+        if (current.mounted) mounted.current.add(key)
+        else mounted.current.delete(key)
+      }
+    },
+    [changed],
+  )
   const beginFind = useCallback(() => {
     const scroll = scrollRef.current
     if (!scroll || scroll.clientHeight <= 0) return
@@ -176,10 +232,16 @@ export function useTranscriptWindow(
       }
     })
   }, [scrollRef])
-  const measure = useCallback((entry: Entry) => {
-    entry.height = measuredHeight(entry.node)
-    entry.generation = generation.current
-  }, [])
+  const measure = useCallback(
+    (entry: Entry) => {
+      const height = measuredHeight(entry.node)
+      entry.generation = generation.current
+      if (height === entry.height) return
+      entry.height = height
+      changed(entry.key)
+    },
+    [changed],
+  )
   /** Measure every mounted row again, now. Shells keep their heights and turn
    *  stale; each is measured when it next mounts. Returns whether any mounted
    *  row's height changed. */
@@ -298,16 +360,23 @@ export function useTranscriptWindow(
       const entry = entries.current.get(key)
       if (!entry) return
       entry.height = 0
+      changed(key)
       entry.mounted = true
       mounted.current.add(key)
       entry.publish(true)
       schedule()
     },
-    [schedule],
+    [schedule, changed],
   )
   useLayoutEffect(() => {
+    if (ordered.current !== keys || positions.current.size !== keys.length) {
+      positions.current = new Map(keys.map((key, at) => [key, at]))
+      starts.current = new Float64Array(keys.length + 1)
+      validTo.current = 0
+    }
     ordered.current = keys
     operators.current = keys.filter((key) => entries.current.get(key)?.operator)
+    promptPositions.current = operators.current.map((key) => positions.current.get(key) ?? -1)
     // A presentation change (compact, expanded runs, collapsed context, the
     // shelf) makes every measured shell stale. It does not mount them: the
     // buffer is measured below, and each shell when it next enters it.
@@ -479,6 +548,70 @@ export function useTranscriptWindow(
       frame.current = null
     }
   }, [refresh, schedule, scrollRef, beginFind, remeasureMounted])
+  const read = useCallback((): TranscriptLayout | null => {
+    const scroll = scrollRef.current
+    const list = ordered.current
+    if (!scroll || scroll.clientHeight <= 0 || list.length === 0) return null
+    // Mounted rows grow and shrink on their own (streaming, images, a fold
+    // opening); shells only change when measured. The buffer is small.
+    for (const key of mounted.current) {
+      const entry = entries.current.get(key)
+      if (entry && !entry.node.hasAttribute('data-transcript-placeholder')) measure(entry)
+    }
+    const sums = starts.current
+    const heightOf = (at: number) => entries.current.get(list[at]!)?.height ?? 0
+    for (let at = validTo.current; at < list.length; at++) sums[at + 1] = sums[at]! + heightOf(at)
+    validTo.current = list.length
+    // One rect pair places the table: the first registered row's offset.
+    let origin = 0
+    for (let at = 0; at < list.length; at++) {
+      const node = entries.current.get(list[at]!)?.node
+      if (!node) continue
+      origin =
+        node.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top +
+        scroll.scrollTop -
+        sums[at]!
+      break
+    }
+    return {
+      keys: list,
+      prompts: promptPositions.current,
+      // Counted only when asked (the harness): it walks every entry.
+      get stale() {
+        let count = 0
+        for (const entry of entries.current.values())
+          if (!entry.mounted && entry.generation < generation.current) count++
+        return count
+      },
+      top: (at) => origin + sums[at]!,
+      height: heightOf,
+      indexOf: (key) => positions.current.get(key) ?? -1,
+      rowAt(offset) {
+        const target = offset - origin
+        if (target < 0) return -1
+        let low = 0,
+          high = list.length - 1
+        while (low < high) {
+          const mid = (low + high + 1) >>> 1
+          if (sums[mid]! <= target) low = mid
+          else high = mid - 1
+        }
+        return low
+      },
+      block: (at) => entries.current.get(list[at]!)?.index ?? -1,
+      node: (at) => entries.current.get(list[at]!)?.node,
+    }
+  }, [scrollRef, measure])
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (!scroll) return
+    const geometry = { read }
+    geometries.set(scroll, geometry)
+    return () => {
+      if (geometries.get(scroll) === geometry) geometries.delete(scroll)
+    }
+  }, [scrollRef, read])
   return useMemo(
     () => ({ register, measure, refresh, schedule, remeasure, beginFind }),
     [register, measure, refresh, schedule, remeasure, beginFind],
@@ -513,8 +646,11 @@ export function TranscriptWindowRow({
     setMounted(show)
     if (found !== undefined) setFinding(found)
   }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect below keeps the index current; a new index must not re-register the row
   useLayoutEffect(() => {
     const value: Entry = {
+      key: rowKey,
+      index,
       node: ref.current!,
       mounted: true,
       height: 0,
@@ -529,6 +665,9 @@ export function TranscriptWindowRow({
     entry.current = value
     return windowing.register(rowKey, value)
   }, [rowKey, windowing, publish])
+  useLayoutEffect(() => {
+    if (entry.current) entry.current.index = index
+  }, [index])
   useLayoutEffect(() => {
     if (previousGeometryKey.current === geometryKey) return
     previousGeometryKey.current = geometryKey

@@ -2,7 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { useMemo, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
+import { TranscriptWindowRow, transcriptGeometry, useTranscriptWindow } from './TranscriptWindow'
 
 let host: HTMLDivElement, root: Root, top = 0
 let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
@@ -323,6 +323,30 @@ it('keeps windowing a row after a duplicate of its key unmounts (POD-9066)', () 
   scroll(6_000)
   expect(host.querySelector('[data-transcript-row="row-25"] [data-message]')).toBeNull()
   expect(host.querySelector('[data-transcript-row="row-75"] [data-message]')).not.toBeNull()
+})
+
+it('keeps an offset table that agrees with shell and mounted heights', () => {
+  act(() => root.render(<Fixture key="table" operator />))
+  scroll(40_000)
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  const layout = transcriptGeometry(scroller)!.read()!
+  expect(layout.keys).toHaveLength(1000)
+  expect(layout.top(500) - layout.top(0)).toBe(40_000)
+  expect(layout.rowAt(layout.top(0) + 40_010)).toBe(500)
+  expect(layout.rowAt(layout.top(0) - 1)).toBe(-1)
+  expect(layout.indexOf('row-700')).toBe(700)
+  expect(layout.prompts).toEqual([0])
+  expect(layout.block(42)).toBe(42)
+  // A mounted row that grows moves every row below it in the table; shells
+  // keep the height they were measured at.
+  rowHeight = 100
+  const after = transcriptGeometry(scroller)!.read()!
+  expect(after.height(500)).toBe(100)
+  // Row 0 is the preceding prompt, kept mounted; row 1 is a shell.
+  expect(after.height(1)).toBe(80)
+  let sum = 0
+  for (let at = 0; at < 999; at++) sum += after.height(at)
+  expect(after.top(999) - after.top(0)).toBe(sum)
 })
 
 it('releases a row whose unloaded image has a reserved box, and holds one whose image has none', () => {

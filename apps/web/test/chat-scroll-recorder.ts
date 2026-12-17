@@ -100,6 +100,10 @@ export interface AtRest {
   strandedKeys: string[]
   /** Why each stranded row is still mounted, by retain rule ('none': no rule holds it). */
   strandedWhy?: Record<string, number>
+  /** The window's offset table against real rects, 20 sampled rows. */
+  tableMaxError?: number
+  tableWorst?: string | null
+  staleShells?: number
 }
 
 export interface RecorderOptions {

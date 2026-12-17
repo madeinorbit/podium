@@ -902,6 +902,10 @@ async function runOnce(
     const timeline = await call<Timeline>('__chatScroll.recorder.stop()')
     timeline.atRest = atRest
     if (atRest) Object.assign(outcome, { atRest })
+    // POD-9017: numbers the summary aggregates across runs.
+    if (atRest)
+      for (const key of ['strandedRich', 'tableMaxError', 'staleShells'] as const)
+        if (typeof atRest[key] === 'number') outcome[key] = atRest[key]
     // POD-9017: shells that came back rich at another height.
     const remounts = scenario.selfCheck
       ? null

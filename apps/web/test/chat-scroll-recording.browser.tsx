@@ -17,6 +17,7 @@ import { type JSX, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { attachWorklistPool } from '../src/app/store-worklist-pool'
 import { ChatView } from '../src/features/chat/ChatView'
+import { transcriptGeometry } from '../src/features/chat/TranscriptWindow'
 import { createRecorder, type Recorder } from './chat-scroll-recorder'
 import { generateTranscript, seededRandom } from './chat-scroll-transcript'
 import { createHeaderFixture } from './header-fixture'
@@ -175,6 +176,36 @@ const remountLog = (() => {
     },
   }
 })()
+
+/** The window's offset table against real rects, for 20 rows spread over the
+ *  loaded transcript (POD-9017): the largest disagreement in px. */
+function tableCheck(scroller: HTMLElement) {
+  const layout = transcriptGeometry(scroller)?.read()
+  if (!layout) return null
+  const box = scroller.getBoundingClientRect()
+  const count = layout.keys.length
+  let maxError = 0
+  let worst: string | null = null
+  for (let sample = 0; sample < 20; sample++) {
+    const at = Math.min(count - 1, Math.round((sample * (count - 1)) / 19))
+    const node = layout.node(at)
+    if (!node) continue
+    const rect = node.getBoundingClientRect()
+    const error = Math.max(
+      Math.abs(rect.top - box.top + scroller.scrollTop - layout.top(at)),
+      Math.abs(rect.height - layout.height(at)),
+    )
+    if (error > maxError) {
+      maxError = error
+      worst = layout.keys[at] ?? null
+    }
+  }
+  return {
+    tableMaxError: Math.round(maxError * 100) / 100,
+    tableWorst: worst,
+    staleShells: layout.stale,
+  }
+}
 
 /** Why a rich row far outside the window is still mounted (POD-9017). */
 function retainedBecause(row: HTMLElement): string {
@@ -782,6 +813,7 @@ function installChat() {
           strandedRich: stranded.length,
           strandedKeys: stranded.slice(0, 12),
           strandedWhy,
+          ...tableCheck(scroller),
         }
       },
       remounts: remountLog,
