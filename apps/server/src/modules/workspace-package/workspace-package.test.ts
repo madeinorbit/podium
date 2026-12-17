@@ -23,6 +23,9 @@
  */
 
 import { randomBytes } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import {
@@ -38,7 +41,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { type MessageRow, SessionStore } from '../../store'
-import { tablePlan } from '../../store/workspace-package'
+import type { WorkspaceQueries } from '../../store/executor/sync-drizzle'
+import { tablePlan, WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
 import {
   clonePgTestDatabase,
@@ -49,14 +53,15 @@ import {
 import { useRealMigrationChain } from '../../test-support/pre-migrated-store'
 import { seedMessage } from '../../test-support/seed-message'
 import { storeSql } from '../../test-support/store-sql'
-import { countRows, fillEveryTable } from '../../test-support/workspace-package-fill'
+import { countRows, fillEveryTable, syntheticRows } from '../../test-support/workspace-package-fill'
 import * as events from '../../test-support/workspace-seeds/events'
 import { jobKinds } from '../jobs/kinds'
 import { loadServerJobKinds } from '../jobs/server-kinds'
 import { mailHarness } from '../messages/characterization-support'
+import { DirectoryPackage } from './directory'
 import { exportWorkspace } from './exporter'
 import { type PackageManifest, WorkspacePackageRefusal } from './format'
-import { abortImport, importPackage, readManifest } from './importer'
+import { abortImport, INSERT_BATCH, importPackage, readManifest } from './importer'
 import { MemoryPackage } from './package-io'
 import { AUTOINC_REFERENCES, AUTOINC_TABLES, RESET_COLUMNS } from './tables'
 
@@ -645,4 +650,157 @@ describe('a refused import writes nothing', () => {
     await pkg.writeManifest(new TextEncoder().encode('{"format":"zip"}'))
     await expect(readManifest(pkg)).rejects.toMatchObject({ code: 'format' })
   })
+})
+
+/*
+ * AT SCALE (PODIUM_PACKAGE_SCALE=1, Postgres leg only; minutes, so never in a default run).
+ * A SQLite workspace in a file, exported to a package on disk, imported into Postgres:
+ *   - 2,000,000 rows of one table, imported in the importer's fixed batches with the heap
+ *     flat (a whole-table read would hold the table: hundreds of MB);
+ *   - the reference size of docs/measurements/pod-6959-workspace-upgrade.md (795,151 rows,
+ *     about 1.9 GB of rows), timed: every table filled by the generator and `messages`
+ *     padded up to the reference's rows and bytes (the reference's per-table profile was not
+ *     kept, so its rows sit in one table here).
+ */
+const SCALE = process.env.PODIUM_PACKAGE_SCALE === '1'
+
+/** The heap now, after a full collection where the runtime offers one. */
+function heapNow(): number {
+  ;(globalThis as { Bun?: { gc(force: boolean): void } }).Bun?.gc(true)
+  return process.memoryUsage().heapUsed
+}
+
+async function scaleRun(options: {
+  readonly label: string
+  /** Bulk `messages` rows, or (`total`) as many as bring the workspace to that many rows. */
+  readonly rows: number | { readonly total: number }
+  readonly body: number
+}): Promise<Record<string, number | string>> {
+  const ws = asWorkspaceId('ws_scale')
+  const dir = await mkdtemp(join(tmpdir(), 'pod-9039-scale-'))
+  try {
+    // THE SOURCE: a SQLite file, every table filled, then `messages` in bulk.
+    const source = await SessionStore.open(join(dir, 'source.db'), undefined, {
+      changeCapture: 'whenLogAttaches',
+      workspace: ws,
+    })
+    opened.push(source)
+    const filled = await fillEveryTable(source, { tag: 'base' })
+    expect(Object.fromEntries(filled.failed)).toEqual({})
+    const filledRows = [...filled.rows.values()].reduce((sum, n) => sum + n, 0)
+    const bulk = typeof options.rows === 'number' ? options.rows : options.rows.total - filledRows
+    const plan = tablePlan('messages')
+    const at = (name: string) => plan.columns.findIndex((column) => column.name === name)
+    const body = at('body')
+    const status = at('delivery_status')
+    const padding = 'x'.repeat(options.body)
+    const { queries } = source as unknown as { queries: WorkspaceQueries }
+    const CHUNK = 5000
+    const fillStart = performance.now()
+    for (let start = 0; start < bulk; start += CHUNK) {
+      const n = Math.min(CHUNK, bulk - start)
+      const rows = syntheticRows('messages', n, `s${start}`)
+      for (const row of rows) {
+        row[body] = padding
+        // Delivered mail: no delivery job per row.
+        row[status] = 'confirmed'
+      }
+      await queries.createOrJoinTransaction(async () => {
+        await new WorkspacePackageStatements(queries.db).insert('messages', JSON.stringify(rows))
+        await storeSql(source, 'sqlite').run(sql`DELETE FROM sync_capture`)
+      })
+    }
+    const fillSeconds = (performance.now() - fillStart) / 1000
+
+    // EXPORT, to a package on disk.
+    const workspace = await source.database.workspace(ws)
+    await source.database.workspaceLifecycle.suspend(ws, {
+      kind: 'billing',
+      level: 'suspended',
+      reason: 'export',
+      by: 'test',
+    })
+    const pkg = new DirectoryPackage(join(dir, 'package'))
+    const exportBase = heapNow()
+    let exportPeak = exportBase
+    const exportStart = performance.now()
+    const exported = await exportWorkspace({
+      database: source.database,
+      workspaceId: ws,
+      files: new MemoryBlobStorage().forWorkspace(ws),
+      vault: workspace.vault,
+      writer: pkg,
+      progress: () => {
+        exportPeak = Math.max(exportPeak, process.memoryUsage().heapUsed)
+      },
+    })
+    const exportSeconds = (performance.now() - exportStart) / 1000
+    const packageBytes = exported.manifest.parts.reduce((sum, part) => sum + part.length, 0)
+    const messageRows = exported.manifest.tables.find((t) => t.name === 'messages')?.rows ?? 0
+    const totalRows = exported.manifest.tables.reduce((sum, t) => sum + t.rows, 0)
+    expect(messageRows).toBe(bulk + (filled.rows.get('messages') ?? 0))
+
+    // IMPORT, into Postgres.
+    const target = await openStore('pg', 'ws_boot')
+    const importBase = heapNow()
+    let importPeak = importBase
+    const sample = () => {
+      importPeak = Math.max(importPeak, process.memoryUsage().heapUsed)
+    }
+    const importStart = performance.now()
+    const result = await importPackage({
+      database: target.database,
+      reader: pkg,
+      files: new MemoryBlobStorage().forWorkspace(ws),
+      vaultKey: workspace.vault.exportDataKey(),
+      hooks: { afterPart: sample },
+      progress: sample,
+    })
+    const importSeconds = (performance.now() - importStart) / 1000
+    expect(result.finished).toBe(true)
+    const [stored] = await storeSql(target, 'pg').all<{ n: number | string }>(
+      countRows('messages', ws),
+    )
+    expect(Number(stored?.n)).toBe(messageRows)
+    const MiB = 1024 * 1024
+    const reading = {
+      label: options.label,
+      totalRows,
+      messageRows,
+      packageMiB: Math.round(packageBytes / MiB),
+      parts: exported.manifest.parts.length,
+      fillSeconds: Math.round(fillSeconds * 10) / 10,
+      exportSeconds: Math.round(exportSeconds * 10) / 10,
+      importSeconds: Math.round(importSeconds * 10) / 10,
+      exportHeapGrowthMiB: Math.round((exportPeak - exportBase) / MiB),
+      importHeapGrowthMiB: Math.round((importPeak - importBase) / MiB),
+      insertBatch: INSERT_BATCH,
+    }
+    console.log(`PACKAGE SCALE ${JSON.stringify(reading)}`)
+    // NO WHOLE-TABLE READ: the heap stays within a few parts of where it began, far below the
+    // package's size (each part is at most PART_BYTES; a batch is INSERT_BATCH rows).
+    expect(reading.exportHeapGrowthMiB).toBeLessThan(256)
+    expect(reading.importHeapGrowthMiB).toBeLessThan(256)
+    return reading
+  } finally {
+    for (const store of opened.splice(0).reverse()) await store.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+describe.skipIf(!SCALE || engine !== 'pg')('workspace package at scale', () => {
+  it('imports a 2,000,000-row table in fixed batches, never reading it whole', async () => {
+    const reading = await scaleRun({ label: '2M rows', rows: 2_000_000, body: 16 })
+    expect(reading.messageRows).toBeGreaterThanOrEqual(2_000_000)
+  }, 3_600_000)
+
+  it('times a reference-size SQLite → Postgres import', async () => {
+    // 795,151 rows and about 1.9 GB of rows: the generator's rows, then messages padded so
+    // the rows come to the reference's used bytes.
+    await scaleRun({
+      label: 'reference',
+      rows: { total: 795_151 },
+      body: Math.round((1.9 * 1024 ** 3) / 795_151) - 400,
+    })
+  }, 3_600_000)
 })
