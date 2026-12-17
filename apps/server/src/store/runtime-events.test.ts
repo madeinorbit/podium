@@ -1118,15 +1118,20 @@ describe('durable runtime observation gate', () => {
         type: 'runtimeEvent',
         deliveryId: 'event-generation-jump',
         sessionId,
-        event: stateEvent({
+        // Not an item: a complete item of a jumping generation is stored (POD-9053).
+        event: {
+          t: 'turn',
+          ev: { ev: 'completed', turnEpoch: 2, verdict: 'done' },
           at: new Date(Date.parse(completedAt) + 7_000).toISOString(),
-          seq: 1,
+          provenance: 'bootstrap',
+          cursor: {
+            segmentId: 'future',
+            predecessorSegmentId: 'runtime-segment',
+            components: { seq: 1 },
+          },
           observerGeneration: 5,
           turnEpoch: 2,
-          provenance: 'bootstrap',
-          segmentId: 'future',
-          predecessorSegmentId: 'runtime-segment',
-        }),
+        },
       },
     )
     await eventGenerationJumpCompletion

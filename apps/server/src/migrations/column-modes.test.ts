@@ -68,13 +68,13 @@ const BOOLEAN_COLUMNS = [
   // The stored agent state came from a live report, not replayed history (POD-7757).
   'sessions.agent_state_live',
   'sessions.archived',
-  // The session has stored conversation items (POD-9053).
-  'sessions.has_transcript',
   // The materialized asking flag is maintained by the offer/checkpoint triggers.
   'sessions.asks_user',
   // A session marked as the Concertmaster's own (POD-6951, a1277c5057).
   'sessions.concertmaster',
   'sessions.desired_force',
+  // The session has stored conversation items (POD-9053).
+  'sessions.has_transcript',
   // The server's lock against the prompt-title fallback (POD-7671).
   'sessions.title_locked',
   'subscriptions.deliver_notify',
