@@ -3,7 +3,7 @@ import { parseAnyRef, soleRefToken } from '@podium/protocol'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
 import { LinearGradient } from 'expo-linear-gradient'
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   Image,
   Text as NativeText,
@@ -487,8 +487,46 @@ function Blocks({
   compact?: boolean
 }) {
   const itemId = useId()
+  const refs = useMemo(() => referenceSignature(tokens), [tokens])
   return tokens.map((token, index) => {
     const key = codeBlockIdentity(itemId, index)
+    return token.type === 'space' ? null : (
+      <MarkdownBlock
+        key={key}
+        blockKey={key}
+        token={token}
+        refs={refs}
+        ctx={ctx}
+        compact={compact}
+      />
+    )
+  })
+}
+
+/** Reference definitions decide how a block's links resolve: a block whose
+ *  source and definitions are unchanged draws the same. */
+function referenceSignature(tokens: readonly MarkdownToken[]): string {
+  const links = (tokens as { links?: Record<string, { href?: string; title?: string | null }> })
+    .links
+  if (!links) return ''
+  let signature = ''
+  for (const [label, link] of Object.entries(links))
+    signature += `${label}\u0000${link.href ?? ''}\u0000${link.title ?? ''}\u0001`
+  return signature
+}
+
+interface MarkdownBlockProps {
+  blockKey: string
+  token: MarkdownToken
+  refs: string
+  ctx: RenderContext
+  compact: boolean
+}
+
+/** One top-level block. A text that grows (an answer being written, POD-9050)
+ *  parses again into new tokens, but only blocks whose source changed draw again. */
+const MarkdownBlock = memo(
+  function MarkdownBlock({ blockKey: key, token, ctx, compact }: MarkdownBlockProps) {
     switch (token.type) {
       case 'space':
         return null
@@ -583,8 +621,17 @@ function Blocks({
           </View>
         ) : null
     }
-  })
-}
+  },
+  (before, after) =>
+    before.blockKey === after.blockKey &&
+    before.ctx === after.ctx &&
+    before.compact === after.compact &&
+    before.refs === after.refs &&
+    (before.token === after.token ||
+      (before.token.type === after.token.type &&
+        before.token.raw !== undefined &&
+        before.token.raw === after.token.raw)),
+)
 
 /** Text-only markdown leaves for a note subject inside its single-line label. */
 export function RichMarkdownInline({ text, onRefPress }: RichMarkdownProps) {
