@@ -464,15 +464,6 @@ export async function ensureDeliverCommands(
       // report keeps it from the retry job only, and the menu's clearing asks (POD-8383).
       const heldShellRow = session.agentKind === 'shell' && raw.deliveryOwner !== 'daemon'
       if (raw.failureReportedAt !== null && !heldShellRow) continue
-      if (
-        !opts.retry &&
-        raw.deliveryOwner !== 'daemon' &&
-        raw.deliveryWaitingReason === NOT_ACCEPTING_INPUT_WAIT
-      ) {
-        // ITS AGENT TOOK NO INPUT A MOMENT AGO (POD-9032): it goes again with the retry job, a
-        // minute on, and keeps its place meanwhile: nothing behind it goes first.
-        return undefined
-      }
       const { next, tries } = await triesOf(store, sessionId, 'deliver', raw.id)
       const newest = tries[0]
       if (
@@ -548,8 +539,10 @@ async function createDeliver(
       log.error('a fresh delivery id named an ended command', { id })
       return undefined
     }
-    // It goes now: no longer waiting for a refusal.
-    if (row.deliveryWaitingReason) await store.sync.markQueuedWaiting(row.id, null)
+    // It goes now: no longer waiting for a refusal. An agent that took no input keeps its reason
+    // across the tries (POD-9032): the message reads why it waits until it is typed.
+    if (row.deliveryWaitingReason && row.deliveryWaitingReason !== NOT_ACCEPTING_INPUT_WAIT)
+      await store.sync.markQueuedWaiting(row.id, null)
     return command
   } catch (error) {
     if (!(error instanceof MachineCommandRefusedError)) throw error

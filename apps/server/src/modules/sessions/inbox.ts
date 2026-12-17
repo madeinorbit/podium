@@ -238,11 +238,12 @@ export interface InboxQueuePort {
    */
   markFailureReported(id: string, at: number): Promise<boolean>
   /**
-   * THE AGENT TOOK NO INPUT; THE ROW WAITS FOR ANOTHER TRY (POD-9032). Its machine waited out the
-   * stuck ceiling and typed nothing: the machine's custody lapses (attempts and journal stay, so
-   * the next hand-over is a recovery the daemon answers as a new try), the row reads waiting with
-   * {@link NOT_ACCEPTING_INPUT_WAIT}, and the queued input retry is scheduled. The row keeps its
-   * place: only the retry job hands it over again. One transaction.
+   * THE AGENT TOOK NO INPUT; THE ROW GOES AGAIN (POD-9032). Its machine waited out the stuck
+   * ceiling and typed nothing: the machine's custody lapses (attempts and journal stay, so the
+   * next hand-over is a recovery the daemon answers as a new try), the row reads waiting with
+   * {@link NOT_ACCEPTING_INPUT_WAIT} until it is typed, and the queued input retry is scheduled
+   * as the safety net. One transaction. The caller then asks for the next delivery: the pace of
+   * the tries is the daemon's stuck ceiling, one minute a try, so nothing spins.
    */
   waitForInput(id: string): Promise<void>
 }
@@ -1172,6 +1173,7 @@ export class SessionInbox {
       // own words still fail at once, back into the composer, so nobody waits on a silent row;
       // so does a new session's task, whose spawner must hear at once that it never started.
       await this.deps.queue.waitForInput(row.id)
+      await this.drain(sessionId)
       return
     } else if (event.cause === 'unconfirmed' || !failureCauseKnown(event.cause)) {
       // The daemon may have typed it and could not prove it landed: `unknown`,

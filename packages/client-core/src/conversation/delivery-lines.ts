@@ -41,9 +41,9 @@ export function waitingReasonLine(reason: string, machine: string | undefined): 
       return `${named(machine)} has too much waiting`
     case 'machine-unknown':
       return `${named(machine)} is no longer in this workspace`
-    // POD-9032: the agent did not take input (an error screen, say); tried again shortly.
+    // POD-9032: the agent does not take input (an error screen, say); it is tried every minute.
     case 'not-accepting-input':
-      return 'the agent is not taking input yet; it will be tried again'
+      return 'the agent is not taking input; trying again every minute'
     default:
       return `waiting: ${reason}`
   }

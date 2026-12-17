@@ -534,29 +534,27 @@ describe('a delivery through the machine', () => {
     )
   })
 
-  it('A ROW WHOSE AGENT TOOK NO INPUT (POD-9032) keeps its place and goes again only with the retry job, as a recovery', async () => {
+  it('A ROW WHOSE AGENT TOOK NO INPUT (POD-9032) goes again as a recovery and keeps its waiting reason', async () => {
     const f = await live()
     await f.queue('row-1', 'mail written to wait')
-    await f.queue('row-2', 'behind it')
     const first = await nextDeliverCommand(f.frames, f.sessionId)
     await endDeliver(f.reg, f.machineId, first)
     await deliveriesSettled(f.reg, f.sessionId)
+    // The machine holds it: nothing goes again by itself.
+    expect(await ensureDeliverCommands(f.store, f.sessionId)).toBeUndefined()
     // What the inbox's `waitForInput` does when the daemon reports `not-accepting-input`.
     await f.store.transact(async () => {
       await f.store.sync.lapseQueuedCustody('row-1')
       await f.store.sync.markQueuedWaiting('row-1', NOT_ACCEPTING_INPUT_WAIT)
     })
-    expect(await ensureDeliverCommands(f.store, f.sessionId)).toBeUndefined()
-    await pause(50)
-    expect(deliverCommandsSent(f.frames, f.sessionId)).toHaveLength(1)
-    await ensureDeliverCommands(f.store, f.sessionId, { retry: true })
+    await ensureDeliverCommands(f.store, f.sessionId)
     const again = await nextDeliverCommand(f.frames, f.sessionId, { after: 1 })
     expect(again.id).toBe('deliver:row-1:2')
     expect(deliverBody(again)).toMatchObject({ rowId: 'row-1', recovery: true })
     expect((await f.store.sync.listQueuedMessages(f.sessionId))[0]).toMatchObject({
       id: 'row-1',
       deliveryOwner: 'daemon',
-      deliveryWaitingReason: null,
+      deliveryWaitingReason: NOT_ACCEPTING_INPUT_WAIT,
     })
   })
 
