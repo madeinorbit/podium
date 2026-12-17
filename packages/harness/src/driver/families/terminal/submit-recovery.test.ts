@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   type AcceptSeen,
   createTerminalInjection,
+  INPUT_FLUSH_POLL_MS,
+  INPUT_FLUSH_POLLS,
+  INPUT_HELD_CEILING_MS,
+  type InputHeldNotice,
   SUBMIT_VERIFY_DELAY_MS,
   type TerminalInjectionPorts,
 } from './injection.js'
@@ -390,6 +394,7 @@ describe('a steer typed into a running turn (POD-5855)', () => {
  */
 function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {}) {
   const writes: string[] = []
+  const notices: InputHeldNotice[] = []
   const submitted: string[] = []
   let draft = ''
   let image = 0
@@ -413,6 +418,7 @@ function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {})
       }),
     },
     readInput: async () => draft,
+    inputHeld: (notice) => notices.push(notice),
     foreignWriteCount: () => 0,
     write(bytes) {
       writes.push(bytes)
@@ -434,11 +440,17 @@ function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {})
   }
   const machine = createTerminalInjection(ports)
   const late = { onLateProof: () => {}, onUnrecorded: () => {} }
-  const send = (text: string) =>
-    machine.deliver(text, { origin: 'human', delivery: 'when-ready', ...late })
+  const send = (text: string, turnId?: string) =>
+    machine.deliver(text, {
+      origin: 'human',
+      delivery: 'when-ready',
+      ...late,
+      ...(turnId ? { turnId } : {}),
+    })
   return {
     ports,
     writes,
+    notices,
     submitted,
     machine,
     send,
@@ -513,6 +525,115 @@ describe('the input box before a send (POD-9033)', () => {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
       expect(await second).toMatchObject({ outcome: 'refused', refusal: { reason: 'busy' } })
       expect(run.writes.slice(before)).toEqual(['\r'])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it("waits on somebody's draft, then gives the row up as never typed, saying so once", async () => {
+    vi.useFakeTimers()
+    const run = boxWorld()
+    try {
+      run.pullBack('half typed')
+      expect(await run.send('mail', 'row-1')).toMatchObject({
+        outcome: 'refused',
+        refusal: { reason: 'busy' },
+      })
+      await vi.advanceTimersByTimeAsync(INPUT_HELD_CEILING_MS / 2)
+      expect(await run.send('mail', 'row-1')).toMatchObject({ refusal: { reason: 'busy' } })
+      expect(run.notices).toEqual([
+        { kind: 'waiting', turnId: 'row-1', draftLength: 10, ours: false, waitedMs: 0 },
+      ])
+      await vi.advanceTimersByTimeAsync(INPUT_HELD_CEILING_MS / 2)
+      expect(await run.send('mail', 'row-1')).toEqual({
+        outcome: 'refused',
+        refusal: {
+          reason: 'input_held',
+          cause: 'not-accepting-input',
+          detail: "the agent's input box holds text somebody typed there",
+        },
+      })
+      expect(run.notices.at(-1)).toMatchObject({ kind: 'gave-up', ours: false })
+      // Handed over again later: a new try that waits out its own ceiling.
+      expect(await run.send('mail', 'row-1')).toMatchObject({ refusal: { reason: 'busy' } })
+      expect(run.writes).toEqual([])
+      expect(run.draft()).toBe('half typed')
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('restarts the wait while the draft keeps changing: somebody is typing', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld()
+    try {
+      run.pullBack('h')
+      await run.send('mail', 'row-1')
+      await vi.advanceTimersByTimeAsync(INPUT_HELD_CEILING_MS - 1_000)
+      run.pullBack('he')
+      expect(await run.send('mail', 'row-1')).toMatchObject({ refusal: { reason: 'busy' } })
+      await vi.advanceTimersByTimeAsync(INPUT_HELD_CEILING_MS - 1_000)
+      expect(await run.send('mail', 'row-1')).toMatchObject({ refusal: { reason: 'busy' } })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await run.send('mail', 'row-1')).toMatchObject({ refusal: { reason: 'input_held' } })
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives a row up on its own earlier text that will not submit, naming that', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ swallowFirstEnter: true })
+    try {
+      const first = run.send('stuck text')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
+      await first
+      run.ports.write = (bytes) => {
+        run.writes.push(bytes)
+      }
+      const tries: Promise<unknown>[] = []
+      const tryOnce = async () => {
+        const receipt = run.send('next', 'row-2')
+        tries.push(receipt)
+        await vi.advanceTimersByTimeAsync(INPUT_FLUSH_POLL_MS * INPUT_FLUSH_POLLS)
+        return await receipt
+      }
+      expect(await tryOnce()).toMatchObject({ refusal: { reason: 'busy' } })
+      await vi.advanceTimersByTimeAsync(INPUT_HELD_CEILING_MS)
+      expect(await tryOnce()).toMatchObject({
+        refusal: {
+          reason: 'input_held',
+          cause: 'not-accepting-input',
+          detail: "the agent's input box holds earlier text that would not submit",
+        },
+      })
+      expect(run.notices.map((notice) => [notice.kind, notice.ours])).toEqual([
+        ['waiting', true],
+        ['gave-up', true],
+      ])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('tells its own unsubmitted sends in the box from anything else there', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ swallowFirstEnter: true })
+    try {
+      expect(await run.machine.holdsUnsentSend()).toBe(false)
+      const first = run.send('stuck text')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
+      await first
+      expect(run.draft()).toBe('stuck text')
+      expect(await run.machine.holdsUnsentSend()).toBe(true)
+      run.pullBack('somebody else typed this')
+      expect(await run.machine.holdsUnsentSend()).toBe(false)
+      run.pullBack('')
+      expect(await run.machine.holdsUnsentSend()).toBe(false)
     } finally {
       run.machine.dispose()
       vi.useRealTimers()

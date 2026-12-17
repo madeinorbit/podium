@@ -135,6 +135,30 @@ export const LATE_PROOF_WAIT_MS = 30 * 60_000
  */
 export const INPUT_FLUSH_POLL_MS = 300
 export const INPUT_FLUSH_POLLS = 10
+/**
+ * HOW LONG A SEND WAITS ON A BOX IT MAY NOT TYPE INTO (POD-9033): somebody's
+ * draft, or this machine's own text that will not submit. The row waits
+ * `busy` until the box has held the same text this long, then is refused
+ * `input_held` with `not-accepting-input`: never typed, so the server may hand
+ * it over again (POD-9032), and each try waits out its own ceiling, which
+ * paces them. A draft that changes restarts the wait: somebody is typing.
+ * The delivery queue's stuck ceiling, on purpose.
+ */
+export const INPUT_HELD_CEILING_MS = 60_000
+/** Rows remembered as waiting on the box; the oldest is forgotten past this. */
+const INPUT_HELD_ROWS = 64
+
+/** What a send says about a box it would not type into (POD-9033), for the log. */
+export interface InputHeldNotice {
+  /** `waiting` once per row and draft; `gave-up` when the row is refused. */
+  kind: 'waiting' | 'gave-up'
+  turnId: string | undefined
+  /** How much text is in the box. Never the text: it may be a person's. */
+  draftLength: number
+  /** The box held this machine's own unconfirmed sends, which did not submit. */
+  ours: boolean
+  waitedMs: number
+}
 /** Unconfirmed sends remembered as possibly still sitting in the box. */
 const UNSUBMITTED_MEMORY = 16
 
@@ -303,6 +327,8 @@ export interface TerminalInjectionPorts {
   phase(): string | undefined
   /** Fresh input-box evidence; undefined means no identifiable input box. */
   readInput?(): Promise<string | undefined>
+  /** A send waits on, or gave up on, a box holding text (POD-9033). */
+  inputHeld?(notice: InputHeldNotice): void
   /** Foreign writes while the host owns the writer lease; undefined otherwise. */
   foreignWriteCount?(): number | undefined
   /** When the PTY last produced output — the drain's quiet detector. */
@@ -452,6 +478,9 @@ export interface TerminalInjectionMachine {
   interrupt(): void
   /** Open queue depth, for `snapshot()` and diagnostics. */
   queueDepth(): number
+  /** Whether the input box holds sends this machine typed that never
+   *  submitted (POD-9033): what a stop would throw away. */
+  holdsUnsentSend(): Promise<boolean>
   /** Stop every timer and report then discard queued turns (session teardown). */
   dispose(): void
 }
@@ -559,45 +588,94 @@ export function createTerminalInjection(
     return compact(bodies.join('')).length > 0 && compact(rest) === compact(typed)
   }
 
-  /**
-   * THE BOX BEFORE A SEND (POD-9033): `true` when it is empty, or held only
-   * this machine's own unconfirmed sends and their Enter emptied it; `false`
-   * when it holds anything else, or does not empty — never type on top of it.
-   * Hidden pasted text counts as ours only when it is the last thing typed and
-   * no other writer touched the terminal since. Without input evidence the
-   * existing path stands.
-   */
-  async function flushInputBox(): Promise<boolean> {
-    if (!ports.readInput) return true
-    const draft = await readInput()
-    if (draft === undefined || draft.trim() === '') return true
+  /** Whether this box text is this machine's own unconfirmed sends, alone or
+   *  a run of them in typing order. Hidden pasted text counts only as the last
+   *  thing typed, with no other writer at the terminal since. */
+  function ownUnsent(draft: string): boolean {
     const last = unsubmitted.at(-1)
-    const hiddenPaste = /\[Pasted text #\d+/.test(draft)
-    const ours = hiddenPaste
-      ? last !== undefined &&
+    if (/\[Pasted text #\d+/.test(draft)) {
+      return (
+        last !== undefined &&
         last.foreignWrites !== undefined &&
         last.foreignWrites === ports.foreignWriteCount?.() &&
         retainedBodies(draft, [last.body])
-      : unsubmitted.some((_, first) =>
-          unsubmitted.some(
-            (__, end) =>
-              end >= first &&
-              retainedBodies(
-                draft,
-                unsubmitted.slice(first, end + 1).map((entry) => entry.body),
-              ),
+      )
+    }
+    return unsubmitted.some((_, first) =>
+      unsubmitted.some(
+        (__, end) =>
+          end >= first &&
+          retainedBodies(
+            draft,
+            unsubmitted.slice(first, end + 1).map((entry) => entry.body),
           ),
-        )
-    if (!ours) return false
+      ),
+    )
+  }
+
+  /**
+   * THE BOX BEFORE A SEND (POD-9033): `undefined` when it is empty, or held
+   * only this machine's own unconfirmed sends and their Enter emptied it;
+   * otherwise the text it holds — never type on top of it. Without input
+   * evidence the existing path stands.
+   */
+  async function flushInputBox(): Promise<{ draft: string; ours: boolean } | undefined> {
+    if (!ports.readInput) return undefined
+    const draft = await readInput()
+    if (draft === undefined || draft.trim() === '') return undefined
+    if (!ownUnsent(draft)) return { draft, ours: false }
     ports.write('\r', 'message')
     for (let poll = 0; poll < INPUT_FLUSH_POLLS; poll++) {
       await sleep(INPUT_FLUSH_POLL_MS)
-      if (!ports.running()) return false
+      if (!ports.running()) break
       const after = await readInput()
-      if (after === undefined) return false
-      if (after.trim() === '') return true
+      if (after === undefined) break
+      if (after.trim() === '') return undefined
     }
-    return false
+    return { draft, ours: true }
+  }
+
+  /** Rows waiting on the box, by turn id: the text they saw, and since when. */
+  const heldRows = new Map<string, { draft: string; since: number }>()
+
+  /** The answer for a send the box would not take: wait, or past the ceiling give up. */
+  function holdOnInput(
+    held: { draft: string; ours: boolean },
+    turnId: string | undefined,
+  ): TurnReceipt {
+    const key = turnId ?? ''
+    const now = ports.now()
+    const seen = heldRows.get(key)
+    const row = seen?.draft === held.draft ? seen : { draft: held.draft, since: now }
+    heldRows.delete(key)
+    heldRows.set(key, row)
+    if (heldRows.size > INPUT_HELD_ROWS) heldRows.delete(heldRows.keys().next().value as string)
+    const notice = {
+      turnId,
+      draftLength: held.draft.length,
+      ours: held.ours,
+      waitedMs: now - row.since,
+    }
+    if (row !== seen) ports.inputHeld?.({ kind: 'waiting', ...notice })
+    if (notice.waitedMs < INPUT_HELD_CEILING_MS) {
+      return {
+        outcome: 'refused',
+        refusal: { reason: 'busy', detail: 'the input box holds text that was not submitted' },
+      }
+    }
+    // A later hand-over of the same row is a new try with its own wait.
+    heldRows.delete(key)
+    ports.inputHeld?.({ kind: 'gave-up', ...notice })
+    return {
+      outcome: 'refused',
+      refusal: {
+        reason: 'input_held',
+        cause: 'not-accepting-input',
+        detail: held.ours
+          ? "the agent's input box holds earlier text that would not submit"
+          : "the agent's input box holds text somebody typed there",
+      },
+    }
   }
 
   /**
@@ -730,11 +808,10 @@ export function createTerminalInjection(
     // BEFORE ANY WATCH IS ARMED: the Enter for text already in the box makes
     // a prompt entry, which is those sends', never this one's (POD-9033).
     // Synchronous without input evidence: the paste goes out as before.
-    if (ports.readInput && !(await flushInputBox())) {
-      return {
-        outcome: 'refused',
-        refusal: { reason: 'busy', detail: 'the input box holds text that was not submitted' },
-      }
+    if (ports.readInput) {
+      const held = await flushInputBox()
+      if (held) return holdOnInput(held, options.turnId)
+      heldRows.clear()
     }
     if (options.signal?.aborted || !ports.running()) {
       return { outcome: 'refused', refusal: { reason: 'not_running' } }
@@ -1107,6 +1184,11 @@ export function createTerminalInjection(
       ports.write(interrupt.bytes, 'control')
     },
     queueDepth: () => queue.length,
+    async holdsUnsentSend() {
+      if (!ports.readInput || unsubmitted.length === 0) return false
+      const draft = await readInput()
+      return draft !== undefined && draft.trim() !== '' && ownUnsent(draft)
+    },
     dispose() {
       if (disposed) return
       for (const close of [...heldWatches]) close()

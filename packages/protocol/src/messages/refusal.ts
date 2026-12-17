@@ -27,6 +27,9 @@ export const RefusalReason = z.enum([
   // (POD-6397) and that turn had already ended: nothing was stopped, and the
   // turn running now, if any, was not touched.
   'turn_ended',
+  // APPENDED, last for the same arithmetic. The terminal's input box held
+  // text Podium may not send for the whole wait (POD-9033): nothing was typed.
+  'input_held',
 ])
 export type RefusalReason = z.infer<typeof RefusalReason>
 

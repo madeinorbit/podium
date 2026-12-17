@@ -2392,7 +2392,7 @@ export async function createDaemonHostRuntime(args: {
         }),
         endProcess: (sessionId) => endSessionProcess(ctx, sessionId),
         inputHeld: async (sessionId) =>
-          ((await ctx.observers.readInput(sessionId)) ?? '').trim() !== '',
+          (await terminalRuntime?.holdsUnsentSend(sessionId)) ?? false,
         ...(clientTerminals ? { clientTerminals } : {}),
       })
       ctx.hibernation = hibernation

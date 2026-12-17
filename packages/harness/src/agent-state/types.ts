@@ -190,8 +190,12 @@ export interface AgentStateProvider {
    * Classify one rendered terminal screen. This is event-driven: the daemon
    * invokes it after changed PTY output, never on a timer. A provider may omit
    * it when its state is fully represented by hooks or another observer.
+   *
+   * `dimless` reads the same screen with dim cells blanked, row for row: a
+   * provider that must tell drawn hints (Claude's prompt suggestions) from
+   * typed text asks for it (POD-9033).
    */
-  screen?(lines: readonly string[]): AgentScreenObservation
+  screen?(lines: readonly string[], dimless?: () => readonly string[]): AgentScreenObservation
   /**
    * Events to seed state at spawn, once the CLI is up. Needed because some
    * harnesses emit nothing at interactive boot (Claude Code fires no SessionStart

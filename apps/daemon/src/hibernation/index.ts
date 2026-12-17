@@ -60,10 +60,12 @@ export interface HibernationDeps {
   /** End the session's process; true once it is confirmed gone. */
   readonly endProcess: (sessionId: SessionId) => Promise<boolean>
   /**
-   * The session's input box holds text nobody submitted (POD-9033). Ending the
-   * process would discard it: flatblock, 2026-12-12, 28 messages typed into a
-   * session that was then stopped with them still in its box. Such a session
-   * is not parked. Absent: no input evidence, as before.
+   * The session's input box holds sends this daemon typed that never submitted
+   * (POD-9033). Ending the process would discard them: flatblock, 2026-12-12,
+   * 28 messages typed into a session that was then stopped with them still in
+   * its box. Such a session is not parked. Anything else in the box, a
+   * person's draft or a prompt suggestion, does not hold it. Absent: no input
+   * evidence, as before.
    */
   readonly inputHeld?: (sessionId: SessionId) => Promise<boolean>
   readonly clientTerminals?: {
@@ -220,7 +222,9 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
     readyToPark: (sessionIds) => readiness.ready(sessionIds),
     park: async (sessionId, because, detail) => {
       if (await deps.inputHeld?.(sessionId).catch(() => false)) {
-        log.info('not parking a session: its input box holds unsent text', { sessionId })
+        log.info('not parking a session: its input box holds sends never submitted', {
+          sessionId,
+        })
         return false
       }
       return await act(sessionId, endOf('parked', because, detail))

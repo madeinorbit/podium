@@ -81,8 +81,7 @@ const AUTO_MODE_QUESTIONS = [
 ] as const
 /** Its accept rows. A menu row is a line of its own, which is what keeps a
  *  transcript that merely quotes the labels from matching. */
-const AUTO_MODE_ACCEPT_ROW =
-  /^(?:❯ )?(?:\d+\. )?Yes, set auto mode as my default permission mode$/
+const AUTO_MODE_ACCEPT_ROW = /^(?:❯ )?(?:\d+\. )?Yes, set auto mode as my default permission mode$/
 const AUTO_MODE_ACCEPT_ROW_LEGACY = /^(?:❯ )?(?:\d+\. )?Set it up$/
 
 function plainScreen(lines: readonly string[]): string {
@@ -163,20 +162,54 @@ function turnRunningVisible(visibleLines: readonly string[]): boolean {
  * screen's last two full-width rules, the first starting with the "❯" prompt
  * mark, wrapped rows indented under it. Anything else between those rules — a
  * dialog, a menu — is not a box. Its empty-box hint is not a draft.
+ *
+ * NOR IS A PROMPT SUGGESTION (POD-9033). With suggestions on (the live flag
+ * `tengu_prompt_suggestion`), 2.1.351 draws a predicted next prompt in the
+ * empty box after a turn, in dim cells, and draws it again when a draft is
+ * erased; read as plain text it is a draft nobody typed. Measured
+ * (docs/measurements/pod-9033-input-box): every cell of it is dim but the
+ * first, which carries Claude's own inverse cursor, and the same holds for the
+ * 'Try "…"' hint. So when the reader can see which cells are dim, a box whose
+ * only undimmed character is the first one is empty. One typed character with
+ * a dim completion after it reads as empty too; nothing longer does.
  */
 const INPUT_BOX_RULE = /^─{8,}/u
 const INPUT_PROMPT_ROW = /^❯(?: |$)/u
 const INPUT_PLACEHOLDER_PREFIXES = ['Try "'] as const
 
-function inputDraftVisible(visibleLines: readonly string[]): string | undefined {
-  const bottom = visibleLines.findLastIndex((line) => INPUT_BOX_RULE.test(line))
-  const top = visibleLines.findLastIndex((line, i) => i < bottom && INPUT_BOX_RULE.test(line))
+const screenRow = (line: string): string => line.replace(/\s+/g, ' ').trim()
+
+function inputDraftVisible(
+  lines: readonly string[],
+  dimless?: () => readonly string[],
+): string | undefined {
+  // Rows with text, each with its place on the screen: the dim-blanked screen
+  // is read at the same rows, where a ghost-only row is blank.
+  const rows = lines.flatMap((line, index) => {
+    const text = screenRow(line)
+    return text ? [{ index, text }] : []
+  })
+  const bottom = rows.findLastIndex((row) => INPUT_BOX_RULE.test(row.text))
+  const top = rows.findLastIndex((row, i) => i < bottom && INPUT_BOX_RULE.test(row.text))
   if (top === -1 || bottom - top < 2) return undefined
-  const [promptRow = '', ...wrapped] = visibleLines.slice(top + 1, bottom)
-  if (!INPUT_PROMPT_ROW.test(promptRow)) return undefined
-  const draft = [promptRow.replace(INPUT_PROMPT_ROW, ''), ...wrapped].join('\n').trim()
-  return draft === 'Press up to edit queued messages' ||
-    INPUT_PLACEHOLDER_PREFIXES.some((prefix) => draft.startsWith(prefix)) ? '' : draft
+  const box = rows.slice(top + 1, bottom)
+  const draftOf = (texts: readonly string[]): string => {
+    const [promptRow = '', ...wrapped] = texts
+    return [promptRow.replace(INPUT_PROMPT_ROW, ''), ...wrapped].join('\n').trim()
+  }
+  if (!INPUT_PROMPT_ROW.test(box[0]?.text ?? '')) return undefined
+  const draft = draftOf(box.map((row) => row.text))
+  if (
+    draft === 'Press up to edit queued messages' ||
+    INPUT_PLACEHOLDER_PREFIXES.some((prefix) => draft.startsWith(prefix))
+  )
+    return ''
+  if (draft === '' || !dimless) return draft
+  const plain = dimless()
+  const undimmed = draftOf(box.map((row) => screenRow(plain[row.index] ?? '')))
+  const ghost =
+    undimmed === '' || (undimmed.length === 1 && draft.length > 1 && draft.startsWith(undimmed))
+  return ghost ? '' : draft
 }
 
 /**
@@ -185,14 +218,17 @@ function inputDraftVisible(visibleLines: readonly string[]): string | undefined 
  * its actions, rather than a generic "permission" word that would turn every
  * Claude dialog into a false positive.
  */
-export function classifyClaudeScreen(lines: readonly string[]): AgentScreenObservation {
+export function classifyClaudeScreen(
+  lines: readonly string[],
+  dimless?: () => readonly string[],
+): AgentScreenObservation {
   const text = plainScreen(lines)
   const visibleLines = screenLines(lines)
   const autoMode = autoModeVisible(text, visibleLines)
   const folderTrust = !autoMode && folderTrustVisible(text, visibleLines)
   const interactionVisible = autoMode || folderTrust
   const transcriptDisabled = visibleLines.some((line) => line.includes(CLAUDE_TRANSCRIPT_DISABLED))
-  const inputDraft = inputDraftVisible(visibleLines)
+  const inputDraft = inputDraftVisible(lines, dimless)
   const events: AgentStateEvent[] = autoMode
     ? [{ kind: 'needs_user', need: 'question', summary: CLAUDE_AUTO_MODE_PROMPT }]
     : folderTrust

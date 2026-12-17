@@ -2231,6 +2231,32 @@ describe('a row handed over again after the agent took no input (POD-9032)', () 
     expect(outcomes(after.emit)).toEqual(['delivered'])
   })
 
+  it('fails an input_held refusal as never typed, and types the row on its next hand-over (POD-9033)', async () => {
+    const f = fixture()
+    f.idle()
+    const detail = "the agent's input box holds text somebody typed there"
+    f.send.mockImplementationOnce(
+      async () =>
+        ({
+          outcome: 'refused',
+          refusal: { reason: 'input_held', cause: 'not-accepting-input', detail },
+        }) as never,
+    )
+    await f.handle.send({ rowId: 'mail-3', text: 'from the coordinator' }, options)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(outcomes(f.emit)).toEqual(['failed/not-accepting-input'])
+    expect(f.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 'mail-3', reason: detail, cause: 'not-accepting-input' }),
+    )
+    await f.handle.send(
+      { rowId: 'mail-3', text: 'from the coordinator', deliveryRecovery: true },
+      options,
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send).toHaveBeenCalledTimes(2)
+    expect(outcomes(f.emit)).toEqual(['failed/not-accepting-input', 'delivered'])
+  })
+
   it('never types a re-handed row again once its typing had started', async () => {
     const failed = {
       t: 'delivery',

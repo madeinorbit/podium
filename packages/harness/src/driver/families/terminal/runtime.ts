@@ -625,6 +625,9 @@ export interface TerminalRuntime {
   bindings(): readonly RuntimeSessionBinding[]
   /** Is this session behind the contract right now? The flag-off fast path. */
   has(sessionId: SessionId): boolean
+  /** Whether the session's input box holds sends this daemon typed that never
+   *  submitted (POD-9033): parking it would throw them away. */
+  holdsUnsentSend(sessionId: SessionId): Promise<boolean>
   /** Refresh the handed terminal — reattach hands one, steal/park replaces it —
    *  without a lookup. A parked or missing terminal reads as detached. */
   setTerminal(sessionId: SessionId, terminal: TerminalTransport | undefined): void
@@ -2521,6 +2524,13 @@ export function createTerminalRuntime(
         live: () => session.live && session.alive && terminalFor(session) !== undefined,
         phase: () => host.trackedState(session.sessionId)?.phase,
         ...(host.readInput ? { readInput: () => host.readInput!(session.sessionId) } : {}),
+        inputHeld: (notice) =>
+          log[notice.kind === 'gave-up' ? 'warn' : 'info'](
+            notice.kind === 'gave-up'
+              ? 'a send gave up on an input box holding text; not typed'
+              : 'a send waits: the input box holds text',
+            { sessionId: session.sessionId, ...notice },
+          ),
         foreignWriteCount: () =>
           host.foreignWrites?.orderTrustworthy(session.sessionId)
             ? host.foreignWrites.count(session.sessionId)
@@ -3593,6 +3603,8 @@ export function createTerminalRuntime(
     handleFor: (sessionId) => slots.get(sessionId),
     bindings: () => slots.handles().map((handle) => handle.binding),
     has: (sessionId) => sessions.has(sessionId),
+    holdsUnsentSend: async (sessionId) =>
+      (await sessions.get(sessionId)?.injection.holdsUnsentSend()) ?? false,
     setTerminal: (sessionId, terminal) => {
       const session = sessions.get(sessionId)
       if (session && !session.disposed) session.terminal = terminal

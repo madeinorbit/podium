@@ -197,7 +197,17 @@ describe('Claude turn-running screen rule [POD-4633]', () => {
     '  ⏸ manual mode on',
   ]
   // Streaming text: no spinner row, the footer hint says it.
-  const STREAMING = [...HEADER, PROMPT, '● 1', '  2', '  3', RULE, '❯ ', RULE, '  ⏸ manual mode on · esc to interrupt · ← 3 agents']
+  const STREAMING = [
+    ...HEADER,
+    PROMPT,
+    '● 1',
+    '  2',
+    '  3',
+    RULE,
+    '❯ ',
+    RULE,
+    '  ⏸ manual mode on · esc to interrupt · ← 3 agents',
+  ]
   // Esc after output: Claude prints the interrupt row and goes back to its prompt.
   const INTERRUPTED = [
     ...HEADER,
@@ -248,8 +258,13 @@ describe('Claude turn-running screen rule [POD-4633]', () => {
     expect(classifyClaudeScreen(THINKING).inputDraft).toBe('')
     expect(classifyClaudeScreen(INTERRUPTED).inputDraft).toBe('')
     expect(classifyClaudeScreen(FINISHED).inputDraft).toBe('')
-    expect(classifyClaudeScreen([...HEADER, RULE, '❯ Press up to edit queued messages', RULE]).inputDraft).toBe('')
-    expect(classifyClaudeScreen([...HEADER, RULE, '❯ [Pasted text #1 +3 lines]', RULE]).inputDraft).toBe('[Pasted text #1 +3 lines]')
+    expect(
+      classifyClaudeScreen([...HEADER, RULE, '❯ Press up to edit queued messages', RULE])
+        .inputDraft,
+    ).toBe('')
+    expect(
+      classifyClaudeScreen([...HEADER, RULE, '❯ [Pasted text #1 +3 lines]', RULE]).inputDraft,
+    ).toBe('[Pasted text #1 +3 lines]')
     // A prompt wrapped over two rows, the second indented under the first.
     const wrapped = [
       ...HEADER,
@@ -264,11 +279,47 @@ describe('Claude turn-running screen rule [POD-4633]', () => {
     )
   })
 
+  /**
+   * A prompt suggestion is not a draft (POD-9033). Measured on 2.1.351 with
+   * suggestions on (docs/measurements/pod-9033-input-box): after a turn the
+   * box shows a predicted prompt in dim cells, all but the first, which holds
+   * Claude's inverse cursor. The daemon passes the same rows with dim cells
+   * blanked; read as plain text the suggestion was a draft nobody typed.
+   */
+  it('reads a prompt suggestion or hint drawn in dim cells as an empty box', () => {
+    const footer = '  ? for shortcuts'
+    const screen = (row: string) => [...HEADER, '', RULE, row, RULE, footer]
+    const suggested = screen('❯ fake answer 7')
+    const dimless = () => screen('❯ f')
+    expect(classifyClaudeScreen(suggested).inputDraft).toBe('fake answer 7')
+    expect(classifyClaudeScreen(suggested, dimless).inputDraft).toBe('')
+    // A dim-only row above the box reads blank there and does not shift it.
+    const tipped = [...HEADER, '  Tip: a dim hint row', RULE, '❯ fake answer 7', RULE, footer]
+    expect(
+      classifyClaudeScreen(tipped, () => [...HEADER, '', RULE, '❯ f', RULE, footer]).inputDraft,
+    ).toBe('')
+    expect(classifyClaudeScreen(screen('❯ suggested'), () => screen('❯')).inputDraft).toBe('')
+    // Typed text is never dim.
+    const typed = screen('❯ half typed words')
+    expect(classifyClaudeScreen(typed, () => typed).inputDraft).toBe('half typed words')
+    expect(classifyClaudeScreen(screen('❯ f'), () => screen('❯ f')).inputDraft).toBe('f')
+    // A typed prefix with a dim completion behind it stays a draft.
+    expect(classifyClaudeScreen(screen('❯ /help'), () => screen('❯ /hel')).inputDraft).toBe('/help')
+  })
+
   it('reads no input box where none is drawn', () => {
     // Claude's Rewind menu replaces the box; a menu is not a draft.
-    const rewindMenu = [...HEADER, '▔'.repeat(120), '   Rewind', '   Nothing to rewind to yet.', '   Esc to cancel']
+    const rewindMenu = [
+      ...HEADER,
+      '▔'.repeat(120),
+      '   Rewind',
+      '   Nothing to rewind to yet.',
+      '   Esc to cancel',
+    ]
     expect(classifyClaudeScreen(rewindMenu).inputDraft).toBeUndefined()
     // Between two rules, but not Claude's prompt row.
-    expect(classifyClaudeScreen([...HEADER, RULE, ' Accessing workspace:', RULE]).inputDraft).toBeUndefined()
+    expect(
+      classifyClaudeScreen([...HEADER, RULE, ' Accessing workspace:', RULE]).inputDraft,
+    ).toBeUndefined()
   })
 })

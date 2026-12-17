@@ -587,6 +587,7 @@ const REFUSAL_REASONS: ReadonlySet<string> = new Set<string>([
   'no_archive_yet',
   'invalid_value',
   'turn_ended',
+  'input_held',
 ])
 
 /**

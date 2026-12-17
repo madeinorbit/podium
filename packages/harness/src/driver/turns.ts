@@ -422,6 +422,14 @@ export type RefusalReason =
    * a late or replayed interrupt never reaches the next turn.
    */
   | 'turn_ended'
+  /**
+   * THE INPUT BOX HELD TEXT PODIUM MAY NOT SEND (POD-9033): somebody's draft in
+   * the terminal, or the program's own text that would not submit, for longer
+   * than a send waits on it. Nothing was typed, and nothing typed there was
+   * touched. Carries `not-accepting-input`, so the row is never-typed and may
+   * be tried again later.
+   */
+  | 'input_held'
 
 export interface Refusal {
   reason: RefusalReason
