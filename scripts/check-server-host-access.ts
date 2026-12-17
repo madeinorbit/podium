@@ -20,6 +20,10 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Builds, signs, publishes and installs the server software.',
   },
   { path: 'modules/server-transfer/', reason: 'Snapshots and moves the server installation.' },
+  {
+    path: 'modules/workspace-package/directory.ts',
+    reason: 'Reads and writes a workspace package as a folder of parts (POD-9039 development CLI).',
+  },
   { path: 'static-web.ts', reason: 'Serves the installed web bundle from disk.' },
   { path: 'web-bundle-stamp.ts', reason: 'Verifies the installed web bundle and build stamp.' },
   {

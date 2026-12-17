@@ -50,6 +50,26 @@ export const provisionWorkspaceFeed = preparedGlobal((db, t) =>
 )
 
 /**
+ * The feed row of a workspace an import begins (POD-9039): as {@link provisionWorkspaceFeed}, born
+ * suspended (its `importing` suspension is written in the same transaction), so not one write but
+ * the importer's system writes ever runs on it.
+ */
+export const provisionImportingFeed = preparedGlobal((db, t) =>
+  db
+    .insert((t as unknown as StoreTables).syncFeed)
+    .values({
+      workspaceId: sql.placeholder('workspaceId'),
+      feedId: sql.placeholder('feedId'),
+      epoch: sql.placeholder('epoch'),
+      mintedAt: sql.placeholder('mintedAt'),
+      headSeq: 0,
+      floorSeq: 1,
+      suspendedLevel: 'suspended',
+    })
+    .prepare(),
+)
+
+/**
  * A workspace's feed identity, read by id on the fleet handle (POD-7766): a workspace exists
  * when it has this row, which provisioning writes with the identity. The Sync process asks it
  * before it composes anything for a workspace a socket names.

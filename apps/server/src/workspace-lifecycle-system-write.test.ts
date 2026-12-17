@@ -25,6 +25,8 @@ const SYSTEM_WRITE_IMPORTERS: Record<string, string> = {
     'Membership catch-up must revoke access and erase personal data during suspension (POD-8499)',
   'apps/server/src/modules/usage/measure-job.ts':
     'usage.measure must commit install-owned accounting while its workspace is suspended; blob listing and row estimation stay outside the transaction (POD-8505)',
+  'apps/server/src/modules/workspace-package/importer.ts':
+    "an import's abort purges a workspace it wrote at level 'deleting' with the purge's batches (POD-9039); its other writes go through the lifecycle's own import steps",
   'apps/server/src/modules/workspace-purge/purge-job.ts':
     "workspace.purge deletes a workspace at level 'deleting': its batches, its vault step and its last transaction are system writes, run by the purge job only (POD-8495)",
   'apps/server/src/workspace-lifecycle.test.ts':

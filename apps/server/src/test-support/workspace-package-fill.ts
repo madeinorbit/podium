@@ -1,0 +1,179 @@
+/**
+ * EVERY TABLE A WORKSPACE PACKAGE CARRIES, FILLED (POD-9039 test generator).
+ *
+ * `fillEveryTable` writes synthetic rows into every table `exportedTables()` names, for one
+ * workspace, through the package's own insert statement (`store/workspace-package.ts`). Values
+ * come from each table's column plan, with each Postgres CHECK of the form `col IN (...)`,
+ * `BETWEEN`, `> 0` or `= 1` honoured and a few rows shaped by hand (`OVERRIDES`). Self-references
+ * point at the table's first row; columns naming an auto-numbered id point at the first id of
+ * their table, so the importer's shift is exercised.
+ *
+ * It FAILS BY NAME when a table cannot be filled or stays empty: a new workspace table is either
+ * filled by this generator or the round-trip tests say which one is not.
+ */
+
+import { type SQL, sql } from 'drizzle-orm'
+import { getTableConfig } from 'drizzle-orm/pg-core'
+import { type Carried, encodeValue } from '../modules/workspace-package/format'
+import {
+  AUTOINC_REFERENCES,
+  AUTOINC_TABLES,
+  exportedTables,
+} from '../modules/workspace-package/tables'
+import type { SessionStore } from '../store'
+import type { WorkspaceQueries } from '../store/executor/sync-drizzle'
+import { pgTableNamed, tablePlan, WorkspacePackageStatements } from '../store/workspace-package'
+
+/** The first auto-numbered id the generator writes in each table. */
+export const FIRST_ID = 1000
+const BASE_MS = Date.UTC(2026, 10, 1)
+
+/** Values a CHECK forces on a column: the first value it allows. */
+function checkedValues(table: string): Map<string, Carried> {
+  const forced = new Map<string, Carried>()
+  for (const check of getTableConfig(pgTableNamed(table)).checks) {
+    const text = sqlText(check.value)
+    for (const match of text.matchAll(/"?(\w+)"?\s+IN\s*\(\s*'([^']*)'/g)) {
+      const [, column, value] = match
+      if (column !== undefined && !forced.has(column)) forced.set(column, value ?? '')
+    }
+    for (const match of text.matchAll(/"?(\w+)"?\s+BETWEEN\s+(-?\d+)/g)) {
+      const [, column, low] = match
+      if (column !== undefined) forced.set(column, Number(low))
+    }
+    for (const match of text.matchAll(/"?(\w+)"?\s*(>|=)\s*(\d+)(?!\d)/g)) {
+      const [, column, op, n] = match
+      if (column !== undefined && !forced.has(column)) {
+        forced.set(column, op === '>' ? Number(n) + 1 : Number(n))
+      }
+    }
+  }
+  return forced
+}
+
+/** The text of a drizzle SQL template (its literal chunks). */
+function sqlText(value: SQL): string {
+  return value.queryChunks
+    .map((chunk) => {
+      const c = chunk as { value?: unknown }
+      return Array.isArray(c.value) ? c.value.join('') : typeof c.value === 'string' ? c.value : ''
+    })
+    .join('')
+}
+
+/** Rows shaped by hand: what a column's type and checks cannot tell. */
+const OVERRIDES: Readonly<Record<string, (i: number) => Readonly<Record<string, Carried>>>> = {
+  machines: () => ({ credential_kind: 'bearer-hash', token_hash: 'hash', public_key: null }),
+  accounts: () => ({ credential: '' }),
+  workspace_secrets: (i) => ({ value: `vault:v1:sealed-${i}` }),
+  steward_state: (i) => (i === 0 ? { key: 'cursor', value: String(FIRST_ID) } : {}),
+  sessions: () => ({ created_by_on_behalf_of: null }),
+  settings_audit_events: () => ({ on_behalf_of: null }),
+}
+
+/** One synthetic value of a column for row `i`. */
+function syntheticValue(
+  table: string,
+  carrier: string,
+  column: string,
+  i: number,
+  tag: string,
+): Carried {
+  switch (carrier) {
+    case 'int':
+      return FIRST_ID + i
+    case 'real':
+      return 1.5 + i
+    case 'bool':
+      return i % 2 === 0
+    case 'json':
+      return JSON.stringify({ n: i, table, tag })
+    case 'time':
+      return new Date(BASE_MS + i * 1000).toISOString()
+    case 'ms':
+      return BASE_MS + i * 1000
+    case 'bytes':
+      return encodeValue('bytes', new Uint8Array([i % 256, 255]))
+    default:
+      return column.endsWith('_json') ? JSON.stringify({ n: i, tag }) : `${column}-${tag}-${i}`
+  }
+}
+
+/** The synthetic rows of `table`, carried, in its column order. */
+export function syntheticRows(table: string, count: number, tag = 'a'): Carried[][] {
+  const plan = tablePlan(table)
+  const forced = checkedValues(table)
+  const rows: Carried[][] = []
+  for (let i = 0; i < count; i++) {
+    const shaped = OVERRIDES[table]?.(i) ?? {}
+    rows.push(
+      plan.columns.map((column) => {
+        if (column.name in shaped) return shaped[column.name] ?? null
+        if (column.name === 'id' && (AUTOINC_TABLES as readonly string[]).includes(table)) {
+          return FIRST_ID + i
+        }
+        const reference = AUTOINC_REFERENCES.find(
+          (ref) => ref.table === table && ref.column === column.name && ref.where === undefined,
+        )
+        if (reference !== undefined) return FIRST_ID
+        const value = forced.get(column.name)
+        if (value !== undefined) return value
+        return syntheticValue(table, column.carrier, column.name, i, tag)
+      }),
+    )
+  }
+  return rows
+}
+
+/** What the generator wrote: rows per table, and the tables it could not fill, with why. */
+export interface Filled {
+  readonly rows: ReadonlyMap<string, number>
+  readonly failed: ReadonlyMap<string, string>
+}
+
+/**
+ * Fill every exported table of `store`'s workspace with `count` rows (one, for a table whose
+ * key or checks admit only one). Each table in a transaction of its own.
+ */
+export async function fillEveryTable(
+  store: SessionStore,
+  options: { readonly count?: number; readonly tag?: string } = {},
+): Promise<Filled> {
+  const count = options.count ?? 3
+  const { queries } = store as unknown as { queries: WorkspaceQueries }
+  const rows = new Map<string, number>()
+  const failed = new Map<string, string>()
+  for (const table of exportedTables()) {
+    let error: unknown
+    for (const n of [count, 1]) {
+      try {
+        await queries.createOrJoinTransaction(async () => {
+          const statements = new WorkspacePackageStatements(queries.db)
+          const written = syntheticRows(table, n, options.tag)
+          await statements.insert(table, JSON.stringify(written))
+          const plan = tablePlan(table)
+          for (const column of plan.selfReferences) {
+            if (n < 2) continue
+            const at = plan.columns.findIndex((c) => c.name === plan.key[0])
+            const refs = written.slice(1).map((row) => [row[at] ?? null, written[0]?.[at] ?? null])
+            await statements.setSelfReferences(`${table}.${column}`, JSON.stringify(refs))
+          }
+        })
+        rows.set(table, n)
+        error = undefined
+        break
+      } catch (thrown) {
+        error = thrown
+      }
+    }
+    if (error !== undefined) {
+      failed.set(table, error instanceof Error ? error.message.slice(0, 300) : String(error))
+    }
+  }
+  return { rows, failed }
+}
+
+/** The row count of `workspace` in `table`, by raw SQL. */
+export function countRows(table: string, workspace: string): SQL {
+  return sql`SELECT count(*) AS n FROM ${sql.identifier(table)} WHERE workspace_id = ${workspace}`
+}

@@ -927,6 +927,21 @@ export class StoreDatabase {
   }
 
   /**
+   * ONE CONSISTENT READ OF A WORKSPACE (POD-9039, the workspace package exporter): `read` runs in
+   * one read lease of `workspaceId`, handed the workspace's queries. On Postgres the lease is one
+   * REPEATABLE READ READ ONLY transaction, so every statement sees the same snapshot. On SQLite a
+   * read lease opens no snapshot: the caller holds the server-transfer fence or a suspension that
+   * refuses the workspace's writes, so the file does not change under it.
+   */
+  async readWorkspaceConsistently<T>(
+    workspaceId: WorkspaceId,
+    read: (queries: WorkspaceQueries) => Promise<T>,
+  ): Promise<T> {
+    const queries = workspaceQueries(this.queries, workspaceId)
+    return await this.executor.read(async () => await read(queries), workspaceContext(workspaceId))
+  }
+
+  /**
    * The live holder and owner number of each of `workspaceIds` (POD-8469): one allowlisted
    * fleet read, the ownership re-check's (`live/ownership-recheck.ts`).
    */

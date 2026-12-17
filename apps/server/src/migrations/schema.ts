@@ -5091,7 +5091,7 @@ export const workspaceSuspensions = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.kind], name: 'workspace_suspensions_pk' }),
     index('idx_workspace_suspensions_figures').on(table.kind, table.level),
-    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
+    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion', 'importing')`),
     check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
   ],
 )

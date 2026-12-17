@@ -28,11 +28,15 @@ import {
 
 const P = (name: string) => sql.placeholder(name)
 
-/** Who suspends a workspace, each setting and lifting only its own kind. */
-export type SuspensionKind = 'billing' | 'abuse' | 'deletion'
+/**
+ * Who suspends a workspace, each setting and lifting only its own kind. `importing` is the
+ * workspace package importer's (POD-9039): a workspace being read in from a package.
+ */
+export type SuspensionKind = 'billing' | 'abuse' | 'deletion' | 'importing'
 export const SUSPENSION_KINDS: readonly SuspensionKind[] = Object.freeze([
   // Tell members the deletion deadline even when another suspension also applies.
   'deletion',
+  'importing',
   'billing',
   'abuse',
 ])
@@ -56,6 +60,9 @@ export type LifecycleEvent =
   | 'purge started'
   | 'purge finished'
   | 'blobs removed'
+  | 'import started'
+  | 'import finished'
+  | 'import aborted'
 
 /** One suspension row, as a reader sees it. */
 export interface SuspensionRow {
@@ -236,6 +243,25 @@ const deleteSuspension = preparedGlobal((db, t) =>
 )
 
 /**
+ * An aborted import's state row (POD-9039): the import never made a workspace, so its id is left
+ * free for another import; only its history (`workspace_lifecycle_events`) stays.
+ */
+const deleteState = preparedGlobal((db, t) =>
+  db
+    .delete(t.workspaceState)
+    .where(eq(t.workspaceState.workspaceId, P('workspace')))
+    .prepare(),
+)
+
+/** Every suspension of a workspace (an aborted import's). */
+const deleteSuspensions = preparedGlobal((db, t) =>
+  db
+    .delete(t.workspaceSuspensions)
+    .where(eq(t.workspaceSuspensions.workspaceId, P('workspace')))
+    .prepare(),
+)
+
+/**
  * THE ONE WRITER OF `sync_feed.suspended_level` (POD-8490, acceptance 2): the derived level,
  * written in the system write that changed the workspace's suspensions. A workspace definition,
  * run on the workspace's handle inside that transaction.
@@ -389,6 +415,12 @@ export class WorkspaceLifecycleStatements {
 
   async deleteSuspension(workspace: WorkspaceId, kind: SuspensionKind): Promise<void> {
     await deleteSuspension(this.db).run({ workspace, kind })
+  }
+
+  /** An aborted import's state and suspension rows (POD-9039); its events stay. */
+  async forgetAbortedImport(workspace: WorkspaceId): Promise<void> {
+    await deleteSuspensions(this.db).run({ workspace })
+    await deleteState(this.db).run({ workspace })
   }
 
   /** Write the derived level on `workspaceDb`'s feed row; see {@link writeSuspendedLevel}. */

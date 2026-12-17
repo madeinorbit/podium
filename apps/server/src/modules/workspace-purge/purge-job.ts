@@ -37,14 +37,8 @@ import type { WorkspaceId } from '@podium/model'
 import { z } from 'zod'
 import type { PodiumPlugin } from '../../plugins'
 import type { StoreDatabase } from '../../store'
-import { TranscriptIndexRepository } from '../../store/conversations/transcript-index'
-import { systemWriteQueries, type WorkspaceQueries } from '../../store/executor/sync-drizzle'
+import { systemWriteQueries } from '../../store/executor/sync-drizzle'
 import {
-  PURGE_BATCH,
-  PURGED_INSTALL,
-  purgeList,
-  SELF_REFERENCES,
-  VAULT_FIRST,
   WorkspacePurgeInstallStatements,
   WorkspacePurgeStatements,
 } from '../../store/workspace-purge'
@@ -53,6 +47,7 @@ import { blobDeleteDelayDays } from '../files/blob-delete-delay'
 import { fileJobStorage, filePassFenced } from '../files/job-storage'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
+import { purgeWorkspaceRows } from './purge-rows'
 
 const DAY_MS = 86_400_000
 
@@ -98,39 +93,6 @@ export interface WorkspacePurgeOptions {
 /** The per-table counts a run deleted, by table; the `purge finished` event's detail. */
 type Counts = Record<string, number>
 
-/** Run `write` as one batch: a system write of the workspace, under this run's hold. */
-function batchOf(
-  ctx: JobRunContext<unknown>,
-  system: WorkspaceQueries,
-  statements: WorkspacePurgeStatements,
-) {
-  return async (write: () => Promise<number>): Promise<number> => {
-    ctx.signal.throwIfAborted()
-    return await system.createOrJoinTransaction(
-      async () =>
-        await ctx.checkpoint(async () => {
-          const n = await write()
-          // SQLite's capture triggers fired on these deletes; nothing reads their rows.
-          await statements.discardCapture()
-          return n
-        }),
-    )
-  }
-}
-
-/** Repeat `write` in batches until a batch finds fewer than a whole batch; add up. */
-async function untilEmpty(
-  batch: (write: () => Promise<number>) => Promise<number>,
-  write: () => Promise<number>,
-): Promise<number> {
-  let total = 0
-  for (;;) {
-    const n = await batch(write)
-    total += n
-    if (n < PURGE_BATCH) return total
-  }
-}
-
 export async function runWorkspacePurge(
   ctx: JobRunContext<z.infer<typeof WORKSPACE_PURGE.payload>>,
   options: WorkspacePurgeOptions = {},
@@ -149,45 +111,18 @@ export async function runWorkspacePurge(
 
   const system = systemWriteQueries(ctx.database.queries, workspace, systemWrite)
   const statements = new WorkspacePurgeStatements(system.db)
-  const install = new WorkspacePurgeInstallStatements(ctx.database.queries.db)
-  const batch = batchOf(ctx, system, statements)
-  const counts: Counts = {}
+  // 2 and 3. The vault key and everything sealed under it first, then every other row.
+  const counts: Counts = await purgeWorkspaceRows({
+    workspace,
+    system,
+    install: new WorkspacePurgeInstallStatements(ctx.database.queries.db),
+    own: { kind: ctx.kind, key: ctx.key },
+    run: async (fn) => await ctx.checkpoint(fn),
+    signal: ctx.signal,
+  })
   const add = (table: string, n: number) => {
     if (n > 0) counts[table] = (counts[table] ?? 0) + n
   }
-
-  // 2. The vault key and everything sealed under it, in ONE transaction.
-  await system.createOrJoinTransaction(
-    async () =>
-      await ctx.checkpoint(async () => {
-        for (const table of VAULT_FIRST) {
-          for (;;) {
-            const n = await statements.deleteBatch(table)
-            add(table, n)
-            if (n < PURGE_BATCH) break
-          }
-        }
-        await statements.discardCapture()
-      }),
-  )
-
-  // 3. Every other row: the transcript search index, the tables in order, the install rows.
-  const transcripts = new TranscriptIndexRepository(system)
-  add(transcripts.purgedTable, await untilEmpty(batch, () => transcripts.purgeBatch()))
-  for (const table of purgeList()) {
-    for (const column of SELF_REFERENCES.get(table) ?? []) {
-      await untilEmpty(batch, () => statements.clearSelfReferences(`${table}.${column}`))
-    }
-    add(table, await untilEmpty(batch, () => statements.deleteBatch(table)))
-  }
-  const own = { kind: ctx.kind, key: ctx.key }
-  const installDeletes: Record<(typeof PURGED_INSTALL)[number], () => Promise<number>> = {
-    jobs: () => install.deleteJobs(workspace, own),
-    member_window_presence: () => install.deleteWindows(workspace),
-    workspace_upload_charges: () => install.deleteUploadCharges(workspace),
-    workspace_usage: () => install.deleteUsage(workspace),
-  }
-  for (const table of PURGED_INSTALL) add(table, await untilEmpty(batch, installDeletes[table]))
 
   // 4. The plugins' rows, awaited in order. A throw fails the run: it is retried, never skipped.
   for (const plugin of plugins) {

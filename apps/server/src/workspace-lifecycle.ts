@@ -35,7 +35,7 @@ import type { JobKindRef } from './modules/jobs/kinds'
 import { scheduleJob } from './modules/jobs/schedule'
 import { USAGE_MEASURE_JOB } from './modules/usage/measure-ref'
 import type { StoreDatabase } from './store'
-import { provisionWorkspaceFeed } from './store/database'
+import { provisionImportingFeed, provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
 import {
   systemWriteQueries,
@@ -154,6 +154,10 @@ export type LifecycleRefusalCode =
   | 'suspension_deleting'
   /** The id is a purged workspace's tombstone (POD-8495): it is never provisioned again. */
   | 'workspace_deleted'
+  /** An import names a workspace this server already has (POD-9039). */
+  | 'workspace_exists'
+  /** An import step names a workspace that is not being imported (POD-9039). */
+  | 'workspace_not_importing'
 
 /** A change the lifecycle refuses, in words for the caller. Nothing was written. */
 export class LifecycleRefusal extends Error {
@@ -167,6 +171,9 @@ export class LifecycleRefusal extends Error {
 }
 
 const SETTABLE_LEVELS: readonly SettableLevel[] = Object.freeze(['read_only', 'suspended'])
+
+/** What a member of a workspace being imported is told (POD-9039). */
+export const IMPORTING_REASON = 'This workspace is being moved to this server.'
 
 /**
  * WHAT A STATE REFUSES (POD-8491): `deleted` for a workspace at level `deleting` or whose purge
@@ -290,7 +297,11 @@ export class WorkspaceLifecycle {
    * that waits for the workspace's lock behind this is refused once it commits.
    */
   async suspend(id: WorkspaceId, request: SuspendRequest): Promise<boolean> {
-    if (request.kind === 'deletion' || !SUSPENSION_KINDS.includes(request.kind)) {
+    if (
+      request.kind === 'deletion' ||
+      request.kind === 'importing' ||
+      !SUSPENSION_KINDS.includes(request.kind)
+    ) {
       throw new LifecycleRefusal(
         'suspension_invalid',
         `cannot set suspension kind '${request.kind}' here`,
@@ -350,6 +361,12 @@ export class WorkspaceLifecycle {
           'Use cancelDeletion to lift a scheduled deletion.',
         )
       }
+      if (kind === 'importing') {
+        throw new LifecycleRefusal(
+          'suspension_invalid',
+          'An import is lifted by its own finish (the workspace package importer), never by hand.',
+        )
+      }
       await this.statements.deleteSuspension(id, kind)
       await this.writeDerivedLevel(id, queries)
       // THE ROWS THE DUE SCAN PASSED OVER run now (POD-8491): every runner hears the
@@ -365,6 +382,187 @@ export class WorkspaceLifecycle {
       })
       return true
     })
+  }
+
+  /**
+   * THE START OF AN IMPORT (POD-9039, `modules/workspace-package/importer.ts`): `id` is
+   * provisioned with a NEW feed identity and an empty change log, born suspended `importing` at
+   * level `suspended`, with its state row, its housekeeping jobs (passed over while it is
+   * suspended), `provisioned` and `import started` (detail: the package), all in ONE global
+   * transaction. Answers `importing` without writing when `id` is already being imported (the
+   * importer then checks it is the same package); refuses any other existing workspace, a
+   * deleted one included.
+   */
+  async beginImport(id: WorkspaceId, by: string, detail: string): Promise<'begun' | 'importing'> {
+    const queries = this.database.queries
+    return await queries.createOrJoinTransaction(async () => {
+      const [known] = (await this.statements.states([id])).values()
+      if (known !== undefined) {
+        if (known.deletedAt === null && known.suspensions.some((s) => s.kind === 'importing')) {
+          if (known.suspensions.some((s) => s.kind === 'deletion' && s.level === 'deleting')) {
+            throw new LifecycleRefusal(
+              'workspace_exists',
+              `workspace ${id} is an aborted import still being removed; finish its abort first.`,
+            )
+          }
+          return 'importing'
+        }
+        throw new LifecycleRefusal(
+          known.deletedAt === null ? 'workspace_exists' : 'workspace_deleted',
+          known.deletedAt === null
+            ? `workspace ${id} already exists on this server and is not being imported.`
+            : `workspace ${id} was deleted on this server; its id is never provisioned again.`,
+        )
+      }
+      if ((await this.database.readWorkspaceFeedIdentity(id)) !== null) {
+        throw new LifecycleRefusal(
+          'workspace_exists',
+          `workspace ${id} already exists on this server and is not being imported.`,
+        )
+      }
+      const at = this.clock()
+      await provisionImportingFeed(queries.db).run({
+        workspaceId: id,
+        feedId: randomUUID(),
+        epoch: randomUUID(),
+        mintedAt: at,
+      })
+      await this.statements.insertState(id, at)
+      const row = {
+        kind: 'importing',
+        level: 'suspended',
+        reason: IMPORTING_REASON,
+        by,
+        at,
+      } as const
+      await this.statements.upsertSuspension(id, row)
+      await this.event(id, { event: 'provisioned', at, by })
+      await this.event(id, { ...row, event: 'import started', detail })
+      await seedHousekeepingJobs(this.database, id)
+      afterCommit(() => this.database.wakeUps.publishWorkspaceState(id), 'workspace state wake-up')
+      return 'begun'
+    })
+  }
+
+  /**
+   * An import step's system write (POD-9039): `change` runs in `id`'s system write, which passes
+   * its `importing` suspension, and is refused unless `id` is being imported and not aborted.
+   */
+  async inImport<T>(
+    id: WorkspaceId,
+    change: (queries: WorkspaceQueries) => Promise<T>,
+  ): Promise<T> {
+    let result: T | undefined
+    await this.inSystemWrite(id, async (queries, state) => {
+      this.importingRow(id, state)
+      result = await change(queries)
+      return false
+    })
+    return result as T
+  }
+
+  /**
+   * THE END OF AN IMPORT (POD-9039): in `id`'s system write, `write` (the importer's last writes),
+   * then the `importing` suspension is lifted, the derived level written and `import finished`
+   * recorded. After the commit every runner hears the workspace's job wake-up, so the jobs the
+   * import scheduled and the housekeeping seeded run. False when `id` is no longer importing (a
+   * repeated finish), and nothing is written.
+   */
+  async finishImport(
+    id: WorkspaceId,
+    by: string,
+    detail: string,
+    write: (queries: WorkspaceQueries) => Promise<void>,
+  ): Promise<boolean> {
+    return await this.inSystemWrite(id, async (queries, state) => {
+      const row = state.suspensions.find((s) => s.kind === 'importing')
+      if (row === undefined) return false
+      this.importingRow(id, state)
+      await write(queries)
+      await this.statements.deleteSuspension(id, 'importing')
+      await this.writeDerivedLevel(id, queries)
+      afterCommit(() => this.database.wakeUps.publishJob(id), 'job wake-up after an import')
+      await this.event(id, {
+        event: 'import finished',
+        at: this.clock(),
+        by,
+        kind: 'importing',
+        level: row.level,
+        detail,
+      })
+      return true
+    })
+  }
+
+  /**
+   * THE FIRST STEP OF AN IMPORT'S ABORT (POD-9039): in `id`'s system write a `deletion`
+   * suspension at level `deleting` and `purge_started_at`, which every process drains and the
+   * engines' audit guards admit a purge by, and `import aborted`. From here the import cannot
+   * finish. `resuming` when an earlier abort got this far.
+   */
+  async startImportAbort(id: WorkspaceId, by: string): Promise<'started' | 'resuming'> {
+    let result: 'started' | 'resuming' = 'resuming'
+    await this.inSystemWrite(id, async (queries, state) => {
+      if (!state.suspensions.some((s) => s.kind === 'importing')) {
+        throw new LifecycleRefusal(
+          'workspace_not_importing',
+          `workspace ${id} is not being imported; an import abort removes only an import.`,
+        )
+      }
+      if (state.suspensions.some((s) => s.kind === 'deletion' && s.level === 'deleting')) {
+        return false
+      }
+      const at = this.clock()
+      const row = { kind: 'deletion', level: 'deleting', reason: 'import aborted', by, at } as const
+      await this.statements.upsertSuspension(id, row)
+      await this.statements.markPurgeStarted(id, at)
+      await this.writeDerivedLevel(id, queries)
+      await this.event(id, { ...row, event: 'import aborted' })
+      result = 'started'
+      return true
+    })
+    return result
+  }
+
+  /**
+   * THE LAST STEP OF AN IMPORT'S ABORT (POD-9039): in `id`'s system write, `deleteFeed` (the
+   * purge's last delete), then its suspension and state rows. The id is free for another import;
+   * its history stays. False when nothing is left (a repeat).
+   */
+  async forgetAbortedImport(
+    id: WorkspaceId,
+    deleteFeed: (queries: WorkspaceQueries) => Promise<void>,
+  ): Promise<boolean> {
+    const [known] = (await this.statements.states([id])).values()
+    if (known === undefined) return false
+    return await this.inSystemWrite(id, async (queries, state) => {
+      const deleting = state.suspensions.some(
+        (s) => s.kind === 'deletion' && s.level === 'deleting',
+      )
+      if (!deleting || !state.suspensions.some((s) => s.kind === 'importing')) {
+        throw new LifecycleRefusal(
+          'workspace_not_importing',
+          `workspace ${id} is not an aborted import.`,
+        )
+      }
+      await deleteFeed(queries)
+      await this.statements.forgetAbortedImport(id)
+      return true
+    })
+  }
+
+  private importingRow(id: WorkspaceId, state: StoredWorkspaceState) {
+    const row = state.suspensions.find((s) => s.kind === 'importing')
+    const aborted = state.suspensions.some((s) => s.kind === 'deletion' && s.level === 'deleting')
+    if (row === undefined || aborted || state.deletedAt !== null) {
+      throw new LifecycleRefusal(
+        'workspace_not_importing',
+        aborted
+          ? `the import of workspace ${id} was aborted.`
+          : `workspace ${id} is not being imported.`,
+      )
+    }
+    return row
   }
 
   /** The hosted API sends owner mail after commit, for operator and account requests alike. */

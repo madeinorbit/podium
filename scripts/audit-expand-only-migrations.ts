@@ -186,6 +186,14 @@ export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
     },
   ],
   [
+    'apps/server/src/migrations/drizzle/20261217105129_workspace-importing-suspension/migration.sql',
+    {
+      reason:
+        "POD-9039: copies every suspension row while widening the kind CHECK to admit 'importing'; the build before reads unknown kinds as none, so the window holds",
+      admits: [{ kind: 'table-rebuild', table: 'workspace_suspensions' }],
+    },
+  ],
+  [
     'apps/server/src/migrations/drizzle/20260826195939_supervisor-machine-presence/migration.sql',
     {
       reason:

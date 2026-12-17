@@ -165,6 +165,8 @@ export function session(f: SessionFixture): SessionMeta {
 export interface HarnessOptions {
   /** Fixed start of the injected clock. */
   startedAt?: string
+  /** The store to deliver over (an imported workspace's, POD-9039); default a fresh test store. */
+  store?: SessionStore
   /** Gate spawn seam override — e.g. to characterize an unreachable machine. */
   spawnSession?: MessageGateDeps['spawnSession']
   resolveWorkflowStepLaunch?: MessageGateDeps['resolveWorkflowStepLaunch']
@@ -260,7 +262,7 @@ export interface MailHarness {
 export { OPERATOR } from '../../test-support/capabilities'
 
 export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
-  const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+  const store = opts?.store ?? (await openTestStore(':memory:', TEST_MACHINE_ID))
   // Issues are placed on a machine that reported their repo (2b803efb5 refuses
   // implicit placement), so the fixture's repo is reported by its explicit machine.
   // A reported repo carries a prefix (`REP`), so issue labels read `REP-<seq>`.

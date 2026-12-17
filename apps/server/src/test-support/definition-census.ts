@@ -24,11 +24,13 @@ import { asIssueId, asMachineId, asRepoId, firstAdminMemberId } from '@podium/mo
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { type PreparedDefinition, preparedDefinitions } from '@podium/sync/adapters/sqlite/prepared'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { exportedTables } from '../modules/workspace-package/tables'
 import type { SessionStore } from '../store'
 import { auditedCollectionShapes } from '../store/collections'
 import { shapeOf } from '../store/executor/sync-drizzle'
 import { type IssueListingShape, listingKey } from '../store/issue-listings'
 import { LEGACY_WORKTREE_MIGRATION, WORKTREE_END_COLUMNS } from '../store/issues'
+import { IMPLIED_JOB_CASES, tablePlan } from '../store/workspace-package'
 import { purgeList, SELF_REFERENCE_COLUMNS } from '../store/workspace-purge'
 import { issueRowFixture } from './issue-row'
 import {
@@ -106,6 +108,13 @@ const SCOPE_KEYS = [
   listingKey({ live: true, order: 'path-seq', repo: false }),
 ]
 
+/** A package family's shapes: each of `of`'s for every exported table, first and `|after`. */
+function packageShapes(of: (table: string) => readonly string[]): string[] {
+  return exportedTables().flatMap((table) =>
+    of(table).flatMap((shape) => [shape, `${shape}|after`]),
+  )
+}
+
 export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = new Map<
   string,
   readonly (string | number)[]
@@ -124,6 +133,21 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   // that references itself.
   ['apps/server/src/store/workspace-purge.ts:purgeBatch', purgeList()],
   ['apps/server/src/store/workspace-purge.ts:clearSelfReferences', SELF_REFERENCE_COLUMNS],
+  // The workspace package (POD-9039): a page, an insert and a fix-up of every table it carries.
+  ['apps/server/src/store/workspace-package.ts:pageRows', packageShapes((t) => [t])],
+  ['apps/server/src/store/workspace-package.ts:insertRows', exportedTables()],
+  [
+    'apps/server/src/store/workspace-package.ts:pageSelfReferences',
+    packageShapes((t) => tablePlan(t).selfReferences.map((column) => `${t}.${column}`)),
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:setSelfReferences',
+    exportedTables().flatMap((t) => tablePlan(t).selfReferences.map((column) => `${t}.${column}`)),
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:scheduleImpliedJobs',
+    Object.keys(IMPLIED_JOB_CASES),
+  ],
   ['apps/server/src/store/settings.ts:modelCatalogValues', SIZES],
   ['apps/server/src/store/quota-history.ts:readings', SIZES],
   // The collection fetch (POD-7085): every shape the record declarations can ask.

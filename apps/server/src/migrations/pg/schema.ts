@@ -4200,7 +4200,7 @@ export const workspaceSuspensions = pgTable(
   (table) => [
     primaryKey({ name: 'workspace_suspensions_pk', columns: [table.workspaceId, table.kind] }),
     index('idx_workspace_suspensions_figures').on(table.kind, table.level),
-    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion')`),
+    check('workspace_suspensions_kind', sql`kind IN ('billing', 'abuse', 'deletion', 'importing')`),
     check('workspace_suspensions_level', sql`level IN ('read_only', 'suspended', 'deleting')`),
   ],
 )

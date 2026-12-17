@@ -665,6 +665,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
   { readonly reason: string; readonly plannedBy?: string }
 > = new Map([
   [
+    'apps/server/src/store/workspace-package.ts',
+    {
+      reason:
+        "the workspace package's id reservation (POD-9039): a block of the engine's global sequence of an auto-numbered table",
+    },
+  ],
+  [
     'apps/server/src/store/database.ts',
     {
       reason:
@@ -840,6 +847,8 @@ export const WORKSPACE_META_KEYS: readonly KeyPattern[] = [
   // Immutable hosted deployment grants, one per machine and publication.
   { prefix: 'updates.hosted-grant.v1:' },
   { key: 'machines.fleet-channel.v1' },
+  // An import's progress row (POD-9039, modules/workspace-package/importer.ts), gone once it ends.
+  { key: 'workspace_import.v1' },
 ]
 
 /** THE INSTALL SECRETS of `server_secrets`; held to a migrated and booted database as `meta`. */

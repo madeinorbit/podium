@@ -110,10 +110,20 @@ const PLAIN_BY_DESIGN: ReadonlyMap<string, string> = new Map(
   [
     'apps/server/src/store/workspace-purge.ts:purgeBatch',
     'apps/server/src/store/workspace-purge.ts:clearSelfReferences',
-  ].map((key) => [
-    key,
-    "The workspace purge (POD-8495) deletes a deleted workspace's rows together with its change log and feed: no reader is left for a captured change.",
-  ]),
+  ]
+    .map((key) => [
+      key,
+      "The workspace purge (POD-8495) deletes a deleted workspace's rows together with its change log and feed: no reader is left for a captured change.",
+    ])
+    .concat(
+      [
+        'apps/server/src/store/workspace-package.ts:insertRows',
+        'apps/server/src/store/workspace-package.ts:setSelfReferences',
+      ].map((key) => [
+        key,
+        'The workspace package importer (POD-9039) writes a workspace suspended importing, under a new feed with an empty change log: every client app loads it from the start, so no reader is left for a captured change.',
+      ]),
+    ) as [string, string][],
 )
 
 /** {@link uncapturedOf} less {@link PLAIN_BY_DESIGN}, and the listed keys it still finds. */

@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_suspensions" DROP CONSTRAINT "workspace_suspensions_kind", ADD CONSTRAINT "workspace_suspensions_kind" CHECK (kind IN ('billing', 'abuse', 'deletion', 'importing'));

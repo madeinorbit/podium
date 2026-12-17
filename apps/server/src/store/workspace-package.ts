@@ -1,0 +1,594 @@
+// workspace-scoped (POD-6959)
+/**
+ * THE WORKSPACE PACKAGE'S STATEMENTS (POD-9039; docs/design/workspace-package.md).
+ *
+ * What the exporter reads and the importer writes, table by table, generated from each table's
+ * Postgres twin (its columns and their types) so one statement shape serves every table:
+ *
+ *   - a KEYSET PAGE of a table's rows of the workspace, in primary-key order, at most
+ *     {@link PACKAGE_PAGE} rows, each integer column read as its decimal text (a Postgres int8
+ *     past 2^53 has no JavaScript number) and each identity timestamp as epoch milliseconds;
+ *   - one INSERT of a batch of carried rows, the batch bound as ONE JSON array (SQLite binds no
+ *     array) and taken apart by the engine (`json_each`, `json_array_elements`), the workspace id
+ *     always the statement's own placeholder;
+ *   - one UPDATE of a batch of self-references (`issues.parent_id`, …), set after the rows;
+ *   - the import's progress row in `workspace_meta`;
+ *   - the reservation of a block of auto-numbered ids (global: the engine's sequences).
+ *
+ * CHANGE CAPTURE. The inserts are plain writes, not capture forms: the workspace being imported
+ * is suspended `importing`, its feed is new and its change log empty, so every client app loads
+ * it from the start and no reader is left for a captured change. On SQLite the capture triggers
+ * still fire; each part discards their rows before it commits ({@link discardCapture}).
+ */
+
+import * as pgIdentity from '@podium/identity/schema/pg'
+import type { WorkspaceId } from '@podium/model'
+import * as pgSync from '@podium/sync/adapters/pg/schema'
+import { eq, getTableName, is, type SQL, sql } from 'drizzle-orm'
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core'
+import * as pgSchema from '../migrations/pg/schema'
+import { dialectOf } from './executor/dialect-prepared'
+import {
+  executeRaw,
+  inWorkspace,
+  prepared,
+  preparedFamily,
+  preparedGlobal,
+  type StoreDb,
+  type StoreDrizzle,
+  WORKSPACE,
+  type WorkspaceDb,
+} from './executor/sync-drizzle'
+import { SELF_REFERENCES } from './workspace-purge'
+
+/** Rows one page of a table reads. */
+export const PACKAGE_PAGE = 500
+
+/** How a column's value is carried in a package (docs/design/workspace-package.md). */
+export type Carrier = 'int' | 'real' | 'bool' | 'text' | 'json' | 'time' | 'ms' | 'bytes'
+
+export interface ColumnPlan {
+  readonly name: string
+  readonly carrier: Carrier
+  /** The Postgres column type, for the cast of the Postgres insert. */
+  readonly pgType: string
+}
+
+export interface TablePlan {
+  readonly name: string
+  /** Every column but `workspace_id` and the generated ones, in the Postgres twin's order. */
+  readonly columns: readonly ColumnPlan[]
+  /** The primary key's columns after `workspace_id`, in key order. */
+  readonly key: readonly string[]
+  /** Columns naming a row of the same table: written NULL, then set by a fix-up. */
+  readonly selfReferences: readonly string[]
+}
+
+function carrierOf(pgType: string): Carrier {
+  if (pgType.startsWith('text')) return 'text'
+  if (pgType === 'bigint' || pgType === 'integer') return 'int'
+  if (pgType === 'boolean') return 'bool'
+  if (pgType === 'double precision' || pgType === 'real') return 'real'
+  if (pgType === 'json' || pgType === 'jsonb') return 'json'
+  if (pgType === 'bytea') return 'bytes'
+  if (pgType.startsWith('timestamp') && pgType.includes('with time zone')) return 'time'
+  if (pgType === 'timestamp') return 'ms'
+  throw new Error(`workspace package: no carrier for the Postgres type ${pgType}`)
+}
+
+let pgTables: Map<string, PgTable> | undefined
+/** The Postgres twin of a table: its columns, types and checks (also the test generator's source). */
+export function pgTableNamed(name: string): PgTable {
+  if (pgTables === undefined) {
+    pgTables = new Map()
+    for (const source of [pgSchema, pgSync, pgIdentity] as readonly object[]) {
+      for (const value of Object.values(source)) {
+        if (is(value, PgTable)) pgTables.set(getTableName(value), value)
+      }
+    }
+  }
+  const table = pgTables.get(name)
+  if (table === undefined) throw new Error(`workspace package: no Postgres table ${name}`)
+  return table
+}
+
+const plans = new Map<string, TablePlan>()
+
+/** The column plan of `name`, a table the package carries. */
+export function tablePlan(name: string): TablePlan {
+  const known = plans.get(name)
+  if (known !== undefined) return known
+  const config = getTableConfig(pgTableNamed(name))
+  const columns = config.columns
+    .filter((column) => column.name !== 'workspace_id' && column.generated === undefined)
+    .map((column) => ({
+      name: column.name,
+      carrier: carrierOf(column.getSQLType()),
+      pgType: column.getSQLType(),
+    }))
+  const pk =
+    config.primaryKeys[0]?.columns.map((column) => column.name) ??
+    config.columns.filter((column) => column.primary).map((column) => column.name)
+  const key = pk.filter((column) => column !== 'workspace_id')
+  if (key.length === 0) throw new Error(`workspace package: ${name} has no primary key`)
+  for (const column of key) {
+    if (columns.find((c) => c.name === column)?.carrier === 'ms') {
+      throw new Error(`workspace package: ${name}'s key column ${column} is a timestamp`)
+    }
+  }
+  const plan: TablePlan = {
+    name,
+    columns,
+    key,
+    selfReferences: SELF_REFERENCES.get(name) ?? [],
+  }
+  plans.set(name, plan)
+  return plan
+}
+
+const ident = (name: string) => sql.identifier(name)
+const P = (name: string) => sql.placeholder(name)
+const list = (parts: readonly SQL[]): SQL => sql.join([...parts], sql`, `)
+
+/** A column as the page reads it: integers as decimal text, identity timestamps as epoch ms. */
+function readExpression(db: StoreDrizzle, column: ColumnPlan): SQL {
+  const name = ident(column.name)
+  if (column.carrier === 'int') return sql`CAST(${name} AS TEXT) AS ${name}`
+  if (column.carrier === 'ms') {
+    return dialectOf(db) === 'pg'
+      ? sql`CAST(CAST(ROUND(EXTRACT(EPOCH FROM ${name}) * 1000) AS BIGINT) AS TEXT) AS ${name}`
+      : sql`CAST(${name} AS TEXT) AS ${name}`
+  }
+  return sql`${name}`
+}
+
+/**
+ * ONE KEYSET PAGE of a table's rows of the workspace. The shape is `<table>` for the first page
+ * and `<table>|after` for a page after the key `k0`, `k1`, … (the last row's key, as read).
+ * A seek on the primary key (or, for an auto-numbered table, the unique (workspace_id, id)
+ * index) from the workspace's first row; never a scan of other workspaces' rows.
+ */
+const pageRows = preparedFamily((db, _t, shape: string) => {
+  const [table = '', after] = shape.split('|')
+  const plan = tablePlan(table)
+  const keys = list(plan.key.map(ident))
+  const from =
+    after === 'after'
+      ? sql` AND (${keys}) > (${list(plan.key.map((_, i) => sql`${P(`k${i}`)}`))})`
+      : sql``
+  return db.all<Record<string, unknown>>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`SELECT ${list(plan.columns.map((column) => readExpression(db, column)))}
+    FROM ${ident(table)}
+    WHERE workspace_id = ${WORKSPACE}${from}
+    ORDER BY ${keys}
+    LIMIT 500`,
+  )
+})
+
+/**
+ * The self-references of a table after a key, as the fix-up pass reads them: shape
+ * `<table>.<column>` and `<table>.<column>|after`; the key and the column, only rows whose
+ * column is set.
+ */
+const pageSelfReferences = preparedFamily((db, _t, shape: string) => {
+  const [reference = '', after] = shape.split('|')
+  const [table = '', column = ''] = reference.split('.')
+  const plan = tablePlan(table)
+  const [key] = plan.key
+  if (plan.key.length !== 1 || key === undefined || !plan.selfReferences.includes(column)) {
+    throw new Error(`workspace package: ${reference} is no self-reference of a one-column key`)
+  }
+  const from = after === 'after' ? sql` AND ${ident(key)} > ${P('k0')}` : sql``
+  return db.all<{ k: string; v: string }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`SELECT ${ident(key)} AS k, ${ident(column)} AS v
+    FROM ${ident(table)}
+    WHERE workspace_id = ${WORKSPACE} AND ${ident(column)} IS NOT NULL${from}
+    ORDER BY ${ident(key)}
+    LIMIT 500`,
+  )
+})
+
+/** Element `i` of a carried row, as the engine's JSON reads it, cast to the column's type. */
+function writeExpression(db: StoreDrizzle, column: ColumnPlan, i: number): SQL {
+  const index = sql.raw(String(i))
+  if (dialectOf(db) !== 'pg') {
+    const value = sql`json_extract(j.value, ${sql.raw(`'$[${i}]'`)})`
+    return column.carrier === 'bytes' ? sql`unhex(${value})` : value
+  }
+  const value = sql`(j.v ->> ${index})`
+  switch (column.carrier) {
+    case 'int':
+    case 'real':
+    case 'bool':
+    case 'json':
+      return sql`CAST(${value} AS ${sql.raw(column.pgType)})`
+    case 'time':
+      return sql`CAST(CASE ${value} WHEN '' THEN '-infinity' WHEN chr(65535) THEN 'infinity' ELSE ${value} END AS timestamptz)`
+    case 'ms':
+      return sql`(TIMESTAMP 'epoch' + CAST(${value} AS BIGINT) * INTERVAL '1 millisecond')`
+    case 'bytes':
+      return sql`decode(${value}, 'hex')`
+    default:
+      return value
+  }
+}
+
+/**
+ * ONE BATCH OF A TABLE'S ROWS, written: `rows` is a JSON array of carried rows in the table's
+ * column order. A self-reference column is written NULL here and set by {@link setSelfReferences}
+ * once every row of the table is in. The workspace id is the statement's own.
+ */
+const insertRows = preparedFamily((db, _t, table: string) => {
+  const plan = tablePlan(table)
+  const names = list([ident('workspace_id'), ...plan.columns.map((column) => ident(column.name))])
+  const values = list([
+    sql`${WORKSPACE}`,
+    ...plan.columns.map((column, i) =>
+      plan.selfReferences.includes(column.name) ? sql`NULL` : writeExpression(db, column, i),
+    ),
+  ])
+  const source =
+    dialectOf(db) === 'pg'
+      ? sql`json_array_elements(CAST(${P('rows')} AS json)) AS j(v)`
+      : sql`json_each(${P('rows')}) AS j`
+  return db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`INSERT INTO ${ident(table)} (${names}) SELECT ${values} FROM ${source} RETURNING 1 AS one`,
+  )
+})
+
+/**
+ * ONE BATCH OF SELF-REFERENCES, set: shape `<table>.<column>`, `refs` a JSON array of
+ * `[key, value]`. Each row is found by its primary key in the workspace.
+ */
+const setSelfReferences = preparedFamily((db, _t, reference: string) => {
+  const [table = '', column = ''] = reference.split('.')
+  const plan = tablePlan(table)
+  const [key] = plan.key
+  if (plan.key.length !== 1 || key === undefined || !plan.selfReferences.includes(column)) {
+    throw new Error(`workspace package: ${reference} is no self-reference of a one-column key`)
+  }
+  if (dialectOf(db) === 'pg') {
+    const type = plan.columns.find((c) => c.name === column)?.pgType ?? 'text'
+    return db.all<{ one: number }>(
+      // CONSTANT-IDENTIFIER STATEMENT POD-9039
+      sql`UPDATE ${ident(table)} AS target SET ${ident(column)} = CAST(f.v AS ${sql.raw(type)})
+      FROM (SELECT j.v ->> 0 AS k, j.v ->> 1 AS v
+        FROM json_array_elements(CAST(${P('refs')} AS json)) AS j(v)) AS f
+      WHERE target.workspace_id = ${WORKSPACE} AND target.${ident(key)} = f.k
+      RETURNING 1 AS one`,
+    )
+  }
+  return db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`UPDATE ${ident(table)} SET ${ident(column)} = (
+        SELECT json_extract(f.value, '$[1]') FROM json_each(${P('refs')}) AS f
+        WHERE json_extract(f.value, '$[0]') = ${ident(table)}.${ident(key)})
+      WHERE workspace_id = ${WORKSPACE} AND ${ident(key)} IN (
+        SELECT json_extract(value, '$[0]') FROM json_each(${P('refs')}))
+      RETURNING 1 AS one`,
+  )
+})
+
+/** The import's progress row (`workspace_meta`, key {@link IMPORT_STATE_KEY}). */
+export const IMPORT_STATE_KEY = 'workspace_import.v1'
+
+const readImportState = prepared((db, t) =>
+  db
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, IMPORT_STATE_KEY)))
+    .prepare(),
+)
+
+const writeImportState = prepared((db, t) =>
+  db
+    .insert(t.workspaceMeta)
+    .values({ workspaceId: WORKSPACE, key: IMPORT_STATE_KEY, value: P('value') })
+    .onConflictDoUpdate({
+      target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+      set: { value: sql`excluded.value` },
+    })
+    .prepare(),
+)
+
+const deleteImportState = prepared((db, t) =>
+  db
+    .delete(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, IMPORT_STATE_KEY)))
+    .prepare(),
+)
+
+/** Whether the workspace has a vault data key row. */
+const vaultKeyRow = prepared((db, t) =>
+  db
+    .select({ keyId: t.vaultKey.keyId })
+    .from(t.vaultKey)
+    .where(inWorkspace(t.vaultKey))
+    .limit(1)
+    .prepare(),
+)
+
+/** The capture rows this transaction's inserts made on SQLite (see the module comment). */
+const discardCaptureRows = prepared((db, t) => db.delete(t.syncCapture).prepare())
+
+/**
+ * SQLite's last auto-numbered id of a table (`sqlite_sequence`, the engine's own table): an
+ * AUTOINCREMENT table never hands out an id at or below it.
+ */
+const sqliteSequence = preparedGlobal((db) =>
+  db.all<{ seq: number | string }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`SELECT CAST(seq AS TEXT) AS seq FROM sqlite_sequence WHERE name = ${P('name')}`,
+  ),
+)
+const raiseSqliteSequence = preparedGlobal((db) =>
+  db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`UPDATE sqlite_sequence SET seq = CAST(${P('seq')} AS INTEGER) WHERE name = ${P('name')}
+    RETURNING 1 AS one`,
+  ),
+)
+const startSqliteSequence = preparedGlobal((db) =>
+  db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`INSERT INTO sqlite_sequence (name, seq) VALUES (${P('name')}, CAST(${P('seq')} AS INTEGER))
+    RETURNING 1 AS one`,
+  ),
+)
+
+/** Ids one reservation skips past what the sequence gave, on Postgres (see {@link reserveIds}). */
+export const PG_RESERVATION_MARGIN = 1_000_000n
+
+/**
+ * A BLOCK OF IDS FROM A POSTGRES IDENTITY SEQUENCE, in one statement: the next value `n`, and the
+ * sequence set to `n + margin + span`. The block is `[n + margin, n + margin + span)`. Another
+ * session's `nextval` between the two calls of this one statement gets a value just above `n`,
+ * far below the block; after it, a value above the block. So no id is handed out twice and no
+ * table is locked.
+ */
+const reservePgIds = preparedGlobal((db) =>
+  db.all<{ base: string }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`WITH next AS (SELECT nextval(pg_get_serial_sequence(${P('name')}, 'id')) AS n)
+    SELECT CAST(n + CAST(${P('margin')} AS BIGINT) AS TEXT) AS base,
+      setval(pg_get_serial_sequence(${P('name')}, 'id'),
+        n + CAST(${P('margin')} AS BIGINT) + CAST(${P('span')} AS BIGINT)) AS raised
+    FROM next`,
+  ),
+)
+
+/**
+ * A JOB THE IMPORTED ROWS IMPLY (docs/design/workspace-package.md, "Jobs"). The jobs table is
+ * install-side state the package does not carry, and the rows were written without capture, so
+ * no reaction saw them: each case is the job its rows owe, due now (the handler re-reads its rows
+ * and re-arms its own deadline). The cases follow the migrations that first scheduled each kind
+ * for rows already there (`housekeeping-jobs`, `recurring-timer-jobs`, `queued-input-retry-job`,
+ * `message-delivery-job`, `quota-history-prune-job`).
+ *
+ * `key` is SQL over the row (`''` for one job of the workspace); `payload` a constant JSON text or
+ * a JSON object of named columns. Rows are DISTINCT, so many matching rows make one job a key.
+ */
+interface ImpliedJobCase {
+  readonly from: string
+  readonly where: string
+  readonly key: string
+  readonly payload?:
+    | { readonly constant: string }
+    | { readonly fields: Readonly<Record<string, string>> }
+}
+
+export const IMPLIED_JOB_CASES = {
+  'messages.deliver': {
+    from: 'messages',
+    where: `delivery_status = 'stored' AND to_kind IN ('session', 'issue') AND to_id IS NOT NULL`,
+    key: `to_kind || ':' || to_id`,
+    payload: { fields: { kind: 'to_kind', id: 'to_id' } },
+  },
+  'housekeeping.message-expiry': {
+    from: 'messages',
+    where: `delivery_status = 'stored' AND (expires_at IS NOT NULL OR lifecycle = 'wait')`,
+    key: `''`,
+  },
+  'housekeeping.queued-messages-expiry': {
+    from: 'queued_messages',
+    where: 'true',
+    key: 'session_id',
+  },
+  'sessions.queued-input': { from: 'queued_messages', where: 'true', key: `''` },
+  'housekeeping.automation-fires': {
+    from: 'automations',
+    where: 'enabled AND next_run_at IS NOT NULL',
+    key: 'id',
+  },
+  'housekeeping.issue-auto-archive': {
+    from: 'issues',
+    where: `NOT archived AND deleted_at IS NULL AND (stage = 'done' OR closed_reason IS NOT NULL)`,
+    key: 'id',
+  },
+  'housekeeping.session-auto-archive': {
+    from: 'sessions',
+    where: 'NOT archived AND stopped_at IS NOT NULL',
+    key: 'id',
+  },
+  'housekeeping.worktree-gc': {
+    from: 'issues',
+    where: 'worktree_path IS NOT NULL AND closed_at IS NOT NULL',
+    key: 'id',
+  },
+  'housekeeping.steward-poll': { from: 'podium_events', where: 'true', key: `''` },
+  'issues.finish-landing': {
+    from: 'issues',
+    where: 'landed_at IS NOT NULL AND deleted_at IS NULL AND closed_at IS NULL',
+    key: 'id',
+  },
+  'credentials.expiry': {
+    from: 'credentials',
+    where: `expires_at IS NOT NULL AND status <> 'revoked'`,
+    key: 'id',
+  },
+  'credentials.sign-in-expire': {
+    from: 'credential_sign_in_attempts',
+    where: 'true',
+    key: 'id',
+    payload: { fields: { attemptId: 'id' } },
+  },
+  'credentials.chatgpt-attempt-expiry': {
+    from: 'chatgpt_sign_in_attempts',
+    where: 'true',
+    key: `''`,
+  },
+  'files.pending-upload-expiry': { from: 'pending_uploads', where: 'true', key: `''` },
+  'files.artifact-upload-expiry': { from: 'artifact_uploads', where: 'true', key: `''` },
+  'files.upload-move': { from: 'pending_uploads', where: 'move IS NOT NULL', key: 'id' },
+  // Once for every imported workspace: its files came apart from its rows.
+  'files.orphan-audit': { from: 'sync_feed', where: 'true', key: `''` },
+  'blob.delete-due': { from: 'blob_deletions', where: 'true', key: `''` },
+  'machine-commands.expire': { from: 'machine_commands', where: 'ended_at IS NULL', key: `''` },
+  'machine-commands.purge': {
+    from: 'machine_commands',
+    where: 'ended_at IS NOT NULL',
+    key: `''`,
+  },
+  'machines.pairing-code-expiry': { from: 'machine_pairing_codes', where: 'true', key: `''` },
+  'quota-history.prune': { from: 'quota_windows', where: 'true', key: `''` },
+  'identity.invitation-expiry': { from: 'identity_invitation', where: 'true', key: `''` },
+} as const satisfies Record<string, ImpliedJobCase>
+/** An implied-job case; its name is its job kind. */
+export type ImpliedJobCaseName = keyof typeof IMPLIED_JOB_CASES
+
+/** `'<text>'`, a constant SQL string (case text is code, never input). */
+const literal = (text: string) => sql.raw(`'${text.replaceAll("'", "''")}'`)
+
+/**
+ * One case's jobs, scheduled: `INSERT INTO jobs … SELECT DISTINCT` over the workspace's rows, due
+ * now, an existing row of the same job left as it is. `kind` and `lane` are the job kind's.
+ */
+const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) => {
+  const rule: ImpliedJobCase = IMPLIED_JOB_CASES[name]
+  const pg = dialectOf(db) === 'pg'
+  let payload: SQL = sql`CAST(NULL AS TEXT)`
+  if (rule.payload !== undefined && 'constant' in rule.payload) {
+    payload = literal(rule.payload.constant)
+  } else if (rule.payload !== undefined) {
+    const pairs = list(
+      Object.entries(rule.payload.fields).flatMap(([field, column]) => [
+        literal(field),
+        ident(column),
+      ]),
+    )
+    payload = pg ? sql`CAST(json_build_object(${pairs}) AS TEXT)` : sql`json_object(${pairs})`
+  }
+  return db.all<{ one: number }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, payload_json, created_at, updated_at)
+    SELECT DISTINCT ${WORKSPACE}, CAST(${P('kind')} AS TEXT), ${sql.raw(rule.key)},
+      CAST(${P('lane')} AS TEXT), 0, ${payload}, CAST(${P('now')} AS BIGINT), CAST(${P('now')} AS BIGINT)
+    FROM ${ident(rule.from)}
+    WHERE workspace_id = ${WORKSPACE} AND ${sql.raw(rule.where)}
+    ON CONFLICT (workspace_id, kind, job_key) DO NOTHING
+    RETURNING 1 AS one`,
+  )
+})
+
+/** The statements of a workspace's package, over one workspace handle (a read or a system write). */
+export class WorkspacePackageStatements {
+  constructor(private readonly db: WorkspaceDb) {}
+
+  /** One page of `table`'s rows after `after` (the last row's key values), as read. */
+  async page(
+    table: string,
+    after: readonly unknown[] | undefined,
+  ): Promise<Record<string, unknown>[]> {
+    if (after === undefined) return await executeRaw(pageRows(this.db, table))
+    const values: Record<string, unknown> = {}
+    after.forEach((value, i) => {
+      values[`k${i}`] = value
+    })
+    return await executeRaw(pageRows(this.db, `${table}|after`), values)
+  }
+
+  /** One page of `table.column`'s set self-references after the key `after`. */
+  async selfReferences(
+    reference: string,
+    after: unknown | undefined,
+  ): Promise<{ k: string; v: string }[]> {
+    if (after === undefined) return await executeRaw(pageSelfReferences(this.db, reference))
+    return await executeRaw(pageSelfReferences(this.db, `${reference}|after`), { k0: after })
+  }
+
+  /** Write a batch of carried rows of `table` (JSON array text); how many went in. */
+  async insert(table: string, rows: string): Promise<number> {
+    return (await executeRaw(insertRows(this.db, table), { rows })).length
+  }
+
+  /** Set a batch of `table.column` self-references (`[key, value]` JSON array text). */
+  async setSelfReferences(reference: string, refs: string): Promise<number> {
+    return (await executeRaw(setSelfReferences(this.db, reference), { refs })).length
+  }
+
+  async readImportState(): Promise<string | undefined> {
+    return (await readImportState(this.db).get())?.value
+  }
+
+  async writeImportState(value: string): Promise<void> {
+    await writeImportState(this.db).run({ value })
+  }
+
+  async deleteImportState(): Promise<void> {
+    await deleteImportState(this.db).run()
+  }
+
+  async hasVaultKey(): Promise<boolean> {
+    return (await vaultKeyRow(this.db).all()).length > 0
+  }
+
+  /** Schedule `name`'s jobs as kind `kind` on lane `lane`; how many rows were new. */
+  async scheduleImplied(
+    name: ImpliedJobCaseName,
+    job: { readonly kind: string; readonly lane: string },
+    now: number,
+  ): Promise<number> {
+    return (
+      await executeRaw(scheduleImpliedJobs(this.db, name), {
+        kind: job.kind,
+        lane: job.lane,
+        now,
+      })
+    ).length
+  }
+
+  /** Discard the capture rows the transaction's inserts made (SQLite's triggers). */
+  async discardCapture(): Promise<void> {
+    await discardCaptureRows(this.db).run()
+  }
+}
+
+/**
+ * RESERVE `span` AUTO-NUMBERED IDS of `table` on this database; the first of the block. Run
+ * inside the import's opening transaction. On SQLite the one writer makes it a read and a raise
+ * of `sqlite_sequence`; on Postgres see {@link reservePgIds}.
+ */
+export async function reserveIds(db: StoreDb, table: string, span: bigint): Promise<bigint> {
+  if (span <= 0n) throw new Error('workspace package: an id reservation of no ids')
+  if (dialectOf(db.drizzle) === 'pg') {
+    const [row] = await executeRaw(reservePgIds(db), {
+      name: table,
+      margin: PG_RESERVATION_MARGIN.toString(),
+      span: span.toString(),
+    })
+    if (row === undefined) throw new Error(`workspace package: no sequence for ${table}`)
+    return BigInt(row.base)
+  }
+  const [row] = await executeRaw(sqliteSequence(db), { name: table })
+  const last = row === undefined ? 0n : BigInt(String(row.seq))
+  const base = last + 1n
+  const seq = (base + span - 1n).toString()
+  if (row === undefined) await executeRaw(startSqliteSequence(db), { name: table, seq })
+  else await executeRaw(raiseSqliteSequence(db), { name: table, seq })
+  return base
+}
+
+export type { WorkspaceId }
