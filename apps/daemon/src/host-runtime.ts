@@ -2391,6 +2391,8 @@ export async function createDaemonHostRuntime(args: {
           reclaimableAttachments: clientTerminals?.reclaimable() ?? 0,
         }),
         endProcess: (sessionId) => endSessionProcess(ctx, sessionId),
+        inputHeld: async (sessionId) =>
+          ((await ctx.observers.readInput(sessionId)) ?? '').trim() !== '',
         ...(clientTerminals ? { clientTerminals } : {}),
       })
       ctx.hibernation = hibernation

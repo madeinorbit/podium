@@ -141,6 +141,21 @@ describe("Claude's measured text tolerance (S7)", () => {
     expect(claudePromptTextMatches(sent('A19'), recorded(237))).toBe(false)
   })
 
+  // POD-9033: a paste with an image path is recorded without the blank lines
+  // between its paragraphs. Layout only: the words and line breaks still count.
+  it('matches a record that lost blank lines or line-end spaces, nothing more', () => {
+    const typed = 'First paragraph. \n\nSecond,\nstill second.\n\n\nThird.'
+    expect(claudePromptTextMatches(typed, 'First paragraph.\nSecond,\nstill second.\nThird.')).toBe(
+      true,
+    )
+    expect(claudePromptTextMatches(typed, 'First paragraph. Second,\nstill second.\nThird.')).toBe(
+      false,
+    )
+    expect(claudePromptTextMatches(typed, 'First paragraph.\nSecond, still second.\nThird.')).toBe(
+      false,
+    )
+  })
+
   it('does not match a record that differs in any other way', () => {
     expect(claudePromptTextMatches('ZWSP-A23 zero width', recorded(265))).toBe(false)
     expect(claudePromptTextMatches(sent('A21').replace(' ', ' '), recorded(253))).toBe(false)

@@ -428,8 +428,14 @@ export function isClaudeInterruptMarker(text: string): boolean {
 // with no leading "\n\n" and no trailing "\n". Accept the wrapper at the
 // start/end of the prompt as well as between separators: start of string or
 // after "\n\n"; end of string or followed by "\n"/"\n\n".
+//
+// TWO PASTES IN ONE PROMPT (POD-9033): a send whose Enter was swallowed stays
+// in the box, and the next paste is submitted with it. Live (2.1.x, 2026-12-14)
+// the second envelope follows the first closer after "\n\n\n"; the first match
+// takes two of them, so the opener also counts right after a closer and the
+// one LF left. It is decoded as its own line: the two texts were two sends.
 const PASTED_CONTENT_RE =
-  /(?:^|\n\n)<pasted_content id="([0-9a-f]{4})">\n([\s\S]*?)\n<\/pasted_content id="\1">(?:\n\n?|$)/g
+  /(?:^|\n\n|(?<=<\/pasted_content id="[0-9a-f]{4}">\n\n)\n)<pasted_content id="([0-9a-f]{4})">\n([\s\S]*?)\n<\/pasted_content id="\1">(?:\n\n?|$)/g
 
 // Claude Code injects <system-reminder> blocks INTO user turns (timestamps,
 // context nudges) — sometimes prepended/appended to a real prompt, sometimes a
@@ -440,7 +446,7 @@ function recordedPromptText(text: string): string {
   const unwrapped = text.replace(PASTED_CONTENT_RE, (wrapper, _id: string, body: string) =>
     // A generated body escapes literal paste tags. An unescaped nested tag is
     // an incomplete/foreign form; never join across it to find a later closer.
-    /<\/?pasted_content\b/.test(body) ? wrapper : body,
+    /<\/?pasted_content\b/.test(body) ? wrapper : wrapper.startsWith('\n<') ? `\n${body}` : body,
   )
   return (
     unwrapped

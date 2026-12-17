@@ -124,6 +124,28 @@ export const VERIFICATION_WINDOW_MS = SUBMIT_VERIFY_DELAY_MS * (SUBMIT_MAX_RETRI
 export const LATE_PROOF_WAIT_MS = 30 * 60_000
 
 /**
+ * TEXT LEFT IN THE INPUT BOX IS NEVER TYPED ON (POD-9033). A send whose Enter
+ * the program swallowed stays in its box, and queued prompts Claude pulls back
+ * with the Up key (`popAll`, "Press up to edit queued messages") land there
+ * too; the next send's Enter then submits both as one prompt, or a stop
+ * discards the lot (flatblock, 2026-12-12: 28 messages). Before typing, a box
+ * holding only this machine's own unconfirmed sends gets its Enter; it must be
+ * empty within this many polls of `INPUT_FLUSH_POLL_MS`, or the row is
+ * refused `busy` and waits. Any other text refuses the row the same way.
+ */
+export const INPUT_FLUSH_POLL_MS = 300
+export const INPUT_FLUSH_POLLS = 10
+/** Unconfirmed sends remembered as possibly still sitting in the box. */
+const UNSUBMITTED_MEMORY = 16
+
+/** One send this machine typed whose proof has not arrived (POD-9033). */
+interface Unsubmitted {
+  body: string
+  /** The foreign-write count right after its typing, when known. */
+  foreignWrites: number | undefined
+}
+
+/**
  * The ESC this module is allowed to write.
  *
  * NOT AN EXCEPTION TO THE PASTE BOUNDARY — the distinction the boundary draws is
@@ -495,16 +517,87 @@ export function createTerminalInjection(
   const readInput = async (): Promise<string | undefined> =>
     ports.readInput?.().catch(() => undefined)
   const ownsInput = (submission: InputSubmission): boolean =>
-    submission.startedEmpty && submission.generation === pasteGeneration &&
+    submission.startedEmpty &&
+    submission.generation === pasteGeneration &&
     submission.foreignWrites !== undefined &&
     submission.foreignWrites === ports.foreignWriteCount?.()
-  const retainedInput = (draft: string, body: string): boolean => {
+  const retainedInput = (draft: string, body: string): boolean => retainedBodies(draft, [body])
+
+  /**
+   * Sends typed by this machine whose proof has not arrived: they may still be
+   * in the input box (POD-9033), alone or together. Oldest first, bounded.
+   */
+  const unsubmitted: Unsubmitted[] = []
+  const forgetUnsubmitted = (entry: Unsubmitted): void => {
+    const at = unsubmitted.indexOf(entry)
+    if (at >= 0) unsubmitted.splice(at, 1)
+  }
+
+  /**
+   * Whether the box holds exactly these sends, in order, and nothing else
+   * (POD-9033), or a token Claude shows in place of hidden pasted text. Each
+   * image path line Claude took out of a paste shows as an `[Image #N]` in
+   * front; screen wrapping and a missed Enter can add whitespace.
+   */
+  const retainedBodies = (draft: string, bodies: readonly string[]): boolean => {
+    const images = /^(?:\[Image #\d+\]\s*)+/u.exec(draft.trim())?.[0] ?? ''
+    const rest = draft.trim().slice(images.length).trim()
     // Claude 2.1.283/289 collapse a multiline paste into this single token.
-    // Claim it only with an initially empty box and unchanged writer ownership.
-    if (/^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/.test(draft.trim())) return true
-    // Screen wrapping and the missed Enter can add whitespace to the draft.
+    // Claim it only with ownership the caller checks.
+    if (/^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/.test(rest)) return true
     const compact = (value: string): string => value.replace(/\s+/gu, '')
-    return compact(body).length > 0 && compact(draft) === compact(body)
+    const typed = bodies
+      .map((body) =>
+        images
+          ? body
+              .split('\n')
+              .filter((line) => !/^(?:\/|~\/|[A-Za-z]:[\\/])\S/.test(line.trim()))
+              .join('\n')
+          : body,
+      )
+      .join('')
+    return compact(bodies.join('')).length > 0 && compact(rest) === compact(typed)
+  }
+
+  /**
+   * THE BOX BEFORE A SEND (POD-9033): `true` when it is empty, or held only
+   * this machine's own unconfirmed sends and their Enter emptied it; `false`
+   * when it holds anything else, or does not empty — never type on top of it.
+   * Hidden pasted text counts as ours only when it is the last thing typed and
+   * no other writer touched the terminal since. Without input evidence the
+   * existing path stands.
+   */
+  async function flushInputBox(): Promise<boolean> {
+    if (!ports.readInput) return true
+    const draft = await readInput()
+    if (draft === undefined || draft.trim() === '') return true
+    const last = unsubmitted.at(-1)
+    const hiddenPaste = /\[Pasted text #\d+/.test(draft)
+    const ours = hiddenPaste
+      ? last !== undefined &&
+        last.foreignWrites !== undefined &&
+        last.foreignWrites === ports.foreignWriteCount?.() &&
+        retainedBodies(draft, [last.body])
+      : unsubmitted.some((_, first) =>
+          unsubmitted.some(
+            (__, end) =>
+              end >= first &&
+              retainedBodies(
+                draft,
+                unsubmitted.slice(first, end + 1).map((entry) => entry.body),
+              ),
+          ),
+        )
+    if (!ours) return false
+    ports.write('\r', 'message')
+    for (let poll = 0; poll < INPUT_FLUSH_POLLS; poll++) {
+      await sleep(INPUT_FLUSH_POLL_MS)
+      if (!ports.running()) return false
+      const after = await readInput()
+      if (after === undefined) return false
+      if (after.trim() === '') return true
+    }
+    return false
   }
 
   /**
@@ -550,8 +643,11 @@ export function createTerminalInjection(
     const proven = (): Proven | null => {
       if (recorded) {
         const transcriptItem = recorded.transcriptItem
-        return { kind: 'recorded', ...(transcriptItem ? { transcriptItem } : {}),
-          ...(recorded.harnessRef ? { harnessRef: recorded.harnessRef } : {}) }
+        return {
+          kind: 'recorded',
+          ...(transcriptItem ? { transcriptItem } : {}),
+          ...(recorded.harnessRef ? { harnessRef: recorded.harnessRef } : {}),
+        }
       }
       // A DROP OUTRANKS THE HOLD IT ENDS (POD-4887): Claude writes `enqueue`
       // and then, 25–32 ms later, `dropped_by_hook`; one read may carry both.
@@ -590,8 +686,13 @@ export function createTerminalInjection(
         if (recorded || held || disproved) return proven()
         if (signal?.aborted || !ports.running()) return null
         if (draft !== undefined) {
-          if (recoveredInput || !inputSubmission || !ownsInput(inputSubmission) ||
-            !retainedInput(draft, inputSubmission.body)) continue
+          if (
+            recoveredInput ||
+            !inputSubmission ||
+            !ownsInput(inputSubmission) ||
+            !retainedInput(draft, inputSubmission.body)
+          )
+            continue
           recoveredInput = true
           retriesLeft = 0
           submitted?.()
@@ -616,14 +717,27 @@ export function createTerminalInjection(
     if (options.signal?.aborted || !ports.running()) {
       return { outcome: 'refused', refusal: { reason: 'not_running' } }
     }
-    // ONE OF EXACTLY TWO REFUSALS THE TERMINAL PATH HAS TODAY (inbox.ts ~713).
-    // An open native prompt swallows a paste, so typing into it is not delivery.
+    // A REFUSAL BEFORE ANY BYTE (inbox.ts ~713; the input-box check below is
+    // another). An open native prompt swallows a paste, so typing into it is not delivery.
     // The interrupt path is exempt because its key is what dismisses the prompt.
     if (!options.afterEsc && ports.phase() === 'needs_user') {
       return {
         outcome: 'refused',
         refusal: { reason: 'needs_user', detail: 'a native prompt is open' },
       }
+    }
+
+    // BEFORE ANY WATCH IS ARMED: the Enter for text already in the box makes
+    // a prompt entry, which is those sends', never this one's (POD-9033).
+    // Synchronous without input evidence: the paste goes out as before.
+    if (ports.readInput && !(await flushInputBox())) {
+      return {
+        outcome: 'refused',
+        refusal: { reason: 'busy', detail: 'the input box holds text that was not submitted' },
+      }
+    }
+    if (options.signal?.aborted || !ports.running()) {
+      return { outcome: 'refused', refusal: { reason: 'not_running' } }
     }
 
     // THE TRUST BOUNDARY, AND IT IS CROSSED EXACTLY HERE (POD-2708).
@@ -649,7 +763,10 @@ export function createTerminalInjection(
     const hookWatch = ports.hookAccept?.watch(payload.body, options.turnId)
     const echoWatch = ports.echoAccept?.watch(payload.body, options.turnId)
     const typingStartedAtMs = echoWatch?.typingStartedAtMs ?? ports.now()
-    const submitted = () => { echoWatch?.submitted?.(); hookWatch?.submitted?.() }
+    const submitted = () => {
+      echoWatch?.submitted?.()
+      hookWatch?.submitted?.()
+    }
     let hookIds: HarnessRef | undefined
     void hookWatch?.accepted.then((seen) => {
       if (seen.harnessRef?.length) hookIds ??= seen.harnessRef
@@ -666,6 +783,9 @@ export function createTerminalInjection(
       hookIds && idleAtSend ? { harnessRef: hookIds } : {}
     /** The history watch that outlives this call: late proof, or a held send's record. */
     let kept: AcceptWatch | undefined
+    /** This send while it may still sit in the box (POD-9033). */
+    let typedEntry: Unsubmitted | undefined
+    let unproven = false
     try {
       if (echoWatch?.typingStarts) await echoWatch.typingStarts()
       const generationBeforeRead = pasteGeneration
@@ -676,7 +796,9 @@ export function createTerminalInjection(
       const inputSubmission: InputSubmission = {
         body: payload.body,
         inputWasKnown: initialInput !== undefined,
-        startedEmpty: initialInput === '' && generationBeforeRead === pasteGeneration &&
+        startedEmpty:
+          initialInput === '' &&
+          generationBeforeRead === pasteGeneration &&
           foreignWrites === ports.foreignWriteCount?.(),
         foreignWrites,
         generation: ++pasteGeneration,
@@ -684,6 +806,9 @@ export function createTerminalInjection(
       if (options.turnId !== undefined) ports.typingStarts?.(options.turnId)
       options.onTypingStarted?.()
       ports.write(payload.bytes, 'message')
+      typedEntry = { body: payload.body, foreignWrites: ports.foreignWriteCount?.() }
+      unsubmitted.push(typedEntry)
+      if (unsubmitted.length > UNSUBMITTED_MEMORY) unsubmitted.shift()
       // A PASTE IS ALWAYS SUBMITTED (POD-4776). Once its bytes are in the
       // composer, stopping short of the Enter would leave the text sitting in
       // the agent's prompt, to be sent along with whatever the operator types
@@ -699,7 +824,12 @@ export function createTerminalInjection(
       const verificationStartedAt = ports.now()
       const steering = options.delivery === 'steer'
       const proof = await awaitProof(
-        echoWatch, options.signal, options.initialPrompt, submitted, inputSubmission, steering,
+        echoWatch,
+        options.signal,
+        options.initialPrompt,
+        submitted,
+        inputSubmission,
+        steering,
       )
       const unverified = (): TurnReceipt => ({
         outcome: 'unverified',
@@ -709,9 +839,12 @@ export function createTerminalInjection(
       })
       if (!proof) {
         if (echoWatch && (options.onLateProof || options.onUnrecorded)) {
-          awaitLateProof(echoWatch, options, typingStartedAtMs)
+          awaitLateProof(echoWatch, options, typingStartedAtMs, typedEntry)
           kept = echoWatch
         }
+        // Unproven, it may still be in the box: remembered until its late
+        // watch closes, or the bound pushes it out.
+        unproven = true
         return unverified()
       }
       if (proof.kind === 'disproved') {
@@ -722,7 +855,8 @@ export function createTerminalInjection(
         return unverified()
       }
       if (proof.kind === 'held' && echoWatch) {
-        followHeld(echoWatch, options, ids, typingStartedAtMs)
+        // Held, it may come back to the box (`popAll`) until recorded.
+        followHeld(echoWatch, options, ids, typingStartedAtMs, typedEntry)
         kept = echoWatch
       }
       return {
@@ -741,6 +875,7 @@ export function createTerminalInjection(
     } finally {
       hookWatch?.cancel()
       if (echoWatch !== kept) echoWatch?.cancel()
+      if (typedEntry && echoWatch !== kept && !unproven) forgetUnsubmitted(typedEntry)
     }
   }
 
@@ -758,25 +893,30 @@ export function createTerminalInjection(
     echoWatch: AcceptWatch,
     options: Pick<DeliverOptions, 'onLateProof' | 'onUnrecorded'>,
     typingStartedAtMs: number,
+    typed?: Unsubmitted,
   ): void {
     let open = true
     const close = (): void => {
       if (!open) return
       open = false
+      if (typed) forgetUnsubmitted(typed)
       ports.clearTimer(timer)
       echoWatch.cancel()
     }
     const timer = setTimer(close, Math.max(0, typingStartedAtMs + LATE_PROOF_WAIT_MS - ports.now()))
     void echoWatch.passed?.then(close)
+    // NOT GATED ON DISPOSAL (POD-9033): a session stopped right after its
+    // program exited still owes these answers, and only the history read
+    // after the exit — which teardown waits for — can give them.
     void echoWatch.accepted.then((seen) => {
-      if (!open || disposed) return
+      if (!open) return
       close()
       options.onLateProof?.(seen)
     })
     // A LATE "NO" (POD-4887): the program exited after the window and its
     // history, read to the end, lacks the prompt — or it recorded the drop.
     void echoWatch.disproved?.then(({ reason, proof }) => {
-      if (!open || disposed) return
+      if (!open) return
       close()
       options.onUnrecorded?.(reason, proof)
     })
@@ -796,11 +936,13 @@ export function createTerminalInjection(
     options: DeliverOptions,
     ids: () => { harnessRef?: HarnessRef },
     typingStartedAtMs: number,
+    typed?: Unsubmitted,
   ): void {
     let open = true
     const close = (reason: string, proof?: NotInConversationCause): void => {
       if (!open) return
       open = false
+      if (typed) forgetUnsubmitted(typed)
       ports.clearTimer(timer)
       heldWatches.delete(onDispose)
       echoWatch.cancel()
@@ -818,10 +960,12 @@ export function createTerminalInjection(
     void echoWatch.accepted.then((seen) => {
       if (!open || disposed) return
       open = false
+      if (typed) forgetUnsubmitted(typed)
       ports.clearTimer(timer)
       heldWatches.delete(onDispose)
       echoWatch.cancel()
-      if (seen.transcriptItem) options.onTranscriptItem?.(seen.transcriptItem, seen.harnessRef ?? ids().harnessRef)
+      if (seen.transcriptItem)
+        options.onTranscriptItem?.(seen.transcriptItem, seen.harnessRef ?? ids().harnessRef)
       else options.onUnrecorded?.('the harness recorded it under no entry id')
     })
   }
@@ -864,7 +1008,11 @@ export function createTerminalInjection(
         else stop()
         return
       }
-      void deliver(head.text, { origin: head.origin, delivery: 'when-ready', turnId: head.id }).then((receipt) => {
+      void deliver(head.text, {
+        origin: head.origin,
+        delivery: 'when-ready',
+        turnId: head.id,
+      }).then((receipt) => {
         // A refusal leaves the head in place: the session is not running, or a
         // native prompt is open, and re-typing into either would be the silent
         // loss the durable row exists to prevent.

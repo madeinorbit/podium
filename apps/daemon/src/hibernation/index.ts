@@ -59,6 +59,13 @@ export interface HibernationDeps {
   readonly sample: () => DeciderSample
   /** End the session's process; true once it is confirmed gone. */
   readonly endProcess: (sessionId: SessionId) => Promise<boolean>
+  /**
+   * The session's input box holds text nobody submitted (POD-9033). Ending the
+   * process would discard it: flatblock, 2026-12-12, 28 messages typed into a
+   * session that was then stopped with them still in its box. Such a session
+   * is not parked. Absent: no input evidence, as before.
+   */
+  readonly inputHeld?: (sessionId: SessionId) => Promise<boolean>
   readonly clientTerminals?: {
     close(sessionId: SessionId): Promise<void>
     reclaimUnwatched(): Promise<unknown> | unknown
@@ -211,8 +218,13 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
       return sessions()
     },
     readyToPark: (sessionIds) => readiness.ready(sessionIds),
-    park: async (sessionId, because, detail) =>
-      await act(sessionId, endOf('parked', because, detail)),
+    park: async (sessionId, because, detail) => {
+      if (await deps.inputHeld?.(sessionId).catch(() => false)) {
+        log.info('not parking a session: its input box holds unsent text', { sessionId })
+        return false
+      }
+      return await act(sessionId, endOf('parked', because, detail))
+    },
     retire: async (sessionId, because, detail) =>
       await act(sessionId, endOf('retired', because, detail)),
     closeClientTerminal: (sessionId) => {

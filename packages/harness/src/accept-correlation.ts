@@ -1,6 +1,7 @@
 import type { HarnessRef, TranscriptItem } from '@podium/model'
 import { claudePromptHookFingerprint } from './adapters/claude-code/state.js'
 import { hookEventName, hookString } from './adapters/shared/hook-fields.js'
+import { promptLayout } from './adapters/shared/prompt-layout.js'
 import type { TerminalAcceptCorrelation, TerminalEchoCorrelation } from './manifest.js'
 
 /**
@@ -49,9 +50,10 @@ export function submitHookCorrelation(
       return prompt !== undefined && textMatches(text, prompt)
     },
     harnessRef: (payload) => {
-      const id = kind === 'codex-turn'
-        ? hookString(payload, 'turn_id', 'turnId')
-        : hookString(payload, 'prompt_id', 'promptId')
+      const id =
+        kind === 'codex-turn'
+          ? hookString(payload, 'turn_id', 'turnId')
+          : hookString(payload, 'prompt_id', 'promptId')
       return id ? [{ kind, id }] : undefined
     },
   }
@@ -144,7 +146,10 @@ export function promptEntryMatches(
 ): boolean {
   if (textMatches(submitted, typedForm(item))) return true
   const placeholders = item.text.match(IMAGE_PLACEHOLDER_RE)?.length ?? 0
-  const images = Math.max(placeholders, item.tags?.filter((tag) => tag.kind === 'image').length ?? 0)
+  const images = Math.max(
+    placeholders,
+    item.tags?.filter((tag) => tag.kind === 'image').length ?? 0,
+  )
   if (images === 0) return false
   const recorded = item.text.replace(IMAGE_PLACEHOLDER_RE, '')
   const lifted = item.toolPaths ?? []
@@ -154,7 +159,8 @@ export function promptEntryMatches(
   const candidates = lines.flatMap((line, index) => (isPathLine(line) ? [index] : []))
   if (candidates.length < images) return false
   const restMatches = (removed: readonly number[]): boolean => {
-    if (lifted.length > 0 && removed.some((index, n) => lines[index]?.trim() !== lifted[n])) return false
+    if (lifted.length > 0 && removed.some((index, n) => lines[index]?.trim() !== lifted[n]))
+      return false
     const rest = lines.filter((_, index) => !removed.includes(index)).join('\n')
     return rest.trim() === '' ? recorded.trim() === '' : textMatches(rest, recorded)
   }
@@ -207,20 +213,24 @@ export const transcriptEchoAcceptCorrelation: TerminalEchoCorrelation = promptEc
 /**
  * Claude Code 2.1.284 terminal S7 (POD-4862): a tab is recorded as four
  * spaces, each CR and CRLF as LF, and U+200B is removed; everything else is
- * kept exactly. The reader trims the record's outer whitespace, so the typed
- * text is trimmed too. An empty prompt cannot prove a send.
+ * kept exactly, apart from the line layout (`promptLayout`, POD-9033). The reader trims
+ * the record's outer whitespace, so the typed text is trimmed too. An empty
+ * prompt cannot prove a send.
  */
 export function claudePromptTextMatches(submitted: string, recorded: string): boolean {
-  const typed = submitted
-    .replace(/\t/g, '    ')
-    .replace(/\r\n?/g, '\n')
-    .replace(/\u200b/g, '')
-    .trim()
-  return typed.length > 0 && typed === recorded.trim()
+  const typed = promptLayout(
+    submitted
+      .replace(/\t/g, '    ')
+      .replace(/\r\n?/g, '\n')
+      .replace(/\u200b/g, ''),
+  ).trim()
+  return typed.length > 0 && typed === promptLayout(recorded.replace(/\r\n?/g, '\n')).trim()
 }
 
 /** Grok 1.0.44 terminal S7 (POD-4865): recorded exactly; the reader trims the
- *  chunk's outer whitespace (POD-4875). An empty prompt cannot prove a send. */
+ *  chunk's outer whitespace (POD-4875). An empty prompt cannot prove a send.
+ *  Grok 1.0.46 keeps a paste with image paths as typed (POD-5923), so the
+ *  line-layout tolerance Claude needs is not applied here (POD-9033). */
 export function grokPromptTextMatches(submitted: string, recorded: string): boolean {
   const typed = submitted.trim()
   return typed.length > 0 && typed === recorded.trim()

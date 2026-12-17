@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  type AcceptSeen,
   createTerminalInjection,
   SUBMIT_VERIFY_DELAY_MS,
-  type AcceptSeen,
   type TerminalInjectionPorts,
 } from './injection.js'
 import { injectionPayload } from './paste.js'
@@ -21,7 +21,9 @@ function retainedInput(
   let draft = initialDraft
   let foreignWrites = 0
   let held!: () => void
-  const heldProof = new Promise<void>((resolve) => { held = resolve })
+  const heldProof = new Promise<void>((resolve) => {
+    held = resolve
+  })
   const controller = new AbortController()
   const ports: TerminalInjectionPorts & {
     readInput(): Promise<string | undefined>
@@ -46,15 +48,31 @@ function retainedInput(
       writes.push(bytes)
       if (bytes !== '\r') draft += bytes.slice('\x1b[200~'.length, -'\x1b[201~'.length)
       else if (writes.filter((write) => write === '\r').length === 1) draft += '\n'
-      else if (recover) { draft = ''; held() }
+      else if (recover) {
+        draft = ''
+        held()
+      }
     },
   }
   const machine = createTerminalInjection(ports)
-  const delivery = machine.deliver(text, { origin: 'human', delivery: kind, signal: controller.signal })
+  const delivery = machine.deliver(text, {
+    origin: 'human',
+    delivery: kind,
+    signal: controller.signal,
+  })
   return {
-    ports, writes, text, delivery, machine, signal: controller.signal, queue: held,
+    ports,
+    writes,
+    text,
+    delivery,
+    machine,
+    signal: controller.signal,
+    queue: held,
     draft: () => draft,
-    edit: (value: string) => { draft = value; foreignWrites += 1 },
+    edit: (value: string) => {
+      draft = value
+      foreignWrites += 1
+    },
     async close() {
       controller.abort()
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
@@ -65,15 +83,30 @@ function retainedInput(
 }
 
 describe('retained input submit recovery', () => {
-  it.each(['idle', 'working', 'compacting'])('submits the retained input once while %s, without another paste', async (phase) => {
+  it.each([
+    'idle',
+    'working',
+    'compacting',
+  ])('submits the retained input once while %s, without another paste', async (phase) => {
     vi.useFakeTimers()
     const run = retainedInput(phase)
     try {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
-      expect(run.writes).toEqual([injectionPayload(run.text, { rawFirstTurn: false }).bytes, '\r', '\r'])
+      expect(run.writes).toEqual([
+        injectionPayload(run.text, { rawFirstTurn: false }).bytes,
+        '\r',
+        '\r',
+      ])
       expect(run.draft()).toBe('')
-      expect(await run.delivery).toMatchObject({ outcome: 'accepted', held: 'memory', provenBy: 'transcript-echo' })
-    } finally { await run.close(); vi.useRealTimers() }
+      expect(await run.delivery).toMatchObject({
+        outcome: 'accepted',
+        held: 'memory',
+        provenBy: 'transcript-echo',
+      })
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('recovers a paste Claude collapsed into its measured input placeholder', async () => {
@@ -83,9 +116,16 @@ describe('retained input submit recovery', () => {
       await vi.advanceTimersByTimeAsync(100)
       run.ports.readInput = async () => '[Pasted text #1 +3 lines]'
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
-      expect(run.writes).toEqual([injectionPayload(run.text, { rawFirstTurn: false }).bytes, '\r', '\r'])
+      expect(run.writes).toEqual([
+        injectionPayload(run.text, { rawFirstTurn: false }).bytes,
+        '\r',
+        '\r',
+      ])
       expect(await run.delivery).toMatchObject({ outcome: 'accepted', held: 'memory' })
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('does not claim a placeholder without writer accounting', async () => {
@@ -97,7 +137,10 @@ describe('retained input submit recovery', () => {
       delete (run.ports as Partial<typeof run.ports>).foreignWriteCount
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('tries only one recovery Enter and keeps an unproven send unverified', async () => {
@@ -105,13 +148,24 @@ describe('retained input submit recovery', () => {
     const run = retainedInput('working', false)
     try {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 3)
-      expect(run.writes).toEqual([injectionPayload(run.text, { rawFirstTurn: false }).bytes, '\r', '\r'])
+      expect(run.writes).toEqual([
+        injectionPayload(run.text, { rawFirstTurn: false }).bytes,
+        '\r',
+        '\r',
+      ])
       await run.close()
       expect(await run.delivery).toMatchObject({ outcome: 'unverified' })
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
-  it.each([['idle', ''], ['working', ''], ['working', 'An unrelated human edit']])('leaves a cleared or changed input alone (%s, %j)', async (phase, draft) => {
+  it.each([
+    ['idle', ''],
+    ['working', ''],
+    ['working', 'An unrelated human edit'],
+  ])('leaves a cleared or changed input alone (%s, %j)', async (phase, draft) => {
     vi.useFakeTimers()
     const run = retainedInput(phase)
     try {
@@ -119,7 +173,10 @@ describe('retained input submit recovery', () => {
       run.ports.readInput = async () => draft
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('does not submit an input another writer edited, even when its text matches', async () => {
@@ -130,7 +187,10 @@ describe('retained input submit recovery', () => {
       run.edit(run.text)
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('rechecks writer accounting after the asynchronous screen read', async () => {
@@ -138,32 +198,67 @@ describe('retained input submit recovery', () => {
     const run = retainedInput('working')
     try {
       await vi.advanceTimersByTimeAsync(100)
-      run.ports.readInput = async () => { run.edit(run.text); return run.text }
+      run.ports.readInput = async () => {
+        run.edit(run.text)
+        return run.text
+      }
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
-  it('leaves input that was already occupied before its paste alone', async () => {
+  // POD-9033: a person's draft is never typed on, nor submitted.
+  it("refuses a send into input that holds somebody else's text, writing nothing", async () => {
     vi.useFakeTimers()
     const run = retainedInput('working', false, 'Existing human draft')
     try {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
-      expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
-    } finally { await run.close(); vi.useRealTimers() }
+      expect(run.writes).toEqual([])
+      expect(await run.delivery).toMatchObject({ outcome: 'refused', refusal: { reason: 'busy' } })
+      expect(run.draft()).toBe('Existing human draft')
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
-  it('does not recover an earlier paste after another send writes into the same box', async () => {
+  it('never pastes a second send on top of an earlier one that did not leave the box', async () => {
     vi.useFakeTimers()
     const run = retainedInput('working', false)
     try {
       await vi.advanceTimersByTimeAsync(100)
-      const second = run.machine.deliver('Next message', { origin: 'human', delivery: 'when-ready', signal: run.signal })
-      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
-      expect(run.writes.filter((write) => write === '\r')).toHaveLength(2)
+      const second = run.machine.deliver('Next message', {
+        origin: 'human',
+        delivery: 'when-ready',
+        signal: run.signal,
+      })
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 3)
+      // The box kept the first send through its Enter, so the second waits.
+      expect(await second).toMatchObject({ outcome: 'refused', refusal: { reason: 'busy' } })
+      expect(run.writes.filter((write) => write.startsWith('\x1b[200~'))).toHaveLength(1)
+      expect(run.draft()).not.toContain('Next message')
+    } finally {
       await run.close()
-      expect(await second).toMatchObject({ outcome: 'unverified' })
-    } finally { await run.close(); vi.useRealTimers() }
+      vi.useRealTimers()
+    }
+  })
+
+  it('recovers a send whose image paths Claude shows as placeholders in the box', async () => {
+    vi.useFakeTimers()
+    const run = retainedInput('working')
+    try {
+      await vi.advanceTimersByTimeAsync(100)
+      run.ports.readInput = async () =>
+        '[Image #3634] [Image #3635] Retained prompt\nwith a second line'
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
+      expect(run.writes.filter((write) => write === '\r')).toHaveLength(2)
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('does not send a recovery CR when native queue proof arrives during the screen read', async () => {
@@ -171,11 +266,17 @@ describe('retained input submit recovery', () => {
     const run = retainedInput('working')
     try {
       await vi.advanceTimersByTimeAsync(100)
-      run.ports.readInput = async () => { run.queue(); return run.text }
+      run.ports.readInput = async () => {
+        run.queue()
+        return run.text
+      }
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
       expect(await run.delivery).toMatchObject({ outcome: 'accepted', held: 'memory' })
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 
   it('does not blindly nudge when the previously visible input box disappears', async () => {
@@ -186,7 +287,10 @@ describe('retained input submit recovery', () => {
       run.ports.readInput = async () => undefined
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(1)
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -197,7 +301,9 @@ describe('retained input submit recovery', () => {
 function steerWorld(delivery: 'steer' | 'when-ready', options: { record?: boolean } = {}) {
   const writes: string[] = []
   let record!: (seen: AcceptSeen) => void
-  const recorded = new Promise<AcceptSeen>((resolve) => { record = resolve })
+  const recorded = new Promise<AcceptSeen>((resolve) => {
+    record = resolve
+  })
   const ports: TerminalInjectionPorts = {
     now: Date.now,
     running: () => true,
@@ -218,7 +324,10 @@ function steerWorld(delivery: 'steer' | 'when-ready', options: { record?: boolea
     },
   }
   const machine = createTerminalInjection(ports)
-  const receipt = machine.deliver('a person typed this mid-turn', { origin: 'controller', delivery })
+  const receipt = machine.deliver('a person typed this mid-turn', {
+    origin: 'controller',
+    delivery,
+  })
   return { writes, receipt, machine }
 }
 
@@ -233,7 +342,10 @@ describe('a steer typed into a running turn (POD-5855)', () => {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(enters)
       expect(await run.receipt).toMatchObject({ outcome: 'unverified', deliveredAs: delivery })
-    } finally { run.machine.dispose(); vi.useRealTimers() }
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it.each([
@@ -249,7 +361,10 @@ describe('a steer typed into a running turn (POD-5855)', () => {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
       // A steer joins the turn it was typed into; only a new turn advances it.
       expect(await next).toMatchObject({ outcome: 'accepted', deliveredAs: delivery, turnEpoch })
-    } finally { run.machine.dispose(); vi.useRealTimers() }
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
   })
 
   it('still submits a steer Claude left in its input box, once', async () => {
@@ -259,6 +374,148 @@ describe('a steer typed into a running turn (POD-5855)', () => {
       await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
       expect(run.writes.filter((write) => write === '\r')).toHaveLength(2)
       expect(await run.delivery).toMatchObject({ outcome: 'accepted', held: 'memory' })
-    } finally { await run.close(); vi.useRealTimers() }
+    } finally {
+      await run.close()
+      vi.useRealTimers()
+    }
+  })
+})
+
+/**
+ * THE BOX BEFORE A SEND (POD-9033). Live, 2026-12-14: Claude kept an operator
+ * send with three images in its box for four minutes after its Enter, and the
+ * next send's Enter submitted both as one prompt. 2026-12-10: three queued
+ * sends came back to the box with the Up key (`popAll`). The fake shows a
+ * paste the way Claude's box does: each image path as `[Image #N]` in front.
+ */
+function boxWorld(options: { swallowFirstEnter?: boolean; held?: boolean } = {}) {
+  const writes: string[] = []
+  const submitted: string[] = []
+  let draft = ''
+  let image = 0
+  let swallow = options.swallowFirstEnter ?? false
+  const ports: TerminalInjectionPorts & { readInput(): Promise<string | undefined> } = {
+    now: Date.now,
+    running: () => true,
+    live: () => true,
+    phase: () => 'idle',
+    lastOutputAtMs: () => Date.now(),
+    setTimer: (callback, ms) => setTimeout(callback, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    rawFirstTurn: () => false,
+    needsSubmitVerification: () => false,
+    observedTurnEpoch: () => 0,
+    echoAccept: {
+      watch: () => ({
+        accepted: new Promise<AcceptSeen>(() => {}),
+        ...(options.held ? { held: Promise.resolve() } : {}),
+        cancel() {},
+      }),
+    },
+    readInput: async () => draft,
+    foreignWriteCount: () => 0,
+    write(bytes) {
+      writes.push(bytes)
+      if (bytes === '\r') {
+        if (swallow) {
+          swallow = false
+          return
+        }
+        if (draft !== '') submitted.push(draft)
+        draft = ''
+        return
+      }
+      const pasted = bytes.slice('\x1b[200~'.length, -'\x1b[201~'.length)
+      const lines = pasted.split('\n')
+      const paths = lines.filter((line) => line.startsWith('/') && line.endsWith('.png'))
+      const rest = lines.filter((line) => !paths.includes(line) && line !== '').join('\n')
+      draft += paths.map(() => `[Image #${++image}] `).join('') + rest
+    },
+  }
+  const machine = createTerminalInjection(ports)
+  const late = { onLateProof: () => {}, onUnrecorded: () => {} }
+  const send = (text: string) =>
+    machine.deliver(text, { origin: 'human', delivery: 'when-ready', ...late })
+  return {
+    ports,
+    writes,
+    submitted,
+    machine,
+    send,
+    pullBack: (text: string) => {
+      draft = text
+    },
+    draft: () => draft,
+  }
+}
+
+describe('the input box before a send (POD-9033)', () => {
+  it('submits an earlier send whose Enter was swallowed before typing the next', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ swallowFirstEnter: true })
+    try {
+      const first =
+        '/home/u/.podium/uploads/a/1.png\n/home/u/.podium/uploads/a/2.png\nAlso these.\n\n1. one\n2. two'
+      const firstReceipt = run.send(first)
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
+      expect(await firstReceipt).toMatchObject({ outcome: 'unverified' })
+      expect(run.draft()).toBe('[Image #1] [Image #2] Also these.\n1. one\n2. two')
+      const second = run.send('fix 8804 next')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
+      await second
+      // Two prompts, one each, in order: never the two in one.
+      expect(run.submitted).toEqual([
+        '[Image #1] [Image #2] Also these.\n1. one\n2. two',
+        'fix 8804 next',
+      ])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('submits queued sends Claude pulled back into the box (popAll) before the next', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ held: true })
+    try {
+      for (const text of ['Yes delete both', 'Delete both', 'Delete both!!']) {
+        const receipt = run.send(text)
+        await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS)
+        expect(await receipt).toMatchObject({ outcome: 'accepted', held: 'memory' })
+      }
+      run.submitted.length = 0
+      run.pullBack('Yes delete both\nDelete both\nDelete both!!')
+      const next = run.send('and the tmp folders')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 2)
+      await next
+      expect(run.submitted).toEqual([
+        'Yes delete both\nDelete both\nDelete both!!',
+        'and the tmp folders',
+      ])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('refuses, and writes nothing, when the box does not empty after its Enter', async () => {
+    vi.useFakeTimers()
+    const run = boxWorld({ swallowFirstEnter: true })
+    try {
+      const first = run.send('stuck text')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
+      await first
+      run.ports.write = (bytes) => {
+        run.writes.push(bytes)
+      }
+      const before = run.writes.length
+      const second = run.send('next')
+      await vi.advanceTimersByTimeAsync(SUBMIT_VERIFY_DELAY_MS * 4)
+      expect(await second).toMatchObject({ outcome: 'refused', refusal: { reason: 'busy' } })
+      expect(run.writes.slice(before)).toEqual(['\r'])
+    } finally {
+      run.machine.dispose()
+      vi.useRealTimers()
+    }
   })
 })

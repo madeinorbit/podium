@@ -36,59 +36,59 @@ const measured: Measured[] = readdirSync(LANE)
   )
 
 describe('Claude pasted content recorded text (POD-4982)', () => {
-  it.each(measured.map((row) => [row.record.version, row.case, row] as const))(
-    '%s %s: shows the submitted words with the native item id',
-    (_version, _name, row) => {
-      const promptId = (row.record as { promptId?: string }).promptId
-      expect(claudeRecordToItems(row.record)).toEqual([
-        {
-          id: row.record.uuid,
-          ts: row.record.timestamp,
-          role: 'user',
-          text: row.input.trim(),
-          ...(promptId ? { harnessRef: [{ kind: 'claude-prompt', id: promptId }] } : {}),
-        },
-      ])
-    },
-  )
+  it.each(
+    measured.map((row) => [row.record.version, row.case, row] as const),
+  )('%s %s: shows the submitted words with the native item id', (_version, _name, row) => {
+    const promptId = (row.record as { promptId?: string }).promptId
+    expect(claudeRecordToItems(row.record)).toEqual([
+      {
+        id: row.record.uuid,
+        ts: row.record.timestamp,
+        role: 'user',
+        text: row.input.trim(),
+        ...(promptId ? { harnessRef: [{ kind: 'claude-prompt', id: promptId }] } : {}),
+      },
+    ])
+  })
 
   // The same recorded text also reaches the array-content and queued-command
   // paths (shapes measured in POD-4862); neither may expose recorder markup.
-  it.each(['array', 'queued-string', 'queued-array'] as const)(
-    'reads a wrapped prompt through %s without changing its id',
-    (shape) => {
-      const row = measured.find((row) => row.case === 'multiline-323')
-      if (!row) throw new Error('missing wrapped multiline measurement')
-      expect(row.record.message.content).toContain('<pasted_content id=')
-      const block = { type: 'text', text: row.record.message.content }
-      const promptId = (row.record as { promptId?: string }).promptId
-      const record =
-        shape === 'array'
-          ? { ...row.record, type: 'user', message: { role: 'user', content: [block] } }
-          : {
-              type: 'attachment',
-              uuid: row.record.uuid,
-              timestamp: row.record.timestamp,
-              attachment: {
-                type: 'queued_command',
-                commandMode: 'prompt',
-                origin: { kind: 'human' },
-                prompt: shape === 'queued-string' ? block.text : [block],
-              },
-            }
-      expect(claudeRecordToItems(record)).toEqual([
-        {
-          id: row.record.uuid,
-          ts: row.record.timestamp,
-          role: 'user',
-          text: row.input,
-          ...(shape === 'array' && promptId
-            ? { harnessRef: [{ kind: 'claude-prompt', id: promptId }] }
-            : {}),
-        },
-      ])
-    },
-  )
+  it.each([
+    'array',
+    'queued-string',
+    'queued-array',
+  ] as const)('reads a wrapped prompt through %s without changing its id', (shape) => {
+    const row = measured.find((row) => row.case === 'multiline-323')
+    if (!row) throw new Error('missing wrapped multiline measurement')
+    expect(row.record.message.content).toContain('<pasted_content id=')
+    const block = { type: 'text', text: row.record.message.content }
+    const promptId = (row.record as { promptId?: string }).promptId
+    const record =
+      shape === 'array'
+        ? { ...row.record, type: 'user', message: { role: 'user', content: [block] } }
+        : {
+            type: 'attachment',
+            uuid: row.record.uuid,
+            timestamp: row.record.timestamp,
+            attachment: {
+              type: 'queued_command',
+              commandMode: 'prompt',
+              origin: { kind: 'human' },
+              prompt: shape === 'queued-string' ? block.text : [block],
+            },
+          }
+    expect(claudeRecordToItems(record)).toEqual([
+      {
+        id: row.record.uuid,
+        ts: row.record.timestamp,
+        role: 'user',
+        text: row.input,
+        ...(shape === 'array' && promptId
+          ? { harnessRef: [{ kind: 'claude-prompt', id: promptId }] }
+          : {}),
+      },
+    ])
+  })
 
   // A QUEUED paste is recorded TRIMMED (POD-5269, measured on 2.1.283/2.1.285
   // while busy): `<pasted_content id="x">\n<body>\n</pasted_content id="x">`
@@ -135,7 +135,12 @@ describe('Claude pasted content recorded text (POD-4982)', () => {
       },
     }
     expect(claudeRecordToItems(record)).toEqual([
-      { id: 'absorbed', ts: '2026-10-02T00:00:00.000Z', role: 'user', text: 'queued synthetic body' },
+      {
+        id: 'absorbed',
+        ts: '2026-10-02T00:00:00.000Z',
+        role: 'user',
+        text: 'queued synthetic body',
+      },
     ])
   })
 
@@ -161,9 +166,7 @@ describe('Claude pasted content recorded text (POD-4982)', () => {
         timestamp: '2026-10-02T00:00:00.000Z',
         content: enqueue.content,
       })
-      expect(items).toEqual([
-        expect.objectContaining({ text: row.input.trim(), queued: true }),
-      ])
+      expect(items).toEqual([expect.objectContaining({ text: row.input.trim(), queued: true })])
     }
   })
 
@@ -180,18 +183,43 @@ describe('Claude pasted content recorded text (POD-4982)', () => {
     ).toEqual([{ id: 'literal', role: 'user', ts: undefined, text: text.trim() }])
   })
 
+  // POD-9033: two sends submitted as one prompt (the first one's Enter was
+  // swallowed). Live 2026-12-14 form, text replaced: placeholders, the first
+  // envelope, "\n\n\n", the second envelope. Each decodes, on its own line.
+  it('unwraps two envelopes in a row, each on its own line', () => {
+    const wrap = (body: string) =>
+      `<pasted_content id="2af9">\n${body}\n</pasted_content id="2af9">`
+    const text = `[Image #3634] [Image #3635]\n\n${wrap('first send\nline two')}\n\n\n${wrap('second send\n\nlast')}\n`
+    expect(
+      claudeRecordToItems({
+        type: 'user',
+        uuid: 'merged',
+        message: { content: [{ type: 'text', text }] },
+      }),
+    ).toEqual([
+      {
+        id: 'merged',
+        role: 'user',
+        ts: undefined,
+        text: 'first send\nline two\nsecond send\n\nlast',
+      },
+    ])
+  })
+
   it('leaves assistant text and tool-result output literal', () => {
     const text = measured.find((row) => row.case === 'multiline-323')?.record.message.content
     if (!text) throw new Error('missing wrapped multiline measurement')
     expect(
       claudeRecordToItems({
-        type: 'assistant', uuid: 'answer',
+        type: 'assistant',
+        uuid: 'answer',
         message: { content: [{ type: 'text', text }] },
       })[0]?.text,
     ).toBe(text.trim())
     expect(
       claudeRecordToItems({
-        type: 'user', uuid: 'result',
+        type: 'user',
+        uuid: 'result',
         message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: text }] },
       })[0]?.toolResult,
     ).toBe(text)

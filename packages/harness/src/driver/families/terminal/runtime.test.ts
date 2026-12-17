@@ -5392,6 +5392,210 @@ describe('the history entry a delivered send became', () => {
     world.runtime.dispose()
   })
 
+  /** Post raw Claude records through the real mappers, as the live tail does. */
+  const postClaude = (world: World, sessionId: SessionId, records: unknown[]): void => {
+    const receipts = transcriptReceiptMapperFor('claude-code')!
+    world.runtime.observe({
+      type: 'transcriptDelta',
+      sessionId,
+      items: records.flatMap((record, n) =>
+        [...claudeRecordToItems(record), ...receipts(record)].map((item) => ({
+          ...item,
+          cursor: `cursor-${item.id || `q${n}-${world.now()}`}`,
+        })),
+      ),
+    })
+  }
+  const userRecord = (world: World, uuid: string, content: unknown) => ({
+    type: 'user',
+    uuid,
+    timestamp: new Date(world.now()).toISOString(),
+    promptSource: 'typed',
+    message: { role: 'user', content },
+  })
+  const pngBlock = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+  }
+  const wrap = (body: string) => `<pasted_content id="2af9">\n${body}\n</pasted_content id="2af9">`
+
+  /**
+   * POD-9033, cause 1. Live: a 440-character operator message with an image
+   * was recorded as `[Image #2]` + the paste envelope with the blank lines
+   * between its paragraphs gone (3, 5 and 8). Text replaced.
+   */
+  it('confirms a Claude send with an image whose blank lines Claude dropped', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    const body = 'First paragraph.\n\nSecond paragraph,\nstill second.\n\nThird one.\n\nEnd.'
+    world.onSubmit(sessionId, () =>
+      postClaude(world, sessionId, [
+        userRecord(world, 'collapsed', [
+          { type: 'text', text: `[Image #2]\n\n${wrap(body.replace(/\n\n/g, '\n'))}\n` },
+          pngBlock,
+        ]),
+      ]),
+    )
+    const receipt = await session.send(
+      {
+        text: body,
+        attachments: [
+          {
+            id: 'a',
+            path: '/home/u/.podium/uploads/9033/shot.png',
+            filename: 'shot.png',
+            mediaType: 'image/png',
+            kind: 'image',
+          },
+        ],
+      },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    expect(receipt).toMatchObject({
+      outcome: 'accepted',
+      provenBy: 'transcript-echo',
+      transcriptItem: { id: 'collapsed' },
+    })
+    world.runtime.dispose()
+  })
+
+  /**
+   * POD-9033, cause 2. Live, 2026-12-14: an operator send with images sat in
+   * Claude's box after its Enter; the next send's Enter submitted both,
+   * recorded as one entry: the placeholders, the first envelope (blank lines
+   * gone), "\n\n\n", the second envelope. Text replaced. Both sends are open
+   * when the entry lands (the world's virtual clock would otherwise run the
+   * first one's watch out before the second is typed).
+   */
+  it('confirms both sends Claude recorded as one entry, in typing order', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    const first = 'Also these messages show.\n\n1. the one in cli view\n2. you are working'
+    const second = 'fix 8804, 8815 with sol max.\n\nthe ones you did not name in full.'
+    world.onSubmit(sessionId, (pasted) => {
+      if (!pasted.startsWith('fix 8804')) return
+      postClaude(world, sessionId, [
+        userRecord(world, 'merged', [
+          {
+            type: 'text',
+            text: `[Image #3634]\n\n${wrap(first.replace(/\n\n/g, '\n'))}\n\n\n${wrap(second)}\n`,
+          },
+          pngBlock,
+        ]),
+      ])
+    })
+    const receipts = await Promise.all([
+      session.send(
+        {
+          text: first,
+          attachments: [
+            {
+              id: 'a',
+              path: '/home/u/.podium/uploads/9033/a.png',
+              filename: 'a.png',
+              mediaType: 'image/png',
+              kind: 'image',
+            },
+          ],
+        },
+        { origin: 'human', delivery: 'when-ready' },
+      ),
+      session.send({ text: second }, { origin: 'human', delivery: 'when-ready' }),
+    ])
+    expect(receipts).toMatchObject([
+      { outcome: 'accepted', transcriptItem: { id: 'merged' } },
+      { outcome: 'accepted', transcriptItem: { id: 'merged' } },
+    ])
+    world.runtime.dispose()
+  })
+
+  /**
+   * POD-9033, cause 3. Live, 2026-12-10: three operator sends typed into a
+   * busy Claude were each queued (`enqueue`), then pulled back into the box
+   * together by the Up key (`popAll`). Submitted again, they are one prompt.
+   */
+  it('confirms queued sends Claude pulled back (popAll) and recorded as one prompt', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    const texts = ['Yes delete both', 'Delete both', 'Delete both!!']
+    const named: Record<string, string | undefined> = {}
+    world.onSubmit(sessionId, (pasted) =>
+      postClaude(world, sessionId, [
+        {
+          type: 'queue-operation',
+          operation: 'enqueue',
+          timestamp: new Date(world.now()).toISOString(),
+          content: pasted,
+        },
+      ]),
+    )
+    // One second apart, as typed live; the pull-back and the prompt a minute
+    // later, all on the world's virtual clock.
+    const receipts: Promise<Awaited<ReturnType<typeof session.send>>>[] = []
+    texts.forEach((text, n) =>
+      world.host.setTimer(() => {
+        receipts.push(
+          session.send(
+            { text },
+            {
+              origin: 'human',
+              delivery: 'when-ready',
+              onTranscriptItem: (item) => {
+                named[text] = item.id
+              },
+            },
+          ),
+        )
+      }, n * 1_000),
+    )
+    world.host.setTimer(() => {
+      const at = new Date(world.now()).toISOString()
+      postClaude(world, sessionId, [
+        ...texts.map((content) => ({
+          type: 'queue-operation',
+          operation: 'popAll',
+          timestamp: at,
+          content,
+        })),
+        userRecord(world, 'popped', texts.join('\n')),
+      ])
+    }, 60_000)
+    await new Promise<void>((resolve) => world.host.setTimer(resolve, 120_000))
+    for (const receipt of await Promise.all(receipts))
+      expect(receipt).toMatchObject({ outcome: 'accepted', held: 'memory' })
+    expect(named).toEqual({
+      'Yes delete both': 'popped',
+      'Delete both': 'popped',
+      'Delete both!!': 'popped',
+    })
+    world.runtime.dispose()
+  })
+
+  it('does not credit a merged entry to sends whose texts are not all in it', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    world.onSubmit(sessionId, (pasted) => {
+      if (pasted !== 'second words') return
+      postClaude(world, sessionId, [
+        userRecord(world, 'other', 'first words\nsecond words, edited'),
+      ])
+    })
+    const receipts = await Promise.all([
+      session.send({ text: 'first words' }, { origin: 'human', delivery: 'when-ready' }),
+      session.send({ text: 'second words' }, { origin: 'human', delivery: 'when-ready' }),
+    ])
+    expect(receipts.map((receipt) => receipt.outcome)).toEqual(['unverified', 'unverified'])
+    world.runtime.dispose()
+  })
+
   it('a record that does not match leaves the send unverified, naming nothing', async () => {
     const world = makeWorld()
     const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
@@ -6856,6 +7060,39 @@ describe('terminal receipts from the history (POD-4905)', () => {
       })
       expect(receipt.outcome).toBe('unverified')
       expect(heard).toEqual([exited])
+    })
+
+    /**
+     * POD-9033 (flatblock, 2026-12-12): sends typed into a session that was
+     * then stopped, never recorded. The stop tears the session down right
+     * after the exit, while the history read after it is still out; the read
+     * must still answer for the send.
+     */
+    it('Claude: a stop right after the exit still reports a typed send not delivered', async () => {
+      const world = makeWorld({ readItems: async () => [] })
+      const profile = testProfileFor('claude-code')
+      if (!profile) throw new Error('no terminal profile for claude-code')
+      const handle = await world.runtime.driverFor('claude-code', profile).create(SPEC)
+      const sessionId = handle.binding.sessionId
+      world.ready(sessionId)
+      world.onSubmit(sessionId, () => {
+        world.runtime.observe({ type: 'agentExit', sessionId, code: 143 })
+        world.runtime.clear(sessionId)
+      })
+      const heard: unknown[] = []
+      const receipt = await handle.send(
+        { id: 'msg-stopped', text: 'typed, then the session was stopped' },
+        {
+          origin: 'human',
+          delivery: 'when-ready',
+          onLateProof: (seen) => heard.push({ entry: seen.transcriptItem?.id }),
+          onUnrecorded: (reason, proof) => heard.push({ unrecorded: reason, proof }),
+        },
+      )
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(receipt.outcome).toBe('unverified')
+      expect(heard).toEqual([exited])
+      world.runtime.dispose()
     })
 
     it('Codex: the prompt a kill at +43 ms left out of the rollout is not delivered', async () => {
