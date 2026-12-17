@@ -321,7 +321,10 @@ Every refusal is a `WorkspacePackageRefusal` with a code. A refused import write
 
 `apps/server/scripts/workspace-package.ts` runs `export`, `import` and `abort` against a
 database path or URL and a state directory. It requires `PODIUM_DEVELOPMENT=1`. Run it on
-copies, never on a live instance. The usage is in the file's header.
+copies, never on a live instance. The usage is in the file's header. A package without a vault
+check value has no data key: `export` writes no key file and `import` needs none. Refusals,
+the package's and the lifecycle's, print as one `refused (<code>): …` line with exit code 1. The
+server's typecheck covers the file.
 
 ## Tests and measurements
 
