@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import type { Capability } from '../../issue-authz'
 import { PlanLimitReached } from '../../plan-limits'
 import { captureLogs } from '../../test-support/capture-logs'
-import { AgentRelayGate } from './relay-gate'
+import { DAEMON_PLANE_LIVENESS } from '../../gateway/plane-liveness'
+import { AGENT_RELAY_REPLY_MAX_BYTES, AgentRelayGate } from './relay-gate'
 import { IssueRefusal } from './service/refusal'
 // Declares `worktree.free`, whose command status a person (or an agent) may ask for.
 import './worktree-free-command'
@@ -324,5 +325,65 @@ describe('an effect record created over the relay (POD-8015)', () => {
     const { answer, dispatched } = await submit(kind)
     expect(answer).toMatchObject({ ok: true })
     expect(dispatched).toBe(1)
+  })
+})
+
+/**
+ * An answer too large for the asking agent's daemon link (POD-9010). An unbounded
+ * `issues.list` answered with tens of MB in one frame; the next send found the link's
+ * 16 MiB budget passed and ended it, and the agent saw only `agent relay timed out`.
+ */
+describe('a relayed answer over the reply limit', () => {
+  function gateWithLimit(result: unknown, maxReplyBytes: number) {
+    const sent: ControlMessage[] = []
+    const gate = new AgentRelayGate({
+      dispatch: async () => result,
+      capabilityForSession: () => ({ role: 'member' }) as Capability,
+      toMachine: (_machine, msg) => sent.push(msg),
+      maxReplyBytes,
+    })
+    const run = async () =>
+      await gate.run(machineId, {
+        type: 'agentRelayRequest',
+        requestId: 'r1',
+        sessionId,
+        router: 'issues',
+        proc: 'list',
+        input: {},
+      })
+    return { run, sent }
+  }
+
+  it('is refused in words the agent can act on, and the refusal is logged', async () => {
+    const logs = captureLogs()
+    try {
+      const { run, sent } = gateWithLimit([{ description: 'x'.repeat(4096) }], 1024)
+      await run()
+      expect(sent).toHaveLength(1)
+      const answer = sent[0] as { ok?: boolean; error?: string; result?: unknown }
+      expect(answer.ok).toBe(false)
+      expect(answer.result).toBeUndefined()
+      expect(answer.error).toContain('issues.list')
+      expect(answer.error).toContain('smaller --limit')
+      const line = logs.at('warn').find((r) => r.msg === 'an agent command answer is too large to send')
+      expect(line).toMatchObject({ router: 'issues', proc: 'list', maxBytes: 1024 })
+      expect(line?.bytes as number).toBeGreaterThan(4096)
+    } finally {
+      logs.restore()
+    }
+  })
+
+  it('sends an answer within the limit unchanged', async () => {
+    const { run, sent } = gateWithLimit([{ seq: 1, title: 'A' }], 1024)
+    await run()
+    expect(sent).toEqual([
+      { type: 'agentRelayResult', requestId: 'r1', ok: true, result: [{ seq: 1, title: 'A' }] },
+    ])
+  })
+
+  it('leaves the daemon link a quarter of its send budget by default', () => {
+    expect(AGENT_RELAY_REPLY_MAX_BYTES).toBeLessThanOrEqual(
+      DAEMON_PLANE_LIVENESS.sendBufferLimitBytes * 0.75,
+    )
   })
 })

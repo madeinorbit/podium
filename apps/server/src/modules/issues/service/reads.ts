@@ -26,6 +26,7 @@ import {
   toIssueTreeSession,
   type UserId,
 } from '@podium/model'
+import { ISSUE_LISTING_LIMIT_DEFAULT } from '@podium/commands'
 import {
   COORDINATION_RULE,
   DELEGATION_RULE,
@@ -305,23 +306,24 @@ export class IssueReportsModule {
     return replace(value) as IssueCommandResult<T>
   }
 
+  /**
+   * The repository's issues, oldest first: the NEWEST `limit` of them (POD-9010). The
+   * whole repository was one answer, thousands of reports that took the machine process
+   * seconds to build and, sent as one frame, ended the asking agent's daemon link.
+   */
   async list(
     repoPath?: string,
     reader: IssueReader = UNRESTRICTED_READER,
     assignee?: AssigneeScope,
+    limit: number = ISSUE_LISTING_LIMIT_DEFAULT,
   ): Promise<IssueReport[]> {
-    return await this.named(
-      await this.reportsFor(
-        await this.listed(
-          repoPath,
-          reader,
-          { live: false, order: 'repo-seq', ...assigneeShape(assignee) },
-          assigneeInput(assignee),
-        ),
-        undefined,
-        reader,
-      ),
+    const newest = await this.listed(
+      repoPath,
+      reader,
+      { live: false, order: 'repo-seq-desc', limit: true, ...assigneeShape(assignee) },
+      { ...assigneeInput(assignee), limit },
     )
+    return await this.named(await this.reportsFor(newest.reverse(), undefined, reader))
   }
 
   /**
@@ -1241,15 +1243,26 @@ export class IssueReportsModule {
     }
   }
 
+  /**
+   * The first `limit` hits in priority order (POD-9010): an unbounded search was every
+   * issue of the repository in one answer, see {@link list}. A search SQL can decide is
+   * limited there; one a JavaScript filter decides reads its rows and is cut after it.
+   */
   async search(
-    filter: IssueSearchFilter,
+    filter: IssueSearchFilter & { limit?: number | undefined },
     reader: IssueReader = UNRESTRICTED_READER,
   ): Promise<IssueReport[]> {
-    const plan = this.searchPlan(filter)
-    const rows = await this.listed(filter.repoPath, reader, plan.shape, plan.input)
-    return await this.named(
-      await this.reportsFor(plan.keep ? rows.filter(plan.keep) : rows, undefined, reader),
+    const { limit = ISSUE_LISTING_LIMIT_DEFAULT, ...rest } = filter
+    const plan = this.searchPlan(rest)
+    const bounded = plan.keep === undefined
+    const rows = await this.listed(
+      rest.repoPath,
+      reader,
+      { ...plan.shape, ...(bounded ? { limit: true } : {}) },
+      { ...plan.input, ...(bounded ? { limit } : {}) },
     )
+    const hits = (plan.keep ? rows.filter(plan.keep) : rows).slice(0, limit)
+    return await this.named(await this.reportsFor(hits, undefined, reader))
   }
 
   /** A search filter as one SQL listing, plus what SQL cannot decide. */

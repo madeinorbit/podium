@@ -10,6 +10,7 @@ import {
 } from './gateway/plane-liveness'
 import {
   safeSend,
+  safeSendBinary,
   safeSendEncoded,
   shouldCompressWebSocketFrame,
   WS_COMPRESSION_MAX_BYTES,
@@ -17,6 +18,7 @@ import {
 } from './gateway/ws-send'
 import { attachWebSockets } from './live/gateway/ws-server'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { captureLogs } from './test-support/capture-logs'
 import { noUpgradeExpected } from './test-support/ws-binding'
 
 function fakeSocket(readyState = 1) {
@@ -168,6 +170,29 @@ describe('safeSend', () => {
     safeSend(ws, msg, LIMIT)
     expect(ws.send).not.toHaveBeenCalled()
     expect(ws.terminate).toHaveBeenCalledOnce()
+  })
+
+  it('says why it ended an over-budget socket, and on which plane (POD-9010)', () => {
+    // The ending was silent: a daemon link cut this way left only "daemon detached".
+    const logs = captureLogs()
+    try {
+      const ws = fakeSendSocket({ bufferedAmount: LIMIT + 1 })
+      safeSend(ws, msg, LIMIT, 'daemon')
+      safeSendBinary(fakeSendSocket({ bufferedAmount: LIMIT + 5 }), new Uint8Array(7), LIMIT)
+      const lines = logs
+        .at('warn')
+        .filter((r) => r.msg === 'ended a socket: more than its send budget was waiting')
+      expect(lines).toHaveLength(2)
+      expect(lines[0]).toMatchObject({
+        peer: 'daemon',
+        bufferedBytes: LIMIT + 1,
+        limitBytes: LIMIT,
+        nextFrameBytes: encode(msg).length,
+      })
+      expect(lines[1]).toMatchObject({ bufferedBytes: LIMIT + 5, nextFrameBytes: 7 })
+    } finally {
+      logs.restore()
+    }
   })
 
   it('a socket buffered at EXACTLY the limit still receives (the cap is >, not >=)', () => {

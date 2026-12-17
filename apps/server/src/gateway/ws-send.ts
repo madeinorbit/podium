@@ -78,9 +78,33 @@ export function shouldCompressWebSocketFrame(bytes: string | ArrayBufferView): b
   return byteLength >= WS_COMPRESSION_MIN_BYTES && byteLength <= WS_COMPRESSION_MAX_BYTES
 }
 
-export function safeSend(ws: SendSocket, msg: Parameters<typeof encodeFn>[0], limit: number): void {
+export function safeSend(
+  ws: SendSocket,
+  msg: Parameters<typeof encodeFn>[0],
+  limit: number,
+  peer?: SendPeer,
+): void {
   const bytes = encode(msg)
-  safeSendEncoded(ws, bytes, limit, shouldCompressWebSocketFrame(bytes))
+  safeSendEncoded(ws, bytes, limit, shouldCompressWebSocketFrame(bytes), peer)
+}
+
+/** Which plane a socket serves, for the line its ending leaves. */
+export type SendPeer = 'client' | 'daemon'
+
+/**
+ * End a socket whose send buffer passed its limit, and SAY SO (POD-9010). The ending was
+ * silent: a machine's daemon link cut this way left only "daemon detached" and the
+ * daemon's own "service restarting" (the pipe's 1012 for a child leg that closed without
+ * a frame), so nothing named the cause.
+ */
+function endOverBudget(ws: SendSocket, limit: number, frameBytes: number, peer?: SendPeer): void {
+  log.warn('ended a socket: more than its send budget was waiting', {
+    ...(peer ? { peer } : {}),
+    bufferedBytes: ws.bufferedAmount,
+    limitBytes: limit,
+    nextFrameBytes: frameBytes,
+  })
+  ws.terminate()
 }
 
 /** Lossy stream send: pressure drops this frame and NEVER terminates the socket. */
@@ -100,13 +124,19 @@ export function safeSendLossy(
 }
 
 /** Binary counterpart of {@link safeSendEncoded}: same cap and containment. */
-export function safeSendBinary(ws: SendSocket, bytes: Uint8Array, limit: number): void {
+export function safeSendBinary(
+  ws: SendSocket,
+  bytes: Uint8Array,
+  limit: number,
+  peer?: SendPeer,
+): void {
   if (ws.readyState !== 1 /* OPEN */) return
   if (ws.bufferedAmount > limit) {
-    ws.terminate()
+    endOverBudget(ws, limit, bytes.byteLength, peer)
     return
   }
   if (!ws.sendBinary) {
+    log.warn('ended a socket: it cannot carry a binary frame', { ...(peer ? { peer } : {}) })
     ws.terminate()
     return
   }
@@ -136,10 +166,11 @@ export function safeSendEncoded(
   bytes: string,
   limit: number,
   compress = shouldCompressWebSocketFrame(bytes),
+  peer?: SendPeer,
 ): void {
   if (ws.readyState !== 1 /* OPEN */) return
   if (ws.bufferedAmount > limit) {
-    ws.terminate()
+    endOverBudget(ws, limit, Buffer.byteLength(bytes), peer)
     return
   }
   try {

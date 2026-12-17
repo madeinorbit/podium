@@ -631,7 +631,13 @@ export function wireMachineSocket(
     acceptor.challenge = admission.challenge
   }
   const sendEncoded = (message: unknown): void =>
-    safeSendEncoded(ws, JSON.stringify(message), DAEMON_PLANE_LIVENESS.sendBufferLimitBytes)
+    safeSendEncoded(
+      ws,
+      JSON.stringify(message),
+      DAEMON_PLANE_LIVENESS.sendBufferLimitBytes,
+      undefined,
+      DAEMON_PLANE_LIVENESS.peer,
+    )
   let resolved: HandshakeAcceptor | undefined
   // Settles once THIS socket's attach has landed in the supervisor map. The
   // handshake reply goes out before the attach completes, so a peer that answers

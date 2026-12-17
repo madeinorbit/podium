@@ -64,6 +64,9 @@ export const SIZES = [1, 4] as const
  */
 const LISTING_BASES: readonly Omit<IssueListingShape, 'repo'>[] = [
   { live: false, order: 'repo-seq' },
+  // `list`, the newest `limit` issues (POD-9010), and for one assignee.
+  { live: false, limit: true, order: 'repo-seq-desc' },
+  { live: false, assignee: true, limit: true, order: 'repo-seq-desc' },
   { live: true, state: 'ready', order: 'priority-seq' },
   { live: true, state: 'blocked', order: 'priority-seq' },
   { live: true, order: 'path-seq' },
@@ -87,6 +90,21 @@ const LISTING_BASES: readonly Omit<IssueListingShape, 'repo'>[] = [
     order: 'priority-seq',
   },
   { live: true, deferred: true, order: 'priority-seq' },
+  // `search` (POD-9010): its first `limit` hits, with no filter and with every one.
+  { live: true, limit: true, order: 'priority-seq' },
+  {
+    live: true,
+    state: 'open',
+    stage: true,
+    priority: true,
+    type: true,
+    assignee: true,
+    parent: true,
+    label: true,
+    text: true,
+    limit: true,
+    order: 'priority-seq',
+  },
   // A search page (POD-7108): the first, and one after a cursor.
   { live: true, text: true, limit: true, order: 'priority-seq' },
   { live: true, text: true, after: true, limit: true, order: 'priority-seq' },

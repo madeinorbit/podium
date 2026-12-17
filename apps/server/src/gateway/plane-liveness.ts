@@ -187,13 +187,14 @@ export function definePlaneLiveness(spec: {
       // Read through `policy` rather than closing over `spec` so the budget that
       // binds is demonstrably THIS policy's, at send time.
       return {
-        send: (msg) => safeSend(ws, msg, policy.sendBufferLimitBytes),
+        send: (msg) => safeSend(ws, msg, policy.sendBufferLimitBytes, policy.peer),
         sendLossy: (msg, onDrop) => {
           const sent = safeSendLossy(ws, msg, policy.lossySendBufferLimitBytes)
           if (!sent) onDrop?.()
           return sent
         },
-        sendBinary: (bytes) => safeSendBinary(ws, bytes, policy.sendBufferLimitBytes),
+        sendBinary: (bytes) =>
+          safeSendBinary(ws, bytes, policy.sendBufferLimitBytes, policy.peer),
         sendBinaryLossy: (bytes, onDrop) => {
           const sent = safeSendBinaryLossy(ws, bytes, policy.lossySendBufferLimitBytes)
           if (!sent) onDrop?.()

@@ -4696,6 +4696,52 @@ describe('IssueService search/count/stats (P2b)', () => {
     )
   })
 
+  it('list answers the newest limit issues oldest first; search its first limit hits (POD-9010)', async () => {
+    // Unbounded, both were every issue of the repository in one frame to the asking
+    // agent's daemon, which ended its link once the repository held thousands.
+    const { svc } = await harness()
+    for (const [title, priority] of [
+      ['one', 2],
+      ['two', 0],
+      ['three', 1],
+      ['four', 3],
+    ] as const) {
+      await svc.crud.create(svc.reports.store.serverWriter, {
+        repoPath: '/r',
+        title,
+        priority,
+        startNow: false,
+      })
+    }
+    expect((await svc.reports.list('/r', undefined, undefined, 2)).map((w) => w.title)).toEqual([
+      'three',
+      'four',
+    ])
+    expect((await svc.reports.list('/r')).map((w) => w.title)).toEqual([
+      'one',
+      'two',
+      'three',
+      'four',
+    ])
+    expect(
+      (await svc.reports.search({ repoPath: '/r', limit: 2 })).map((w) => w.title),
+    ).toEqual(['two', 'three'])
+    // A search a JavaScript filter decides (non-ASCII text) is cut after the filter.
+    await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'größe eins',
+      startNow: false,
+    })
+    await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'größe zwei',
+      startNow: false,
+    })
+    expect(
+      (await svc.reports.search({ repoPath: '/r', text: 'größe', limit: 1 })).map((w) => w.title),
+    ).toHaveLength(1)
+  })
+
   it('count groups and stats totals', async () => {
     const { svc } = await harness()
     await svc.crud.create(svc.reports.store.serverWriter, {

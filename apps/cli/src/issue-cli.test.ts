@@ -381,6 +381,58 @@ describe('runIssueCli', () => {
     expect(depAdd).toHaveBeenCalledWith({ fromId: '11', toId: '10', type: 'discovered-from' })
   })
 
+  it('reads search <text> as --text, and asks for one hit more than it shows (POD-9010)', async () => {
+    const search = vi.fn(async () => [{ seq: 1, title: 'Scroll jumps', priority: 1 }])
+    const c = { issues: { search: { query: search } } } as any
+    const out = await runIssueCli(['search', 'scroll', '--repoPath', '/r'], c)
+    expect(search).toHaveBeenCalledWith({ text: 'scroll', repoPath: '/r', limit: 101 })
+    expect(out).toContain('Scroll jumps')
+    expect(out).not.toContain('there are more')
+  })
+
+  it('refuses a word a command has no place for instead of dropping it (POD-9010)', async () => {
+    const list = vi.fn(async () => [])
+    const search = vi.fn(async () => [])
+    const c = { issues: { list: { query: list }, search: { query: search } } } as any
+    await expect(runIssueCli(['list', 'scroll', '--repoPath', '/r'], c)).rejects.toThrow(
+      'podium issue list: unexpected argument "scroll"; it takes no positional arguments',
+    )
+    await expect(
+      runIssueCli(['search', 'scroll', 'bar', '--repoPath', '/r'], c),
+    ).rejects.toThrow('unexpected argument "bar"; it takes <text> (quote text that has spaces)')
+    expect(list).not.toHaveBeenCalled()
+    expect(search).not.toHaveBeenCalled()
+  })
+
+  it('shows the newest --limit issues of a list and says there are older ones', async () => {
+    // The server answers the newest limit+1, oldest first: the first row only says "more".
+    const list = vi.fn(async () => [
+      { seq: 7, title: 'Seven', priority: 2 },
+      { seq: 8, title: 'Eight', priority: 2 },
+      { seq: 9, title: 'Nine', priority: 2 },
+    ])
+    const c = { issues: { list: { query: list } } } as any
+    const out = await runIssueCli(['list', '--limit', '2', '--repoPath', '/r'], c)
+    expect(list).toHaveBeenCalledWith({ repoPath: '/r', limit: 3 })
+    expect(out).not.toContain('Seven')
+    expect(out).toContain('Eight')
+    expect(out).toContain('Nine')
+    expect(out).toContain('(showing 2; there are more: these are the newest')
+  })
+
+  it('cuts a search at its first --limit hits and says so', async () => {
+    const search = vi.fn(async () => [
+      { seq: 1, title: 'One', priority: 0 },
+      { seq: 2, title: 'Two', priority: 1 },
+    ])
+    const c = { issues: { search: { query: search } } } as any
+    const out = await runIssueCli(['search', '--text', 'o', '--limit', '1', '--repoPath', '/r'], c)
+    expect(search).toHaveBeenCalledWith({ text: 'o', repoPath: '/r', limit: 2 })
+    expect(out).toContain('One')
+    expect(out).not.toContain('Two')
+    expect(out).toContain('(showing 1; there are more: narrow the search or raise --limit)')
+  })
+
   it('--json emits a structured envelope with the data payload', async () => {
     const out = await runIssueCli(['ready', '--repoPath', '/r', '--json'], client)
     const parsed = JSON.parse(out)
