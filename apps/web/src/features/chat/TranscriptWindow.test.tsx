@@ -8,7 +8,7 @@ let host: HTMLDivElement, root: Root, top = 0
 let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
 let observers: ResizeObserverCallback[] = []
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', duplicate, ghost }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; duplicate?: number; ghost?: number }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', duplicate, ghost, images = false }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; duplicate?: number; ghost?: number; images?: boolean }) {
   const scroll = useRef<HTMLDivElement | null>(null)
   const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
   // A second row under an existing key, as the feed's preview seed is while its
@@ -20,7 +20,7 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', pro
   }, [keys, duplicate, ghost])
   const windowing = useTranscriptWindow(ordered, scroll, mode)
   const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
-    {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button></div>}
+    {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button>{images && index === 1 && <img alt="" src="/sized.png" width="10" height="10" />}{images && index === 2 && <img alt="" src="/unsized.png" />}{images && index === 3 && <span data-transcript-sized=""><img alt="" src="/framed.png" /></span>}</div>}
   </TranscriptWindowRow>
   return <div ref={scroll} data-scroller>
     {keys.map((key, index) => row(key, index))}
@@ -323,4 +323,45 @@ it('keeps windowing a row after a duplicate of its key unmounts (POD-9066)', () 
   scroll(6_000)
   expect(host.querySelector('[data-transcript-row="row-25"] [data-message]')).toBeNull()
   expect(host.querySelector('[data-transcript-row="row-75"] [data-message]')).not.toBeNull()
+})
+
+it('releases a row whose unloaded image has a reserved box, and holds one whose image has none', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', { get: () => false, configurable: true })
+  try {
+    act(() => root.render(<Fixture key="images" images />))
+    scroll(40_000)
+    // Sized or framed: the row's height does not wait for the image.
+    expect(host.querySelector('[data-transcript-row="row-1"] [data-message]')).toBeNull()
+    expect(host.querySelector('[data-transcript-row="row-3"] [data-message]')).toBeNull()
+    // Unsized: kept until it loads, so its shell gets the loaded height.
+    expect(host.querySelector('[data-transcript-row="row-2"] [data-message]')).not.toBeNull()
+  } finally {
+    if (descriptor) Object.defineProperty(HTMLImageElement.prototype, 'complete', descriptor)
+    else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete')
+  }
+})
+
+it('gives an unsized image that comes back with its row the size it loaded at', () => {
+  let complete = true
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', { get: () => complete, configurable: true })
+  try {
+    act(() => root.render(<Fixture key="natural" images />))
+    const image = host.querySelector<HTMLImageElement>('[data-transcript-row="row-2"] img')!
+    Object.defineProperty(image, 'naturalWidth', { value: 640 })
+    Object.defineProperty(image, 'naturalHeight', { value: 360 })
+    act(() => { image.dispatchEvent(new Event('load')) })
+    scroll(40_000)
+    expect(host.querySelector('[data-transcript-row="row-2"] img')).toBeNull()
+    // Back in the buffer, the new image has not decoded yet.
+    complete = false
+    scroll(0)
+    const back = host.querySelector<HTMLImageElement>('[data-transcript-row="row-2"] img')!
+    expect(back).not.toBe(image)
+    expect([back.getAttribute('width'), back.getAttribute('height')]).toEqual(['640', '360'])
+  } finally {
+    if (descriptor) Object.defineProperty(HTMLImageElement.prototype, 'complete', descriptor)
+    else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete')
+  }
 })

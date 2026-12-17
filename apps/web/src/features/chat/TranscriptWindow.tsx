@@ -45,6 +45,37 @@ function preloadFeedFonts(doc: Document) {
   if (idle) idle.call(doc.defaultView, load, { timeout: 2000 })
   else setTimeout(load, 500)
 }
+/** An image whose box does not depend on loading it: a fixed frame (a
+ * gallery tile) or width and height attributes. A row is kept mounted until
+ * its other images load, so its shell gets the loaded height. A sized image
+ * does not need that, and a lazy one far from the viewport never loads: it
+ * held its row rich for the rest of the session (POD-9017). */
+const sizedImage = (image: HTMLImageElement) =>
+  Boolean(image.closest('[data-transcript-sized]')) ||
+  (image.hasAttribute('width') && image.hasAttribute('height'))
+/** Natural sizes of images that loaded in a transcript, by URL. An unsized
+ * image (markdown without width and height) that comes back with its row is a
+ * zero-height box until it decodes again, so the row would mount shorter than
+ * its shell and grow a frame later (POD-9017). Its remembered size reserves the
+ * box in the frame it mounts. Bounded: the oldest entries go first. */
+const naturalSizes = new Map<string, readonly [number, number]>()
+const NATURAL_SIZES_CAP = 2_000
+function rememberNaturalSize(target: EventTarget | null) {
+  if (!(target instanceof HTMLImageElement) || !target.naturalWidth || !target.naturalHeight) return
+  naturalSizes.delete(target.src)
+  naturalSizes.set(target.src, [target.naturalWidth, target.naturalHeight])
+  if (naturalSizes.size > NATURAL_SIZES_CAP)
+    naturalSizes.delete(naturalSizes.keys().next().value as string)
+}
+function reserveImageBoxes(row: HTMLElement) {
+  for (const image of row.querySelectorAll('img')) {
+    if (image.complete || sizedImage(image)) continue
+    const size = naturalSizes.get(image.src)
+    if (!size) continue
+    image.setAttribute('width', String(size[0]))
+    image.setAttribute('height', String(size[1]))
+  }
+}
 interface Entry {
   node: HTMLDivElement
   mounted: boolean
@@ -216,7 +247,7 @@ export function useTranscriptWindow(
         node.querySelector(
           '[data-transcript-retain], [aria-expanded="true"]:not([data-transcript-run-toggle]), [data-open="true"]:not([data-transcript-run-view]), dialog[open], details[open]',
         ) ||
-        [...node.querySelectorAll('img')].some((image) => !image.complete)
+        [...node.querySelectorAll('img')].some((image) => !image.complete && !sizedImage(image))
       )
         next.add(key)
     }
@@ -418,7 +449,11 @@ export function useTranscriptWindow(
     document.addEventListener('copy', copy, true)
     scroll.addEventListener('scroll', update, { passive: true })
     scroll.addEventListener('podium-transcript-reveal', reveal)
-    scroll.addEventListener('load', update, true)
+    const loaded = (event: Event) => {
+      rememberNaturalSize(event.target)
+      update()
+    }
+    scroll.addEventListener('load', loaded, true)
     document.addEventListener('selectionchange', update)
     document.addEventListener('keydown', selectAll, true)
     document.addEventListener('focusin', update)
@@ -433,7 +468,7 @@ export function useTranscriptWindow(
       document.removeEventListener('copy', copy, true)
       scroll.removeEventListener('scroll', update)
       scroll.removeEventListener('podium-transcript-reveal', reveal)
-      scroll.removeEventListener('load', update, true)
+      scroll.removeEventListener('load', loaded, true)
       document.removeEventListener('selectionchange', update)
       document.removeEventListener('keydown', selectAll, true)
       document.removeEventListener('focusin', update)
@@ -508,6 +543,7 @@ export function TranscriptWindowRow({
     }
     // A shell that comes back is measured in the frame it mounts, so a height
     // that changed while it was a shell (a stale generation) lands at once.
+    if (!wasMounted.current) reserveImageBoxes(ref.current!)
     windowing.measure(entry.current)
     if (!wasMounted.current) windowing.schedule()
     wasMounted.current = mounted

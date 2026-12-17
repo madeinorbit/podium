@@ -40,7 +40,8 @@ function ImageTile({
         else onOpen()
       }}
     >
-      <span className="chat-image-frame">
+      {/* A fixed-height frame: the row's height does not wait for the image. */}
+      <span className="chat-image-frame" data-transcript-sized="">
         {failed ? (
           <span className="chat-image-unavailable">
             <ImageOff size={22} aria-hidden="true" />
