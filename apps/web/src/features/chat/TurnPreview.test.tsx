@@ -412,6 +412,8 @@ describe('the preview row in the feed', () => {
       for (const [name, step] of steps) {
         step()
         expect(drawn(), name).toBe(name.startsWith('next') ? 2 : 1)
+        // Text that was already drawn takes its place without an arrival lift.
+        expect(host.querySelector('.transcript-arrive'), name).toBeNull()
       }
       expect(previewRow()).toBeNull()
     } finally {

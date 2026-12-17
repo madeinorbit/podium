@@ -77,7 +77,12 @@ import {
 } from './turn-fold'
 import { PresentedTurn } from './turn-line-model'
 import type { ChatSurface } from './use-chat-layout'
-import { rowIdentity, useFeedArrivals } from './use-feed-arrivals'
+import {
+  PreviewDrawn,
+  rowIdentity,
+  useFeedArrivals,
+  usePreviewHandOvers,
+} from './use-feed-arrivals'
 
 export { isProcessRow } from './turn-fold'
 
@@ -730,6 +735,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   )
   const sourceKeys = useMemo(() => feedRows.map(({ row }) => rowIdentity(row)), [feedRows])
   const arriving = useFeedArrivals(sourceKeys)
+  const handOvers = usePreviewHandOvers()
   const windowScroller = useRef<HTMLDivElement | null>(null)
   const setWindowScroller = useCallback<RefCallback<HTMLDivElement>>(
     (element) => {
@@ -886,7 +892,9 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                   index={index}
                   pos={pos}
                   previous={feedRows[pos - 1]?.row}
-                  arrived={!remounted && arriving.has(rowIdentity(row))}
+                  arrived={
+                    !remounted && arriving.has(rowIdentity(row)) && !handOvers.handedOver(row)
+                  }
                   dayMark={dayMarks.get(pos)}
                   searchMatches={searchMatches}
                   hidden={foldShape.hidden.has(index)}
@@ -938,10 +946,15 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                   : fullPreview
               return (
                 <>
+                  <PreviewDrawn
+                    identities={turnPreview?.items.map((item) => item.itemId) ?? []}
+                    handOvers={handOvers}
+                  />
                   {/* THE IN-PROGRESS TURN (POD-2293), in the position its durable items will
           occupy. Each row disappears when the item carrying its identity lands
-          on the transcript plane — the server retires it there, so a row still
-          drawn here is one the transcript genuinely does not have yet.
+          in the window — the conversation retires it in the same action
+          (POD-9049), so a row still drawn here is one the window does not have
+          yet, and the landed row takes its place without an arrival lift.
 
           Deliberately LIGHTER than the blocks below it: assistant text renders
           through StreamingMarkdown, and a

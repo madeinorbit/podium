@@ -1,4 +1,5 @@
-import { useRef } from 'react'
+import { streamItemIdOf } from '@podium/harness/browser'
+import { useLayoutEffect, useRef } from 'react'
 import type { ChatRow } from './chat'
 
 /**
@@ -100,4 +101,57 @@ export function useFeedArrivals(keys: readonly string[]): ReadonlySet<string> {
   for (const key of computeArrivals(held.keys, keys)) arrived.add(key)
   state.current = { signature, keys, arrived }
   return arrived
+}
+
+/**
+ * HAND-OVER (POD-9049). A finished item that takes the place of a preview row
+ * is not news: its text was on screen a frame ago, so lifting it in as an
+ * arrival reads as the reply jumping. The feed notes every stream identity it
+ * draws as preview, and a landed row carrying one of them never arrives.
+ */
+export interface PreviewHandOvers {
+  /** Called after each preview commit with the identities it drew. */
+  drew(identities: Iterable<string>): void
+  /** True for a row whose first item was drawn as preview; checked only for arrivals. */
+  handedOver(row: ChatRow): boolean
+}
+
+/** Identities remembered at most; a session past it forgets the oldest turns. */
+const PREVIEW_IDENTITIES_MAX = 256
+
+export function usePreviewHandOvers(): PreviewHandOvers {
+  const state = useRef<PreviewHandOvers | null>(null)
+  if (state.current === null) {
+    let drawn = new Set<string>()
+    const handed = new Set<string>()
+    state.current = {
+      drew(identities) {
+        for (const identity of identities) drawn.add(identity)
+        if (drawn.size > PREVIEW_IDENTITIES_MAX) drawn = new Set(identities)
+      },
+      handedOver(row) {
+        const id = rowIdentity(row)
+        if (handed.has(id)) return true
+        const item = row.kind === 'tools' ? row.blocks[0]?.item : row.block.item
+        if (!item || !drawn.has(streamItemIdOf(item))) return false
+        // Held for the row's life: a class added after insertion would play
+        // the animation late.
+        handed.add(id)
+        return true
+      },
+    }
+  }
+  return state.current
+}
+
+/** Renders nothing; tells `handOvers` what the preview drew once it is committed. */
+export function PreviewDrawn({
+  identities,
+  handOvers,
+}: {
+  identities: readonly string[]
+  handOvers: PreviewHandOvers
+}): null {
+  useLayoutEffect(() => handOvers.drew(identities), [identities, handOvers])
+  return null
 }
