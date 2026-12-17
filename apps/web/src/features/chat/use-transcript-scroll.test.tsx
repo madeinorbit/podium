@@ -308,6 +308,21 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(false)
   })
 
+  it('holds the reader when a row above it goes while the composer is focused', async () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    expect(top('row-4')).toBe(80)
+    const textarea = host.querySelector('textarea')!
+    act(() => textarea.focus())
+    // A history page replaces the loading row: it leaves with no resize entry
+    // of its own, only a shorter content box, as keyboard chrome would.
+    await act(async () => root.render(<Harness keys={held.slice(1)} />))
+    resize()
+    expect(top('row-4')).toBe(80)
+    expect(scroller().scrollTop).toBe(220)
+    expect(document.activeElement).toBe(textarea)
+  })
+
   it('opens and reconciles new row identities without reading geometry during a commit', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
     const viewportReads = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get')
@@ -967,6 +982,16 @@ describe('transcript scrolling', () => {
     renderHarness(<Harness keys={[...held, 'row-12']} />)
     expect(api.atBottom).toBe(true)
     expect(scroller().scrollTop).toBe(940)
+  })
+
+  it('jumps to the tail at once from a focused composer, without a row change', () => {
+    renderHarness(<Harness />)
+    scrollTo(200)
+    act(() => host.querySelector('textarea')!.focus())
+    act(() => api.jumpToBottom())
+    expect(scroller().scrollTop).toBe(840)
+    expect(api.atBottom).toBe(true)
+    expect(document.activeElement).toBe(host.querySelector('textarea'))
   })
 
   it('puts the tail back when the browser moves a follower away without input', () => {

@@ -546,6 +546,9 @@ export function useDomTranscriptScroll(
   reconcileRef.current = reconcileLayout
   const rowObserver = useRef<ResizeObserver | null>(null)
   const observerFrame = useRef<number | null>(null)
+  // A row that went since the last delivery. It has no resize entry of its own,
+  // but the height it took with it is a row change, not keyboard chrome.
+  const rowsRemoved = useRef(false)
 
   // One row observer for the life of the scroller and session. Its initial
   // delivery opens a conversation at its tail. Geometry is read after the
@@ -558,7 +561,8 @@ export function useDomTranscriptScroll(
   useLayoutEffect(() => {
     if (!active || !scroller || !content) return
     const observer = new ResizeObserver((entries) => {
-      let rowsResized = false
+      let rowsResized = rowsRemoved.current
+      rowsRemoved.current = false
       let resizedRows = 0
       for (const entry of entries) {
         if (!isRow(entry.target)) continue
@@ -616,6 +620,7 @@ export function useDomTranscriptScroll(
         for (const node of record.removedNodes) removed += track(node, false)
         for (const node of record.addedNodes) added += track(node, true)
       }
+      if (removed) rowsRemoved.current = true
       if (added || removed)
         traceScroll('rows observed', sessionRef.current, null, { added, removed })
     })
@@ -626,6 +631,7 @@ export function useDomTranscriptScroll(
       mutations.disconnect()
       observer.disconnect()
       rowObserver.current = null
+      rowsRemoved.current = false
     }
   }, [sessionId, active, scroller, content, traceInCommit])
 
@@ -905,7 +911,9 @@ export function useDomTranscriptScroll(
     userScrolling.current = false
     readingAnchor.current = null
     setFollowing(true, 'jump to bottom')
-    reconcileLayout()
+    // Explicit intent: a send or Newest from a focused composer lands now,
+    // not at the next row change. The keyboard is already open by then.
+    reconcileLayout({ immediate: true })
   }, [reconcileLayout, setFollowing, trace])
 
   const scrollToOffset = useCallback(
