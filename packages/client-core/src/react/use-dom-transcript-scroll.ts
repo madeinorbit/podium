@@ -665,9 +665,23 @@ export function useDomTranscriptScroll(
         restoring: restoring.current,
         userScrolling: userScrolling.current,
       })
+    // WebKit's scrolling thread can answer a write made just after a large
+    // content change with an older, clamped offset: the view leaves the tail
+    // with no input and no layout change. Following is intent; put it back.
+    const strayed =
+      following.current &&
+      !ownWrite &&
+      !layoutChanged &&
+      !restoring.current &&
+      !userScrolling.current &&
+      top < previous - SCROLL_ROUNDING_EPSILON
+    if (strayed) {
+      trace('browser moved off the tail while following', { previous })
+      reconcileLayout({ immediate: true })
+    }
     // A revealed panel's scroll comes from the browser, not the reader: put the
     // anchor back rather than adopting the restored offset as a new position.
-    if (layoutChanged || restoring.current) reconcileLayout()
+    else if (layoutChanged || restoring.current) reconcileLayout()
     const readerMoved = !ownWrite && !layoutChanged && !restoring.current && userScrolling.current
     if (readerMoved) {
       priorityRow.current = null

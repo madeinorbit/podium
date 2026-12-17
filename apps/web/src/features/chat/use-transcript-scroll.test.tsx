@@ -969,6 +969,19 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(940)
   })
 
+  it('puts the tail back when the browser moves a follower away without input', () => {
+    renderHarness(<Harness />)
+    act(() => host.querySelector('textarea')!.focus())
+    // WebKit's scrolling thread answers a tail write with an older clamped offset.
+    act(() => {
+      scroller().scrollTop = 300
+      scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(scroller().scrollTop).toBe(840)
+    expect(api.atBottom).toBe(true)
+    expect(loadOlder).not.toHaveBeenCalled()
+  })
+
   it('keeps following when the end settles back a few pixels without upward input', () => {
     renderHarness(<Harness />)
     act(() => {
