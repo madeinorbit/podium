@@ -1796,22 +1796,14 @@ const TurnPreviewRows = observer(function TurnPreviewRows({
   const caretKey = working ? texts.at(-1)?.key : undefined
   return (
     <>
-      {texts.map((row) => (
+      {/* One list, so a row that starts leaving keeps its instance. */}
+      {[...texts, ...leaving].map((row) => (
         <PreviewTextRow
           key={row.key}
           rowKey={row.key}
           text={row.block.item.text}
           caret={row.key === caretKey}
-          {...context}
-        />
-      ))}
-      {leaving.map((row) => (
-        <PreviewTextRow
-          key={row.key}
-          rowKey={row.key}
-          text={row.block.item.text}
-          caret={false}
-          leaving
+          leaving={!texts.includes(row)}
           {...context}
         />
       ))}

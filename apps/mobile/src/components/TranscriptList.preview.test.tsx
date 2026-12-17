@@ -227,8 +227,8 @@ describe('phone streamed answer', () => {
       expect(screen.queryByTestId('transcript-preview-text')).toBeNull()
       // The streamed row hides in the hand-over frame and leaves in the next,
       // so that frame does not also take it apart.
-      expect(screen.getByTestId('transcript-preview-leaving').getAttribute('style')).toContain(
-        'display: none',
+      expect(screen.getByTestId('transcript-preview-leaving').getAttribute('aria-hidden')).toBe(
+        'true',
       )
       act(() => vi.advanceTimersByTime(32))
       expect(screen.queryByTestId('transcript-preview-leaving')).toBeNull()
