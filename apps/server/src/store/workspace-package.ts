@@ -157,6 +157,7 @@ interface SelectBuilder {
   }
 }
 interface PreparedPage {
+  execute(values?: Record<string, unknown>): Promise<unknown>
   all(values?: Record<string, unknown>): Promise<Record<string, unknown>[]>
 }
 

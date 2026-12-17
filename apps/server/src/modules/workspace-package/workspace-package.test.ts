@@ -115,6 +115,8 @@ async function exportOf(
   files: BlobStorage,
   options: { readonly partBytes?: number } = {},
 ): Promise<{ pkg: MemoryPackage; manifest: PackageManifest; digest: string }> {
+  // The workspace's store (its vault) is opened before the suspension, which refuses its boot.
+  const workspace = await store.database.workspace(id)
   await store.database.workspaceLifecycle.suspend(id, {
     kind: 'billing',
     level: 'suspended',
@@ -122,7 +124,6 @@ async function exportOf(
     by: 'test',
   })
   const pkg = new MemoryPackage()
-  const workspace = await store.database.workspace(id)
   const result = await exportWorkspace({
     database: store.database,
     workspaceId: id,
@@ -205,16 +206,16 @@ describe('workspace package round trip', () => {
 
       const target = await openStore(to, 'ws_boot')
       const files = new MemoryBlobStorage()
-      const progress: number[] = []
+      const progress: string[] = []
       const result = await importPackage({
         database: target.database,
         reader: exported.pkg,
         files: files.forWorkspace(ws),
         vaultKey: (await source.store.database.workspace(ws)).vault.exportDataKey(),
-        progress: (p) => progress.push(p.part),
+        progress: (p) => progress.push(p.phase),
       })
       expect(result.finished).toBe(true)
-      expect(progress.length).toBeGreaterThan(exported.manifest.parts.length)
+      expect(new Set(progress)).toEqual(new Set(['check', 'parts', 'finish', 'done']))
       expect((await target.database.workspaceLifecycle.stateOf(ws)).level).toBe('none')
 
       // The target, exported again, holds what the source held.
@@ -355,7 +356,9 @@ describe('workspace package on real rows', () => {
         const check =
           engine === 'pg'
             ? []
-            : await storeSql(source, engine).all(sql`PRAGMA foreign_key_list(automations)`)
+            : await storeSql(source, engine).all(
+                sql`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'automations'`,
+              )
         throw new Error(`automation insert refused: ${JSON.stringify(check)}`, { cause: error })
       })
     await putFiles(files, ws)
