@@ -250,10 +250,11 @@ export class WorkspaceImportService {
       ;({ manifest, digest } = await readManifest(memory))
     } catch (error) {
       if (error instanceof WorkspacePackageRefusal) {
-        return await this.refuse(
-          grant,
-          new ImportRefusal(422, error.code, `The package was refused: ${error.message}.`),
-        )
+        const message =
+          error.code === 'schema-level'
+            ? `Your server runs another Podium version than this one (${error.message}). Update your server to the same version, then start the move again.`
+            : `The package was refused: ${error.message}.`
+        return await this.refuse(grant, new ImportRefusal(422, error.code, message))
       }
       throw error
     }
