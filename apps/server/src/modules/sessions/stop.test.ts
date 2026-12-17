@@ -332,7 +332,9 @@ describe('stopSession', () => {
       },
     })
     expect(recordFine).not.toHaveBeenCalled()
-    expect(readFine).not.toHaveBeenCalled()
+    // One read: the frame's own machine check (POD-8727, 4228cd5708). The fragment reads nothing
+    // more and restores nothing.
+    expect(readFine).toHaveBeenCalledTimes(1)
     recordFine.mockRestore()
     readFine.mockRestore()
 

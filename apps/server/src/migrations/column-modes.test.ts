@@ -43,6 +43,8 @@ const BOOLEAN_COLUMNS = [
   'credential_sign_in_attempts.home_created',
   'credential_sign_in_attempts.renews',
   'effects.cancel_requested',
+  // The effect's scope was confirmed by its target (10a3446426).
+  'effects.scope_confirmed',
   'grants.custody',
   // The identity tables come from the shared identity package (POD-6744).
   'identity_session.fixed_expiry',
