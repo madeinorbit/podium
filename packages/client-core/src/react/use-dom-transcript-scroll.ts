@@ -452,6 +452,7 @@ export function useDomTranscriptScroll(
     // on row changes to reconcile replacement/prepend and net-zero reflows.
     const observer = new ResizeObserver((entries) => {
       let rowsResized = false
+      let resizedRows = 0
       for (const entry of entries) {
         if (
           !entry.target.hasAttribute('data-block') &&
@@ -459,19 +460,32 @@ export function useDomTranscriptScroll(
         )
           continue
         const previous = rowHeights.current.get(entry.target)
-        if (previous !== entry.contentRect.height) rowsResized = true
+        if (previous !== entry.contentRect.height) {
+          rowsResized = true
+          resizedRows += 1
+        }
         rowHeights.current.set(entry.target, entry.contentRect.height)
       }
+      traceScroll('resize observed', sessionRef.current, null, {
+        entries: entries.length,
+        resizedRows,
+      })
       reconcileLayout(rowsResized)
     })
     observer.observe(content)
     observer.observe(scroller)
     // Two rows can resize in opposite directions without changing the content
     // box. Observe row sizes too, so that net-zero reflow still conserves place.
-    for (const row of content.querySelectorAll<HTMLElement>('[data-block], [data-transcript-row]'))
+    let observed = 0
+    for (const row of content.querySelectorAll<HTMLElement>(
+      '[data-block], [data-transcript-row]',
+    )) {
       observer.observe(row)
+      observed += 1
+    }
+    traceInCommit('row observer attached', { observed })
     return () => observer.disconnect()
-  }, [sessionId, active, scroller, content, rowsToRender, reconcileLayout])
+  }, [sessionId, active, scroller, content, rowsToRender, reconcileLayout, traceInCommit])
 
   const onScroll = useCallback(() => {
     const element = scrollerRef.current
