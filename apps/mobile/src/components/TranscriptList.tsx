@@ -39,6 +39,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from 'react'
@@ -1705,8 +1706,9 @@ const PreviewTextRow = memo(function PreviewTextRow({
   rowKey,
   text,
   caret,
+  leaving = false,
   ...context
-}: PreviewRowContext & { rowKey: string; text: string; caret: boolean }) {
+}: PreviewRowContext & { rowKey: string; text: string; caret: boolean; leaving?: boolean }) {
   const shown = useThrottledValue(text, PREVIEW_TEXT_INTERVAL_MS)
   const row = useMemo<Row>(
     () => ({
@@ -1719,7 +1721,11 @@ const PreviewTextRow = memo(function PreviewTextRow({
     [rowKey, shown],
   )
   return (
-    <View testID="transcript-preview-text">
+    <View
+      testID={leaving ? 'transcript-preview-leaving' : 'transcript-preview-text'}
+      style={leaving ? styles.previewLeaving : undefined}
+      aria-hidden={leaving || undefined}
+    >
       <TranscriptFeedRow
         row={row}
         arrived={false}
@@ -1758,7 +1764,17 @@ const TurnPreviewRows = observer(function TurnPreviewRows({
 }: PreviewRowContext & { source: TranscriptPreviewSource; drawn: Set<string> }) {
   const rows = source.previewRows
   const working = source.previewWorking
+  // A text row whose finished item arrived hides in that frame and leaves the
+  // tree in the next: the hand-over frame draws the finished row and does not
+  // also take the streamed one apart.
+  const committed = useRef<readonly TurnPreviewMember[]>(rows)
+  const [, release] = useReducer((count: number) => count + 1, 0)
+  const leaving = committed.current.filter(
+    (row) =>
+      row.block.item.role === 'assistant' && !rows.some((current) => current.key === row.key),
+  )
   useLayoutEffect(() => {
+    committed.current = rows
     for (const row of rows) {
       drawn.delete(row.key)
       drawn.add(row.key)
@@ -1768,7 +1784,13 @@ const TurnPreviewRows = observer(function TurnPreviewRows({
       drawn.delete(key)
     }
   }, [rows, drawn])
-  if (rows.length === 0) return null
+  const hasLeaving = leaving.length > 0
+  useEffect(() => {
+    if (!hasLeaving) return
+    const frame = requestAnimationFrame(release)
+    return () => cancelAnimationFrame(frame)
+  }, [hasLeaving])
+  if (rows.length === 0 && !hasLeaving) return null
   const texts = rows.filter((row) => row.block.item.role === 'assistant')
   const tools = rows.filter((row) => row.block.item.role === 'tool').map((row) => row.block.item)
   const caretKey = working ? texts.at(-1)?.key : undefined
@@ -1780,6 +1802,16 @@ const TurnPreviewRows = observer(function TurnPreviewRows({
           rowKey={row.key}
           text={row.block.item.text}
           caret={row.key === caretKey}
+          {...context}
+        />
+      ))}
+      {leaving.map((row) => (
+        <PreviewTextRow
+          key={row.key}
+          rowKey={row.key}
+          text={row.block.item.text}
+          caret={false}
+          leaving
           {...context}
         />
       ))}
@@ -2845,6 +2877,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     maxWidth: '40%',
   },
+  previewLeaving: { display: 'none' },
   tailWrap: {
     gap: space.md,
     paddingTop: space.sm,

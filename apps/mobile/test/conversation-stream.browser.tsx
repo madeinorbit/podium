@@ -240,7 +240,7 @@ Object.assign(window, {
       const tail = text.slice(-40)
       const count = () =>
         [...document.querySelectorAll('[data-row-key]')].filter((node) =>
-          node.textContent?.includes(tail),
+          (node as HTMLElement).innerText.includes(tail),
         ).length
       const beforeHandOver = {
         previewRows: document.querySelectorAll('[data-testid="transcript-preview-text"]').length,
