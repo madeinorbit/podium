@@ -160,7 +160,7 @@ export function createAntigravityConversationProvider(): ConversationProvider {
       // Recorded reasoning is not a message (POD-9052).
       const items = parsed.records
         .flatMap((record, index) => antigravityRecordToItems(record, parsed.records[index - 1]))
-        .filter((item) => item.role !== 'thinking')
+        .flatMap((item) => (item.role === 'thinking' ? [] : [{ ...item, role: item.role }]))
       return {
         ...summary,
         messageCount: items.length,
