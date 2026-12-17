@@ -238,6 +238,22 @@ The job runner does nothing for rows that have no job. At finish, each case in
 | `identity.invitation-expiry` | `identity_invitation` | Any (once) |
 | `machine.revoke-after-uninstall` | `machine_commands` | A succeeded uninstall whose machine is not revoked yet (per machine) |
 | `cloud-machine-reconcile` | `cloud_machines` | Any cloud machine (once) |
+| `reaction.locks.release-for-ended-session` | `locks` | A lock held by an exited session (per session) |
+| `reaction.interactions.close-for-ended-session` | `pending_interactions` | An asked or answered question of an exited session (per session) |
+| `reaction.sessions.activity-close-for-ended-session` | `sessions` | An exited session whose last activity sample is not `ended` (per session) |
+| `reaction.credentials.terminal-exited` | `sessions` | An exited session with an open sign-in attempt or a running login attempt (per session) |
+| `reaction.concertmaster.record-delivered` | `messages` | A person's confirmed message to a Concertmaster session that has no entry for it (per message record) |
+| `reaction.concertmaster.ask-attention` | `concertmaster_entries` | An ask that is open, or whose notice is still open (per entry) |
+
+Reactions (`reaction.<id>`) are job rows that the commit owing them writes. A workspace at
+level `suspended` runs none, so a reaction the export's fence caught is owed again on the new
+home. Each case keys its job as the reaction keys its record (a composite id is escaped as
+`joinKeyParts` and `messageRecordRowId` escape it). Its payload is the reaction payload with
+`seq` and `depth` 0. Every handler re-reads its rows and is safe to run twice. An operator's or
+the system's lock holder has no session row and is never released by these cases. The other
+reactions are listed with reasons: the housekeeping deadlines and `messages.recheck-after-move`
+only schedule jobs that the rows imply themselves, and `notices.push` is a push at the moment a
+notice is created.
 
 Every other job kind is listed in `NOT_IMPLIED_JOB_KINDS` with the reason the import does not
 schedule it. The reasons fall into four groups:

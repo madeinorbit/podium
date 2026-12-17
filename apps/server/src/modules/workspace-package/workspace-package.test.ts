@@ -34,6 +34,8 @@ import {
   asThreadId,
   asUserId,
   asWorkspaceId,
+  parseConcertmasterEntryRowId,
+  parseMessageRecordRowId,
   type WorkspaceId,
 } from '@podium/model'
 import { sql } from 'drizzle-orm'
@@ -58,6 +60,7 @@ import * as events from '../../test-support/workspace-seeds/events'
 import { jobKinds } from '../jobs/kinds'
 import { loadServerJobKinds } from '../jobs/server-kinds'
 import { mailHarness } from '../messages/characterization-support'
+import { ReactionPayload } from '../reactions/define'
 import { DirectoryPackage } from './directory'
 import { exportWorkspace } from './exporter'
 import { type PackageManifest, WorkspacePackageRefusal } from './format'
@@ -311,6 +314,85 @@ describe('workspace package round trip', () => {
       countRows('changes', ws),
     )
     expect(Number(changes?.n)).toBe(0)
+  })
+})
+
+describe('workspace package: the reactions the export fenced', () => {
+  it('owes each one again, keyed and named as the reaction keys and names its record', async () => {
+    const ws = asWorkspaceId('ws_src')
+    const source = await filledSource(engine, ws)
+    const run = storeSql(source.store, engine)
+    const first = async (table: string) => {
+      const [row] = await run.all<{ id: string | number }>(
+        sql`SELECT MIN(id) AS id FROM ${sql.raw(table)} WHERE workspace_id = ${ws}`,
+      )
+      if (row?.id == null) throw new Error(`the fill left ${table} empty`)
+      return row.id
+    }
+    const session = String(await first('sessions'))
+    const message = String(await first('messages'))
+    const entry = String(await first('concertmaster_entries'))
+    // Row states a reaction owed work for when the export suspended the workspace; written as a
+    // fixture, the capture rows their triggers leave discarded in the same transaction.
+    await run.transaction(async () => {
+      const on = sql`workspace_id = ${ws}`
+      await run.run(
+        sql`UPDATE sessions SET status = 'exited', concertmaster = ${true} WHERE ${on} AND id = ${session}`,
+      )
+      await run.run(sql`UPDATE locks SET holder_session_id = ${session} WHERE ${on}`)
+      await run.run(sql`UPDATE pending_interactions SET status = 'asked', session_id = ${session}
+        WHERE ${on} AND id = ${await first('pending_interactions')}`)
+      await run.run(sql`UPDATE native_login_attempts SET state = 'running', session_id = ${session}
+        WHERE ${on} AND id = ${await first('native_login_attempts')}`)
+      await run.run(sql`INSERT INTO podium_events (workspace_id, ts, kind, subject, payload)
+        VALUES (${ws}, '2026-12-01T00:00:00.000Z', 'session.phase_sample', ${session},
+          ${engine === 'pg' ? sql`CAST('{"phase":"working"}' AS json)` : sql`'{"phase":"working"}'`})`)
+      await run.run(sql`UPDATE messages SET delivery_status = 'confirmed', from_kind = 'operator',
+        to_kind = 'session', to_id = ${session}, actor_kind = 'user', actor_id = 'user:zed',
+        on_behalf_of = NULL WHERE ${on} AND id = ${message}`)
+      await run.run(
+        sql`UPDATE concertmaster_entries SET kind = 'ask', status = 'open' WHERE ${on} AND id = ${entry}`,
+      )
+      await run.run(sql`DELETE FROM sync_capture`)
+    })
+    const exported = await exportOf(source.store, ws, source.files)
+    const target = await openStore(engine, 'ws_boot')
+    await importPackage({
+      database: target.database,
+      reader: exported.pkg,
+      files: new MemoryBlobStorage().forWorkspace(ws),
+      vaultKey: (await source.store.database.workspace(ws)).vault.exportDataKey(),
+    })
+    const jobs = await storeSql(target, engine).all<{
+      kind: string
+      job_key: string
+      payload: string
+    }>(sql`SELECT kind, job_key, CAST(payload_json AS TEXT) AS payload FROM jobs
+      WHERE workspace_id = ${ws} AND kind LIKE 'reaction.%'`)
+    const keysOf = (kind: string) =>
+      jobs
+        .filter((job) => job.kind === kind)
+        .map((job) => {
+          const payload = ReactionPayload.parse(JSON.parse(job.payload))
+          expect(payload.recordId).toBe(job.job_key)
+          return job.job_key
+        })
+    for (const kind of [
+      'reaction.locks.release-for-ended-session',
+      'reaction.interactions.close-for-ended-session',
+      'reaction.sessions.activity-close-for-ended-session',
+      'reaction.credentials.terminal-exited',
+    ]) {
+      expect(keysOf(kind), kind).toContain(session)
+    }
+    const delivered = keysOf('reaction.concertmaster.record-delivered').map(parseMessageRecordRowId)
+    expect(delivered).toContainEqual({
+      sessionId: session,
+      senderUserId: 'user:zed',
+      messageId: message,
+    })
+    const asks = keysOf('reaction.concertmaster.ask-attention').map(parseConcertmasterEntryRowId)
+    expect(asks.map((ask) => ask.entryId)).toContain(entry)
   })
 })
 

@@ -414,10 +414,35 @@ interface ImpliedJobCase {
   readonly from: string
   readonly where: string
   readonly key: string
+  /** A constant, or a JSON object whose values are SQL expressions over the row (columns, literals). */
   readonly payload?:
     | { readonly constant: string }
     | { readonly fields: Readonly<Record<string, string>> }
 }
+
+/** `part` escaped for a composite row id (`joinKeyParts`, `messageRecordRowId`): `\` and LF. */
+const keyPart = (part: string) => `REPLACE(REPLACE(${part}, '\\', '\\\\'), '\n', '\\\n')`
+/** A composite row id of `parts` (`concertmasterEntryRowId`, `messageRecordRowId`). */
+const rowId = (...parts: string[]) => parts.map(keyPart).join(` || '\n' || `)
+/** The payload of a reaction job (`ReactionPayload`) for the record `recordId` (an expression). */
+const reactionPayload = (recordKind: string, recordId: string) => ({
+  fields: {
+    recordKind: `CAST('${recordKind}' AS TEXT)`,
+    recordId,
+    seq: '0',
+    op: `CAST('upsert' AS TEXT)`,
+    depth: '0',
+  },
+})
+/**
+ * A session of this workspace that has ended. Only a saved session's change runs the
+ * ended-session reactions: an operator's or the system's lock holder has no session row.
+ */
+const sessionEnded = (id: string) => `EXISTS (SELECT 1 FROM sessions AS s
+  WHERE s.workspace_id = ${id.split('.')[0]}.workspace_id AND s.id = ${id} AND s.status = 'exited')`
+/** The person a chat message is recorded under (`senderOf` in sync/record-sources.ts). */
+const MESSAGE_SENDER = `COALESCE(NULLIF(on_behalf_of, ''),
+  CASE WHEN actor_kind = 'user' AND actor_id <> '' THEN actor_id END)`
 
 export const IMPLIED_JOB_CASES = {
   'messages.deliver': {
@@ -505,6 +530,69 @@ export const IMPLIED_JOB_CASES = {
   },
   // The reconcile runs in every workspace with a cloud machine (design cloud-machines.md 5.5).
   'cloud-machine-reconcile': { from: 'cloud_machines', where: 'true', key: `''` },
+  // REACTIONS (`reaction.<id>`, modules/reactions): written in the commit that owed them, and not
+  // run while the workspace is suspended, so one the export fenced is owed again here. Keyed by
+  // the record as the reaction keys it; each handler re-reads its rows and is safe to run twice.
+  // A lock whose holding session ended: its release and the queue's advance.
+  'reaction.locks.release-for-ended-session': {
+    from: 'locks',
+    where: `holder_session_id IS NOT NULL AND ${sessionEnded('locks.holder_session_id')}`,
+    key: 'holder_session_id',
+    payload: reactionPayload('session', 'holder_session_id'),
+  },
+  // An open or answered question of an ended session: closed, and the answered ones overtaken.
+  'reaction.interactions.close-for-ended-session': {
+    from: 'pending_interactions',
+    where: `status IN ('asked', 'answered')
+      AND ${sessionEnded('pending_interactions.session_id')}`,
+    key: 'session_id',
+    payload: reactionPayload('session', 'session_id'),
+  },
+  // An ended session whose last activity sample is not 'ended' (one seek on the kind index). A
+  // session with no sample has no segment to close.
+  'reaction.sessions.activity-close-for-ended-session': {
+    from: 'sessions',
+    where: `status = 'exited' AND COALESCE((SELECT CAST(e.payload AS TEXT) FROM podium_events AS e
+      WHERE e.workspace_id = sessions.workspace_id AND e.kind = 'session.phase_sample'
+        AND e.subject = sessions.id ORDER BY e.id DESC LIMIT 1), '"phase":"ended"')
+        NOT LIKE '%"phase":"ended"%'`,
+    key: 'id',
+    payload: reactionPayload('session', 'id'),
+  },
+  // An ended sign-in or login terminal whose attempt is still open (or still running).
+  'reaction.credentials.terminal-exited': {
+    from: 'sessions',
+    where: `status = 'exited' AND (EXISTS (SELECT 1 FROM credential_sign_in_attempts AS a
+        WHERE a.workspace_id = sessions.workspace_id AND a.session_id = sessions.id
+          AND a.state IN ('ensuring-home', 'waiting-for-person', 'waiting-for-login-report'))
+      OR EXISTS (SELECT 1 FROM native_login_attempts AS l
+        WHERE l.workspace_id = sessions.workspace_id AND l.session_id = sessions.id
+          AND l.state = 'running'))`,
+    key: 'id',
+    payload: reactionPayload('session', 'id'),
+  },
+  // A person's confirmed message to a Concertmaster session that its conversation lacks.
+  'reaction.concertmaster.record-delivered': {
+    from: 'messages',
+    where: `delivery_status = 'confirmed' AND from_kind = 'operator' AND to_kind = 'session'
+      AND to_id IS NOT NULL AND id NOT LIKE 'cmask:%' AND ${MESSAGE_SENDER} IS NOT NULL
+      AND EXISTS (SELECT 1 FROM sessions AS s WHERE s.workspace_id = messages.workspace_id
+        AND s.id = messages.to_id AND s.concertmaster)
+      AND NOT EXISTS (SELECT 1 FROM concertmaster_entries AS e
+        WHERE e.workspace_id = messages.workspace_id AND e.id = messages.created_at || '_m_' || messages.id)`,
+    key: rowId('to_id', MESSAGE_SENDER, 'id'),
+    payload: reactionPayload('message', rowId('to_id', MESSAGE_SENDER, 'id')),
+  },
+  // An ask that is open (its notice kept open) or whose notice is still open (to resolve).
+  'reaction.concertmaster.ask-attention': {
+    from: 'concertmaster_entries',
+    where: `kind = 'ask' AND (status = 'open' OR EXISTS (SELECT 1 FROM notices AS n
+      WHERE n.workspace_id = concertmaster_entries.workspace_id
+        AND n.dedupe_key = 'concertmaster-ask:' || concertmaster_entries.id
+        AND n.resolved_at IS NULL))`,
+    key: rowId('session_id', 'id'),
+    payload: reactionPayload('concertmasterEntry', rowId('session_id', 'id')),
+  },
 } as const satisfies Record<string, ImpliedJobCase>
 
 /**
@@ -558,6 +646,23 @@ export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
     'a lifecycle call to the control plane is not re-issued by an import; see cloud-machine-create',
   'cloud-machine-delete':
     'a lifecycle call to the control plane is not re-issued by an import; see cloud-machine-create',
+  // Reactions whose whole effect is a job the rows imply themselves.
+  'reaction.housekeeping.automation-deadline':
+    'schedules housekeeping.automation-fires, implied from the same rows',
+  'reaction.housekeeping.issueProjection-deadline':
+    'schedules housekeeping.issue-auto-archive and worktree-gc, implied from the same rows',
+  'reaction.housekeeping.issueUserState-deadline':
+    'schedules housekeeping.issue-auto-archive, implied from the issues',
+  'reaction.housekeeping.session-deadline':
+    'schedules housekeeping.session-auto-archive and queued-messages-expiry, implied from the same rows',
+  'reaction.housekeeping.sessionUserState-deadline':
+    'schedules housekeeping.session-auto-archive, implied from the sessions',
+  'reaction.housekeeping.policy-changed':
+    'schedules housekeeping.steward-poll and worktree-gc, implied from the rows',
+  'reaction.messages.recheck-after-move':
+    'schedules messages.deliver for every waiting target, implied from the messages',
+  'reaction.notices.push':
+    'a push at the moment a notice is created; old notices are not pushed again (it drops at its limit too)',
 }
 /** An implied-job case; its name is its job kind. */
 export type ImpliedJobCaseName = keyof typeof IMPLIED_JOB_CASES
@@ -579,7 +684,7 @@ const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) =>
     const pairs = list(
       Object.entries(rule.payload.fields).flatMap(([field, column]) => [
         literal(field),
-        ident(column),
+        sql.raw(column),
       ]),
     )
     payload = pg ? sql`CAST(json_build_object(${pairs}) AS TEXT)` : sql`json_object(${pairs})`
