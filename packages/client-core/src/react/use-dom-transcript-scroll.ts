@@ -49,6 +49,8 @@ const BOTTOM_EPSILON = 10
 const POSITION_EPSILON = 0.01
 // Scroll dimensions and an applied offset can differ by a rounded CSS pixel.
 const SCROLL_ROUNDING_EPSILON = 1
+// Chromium and WebKit land element scroll offsets on whole CSS pixels.
+const SUBPIXEL_HOLD = 0.5
 const HISTORY_EDGE = 120
 
 // Every move of the transcript's scroll offset, and every change of follow
@@ -213,16 +215,6 @@ export function useDomTranscriptScroll(
     [scrollerRef],
   )
 
-  const releaseFollow = useCallback(
-    (reason: string) => {
-      userScrolling.current = true
-      restoring.current = false
-      setFollowing(false, reason)
-      captureReadingAnchor()
-    },
-    [captureReadingAnchor, setFollowing],
-  )
-
   const writeOffset = useCallback(
     (offset: number, reason: string, fields?: Record<string, unknown>) => {
       const scroller = scrollerRef.current
@@ -247,7 +239,13 @@ export function useDomTranscriptScroll(
   )
 
   const reconcileLayout = useCallback(
-    (rowsResized = false) => {
+    ({
+      rowsResized = false,
+      immediate = false,
+    }: {
+      rowsResized?: boolean
+      immediate?: boolean
+    } = {}) => {
       const scroller = scrollerRef.current
       if (!active || !scroller || scroller.clientHeight === 0) return
       const height = scroller.scrollHeight
@@ -261,7 +259,8 @@ export function useDomTranscriptScroll(
       // the offset. Keyboard chrome can change content padding as well as the
       // viewport; neither is new transcript content. This also covers duplicate
       // deliveries and a scroll event arriving before the row observation.
-      if (editing && !rowsResized && !restoring.current) {
+      // Reader input re-anchors at once: its own scroll is under way.
+      if (editing && !rowsResized && !immediate && !restoring.current) {
         trace('reconcile deferred while editing', { following: following.current })
         geometry.current = { height, viewport }
         lastTop.current = scroller.scrollTop
@@ -326,8 +325,13 @@ export function useDomTranscriptScroll(
               scroller.getBoundingClientRect().top -
               anchor.offset +
               moved
-            const target = Math.max(0, Math.min(max, scroller.scrollTop + delta))
-            if (Math.abs(delta) > POSITION_EPSILON)
+            const wanted = Math.max(0, Math.min(max, scroller.scrollTop + delta))
+            // Offsets land on whole pixels (WebKit truncates a fractional write).
+            // Write the nearest pixel and keep the fraction in the anchor below.
+            // A write that changes no pixel changes nothing on screen, but marks
+            // the next scroll event, often the reader's own, as the controller's.
+            const target = Math.round(wanted)
+            if (Math.abs(target - scroller.scrollTop) >= SUBPIXEL_HOLD)
               writeOffset(target, 'reconcile: hold anchor', {
                 anchorKey: anchor.key,
                 anchorBlock: element.dataset.block,
@@ -339,10 +343,11 @@ export function useDomTranscriptScroll(
                 restoring: restoring.current,
                 clamped,
                 rowsResized,
+                immediate,
               })
             // Keep the reachable fraction the browser could not apply. Adopting
             // the rounded row offset would lose it on every small reflow.
-            unappliedOffset = target - scroller.scrollTop
+            unappliedOffset = wanted - scroller.scrollTop
           }
           captureReadingAnchor(unappliedOffset)
         }
@@ -360,6 +365,29 @@ export function useDomTranscriptScroll(
       trace,
       writeOffset,
     ],
+  )
+
+  /**
+   * Adopt the reader's current position as the anchor. Layout the
+   * ResizeObserver has not delivered yet (an image above the reader that
+   * decoded since the last frame) is already in the geometry read here.
+   * Capturing straight away would count that growth as the reader's own
+   * movement, and the delivery that follows would see nothing to repair. Hold
+   * the live anchor against it first; scroll since its capture is kept.
+   */
+  const reanchor = useCallback(() => {
+    if (!following.current && readingAnchor.current?.element) reconcileLayout({ immediate: true })
+    else captureReadingAnchor()
+  }, [captureReadingAnchor, reconcileLayout])
+
+  const releaseFollow = useCallback(
+    (reason: string) => {
+      userScrolling.current = true
+      restoring.current = false
+      setFollowing(false, reason)
+      reanchor()
+    },
+    [reanchor, setFollowing],
   )
 
   const loadOlderAnchored = useCallback(() => {
@@ -470,7 +498,7 @@ export function useDomTranscriptScroll(
         entries: entries.length,
         resizedRows,
       })
-      reconcileLayout(rowsResized)
+      reconcileLayout({ rowsResized })
     })
     observer.observe(content)
     observer.observe(scroller)
@@ -541,7 +569,7 @@ export function useDomTranscriptScroll(
       !restoring.current &&
       (top !== previous || readingAnchor.current === null)
     )
-      captureReadingAnchor()
+      reanchor()
     onPositionChange?.()
     if (
       readerMoved &&
@@ -552,7 +580,7 @@ export function useDomTranscriptScroll(
     )
       loadOlderAnchored()
   }, [
-    captureReadingAnchor,
+    reanchor,
     loadOlderAnchored,
     reconcileLayout,
     scrollerRef,
@@ -574,7 +602,7 @@ export function useDomTranscriptScroll(
     }
     const onWindowLayout = () => {
       trace('window layout event')
-      reconcileLayout(true)
+      reconcileLayout({ rowsResized: true })
     }
     let touchY: number | undefined
     const onUpwardInput = (input: string): void => {

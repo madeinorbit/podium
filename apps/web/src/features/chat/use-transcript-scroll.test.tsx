@@ -750,6 +750,29 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(false)
   })
 
+  it('holds growth above the reader that input reads before its resize delivery', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    // An image above the reader decodes; the next wheel notch reads that layout
+    // before the ResizeObserver reports it.
+    heights.set('row-0', 175)
+    act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-3')).toBe(-20)
+    resize()
+    expect(scroller().scrollTop).toBe(395)
+    // A net-zero reflow seen first by the notch's scroll event: the reader's own
+    // 50 px step stays, the growth above is held.
+    heights.set('row-1', 150)
+    heights.set('row-11', 50)
+    scroller().scrollTop = 345
+    deliverScroll()
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-3')).toBe(-20 + 50)
+    resize()
+    expect(scroller().scrollTop).toBe(395)
+  })
+
   it('does not resume follow merely because shrinking content comes near the reader', () => {
     renderHarness(<Harness />)
     scrollTo(820)
