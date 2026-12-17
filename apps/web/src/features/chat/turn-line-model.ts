@@ -1,8 +1,7 @@
-import type { TurnPreview } from '@podium/client-core/conversation'
+import type { TurnPreviewMember } from '@podium/client-core/conversation'
 import type { ChatBlock, ChatRow, ToolTitleClause } from '@podium/client-core/values'
 import {
   harnessSummaryLine,
-  isInteractiveTool,
   isToolPending,
   type ToolExecutionSection,
   toolActivityCount,
@@ -19,31 +18,9 @@ import type { ConversationPresentation } from './conversation-presentation'
 import type { TurnFold } from './turn-fold'
 import { rowIdentity } from './use-feed-arrivals'
 
-export interface TurnMember {
-  readonly id: string
-  readonly index: number
-  readonly block: ChatBlock
-  readonly key: string
-  readonly blockIndex?: number
-}
-
-export function buildTurnPreviewMembers(preview: TurnPreview | null | undefined): TurnMember[] {
-  const entries =
-    preview?.items.filter((item) => item.kind === 'text' || !isInteractiveTool(item.item)) ?? []
-  if (entries.length)
-    return entries.map((entry) => ({
-      id: entry.kind === 'text' ? entry.itemId : entry.item.id,
-      key: entry.itemId,
-      index: -1,
-      block: {
-        item:
-          entry.kind === 'text'
-            ? { id: entry.itemId, role: 'assistant', text: entry.text }
-            : entry.item,
-      },
-    }))
-  return []
-}
+/** A durable member, or a preview row (`preview: true`) placed where its
+ * finished item will land. */
+export type TurnMember = TurnPreviewMember
 
 /** A view companion, keyed by the first structural row. Live text and result
  * facts are demanded separately from segmentation and the closed line's counts. */

@@ -165,6 +165,7 @@ describe('TranscriptFeed — the streaming caret', () => {
   it('marks in-progress text so it can carry a caret', () => {
     render([say('a', 'one')], {
       turnEpoch: 1,
+      working: true,
       items: [{ kind: 'text', itemId: 'live', text: 'half a thou' }],
     })
     expect(streaming()?.textContent).toContain('half a thou')

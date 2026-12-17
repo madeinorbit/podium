@@ -1,3 +1,4 @@
+import { buildTurnPreviewMembers } from '@podium/client-core/conversation'
 import { isToolPending, toolSubject, transcriptActivityFacts } from '@podium/client-core/values'
 import { ChevronRight } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -14,12 +15,7 @@ import type { TranscriptFeedProps } from './TranscriptFeed'
 import { transcriptTailState } from './TranscriptTail'
 import { clockLabel, formatWorkDuration, fullTimeLabel, parseTs } from './transcript-time'
 import { FOLD_GEOMETRY_EVENT, type FoldLine, foldLead, type TurnFoldState } from './turn-fold'
-import {
-  buildTurnPreviewMembers,
-  groupTurnMembers,
-  type PresentedTurn,
-  type TurnMember,
-} from './turn-line-model'
+import { groupTurnMembers, type PresentedTurn, type TurnMember } from './turn-line-model'
 import { useFeedArrivals } from './use-feed-arrivals'
 import { WorkGlyph } from './WorkGlyph'
 
@@ -34,9 +30,11 @@ export function turnTail(props: TranscriptFeedProps, model?: PresentedTurn) {
   const activity = view ? view.activity : props.activity
   const session = view?.session ?? props.session
   const preview = previewMembers(props)
+  // A held row is text waiting for its finished item, not work (POD-9049).
+  const working = (props.chat ? props.chat.view.preview : props.turnPreview)?.working ?? false
   const tailActivity = props.resumeTimedOut
     ? null
-    : (activity ?? (preview.length ? { tone: 'working' as const, label: 'Working' } : null))
+    : (activity ?? (working ? { tone: 'working' as const, label: 'Working' } : null))
   const tool =
     preview.findLast((member) => member.block.item.role === 'tool')?.block ?? model?.currentTool
   const lastRow = tool
@@ -397,16 +395,13 @@ const TurnList = observer(function TurnList({
   newest: boolean
   primeSingle: boolean
 }) {
-  const durable = model.members
-  const keys = new Set(durable.map((member) => member.key))
   // Streaming text is not the fold's: it renders below the line, where the
-  // finished message will land and close this fold (POD-6258).
+  // finished message will land and close this fold (POD-6258). The conversation
+  // never keeps a preview row whose finished item is in the window (POD-9049).
   const members = [
-    ...durable,
+    ...model.members,
     ...(newest
-      ? previewMembers(props).filter(
-          (member) => member.block.item.role !== 'assistant' && !keys.has(member.key),
-        )
+      ? previewMembers(props).filter((member) => member.block.item.role !== 'assistant')
       : []),
   ]
   const arriving = useFeedArrivals(members.map((member) => member.key))
@@ -424,6 +419,7 @@ const TurnList = observer(function TurnList({
               key={member.key}
               id={member.id}
               memberKey={member.key}
+              fromPreview={member.preview === true}
               index={member.index}
               snapshot={member.block}
               chat={props.chat}
@@ -479,6 +475,7 @@ const TurnEntry = observer(function TurnEntry({
   forceOpen,
   arrived,
   initialOpen,
+  fromPreview,
 }: Pick<
   TranscriptFeedProps,
   | 'chat'
@@ -493,6 +490,7 @@ const TurnEntry = observer(function TurnEntry({
   markdownHtml?: ReadonlyMap<string, string> | undefined
   id: string
   memberKey: string
+  fromPreview: boolean
   index: number
   snapshot: import('@podium/client-core/values').ChatBlock
   live: boolean
@@ -500,9 +498,12 @@ const TurnEntry = observer(function TurnEntry({
   arrived: boolean
   initialOpen: boolean
 }) {
-  const durable = chat?.view.presentation.block(id)
-  const preview = durable ? undefined : chat?.view.previewMember?.(memberKey)?.block
-  const block = durable ?? preview ?? snapshot
+  // A member draws from where it came from: a preview row from the newest
+  // preview, a finished item from the presentation.
+  const block =
+    (fromPreview
+      ? chat?.view.previewMember?.(memberKey)?.block
+      : chat?.view.presentation.block(id)) ?? snapshot
   const { item } = block
   const bodyClick = useCallback(
     (event: React.MouseEvent) => handleChatMdClick(event, sessionId, cwd, openFile),

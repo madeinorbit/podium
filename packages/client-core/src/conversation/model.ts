@@ -1,7 +1,7 @@
 import { codexQuestionReplyText, parseCodexQuestionReplies } from '@podium/harness/browser'
 import { lazy } from '@podium/mobx-helpers'
 import type { AgentNeed, SessionId, SessionOffer, TranscriptItem } from '@podium/model'
-import type { PendingInteractionWire, TurnPreviewItem, TurnPreviewMessage } from '@podium/protocol'
+import type { PendingInteractionWire, TurnPreviewMessage } from '@podium/protocol'
 import { action, observable, observableRef, reaction } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
 import { type TranscriptConnection, transcriptActivitySignal } from '../transcript/contracts'
@@ -12,17 +12,19 @@ import {
   ConversationFrameScheduler,
   type ConversationFrameSchedulerOptions,
 } from './frame-scheduler'
-import { freezePlain } from './frozen'
 import { Sends, type SendsOptions } from './sends'
 import { TranscriptGraph } from './transcript-graph'
 import { type TranscriptChange, TranscriptLog, type TranscriptLogOptions } from './transcript-log'
+import { type TurnPreview, TurnPreviewHandover } from './turn-preview'
 
-export const TURN_PREVIEW_STALE_MS = 20_000
-
-export interface TurnPreview {
-  readonly turnEpoch: number
-  readonly items: readonly TurnPreviewItem[]
-}
+export {
+  buildTurnPreviewMembers,
+  TURN_PREVIEW_DONE_HOLD_MS,
+  TURN_PREVIEW_HOLD_MS,
+  TURN_PREVIEW_STALE_MS,
+  type TurnPreview,
+  type TurnPreviewMember,
+} from './turn-preview'
 
 /** The addressed pool row. Reading this function in a reaction tracks its fields. */
 export interface ConversationSession {
@@ -75,9 +77,12 @@ export class ConversationService {
   private started = false
   private disposed = false
   private startPromise: Promise<void> | undefined
-  private seenPreview: { turnEpoch: number; seq: number } | null = null
-  private previewDoneEpoch = -Infinity
-  private previewTimer: ReturnType<typeof setTimeout> | undefined
+  /** Owns the swap from streamed text to the finished item (POD-9049). */
+  private readonly handover = new TurnPreviewHandover({
+    publish: action((preview: TurnPreview | null) => {
+      if (!this.disposed) this.preview = preview
+    }),
+  })
 
   constructor(private readonly options: ConversationOptions) {
     this.sessionId = options.sessionId
@@ -105,6 +110,9 @@ export class ConversationService {
         return options.sends.deliver(turn)
       },
     })
+    // Hydration from the device cache can precede this line; the window's
+    // identities start from whatever it already holds.
+    this.handover.resetWindow(this.transcript.items)
   }
 
   @lazy get draft(): string {
@@ -219,8 +227,7 @@ export class ConversationService {
         this.options.connection.subscribe((connected) => {
           if (connected) return
           this.frames.clear()
-          this.previewDoneEpoch = -Infinity
-          this.clearPreview()
+          this.handover.disconnected()
         }),
       )
     this.stops.push(
@@ -264,7 +271,7 @@ export class ConversationService {
     this.disposed = true
     this.frames.dispose()
     for (const stop of this.stops.splice(0)) stop()
-    this.disarmPreview()
+    this.handover.dispose()
     this.sends.dispose()
     this.transcript.dispose()
     this.graph.dispose()
@@ -279,41 +286,20 @@ export class ConversationService {
     }
     // Cache hydration occurs before Sends is constructed. start() sets its baseline.
     this.sends?.reconcile(change)
+    // Same action as the transcript change: the finished item and the end of
+    // its preview row are one publication, so the text is never drawn twice.
+    if (this.transcript) {
+      if (change.rebuild) this.handover.resetWindow(this.transcript.items)
+      else if (change.added.length || change.changed.length) {
+        this.handover.windowChanged(change.added)
+        this.handover.windowChanged(change.changed)
+      }
+    }
     this.options.onTranscriptChange?.(change)
   }
 
   @action private applyPreview(frame: TurnPreviewMessage): void {
-    if (this.disposed || frame.turnEpoch <= this.previewDoneEpoch) return
-    const seen = this.seenPreview
-    if (frame.done) {
-      if (seen && frame.turnEpoch < seen.turnEpoch) return
-      this.previewDoneEpoch = frame.turnEpoch
-      this.clearPreview()
-      return
-    }
-    if (
-      seen &&
-      (frame.turnEpoch < seen.turnEpoch ||
-        (frame.turnEpoch === seen.turnEpoch && frame.seq <= seen.seq))
-    )
-      return
-    this.seenPreview = { turnEpoch: frame.turnEpoch, seq: frame.seq }
-    this.disarmPreview()
-    this.previewTimer = setTimeout(() => this.clearPreview(), TURN_PREVIEW_STALE_MS)
-    this.previewTimer.unref?.()
-    this.preview = frame.items.length
-      ? freezePlain({ turnEpoch: frame.turnEpoch, items: frame.items })
-      : null
-  }
-
-  @action private clearPreview(): void {
-    this.disarmPreview()
-    this.seenPreview = null
-    this.preview = null
-  }
-  private disarmPreview(): void {
-    if (this.previewTimer !== undefined) clearTimeout(this.previewTimer)
-    this.previewTimer = undefined
+    if (!this.disposed) this.handover.apply(frame)
   }
 }
 

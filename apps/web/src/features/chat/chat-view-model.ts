@@ -1,3 +1,4 @@
+import { buildTurnPreviewMembers } from '@podium/client-core/conversation'
 import { STICKY_PROMPTS_KEY } from '@podium/client-core/ui-state'
 import {
   type ChatRow,
@@ -20,7 +21,6 @@ import { actionBound, compareShallow, compareStructural, observable, observableR
 import type { PendingItem } from './chat'
 import { ConversationPresentation } from './conversation-presentation'
 import { MailReply } from './mail-reply'
-import { buildTurnPreviewMembers } from './turn-line-model'
 import type { WebConversation } from './use-conversation'
 
 /** One mounted reader. Shared transcript and send facts stay on Conversation. */

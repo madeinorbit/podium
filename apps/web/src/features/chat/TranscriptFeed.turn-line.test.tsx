@@ -229,6 +229,7 @@ it('opens only the addressed result for search and drops forced expansion when s
 it('streams text below a live line and lands it as its own row, outside the fold', () => {
   const preview: TurnPreview = {
     turnEpoch: 1,
+    working: true,
     items: [{ kind: 'text', itemId: 'stream', text: 'Checking now.' }],
   }
   render([prompt, call('cmd', 'green')], { turnPreview: preview })

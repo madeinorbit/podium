@@ -229,6 +229,7 @@ it('a preview revision renders only the preview block', () => {
     runInAction(() => {
       conversation.preview = {
         turnEpoch: 1,
+        working: true,
         items: [{ kind: 'text', itemId: 'preview', text: 'first' }],
       }
     }),
@@ -238,6 +239,7 @@ it('a preview revision renders only the preview block', () => {
     runInAction(() => {
       conversation.preview = {
         turnEpoch: 1,
+        working: true,
         items: [{ kind: 'text', itemId: 'preview', text: 'second' }],
       }
     }),

@@ -351,7 +351,8 @@ describe('Conversation real-time intake and ownership', () => {
     f.emit('turnPreview', sid, { ...preview(2, 4), done: true })
     f.emit('turnPreview', sid, preview(2, 5))
     f.paint()
-    expect(f.conversation.preview).toBeNull()
+    // The row's finished item is not in the window yet: it is held, not work.
+    expect(f.conversation.preview).toMatchObject({ working: false, items: preview(2, 3).items })
     f.emit('turnPreview', sid, preview(3, 1))
     for (const listener of listeners) listener(false)
     f.paint()
