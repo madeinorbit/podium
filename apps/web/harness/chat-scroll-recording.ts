@@ -321,7 +321,13 @@ const SCENARIOS: Record<string, Scenario> = {
     record: async (ctx) => {
       await ctx.phase('follow')
       await sleep(300)
-      type Played = { narration: string; answer: string; duplicated: string }
+      type Played = {
+        narration: string
+        answer: string
+        duplicated: string
+        handoverShiftPx?: number
+        handovers?: Record<string, unknown>
+      }
       const first = await ctx.call<Played>('__chatScroll.turn.play()')
       await sleep(400)
       const second = await ctx.call<Played>('__chatScroll.turn.play()')
@@ -331,6 +337,9 @@ const SCENARIOS: Record<string, Scenario> = {
         turnRows: [first.narration, first.answer, second.narration, second.answer].join(' '),
         // Keys rendered twice at once while their item landed (preview seed + row).
         duplicatedKeys: [first.duplicated, second.duplicated].filter(Boolean).join(' '),
+        // POD-9017: preview vs finished row height, and the prompt row's move.
+        handoverShiftPx: Math.max(first.handoverShiftPx ?? 0, second.handoverShiftPx ?? 0),
+        handovers: { ...first.handovers, ...second.handovers },
       }
     },
   },

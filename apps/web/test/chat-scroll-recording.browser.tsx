@@ -578,6 +578,57 @@ function installChat() {
         }
       }
       const watches: Promise<void>[] = []
+      // POD-9017: the preview row's height against the finished row that
+      // replaces it, and how far the turn's prompt row moves on screen in the
+      // frames around the hand-over (no text grows then: the reader follows).
+      const handovers: Record<
+        string,
+        {
+          preview: number | null
+          landed: number | null
+          shift: number
+          reference: string | null
+        }
+      > = {}
+      const rowBox = (key: string) => {
+        const scroller = feedScroller()
+        const row = scroller?.querySelector<HTMLElement>(
+          `[data-transcript-row="${CSS.escape(key)}"]`,
+        )
+        if (!scroller || !row) return null
+        const rect = row.getBoundingClientRect()
+        return { top: rect.top - scroller.getBoundingClientRect().top, height: rect.height }
+      }
+      // A painted row near the top of the viewport, above the landing row.
+      const topRow = () => {
+        const scroller = feedScroller()
+        if (!scroller) return null
+        const box = scroller.getBoundingClientRect()
+        return (
+          document
+            .elementFromPoint(box.left + box.width / 2, box.top + 24)
+            ?.closest<HTMLElement>('[data-transcript-row]')?.dataset.transcriptRow ?? null
+        )
+      }
+      const handover = async (key: string) => {
+        const reference = topRow()
+        const entry = {
+          preview: rowBox(key)?.height ?? null,
+          landed: null as number | null,
+          shift: 0,
+          reference,
+        }
+        handovers[key] = entry
+        let last = reference ? rowBox(reference)?.top : undefined
+        for (let n = 0; n < 8; n += 1) {
+          await nextFrame()
+          const top = reference ? rowBox(reference)?.top : undefined
+          if (top !== undefined && last !== undefined)
+            entry.shift = Math.max(entry.shift, Math.abs(top - last))
+          last = top
+        }
+        entry.landed = rowBox(key)?.height ?? null
+      }
       const land = (item: Partial<TranscriptItem>) => {
         const index = items.length
         const next = {
@@ -606,6 +657,7 @@ function installChat() {
       const narration = nextId()
       const narrationText = await streamText(narration, 16)
       recorder.mark('turn narration lands', { id: narration })
+      watches.push(handover(narration))
       land({ role: 'assistant', text: narrationText })
       await sleep(retireMs)
       for (let n = 0; n < tools; n += 1) {
@@ -636,6 +688,7 @@ function installChat() {
       const answer = nextId()
       const answerText = await streamText(answer, 40)
       recorder.mark('turn answer lands', { id: answer })
+      watches.push(handover(answer))
       land({ role: 'assistant', answer: true, text: answerText })
       await sleep(retireMs)
       preview([], true)
@@ -645,7 +698,13 @@ function installChat() {
       const duplicated = Object.entries(copies)
         .filter(([, count]) => count > 1)
         .map(([key, count]) => `${key}×${count}`)
-      return { narration, answer, duplicated: duplicated.join(' ') }
+      return {
+        narration,
+        answer,
+        duplicated: duplicated.join(' '),
+        handovers,
+        handoverShiftPx: Math.max(0, ...Object.values(handovers).map((entry) => entry.shift)),
+      }
     },
   }
 
