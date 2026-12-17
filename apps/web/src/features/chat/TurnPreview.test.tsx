@@ -346,7 +346,14 @@ describe('the preview row in the feed', () => {
       text: 'The answer is 42.',
     } as TranscriptItem
     const row = (text: string) => ({ kind: 'text' as const, itemId: 'msg-1', text })
-    const Feed = observer(() => feed(conversation.transcript.items, conversation.preview))
+    // `ids` and `byId` are observable; the materialized `items` array is not.
+    const { ids, byId } = conversation.transcript
+    const Feed = observer(() =>
+      feed(
+        ids.flatMap((id) => byId.get(id) ?? []),
+        conversation.preview,
+      ),
+    )
     await act(async () => {
       await conversation.start()
       root.render(<Feed />)

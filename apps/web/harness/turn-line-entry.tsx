@@ -1,6 +1,6 @@
 /** Offline scenes for the approved POD-2304 turn line, through the shipping feed. */
 
-import type { TurnPreview } from '@podium/client-core/conversation'
+import { Conversation, DraftStore, type TurnPreview } from '@podium/client-core/conversation'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
 import {
@@ -12,6 +12,8 @@ import {
   transcriptActivityFacts,
 } from '@podium/client-core/values'
 import { asSessionId, asUserId, type TranscriptItem } from '@podium/model/browser'
+import type { TurnPreviewMessage } from '@podium/protocol'
+import { observer } from 'mobx-react-lite'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { attachWorklistPool } from '@/app/store-worklist-pool'
@@ -399,6 +401,143 @@ function Harness() {
     </main>
   )
 }
+/**
+ * The hand-over from streamed text to the finished item (POD-9049), through a
+ * real conversation. `window.handover` takes preview frames and finished items
+ * the way the live socket and transcript deliver them; the page draws exactly
+ * what a chat would.
+ */
+function handoverConversation() {
+  let intake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+  const preview = new Set<(sessionId: unknown, frame: TurnPreviewMessage) => void>()
+  const hub = {
+    on: (kind: string, listener: (sessionId: unknown, frame: TurnPreviewMessage) => void) => {
+      if (kind !== 'turnPreview') return () => {}
+      preview.add(listener)
+      return () => preview.delete(listener)
+    },
+  }
+  const drafts = new DraftStore({
+    storage: { get: () => null, set: noop },
+    hub: { ...hub, sendDraftEdit: noop } as never,
+  })
+  const history: TranscriptItem[] = Array.from({ length: 12 }, (_, at) => [
+    { id: `ask-${at}`, role: 'user' as const, text: `Question ${at + 1}?`, ts: time(at * 4) },
+    say(
+      `reply-${at}`,
+      `Reply ${at + 1}. The branch is rebased on the integration tip and its focused checks ran on a lane VM, so nothing here waits on the shared host.`,
+      at * 4 + 2,
+      true,
+    ),
+  ]).flat()
+  const conversation = new Conversation({
+    sessionId,
+    drafts,
+    hub: hub as never,
+    transcript: {
+      source: {
+        read: async () => ({ items: history, hasMore: false }),
+        subscribe: (_id: unknown, _since: unknown, listener: typeof intake) => {
+          intake = listener
+          return () => {
+            intake = undefined
+          }
+        },
+      } as never,
+      retainHistory: () => true,
+    },
+    sends: { createDeliveryId: () => 'harness', deliver: async () => ({ state: 'sent' }) },
+    scheduler: {
+      visible: () => false,
+      tasks: { schedule: (callback) => callback(), dispose: noop },
+    },
+  })
+  void conversation.start()
+  return {
+    conversation,
+    frame: (frame: Omit<TurnPreviewMessage, 'type' | 'sessionId'>) => {
+      for (const listener of preview)
+        listener(sessionId, { type: 'turnPreview', sessionId, ...frame })
+    },
+    deliver: (items: TranscriptItem[]) => intake?.(items, { reset: false }),
+  }
+}
+
+const HandoverHarness = observer(function HandoverHarness({
+  handover,
+}: {
+  handover: ReturnType<typeof handoverConversation>
+}) {
+  const { conversation } = handover
+  // `ids` and `byId` are observable; the materialized `items` array is not.
+  const { ids, byId } = conversation.transcript
+  const items = ids.flatMap((id) => byId.get(id) ?? [])
+  const blocks = useMemo(() => pairToolResults(items), [items])
+  const rows = useMemo(() => buildChatRows(blocks).map((row, index) => ({ row, index })), [blocks])
+  return (
+    <main style={{ padding: 24, background: 'var(--background)', minHeight: '100vh' }}>
+      <section
+        data-turn-pane
+        style={{
+          width: Number(params.get('width') ?? 960),
+          maxWidth: '100%',
+          height: Number(params.get('height') ?? 680),
+          display: 'flex',
+          background: 'var(--chat-face)',
+          border: '1px solid var(--border-strong)',
+          borderRadius: 10,
+        }}
+      >
+        <TranscriptFeed
+          rows={rows}
+          blocks={blocks}
+          blockCount={blocks.length}
+          setScrollerRef={(element) => {
+            Object.assign(window, { handoverScroller: element })
+          }}
+          setContentRef={noop}
+          onScroll={noop}
+          onPointerUp={noop}
+          compact={false}
+          phase="ready"
+          markdownHtml={new Map()}
+          search={{
+            matches: [],
+            activeRow: undefined,
+            activeMatch: undefined,
+            position: 0,
+            total: 0,
+            filtering: false,
+          }}
+          moreAbove={false}
+          loadingOlder={false}
+          loadOlder={noop}
+          sessionId={sessionId}
+          cwd="/repo"
+          session={{ agentState: { phase: 'working', since: time(0) } } as never}
+          httpOrigin="http://offline.invalid"
+          openFile={noop}
+          onOpenImage={noop}
+          onAnswerAsk={async () => {}}
+          livePendingAskIndex={-1}
+          pendingAskBlock={null}
+          lastAnswerBlockIndex={blocks.findLastIndex((block) => block.item.answer)}
+          collapseContext={false}
+          stickyEnabled={false}
+          isOperatorPromptRow={(row) =>
+            row.kind === 'block' && row.block.item.role === 'user' && !row.block.item.event
+          }
+          onRetractQueued={async () => {}}
+          activity={null}
+          turnPreview={conversation.preview}
+          attribution={{} as never}
+          onQuote={noop}
+        />
+      </section>
+    </main>
+  )
+})
+
 const root = document.getElementById('root')
 if (root) {
   const fixture = createSidebarFixture(0, 0, true)
@@ -418,7 +557,17 @@ if (root) {
         })
       }
     >
-      <Harness />
+      {params.get('state') === 'handover' ? (
+        <HandoverHarness
+          handover={(() => {
+            const handover = handoverConversation()
+            Object.assign(window, { handover })
+            return handover
+          })()}
+        />
+      ) : (
+        <Harness />
+      )}
     </StoreProvider>,
   )
 }
