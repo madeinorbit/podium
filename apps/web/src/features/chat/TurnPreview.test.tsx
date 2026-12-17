@@ -431,3 +431,74 @@ describe('the preview row in the feed', () => {
     }
   })
 })
+
+describe('a thought being written, in the feed (POD-9068)', () => {
+  it('draws one thought line at every step, "Thinking…" first and "Thought for 12s" once finished', async () => {
+    const { hub, emit } = fakeHub()
+    const { conversation, drafts, deliver } = createConversation(hub)
+    const prompt = { id: 'u1', role: 'user', text: 'Why?' } as TranscriptItem
+    const thinking = (text: string) => ({
+      kind: 'thinking' as const,
+      itemId: 'msg-1:thinking',
+      text,
+      startedAt: '2026-12-18T09:00:01.000Z',
+    })
+    const finishedThought = {
+      id: 'uuid-1:thinking:0',
+      streamId: 'msg-1:thinking',
+      role: 'thinking',
+      text: 'Checking the guard first.',
+      ts: '2026-12-18T09:00:01.000Z',
+      thinking: { visibility: 'summary', endTs: '2026-12-18T09:00:13.000Z' },
+    } as TranscriptItem
+    const { ids, byId } = conversation.transcript
+    const Feed = observer(() =>
+      feed(
+        ids.flatMap((id) => byId.get(id) ?? []),
+        conversation.preview,
+      ),
+    )
+    await act(async () => {
+      await conversation.start()
+      root.render(<Feed />)
+    })
+    deliver([prompt])
+    const lines = () => [...host.querySelectorAll('[data-testid="thought-line"]')]
+    const turnLine = () => host.querySelector<HTMLElement>('[data-testid="turn-line"]')
+    const openFold = () => {
+      const button = turnLine()?.querySelector<HTMLButtonElement>(':scope > button')
+      if (button?.getAttribute('aria-expanded') === 'false') act(() => button.click())
+    }
+    try {
+      emit('turnPreview', SESSION, frame({ seq: 1, items: [thinking('')] }))
+      // Closed, the turn's line says what is happening now.
+      expect(turnLine()?.textContent).toContain('Thinking…')
+      // Never drawn as answer text.
+      expect(previewRow()?.textContent ?? '').not.toContain('Checking')
+      openFold()
+      expect(lines(), 'opened').toHaveLength(1)
+      expect(lines()[0]?.textContent).toContain('Thinking…')
+
+      emit('turnPreview', SESSION, frame({ seq: 2, items: [thinking('Checking the guard')] }))
+      expect(lines(), 'more words').toHaveLength(1)
+      expect(host.querySelector('[data-testid="streaming-text"]')).toBeNull()
+
+      deliver([finishedThought])
+      openFold()
+      expect(lines(), 'finished').toHaveLength(1)
+      expect(lines()[0]?.textContent).toContain('Thought for 12s')
+
+      emit('turnPreview', SESSION, frame({ seq: 3, items: [thinking('Checking the guard')] }))
+      expect(lines(), 'late frame').toHaveLength(1)
+      emit('turnPreview', SESSION, frame({ seq: 4, items: [], done: true }))
+      expect(lines(), 'terminal').toHaveLength(1)
+    } finally {
+      act(() => {
+        root.unmount()
+      })
+      conversation.dispose()
+      drafts.dispose()
+      root = createRoot(host)
+    }
+  })
+})
