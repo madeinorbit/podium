@@ -338,7 +338,7 @@ describe('a relayed answer over the reply limit', () => {
     const sent: ControlMessage[] = []
     const gate = new AgentRelayGate({
       dispatch: async () => result,
-      capabilityForSession: () => ({ role: 'member' }) as Capability,
+      capabilityForSession: () => ({ role: 'member' }) as unknown as Capability,
       toMachine: (_machine, msg) => sent.push(msg),
       maxReplyBytes,
     })
