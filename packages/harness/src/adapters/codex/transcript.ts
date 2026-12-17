@@ -18,6 +18,7 @@ import {
   codexAsyncQuestionInput,
   parseCodexQuestionReplies,
 } from './interview.js'
+import { codexReasoningText } from './reasoning.js'
 import { findCodexRolloutPath } from './state-provider.js'
 import { codexToolOutput } from './tool-output.js'
 
@@ -38,7 +39,8 @@ import { codexToolOutput } from './tool-output.js'
  * `function_call_output` / `custom_tool_call_output` → tool result.  Even empty-
  * output records are emitted so callers always see a result paired with each call.
  *
- * `reasoning` (encrypted or plain) → skip explicitly.
+ * `reasoning` → a thinking item: its summary, else its content; never the
+ * encrypted blob (POD-9052).
  * All other event_msg subtypes (task_started, token_count, agent_message …) → skip.
  */
 export function codexRecordToItems(record: unknown): TranscriptItem[] {
@@ -154,10 +156,33 @@ export function codexRecordToItems(record: unknown): TranscriptItem[] {
       // for every call and should not silently lose tool turns.
       return [toolResultItem(payload, ts)]
     case 'reasoning':
-      // Encrypted or plain reasoning blobs — internal to the model, not chat content.
-      return []
+      return [codexReasoningItem(payload, ts)]
     default:
       return []
+  }
+}
+
+/**
+ * ONE RECORDED REASONING ITEM → one thinking item (POD-9052).
+ *
+ * Read from `response_item` only: an older rollout also mirrors the summary as
+ * `event_msg.agent_reasoning`, which the event branch never maps, so the same
+ * reasoning never becomes two items. The summary is shown when Codex recorded
+ * one, else the raw content; with neither, only `encrypted_content` remains,
+ * which is never copied, and the item has no text. The app-server live map
+ * makes the same choice ({@link codexReasoningText}).
+ */
+export function codexReasoningItem(
+  payload: Record<string, unknown>,
+  ts: string | undefined,
+): TranscriptItem {
+  const { text, visibility } = codexReasoningText(payload.summary, payload.content)
+  return {
+    id: stringField(payload, 'id') ?? SYNTHESIZED_ITEM_ID_PREFIX,
+    role: 'thinking',
+    ...(ts ? { ts } : {}),
+    text,
+    thinking: { visibility },
   }
 }
 

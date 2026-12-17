@@ -38,6 +38,8 @@ export const opencodeManifest: AgentManifest = {
     quota: false,
     oscTitle: true,
     subagentModelEnv: false,
+    // OpenAI and Anthropic return a summary; other providers the reasoning itself. (POD-9052)
+    thinking: 'summary',
     promptModeHints: false,
     handoff: false,
     mcp: 'none',

@@ -22,6 +22,7 @@ import type { SessionStore } from '../../store'
 import type { EventsRepository } from '../../store/events'
 import type { ReadWatermarksRepository } from '../../store/read-watermarks'
 import type { ReaderRef } from './read-toolkit'
+import { readConversation } from './transcript-conversation'
 import type { SessionTranscripts, TranscriptReadInput } from './transcript-read'
 import { buildTranscriptDelta, buildTranscriptRecap, lineForItem } from './transcript-recap'
 
@@ -50,12 +51,18 @@ export class SessionTranscriptReads {
     return row && !row.deletedAt ? { sessionId: row.id } : undefined
   }
 
-  /** The transcript read as the toolkit's own reader: the caller checked the person. */
+  /** The conversation read as the toolkit's own reader: the caller checked the person.
+   *  Recorded thinking is not part of what was said, so neither the read nor the recap
+   *  shows it, and their windows hold as many said rows as without it (POD-9052). */
   private async readTranscript(input: TranscriptReadInput) {
-    return await this.deps.transcripts.read(input, {
-      kind: 'system',
-      id: 'session-read-toolkit',
-    })
+    return await readConversation(
+      async (page) =>
+        await this.deps.transcripts.read(page, {
+          kind: 'system',
+          id: 'session-read-toolkit',
+        }),
+      input,
+    )
   }
 
   async read(

@@ -84,6 +84,8 @@ export const grokManifest: AgentManifest = {
     quota: false,
     oscTitle: true,
     subagentModelEnv: false,
+    // `agent_thought_chunk`: a summary; the reasoning is encrypted at rest. (POD-9052)
+    thinking: 'summary',
     promptModeHints: false,
     handoff: false,
     mcp: 'none',

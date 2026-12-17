@@ -52,8 +52,11 @@ export const NO_FOLDS: TurnFolds = {
 }
 
 export function isProcessRow(row: ChatRow): boolean {
-  if (row.kind === 'tools') return row.blocks.some((block) => block.item.role === 'tool')
+  // The agent's recorded thinking is part of the turn's work (POD-9052).
+  if (row.kind === 'tools')
+    return row.blocks.some((block) => block.item.role === 'tool' || block.item.role === 'thinking')
   const { item } = row.block
+  if (item.role === 'thinking') return true
   return item.role === 'assistant' ? !item.answer : item.role === 'tool' && !isInteractiveTool(item)
 }
 
@@ -99,7 +102,7 @@ export function turnFolds(
   isPending: (row: ChatRow) => boolean = pending,
   startedAt: (row: ChatRow) => string | undefined = (row) =>
     row.kind === 'tools'
-      ? row.blocks.find((block) => block.item.role === 'tool')?.item.ts
+      ? (row.blocks.find((block) => block.item.role === 'tool') ?? row.blocks[0])?.item.ts
       : row.block.item.ts,
 ): TurnFolds {
   const folds: TurnFold[] = []

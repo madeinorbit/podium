@@ -39,6 +39,8 @@ export const cursorManifest: AgentManifest = {
     quota: false,
     oscTitle: true,
     subagentModelEnv: false,
+    // No recorded agent-transcripts file holds a thinking block. (POD-9052)
+    thinking: 'none',
     promptModeHints: false,
     handoff: false,
     mcp: 'none',

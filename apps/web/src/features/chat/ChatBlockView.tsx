@@ -3,6 +3,7 @@ import {
   formatTokens,
   isInteractiveTool,
   isInterviewQuestion,
+  isThoughtBlock,
   mcpLabel,
   messageAttachmentText,
   messageContextOf,
@@ -47,6 +48,7 @@ import { MetaGlyph } from './MetaGlyph'
 import type { MailReply } from './mail-reply'
 import { NarrowMessageActions, useMessageActionFocus } from './message-actions-layout'
 import { SendUserFileBlock } from './SendUserFileBlock'
+import { ThoughtLine } from './ThoughtLine'
 import { ToolBlock } from './ToolBlock'
 import { clockLabel, fullTimeLabel, parseTs } from './transcript-time'
 import { useChatItemMessage } from './use-chat-context'
@@ -915,6 +917,14 @@ const ChatBlockRow = observer(function ChatBlockRow({
 type ChatBlockViewProps = Parameters<typeof ChatBlockRow>[0]
 
 export const ChatBlockView = observer(function ChatBlockView(
+  props: ChatBlockViewProps,
+): JSX.Element | null {
+  // The agent's recorded thinking is work, never a message (POD-9052).
+  if (isThoughtBlock(props.block)) return <ThoughtLine index={props.index} />
+  return <MessageBlockView {...props} />
+})
+
+const MessageBlockView = observer(function MessageBlockView(
   props: ChatBlockViewProps,
 ): JSX.Element | null {
   const { block, collapseContext = false } = props

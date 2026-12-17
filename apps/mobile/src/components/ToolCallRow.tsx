@@ -3,7 +3,9 @@ import {
   type ChatBlock,
   failLine,
   formatClock,
+  isThoughtBlock,
   resolveToolEdit,
+  THOUGHT_LABEL,
   toolSubject,
   toolVerdict,
 } from '@podium/client-core/values'
@@ -19,8 +21,23 @@ import { useWorkRunDisclosure } from './work-run-disclosure'
 
 const ToolCallDetails = lazy(() => import('./ToolCallDetails'))
 
-/** A call opens in its fold before the full recorded output needs a sheet. */
+/** A call opens in its fold before the full recorded output needs a sheet.
+ *  The agent's recorded thinking sits among the calls as one plain line
+ *  (POD-9052). */
 export function ToolCallRow({ block }: { block: ChatBlock }) {
+  return isThoughtBlock(block) ? <ThoughtRow /> : <CallRow block={block} />
+}
+
+/** The agent's recorded thinking: one plain line, never a message (POD-9052). */
+export function ThoughtRow() {
+  return (
+    <View testID="thought-row" accessible accessibilityLabel={THOUGHT_LABEL} style={styles.row}>
+      <Text style={styles.thought}>{THOUGHT_LABEL}</Text>
+    </View>
+  )
+}
+
+function CallRow({ block }: { block: ChatBlock }) {
   const [open, setOpen] = useWorkRunDisclosure(`call:${block.item.id}`)
   const [showAll, setShowAll] = useState(false)
   const { item } = block
@@ -118,4 +135,5 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
   },
   showAllText: { ...sans(500), color: color.textDim, fontSize: 13 },
+  thought: { ...sans(400), color: color.textDim, fontSize: 13, marginLeft: 22 },
 })

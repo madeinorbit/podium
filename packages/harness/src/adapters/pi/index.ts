@@ -109,6 +109,8 @@ export const piManifest: AgentManifest = {
     // Pi emits no OSC title of its own; only an installed titlebar extension would.
     oscTitle: false,
     subagentModelEnv: false,
+    // The reasoning itself on chat-completions providers (DeepSeek); a summary on Anthropic, OpenAI Responses and Gemini. (POD-9052)
+    thinking: 'full',
     promptModeHints: false,
     handoff: false,
     mcp: 'none',

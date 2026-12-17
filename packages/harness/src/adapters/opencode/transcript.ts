@@ -102,6 +102,29 @@ export function opencodePartToItems(
       }
       return []
     }
+    case 'reasoning': {
+      // FINISHED REASONING ONLY (POD-9052): a part without `time.end` is still
+      // being written. `metadata` carries the provider's encrypted reasoning
+      // and signatures and is never copied; OpenAI and Anthropic return a
+      // summary, which they mark there, other providers the reasoning itself.
+      if (role !== 'assistant') return []
+      const time = recordField(part, 'time')
+      const endTs = epochToIso(typeof time?.end === 'number' ? time.end : undefined)
+      if (!endTs) return []
+      const startTs = epochToIso(typeof time?.start === 'number' ? time.start : undefined)
+      const text = stringField(part, 'text')?.trim() ?? ''
+      const metadata = recordField(part, 'metadata')
+      const summarized = metadata !== undefined && ('openai' in metadata || 'anthropic' in metadata)
+      return [
+        {
+          id: itemId(0),
+          role: 'thinking',
+          ...(startTs ? { ts: startTs } : ts ? { ts } : {}),
+          text,
+          thinking: { visibility: !text ? 'redacted' : summarized ? 'summary' : 'full', endTs },
+        },
+      ]
+    }
     case 'tool': {
       const toolName = stringField(part, 'tool') ?? 'tool'
       const state = recordField(part, 'state')

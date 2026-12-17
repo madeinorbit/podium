@@ -241,6 +241,8 @@ function grokMessages(records: unknown[]): AgentConversationMessage[] {
   const messages: AgentConversationMessage[] = []
   for (const record of records) {
     for (const item of grokRecordToItems(record)) {
+      // Recorded reasoning is not a message (POD-9052).
+      if (item.role === 'thinking') continue
       const content = item.text || item.toolResult || item.toolInput
       if (!content) continue
       messages.push({

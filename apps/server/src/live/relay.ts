@@ -264,6 +264,7 @@ import { SESSION_LIFECYCLE_NUDGE } from '../modules/sessions/session-rows'
 import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from '../modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from '../modules/sessions/tool-mounts'
+import { conversationReader, readConversation } from '../modules/sessions/transcript-conversation'
 import type { ShellImageUploads } from '../modules/sessions/upload-submit'
 import { bridgeConfigChanged, type SettingsService } from '../modules/settings/service'
 import { type DockShellService, resolveSampledShellOwners } from '../modules/shells/service'
@@ -2624,11 +2625,17 @@ export class SessionRegistry {
         stop: async (sessionId) => {
           await asSystemWrite(async () => await issueSessionLifecycle.stopSession({ sessionId }))
         },
+        // The conversation, not recorded thinking, carries into the handoff
+        // prompt; the tail reads past thinking rows (POD-9052).
         transcriptTail: async (sessionId, limit) =>
           (
-            await data.services.transcripts.read(
+            await readConversation(
+              async (input) =>
+                await data.services.transcripts.read(input, {
+                  kind: 'system',
+                  id: 'credential-switch',
+                }),
               { sessionId, direction: 'before', limit },
-              { kind: 'system', id: 'credential-switch' },
             )
           ).items.flatMap((item) =>
             (item.role === 'user' || item.role === 'assistant') && item.text
@@ -3217,11 +3224,14 @@ export class SessionRegistry {
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
             transcripts: {
-              read: async (readInput) =>
-                await data.services.transcripts.read(readInput, {
-                  kind: 'system',
-                  id: 'interaction-answer',
-                }),
+              // Read past recorded thinking (POD-9052).
+              read: conversationReader(
+                async (readInput) =>
+                  await data.services.transcripts.read(readInput, {
+                    kind: 'system',
+                    id: 'interaction-answer',
+                  }),
+              ),
             },
           },
           input,
@@ -3257,11 +3267,14 @@ export class SessionRegistry {
             messages: messagesSvc,
             writer,
             transcripts: {
-              read: async (input) =>
-                await data.services.transcripts.read(input, {
-                  kind: 'system',
-                  id: 'issue-answer-delivery',
-                }),
+              // Read past recorded thinking (POD-9052).
+              read: conversationReader(
+                async (input) =>
+                  await data.services.transcripts.read(input, {
+                    kind: 'system',
+                    id: 'issue-answer-delivery',
+                  }),
+              ),
             },
           },
           {
@@ -3511,11 +3524,14 @@ export class SessionRegistry {
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
             transcripts: {
-              read: async (input) =>
-                await data.services.transcripts.read(input, {
-                  kind: 'system',
-                  id: 'answer-delivery',
-                }),
+              // Read past recorded thinking (POD-9052).
+              read: conversationReader(
+                async (input) =>
+                  await data.services.transcripts.read(input, {
+                    kind: 'system',
+                    id: 'answer-delivery',
+                  }),
+              ),
             },
           },
           { sessionId, answer, principal },

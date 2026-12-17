@@ -347,6 +347,15 @@ const TRANSCRIPT_ITEM_FULL = {
 
 const TRANSCRIPT_ITEM_MINIMAL = { id: 'item-2', role: 'user', text: 'go' }
 
+// POD-9052: the agent's recorded reasoning, its own role and field.
+const TRANSCRIPT_ITEM_THINKING = {
+  id: 'item-3',
+  role: 'thinking',
+  ts: '2026-07-30T10:00:00.000Z',
+  text: 'weighing the two layouts',
+  thinking: { visibility: 'summary', endTs: '2026-07-30T10:00:02.000Z' },
+}
+
 const AUTOMATION_WIRE_CRON = {
   id: 'auto-1',
   name: 'Nightly sweep',
@@ -867,6 +876,7 @@ export const WIRE_FIXTURES: WireFixture[] = [
   // ---- transcript items (transcript.ts) ----
   { name: 'transcriptItem.full', schema: TranscriptItem, value: TRANSCRIPT_ITEM_FULL },
   { name: 'transcriptItem.minimal', schema: TranscriptItem, value: TRANSCRIPT_ITEM_MINIMAL },
+  { name: 'transcriptItem.thinking', schema: TranscriptItem, value: TRANSCRIPT_ITEM_THINKING },
 
   // ---- handoff manifest (handoff.ts) ----
   { name: 'handoffManifest.full', schema: HandoffManifest, value: HANDOFF_MANIFEST_FULL },

@@ -36,7 +36,9 @@ import { locateGrokTranscript } from './state-locate.js'
  *     next one decides it, so `grokRecordEndsTurn` below names the turn end
  *     and the Store's readers mark the answer (store/turn-end.ts, POD-4936).
  *   - `tool_call` → the call; a `tool_call_update` that ends it → its result.
- *   - everything else — reasoning, hooks, turn ends, background-task and
+ *   - `agent_thought_chunk` → a thinking item, named like a reply by its
+ *     last chunk's eventId (POD-9052).
+ *   - everything else — hooks, turn ends, background-task and
  *     compaction bookkeeping — is not part of the conversation view. In
  *     particular `turn_completed interrupted`, which a resume writes for a turn
  *     that died, names the dead prompt's id but is not its entry.
@@ -68,6 +70,9 @@ export const grokPromptEntryId = (eventId: string): string => `grok-user-${event
 
 /** The reply recorded under Grok's `eventId`: the last streamed chunk's (POD-7003). */
 export const grokReplyItemId = (eventId: string): string => `grok-assistant-${eventId}`
+
+/** A thought recorded under Grok's `eventId`: the last streamed chunk's (POD-9052). */
+export const grokThinkingItemId = (eventId: string): string => `grok-thinking-${eventId}`
 
 function mapGrokRecord(record: unknown, previousRecord?: unknown): TranscriptItem[] {
   const params = recordField(record, 'params')
@@ -120,6 +125,22 @@ function mapGrokRecord(record: unknown, previousRecord?: unknown): TranscriptIte
           role: 'assistant',
           ...(ts ? { ts } : {}),
           text,
+        },
+      ]
+    }
+    case 'agent_thought_chunk': {
+      // Written whole, like a reply: one record per thought, under the last
+      // chunk's eventId and time (POD-9052). What Grok writes here is a
+      // summary; its reasoning itself is encrypted at rest and never read.
+      // The record's time is the last chunk's, so it is also the end.
+      const { text } = contentBlock(update.content)
+      return [
+        {
+          id: eventId ? grokThinkingItemId(eventId) : SYNTHESIZED_ITEM_ID_PREFIX,
+          role: 'thinking',
+          ...(ts ? { ts } : {}),
+          text,
+          thinking: { visibility: text ? 'summary' : 'redacted', ...(ts ? { endTs: ts } : {}) },
         },
       ]
     }

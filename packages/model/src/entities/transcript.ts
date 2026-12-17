@@ -20,7 +20,11 @@
 import { z } from 'zod'
 import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
 
-export const TranscriptRole = z.enum(['user', 'assistant', 'tool', 'system'])
+/** `thinking` is the agent's FINISHED reasoning, as its harness recorded it
+ *  (POD-9052). It is never the answer and never a message: a reader looking
+ *  for what the agent said picks `assistant`, and a thinking item must leave
+ *  any such pick unchanged. Text still streaming is never an item. */
+export const TranscriptRole = z.enum(['user', 'assistant', 'tool', 'system', 'thinking'])
 export type TranscriptRole = z.infer<typeof TranscriptRole>
 
 // Per-field limits in UTF-16 code units. A whole frame and the server's
@@ -30,6 +34,23 @@ const transcriptIdentifier = z.string().max(1024)
 const transcriptPathOrCursor = z.string().max(4096)
 const transcriptDetail = z.string().max(32 * 1024)
 const transcriptBody = z.string().max(256 * 1024)
+const transcriptInstant = z.string().max(128) // ISO 8601
+
+/**
+ * What a `thinking` item holds (POD-9052). `full` = the reasoning text as the
+ * model wrote it; `summary` = the harness recorded only a summary of it;
+ * `redacted` = the harness recorded the block in a form nobody can read
+ * (signed, encrypted or redacted), so the item has no text. Signatures and
+ * encrypted bytes are never copied into an item.
+ *
+ * `endTs` only when the harness records when the block ended; never guessed
+ * from the record after it.
+ */
+export const TranscriptThinking = z.object({
+  visibility: z.enum(['full', 'summary', 'redacted']),
+  endTs: transcriptInstant.optional(),
+})
+export type TranscriptThinking = z.infer<typeof TranscriptThinking>
 
 export const TranscriptTag = z.object({
   kind: z.enum(['image', 'file']),
@@ -260,8 +281,14 @@ export const TranscriptItem = z.object({
   /** Wall-clock duration of the turn in ms (set with systemKind 'duration'),
    *  surfaced as "Churned for Xm Ys". */
   durationMs: z.number().optional(),
+  /** Set on every `thinking` item and on nothing else (POD-9052). */
+  thinking: TranscriptThinking.optional(),
 })
 export type TranscriptItem = z.infer<typeof TranscriptItem>
+
+/** The agent's recorded reasoning (POD-9052): never an answer or a message. */
+export const isThinkingItem = (item: Pick<TranscriptItem, 'role'>): boolean =>
+  item.role === 'thinking'
 
 /** A proof-only item (POD-4905, POD-4887): read by the terminal driver as a
  *  receipt, never part of the conversation, never shown or sent upstream. */

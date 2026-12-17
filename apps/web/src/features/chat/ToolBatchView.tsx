@@ -4,6 +4,7 @@ import {
   activityRowSingletonDisplay,
   activitySingletonDisplay,
   formatClock,
+  isThoughtBlock,
   isToolPending,
   resolveToolEdit,
   type ToolEditView,
@@ -40,6 +41,7 @@ import {
 import { handleChatMdClick } from './chat-md-click'
 import { InboxReadRow, SentNoteRow } from './MailCommandRow'
 import { MessageEnvelopeGroup } from './MessageEnvelopeGroup'
+import { ThoughtLine } from './ThoughtLine'
 import { ToolBlock } from './ToolBlock'
 import { clockLabel, parseTs } from './transcript-time'
 import { WorkGlyph } from './WorkGlyph'
@@ -524,6 +526,8 @@ export function StretchMember({
   forceOpen: boolean
   ordinary?: boolean
 }) {
+  // Recorded thinking sits among the calls as one plain line (POD-9052).
+  if (isThoughtBlock(block)) return <ThoughtLine />
   const display = activitySingletonDisplay(block)
   if (display.kind === 'received-notes')
     return (

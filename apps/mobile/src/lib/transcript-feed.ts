@@ -120,6 +120,19 @@ export function shapeMobileChatRow(
   }
 
   let { item } = chatRow.block
+  // Recorded thinking always travels in a stretch of work; were one ever
+  // shaped alone it is still work, never a message (POD-9052).
+  if (item.role === 'thinking') {
+    append({
+      key: transcriptItemKey(item),
+      kind: 'tools',
+      item,
+      blocks: [chatRow.block],
+      blockIndices,
+      turn: 'bind',
+    })
+    return rows
+  }
   if (isInterviewQuestion(item)) {
     const result = askQuestionResult(chatRow.block)
     const outcome = askQuestionOutcome(chatRow.block)

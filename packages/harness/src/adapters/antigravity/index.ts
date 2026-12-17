@@ -54,6 +54,8 @@ export const antigravityManifest: AgentManifest = {
     quota: true,
     oscTitle: true,
     subagentModelEnv: false,
+    // `transcript_full.jsonl` records thinking token counts, not text. (POD-9052)
+    thinking: 'none',
     promptModeHints: false,
     handoff: false,
     mcp: 'full',

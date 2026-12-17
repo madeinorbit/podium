@@ -278,6 +278,8 @@ export const codexManifest: AgentManifest = {
     quota: true,
     oscTitle: false,
     subagentModelEnv: false,
+    // The reasoning summary, when the model writes one; else encrypted only. (POD-9052)
+    thinking: 'summary',
     promptModeHints: false,
     handoff: true,
     mcp: 'full',

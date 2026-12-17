@@ -389,6 +389,7 @@ export function parseServedDescriptors(frame: unknown): HarnessDescriptorWire[] 
         ...(typeof capabilities?.subagentModel === 'boolean'
           ? { subagentModel: capabilities.subagentModel }
           : {}),
+        ...(typeof capabilities?.thinking === 'string' ? { thinking: capabilities.thinking } : {}),
       },
       catalog: {
         models,

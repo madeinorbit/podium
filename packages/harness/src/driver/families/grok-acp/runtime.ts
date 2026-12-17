@@ -22,7 +22,11 @@ import {
   translateGrokUpdatePayload,
 } from '../../../adapters/grok/instrumentation.js'
 import { type GrokModelState, grokModelEfforts } from '../../../adapters/grok/model-state.js'
-import { grokPromptEntryId, grokReplyItemId } from '../../../adapters/grok/transcript.js'
+import {
+  grokPromptEntryId,
+  grokReplyItemId,
+  grokThinkingItemId,
+} from '../../../adapters/grok/transcript.js'
 /**
  * Grok as a real server-family session over `grok agent stdio` (ACP).
  *
@@ -371,6 +375,10 @@ interface DriverSession {
   /** A reply being streamed. `id` keys its live preview (its first chunk);
    *  `lastEventId` is the chunk Grok files the whole reply under. */
   assistantBuffer: { id: string; text: string; at: string; lastEventId?: string } | undefined
+  /** A thought being streamed (POD-9052): kept whole and flushed as ONE
+   *  thinking item, under the chunk Grok files it under, when anything else
+   *  arrives. Never previewed: only finished thinking is shown. */
+  thoughtBuffer: { text: string; at: string; lastEventId?: string } | undefined
   /** The prompt out to Grok and not yet finished (POD-4837). The session is
    *  `busy` from the write, before the ack opens its turn. */
   prompt: PromptDelivery | undefined
@@ -699,6 +707,44 @@ export function createGrokAcpRuntime(
     else if (update.sessionUpdate === 'turn_completed') flushUser(session, provenance)
   }
 
+  /** Close whichever text segment is open: a reply or a thought. */
+  function flushText(
+    session: DriverSession,
+    provenance: ObservationProvenance,
+    native?: NativeObservation,
+  ): void {
+    flushThought(session, provenance, native)
+    flushAssistant(session, provenance, native)
+  }
+
+  /** The finished thought as one item, named as the file reader names it:
+   *  `grok-thinking-<last chunk's eventId>` (POD-9052). */
+  function flushThought(
+    session: DriverSession,
+    provenance: ObservationProvenance,
+    native?: NativeObservation,
+  ): void {
+    const buffer = session.thoughtBuffer
+    if (!buffer) return
+    session.thoughtBuffer = undefined
+    const text = buffer.text.trim()
+    addItem(
+      session,
+      {
+        id: buffer.lastEventId
+          ? grokThinkingItemId(buffer.lastEventId)
+          : `grok-thinking-${session.seq + 1}`,
+        role: 'thinking',
+        text,
+        ts: buffer.at,
+        thinking: { visibility: text ? 'summary' : 'redacted', endTs: buffer.at },
+      },
+      buffer.at,
+      provenance,
+      native,
+    )
+  }
+
   function flushAssistant(
     session: DriverSession,
     provenance: ObservationProvenance,
@@ -799,9 +845,29 @@ export function createGrokAcpRuntime(
         // The history reader owns prompt entries, not the live ACP pipe.
         return
       }
+      case 'agent_thought_chunk': {
+        flushAssistant(session, provenance, native)
+        const text = updateText(update)
+        const current = session.thoughtBuffer
+        if (current) {
+          current.text += text
+          // The file names the thought by its last chunk and stamps that
+          // chunk's time, so the live item does too.
+          current.at = at
+          if (native.eventId) current.lastEventId = native.eventId
+        } else {
+          session.thoughtBuffer = {
+            text,
+            at,
+            ...(native.eventId ? { lastEventId: native.eventId } : {}),
+          }
+        }
+        return
+      }
       case 'agent_message_chunk': {
         const text = updateText(update)
         if (!text) return
+        flushThought(session, provenance, native)
         const current = session.assistantBuffer
         if (current) {
           current.text += text
@@ -844,7 +910,7 @@ export function createGrokAcpRuntime(
         return
       }
       case 'tool_call': {
-        flushAssistant(session, provenance, native)
+        flushText(session, provenance, native)
         const id =
           (typeof update.toolCallId === 'string' && update.toolCallId) ||
           (typeof update.tool_call_id === 'string' && update.tool_call_id) ||
@@ -923,7 +989,7 @@ export function createGrokAcpRuntime(
       }
       case 'response_completed':
       case 'turn_completed':
-        flushAssistant(session, provenance, native)
+        flushText(session, provenance, native)
         return
       default:
         return
@@ -1361,6 +1427,7 @@ export function createGrokAcpRuntime(
       toolResults: new Map(),
       userBuffer: undefined,
       assistantBuffer: undefined,
+      thoughtBuffer: undefined,
       prompt: undefined,
       usage: {},
       disposed: false,
@@ -1403,7 +1470,7 @@ export function createGrokAcpRuntime(
          * instead of appearing before the assistant text it interrupted.
          */
         const at = iso()
-        flushAssistant(session, 'live')
+        flushText(session, 'live')
         addInterruptMarker(session, epoch, at)
       },
       notification(frame) {
@@ -1609,7 +1676,7 @@ export function createGrokAcpRuntime(
     await syncNativeArchiveOnce(session).catch(() => undefined)
     if (session.disposed || session.openTurnEpoch !== epoch) return
     const at = iso()
-    flushAssistant(session, 'live')
+    flushText(session, 'live')
     session.busy = false
     session.prompt = undefined
     session.openTurnEpoch = undefined

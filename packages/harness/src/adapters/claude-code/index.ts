@@ -68,6 +68,8 @@ export const claudeCodeManifest: AgentManifest = {
     quota: true,
     oscTitle: true,
     subagentModelEnv: true,
+    // Claude 4+ models return a summary; with display omitted, a redacted block. (POD-9052)
+    thinking: 'summary',
     promptModeHints: true,
     handoff: true,
     mcp: 'full',

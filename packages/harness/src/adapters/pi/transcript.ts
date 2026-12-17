@@ -21,7 +21,7 @@ import { safeToolEditJsonFromInput } from '../shared/tool-edit.js'
  *
  * `message.role` ∈ user | assistant | toolResult | bashExecution | custom |
  * branchSummary | compactionSummary. Assistant content parts are `text`,
- * `thinking` (dropped — preview noise) and `toolCall` ({id, name, arguments}).
+ * `thinking` (a thinking item, POD-9052) and `toolCall` ({id, name, arguments}).
  */
 export function piRecordToItems(record: unknown): TranscriptItem[] {
   if (!isRecord(record)) return []
@@ -140,6 +140,7 @@ function assistantItems(
 ): TranscriptItem[] {
   const parts = Array.isArray(message.content) ? message.content : [message.content]
   const texts: string[] = []
+  const thoughts: TranscriptItem[] = []
   const tools: TranscriptItem[] = []
   for (const [sub, part] of parts.entries()) {
     if (typeof part === 'string') {
@@ -173,13 +174,23 @@ function assistantItems(
         ...(toolUseId ? { toolUseId } : {}),
         ...(ts ? { ts } : {}),
       })
+    } else if (kind === 'thinking') {
+      // `thinkingSignature` (a signature, an encrypted item or a field name)
+      // is never copied (POD-9052).
+      const text = part.redacted === true ? '' : (stringField(part, 'thinking')?.trim() ?? '')
+      thoughts.push({
+        id: entryId ? `${entryId}:thinking:${sub}` : SYNTHESIZED_ITEM_ID_PREFIX,
+        role: 'thinking',
+        text,
+        thinking: { visibility: text ? piThinkingVisibility(message) : 'redacted' },
+        ...(ts ? { ts } : {}),
+      })
     }
-    // 'thinking' parts are collapsed reasoning — dropped from the chat view.
   }
   const text = texts.join('\n').trim()
   const stopReason = stringField(message, 'stopReason')
   const errorMessage = stringField(message, 'errorMessage')
-  const items: TranscriptItem[] = []
+  const items: TranscriptItem[] = [...thoughts]
   if (text || (stopReason === 'error' && errorMessage)) {
     items.push({
       id: entryId ?? SYNTHESIZED_ITEM_ID_PREFIX,
@@ -193,6 +204,20 @@ function assistantItems(
   }
   items.push(...tools)
   return items
+}
+
+/**
+ * Whether Pi's provider returned the model's reasoning or a summary of it
+ * (POD-9052). Pi records the API it spoke on every assistant message. Claude 4+
+ * (Anthropic), OpenAI's Responses API and Gemini return summaries; the chat
+ * completions APIs that carry `reasoning_content` (DeepSeek, Qwen, …) return
+ * the reasoning itself.
+ */
+function piThinkingVisibility(message: Record<string, unknown>): 'full' | 'summary' {
+  const api = stringField(message, 'api') ?? ''
+  return api.startsWith('anthropic') || api.includes('responses') || api.startsWith('google')
+    ? 'summary'
+    : 'full'
 }
 
 function toolResultItem(

@@ -30,6 +30,7 @@ interface Membership {
   subject: string | undefined
   count: number
   call: boolean
+  thought: boolean
   execution: boolean
   batch: string | undefined
 }
@@ -40,6 +41,8 @@ export class TranscriptActivityRun {
   private readonly categoryOrder = observable.array<string>([], { deep: false })
   private readonly entries = new Map<string, Membership>()
   private readonly calls = observable.array<string>([], { deep: false })
+  /** The agent's recorded thinking in this run (POD-9052): work, not a call. */
+  private readonly thoughts = observable.array<string>([], { deep: false })
   private readonly failed = new Set<string>()
   @observable private accessor failedCount = 0
   private readonly durations = new Map<string, number>()
@@ -75,8 +78,9 @@ export class TranscriptActivityRun {
   @lazy get failures(): number {
     return this.failedCount
   }
+  /** The run's work: its calls and the agent's recorded thinking (POD-9052). */
   @lazy get toolCount(): number {
-    return this.calls.length
+    return this.calls.length + this.thoughts.length
   }
   @lazy get firstTool(): ChatBlock | undefined {
     const id = this.calls[0]
@@ -87,8 +91,16 @@ export class TranscriptActivityRun {
     return id === undefined ? undefined : this.readBlock(id)
   }
   @lazy get leadingNotes(): number {
-    const id = this.calls[0]
-    return id === undefined ? this.count : this.insertion(this.ids, id)
+    // Notes lead until the first work: a call or a recorded thought.
+    const call = this.calls[0]
+    const thought = this.thoughts[0]
+    const first =
+      call === undefined
+        ? thought
+        : thought === undefined || this.rankOf(call) < this.rankOf(thought)
+          ? call
+          : thought
+    return first === undefined ? this.count : this.insertion(this.ids, first)
   }
   @lazy({ equals: compareShallow }) get summaryClauses(): readonly ToolTitleClause[] {
     return [...this.clauses(false)]
@@ -157,6 +169,7 @@ export class TranscriptActivityRun {
     const count = toolActivityCount(block.item)
     const previous = this.entries.get(id)
     const call = block.item.role === 'tool'
+    const thought = block.item.role === 'thinking'
     const execution = block.execution !== undefined
     this.executionCount += Number(execution) - Number(previous?.execution ?? false)
     const batch = block.item.toolBatch
@@ -171,11 +184,17 @@ export class TranscriptActivityRun {
       if (call) this.calls.splice(at, 0, id)
       else if (this.calls[at] === id) this.calls.splice(at, 1)
     }
+    if (thought !== (previous?.thought ?? false)) {
+      const at = this.insertion(this.thoughts, id)
+      if (thought) this.thoughts.splice(at, 0, id)
+      else if (this.thoughts[at] === id) this.thoughts.splice(at, 1)
+    }
     if (
       previous?.category === key &&
       previous.subject === subject &&
       previous.count === count &&
       previous.call === call &&
+      previous.thought === thought &&
       previous.execution === execution &&
       previous.batch === batch
     )
@@ -199,7 +218,7 @@ export class TranscriptActivityRun {
           members.splice(this.insertion(members, id), 0, id)
         })
     })
-    this.entries.set(id, { category: key, subject, count, call, execution, batch })
+    this.entries.set(id, { category: key, subject, count, call, thought, execution, batch })
   }
 
   @action remove(id: string): void {
@@ -213,6 +232,10 @@ export class TranscriptActivityRun {
     if (previous?.call) {
       const at = this.insertion(this.calls, id)
       if (this.calls[at] === id) this.calls.splice(at, 1)
+    }
+    if (previous?.thought) {
+      const at = this.insertion(this.thoughts, id)
+      if (this.thoughts[at] === id) this.thoughts.splice(at, 1)
     }
     this.entries.delete(id)
     if (this.failed.delete(id)) this.failedCount--

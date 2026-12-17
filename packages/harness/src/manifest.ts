@@ -2178,6 +2178,11 @@ export interface HarnessCapabilities {
   oscTitle: boolean
   /** Reads a native subagent-model environment variable. */
   subagentModelEnv: boolean
+  /** What this harness records of the agent's finished thinking under
+   *  Podium's launch settings (POD-9052): the reasoning itself, a summary of
+   *  it, or nothing a reader can show. Podium changes no reasoning setting;
+   *  this states what the transcript holds, so a client app can say so. */
+  thinking: 'full' | 'summary' | 'none'
   /** Native TUI honours Podium's prompt-mode hint keys. */
   promptModeHints: boolean
   /** Sessions can be packaged and moved to another machine. */

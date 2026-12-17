@@ -227,6 +227,7 @@ import {
   switchSessionCredential,
 } from './modules/sessions/switch-credential'
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
+import { conversationReader } from './modules/sessions/transcript-conversation'
 import { SessionTranscripts } from './modules/sessions/transcript-read'
 import { SessionTranscriptReads } from './modules/sessions/transcript-reads'
 import {
@@ -2140,8 +2141,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       if (!checkpoint) return false
       return await store.events.hasCausalTurnFailure(sessionId, checkpoint.turnEpoch)
     },
-    readTranscript: async (input) =>
-      await transcripts.read(input, { kind: 'system', id: 'interaction-synthesis' }),
+    // Read past recorded thinking (POD-9052).
+    readTranscript: conversationReader(
+      async (input) =>
+        await transcripts.read(input, { kind: 'system', id: 'interaction-synthesis' }),
+    ),
     policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
     // A driver's answer is the machine command `session.answer`, created with the claim
     // (POD-8064): rows only, so this process serves it whoever holds the machine's link.

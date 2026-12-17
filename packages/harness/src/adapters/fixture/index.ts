@@ -65,6 +65,8 @@ export const fixtureManifest: AgentManifest = {
     quota: false,
     oscTitle: true,
     subagentModelEnv: false,
+    // The fixture grammar has user and agent records only. (POD-9052)
+    thinking: 'none',
     promptModeHints: false,
     handoff: true,
     mcp: 'none',

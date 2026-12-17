@@ -31,6 +31,8 @@ export function isToolResultOnly(item: TranscriptItem): boolean {
 
 /** A captured progress result does not finish an explicitly running tool. */
 export function isToolPending(block: ChatBlock): boolean {
+  // Recorded thinking is finished when it arrives; it has no result to wait for.
+  if (block.item.role === 'thinking') return false
   const status = block.execution?.status ?? block.item.toolExecution?.status
   if (status === 'running') return true
   if (

@@ -170,6 +170,9 @@ async function loadConversation(summary: AgentConversationSummary): Promise<Agen
     for (const row of rows) {
       for (const item of opencodePartToItems(row)) {
         if (item.role === 'tool' && item.toolResult) continue
+        // A conversation's messages are what was said; recorded reasoning is
+        // not a message (POD-9052).
+        if (item.role === 'thinking') continue
         messages.push({
           role: item.role === 'tool' ? 'tool' : item.role,
           content: item.text,

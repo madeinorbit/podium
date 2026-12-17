@@ -157,9 +157,10 @@ export function createAntigravityConversationProvider(): ConversationProvider {
         root: summary.source.root,
         path: summary.source.path,
       })
-      const items = parsed.records.flatMap((record, index) =>
-        antigravityRecordToItems(record, parsed.records[index - 1]),
-      )
+      // Recorded reasoning is not a message (POD-9052).
+      const items = parsed.records
+        .flatMap((record, index) => antigravityRecordToItems(record, parsed.records[index - 1]))
+        .filter((item) => item.role !== 'thinking')
       return {
         ...summary,
         messageCount: items.length,

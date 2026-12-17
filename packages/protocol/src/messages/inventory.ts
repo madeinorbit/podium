@@ -48,6 +48,10 @@ export const HarnessDescriptorCapabilitiesWire = z.object({
   systemPrompt: z.boolean(),
   /** Whether the harness accepts an override for its own helpers' model. */
   subagentModel: z.boolean().optional(),
+  /** What the harness records of the agent's thinking (POD-9052): `full`,
+   *  `summary` or `none`. A plain string so a newer value still parses;
+   *  clients act on the values they know. Absent from an older daemon. */
+  thinking: z.string().optional(),
 })
 export type HarnessDescriptorCapabilitiesWire = z.infer<typeof HarnessDescriptorCapabilitiesWire>
 

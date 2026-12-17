@@ -17,8 +17,8 @@ import type { TranscriptRecordMapper } from '../transcript-types'
  *
  * So a reader walks records in file order and remembers the reply that might
  * be the answer: the last item a record produced, when it is assistant text.
- * Any later user or tool item forgets it; records with no items (reasoning,
- * hooks, bookkeeping) keep it. An `answered` turn end returns it re-marked
+ * Any later user or tool item forgets it; records with no items (hooks,
+ * bookkeeping) and thinking items keep it. An `answered` turn end returns it re-marked
  * `answer: true` under the SAME id and cursor, which every consumer merges as a
  * replacement of the row it already has. Any other turn end forgets it.
  *
@@ -45,7 +45,9 @@ export function turnEndStamper(mapper: TranscriptRecordMapper): TurnEndStamper |
         reply = undefined
         return answered ? { ...answered, answer: true } : undefined
       }
-      const last = items.at(-1)
+      // A thought is not a later item: Grok can think after its reply and
+      // before `end_turn` (POD-9052), and that reply is still the answer.
+      const last = items.findLast((item) => item.role !== 'thinking')
       if (last === undefined) return undefined
       reply = last.role === 'assistant' && last.text && last.answer !== true ? last : undefined
       return undefined

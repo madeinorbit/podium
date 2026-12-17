@@ -320,6 +320,9 @@ const NO_ACTIVITY: TranscriptActivityFacts = {
 const TOOL_ACTIVITY: TranscriptActivityFacts = { ...NO_ACTIVITY, stretch: true }
 
 export function transcriptActivityFacts(item: TranscriptItem): TranscriptActivityFacts {
+  // The agent's recorded thinking is part of its work, never a message: it
+  // joins the stretch of calls around it and folds with them (POD-9052).
+  if (item.role === 'thinking') return TOOL_ACTIVITY
   if (item.role !== 'user' && (item.role !== 'tool' || !isShellCommandItem(item)))
     return item.role === 'tool' && !isInteractiveTool(item) ? TOOL_ACTIVITY : NO_ACTIVITY
   const held = activityRevisions.get(item)
@@ -538,6 +541,18 @@ export function mcpLabel(toolName: string): string | null {
   return `${server} · ${parts.tool.replace(/_/g, ' ')}`
 }
 
+/**
+ * WHAT A THINKING ITEM SAYS IN THE CHAT (POD-9052): one plain word, in the
+ * turn's folded work. The agent's recorded reasoning is never drawn as a
+ * message; opening it to read is a later change.
+ */
+export const THOUGHT_LABEL = 'Thought'
+
+/** Whether this block is the agent's recorded thinking (POD-9052). */
+export function isThoughtBlock(block: Pick<ChatBlock, 'item'>): boolean {
+  return block.item.role === 'thinking'
+}
+
 /** A stretch of neighbouring commands and notes, folded under one summary. */
 export interface ActivityStretchRow {
   kind: 'tools'
@@ -604,6 +619,7 @@ export function buildChatRows(blocks: ChatBlock[]): ChatRow[] {
 // of what happened ("Read 3 files", "Created 4 files", "Ran 5 commands").
 export function toolCategory(item: TranscriptItem): { verb: string; noun: string } {
   if (item.role === 'user') return { verb: 'Read', noun: 'note' }
+  if (item.role === 'thinking') return { verb: THOUGHT_LABEL, noun: 'thought' }
   const mail = toolMailCommand(item)
   if (mail)
     return mail.op === 'inbox' ? { verb: 'Checked', noun: 'inbox' } : { verb: 'Sent', noun: 'note' }
@@ -675,7 +691,7 @@ export function toolSubject(item: TranscriptItem, max: number = SUBJECT_MAX): st
   // live work lines and unfolded rows pass Infinity so CSS clips only at the
   // actual column edge.
   // A note is counted, not named: its sender and subject are its own row's.
-  if (item.role === 'user' || toolMailCommand(item)) return undefined
+  if (item.role === 'user' || item.role === 'thinking' || toolMailCommand(item)) return undefined
   const name = item.toolName
   // A path-bearing call is named by its file, always — the basename, since the
   // full path is one disclosure away in the expanded row.
@@ -743,11 +759,14 @@ const pluralizeNoun = (noun: string): string =>
 const articleFor = (noun: string): string => (/^[aeiou]/i.test(noun) ? 'an' : 'a')
 const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
 const clauseFor = (verb: string, noun: string, count: number): string =>
-  noun === 'inbox'
-    ? `${verb} the inbox${count > 1 ? ` ${count} times` : ''}`
-    : count === 1
-      ? `${verb} ${articleFor(noun)} ${noun}`
-      : `${verb} ${count} ${pluralizeNoun(noun)}`
+  // Recorded thinking reads as one word however often it happened (POD-9052).
+  noun === 'thought'
+    ? THOUGHT_LABEL
+    : noun === 'inbox'
+      ? `${verb} the inbox${count > 1 ? ` ${count} times` : ''}`
+      : count === 1
+        ? `${verb} ${articleFor(noun)} ${noun}`
+        : `${verb} ${count} ${pluralizeNoun(noun)}`
 
 /**
  * Smart one-line summary for a tool batch — clauses per tool kind in first-
@@ -888,6 +907,7 @@ function toolGerund(toolName: string | undefined): string {
  * falls back to the tool's own name so the line is never empty.
  */
 export function toolCallPhrase(item: TranscriptItem): string {
+  if (item.role === 'thinking') return THOUGHT_LABEL
   const target = toolSubject(item, Number.POSITIVE_INFINITY)
   // An MCP call names its server as the subject already ("Gmail · send"), so a
   // gerund in front of it would read as "Running Gmail · send".

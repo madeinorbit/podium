@@ -49,7 +49,10 @@ export class PresentedTurn {
       this.presentation?.run(rowIdentity(this.row))?.leadingNotes ??
       Math.max(
         0,
-        this.row.blocks.findIndex((block) => block.item.role === 'tool'),
+        // Work begins at the first call or recorded thought (POD-9052).
+        this.row.blocks.findIndex(
+          (block) => block.item.role === 'tool' || block.item.role === 'thinking',
+        ),
       )
     )
   }

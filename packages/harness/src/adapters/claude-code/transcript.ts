@@ -1,5 +1,5 @@
 import { isMailNudge } from '@podium/commands/mail-stop-nudge'
-import type { TranscriptItem, TranscriptTag } from '@podium/model'
+import type { TranscriptItem, TranscriptTag, TranscriptThinking } from '@podium/model'
 import { machinePathBasename } from '@podium/model'
 import { fileTranscript, supported, type TranscriptSourceInput } from '../../manifest.js'
 import type { HarnessRuntimeObservation } from '../../transcript-types.js'
@@ -655,11 +655,20 @@ function assistantItems(
   const content = message.content
   if (!Array.isArray(content)) return []
   const items: TranscriptItem[] = []
+  const thoughts: TranscriptThinking[] = []
+  const thoughtTexts: string[] = []
   const textParts: string[] = []
   for (const block of content) {
     if (typeof block !== 'object' || block === null) continue
     const b = block as Record<string, unknown>
-    if (b.type === 'text' && typeof b.text === 'string') {
+    if (b.type === 'thinking' || b.type === 'redacted_thinking') {
+      // Only readable text is kept; `signature` and `data` never are
+      // (POD-9052). Claude 4+ models return a SUMMARY of their thinking;
+      // with display omitted the block holds a signature and no text.
+      const text = b.type === 'thinking' && typeof b.thinking === 'string' ? b.thinking.trim() : ''
+      thoughtTexts.push(text)
+      thoughts.push({ visibility: text ? 'summary' : 'redacted' })
+    } else if (b.type === 'text' && typeof b.text === 'string') {
       textParts.push(b.text)
     } else if (b.type === 'tool_use' && typeof b.name === 'string') {
       const toolUseId = typeof b.id === 'string' ? b.id : undefined
@@ -699,6 +708,21 @@ function assistantItems(
       ...(isAnswer ? { answer: true as const } : {}),
     })
   }
+  // Claude Code writes each block as its own record, so a thinking item takes
+  // the record's uuid like a text item does. A record holding more than one
+  // item-producing block (the SDK can) gives each thought a slot of its own.
+  const shareRecord = thoughts.length > 1 || text !== ''
+  items.unshift(
+    ...thoughts.map(
+      (thinking, slot): TranscriptItem => ({
+        id: uuid ? (shareRecord ? `${uuid}:thinking:${slot}` : uuid) : '',
+        role: 'thinking',
+        ts,
+        text: thoughtTexts[slot] ?? '',
+        thinking,
+      }),
+    ),
+  )
   return items
 }
 

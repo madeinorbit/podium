@@ -1,3 +1,4 @@
+import { codexReasoningText } from '../../../adapters/codex/reasoning.js'
 import { commandExecution, executionOutput } from '../../../adapters/shared/execution.js'
 
 /**
@@ -78,9 +79,8 @@ const str = (value: unknown): string | undefined =>
  * item; a guessed one puts a line in the user's chat that misdescribes what the
  * agent did, and there is no way for a reader to tell the two apart afterwards.
  *
- * `reasoning` is skipped deliberately and for the same reason the rollout mapper
- * skips it: it is the model's internal content, not chat, and Codex's summaries
- * arrive empty unless a summary mode is configured.
+ * `reasoning` becomes a thinking item, as in the rollout mapper (POD-9052):
+ * its summary when Codex recorded one, else its content, else no text.
  */
 export function threadItemToItems(
   item: CodexThreadItem,
@@ -197,8 +197,15 @@ export function threadItemToItems(
         },
       ]
     }
+    case 'reasoning': {
+      // The finished reasoning item, the same choice the rollout reader makes
+      // (POD-9052): its summary, else its content, never encrypted bytes.
+      // Called on `item/completed` only; the deltas stay unmapped.
+      const { text, visibility } = codexReasoningText(item.summary, item.content)
+      return [{ id: item.id, role: 'thinking', ...ts, text, thinking: { visibility } }]
+    }
     default:
-      // reasoning, plan, sleep, imageView, subAgentActivity, contextCompaction,
+      // plan, sleep, imageView, subAgentActivity, contextCompaction,
       // enteredReviewMode … — no observed rendering, so no invented one.
       return []
   }
