@@ -137,6 +137,28 @@ Object.assign(window, {
       errors: [...errors],
       body: document.body.innerText.slice(0, 600),
     }),
+    /** Today's arrival, for comparison: the finished item with no streaming
+     *  before it. Reports the longest script time of a frame around it. */
+    async arrivalOnly({ chars = 5_000, id = 'arrival-only' } = {}) {
+      const text = 'Sentence of the finished answer in plain words. '
+        .repeat(chars / 40)
+        .slice(0, chars)
+      const scripts: number[] = []
+      const loaf = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries() as (PerformanceEntry & {
+          scripts?: { duration: number }[]
+        })[])
+          scripts.push((entry.scripts ?? []).reduce((sum, script) => sum + script.duration, 0))
+      })
+      loaf.observe({ type: 'long-animation-frame', buffered: false })
+      const item = { id, role: 'assistant', answer: true, text, ts: new Date().toISOString() }
+      if (previewMode) previewIntake?.([item as TranscriptItem], { reset: false })
+      else for (const listener of listeners) listener([item as TranscriptItem], { reset: false })
+      await frame()
+      await new Promise((done) => setTimeout(done, 300))
+      loaf.disconnect()
+      return { chars, maxScriptMs: Math.max(0, ...scripts), longFrames: scripts.length }
+    },
     async run({ chars = 5_000, step = 20, intervalMs = 16 } = {}) {
       const emit = previewMode
         ? (kind: string, ...payload: unknown[]) => {
