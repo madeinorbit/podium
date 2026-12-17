@@ -335,6 +335,7 @@ describe('phone streamed answer', () => {
       )
       expect(settled.size).toBeGreaterThan(0)
       const shapes = rowShapes.count
+      expect(shapes).toBeGreaterThan(0)
 
       for (let frame = 1; frame <= 20; frame++)
         chat.frame([{ kind: 'text', itemId: 'reply', text: ANSWER.slice(0, frame * 3) }])
