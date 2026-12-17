@@ -310,6 +310,8 @@ describe('workspace package on real rows', () => {
     const ws = SELF_HOSTED_WORKSPACE_ID
     const files = new MemoryBlobStorage()
     const source = await openStore(engine, ws)
+    // Production captures every write from the end of the boot.
+    await source.database.attachChangeLog()
     // A sealed secret, under the workspace's vault data key.
     await source.secrets.set(
       'integrations.linearApiKey',
@@ -344,23 +346,12 @@ describe('workspace package on real rows', () => {
     await seedMessage(source.messages, waitingMessage('m-moved', issueId))
     const admin = await source.users.earliestAdmin()
     if (!admin) throw new Error('the self-hosted image seeds an administrator')
-    await source.automations
-      .insert(events.scope, {
-        ...events.automation('a', 1),
-        ownerUserId: asUserId(admin.id),
-        createdByOnBehalfOf: asUserId(admin.id),
-        nextRunAt: '2026-01-01T00:00:00.000Z',
-      })
-      .catch(async (error: unknown) => {
-        // DIAGNOSTIC (temporary): which key the engine refuses.
-        const check =
-          engine === 'pg'
-            ? []
-            : await storeSql(source, engine).all(
-                sql`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'automations'`,
-              )
-        throw new Error(`automation insert refused: ${JSON.stringify(check)}`, { cause: error })
-      })
+    await source.automations.insert(events.scope, {
+      ...events.automation('a', 1),
+      ownerUserId: asUserId(admin.id),
+      createdByOnBehalfOf: asUserId(admin.id),
+      nextRunAt: '2026-01-01T00:00:00.000Z',
+    })
     await putFiles(files, ws)
     const exported = await exportOf(source, ws, files)
     expect(exported.manifest.vaultCheck).not.toBeNull()
@@ -369,6 +360,7 @@ describe('workspace package on real rows', () => {
 
     // A wrong key is refused before anything is written.
     const target = await openStore(engine, 'ws_boot')
+    await target.database.attachChangeLog()
     const targetFiles = new MemoryBlobStorage()
     await expect(
       importPackage({
@@ -488,14 +480,18 @@ describe('a killed import', () => {
     const source = await filledSource(engine, ws)
     const vaultKey = (await source.store.database.workspace(ws)).vault.exportDataKey()
     const exported = await exportOf(source.store, ws, source.files)
-    const parts = exported.manifest.parts.length
+    // The parts an import step starts at: a rows part, or a file's first part.
+    const steps = exported.manifest.parts
+      .filter((part) => part.kind === 'rows' || part.offset === 0)
+      .map((part) => part.index)
+    expect(steps.length).toBeGreaterThan(10)
     const next = random(9039)
     // The abort rounds share one target (an abort frees the id); each resume round has its own.
     const shared = await openStore(engine, 'ws_boot')
     for (let round = 0; round < 20; round++) {
       const target = round % 2 === 0 ? await openStore(engine, 'ws_boot') : shared
       const files = new MemoryBlobStorage()
-      const at = Math.floor(next() * parts)
+      const at = steps[Math.floor(next() * steps.length)]
       const where = next() < 0.5 ? 'inPart' : 'afterPart'
       await expect(
         importPackage({
