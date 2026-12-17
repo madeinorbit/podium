@@ -2231,6 +2231,33 @@ describe('a row handed over again after the agent took no input (POD-9032)', () 
     expect(outcomes(after.emit)).toEqual(['delivered'])
   })
 
+  it('never types a re-handed row again once its typing had started', async () => {
+    const failed = {
+      t: 'delivery',
+      rowId: 'mail-5',
+      outcome: 'failed',
+      reason: 'agent not accepting input',
+      cause: 'not-accepting-input',
+    } as const
+    const f = fixture({
+      id: 'db-1',
+      // Whatever the outcome says, a journal that saw typing start rules out a second try.
+      read: () => ({ typingStarted: true, outcome: failed }),
+      store: () => {},
+      start: () => {},
+      clear: () => {},
+      record: () => {},
+    })
+    f.idle()
+    await f.handle.send(
+      { rowId: 'mail-5', text: 'x', deliveryRecovery: true, deliveryJournal: 'db-1' },
+      options,
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send).not.toHaveBeenCalled()
+    expect(outcomes(f.emit)).toEqual(['failed/not-accepting-input'])
+  })
+
   it('still replays any other failure by id, never typing it twice', async () => {
     const f = fixture()
     f.idle()
