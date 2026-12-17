@@ -1,14 +1,17 @@
 /** Phone web path with real chat, pool, transcript viewport and composer. */
 
+import { DraftStore } from '@podium/client-core/conversation'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
-import { asUserId } from '@podium/model/browser'
+import { asUserId, type TranscriptItem } from '@podium/model/browser'
 import { createRoot } from 'react-dom/client'
 import { createStreamFixture, installStreamDriver } from '../../web/test/conversation-stream-driver'
 import { attachMobilePool } from '../src/client/mobile-pool'
 import type { MobileTrpc } from '../src/client/trpc'
 import { useSessionContextSession } from '../src/client/use-session-context'
 import { SessionConversation } from '../src/components/SessionConversation'
+import { TranscriptList } from '../src/components/TranscriptList'
+import { MobileConversation } from '../src/lib/mobile-conversation'
 
 const source = createStreamFixture()
 const { fixture, errors, listeners } = source
@@ -17,6 +20,72 @@ let liveHub: unknown
 function Surface() {
   const session = useSessionContextSession(source.id)
   return session ? <SessionConversation session={session} issue={undefined} /> : null
+}
+
+/** `?surface=preview` (POD-9050): the phone's real transcript list over a real
+ *  phone conversation of 2,000 settled items, with the default frame scheduler.
+ *  Its hub and transcript source are this page's, so frames and the finished
+ *  item go straight in. */
+const previewMode = new URLSearchParams(location.search).get('surface') === 'preview'
+const previewHub = new Map<string, Set<(...args: unknown[]) => void>>()
+let previewIntake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+const previewSeed: TranscriptItem[] = Array.from({ length: 2000 }, (_, index) => ({
+  id: `stream-${index}`,
+  role: index % 2 ? 'assistant' : 'user',
+  answer: index % 2 === 1,
+  text:
+    index % 2
+      ? `Reply ${index}. **Structured prose** with a small \`code\` sample.`
+      : `Question ${index}: explain the next step.`,
+  ts: new Date(1_700_000_000_000 + index * 1000).toISOString(),
+}))
+const previewConversation = previewMode
+  ? new MobileConversation({
+      sessionId: source.id,
+      drafts: new DraftStore({
+        storage: { get: () => null, set: () => {} },
+        hub: { on: () => () => {}, sendDraftEdit: () => true },
+      }),
+      hub: {
+        on(kind: string, listener: (...args: unknown[]) => void) {
+          const set = previewHub.get(kind) ?? new Set()
+          set.add(listener)
+          previewHub.set(kind, set)
+          return () => set.delete(listener)
+        },
+      } as never,
+      transcript: {
+        initialLimit: previewSeed.length,
+        retainHistory: () => true,
+        source: {
+          read: async () => ({ items: previewSeed, hasMore: false }),
+          subscribe: (_id: unknown, _since: unknown, listener: typeof previewIntake) => {
+            previewIntake = listener
+            return () => {
+              previewIntake = undefined
+            }
+          },
+        } as never,
+      },
+      sends: {
+        createDeliveryId: () => 'delivery',
+        deliver: async () => ({ state: 'sent' as const }),
+      },
+    })
+  : undefined
+function PreviewSurface({ conversation }: { conversation: MobileConversation }) {
+  return (
+    <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+      <TranscriptList
+        transcript={conversation.transcript}
+        presentation={conversation.presentation}
+        preview={conversation}
+        transcriptQuestion={null}
+        live
+        onAnswer={async () => {}}
+      />
+    </div>
+  )
 }
 const root = createRoot(document.getElementById('root')!)
 document.body.style.cssText = 'margin:0;background:#16191e;color:#eee'
@@ -43,11 +112,12 @@ root.render(
     }}
   >
     <main style={{ height: '100dvh', display: 'flex', flexDirection: 'column' }}>
-      <Surface />
+      {previewConversation ? <PreviewSurface conversation={previewConversation} /> : <Surface />}
     </main>
   </StoreProvider>,
 )
 installStreamDriver(source, () => root.unmount())
+void previewConversation?.start()
 
 /** The answer being written (POD-9050): `turnPreview` frames through the real
  *  hub, then the finished item and the terminal frame. Reports every long
@@ -56,7 +126,9 @@ const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done
 Object.assign(window, {
   __conversationPreview: {
     /** The chat is drawn and its transcript subscription is live. */
-    ready: () => listeners.size > 0 && document.querySelectorAll('[data-row-key]').length > 1,
+    ready: () =>
+      (previewMode ? previewIntake !== undefined : listeners.size > 0) &&
+      document.querySelectorAll('[data-row-key]').length > 1,
     diagnose: () => ({
       listeners: listeners.size,
       rowKeys: [...document.querySelectorAll('[data-row-key]')]
@@ -66,9 +138,15 @@ Object.assign(window, {
       body: document.body.innerText.slice(0, 600),
     }),
     async run({ chars = 5_000, step = 20, intervalMs = 16 } = {}) {
-      const emit = (liveHub as { emit(kind: string, ...payload: unknown[]): void }).emit.bind(
-        liveHub,
-      )
+      const emit = previewMode
+        ? (kind: string, ...payload: unknown[]) => {
+            for (const listener of previewHub.get(kind) ?? []) listener(...payload)
+          }
+        : (liveHub as { emit(kind: string, ...payload: unknown[]): void }).emit.bind(liveHub)
+      const deliver = (items: TranscriptItem[]) => {
+        if (previewMode) previewIntake?.(items, { reset: false })
+        else for (const listener of listeners) listener(items, { reset: false })
+      }
       const sentence = (index: number) =>
         index % 7 === 6
           ? `\n\n- item ${index} with \`inline code\` and **bold words**\n- another item ${index}\n\n`
@@ -126,19 +204,15 @@ Object.assign(window, {
         previewRows: document.querySelectorAll('[data-testid="transcript-preview-text"]').length,
         rowsWithText: count(),
       }
-      for (const listener of listeners)
-        listener(
-          [
-            {
-              id: 'preview-reply',
-              role: 'assistant',
-              answer: true,
-              text,
-              ts: new Date().toISOString(),
-            },
-          ],
-          { reset: false },
-        )
+      deliver([
+        {
+          id: 'preview-reply',
+          role: 'assistant',
+          answer: true,
+          text,
+          ts: new Date().toISOString(),
+        },
+      ])
       await frame()
       const atHandOver = {
         previewRows: document.querySelectorAll('[data-testid="transcript-preview-text"]').length,
