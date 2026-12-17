@@ -15,7 +15,12 @@ import type { AgentObservation } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testAccount } from '../../driver/testing/harness-context.js'
-import { acceptAgentObservation, type ObservationLease, reduceAgentState } from '../../observer.js'
+import {
+  acceptAgentObservation,
+  initialAgentState,
+  type ObservationLease,
+  reduceAgentState,
+} from '../../observer.js'
 import {
   CodexCausalCursorObserver,
   classifyCodexVerdict,
@@ -2271,6 +2276,127 @@ describe('codexBootEvents (resumed session classification)', () => {
       account: testAccount('codex', home),
     })
     expect(events).toEqual([{ kind: 'session_started', source: 'poll', confidence: 0.7 }])
+  })
+
+  /**
+   * A TURN THE PREVIOUS PROCESS LEFT OPEN (POD-9031). A session parked mid-turn leaves its
+   * rollout on `task_started` with no `task_complete`. A wake spawned a new Codex on it, at its
+   * prompt, and the boot seed read the dead turn as working: the queue waited for a boundary
+   * that never came, and every row it held stayed `dispatched` until the session was parked
+   * again. A spawn knows when it started: a boundary written before that died with the old
+   * process.
+   */
+  const openTurn = (id: string) => [
+    meta(id),
+    rec('task_complete', '2026-07-06T10:05:00.000Z', { last_agent_message: 'Earlier turn.' }),
+    rec('user_message', '2026-07-06T10:10:00.000Z', { message: 'parked mid-turn' }),
+    rec('task_started', '2026-07-06T10:10:00.500Z'),
+    rec('token_count', '2026-07-06T10:10:05.000Z'),
+  ]
+
+  it('a spawn on a turn the previous process left open reads it as interrupted (POD-9031)', async () => {
+    const home = await homeWithRollout('th-dead', openTurn('th-dead'))
+    const events = await codexStateProvider.bootEvents!({
+      cwd: '/repo/x',
+      resumeValue: 'th-dead',
+      account: testAccount('codex', home),
+      processStartedAtMs: Date.parse('2026-07-06T10:30:00.000Z'),
+    })
+    expect(events).toEqual([
+      {
+        kind: 'turn_completed',
+        source: 'poll',
+        confidence: 0.7,
+        verdict: { kind: 'interrupted', summary: 'turn ended with the previous process' },
+        at: '2026-07-06T10:10:00.500Z',
+      },
+    ])
+  })
+
+  it('a turn this process started stands, and a reattach (no start time) keeps the reading', async () => {
+    const home = await homeWithRollout('th-alive', openTurn('th-alive'))
+    for (const processStartedAtMs of [Date.parse('2026-07-06T10:09:00.000Z'), undefined]) {
+      const events = await codexStateProvider.bootEvents!({
+        cwd: '/repo/x',
+        resumeValue: 'th-alive',
+        account: testAccount('codex', home),
+        ...(processStartedAtMs !== undefined ? { processStartedAtMs } : {}),
+      })
+      expect(events.map((event) => event.kind)).toEqual(['prompt_submitted'])
+    }
+  })
+
+  it('a question the previous process left unanswered is no question to the new one', async () => {
+    const home = await homeWithRollout('th-dead-question', [
+      meta('th-dead-question'),
+      rec('task_started', '2026-07-13T08:43:09.089Z'),
+      response('function_call', '2026-07-13T08:47:06.776Z', {
+        name: 'request_user_input',
+        call_id: 'call-q',
+        arguments: JSON.stringify({ questions: [{ question: 'Which one?' }] }),
+      }),
+    ])
+    const events = await codexStateProvider.bootEvents!({
+      cwd: '/repo/x',
+      resumeValue: 'th-dead-question',
+      account: testAccount('codex', home),
+      processStartedAtMs: Date.parse('2026-07-13T09:00:00.000Z'),
+    })
+    expect(events.map((event) => event.kind)).toEqual(['turn_completed'])
+  })
+
+  it('the first tail read of a spawned observer ends the dead turn too, and the state is idle', async () => {
+    const home = await homeWithRollout('th-dead-tail', openTurn('th-dead-tail'))
+    const events: Parameters<Parameters<typeof observeCodexState>[0]['onEvents']>[0] = []
+    const obs = observeCodexState({
+      cwd: '/repo/x',
+      homeDir: home,
+      resumeValue: 'th-dead-tail',
+      startedAtMs: Date.parse('2026-07-06T10:30:00.000Z'),
+      pollMs: 10,
+      onEvents: (batch) => events.push(...batch),
+    })
+    try {
+      await vi.waitFor(() =>
+        expect(events.some((event) => event.kind === 'turn_completed')).toBe(true),
+      )
+    } finally {
+      obs.stop()
+    }
+    // The tail's own task_started comes first; the dead turn's end follows it.
+    let state = initialAgentState('2026-07-06T10:30:00.000Z')
+    for (const event of events) state = reduceAgentState(state, event, '2026-07-06T10:30:01.000Z')
+    expect(state.phase).toBe('idle')
+  })
+
+  it('a causal bootstrap fold of a spawned observer closes the dead turn as interrupted', async () => {
+    const home = await homeWithRollout('th-dead-causal', openTurn('th-dead-causal'))
+    const observations: AgentObservation[] = []
+    const obs = observeCodexState({
+      cwd: '/repo/x',
+      homeDir: home,
+      resumeValue: 'th-dead-causal',
+      startedAtMs: Date.parse('2026-07-06T10:30:00.000Z'),
+      pollMs: 10,
+      causal: {
+        podiumSessionId: asSessionId('podium-dead-causal'),
+        providerSessionId: 'th-dead-causal',
+        observerGeneration: 1,
+        bindingVersion: 1,
+        acceptedCheckpoint: null,
+        retryMs: 1,
+        onObservation: (value) => observations.push(value),
+        onRebindRequired: () => {},
+      },
+      onEvents: () => {},
+    })
+    try {
+      // Sent again until acknowledged: the first is the bootstrap.
+      await vi.waitFor(() => expect(observations.length).toBeGreaterThan(0))
+    } finally {
+      obs.stop()
+    }
+    expect(observations[0]).toMatchObject({ provenance: 'bootstrap', nextPhase: 'idle' })
   })
 })
 

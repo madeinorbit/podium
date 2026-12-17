@@ -65,6 +65,10 @@ import './modules/sessions/interrupt-command'
 // A queued message's delivery and withdraw (POD-8062): created by any role (the api queues, the
 // background worker retries), handed over and ended by the machine process.
 import './modules/sessions/deliver-command'
+// Which rows a session's machine holds, and the release of rows that will never go again
+// (POD-9031): created by the machine process (a reconnect, a turn boundary), an issue's close in
+// any role, and the worker's queued-row expiry; ended wherever its end arrives.
+import './modules/sessions/custody-command'
 // An answer to an agent's question applied by the session's driver (POD-8064): created with the
 // question's claim by any process that answers, ended wherever its end arrives.
 import './modules/interactions/answer-command'

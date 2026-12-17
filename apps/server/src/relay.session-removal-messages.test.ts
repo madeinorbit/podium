@@ -9,14 +9,20 @@
  * back with it.
  */
 import { asThreadId, type MessageDeliveryStatus, type SessionId } from '@podium/model'
+import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { composedLedgerOf } from './composed-ledger'
 import { SessionRegistry } from './live/relay'
 import { failureNoticeId } from './message-ids'
+import { cancelMachineCommand } from './modules/machine-commands/commands'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
 import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { openTestStore } from './test-support/open-test-store'
 import { seedMessage } from './test-support/seed-message'
+import { seedSessionRow } from './test-support/session-row-seed'
 
 async function registryWithDaemon() {
   const store = await openTestStore(':memory:')
@@ -349,5 +355,175 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
 
     expect(await statusOf(store, late)).toBe('failed')
     expect((await noticeOf(store, late))?.body).toContain('was deleted. Do not wait for a reply.')
+  })
+})
+
+/**
+ * AN ISSUE'S END ENDS THE MAIL OF ITS STOPPED SESSIONS (POD-9031). A close or an archive parked
+ * the sessions and left every row queued to them, and their messages `dispatched`, for good: a
+ * parked session's queue is typed only on a resume that an ended issue never gets. Now each row
+ * goes: one no machine was given at once, its message failed with the sender's notice; one a
+ * machine was given when that machine says, from its journal, whether typing started (`unknown`
+ * then, failed otherwise).
+ */
+describe('an issue’s end ends the mail of its stopped sessions (POD-9031)', () => {
+  async function ended() {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const frames: ControlMessage[] = []
+    await attachHostDaemon(registry, (message) => frames.push(message), { repos: ['/repo'] })
+    onTestFinished(async () => await registry.dispose())
+    const machineId = store.hostMachine!.id
+    const writer = registry.issues.reports.store.serverWriter
+    const issue = await registry.issues.crud.create(writer, {
+      repoPath: '/repo',
+      title: 'Ending',
+      startNow: false,
+    })
+    const sender = (
+      await registry.live.sessions.createSession({ agentKind: 'shell', cwd: '/repo' })
+    ).sessionId
+    const member = (
+      await registry.live.sessions.createSession({
+        agentKind: 'shell',
+        cwd: '/repo',
+        issueId: issue.id,
+      })
+    ).sessionId
+    // Parked earlier, with mail queued for its resume.
+    const row = (await store.sessions.getSession(member))!
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'hibernated' })
+    const queued = async (handed: boolean): Promise<string> => {
+      const id = await seed(store, {
+        from: sender,
+        to: { kind: 'session', id: member },
+        status: 'dispatched',
+        handedTo: member,
+      })
+      await composedLedgerOf(store)!
+        .writes.system('messages.daemon')
+        .commit({
+          write: async () => {
+            await store.sync.enqueueMessage({
+              id,
+              sessionId: member,
+              text: `text of ${id}`,
+              queuedAt: Date.now(),
+              sourceMessageId: id,
+            })
+            if (handed) await store.sync.reserveQueuedDelivery(id, TEST_DAEMON_DATABASE_ID)
+          },
+        })
+      return id
+    }
+    /** The release the end asked of the machine, once every command before it is out of the way. */
+    const answered = new Set<string>()
+    const release = async (): Promise<MachineCommandMessage> => {
+      for (let i = 0; i < 2_500; i++) {
+        // The stop's own park of the parked session runs first in the partition: the machine
+        // answers it (nothing ran), or it is cancelled before its hand-over.
+        for (const frame of frames) {
+          if (frame.type !== 'machineCommand' || frame.kind !== 'session.park') continue
+          if (answered.has(frame.id)) continue
+          answered.add(frame.id)
+          await reportToServer(registry, machineId, 'machineCommandResult', {
+            epoch: frame.epoch,
+            id: frame.id,
+            state: 'succeeded',
+            result: { wasRunning: false },
+          } as never)
+        }
+        for (const open of await store.machineCommands.openAllOfKindInPartition(
+          `session:${member}`,
+          'session.park',
+        ))
+          if (!answered.has(open.id)) await cancelMachineCommand(store, open.id)
+        const sent = frames.find(
+          (frame): frame is MachineCommandMessage =>
+            frame.type === 'machineCommand' &&
+            frame.kind === 'session.custody' &&
+            (frame.body as { release?: boolean }).release === true,
+        )
+        if (sent) return sent
+        await new Promise((resolve) => setTimeout(resolve, 2))
+      }
+      throw new Error('no release handed over')
+    }
+    const answer = async (command: MachineCommandMessage, started: string[]) =>
+      await reportToServer(registry, machineId, 'machineCommandResult', {
+        epoch: command.epoch,
+        id: command.id,
+        state: 'succeeded',
+        result: { held: [], started },
+      } as never)
+    return { registry, store, writer, issue, member, queued, release, answer }
+  }
+
+  it.each([
+    ['closing', 'close'],
+    ['archiving', 'archive'],
+  ] as const)('%s the issue: never handed fails now, typing started ends unknown, never typed fails', async (_name, how) => {
+    const f = await ended()
+    const neverHanded = await f.queued(false)
+    const started = await f.queued(true)
+    const neverTyped = await f.queued(true)
+
+    if (how === 'close') await f.registry.issues.crud.close(f.writer, f.issue.id)
+    else await f.registry.issues.crud.update(f.writer, f.issue.id, { archived: true })
+
+    // At once: the row no machine had, and its message with its sender's notice.
+    expect(await statusOf(f.store, neverHanded)).toBe('failed')
+    expect(await noticeOf(f.store, neverHanded)).not.toBeNull()
+    expect((await f.store.sync.listQueuedMessages(f.member)).map((row) => row.id).sort()).toEqual(
+      [started, neverTyped].sort(),
+    )
+    // The rows a machine was given are never handed over again, and wait for its answer.
+    expect(await statusOf(f.store, started)).toBe('dispatched')
+    const command = await f.release()
+    expect((command.body as { rowIds?: string[] }).rowIds?.sort()).toEqual(
+      [started, neverTyped].sort(),
+    )
+
+    await f.answer(command, [started])
+    for (let i = 0; i < 500 && (await f.store.sync.listQueuedMessages(f.member)).length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    expect(await f.store.sync.listQueuedMessages(f.member)).toEqual([])
+    expect(await statusOf(f.store, started)).toBe('unknown')
+    expect((await noticeOf(f.store, started))?.body).toContain('may not have been delivered')
+    expect(await statusOf(f.store, neverTyped)).toBe('failed')
+    expect(await noticeOf(f.store, neverTyped)).not.toBeNull()
+  })
+
+  it('a machine that never answers leaves every handed row "may have arrived"', async () => {
+    const f = await ended()
+    const handed = await f.queued(true)
+    await f.registry.issues.crud.close(f.writer, f.issue.id)
+    const command = await f.release()
+    await reportToServer(f.registry, f.store.hostMachine!.id, 'machineCommandResult', {
+      epoch: command.epoch,
+      id: command.id,
+      state: 'unknown',
+      reason: 'interrupted-by-restart',
+    } as never)
+    for (let i = 0; i < 500 && (await f.store.sync.listQueuedMessages(f.member)).length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    expect(await statusOf(f.store, handed)).toBe('unknown')
+  })
+
+  /**
+   * A MAIL READ IN THE INBOX TAKES ITS QUEUED COPY WITH IT (POD-9031). `podium mail inbox` marked
+   * it confirmed and left the row; the next resume typed it into the agent a second time.
+   */
+  it('reading a mail in the inbox deletes the copy queued for a parked session', async () => {
+    const f = await ended()
+    const handed = await f.queued(true)
+    const read = await f.registry.services.messages.readInbox(
+      composedLedgerOf(f.store)!.writes.system('messages.delivery'),
+      [{ kind: 'session', id: f.member }],
+      { consume: f.member },
+    )
+    expect(read.map((message) => message.id)).toContain(handed)
+    expect(await statusOf(f.store, handed)).toBe('confirmed')
+    expect(await f.store.sync.listQueuedMessages(f.member)).toEqual([])
   })
 })

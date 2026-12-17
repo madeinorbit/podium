@@ -81,6 +81,18 @@ export interface AgentSessionHandle {
    *  turn; see {@link DeliveryCancelResult}. */
   cancelDelivery?(rowId: string): Promise<DeliveryCancelResult>
   /**
+   * THE ROWS THIS SESSION'S DELIVERY QUEUE HOLDS NOW (POD-9031): waiting, being typed, or typed
+   * and held by the program without a record yet. The server asks (`session.custody`) and hands
+   * a row it gave the machine and this answer lacks over again, as a recovery. Set by the
+   * delivery queue only.
+   */
+  heldDeliveries?(): string[]
+  /**
+   * A row the server released (POD-9031: its issue ended, or it expired): taken out of the queue
+   * without a delivery event, `typing` when typing already began. Set by the delivery queue only.
+   */
+  releaseDelivery?(rowId: string): 'released' | 'typing'
+  /**
    * WATCH AGAIN FOR A MESSAGE THE PROGRAM HOLDS DURABLY (POD-4886; POD-4819 §9).
    *
    * After a daemon restart the server forwards such a row again with

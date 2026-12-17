@@ -845,6 +845,8 @@ export class IssueAttentionModule {
     archivedBy?: UserId,
   ): Promise<void> {
     await this.cascadeArchiveSessions(writer, row, archivedBy)
+    // The archived issue's stopped sessions take no more mail (POD-9031).
+    await this.store.deps.endIssueMail?.(writer, row.id)
     await this.gitWorkflow().releaseWorktreeIfIdle(
       row.id,
       systemPrincipal(this.store.deps.store.workspaceId, 'archive'),

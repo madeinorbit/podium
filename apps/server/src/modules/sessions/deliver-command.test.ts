@@ -28,7 +28,7 @@ import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { attachHostDaemon } from '../../test-support/host-daemon'
-import { TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
+import { reportToServer, TEST_DAEMON_DATABASE_ID } from '../../test-support/machine-reports'
 import { addMachine } from '../../test-support/member-machine-fixture'
 import { spawnMessage } from '../../test-support/message-spawn'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -48,6 +48,7 @@ import { runStarted } from '../../test-support/session-run'
 import { countStatements } from '../../test-support/statement-count'
 import { cancelMachineCommand, createMachineCommand } from '../machine-commands/commands'
 import { machineCommandKinds } from '../machine-commands/kinds'
+import { askCustody, SESSION_CUSTODY_KIND } from './custody-command'
 import {
   deliverEndAction,
   ensureDeliverCommands,
@@ -729,13 +730,159 @@ describe('a delivery through the machine', () => {
   })
 })
 
+/**
+ * WHICH ROWS THE MACHINE HOLDS (POD-9031, `custody-command.ts`). A row handed to a machine stayed
+ * the machine's until its delivery event, even when the machine had lost it while the session
+ * kept running: it stayed `dispatched` for good. A check names the open rows the server handed
+ * over; the answer's missing rows go again once, as recoveries; a row the queue holds is left
+ * alone however long it waits.
+ */
+describe('session.custody: a lost row goes again, a held row stays', () => {
+  const registries: SessionRegistry[] = []
+  afterEach(async () => {
+    for (const reg of registries.splice(0)) {
+      try {
+        await reg.dispose()
+      } finally {
+        await reg.sessionStore.close()
+      }
+    }
+  })
+
+  const bind = (sessionId: SessionId) =>
+    ({
+      type: 'bind',
+      sessionId,
+      cmd: 'claude',
+      cwd: '/w',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    }) as const
+
+  async function live() {
+    const store = await openTestStore(':memory:')
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    const machineId = store.hostMachine!.id
+    const frames: ControlMessage[] = []
+    await attachHostDaemon(reg, (message) => frames.push(message))
+    const { sessionId } = await reg.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/w',
+    })
+    await runStarted(reg, sessionId)
+    await reg.gateway.routeDaemonFrame(machineId, bind(sessionId))
+    const queue = async (id: string, text: string) =>
+      await reg.live.sessions.queueText({
+        writer: reg.live.sessions.serverWriter,
+        sessionId,
+        text,
+        mutationId: asMutationId(id),
+      })
+    /** Queue `ids` and let the machine take each (a `queued` receipt: custody, not delivery). */
+    const handOver = async (...ids: string[]) => {
+      for (const id of ids) {
+        const before = deliverCommandsSent(frames, sessionId).length
+        await queue(id, `text of ${id}`)
+        await endDeliver(
+          reg,
+          machineId,
+          await nextDeliverCommand(frames, sessionId, { after: before }),
+        )
+      }
+      await deliveriesSettled(reg, sessionId)
+    }
+    const checks = () =>
+      frames.filter(
+        (frame): frame is MachineCommandMessage =>
+          frame.type === 'machineCommand' && frame.kind === SESSION_CUSTODY_KIND,
+      )
+    const nextCheck = async (after = 0): Promise<MachineCommandMessage> => {
+      for (let i = 0; i < 2_500; i++) {
+        const check = checks()[after]
+        if (check) return check
+        await pause(2)
+      }
+      throw new Error('no session.custody handed over')
+    }
+    const answer = async (check: MachineCommandMessage, result: { held: string[] } | 'failed') =>
+      await reportToServer(reg, machineId, 'machineCommandResult', {
+        epoch: check.epoch,
+        id: check.id,
+        ...(result === 'failed'
+          ? { state: 'failed', reason: 'not_running' }
+          : { state: 'succeeded', result }),
+      } as never)
+    const rows = async () =>
+      Object.fromEntries(
+        (await store.sync.listQueuedMessages(sessionId)).map((row) => [
+          row.id,
+          { owner: row.deliveryOwner, attempts: row.attempts },
+        ]),
+      )
+    return { reg, store, machineId, frames, sessionId, handOver, nextCheck, answer, rows, checks }
+  }
+
+  it('a row the machine lost goes again once, as a recovery; a row it holds is left alone', async () => {
+    const f = await live()
+    await f.handOver('row-lost', 'row-held')
+    const asked = await askCustody(f.store, f.sessionId)
+    expect(asked).toMatchObject({ kind: SESSION_CUSTODY_KIND, partition: `session:${f.sessionId}` })
+    // Only one check at a time.
+    expect(await askCustody(f.store, f.sessionId)).toBeUndefined()
+    const check = await f.nextCheck()
+    expect(check.body).toEqual({ sessionId: f.sessionId, rowIds: ['row-lost', 'row-held'] })
+
+    await f.answer(check, { held: ['row-held'] })
+    const again = await nextDeliverCommand(f.frames, f.sessionId, { after: 2 })
+    expect(again.id).toBe('deliver:row-lost:2')
+    expect(deliverBody(again)).toMatchObject({ rowId: 'row-lost', recovery: true })
+    await endDeliver(f.reg, f.machineId, again)
+    await deliveriesSettled(f.reg, f.sessionId)
+    // The held row was never handed over again; the lost one went once.
+    expect(deliverCommandsSent(f.frames, f.sessionId).map((command) => command.id)).toEqual([
+      'deliver:row-lost:1',
+      'deliver:row-held:1',
+      'deliver:row-lost:2',
+    ])
+
+    // A later check whose answer holds both changes nothing.
+    await askCustody(f.store, f.sessionId)
+    await f.answer(await f.nextCheck(1), { held: ['row-lost', 'row-held'] })
+    await pause(20)
+    expect(deliverCommandsSent(f.frames, f.sessionId)).toHaveLength(3)
+    // A recovery keeps the row's attempts and journal (POD-7957): only custody moved.
+    expect(await f.rows()).toEqual({
+      'row-lost': { owner: 'daemon', attempts: 1 },
+      'row-held': { owner: 'daemon', attempts: 1 },
+    })
+  })
+
+  it('a check the machine could not answer (no driver) lapses nothing', async () => {
+    const f = await live()
+    await f.handOver('row-1')
+    await askCustody(f.store, f.sessionId)
+    await f.answer(await f.nextCheck(), 'failed')
+    await pause(20)
+    expect(deliverCommandsSent(f.frames, f.sessionId)).toHaveLength(1)
+    expect(await f.rows()).toEqual({ 'row-1': { owner: 'daemon', attempts: 1 } })
+  })
+
+  it('asks nothing while no row it handed over is open', async () => {
+    const f = await live()
+    expect(await askCustody(f.store, f.sessionId)).toBeUndefined()
+    await f.handOver('row-1')
+    expect(await askCustody(f.store, f.sessionId)).toBeDefined()
+  })
+})
+
 describe('the kinds in every role', () => {
   // Every role's composition (api, machine, background worker) loads the ledger composition,
   // which defines the kinds and their end handlers at module load: any process can create a
   // delivery and apply its end.
   it('are defined with their end handlers, and a delivery empties its body when it ends', async () => {
     await import('../../ledger-composition')
-    for (const kind of [SESSION_DELIVER_KIND, SESSION_RETRACT_KIND]) {
+    for (const kind of [SESSION_DELIVER_KIND, SESSION_RETRACT_KIND, SESSION_CUSTODY_KIND]) {
       expect(machineCommandKinds.get(kind), kind).toBeDefined()
       expect(machineCommandKinds.endedHandlers(kind).length, kind).toBeGreaterThan(0)
     }

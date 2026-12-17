@@ -32,6 +32,7 @@
 import {
   AgentKind,
   Attribution,
+  boundedArray,
   IssueIdField,
   RepoIdField,
   ResumeRef,
@@ -124,6 +125,7 @@ export const MACHINE_COMMAND_KINDS = [
   'worktree.ensure',
   'session.deliver',
   'session.retract',
+  'session.custody',
   'peek.bases',
   'peek.export',
   'peek.import',
@@ -565,6 +567,41 @@ export const SessionRetractCommandResult = z.object({
   tooLate: z.enum(['typing', 'delivered', 'failed']).optional(),
 })
 export type SessionRetractCommandResult = z.infer<typeof SessionRetractCommandResult>
+
+/** The most rows one `session.custody` names. */
+export const SESSION_CUSTODY_ROWS_MAX = 500
+
+/**
+ * THE BODY OF A `session.custody` COMMAND (POD-9031): which of the session's rows does the machine
+ * hold? The partition is the session, so it runs after every earlier `session.deliver` of it: a
+ * row handed over before it is in the delivery queue's answer unless the queue lost it.
+ *
+ * - Without `release`: the server names the open rows it handed over (`rowIds`). The daemon
+ *   answers the row ids its live delivery queue holds (`held`: waiting, being typed, or typed and
+ *   held by the program), and the named rows whose outcome it journaled. A named row the answer
+ *   lacks was lost; the server hands it over again as a recovery.
+ * - With `release` (the session's issue ended, or the row expired): the rows `rowIds` will never be
+ *   handed over again. The daemon answers which of them its journal says typing started for
+ *   (`started`), and forgets the journal records of every one its live queue does not hold.
+ */
+export const SessionCustodyCommandBody = z.object({
+  sessionId: z.string().min(1).max(512),
+  release: z.boolean().optional(),
+  rowIds: boundedArray(z.string().min(1).max(512), SESSION_CUSTODY_ROWS_MAX).optional(),
+  /** Why a release ends its rows; only the server reads it. */
+  ending: z.enum(['issue-ended', 'expired']).optional(),
+  /** The issue that ended, for an `issue-ended` release; only the server reads it. */
+  issueId: z.string().min(1).max(512).optional(),
+})
+export type SessionCustodyCommandBody = z.infer<typeof SessionCustodyCommandBody>
+
+/** What a `session.custody` answers: the rows the live delivery queue holds, and, for a release,
+ *  the named rows whose typing started. */
+export const SessionCustodyCommandResult = z.object({
+  held: boundedArray(z.string().min(1).max(512), 10_000),
+  started: boundedArray(z.string().min(1).max(512), SESSION_CUSTODY_ROWS_MAX).optional(),
+})
+export type SessionCustodyCommandResult = z.infer<typeof SessionCustodyCommandResult>
 
 /** The longest driver's detail a `session.answer` result keeps. */
 export const SESSION_ANSWER_DETAIL_MAX = 2_000

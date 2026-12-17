@@ -228,7 +228,11 @@ import { createRecoveryReadiness } from './recovery-readiness'
 import { isWorktreeOfSessionRepository } from './repo-root-check'
 import { sessionAnswerCommand } from './runtime/answer-command'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
-import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
+import {
+  sessionCustodyCommand,
+  sessionDeliverCommand,
+  sessionRetractCommand,
+} from './runtime/deliver-command'
 import { driverTiming } from './runtime/driver-timing'
 import { sendRuntimeTurn } from './runtime/handlers'
 import { handoffCommandKinds } from './runtime/handoff-commands'
@@ -1657,6 +1661,18 @@ export async function createDaemonHostRuntime(args: {
     args.machineCommandKinds.register(
       'session.retract',
       sessionRetractCommand({ handle: sessionHandle }),
+    )
+    // Which rows the session's delivery queue holds (POD-9031): a lost row goes again.
+    const deliveryJournal = args.deliveryJournal
+    args.machineCommandKinds.register(
+      'session.custody',
+      sessionCustodyCommand({
+        handle: sessionHandle,
+        ...(deliveryJournal ? { journal: (sessionId) => deliveryJournal(sessionId) } : {}),
+        ...(agentStateOwner
+          ? { onStateChange: (listener) => agentStateOwner.onChange((id) => listener(id)) }
+          : {}),
+      }),
     )
     // An answer to an agent's question reaches the session's driver as a machine command
     // (POD-8064).

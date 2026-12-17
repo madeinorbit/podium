@@ -274,6 +274,11 @@ export interface InboxDeliveriesPort {
   ensure(sessionId: SessionId, opts?: { readonly rebound?: boolean }): Promise<void>
   /** Withdraw a row: deleted here (`cancelled`), or a `session.retract` asks its machine. */
   withdraw(session: Session, row: QueuedInboxMessage): Promise<'cancelled' | 'waiting'>
+  /**
+   * Ask the session's machine which rows it holds (POD-9031, `custody-command.ts`) when a row it
+   * was given is still open: a row it lost goes again as a recovery. Rows only.
+   */
+  checkCustody?(sessionId: SessionId): Promise<void>
 }
 
 export type InboxEnqueueRow = Parameters<InboxQueuePort['enqueue']>[0]
@@ -1294,6 +1299,18 @@ export class SessionInbox {
     } catch (error) {
       log.warn('the next delivery could not be created', { sessionId, err: error })
     }
+    // A daemon that lists a session it already ran (its link came back, or it started again and
+    // adopted the process) may have lost the delivery queue that held rows (POD-9031).
+    if (opts?.justBound === false) await this.checkCustody(sessionId)
+  }
+
+  /** Ask which rows the machine holds (POD-9031); a failure loses nothing, the next asks again. */
+  private async checkCustody(sessionId: SessionId): Promise<void> {
+    try {
+      await this.deps.deliveries?.checkCustody?.(sessionId)
+    } catch (error) {
+      log.warn('a custody check could not be created', { sessionId, err: error })
+    }
   }
 
   async answerAskUserQuestion(input: {
@@ -1355,6 +1372,12 @@ export class SessionInbox {
       // fails loses nothing — the row is durable and the next bind, reconnect,
       // enqueue or queued input retry re-arms a fresh one (rule 57; see `dispose`).
       void this.drain(input.sessionId)
+    }
+    // A TURN BOUNDARY (POD-9031): the delivery queue types its next row now, so a row the machine
+    // was given and still holds settles soon. Asking which rows it holds finds one it lost: that
+    // row goes again. Not awaited, for the same reason as the re-arm above.
+    if (input.next.phase === 'idle' && input.prev?.phase !== 'idle') {
+      void this.checkCustody(input.sessionId)
     }
     const ownerUserId = await this.deps.ownerOf(input.sessionId)
     if (!ownerUserId) return

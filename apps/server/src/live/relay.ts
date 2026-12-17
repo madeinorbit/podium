@@ -1844,6 +1844,11 @@ export class SessionRegistry {
         sessionIds: readonly SessionId[],
         opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
       ) => Promise<void>
+      handedEnded?: (
+        messageId: string,
+        sessionId: SessionId,
+        end: { why: 'issue-ended' | 'expired'; endedIssueId?: IssueId; mayHaveArrived: boolean },
+      ) => Promise<void>
     } = {}
     const queuedMessageApply = new QueuedMessageApply({
       messages: this.store.messages,
@@ -1953,6 +1958,9 @@ export class SessionRegistry {
           throw new Error('the message ledger is not wired yet')
         await queuedApplyHooks.sessionsRemoved(scope, sessionIds, opts)
       },
+      // A released row's machine answered (POD-9031): its message ends with its notice.
+      endHandedMessage: async (messageId, sessionId, end) =>
+        await queuedApplyHooks.handedEnded?.(messageId, sessionId, end),
       rejectQueuedMessage: async (messageId, reason, cause) =>
         await queuedMessageApply.reject(messageId, reason, cause),
       confirmQueuedMessageApplied: (messageId, sessionId) =>
@@ -2881,6 +2889,8 @@ export class SessionRegistry {
       await messagesSvc.recordOwnerPrompt(writer, input)
     queuedApplyHooks.sessionsRemoved = async (scope, sessionIds, opts) =>
       await messagesSvc.failMessagesToRemovedSessions(scope, sessionIds, opts)
+    queuedApplyHooks.handedEnded = async (messageId, sessionId, end) =>
+      await messagesSvc.endHandedMessage(messageId, sessionId, end)
     queuedApplyHooks.handingOn = async (writer, messageId, sessionId) =>
       await messagesSvc.onQueuedInputHandingOn(writer, messageId, sessionId)
     queuedApplyHooks.wakeUnavailable = async (sessionId, reason) =>

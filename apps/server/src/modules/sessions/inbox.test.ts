@@ -2563,6 +2563,33 @@ describe('a drain asks for its next delivery (POD-8062)', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('asks which rows the machine holds on a relist and at a turn boundary, never on a fresh bind (POD-9031)', async () => {
+    const h = harness()
+    const asked: SessionId[] = []
+    const deps = (h.inbox as unknown as { deps: { deliveries: { checkCustody?: unknown } } }).deps
+    deps.deliveries.checkCustody = async (sessionId: SessionId) => {
+      asked.push(sessionId)
+    }
+    // A fresh bind's process holds none of the rows: they go again as recoveries instead.
+    await h.inbox.drain(SID, { justBound: true })
+    await h.inbox.drain(SID)
+    expect(asked).toEqual([])
+    // A daemon that lists a session it ran already may have lost its queue.
+    await h.inbox.drain(SID, { justBound: false })
+    expect(asked).toEqual([SID])
+    // A turn boundary.
+    const working = { phase: 'working', since: 't' } as never
+    const idle = { phase: 'idle', since: 't' } as never
+    await h.inbox.stateChanged({ sessionId: SID, prev: working, next: idle })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toEqual([SID, SID])
+    // Idle to idle is no boundary; neither is starting a turn.
+    await h.inbox.stateChanged({ sessionId: SID, prev: idle, next: idle })
+    await h.inbox.stateChanged({ sessionId: SID, prev: idle, next: working })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toEqual([SID, SID])
+  })
+
   it('a drain whose ask throws logs it and never throws to its caller', async () => {
     const h = harness()
     const deps = (h.inbox as unknown as { deps: { deliveries: { ensure: unknown } } }).deps

@@ -355,6 +355,9 @@ export interface IssueDeps {
     sessionId: SessionId,
     archived: boolean,
   ): void | Promise<void>
+  /** End the mail of the issue's stopped sessions when it is archived (POD-9031), in the
+   *  archive's transaction. Optional so existing test deps literals stay valid. */
+  endIssueMail?(writer: IssueWriter, issueId: IssueId): Promise<void>
   /** Clear a session's agent action offer. Injected by the relay;
    *  optional so existing test deps literals stay valid. Used to retire pending
    *  decisions when an issue closes (POD-290) so a delegate offer cannot keep

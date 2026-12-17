@@ -25,6 +25,7 @@ import { harnessInterrupt } from '@podium/harness'
 import {
   type AgentSessionHandle,
   type AttachmentRef,
+  type DeliveryJournal,
   injectionPayload,
 } from '@podium/harness/driver/host'
 import { createLogger } from '@podium/logger'
@@ -32,6 +33,8 @@ import { asSessionId, type SessionId } from '@podium/model'
 import type { ObservationInputOrigin } from '@podium/protocol'
 import {
   SESSION_DELIVER_TEXT_FILE,
+  SessionCustodyCommandBody,
+  type SessionCustodyCommandResult,
   SessionDeliverCommandBody,
   type SessionDeliverCommandResult,
   SessionRetractCommandBody,
@@ -91,7 +94,7 @@ const failed = (reason: string, result?: unknown): CommandRunOutcome =>
  * A number is the limit (header rule 16); the looks are cheap reads of this daemon's own map.
  */
 async function waitForHandle(
-  deps: SessionDeliverCommandDeps,
+  deps: Pick<SessionDeliverCommandDeps, 'handle' | 'onStateChange' | 'waitMs' | 'checkMs'>,
   sessionId: SessionId,
   signal: AbortSignal,
 ): Promise<boolean | 'aborted'> {
@@ -285,4 +288,92 @@ export function sessionRetractCommand(
   }
   // A repeat asks the queue again: it answers from what it holds.
   return { schema: SessionRetractCommandBody, run, onRestart: 'repeat' }
+}
+
+/** The most row ids one custody answer carries (the result's own bound). */
+const HELD_MAX = 10_000
+
+/** What a `session.custody` reads: the session's live queue, and its journal. */
+export interface SessionCustodyCommandDeps {
+  handle(
+    sessionId: SessionId,
+  ): Pick<AgentSessionHandle, 'heldDeliveries' | 'releaseDelivery'> | undefined
+  /** The daemon database's delivery journal of the session; absent in tests without one. */
+  journal?(sessionId: SessionId): Pick<DeliveryJournal, 'read' | 'forget'> | undefined
+  onStateChange?: SessionDeliverCommandDeps['onStateChange']
+  waitMs?: number
+  checkMs?: number
+}
+
+/**
+ * `session.custody` (POD-9031): which of the session's rows this machine holds. A check waits
+ * for the session's driver as a delivery does (a daemon that just started binds it shortly) and
+ * answers the rows its delivery queue holds, and the named rows whose outcome it journaled (their
+ * delivery event is on its way); with no driver it ends `failed` `not_running` and the server
+ * lapses nothing. A release needs no driver: a named row a live queue still holds is pulled back
+ * first; it answers which named rows typing started for, by the journal, and once that answer is
+ * saved forgets every named row no live queue holds.
+ */
+export function sessionCustodyCommand(
+  deps: SessionCustodyCommandDeps,
+): CommandKindDefinition<SessionCustodyCommandBody> {
+  const run = async (
+    body: SessionCustodyCommandBody,
+    context: CommandRunContext,
+  ): Promise<CommandRunOutcome> => {
+    const sessionId = asSessionId(body.sessionId)
+    if (context.signal.aborted) return { state: 'cancelled' }
+    if (body.release) {
+      const handle = deps.handle(sessionId)
+      const held = new Set(handle?.heldDeliveries?.() ?? [])
+      const journal = deps.journal?.(sessionId)
+      const started: string[] = []
+      for (const rowId of body.rowIds ?? []) {
+        // A session still running (one that stopped itself) may hold the row: it is taken out
+        // before it is typed.
+        if (held.has(rowId)) {
+          // Typing began: the row stays the queue's, and its own delivery event settles it.
+          if (handle?.releaseDelivery?.(rowId) !== 'released') continue
+          held.delete(rowId)
+        }
+        const record = journal?.read(rowId)
+        if (record?.typingStarted || record?.outcome) started.push(rowId)
+      }
+      const result: SessionCustodyCommandResult = { held: [...held].slice(0, HELD_MAX), started }
+      return { state: 'succeeded', result }
+    }
+    const ready = await waitForHandle(
+      {
+        handle: (id) => (deps.handle(id)?.heldDeliveries ? {} : undefined),
+        ...(deps.onStateChange ? { onStateChange: deps.onStateChange } : {}),
+        ...(deps.waitMs !== undefined ? { waitMs: deps.waitMs } : {}),
+        ...(deps.checkMs !== undefined ? { checkMs: deps.checkMs } : {}),
+      },
+      sessionId,
+      context.signal,
+    )
+    if (ready === 'aborted') return { state: 'cancelled' }
+    const queued = ready ? deps.handle(sessionId)?.heldDeliveries?.() : undefined
+    if (!queued) return failed('not_running')
+    // A named row the queue settled a moment ago is not lost: its outcome is journaled and its
+    // delivery event is on its way to the server. Only a row with no outcome here goes again.
+    const held = new Set(queued)
+    const journal = deps.journal?.(sessionId)
+    for (const rowId of body.rowIds ?? []) {
+      if (!held.has(rowId) && journal?.read(rowId)?.outcome) held.add(rowId)
+    }
+    const result: SessionCustodyCommandResult = { held: [...held].slice(0, HELD_MAX) }
+    return { state: 'succeeded', result }
+  }
+  // The journal records of a release go only once its answer is saved: a release a restart
+  // interrupted runs again on the same records, and gives the same answer.
+  const resultSaved = async (body: SessionCustodyCommandBody): Promise<void> => {
+    if (!body.release) return
+    const sessionId = asSessionId(body.sessionId)
+    const held = new Set(deps.handle(sessionId)?.heldDeliveries?.() ?? [])
+    const journal = deps.journal?.(sessionId)
+    for (const rowId of body.rowIds ?? []) if (!held.has(rowId)) journal?.forget?.(rowId)
+  }
+  // A repeat asks the queue again: it answers from what it holds now.
+  return { schema: SessionCustodyCommandBody, run, onRestart: 'repeat', resultSaved }
 }

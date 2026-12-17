@@ -26,6 +26,7 @@ import { SETTINGS_AUDIT_MAX_AGE_MS } from '../../store/settings-audit'
 import { boundMachineScan, MACHINE_SCAN_KIND, newMachineEffectId } from '../fleet/discovery-effects'
 import { tryObservedWorktreeGc } from '../issues/service/worktree-gc'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
+import { expireQueuedInput, queuedExpiryPlan } from '../sessions/custody-command'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
 import { runProjectorLag } from './projector-lag-job'
 import {
@@ -156,7 +157,9 @@ export async function runHousekeeping(
       },
       (outcome) => outcome as JobOutcome,
     )
-  if (name === 'queued-messages-expiry')
+  if (name === 'queued-messages-expiry') {
+    // Composed outside the job's transaction: composing the services is no part of its write.
+    const messages = (await ctx.services?.())?.messages
     return await ctx.commit(
       async () => {
         const session = await store.sessions.getSession(asSessionId(ctx.key))
@@ -166,13 +169,48 @@ export async function runHousekeeping(
         if (oldest === undefined) return 'done'
         if (oldest + QUEUED_MESSAGE_MAX_AGE_MS > nowMs)
           return at(oldest + QUEUED_MESSAGE_MAX_AGE_MS)
+        // THE ROWS END WITH THEIR MESSAGES (POD-9031): a row deleted alone left its message
+        // `dispatched` for good. One no machine was given ends here; one a machine was given ends
+        // when that machine says whether typing started (`session.custody`).
+        const through = nowMs - QUEUED_MESSAGE_MAX_AGE_MS
+        if (messages) {
+          const sessionId = asSessionId(ctx.key)
+          const plan = await queuedExpiryPlan(
+            store,
+            sessionId,
+            through,
+            QUEUED_MESSAGE_MAX_AGE_MS,
+            ctx.maxItems,
+          )
+          if (plan.rowIds.length > 0)
+            await writer(store).commit({
+              write: async (scope) =>
+                await expireQueuedInput(
+                  store,
+                  scope,
+                  {
+                    messages: async (s, id, ids, end, mayHaveArrived) =>
+                      await messages.endQueuedMessages(s, id, ids, end, mayHaveArrived),
+                  },
+                  sessionId,
+                  plan.rowIds,
+                  { now: nowMs },
+                ),
+            })
+          if (plan.rowIds.length >= ctx.maxItems) return 'more'
+          if (plan.rowIds.length === 0) return at(plan.next)
+          // Rows released just now wait for their machine: look again by their release's deadline.
+          const after = await queuedExpiryPlan(
+            store,
+            sessionId,
+            through,
+            QUEUED_MESSAGE_MAX_AGE_MS,
+            0,
+          )
+          return at(after.next)
+        }
         const { result: n } = await writer(store).commit({
-          write: async () =>
-            await store.housekeeping.expireQueued(
-              ctx.key,
-              nowMs - QUEUED_MESSAGE_MAX_AGE_MS,
-              ctx.maxItems,
-            ),
+          write: async () => await store.housekeeping.expireQueued(ctx.key, through, ctx.maxItems),
         })
         if (n >= ctx.maxItems) return 'more'
         const next = await store.housekeeping.oldestQueued(ctx.key)
@@ -180,6 +218,7 @@ export async function runHousekeeping(
       },
       (outcome) => outcome as JobOutcome,
     )
+  }
 
   if (name === 'worktree-gc') {
     const policy = (await store.settings.getSettings()).worktreeGc

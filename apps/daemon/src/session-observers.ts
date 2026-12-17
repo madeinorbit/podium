@@ -1772,6 +1772,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     resumeValue: string | undefined,
     pathHint: string | undefined,
     account: HarnessAccountScope,
+    processStartedAtMs?: number,
   ): Promise<void> => {
     if (!provider.bootEvents) return
     const originalTracker = trackers.get(sessionId)
@@ -1783,6 +1784,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         account,
         ...(resumeValue ? { resumeValue } : {}),
         ...(pathHint ? { pathHint } : {}),
+        ...(processStartedAtMs !== undefined ? { processStartedAtMs } : {}),
       })
     } catch {
       return
@@ -2161,6 +2163,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             msg.resume?.value,
             pathHintOf(msg),
             init.harnessContext ?? accountFor(msg.agentKind),
+            // A spawn's start: a resumed turn written before it died with the old process.
+            msg.type === 'spawn' ? init.startedAtMs : undefined,
           )
         // Reattach can enqueue 100+ full-rollout reads/classifications at once.
         // Pace those boot-state seeds with transcript backfills so their synchronous

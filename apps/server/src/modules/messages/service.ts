@@ -323,6 +323,9 @@ export interface MessageDeliveryDeps {
       writer: MessageWriter,
     ): Promise<QueuedRetract>
     hasQueuedMessage?(sessionId: SessionId, sourceMessageId: string): Promise<boolean>
+    /** The recipient read the message in its inbox (POD-9031): withdraw the copy queued for
+     *  the agent, so no resume types it. Rows only. */
+    withdrawReadMessage?(sessionId: SessionId, sourceMessageId: string): Promise<void>
     /** Cut the running turn and type this next (#237 hard interrupt): for an
      *  agent, a durable row in the interrupt delivery mode (POD-4795). */
     interruptText(input: InboxDeliveryInput): Promise<{
@@ -594,11 +597,18 @@ function capUrgency(requested: MessageUrgency, max: MessageUrgency): MessageUrge
  *                    dropped it, never recorded it, or exited without it.
  */
 export type SendFailure =
-  | { kind: 'session-gone'; mayHaveArrived?: boolean; issueEnded?: boolean }
+  | { kind: 'session-gone'; mayHaveArrived?: boolean; issueEnded?: boolean; expired?: boolean }
   | { kind: 'issue-ended'; deleted?: boolean }
   | { kind: 'not-allowed'; detail?: string }
   | { kind: 'never-typed'; cause: NeverTypedCause; detail?: string }
   | { kind: 'not-in-conversation'; cause: NotInConversationCause }
+
+/** Why mail to a session ends without its machine typing it again (POD-9031): its issue was
+ *  closed, archived or deleted, or it waited past the 7-day expiry. */
+export interface MailEnd {
+  why: 'issue-ended' | 'expired'
+  endedIssueId?: IssueId
+}
 
 const SESSION_GONE: SendFailure = { kind: 'session-gone' }
 
@@ -708,6 +718,12 @@ export class MessageDeliveryService {
           message.deliveredTo ?? (message.toKind === 'session' ? message.toId : null)
         if (!sessionId || !deps.sessions.retractQueuedMessage) return 'not-queued'
         return await deps.sessions.retractQueuedMessage(asSessionId(sessionId), message.id, writer)
+      },
+      withdrawReadCopy: async (message) => {
+        const sessionId =
+          message.deliveredTo ?? (message.toKind === 'session' ? message.toId : null)
+        if (!sessionId || !deps.sessions.withdrawReadMessage) return
+        await deps.sessions.withdrawReadMessage(asSessionId(sessionId), message.id)
       },
       emitTransition: async (message, kind, extra) =>
         await this.emitTransition(message, kind, extra),
@@ -2542,6 +2558,123 @@ export class MessageDeliveryService {
   }
 
   /**
+   * MAIL TO SESSIONS THAT WILL NOT TAKE IT AGAIN (POD-9031). Their issue was closed or archived
+   * (`issue-ended`), or a message waited for a session that is not running past the 7-day
+   * expiry (`expired`). Called in the caller's transaction: every open message bound to one of
+   * them ends with its sender's notice, except those in `leftToMachine`, whose queued row a
+   * machine was given: only that machine's journal can say whether typing started, and its
+   * answer ends them ({@link endHandedMessage}).
+   *
+   * The words follow what is known, as for a removal: a message already typed or lost track of
+   * may have arrived and moves to `unknown`; one never typed fails.
+   */
+  async endMailOfStoppedSessions(
+    scope: WriteScope,
+    sessionIds: readonly SessionId[],
+    end: MailEnd,
+    leftToMachine: ReadonlySet<string> = new Set(),
+    mayHaveArrived: ReadonlySet<string> = new Set(),
+  ): Promise<void> {
+    for (const message of await this.deps.messages.listOpenBoundTo(sessionIds)) {
+      if (leftToMachine.has(message.id)) continue
+      const sessionId = asSessionId(
+        message.deliveredTo ?? (message.toKind === 'session' ? message.toId : null) ?? '',
+      )
+      if (!sessionIds.includes(sessionId)) continue
+      await this.endOne(scope, message, sessionId, {
+        ...end,
+        mayHaveArrived:
+          mayHaveArrived.has(message.id) || MAY_HAVE_ARRIVED.has(message.deliveryStatus),
+      })
+    }
+  }
+
+  /**
+   * The messages of queued rows that expired (POD-9031), in the caller's transaction: their
+   * session is not running and they waited past the queued-row horizon. Each ends as above.
+   */
+  async endQueuedMessages(
+    scope: WriteScope,
+    sessionId: SessionId,
+    messageIds: readonly string[],
+    end: MailEnd,
+    mayHaveArrived: ReadonlySet<string> = new Set(),
+  ): Promise<void> {
+    for (const message of await this.deps.messages.getMessages(messageIds)) {
+      if (!isMessagePending(message.deliveryStatus)) continue
+      await this.endOne(scope, message, sessionId, {
+        ...end,
+        mayHaveArrived:
+          mayHaveArrived.has(message.id) || MAY_HAVE_ARRIVED.has(message.deliveryStatus),
+      })
+    }
+  }
+
+  /**
+   * A machine answered for a queued row it was given that will never be handed over again
+   * (POD-9031): `mayHaveArrived` when its journal says typing started, or when there was no
+   * answer to trust. Commits on its own.
+   */
+  async endHandedMessage(
+    messageId: string,
+    sessionId: SessionId,
+    end: MailEnd & { mayHaveArrived: boolean },
+  ): Promise<void> {
+    const message = await this.deps.messages.getMessage(messageId)
+    if (!message || !isMessagePending(message.deliveryStatus)) return
+    await commitMessages(this.deps.writers.daemon, async (scope) => {
+      await this.endOne(scope, message, sessionId, {
+        ...end,
+        mayHaveArrived: end.mayHaveArrived || MAY_HAVE_ARRIVED.has(message.deliveryStatus),
+      })
+    })
+  }
+
+  private async endOne(
+    scope: WriteScope,
+    message: MessageRow,
+    sessionId: SessionId,
+    end: MailEnd & { mayHaveArrived: boolean },
+  ): Promise<void> {
+    const issueEnded = end.why === 'issue-ended'
+    const failure: SendFailure =
+      issueEnded &&
+      !end.mayHaveArrived &&
+      message.toKind === 'issue' &&
+      message.toId === end.endedIssueId
+        ? ISSUE_ENDED
+        : {
+            kind: 'session-gone',
+            ...(end.mayHaveArrived ? { mayHaveArrived: true } : {}),
+            ...(issueEnded ? { issueEnded: true } : { expired: true }),
+          }
+    const notice = await this.failureNotice(message, failure)
+    const at = this.deps.now()
+    const reason = issueEnded ? 'issue ended' : 'expired'
+    if (end.mayHaveArrived) {
+      if (!moved(await this.deps.messages.markUnknownNoticed(scope, message.id, sessionId, notice)))
+        return
+      await this.emitTransition(
+        { ...message, deliveryStatus: 'unknown', deliveredTo: sessionId },
+        'message.unknown',
+        { reason, deliveryConfirmed: false },
+      )
+    } else {
+      if (!moved(await this.deps.messages.markDeadLetter(scope, message.id, at, undefined, notice)))
+        return
+      await this.emitTransition(
+        { ...message, deliveryStatus: 'failed', deadLetteredAt: at },
+        'message.dead_letter',
+        { reason, retryable: false, deliveryConfirmed: false },
+      )
+    }
+    if (notice) await this.emitTransition(notice, 'message.queued')
+    afterCommit(async () => {
+      await this.noticeStored(this.deps.writers.delivery, notice, { queuedEventStored: true })
+    }, 'message-mail-ended')
+  }
+
+  /**
    * The wake this delivery asked for did not happen (POD-1703).
    *
    * `queueText` accepts the row, requests a wake and answers `ok: true, queued`.
@@ -3583,13 +3716,19 @@ export class MessageDeliveryService {
             : await this.reachIssueInstead(message)
           const session =
             message.toKind === 'issue' ? 'the session it was handed to' : 'that session'
+          // Waited past the queued-row horizon for a session that is not running (POD-9031).
           if (failure.mayHaveArrived)
             return {
               outcome: 'may not have been delivered',
-              reason: `${session} ended before anything confirmed it arrived; whether it did cannot be known now`,
+              reason: `${session} ${failure.expired ? 'stopped' : 'ended'} before anything confirmed it arrived; whether it did cannot be known now`,
               action,
             }
-          return { reason: `${session} has ended`, action }
+          return {
+            reason: failure.expired
+              ? `${session} stopped and did not take it in time`
+              : `${session} has ended`,
+            action,
+          }
         }
         case 'issue-ended': {
           const issue = message.toId

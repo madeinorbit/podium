@@ -214,6 +214,9 @@ export interface AgentStateProvider {
     /** The account the session runs under (POD-6536): its home, env and
      *  folders. Never `homedir()`. */
     account: HarnessAccountScope
+    /** When this process was spawned (epoch ms); absent for a reattach to a running one. A
+     *  resumed turn left open before it died with the previous process (POD-9031). */
+    processStartedAtMs?: number
   }): Promise<ProviderAgentStateEvent[]>
 }
 

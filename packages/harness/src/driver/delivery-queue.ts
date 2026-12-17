@@ -95,6 +95,11 @@ export interface DeliveryJournal {
   /** A driver refusal proved that this attempt wrote nothing. */
   clear(rowId: string): void
   record(outcome: DeliveryOutcome): void
+  /**
+   * The server will never hand this row over again (POD-9031: its issue ended, or it expired),
+   * and has settled it from what {@link read} said: the record goes.
+   */
+  forget?(rowId: string): void
 }
 
 /** Disposable daemon delivery state. Admission belongs to the server; when to
@@ -824,6 +829,23 @@ export function withDeliveryQueue(
     return prior.outcome === 'delivered'
       ? { reason: 'busy', detail: 'the row was already delivered', tooLate: 'delivered' }
       : { reason: 'busy', detail: 'the row already settled as a failure', tooLate: 'failed' }
+  }
+  // WHAT THE QUEUE HOLDS (POD-9031), for the server's custody check: a row it handed over and this
+  // lacks was lost here (a dropped hand-over, a queue a restart replaced) and goes again.
+  handle.heldDeliveries = () => [...new Set([...rows.keys(), ...held.keys()])]
+  // A ROW THE SERVER RELEASED (POD-9031): it will never be handed over again and its message
+  // ends on the server. Taken out silently, with no `dropped` event that would race that end;
+  // too late once typing began.
+  handle.releaseDelivery = (id) => {
+    const row = rows.get(id)
+    if (row?.inFlight || held.has(id)) return 'typing'
+    row?.abort.abort()
+    rows.delete(id)
+    namedEarly.delete(id)
+    idsOf.delete(id)
+    unrecordedEarly.delete(id)
+    ceilingLogged.delete(id)
+    return 'released'
   }
   for (const method of ['stop', 'kill', 'hibernate'] as const) {
     if (!handle[method]) continue

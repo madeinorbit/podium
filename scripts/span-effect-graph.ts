@@ -950,6 +950,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the durable member-session facts of the issue through issueMemberRows in the API composition; no write or external publication.',
   },
+  'apps/server/src/modules/issues/service/types.ts#IssueDeps.endIssueMail': {
+    kind: 'contained',
+    why: "IssueSessionRows.endIssueMail ends the queued mail of the issue's stopped sessions in the close's or archive's transaction (POD-9031): queue rows deleted, `session.custody` release commands stored, messages failed or marked unknown with their sender notices stored; the notices' delivery waits for commit through afterCommit.",
+  },
+  'apps/server/src/modules/sessions/custody-command.ts#SessionMailEnds.stoppedSessions': {
+    kind: 'contained',
+    why: 'MessageDeliveryService.endMailOfStoppedSessions fails or marks unknown the waiting mail of stopped sessions through the supplied write scope and stores the sender notices; their delivery waits for commit through afterCommit (POD-9031).',
+  },
+  'apps/server/src/modules/sessions/custody-command.ts#SessionMailEnds.messages': {
+    kind: 'contained',
+    why: "MessageDeliveryService.endQueuedMessages ends the named rows' messages through the supplied write scope, as endMailOfStoppedSessions does; notice delivery waits for commit through afterCommit (POD-9031).",
+  },
   'apps/server/src/modules/issue-session-rows.ts#IssueSessionRowsDeps.failMessagesToRemovedSessions':
     {
       kind: 'contained',

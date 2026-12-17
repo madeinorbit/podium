@@ -29,6 +29,7 @@ import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
 import { transcriptContext } from './context-reads'
+import { askCustody, registerSessionCustodyHandlers } from './custody-command'
 import { SessionDaemonLifecycle } from './daemon-lifecycle'
 import { SessionDaemonProjection } from './daemon-projection'
 import {
@@ -545,6 +546,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
           { id: session.sessionId, machineId: session.machineId },
           row,
         ),
+      checkCustody: async (sessionId) => {
+        await askCustody(store, sessionId)
+      },
     },
     authorization: {
       authorizeAtDrain: (input) => life.authorizeQueuedInputAtApply(input),
@@ -772,6 +776,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     reject: (sessionId, row, reason) => inbox.rejectForDelivery(sessionId, row, reason),
     holding: (sessionId, credential) =>
       deps.credentialInputHeld?.(sessionId, credential as never) ?? false,
+  })
+  // A released row's machine answered (POD-9031): this process holds the message service.
+  registerSessionCustodyHandlers(store, {
+    ended: async (sessionId, messageId, end) =>
+      await deps.endHandedMessage?.(messageId, sessionId, end),
   })
   // A send to a parked session holds it resident while the send is handled
   // (POD-6160 D2f): the queue, the wake it asks for and the receipt read it.

@@ -234,6 +234,7 @@ import {
   retractTurnOnRows,
   sendTurnOnRows,
   type TurnRowParts,
+  withdrawReadTurnOnRows,
 } from './modules/sessions/turn-rows'
 import { type ShellImageUploads, shellImageUploads } from './modules/sessions/upload-submit'
 import { SettingsService } from './modules/settings/service'
@@ -1162,6 +1163,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     setSessionArchived: async (writer, sessionId, archived) => {
       await sessionColumns.setArchived(writer, sessionId, archived)
     },
+    // An archived issue's stopped sessions take no more mail (POD-9031).
+    endIssueMail: async (writer, issueId) => await issueSessionRows.endIssueMail(writer, issueId),
     clearSessionOffer: async (writer, sessionId) =>
       await sessionColumns.clearOffer(writer, sessionId),
     // A worktree the server created or removed (an issue start, a handoff import, POD-821) asks
@@ -1357,6 +1360,9 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           sessionId,
           sourceMessageId,
         ),
+      // A message read in the inbox takes its queued copy with it (POD-9031).
+      withdrawReadMessage: async (sessionId, sourceMessageId) =>
+        await withdrawReadTurnOnRows({ store, now }, sessionId, sourceMessageId),
       // The queue's rows, read in any process (POD-8372).
       queuedMessagePosition: async (sessionId, sourceMessageId) =>
         await queuedMessagePosition(store.sync, sessionId, sourceMessageId),
@@ -2052,6 +2058,15 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     now,
     failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
       await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
+    // The mail of an ended issue's stopped sessions (POD-9031).
+    endMailOfStoppedSessions: async (scope, sessionIds, end, leftToMachine, mayHaveArrived) =>
+      await messages.endMailOfStoppedSessions(
+        scope,
+        sessionIds,
+        end,
+        leftToMachine,
+        mayHaveArrived,
+      ),
     savedActivity: async (sessionId) =>
       (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
     arbitrate: (writer) => issueArbitration.wrap(writer),

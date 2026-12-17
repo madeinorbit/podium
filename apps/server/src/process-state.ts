@@ -648,6 +648,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "a store's access-stop handlers, reached only with that store",
   ),
   nothing(
+    `${S}modules/sessions/custody-command.ts`,
+    'handlers',
+    WEAK_STORE,
+    "a store's message ends for released rows, reached only with that store",
+  ),
+  nothing(
     `${S}modules/sessions/deliver-command.ts`,
     'handlers',
     WEAK_STORE,

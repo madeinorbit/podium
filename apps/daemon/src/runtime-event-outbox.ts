@@ -256,6 +256,9 @@ export function createRuntimeEventOutbox(
           // A failed write throws before anything is published: the queue observes the error.
           store.transaction(() => retainOutcome(sessionId, outcome))
         },
+        forget(rowId) {
+          store.transaction(() => store.deleteDeliveryRecord(sessionId, rowId))
+        },
       }
     },
     enqueue(event) {

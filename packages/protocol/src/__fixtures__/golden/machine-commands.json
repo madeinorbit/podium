@@ -2744,6 +2744,55 @@
       "encoded": "{\"ok\":true,\"effective\":\"immediate\",\"granted\":{\"model\":\"granted.model\",\"effort\":\"granted.effort\"}}"
     },
     {
+      "schema": "SessionCustodyCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\"}"
+    },
+    {
+      "schema": "SessionCustodyCommandBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "release": true,
+        "rowIds": ["rowIds[0]"],
+        "ending": "issue-ended",
+        "issueId": "issueId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"release\":true,\"rowIds\":[\"rowIds[0]\"],\"ending\":\"issue-ended\",\"issueId\":\"issueId\"}"
+    },
+    {
+      "schema": "SessionCustodyCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "held": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"held\":[]}"
+    },
+    {
+      "schema": "SessionCustodyCommandResult",
+      "variant": "full",
+      "wire": {
+        "held": ["held[0]"],
+        "started": ["started[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"held\":[\"held[0]\"],\"started\":[\"started[0]\"]}"
+    },
+    {
       "schema": "SessionDeliverCommandBody",
       "variant": "minimal",
       "wire": {
