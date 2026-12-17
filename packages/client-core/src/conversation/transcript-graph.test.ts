@@ -551,3 +551,42 @@ it('searches retained command text beyond the input preview in both graph and sn
   expect(f.graph.search('full-command-needle', 0).total).toBe(1)
   f.graph.dispose()
 })
+
+it("folds the agent's recorded thinking into the turn's work as one line 'Thought' (POD-9052)", () => {
+  const thought = (id: string, text = 'weighing it'): TranscriptItem => ({
+    id,
+    role: 'thinking',
+    text,
+    thinking: { visibility: text ? 'summary' : 'redacted' },
+  })
+  // Between calls: one run of work, never a message of its own.
+  const f = fixture([
+    user('ask'),
+    thought('t1'),
+    call('c1', 'use-1'),
+    thought('t2', ''),
+    call('c2', 'use-2'),
+    prose('answer'),
+  ])
+  expect(f.graph.structuralRows.map((row) => row.kind)).toEqual(['block', 'tools', 'block'])
+  const run = f.graph.run('t1')!
+  expect(run.count).toBe(4)
+  expect(run.toolCount).toBe(4)
+  expect(run.leadingNotes).toBe(0)
+  expect(run.title).toContain('Thought')
+  // A turn that only thought: still folded work, titled "Thought".
+  const g = fixture([user('ask'), thought('only'), prose('answer')])
+  expect(g.graph.structuralRows.map((row) => row.kind)).toEqual(['block', 'tools', 'block'])
+  expect(g.graph.run('only')?.title).toBe('Thought')
+  expect(g.graph.run('only')?.toolCount).toBe(1)
+  // Arriving live after the answer, a thought never joins or replaces it.
+  g.append(thought('late'))
+  expect(g.graph.structuralRows.map((row) => row.kind)).toEqual([
+    'block',
+    'tools',
+    'block',
+    'tools',
+  ])
+  f.graph.dispose()
+  g.graph.dispose()
+})

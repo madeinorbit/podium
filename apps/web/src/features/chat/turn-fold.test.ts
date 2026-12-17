@@ -170,3 +170,32 @@ it('absorbs churn time only into a fold that is the whole turn', () => {
   expect(part.folds[0]?.durationMs).toBe(2000)
   expect(foldLead({ durationMs: 41000, state: 'done', failed: true })).toBe('Failed after 41s')
 })
+
+it("folds the agent's recorded thinking as work, never as its words (POD-9052)", () => {
+  const thought = (id: string, ts = at(3)): TranscriptItem => ({
+    id,
+    role: 'thinking',
+    text: 'weighing it',
+    thinking: { visibility: 'summary' },
+    ts,
+  })
+  // A turn that only thought still has work to fold, keyed after its narration.
+  const only = turnFolds(rows([say('intro'), thought('t'), say('answer', true, at(9))]), prompt)
+  expect(only.folds.map((fold) => [fold.key, fold.state, fold.members])).toEqual([
+    ['intro:work', 'done', [1]],
+  ])
+  // Between calls it joins their run, and the answer stays outside.
+  const mixed = turnFolds(
+    rows([
+      say('intro'),
+      thought('t1', at(1)),
+      tool('cmd'),
+      thought('t2'),
+      say('answer', true, at(9)),
+    ]),
+    prompt,
+  )
+  expect(mixed.folds.map((fold) => fold.members)).toEqual([[1]])
+  expect(mixed.byMember.has(2)).toBe(false)
+  expect(mixed.folds[0]?.durationMs).toBe(7000)
+})

@@ -31,7 +31,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": true,
-        "subagentModel": true
+        "subagentModel": true,
+        "thinking": "summary"
       },
       "catalog": {
         "models": [
@@ -111,7 +112,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": false,
-        "subagentModel": false
+        "subagentModel": false,
+        "thinking": "summary"
       },
       "catalog": {
         "models": [
@@ -225,7 +227,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": false,
-        "subagentModel": false
+        "subagentModel": false,
+        "thinking": "summary"
       },
       "catalog": {
         "models": [
@@ -272,7 +275,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": false,
-        "subagentModel": false
+        "subagentModel": false,
+        "thinking": "summary"
       },
       "catalog": {
         "models": [
@@ -346,7 +350,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": false,
         "effort": true,
         "systemPrompt": false,
-        "subagentModel": false
+        "subagentModel": false,
+        "thinking": "none"
       },
       "catalog": {
         "models": [
@@ -396,7 +401,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": true,
-        "subagentModel": false
+        "subagentModel": false,
+        "thinking": "full"
       },
       "catalog": {
         "models": [],
@@ -459,7 +465,8 @@ export const GENERATED_BUNDLED_DESCRIPTORS: HarnessDescriptorWire[] =
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": false,
-        "subagentModel": false
+        "subagentModel": false,
+        "thinking": "none"
       },
       "catalog": {
         "models": [],

@@ -432,3 +432,41 @@ it('keeps the selected work-run child anchored while earlier Find matches arrive
   })
   graph.dispose()
 })
+
+it("shows the agent's recorded thinking as one line 'Thought' inside the work run (POD-9052)", () => {
+  const items: TranscriptItem[] = [
+    { id: 'ask', role: 'user', text: 'fix the guard' },
+    {
+      id: 'thought',
+      role: 'thinking',
+      text: 'THE-HIDDEN-REASONING',
+      thinking: { visibility: 'summary' },
+    },
+    { id: 'call', role: 'tool', text: '', toolName: 'Bash', toolUseId: 'use', toolInput: 'ls' },
+    { id: 'answer', role: 'assistant', text: 'Fixed.', answer: true },
+  ]
+  const graph = new TranscriptGraph(items)
+  const rank = new Map(items.map((item, at) => [item.id, at]))
+  const presentation = new MobileConversationPresentation(
+    graph,
+    shapeMobileChatRow,
+    (id) => rank.get(id) ?? -1,
+  )
+  render(
+    <TranscriptList
+      presentation={presentation}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />,
+  )
+  // Folded: the thought is part of the work, not a message.
+  expect(screen.queryByText('THE-HIDDEN-REASONING')).toBeNull()
+  expect(screen.queryByTestId('thought-row')).toBeNull()
+  fireEvent.click(screen.getByLabelText(/^Expand work run:/))
+  const line = screen.getByTestId('thought-row')
+  expect(line.textContent).toBe('Thought')
+  expect(screen.queryByText('THE-HIDDEN-REASONING')).toBeNull()
+  expect(screen.getByText('Fixed.')).toBeTruthy()
+  graph.dispose()
+})

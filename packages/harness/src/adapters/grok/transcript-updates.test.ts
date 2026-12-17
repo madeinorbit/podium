@@ -261,13 +261,16 @@ describe('which Grok reply is the answer (POD-4936)', () => {
       ['Let me look at the file.', undefined],
       ['Fixed: the guard was inverted.', true],
     ])
-    // Re-marked in place: same row, same id and cursor, nothing added.
+    // Re-marked in place: same row, same id and cursor, nothing added. The
+    // thoughts are their own items (POD-9052); one after the answer leaves it marked.
     expect(items.map((item) => item.role)).toEqual([
       'user',
       'assistant',
       'tool',
       'tool',
+      'thinking',
       'assistant',
+      'thinking',
     ])
   })
 

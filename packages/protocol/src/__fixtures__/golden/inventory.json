@@ -100,12 +100,13 @@
         "argvPrompt": true,
         "effort": true,
         "systemPrompt": true,
-        "subagentModel": true
+        "subagentModel": true,
+        "thinking": "thinking"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"argvPrompt\":true,\"effort\":true,\"systemPrompt\":true,\"subagentModel\":true}"
+      "encoded": "{\"argvPrompt\":true,\"effort\":true,\"systemPrompt\":true,\"subagentModel\":true,\"thinking\":\"thinking\"}"
     },
     {
       "schema": "HarnessDescriptorCatalogWire",
@@ -287,7 +288,8 @@
           "argvPrompt": true,
           "effort": true,
           "systemPrompt": true,
-          "subagentModel": true
+          "subagentModel": true,
+          "thinking": "capabilities.thinking"
         },
         "catalog": {
           "models": [
@@ -334,7 +336,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"schemaVersion\":1,\"kind\":\"kind\",\"provider\":\"provider\",\"label\":\"label\",\"shortLabel\":\"shortLabel\",\"mark\":\"mark\",\"icon\":{\"id\":\"icon.id\",\"viewBox\":\"icon.viewBox\",\"d\":\"icon.d\"},\"brand\":{\"bg\":\"brand.bg\",\"fg\":\"brand.fg\"},\"capabilities\":{\"argvPrompt\":true,\"effort\":true,\"systemPrompt\":true,\"subagentModel\":true},\"catalog\":{\"models\":[{\"value\":\"catalog.models[0].value\",\"label\":\"catalog.models[0].label\",\"efforts\":[\"catalog.models[0].efforts[0]\"]}],\"efforts\":[\"catalog.efforts[0]\"],\"liveMerge\":\"catalog.liveMerge\"},\"login\":{\"command\":\"login.command\",\"installHint\":\"login.installHint\",\"signedOutHint\":\"login.signedOutHint\"},\"defaults\":{\"model\":\"defaults.model\",\"effort\":\"defaults.effort\",\"panelMode\":\"defaults.panelMode\"},\"available\":{\"installed\":true,\"loggedIn\":true},\"sections\":[{\"section\":\"sections[0].section\",\"supported\":true}],\"accepts\":[{\"type\":\"accepts[0].type\",\"deliver\":{\"kind\":\"accepts[0].deliver.kind\",\"variable\":\"accepts[0].deliver.variable\"},\"drivers\":[\"accepts[0].drivers[0]\"]}]}"
+      "encoded": "{\"schemaVersion\":1,\"kind\":\"kind\",\"provider\":\"provider\",\"label\":\"label\",\"shortLabel\":\"shortLabel\",\"mark\":\"mark\",\"icon\":{\"id\":\"icon.id\",\"viewBox\":\"icon.viewBox\",\"d\":\"icon.d\"},\"brand\":{\"bg\":\"brand.bg\",\"fg\":\"brand.fg\"},\"capabilities\":{\"argvPrompt\":true,\"effort\":true,\"systemPrompt\":true,\"subagentModel\":true,\"thinking\":\"capabilities.thinking\"},\"catalog\":{\"models\":[{\"value\":\"catalog.models[0].value\",\"label\":\"catalog.models[0].label\",\"efforts\":[\"catalog.models[0].efforts[0]\"]}],\"efforts\":[\"catalog.efforts[0]\"],\"liveMerge\":\"catalog.liveMerge\"},\"login\":{\"command\":\"login.command\",\"installHint\":\"login.installHint\",\"signedOutHint\":\"login.signedOutHint\"},\"defaults\":{\"model\":\"defaults.model\",\"effort\":\"defaults.effort\",\"panelMode\":\"defaults.panelMode\"},\"available\":{\"installed\":true,\"loggedIn\":true},\"sections\":[{\"section\":\"sections[0].section\",\"supported\":true}],\"accepts\":[{\"type\":\"accepts[0].type\",\"deliver\":{\"kind\":\"accepts[0].deliver.kind\",\"variable\":\"accepts[0].deliver.variable\"},\"drivers\":[\"accepts[0].drivers[0]\"]}]}"
     },
     {
       "schema": "MachineHarnessDescriptorsReport",
@@ -372,7 +374,8 @@
               "argvPrompt": true,
               "effort": true,
               "systemPrompt": true,
-              "subagentModel": true
+              "subagentModel": true,
+              "thinking": "descriptors[0].capabilities.thinking"
             },
             "catalog": {
               "models": [
@@ -421,7 +424,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"descriptors\":[{\"schemaVersion\":1,\"kind\":\"descriptors[0].kind\",\"provider\":\"descriptors[0].provider\",\"label\":\"descriptors[0].label\",\"shortLabel\":\"descriptors[0].shortLabel\",\"mark\":\"descriptors[0].mark\",\"icon\":{\"id\":\"descriptors[0].icon.id\",\"viewBox\":\"descriptors[0].icon.viewBox\",\"d\":\"descriptors[0].icon.d\"},\"brand\":{\"bg\":\"descriptors[0].brand.bg\",\"fg\":\"descriptors[0].brand.fg\"},\"capabilities\":{\"argvPrompt\":true,\"effort\":true,\"systemPrompt\":true,\"subagentModel\":true},\"catalog\":{\"models\":[{\"value\":\"descriptors[0].catalog.models[0].value\",\"label\":\"descriptors[0].catalog.models[0].label\",\"efforts\":[\"descriptors[0].catalog.models[0].efforts[0]\"]}],\"efforts\":[\"descriptors[0].catalog.efforts[0]\"],\"liveMerge\":\"descriptors[0].catalog.liveMerge\"},\"login\":{\"command\":\"descriptors[0].login.command\",\"installHint\":\"descriptors[0].login.installHint\",\"signedOutHint\":\"descriptors[0].login.signedOutHint\"},\"defaults\":{\"model\":\"descriptors[0].defaults.model\",\"effort\":\"descriptors[0].defaults.effort\",\"panelMode\":\"descriptors[0].defaults.panelMode\"},\"available\":{\"installed\":true,\"loggedIn\":true},\"sections\":[{\"section\":\"descriptors[0].sections[0].section\",\"supported\":true}],\"accepts\":[{\"type\":\"descriptors[0].accepts[0].type\",\"deliver\":{\"kind\":\"descriptors[0].accepts[0].deliver.kind\",\"variable\":\"descriptors[0].accepts[0].deliver.variable\"},\"drivers\":[\"descriptors[0].accepts[0].drivers[0]\"]}]}]}"
+      "encoded": "{\"descriptors\":[{\"schemaVersion\":1,\"kind\":\"descriptors[0].kind\",\"provider\":\"descriptors[0].provider\",\"label\":\"descriptors[0].label\",\"shortLabel\":\"descriptors[0].shortLabel\",\"mark\":\"descriptors[0].mark\",\"icon\":{\"id\":\"descriptors[0].icon.id\",\"viewBox\":\"descriptors[0].icon.viewBox\",\"d\":\"descriptors[0].icon.d\"},\"brand\":{\"bg\":\"descriptors[0].brand.bg\",\"fg\":\"descriptors[0].brand.fg\"},\"capabilities\":{\"argvPrompt\":true,\"effort\":true,\"systemPrompt\":true,\"subagentModel\":true,\"thinking\":\"descriptors[0].capabilities.thinking\"},\"catalog\":{\"models\":[{\"value\":\"descriptors[0].catalog.models[0].value\",\"label\":\"descriptors[0].catalog.models[0].label\",\"efforts\":[\"descriptors[0].catalog.models[0].efforts[0]\"]}],\"efforts\":[\"descriptors[0].catalog.efforts[0]\"],\"liveMerge\":\"descriptors[0].catalog.liveMerge\"},\"login\":{\"command\":\"descriptors[0].login.command\",\"installHint\":\"descriptors[0].login.installHint\",\"signedOutHint\":\"descriptors[0].login.signedOutHint\"},\"defaults\":{\"model\":\"descriptors[0].defaults.model\",\"effort\":\"descriptors[0].defaults.effort\",\"panelMode\":\"descriptors[0].defaults.panelMode\"},\"available\":{\"installed\":true,\"loggedIn\":true},\"sections\":[{\"section\":\"descriptors[0].sections[0].section\",\"supported\":true}],\"accepts\":[{\"type\":\"descriptors[0].accepts[0].type\",\"deliver\":{\"kind\":\"descriptors[0].accepts[0].deliver.kind\",\"variable\":\"descriptors[0].accepts[0].deliver.variable\"},\"drivers\":[\"descriptors[0].accepts[0].drivers[0]\"]}]}]}"
     },
     {
       "schema": "MachineModelsReport",

@@ -757,3 +757,27 @@ it('retains an open execution and keyboard focus when its native batch gains ano
   expect(document.activeElement).toBe(heading)
   expect(host.querySelectorAll('.execution-batch')).toHaveLength(1)
 })
+
+it("shows the agent's recorded thinking as one line 'Thought' inside the work (POD-9052)", () => {
+  const items: TranscriptItem[] = [
+    {
+      id: 't',
+      role: 'thinking',
+      text: 'THE-HIDDEN-REASONING',
+      thinking: { visibility: 'summary' },
+    },
+    call({ id: 'a', toolUseId: 'a' }),
+  ]
+  const graph = new TranscriptGraph(items)
+  const row = graph.structuralRow('t')!
+  if (row.kind !== 'tools') throw new Error('expected the thought inside the tools row')
+  mount(row, false, undefined, graph.run('t'))
+  expect(host.textContent).not.toContain('THE-HIDDEN-REASONING')
+  act(() => host.querySelector<HTMLButtonElement>('.work-line-row')!.click())
+  const line = host.querySelector('[data-testid="thought-line"]')
+  expect(line?.textContent).toBe('Thought')
+  expect(host.textContent).not.toContain('THE-HIDDEN-REASONING')
+  // Never drawn as an assistant message.
+  expect(host.querySelector('[data-role="assistant"]')).toBeNull()
+  graph.dispose()
+})

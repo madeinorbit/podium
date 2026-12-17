@@ -456,7 +456,8 @@ class TurnRowFacts {
     if (this.row.kind !== 'tools') return this.row.block.item.ts
     return (
       this.presentation.run(rowIdentity(this.row))?.firstTool?.item.ts ??
-      this.row.blocks.find((block) => block.item.role === 'tool')?.item.ts
+      this.row.blocks.find((block) => block.item.role === 'tool')?.item.ts ??
+      this.row.blocks[0]?.item.ts
     )
   }
 }

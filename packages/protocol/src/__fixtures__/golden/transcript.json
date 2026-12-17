@@ -111,7 +111,11 @@
               "idle": true,
               "notice": "items[0].compaction.notice"
             },
-            "durationMs": 1
+            "durationMs": 1,
+            "thinking": {
+              "visibility": "full",
+              "endTs": "items[0].thinking.endTs"
+            }
           }
         ],
         "tail": "tail",
@@ -120,7 +124,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"user\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"file-edit\",\"edit\":{\"kind\":\"file-edit\",\"path\":\"items[0].toolEffects[0].edit.path\",\"mode\":\"replace\",\"hunks\":[{\"path\":\"items[0].toolEffects[0].edit.hunks[0].path\",\"oldText\":\"items[0].toolEffects[0].edit.hunks[0].oldText\",\"newText\":\"items[0].toolEffects[0].edit.hunks[0].newText\"}],\"patch\":\"items[0].toolEffects[0].edit.patch\",\"added\":1,\"removed\":1,\"changedFileCount\":1,\"moreFiles\":1,\"unavailable\":true,\"truncated\":true},\"userModified\":true}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"message\"},\"tags\":[{\"kind\":\"image\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"recap\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":1,\"postTokens\":1,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":1}],\"tail\":\"tail\",\"reset\":true}"
+      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"user\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"file-edit\",\"edit\":{\"kind\":\"file-edit\",\"path\":\"items[0].toolEffects[0].edit.path\",\"mode\":\"replace\",\"hunks\":[{\"path\":\"items[0].toolEffects[0].edit.hunks[0].path\",\"oldText\":\"items[0].toolEffects[0].edit.hunks[0].oldText\",\"newText\":\"items[0].toolEffects[0].edit.hunks[0].newText\"}],\"patch\":\"items[0].toolEffects[0].edit.patch\",\"added\":1,\"removed\":1,\"changedFileCount\":1,\"moreFiles\":1,\"unavailable\":true,\"truncated\":true},\"userModified\":true}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"message\"},\"tags\":[{\"kind\":\"image\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"recap\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":1,\"postTokens\":1,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":1,\"thinking\":{\"visibility\":\"full\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\",\"reset\":true}"
     },
     {
       "schema": "TranscriptDeltaMessage",
@@ -209,7 +213,11 @@
               "idle": false,
               "notice": "items[0].compaction.notice"
             },
-            "durationMs": 2
+            "durationMs": 2,
+            "thinking": {
+              "visibility": "summary",
+              "endTs": "items[0].thinking.endTs"
+            }
           }
         ],
         "tail": "tail",
@@ -218,7 +226,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"items[0].toolEffects[0].operation.commit.sha\",\"kind\":\"items[0].toolEffects[0].operation.commit.kind\",\"branch\":\"items[0].toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"items[0].toolEffects[0].operation.branch.ref\",\"action\":\"items[0].toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":2}],\"tail\":\"tail\",\"reset\":false}"
+      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"items[0].toolEffects[0].operation.commit.sha\",\"kind\":\"items[0].toolEffects[0].operation.commit.kind\",\"branch\":\"items[0].toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"items[0].toolEffects[0].operation.branch.ref\",\"action\":\"items[0].toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":2,\"thinking\":{\"visibility\":\"summary\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\",\"reset\":false}"
     },
     {
       "schema": "TranscriptDeltaMessage",
@@ -297,7 +305,11 @@
               "idle": true,
               "notice": "items[0].compaction.notice"
             },
-            "durationMs": 3
+            "durationMs": 3,
+            "thinking": {
+              "visibility": "redacted",
+              "endTs": "items[0].thinking.endTs"
+            }
           }
         ],
         "tail": "tail",
@@ -306,7 +318,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"items[0].toolEffects[0].taskId\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":3}],\"tail\":\"tail\",\"reset\":true}"
+      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"items[0].toolEffects[0].taskId\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\",\"reset\":true}"
     },
     {
       "schema": "TranscriptDeltaMessage",
@@ -387,7 +399,11 @@
               "idle": false,
               "notice": "items[0].compaction.notice"
             },
-            "durationMs": 4
+            "durationMs": 4,
+            "thinking": {
+              "visibility": "redacted",
+              "endTs": "items[0].thinking.endTs"
+            }
           }
         ],
         "tail": "tail",
@@ -396,7 +412,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"items[0].toolEffects[0].interpretation\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":4}],\"tail\":\"tail\",\"reset\":false}"
+      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"items[0].toolEffects[0].interpretation\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\",\"reset\":false}"
     },
     {
       "schema": "TranscriptDeltaMessage",
@@ -409,7 +425,7 @@
             "id": "items[0].id",
             "streamId": "items[0].streamId",
             "cursor": "items[0].cursor",
-            "role": "system",
+            "role": "thinking",
             "promptEntry": true,
             "harnessRef": [
               {
@@ -475,7 +491,11 @@
               "idle": true,
               "notice": "items[0].compaction.notice"
             },
-            "durationMs": 5
+            "durationMs": 5,
+            "thinking": {
+              "visibility": "redacted",
+              "endTs": "items[0].thinking.endTs"
+            }
           }
         ],
         "tail": "tail",
@@ -484,7 +504,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"system\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].toolEffects[0].key\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":5}],\"tail\":\"tail\",\"reset\":true}"
+      "encoded": "{\"type\":\"transcriptDelta\",\"sessionId\":\"sessionId\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].toolEffects[0].key\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\",\"reset\":true}"
     },
     {
       "schema": "TranscriptSubscribeMessage",
@@ -647,13 +667,17 @@
             "idle": false,
             "notice": "item.compaction.notice"
           },
-          "durationMs": 2
+          "durationMs": 2,
+          "thinking": {
+            "visibility": "summary",
+            "endTs": "item.thinking.endTs"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"item.toolEffects[0].operation.commit.sha\",\"kind\":\"item.toolEffects[0].operation.commit.kind\",\"branch\":\"item.toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"item.toolEffects[0].operation.branch.ref\",\"action\":\"item.toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"item.compaction.notice\"},\"durationMs\":2}}"
+      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"item.toolEffects[0].operation.commit.sha\",\"kind\":\"item.toolEffects[0].operation.commit.kind\",\"branch\":\"item.toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"item.toolEffects[0].operation.branch.ref\",\"action\":\"item.toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"item.compaction.notice\"},\"durationMs\":2,\"thinking\":{\"visibility\":\"summary\",\"endTs\":\"item.thinking.endTs\"}}}"
     },
     {
       "schema": "TurnPreviewItem",
@@ -731,13 +755,17 @@
             "idle": true,
             "notice": "item.compaction.notice"
           },
-          "durationMs": 3
+          "durationMs": 3,
+          "thinking": {
+            "visibility": "redacted",
+            "endTs": "item.thinking.endTs"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"item.toolEffects[0].taskId\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"item.compaction.notice\"},\"durationMs\":3}}"
+      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"item.toolEffects[0].taskId\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"item.compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"item.thinking.endTs\"}}}"
     },
     {
       "schema": "TurnPreviewItem",
@@ -817,13 +845,17 @@
             "idle": false,
             "notice": "item.compaction.notice"
           },
-          "durationMs": 4
+          "durationMs": 4,
+          "thinking": {
+            "visibility": "redacted",
+            "endTs": "item.thinking.endTs"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"item.toolEffects[0].interpretation\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"item.compaction.notice\"},\"durationMs\":4}}"
+      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"item.toolEffects[0].interpretation\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"item.compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"item.thinking.endTs\"}}}"
     },
     {
       "schema": "TurnPreviewItem",
@@ -835,7 +867,7 @@
           "id": "item.id",
           "streamId": "item.streamId",
           "cursor": "item.cursor",
-          "role": "system",
+          "role": "thinking",
           "promptEntry": true,
           "harnessRef": [
             {
@@ -901,13 +933,17 @@
             "idle": true,
             "notice": "item.compaction.notice"
           },
-          "durationMs": 5
+          "durationMs": 5,
+          "thinking": {
+            "visibility": "redacted",
+            "endTs": "item.thinking.endTs"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"system\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"item.toolEffects[0].key\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"item.compaction.notice\"},\"durationMs\":5}}"
+      "encoded": "{\"kind\":\"running\",\"itemId\":\"itemId\",\"item\":{\"id\":\"item.id\",\"streamId\":\"item.streamId\",\"cursor\":\"item.cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"item.harnessRef[0].kind\",\"id\":\"item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"item.ts\",\"text\":\"item.text\",\"toolName\":\"item.toolName\",\"toolInput\":\"item.toolInput\",\"toolTitle\":\"item.toolTitle\",\"toolInputJson\":\"item.toolInputJson\",\"toolResult\":\"item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"item.toolEffects[0].key\"}],\"toolUseId\":\"item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"item.toolExecution.inputs[0].toolName\",\"text\":\"item.toolExecution.inputs[0].text\",\"description\":\"item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"item.tags[0].label\"}],\"toolPaths\":[\"item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"item.summarizes[0]\"],\"compaction\":{\"trigger\":\"item.compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"item.compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"item.thinking.endTs\"}}}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1038,7 +1074,11 @@
                 "idle": false,
                 "notice": "items[0].item.compaction.notice"
               },
-              "durationMs": 2
+              "durationMs": 2,
+              "thinking": {
+                "visibility": "summary",
+                "endTs": "items[0].item.thinking.endTs"
+              }
             }
           }
         ],
@@ -1047,7 +1087,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":2,\"seq\":2,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"items[0].item.toolEffects[0].operation.commit.sha\",\"kind\":\"items[0].item.toolEffects[0].operation.commit.kind\",\"branch\":\"items[0].item.toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"items[0].item.toolEffects[0].operation.branch.ref\",\"action\":\"items[0].item.toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":2}}],\"done\":false}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":2,\"seq\":2,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"items[0].item.toolEffects[0].operation.commit.sha\",\"kind\":\"items[0].item.toolEffects[0].operation.commit.kind\",\"branch\":\"items[0].item.toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"items[0].item.toolEffects[0].operation.branch.ref\",\"action\":\"items[0].item.toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":2,\"thinking\":{\"visibility\":\"summary\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":false}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1131,7 +1171,11 @@
                 "idle": true,
                 "notice": "items[0].item.compaction.notice"
               },
-              "durationMs": 3
+              "durationMs": 3,
+              "thinking": {
+                "visibility": "redacted",
+                "endTs": "items[0].item.thinking.endTs"
+              }
             }
           }
         ],
@@ -1140,7 +1184,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":3,\"seq\":3,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"items[0].item.toolEffects[0].taskId\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":3}}],\"done\":true}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":3,\"seq\":3,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"items[0].item.toolEffects[0].taskId\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":true}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1226,7 +1270,11 @@
                 "idle": false,
                 "notice": "items[0].item.compaction.notice"
               },
-              "durationMs": 4
+              "durationMs": 4,
+              "thinking": {
+                "visibility": "redacted",
+                "endTs": "items[0].item.thinking.endTs"
+              }
             }
           }
         ],
@@ -1235,7 +1283,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":4,\"seq\":4,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"items[0].item.toolEffects[0].interpretation\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":4}}],\"done\":false}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":4,\"seq\":4,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"items[0].item.toolEffects[0].interpretation\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":false}"
     },
     {
       "schema": "TurnPreviewMessage",
@@ -1253,7 +1301,7 @@
               "id": "items[0].item.id",
               "streamId": "items[0].item.streamId",
               "cursor": "items[0].item.cursor",
-              "role": "system",
+              "role": "thinking",
               "promptEntry": true,
               "harnessRef": [
                 {
@@ -1319,7 +1367,11 @@
                 "idle": true,
                 "notice": "items[0].item.compaction.notice"
               },
-              "durationMs": 5
+              "durationMs": 5,
+              "thinking": {
+                "visibility": "redacted",
+                "endTs": "items[0].item.thinking.endTs"
+              }
             }
           }
         ],
@@ -1328,7 +1380,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":5,\"seq\":5,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"system\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].item.toolEffects[0].key\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":5}}],\"done\":true}"
+      "encoded": "{\"type\":\"turnPreview\",\"sessionId\":\"sessionId\",\"turnEpoch\":5,\"seq\":5,\"items\":[{\"kind\":\"running\",\"itemId\":\"items[0].itemId\",\"item\":{\"id\":\"items[0].item.id\",\"streamId\":\"items[0].item.streamId\",\"cursor\":\"items[0].item.cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].item.harnessRef[0].kind\",\"id\":\"items[0].item.harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].item.ts\",\"text\":\"items[0].item.text\",\"toolName\":\"items[0].item.toolName\",\"toolInput\":\"items[0].item.toolInput\",\"toolTitle\":\"items[0].item.toolTitle\",\"toolInputJson\":\"items[0].item.toolInputJson\",\"toolResult\":\"items[0].item.toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].item.toolEffects[0].key\"}],\"toolUseId\":\"items[0].item.toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].item.toolExecution.inputs[0].toolName\",\"text\":\"items[0].item.toolExecution.inputs[0].text\",\"description\":\"items[0].item.toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].item.toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].item.toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].item.tags[0].label\"}],\"toolPaths\":[\"items[0].item.toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].item.summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].item.compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].item.compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].item.thinking.endTs\"}}}],\"done\":true}"
     }
   ]
 }

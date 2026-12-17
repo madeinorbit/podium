@@ -411,6 +411,24 @@ describe('latest handoff pair (POD-5652)', () => {
       ],
     },
     {
+      // POD-9052: recorded thinking around the reply is not the answer.
+      name: 'thinking around the answer',
+      items: [
+        row('prompt', 'user', 1, { text: 'new' }),
+        row('t1', 'thinking', 2, { text: 'plan', thinking: { visibility: 'summary' } }),
+        row('answer', 'assistant', 3, { text: 'done', answer: true }),
+        row('t2', 'thinking', 4, { text: 'after', thinking: { visibility: 'summary' } }),
+      ],
+    },
+    {
+      name: 'thinking after an unmarked reply',
+      items: [
+        row('prompt', 'user', 1, { text: 'new' }),
+        row('reply', 'assistant', 2, { text: 'done' }),
+        row('t1', 'thinking', 3, { text: '', thinking: { visibility: 'redacted' } }),
+      ],
+    },
+    {
       name: 'no prompt',
       items: [
         row('a1', 'assistant', 1, { text: 'one' }),
@@ -455,6 +473,30 @@ describe('latest handoff pair (POD-5652)', () => {
       }
     })
   }
+
+  it('pairs the same prompt and answer with and without recorded thinking (POD-9052)', async () => {
+    const plain = [
+      row('prompt', 'user', 1, { text: 'new' }),
+      row('reply', 'assistant', 3, { text: 'done' }),
+    ]
+    const thinking = [
+      plain[0]!,
+      row('t1', 'thinking', 2, { text: 'plan', thinking: { visibility: 'summary' } }),
+      plain[1]!,
+      row('t2', 'thinking', 4, { text: '', thinking: { visibility: 'redacted' } }),
+    ]
+    const ids = async (items: TranscriptItem[]) => {
+      const f = await fixture(items.map((item) => ({ ...item })))
+      try {
+        const pair = f.controller.latestHandoffPair
+        return [pair?.prompt.item.id, pair?.answer?.item.id]
+      } finally {
+        f.controller.dispose()
+      }
+    }
+    expect(await ids(thinking)).toEqual(await ids(plain))
+    expect(await ids(plain)).toEqual(['prompt', 'reply'])
+  })
 
   it('ignores interrupts and blanks, and keeps the pair reference quiet on unrelated frames', async () => {
     const f = await fixture([

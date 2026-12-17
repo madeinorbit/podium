@@ -336,7 +336,7 @@ function isEnoent(err: unknown): boolean {
  *  Items arrive with the Store's identity stamp — the same ids the lake and live
  *  reads return — and unparseable lines were already skipped but consumed inside
  *  the Store's range read, so the byte cursor advances past them exactly once. */
-function toMessageRows(
+export function toMessageRows(
   items: TranscriptItem[],
 ): { content: string; itemUuid?: string; ts?: string }[] {
   const rows: { content: string; itemUuid?: string; ts?: string }[] = []
