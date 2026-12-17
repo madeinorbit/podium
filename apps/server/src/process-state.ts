@@ -495,6 +495,19 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'write counts and durations per workspace; at most the live limit, and a drop forgets its workspace',
     { perWorkspace: true },
   ),
+  // --- Workspace package (POD-9039): schema facts ---
+  nothing(
+    `${S}store/workspace-package.ts`,
+    'pgTables',
+    'table name',
+    'the Postgres table objects of the schema modules, by name',
+  ),
+  nothing(
+    `${S}store/workspace-package.ts`,
+    'plans',
+    'table name',
+    'the column plan of a carried table, from the schema',
+  ),
   // --- Sync capture: schema facts ---
   nothing(
     `${S}sync/capture-columns.ts`,
