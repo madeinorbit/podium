@@ -629,6 +629,8 @@ export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
   'vault.rewrap': "the importer wraps the vault key with this server's current key itself",
   'workspace.purge': 'a deleting workspace is never exported',
   'workspace.purge-blobs': 'a deleting workspace is never exported',
+  'workspace-import.run':
+    'an install row of the hosted service, about an import into it; an imported workspace is open and has none',
   'operations.cleanup':
     "retries the cleanup of a cancelled update or server move of the SOURCE server's host, meaningless on another server",
   'limits.expire':

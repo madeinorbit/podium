@@ -8,6 +8,9 @@ export const MAX_REQUEST_BODY_BYTES = 10 * MIB + MIB
 
 export function bodyLimit(path: string): number {
   if (path.startsWith('/sync/') || path === '/bootstrap') return 8 * MIB
+  // A hosted import's part (at most 16 MiB) and its manifest (POD-9040, workspace-import/routes.ts).
+  if (path.startsWith('/import/v1/parts/')) return 16 * MIB
+  if (path === '/import/v1/begin') return 33 * MIB
   // Only a dedicated upload may use the higher limit. A mixed tRPC batch
   // must not turn every other procedure into an upload route.
   if (

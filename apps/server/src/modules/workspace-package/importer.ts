@@ -106,6 +106,24 @@ export interface ImportOptions {
   /** The workspace's vault data key, handed over beside the package; null when it has none. */
   readonly vaultKey: Buffer | null
   readonly accounts?: AccountBinding
+  /**
+   * The workspace id to import as; the manifest's by default. A move to the hosted service
+   * imports a self-hosted package (`local`) as the id the import grant names (POD-9040). Rows
+   * never carry their workspace id, so nothing else changes.
+   */
+  readonly workspaceId?: WorkspaceId
+  /**
+   * Columns the caller resets, by table, as {@link RESET_COLUMNS} does: the value written (and
+   * verified) in place of the source's. A move to the hosted service drops the source's own
+   * login ids and machine presence this way (POD-9040).
+   */
+  readonly resetColumns?: Readonly<Record<string, Readonly<Record<string, Carried>>>>
+  /**
+   * Called once every part is in, before finish verifies and opens the workspace, outside any
+   * transaction; a throw stops the import there, `importing` still set, resumable (POD-9040: the
+   * hosted import checks its mover and plan here, and closes the door on an abort).
+   */
+  readonly beforeFinish?: (workspaceId: WorkspaceId) => Promise<void>
   /** Who imports, for the lifecycle history. */
   readonly by?: string
   /** `full` reads every part before beginning (the default); `sizes` checks only presence. */
@@ -232,8 +250,11 @@ async function checkParts(
       await readPart(reader, entry)
       continue
     }
-    const bytes = await reader.readPart(entry.index)
-    if (bytes === undefined) {
+    const present =
+      reader.hasPart !== undefined
+        ? await reader.hasPart(entry.index)
+        : (await reader.readPart(entry.index)) !== undefined
+    if (!present) {
       throw new WorkspacePackageRefusal(
         'part-missing',
         `part ${entry.index} of the package is missing`,
@@ -274,7 +295,7 @@ class Import {
     readonly manifest: PackageManifest,
     readonly digest: string,
   ) {
-    this.workspaceId = manifest.workspaceId as WorkspaceId
+    this.workspaceId = options.workspaceId ?? (manifest.workspaceId as WorkspaceId)
     this.now = options.now ?? Date.now
     this.by = options.by ?? 'workspace-package'
   }
@@ -426,6 +447,11 @@ class Import {
     }
     for (const [column, value] of Object.entries(RESET_COLUMNS[table] ?? {}))
       out[at(column)] = value
+    for (const [column, value] of Object.entries(this.options.resetColumns?.[table] ?? {})) {
+      const i = at(column)
+      if (i < 0) throw new Error(`workspace package: ${table} has no column ${column} to reset`)
+      out[i] = value
+    }
     const accounts = this.options.accounts
     if (accounts !== undefined && table === 'identity_membership') {
       const i = at('account_id')
@@ -754,17 +780,18 @@ async function digestStored(
 export async function importPackage(options: ImportOptions): Promise<ImportResult> {
   const { manifest, digest } = await readManifest(options.reader)
   const run = new Import(options, manifest, digest)
+  const target = run.workspaceId
   options.progress?.({ phase: 'check', part: 0, parts: manifest.parts.length, rows: 0, bytes: 0 })
   checkVaultKey(manifest, options.vaultKey)
   // An import of this package in progress resumes; check only the parts still to come.
-  const state = await options.database.workspaceLifecycle.stateOf(run.workspaceId)
+  const state = await options.database.workspaceLifecycle.stateOf(target)
   let from = 0
   if (state.exists && state.suspensions.some((s) => s.kind === 'importing')) {
-    from = await resumePoint(options.database, run.workspaceId, digest)
-  } else if (state.exists || (await options.database.readWorkspaceFeedIdentity(run.workspaceId))) {
+    from = await resumePoint(options.database, target, digest)
+  } else if (state.exists || (await options.database.readWorkspaceFeedIdentity(target))) {
     throw new WorkspacePackageRefusal(
       'workspace-exists',
-      `workspace ${run.workspaceId} already exists on this server and is not being imported`,
+      `workspace ${target} already exists on this server and is not being imported`,
     )
   }
   await checkParts(options.reader, manifest, options.check ?? 'full', from)
@@ -777,7 +804,9 @@ export async function importPackage(options: ImportOptions): Promise<ImportResul
     }
     throw error
   }
-  return await run.finish(await run.parts(begun))
+  const parted = await run.parts(begun)
+  await options.beforeFinish?.(run.workspaceId)
+  return await run.finish(parted)
 }
 
 /** Where an import of `digest` in progress resumes; refuses another package's. */

@@ -304,6 +304,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   },
   {
     transport: 'http',
+    path: '/import/',
+    binding: 'unbound',
+    why: "a hosted import of a moved workspace (POD-9040, modules/workspace-import/routes.ts): the source server's calls, behind the one-time import grant, which names the workspace; hosted only",
+  },
+  {
+    transport: 'http',
     path: '/version',
     binding: 'unbound',
     why: "this binary's build, the same for every workspace",

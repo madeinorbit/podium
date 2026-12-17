@@ -14,6 +14,11 @@ export interface PackageWriter {
 export interface PackageReader {
   readManifest(): Promise<Uint8Array | undefined>
   readPart(index: number): Promise<Uint8Array | undefined>
+  /**
+   * Whether part `index` is there, without reading it; the importer's `sizes` check asks this
+   * when the reader has it (an object-storage spool answers with a HEAD), else reads the part.
+   */
+  hasPart?(index: number): Promise<boolean>
 }
 
 /** A package held in memory, readable and writable (tests). */

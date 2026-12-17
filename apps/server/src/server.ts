@@ -194,6 +194,10 @@ import {
 } from './modules/updates/prebuilt-daemon-release'
 import { DEV_FEED_ROUTE } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
+import { importGrantsOf } from './modules/workspace-import/grants'
+import { WORKSPACE_IMPORT } from './modules/workspace-import/refs'
+import { registerWorkspaceImportRoutes } from './modules/workspace-import/routes'
+import { importMaxBytes, WorkspaceImportService } from './modules/workspace-import/service'
 import {
   operatorTokenFor,
   operatorTokensFor,
@@ -201,6 +205,7 @@ import {
   registerOperatorRoutes,
 } from './operator-routes'
 import { originRefusalReporter } from './origin-refusal'
+import { resolvePlanLimits } from './plan-limits'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import { pluginJobs } from './plugin-jobs'
 import { pluginHooksFor } from './plugins'
@@ -2493,6 +2498,13 @@ async function bootServer(
   // A plugin reaches a workspace through its compositions (`onWorkspace`, `onMachineWorkspace`;
   // POD-8184) and a request's through `workspaceOf(request)`; `register` gets no registry.
   const jobs = pluginJobs(database, kinds)
+  const importGrants = hosted ? importGrantsOf(opts.plugins) : undefined
+  const scheduleImport = async (workspaceId: WorkspaceId, grantId: string) => {
+    await scheduleJob(database, WORKSPACE_IMPORT, {
+      key: workspaceId,
+      payload: { workspaceId, grantId },
+    })
+  }
   // A hosted process also hands them the workspace lifecycle (POD-8490): `hooks.lifecycle`.
   const pluginHooks = pluginHooksFor({
     hono: app,
@@ -2511,7 +2523,26 @@ async function bootServer(
         })
       },
     },
+    // POD-9040: the platform's revoke or expiry of an import grant brings its job due now.
+    ...(importGrants ? { workspaceImports: { schedule: scheduleImport } } : {}),
   })
+  // A HOSTED IMPORT OF A MOVED WORKSPACE (POD-9040, modules/workspace-import): the source
+  // server's routes, with the `api` role, where a plugin answers for import grants; unbound (the
+  // edge's `/import/` row), the grant names the workspace.
+  if (hosted && runs.api && importGrants) {
+    registerWorkspaceImportRoutes(
+      app,
+      new WorkspaceImportService({
+        database,
+        files: fileStorage.storage,
+        grants: importGrants,
+        limits: async (id) => await resolvePlanLimits(opts.plugins, id),
+        schedule: scheduleImport,
+        maxPackageBytes: importMaxBytes(process.env),
+      }),
+    )
+    started.add('workspace-import.routes')
+  }
   for (const plugin of opts.plugins ?? []) await plugin.register(pluginHooks)
 
   // Serve the built web UIs for external clients (browser/phone/other desktop) —
@@ -2946,6 +2977,10 @@ async function bootServer(
         const { bindWorkspacePurge } = await import('./modules/workspace-purge/purge-job')
         if (jobsClosing) return
         bindWorkspacePurge(database, { plugins: opts.plugins ?? [] })
+        // A hosted import's job (POD-9040), when a plugin answers for import grants.
+        const { bindWorkspaceImportOf } = await import('./modules/workspace-import/job')
+        if (jobsClosing) return
+        bindWorkspaceImportOf(database, opts.plugins, fileStorage.storage)
         const mail = capabilities.noticeEmail && opts.mail
         let identityRunner: JobRunner | undefined
         const runner = new JobRunner({

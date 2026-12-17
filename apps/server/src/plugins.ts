@@ -7,6 +7,7 @@ import type { DataEvents } from './data-events'
 import type { LivePartServices } from './live-part'
 import type { EventBus } from './modules/bus'
 import type { JobKind, JobKindDefinition, JobKindRef } from './modules/jobs/kinds'
+import type { WorkspaceImportGrants } from './modules/workspace-import/grants'
 import type { ServerRoleConfig } from './roles'
 import type { EntryPoint } from './workspace-edge'
 import type { WorkspaceLifecycle } from './workspace-lifecycle'
@@ -66,6 +67,18 @@ export interface PodiumPluginHooks {
   readonly jobs: PluginJobs
   /** Hosted only: membership changes the platform made (see above). Absent when self-hosted. */
   memberships?: PluginMemberships
+  /** Hosted only: the import job of a moved workspace (POD-9040). Absent when self-hosted. */
+  workspaceImports?: PluginWorkspaceImports
+}
+
+/**
+ * A HOSTED IMPORT'S JOB, FOR THE PLATFORM (POD-9040, modules/workspace-import/job.ts). The
+ * platform moved a grant to `aborting` (the owner revoked it, or it expired unused): the pools'
+ * import job comes due now, reads the grant, removes whatever the import wrote and tells the
+ * platform `aborted`. Idempotent; a burst coalesces into the workspace's one row.
+ */
+export interface PluginWorkspaceImports {
+  schedule(workspaceId: WorkspaceId, grantId: string): Promise<void>
 }
 
 /**
@@ -94,12 +107,14 @@ export function pluginHooksFor(input: {
   readonly lifecycle: () => WorkspaceLifecycle
   readonly jobs: PluginJobs
   readonly memberships: PluginMemberships
+  readonly workspaceImports?: PluginWorkspaceImports
   readonly componentHealth?: () => ProcessComponentHealth
 }): PodiumPluginHooks {
   const { hono, config, role, jobs, memberships } = input
   const health = input.componentHealth ? { componentHealth: input.componentHealth } : {}
+  const imports = input.workspaceImports ? { workspaceImports: input.workspaceImports } : {}
   return input.mode === 'hosted'
-    ? { hono, config, role, jobs, lifecycle: input.lifecycle(), memberships, ...health }
+    ? { hono, config, role, jobs, lifecycle: input.lifecycle(), memberships, ...imports, ...health }
     : { hono, config, role, jobs, ...health }
 }
 
@@ -210,6 +225,14 @@ export interface PodiumPlugin {
    * without it.
    */
   onWorkspacePurged?(workspaceId: WorkspaceId): Promise<void>
+  /**
+   * THE IMPORT GRANTS of moved workspaces (POD-9040, modules/workspace-import/grants.ts): the
+   * hosted edition issues them on its account page and answers for them here. With it, a hosted
+   * `api` process serves the import routes (`/import/v1/*`) and the background worker runs the
+   * import job; without it (every self-hosted server) neither exists. The first plugin that has
+   * it answers.
+   */
+  readonly workspaceImports?: WorkspaceImportGrants
 
   /**
    * WHO MAY HOLD A SUPPORT GRANT (POD-8549): the Podium staff accounts a workspace admin can let

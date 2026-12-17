@@ -1,0 +1,516 @@
+/**
+ * THE HOSTED IMPORT, THROUGH ITS ROUTES (POD-9040; docs/design/hosted-workspace-import.md).
+ *
+ * A self-hosted workspace (SQLite, `local`) is exported as a package; a script standing in for
+ * the source server calls the import routes with a grant; the import job runs on the target. The
+ * store shard runs it on SQLite; the `server-store-pg` leg with a Postgres target.
+ *
+ *   - THE MOVE: begin, every part, the sealed vault key, finish, the job: the workspace opens
+ *     under the grant's id beside a native workspace, rows and files equal, the vault key opens,
+ *     the members handed to the platform, the source login ids and machine presence reset, the
+ *     machine with its id and credential, the spool gone.
+ *   - REFUSALS: a wrong, expired, revoked and used grant on every route; another schema level and
+ *     a plan limit at begin, with the reason recorded for the account page; a wrong part, a wrong
+ *     vault key, a rate limit; a finish before every part is in.
+ *   - KILLS: an import stopped at a part resumes to the same rows; a repeated run changes nothing.
+ *   - ABORTS: at begin, mid-import and before finish: no row of the workspace in any table, no
+ *     object under its prefix, and the platform told.
+ *   - SECRETS: neither the grant nor the vault key in a job row, an answer or a refusal.
+ */
+
+import { randomBytes } from 'node:crypto'
+import { type BlobStorage, blobKey } from '@podium/blob-store'
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { sql } from 'drizzle-orm'
+import { Hono } from 'hono'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { SessionStore } from '../../store'
+import { runJobNow } from '../../test-support/jobs'
+import {
+  clonePgTestDatabase,
+  closeBeforeDrop,
+  type TestStoreEngine,
+  testStoreEngine,
+} from '../../test-support/pg-test-database'
+import { useRealMigrationChain } from '../../test-support/pre-migrated-store'
+import { storeSql } from '../../test-support/store-sql'
+import { countRows } from '../../test-support/workspace-package-fill'
+import { jobKinds } from '../jobs/kinds'
+import { scheduleJob } from '../jobs/schedule'
+import { loadServerJobKinds } from '../jobs/server-kinds'
+import { exportWorkspace } from '../workspace-package/exporter'
+import type { PackageManifest } from '../workspace-package/format'
+import { importPackage } from '../workspace-package/importer'
+import { MemoryPackage } from '../workspace-package/package-io'
+import { exportedTables } from '../workspace-package/tables'
+import { MemoryImportGrants } from './grants'
+import { sealVaultKeyHandover } from './handover'
+import { bindWorkspaceImport, HOSTED_RESETS } from './job'
+import { WORKSPACE_IMPORT } from './refs'
+import { registerWorkspaceImportRoutes } from './routes'
+import { grantHash, WorkspaceImportService } from './service'
+import { ImportSpool } from './spool'
+
+const engine = testStoreEngine()
+if (engine === 'pg') useRealMigrationChain()
+
+const PART = 4096
+const TARGET = asWorkspaceId('ws_2aaaaaaaaaaaaaaaaaaaaaaaaaa')
+const NATIVE = asWorkspaceId('ws_2bbbbbbbbbbbbbbbbbbbbbbbbbb')
+const SOURCE = asWorkspaceId(SELF_HOSTED_WORKSPACE_ID)
+
+const opened: SessionStore[] = []
+afterEach(async () => {
+  for (const store of opened.splice(0).reverse()) await store.close()
+})
+
+beforeAll(async () => {
+  await loadServerJobKinds()
+})
+
+async function openStore(on: TestStoreEngine, workspace: WorkspaceId): Promise<SessionStore> {
+  const clone = on === 'pg' ? await clonePgTestDatabase() : undefined
+  const store = await SessionStore.open(clone?.url ?? ':memory:', undefined, {
+    changeCapture: 'whenLogAttaches',
+    workspace,
+    ...(clone === undefined ? {} : { poolSize: 3 }),
+  })
+  if (clone !== undefined) closeBeforeDrop(clone.name, async () => await store.close())
+  opened.push(store)
+  return store
+}
+
+const FILES: Readonly<Record<string, Uint8Array>> = {
+  'artifacts/i1/a1/index.html': new TextEncoder().encode('<p>artifact</p>'),
+  'transcripts/m1/s1.jsonl': new Uint8Array(PART * 3 + 17).map((_, i) => (i * 7) % 251),
+}
+
+const at = '2026-12-01T10:00:00.000Z'
+
+/** The source: five members (two invitable, one without e-mail, one removed, one disabled). */
+async function sourceWorkspace(): Promise<{
+  pkg: MemoryPackage
+  manifest: PackageManifest
+  manifestText: string
+  digest: string
+  dataKey: Buffer
+  files: BlobStorage
+}> {
+  const store = await openStore('sqlite', SOURCE)
+  const run = storeSql(store, 'sqlite')
+  const member = (id: string, email: string | null, extra: Partial<Record<string, string>> = {}) =>
+    run.run(sql`INSERT INTO users (workspace_id, id, display_name, email, account_id, role, created_at, disabled_at, removed_at)
+      VALUES (${SOURCE}, ${id}, ${`Member ${id}`}, ${email}, ${`acct-${id}`}, ${extra.role ?? 'member'}, ${at}, ${extra.disabledAt ?? null}, ${extra.removedAt ?? null})`)
+  await member('m-owner', 'owner@example.com', { role: 'admin' })
+  await member('m-two', 'two@example.com')
+  await member('m-three', 'three@example.com')
+  await member('m-nomail', null)
+  await member('m-gone', 'gone@example.com', { removedAt: at })
+  await member('m-off', 'off@example.com', { disabledAt: at })
+  await store.machines.upsertMachine({
+    id: 'machine-1',
+    name: 'laptop',
+    hostname: 'laptop.local',
+    tokenHash: 'a'.repeat(64),
+    ownerUserId: null,
+  })
+  const files = new MemoryBlobStorage()
+  for (const [key, bytes] of Object.entries(FILES)) {
+    await files.forWorkspace(SOURCE).put(blobKey(key), bytes)
+  }
+  const workspace = await store.database.workspace(SOURCE)
+  const dataKey = workspace.vault.exportDataKey()
+  if (dataKey === null) throw new Error('the source has no vault key')
+  await store.database.workspaceLifecycle.suspend(SOURCE, {
+    kind: 'billing',
+    level: 'suspended',
+    reason: 'export',
+    by: 'test',
+  })
+  const pkg = new MemoryPackage()
+  const result = await exportWorkspace({
+    database: store.database,
+    workspaceId: SOURCE,
+    files: files.forWorkspace(SOURCE),
+    vault: workspace.vault,
+    writer: pkg,
+    partBytes: PART,
+  })
+  return {
+    pkg,
+    manifest: result.manifest,
+    manifestText: new TextDecoder().decode(pkg.manifest),
+    digest: result.digest,
+    dataKey: Buffer.from(dataKey),
+    files,
+  }
+}
+
+const TOKEN = `pwi_${randomBytes(32).toString('base64url')}`
+
+/** The hosted side: a database with a native workspace, the routes, a grant. */
+async function hostedSide(options: { partsPerMinute?: number; limits?: object | null } = {}) {
+  const target = await openStore(engine, NATIVE)
+  const files = new MemoryBlobStorage()
+  const grants = new MemoryImportGrants()
+  grants.add({
+    grantId: 'grant-1',
+    workspaceId: TARGET,
+    slug: 'moved-team',
+    accountId: 'acct-hosted-owner',
+    expiresAt: Date.now() + 3_600_000,
+    state: 'waiting',
+    packageDigest: null,
+    moverMemberId: null,
+    tokenHash: grantHash(TOKEN),
+  })
+  const limits = async () => (options.limits === undefined ? null : (options.limits as never))
+  bindWorkspaceImport(target.database, { grants, files, limits })
+  const scheduled: string[] = []
+  const app = new Hono()
+  registerWorkspaceImportRoutes(
+    app,
+    new WorkspaceImportService({
+      database: target.database,
+      files,
+      grants,
+      limits,
+      schedule: async (workspaceId, grantId) => {
+        scheduled.push(workspaceId)
+        await scheduleJob(target.database, WORKSPACE_IMPORT, {
+          key: workspaceId,
+          payload: { workspaceId, grantId },
+        })
+      },
+      maxPackageBytes: 64 * 1024 * 1024,
+      ...(options.partsPerMinute === undefined ? {} : { partsPerMinute: options.partsPerMinute }),
+    }),
+  )
+  const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
+    const init: RequestInit = { method, headers: { authorization: `Bearer ${token}` } }
+    if (body instanceof Uint8Array) init.body = body
+    else if (body !== undefined) {
+      init.body = JSON.stringify(body)
+      ;(init.headers as Record<string, string>)['content-type'] = 'application/json'
+    }
+    const response = await app.request(`http://hosted.test/import/v1/${path}`, init)
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> }
+  }
+  const runImport = async () =>
+    await runJobNow(target.database, jobKinds, { kind: WORKSPACE_IMPORT.kind, key: TARGET })
+  return { target, files, grants, call, scheduled, runImport }
+}
+
+type Source = Awaited<ReturnType<typeof sourceWorkspace>>
+type Hosted = Awaited<ReturnType<typeof hostedSide>>
+
+const figures = { members: 4, machines: 1 }
+
+/** The source's side of a move: begin, parts, the sealed key. */
+async function send(source: Source, hosted: Hosted, options: { parts?: number } = {}) {
+  const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+  expect(begun.status).toBe(200)
+  const count = options.parts ?? source.manifest.parts.length
+  for (const entry of source.manifest.parts.slice(0, count)) {
+    const put = await hosted.call(
+      'PUT',
+      `parts/${entry.index}`,
+      source.pkg.parts.get(entry.index) as Uint8Array,
+    )
+    expect(put.status).toBe(200)
+  }
+  const handover = begun.body.handoverKey as { publicKey: string }
+  const sealed = sealVaultKeyHandover(handover.publicKey, source.dataKey, {
+    workspaceId: TARGET,
+    packageDigest: source.digest,
+  })
+  expect((await hosted.call('POST', 'vault-key', sealed)).status).toBe(200)
+  return begun.body
+}
+
+async function rowsOf(store: SessionStore, id: WorkspaceId): Promise<Record<string, number>> {
+  const run = storeSql(store, engine)
+  const out: Record<string, number> = {}
+  for (const table of exportedTables()) {
+    const [row] = await run.all<{ n: number | string }>(countRows(table, id))
+    const n = Number(row?.n ?? 0)
+    if (n > 0) out[table] = n
+  }
+  return out
+}
+
+async function objectsOf(files: BlobStorage, id: WorkspaceId): Promise<string[]> {
+  const keys: string[] = []
+  for await (const entry of files.forWorkspace(id).list()) keys.push(entry.key)
+  return keys
+}
+
+describe('the hosted import', () => {
+  it('moves a self-hosted workspace in through the routes and opens it', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    const nativeBefore = await rowsOf(hosted.target, NATIVE)
+    const begun = await send(source, hosted)
+    expect(begun).toMatchObject({ workspaceId: TARGET, slug: 'moved-team', vaultKeyHeld: false })
+    // A repeated begin resumes: every part held, the key held.
+    const again = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+    expect(again.body.held).toEqual([[0, source.manifest.parts.length - 1]])
+    expect(again.body.vaultKeyHeld).toBe(true)
+    const status = await hosted.call('GET', 'status')
+    expect(status.body).toMatchObject({ state: 'receiving', missing: 0, vaultKeyHeld: true })
+
+    const finish = await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+    expect(finish).toEqual({ status: 202, body: { state: 'importing' } })
+    await hosted.runImport()
+
+    const lifecycle = await hosted.target.database.workspaceLifecycle.stateOf(TARGET)
+    expect(lifecycle.exists).toBe(true)
+    expect(lifecycle.suspensions).toEqual([])
+    const grant = hosted.grants.grants.get('grant-1')
+    expect(grant?.state).toBe('finished')
+    expect(grant?.members?.map((m) => [m.memberId, m.state, m.email])).toEqual([
+      ['m-gone', 'removed', 'gone@example.com'],
+      ['m-nomail', 'active', null],
+      ['m-off', 'disabled', 'off@example.com'],
+      ['m-owner', 'active', 'owner@example.com'],
+      ['m-three', 'active', 'three@example.com'],
+      ['m-two', 'active', 'two@example.com'],
+    ])
+    expect(hosted.grants.calls).toEqual([
+      'bind grant-1',
+      'bind grant-1',
+      'open grant-1',
+      'finished grant-1',
+    ])
+
+    // The rows: the package's tables, under the grant's id; the source's login ids and machine
+    // presence reset; the machine with its credential.
+    const run = storeSql(hosted.target, engine)
+    const accounts = await run.all<{ id: string; account_id: string | null }>(
+      sql`SELECT id, account_id FROM users WHERE workspace_id = ${TARGET} ORDER BY id`,
+    )
+    expect(accounts.every((row) => row.account_id === null)).toBe(true)
+    const [machine] = await run.all<{ id: string; token_hash: string }>(
+      sql`SELECT id, token_hash FROM machines WHERE workspace_id = ${TARGET}`,
+    )
+    expect(machine).toEqual({ id: 'machine-1', token_hash: 'a'.repeat(64) })
+    const rows = await rowsOf(hosted.target, TARGET)
+    for (const table of source.manifest.tables) {
+      if (table.rows > 0) expect([table.name, rows[table.name]]).toEqual([table.name, table.rows])
+    }
+    // The native workspace beside it is as it was.
+    expect(await rowsOf(hosted.target, NATIVE)).toEqual(nativeBefore)
+    // The files, and no spool left.
+    expect((await objectsOf(hosted.files, TARGET)).sort()).toEqual(Object.keys(FILES).sort())
+    // The vault opens with the source's key.
+    const workspace = await hosted.target.database.workspace(TARGET)
+    expect(workspace.vault.exportDataKey()?.equals(source.dataKey)).toBe(true)
+
+    // Used: every route refuses, saying it finished.
+    for (const [method, path] of ROUTES) {
+      const answer = await hosted.call(method, path, BODIES[path])
+      expect([path, answer.status, answer.body.error, answer.body.state]).toEqual([
+        path,
+        409,
+        'grant-used',
+        'finished',
+      ])
+    }
+    // A repeated run changes nothing.
+    await scheduleJob(hosted.target.database, WORKSPACE_IMPORT, {
+      key: TARGET,
+      payload: { workspaceId: TARGET, grantId: 'grant-1' },
+    })
+    await hosted.runImport()
+    expect(await rowsOf(hosted.target, TARGET)).toEqual(rows)
+
+    // No secret in a job row or an answer.
+    const jobs = await run.all<{ payload_json: string | null }>(
+      sql`SELECT payload_json FROM jobs WHERE kind = ${WORKSPACE_IMPORT.kind}`,
+    )
+    const leaked = [TOKEN, source.dataKey.toString('base64'), source.dataKey.toString('hex')]
+    for (const job of jobs)
+      for (const secret of leaked) expect(job.payload_json).not.toContain(secret)
+  })
+
+  it('refuses a wrong, expired and revoked grant on every route', async () => {
+    const hosted = await hostedSide()
+    for (const [method, path] of ROUTES) {
+      const wrong = await hosted.call(method, path, BODIES[path], `pwi_${'x'.repeat(43)}`)
+      expect([path, wrong.status, wrong.body.error]).toEqual([path, 401, 'grant-invalid'])
+      const none = await hosted.call(method, path, BODIES[path], '')
+      expect([path, none.status]).toEqual([path, 401])
+    }
+    const row = hosted.grants.grants.get('grant-1')
+    if (!row) throw new Error('no grant')
+    row.expiresAt = Date.now() - 1
+    for (const [method, path] of ROUTES) {
+      const answer = await hosted.call(method, path, BODIES[path])
+      expect([path, answer.status, answer.body.error]).toEqual([path, 401, 'grant-expired'])
+    }
+    row.expiresAt = Date.now() + 60_000
+    row.state = 'aborting'
+    for (const [method, path] of ROUTES) {
+      const answer = await hosted.call(method, path, BODIES[path])
+      expect([path, answer.status, answer.body.error]).toEqual([path, 401, 'grant-revoked'])
+    }
+  })
+
+  it('refuses another schema level and a plan limit at begin, with the reason for the owner', async () => {
+    const source = await sourceWorkspace()
+    const limited = await hostedSide({ limits: { members: 3 } })
+    const over = await limited.call('POST', 'begin', { manifest: source.manifestText, figures })
+    expect(over.status).toBe(409)
+    expect(over.body).toMatchObject({ error: 'plan-limit', figure: 4, allowed: 3 })
+    expect(over.body.message).toBe(
+      'The workspace has 4 members; the plan allows 3. Upgrade the plan, then start the move again.',
+    )
+    expect(limited.grants.grants.get('grant-1')?.failure?.code).toBe('plan-limit')
+
+    const hosted = await hostedSide()
+    const manifest = JSON.parse(source.manifestText) as { schemaLevel: string }
+    manifest.schemaLevel = '1/0000_another'
+    const level = await hosted.call('POST', 'begin', {
+      manifest: JSON.stringify(manifest),
+      figures,
+    })
+    expect([level.status, level.body.error]).toEqual([422, 'schema-level'])
+    expect(String(level.body.message)).toContain('1/0000_another')
+    expect(hosted.grants.grants.get('grant-1')?.failure?.code).toBe('schema-level')
+    expect(await objectsOf(hosted.files, TARGET)).toEqual([])
+  })
+
+  it('refuses a wrong part, a wrong vault key, a fast sender and an early finish', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide({ partsPerMinute: 3 })
+    const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+    const first = source.pkg.parts.get(0) as Uint8Array
+    const bent = new Uint8Array(first)
+    bent[0] = (bent[0] ?? 0) ^ 1
+    expect((await hosted.call('PUT', 'parts/0', bent)).body.error).toBe('part-digest')
+    expect((await hosted.call('PUT', 'parts/0', first)).status).toBe(200)
+    expect((await hosted.call('PUT', 'parts/0', first)).status).toBe(200)
+    const limited = await hosted.call('PUT', 'parts/0', first)
+    expect([limited.status, limited.body.error]).toEqual([429, 'rate-limited'])
+    const handover = begun.body.handoverKey as { publicKey: string }
+    const wrong = sealVaultKeyHandover(handover.publicKey, randomBytes(32), {
+      workspaceId: TARGET,
+      packageDigest: source.digest,
+    })
+    const refused = await hosted.call('POST', 'vault-key', wrong)
+    expect([refused.status, refused.body.error]).toEqual([422, 'vault-key'])
+    const early = await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+    expect([early.status, early.body.error]).toEqual([409, 'incomplete'])
+    for (const answer of [refused, early, limited]) {
+      expect(JSON.stringify(answer.body)).not.toContain(TOKEN)
+    }
+  })
+
+  it('resumes an import stopped at a part, and fails a mover who is not an active member', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    await send(source, hosted)
+    // The worker was killed at a part: the importer ran as the job runs it, and stopped.
+    const spool = new ImportSpool(hosted.files.forWorkspace(TARGET))
+    const stopAt = Math.floor(source.manifest.parts.length / 2)
+    await expect(
+      importPackage({
+        database: hosted.target.database,
+        reader: spool,
+        files: hosted.files.forWorkspace(TARGET),
+        vaultKey: source.dataKey,
+        workspaceId: TARGET,
+        accounts: () => null,
+        resetColumns: HOSTED_RESETS,
+        check: 'sizes',
+        hooks: {
+          afterPart: (index) => {
+            if (index === stopAt) throw new Error('killed')
+          },
+        },
+      }),
+    ).rejects.toThrow('killed')
+    expect(
+      (await hosted.target.database.workspaceLifecycle.stateOf(TARGET)).suspensions.map(
+        (s) => s.kind,
+      ),
+    ).toEqual(['importing'])
+    // A removed member cannot move the workspace: the import stops before it opens.
+    await hosted.call('POST', 'finish', { moverMemberId: 'm-gone' })
+    await hosted.runImport()
+    const failed = hosted.grants.grants.get('grant-1')
+    expect([failed?.state, failed?.failure?.code]).toEqual(['failed', 'mover-unknown'])
+    const status = await hosted.call('GET', 'status')
+    expect(status.body.state).toBe('failed')
+    // Finish again with the right mover: it resumes and opens.
+    expect((await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })).status).toBe(202)
+    await hosted.runImport()
+    expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
+    const rows = await rowsOf(hosted.target, TARGET)
+    for (const table of source.manifest.tables) {
+      if (table.rows > 0) expect([table.name, rows[table.name]]).toEqual([table.name, table.rows])
+    }
+  })
+
+  for (const stage of ['begun', 'mid-import', 'before-finish'] as const) {
+    it(`aborts ${stage}: no row, no object, the platform told`, async () => {
+      const source = await sourceWorkspace()
+      const hosted = await hostedSide()
+      const nativeBefore = await rowsOf(hosted.target, NATIVE)
+      if (stage === 'begun') {
+        await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+        await hosted.call('PUT', 'parts/0', source.pkg.parts.get(0) as Uint8Array)
+      } else {
+        await send(source, hosted)
+      }
+      if (stage === 'mid-import') {
+        await importPackage({
+          database: hosted.target.database,
+          reader: new ImportSpool(hosted.files.forWorkspace(TARGET)),
+          files: hosted.files.forWorkspace(TARGET),
+          vaultKey: source.dataKey,
+          workspaceId: TARGET,
+          accounts: () => null,
+          resetColumns: HOSTED_RESETS,
+          check: 'sizes',
+          hooks: {
+            afterPart: (index) => {
+              if (index === 2) throw new Error('killed')
+            },
+          },
+        }).catch(() => undefined)
+        expect(Object.keys(await rowsOf(hosted.target, TARGET)).length).toBeGreaterThan(0)
+      }
+      const aborted = await hosted.call('POST', 'abort')
+      expect(aborted).toEqual({ status: 202, body: { state: 'aborting' } })
+      await hosted.runImport()
+      expect(await rowsOf(hosted.target, TARGET)).toEqual({})
+      expect(await objectsOf(hosted.files, TARGET)).toEqual([])
+      expect((await hosted.target.database.workspaceLifecycle.stateOf(TARGET)).exists).toBe(false)
+      expect(hosted.grants.grants.has('grant-1')).toBe(false)
+      expect(hosted.grants.calls.at(-1)).toBe('aborted grant-1')
+      expect(await rowsOf(hosted.target, NATIVE)).toEqual(nativeBefore)
+      // The grant is gone: every route refuses it.
+      const status = await hosted.call('GET', 'status')
+      expect([status.status, status.body.error]).toEqual([401, 'grant-invalid'])
+    })
+  }
+})
+
+const ROUTES: readonly [string, string][] = [
+  ['POST', 'begin'],
+  ['PUT', 'parts/0'],
+  ['GET', 'status'],
+  ['POST', 'vault-key'],
+  ['POST', 'finish'],
+  ['POST', 'abort'],
+]
+
+const BODIES: Readonly<Record<string, unknown>> = {
+  begin: { manifest: '{}', figures },
+  'parts/0': new Uint8Array([1, 2, 3]),
+  'vault-key': { ephemeralPublicKey: 'a', nonce: 'b', ciphertext: 'c' },
+  finish: { moverMemberId: 'm-owner' },
+}

@@ -66,6 +66,7 @@ import { LogIngestService } from './modules/logs/service'
 import { createJobMachineQueries } from './modules/machine-queries/job-queries'
 import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
+import { bindWorkspaceImportOf } from './modules/workspace-import/job'
 import { bindWorkspacePurge } from './modules/workspace-purge/purge-job'
 import { loadPluginJobKinds } from './plugin-job-kinds'
 import type { PodiumPlugin } from './plugins'
@@ -239,6 +240,8 @@ async function bootBackgroundWorker(
   }
   // The purge's platform hook (POD-8495): the hosted root's plugins, none when self-hosted.
   bindWorkspacePurge(database, { plugins: options.plugins ?? [] })
+  // A hosted import's job (POD-9040): only when a plugin answers for import grants.
+  bindWorkspaceImportOf(database, options.plugins, blobStorage)
   await database.localWakeUps?.start()
   // Each workspace's store is composed on its first job and released once its jobs are done
   // (POD-8296): the child writes records as the server does, and holds nothing for a workspace
