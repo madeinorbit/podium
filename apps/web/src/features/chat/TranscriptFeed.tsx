@@ -693,9 +693,13 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   const seedId = seedFacts?.id,
     seedRole = seedFacts?.role,
     seedToolName = seedFacts?.toolName
+  // The preview keeps an item for a frame or more after it lands on the
+  // transcript. A seed for a landed item would render a second row under that
+  // row's key (POD-9066), so the landed row stands in for it.
+  const landedIds = useMemo(() => new Set(rows.map(({ row }) => rowIdentity(row))), [rows])
   const seed = useMemo<RenderableRow | undefined>(
     () =>
-      seedId && seedRole
+      seedId && seedRole && !landedIds.has(seedId)
         ? {
             index: (rows.at(-1)?.index ?? -1) + 1,
             row: {
@@ -705,7 +709,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
             },
           }
         : undefined,
-    [seedId, seedRole, seedToolName, rows],
+    [seedId, seedRole, seedToolName, rows, landedIds],
   )
   const feedRows = useMemo(() => (seed ? [...rows, seed] : rows), [rows, seed])
   const folds = useMemo(
