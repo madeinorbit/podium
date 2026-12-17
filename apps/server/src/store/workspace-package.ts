@@ -414,7 +414,11 @@ interface ImpliedJobCase {
   readonly from: string
   readonly where: string
   readonly key: string
-  /** A constant, or a JSON object whose values are SQL expressions over the row (columns, literals). */
+  /**
+   * A constant, or a JSON object whose values are SQL expressions over the row (columns, literals).
+   * `{C}` in any of the case's SQL is ` COLLATE "C"` on Postgres and nothing on SQLite: computed
+   * text that is compared or made DISTINCT takes the column collation (the dialect census).
+   */
   readonly payload?:
     | { readonly constant: string }
     | { readonly fields: Readonly<Record<string, string>> }
@@ -423,7 +427,7 @@ interface ImpliedJobCase {
 /** `part` escaped for a composite row id (`joinKeyParts`, `messageRecordRowId`): `\` and LF. */
 const keyPart = (part: string) => `REPLACE(REPLACE(${part}, '\\', '\\\\'), '\n', '\\\n')`
 /** A composite row id of `parts` (`concertmasterEntryRowId`, `messageRecordRowId`). */
-const rowId = (...parts: string[]) => parts.map(keyPart).join(` || '\n' || `)
+const rowId = (...parts: string[]) => `(${parts.map(keyPart).join(` || '\n' || `)}){C}`
 /** The payload of a reaction job (`ReactionPayload`) for the record `recordId` (an expression). */
 const reactionPayload = (recordKind: string, recordId: string) => ({
   fields: {
@@ -448,7 +452,7 @@ export const IMPLIED_JOB_CASES = {
   'messages.deliver': {
     from: 'messages',
     where: `delivery_status = 'stored' AND to_kind IN ('session', 'issue') AND to_id IS NOT NULL`,
-    key: `to_kind || ':' || to_id`,
+    key: `(to_kind || ':' || to_id){C}`,
     payload: { fields: { kind: 'to_kind', id: 'to_id' } },
   },
   'housekeeping.message-expiry': {
@@ -579,7 +583,7 @@ export const IMPLIED_JOB_CASES = {
       AND EXISTS (SELECT 1 FROM sessions AS s WHERE s.workspace_id = messages.workspace_id
         AND s.id = messages.to_id AND s.concertmaster)
       AND NOT EXISTS (SELECT 1 FROM concertmaster_entries AS e
-        WHERE e.workspace_id = messages.workspace_id AND e.id = messages.created_at || '_m_' || messages.id)`,
+        WHERE e.workspace_id = messages.workspace_id AND e.id = (messages.created_at || '_m_' || messages.id){C})`,
     key: rowId('to_id', MESSAGE_SENDER, 'id'),
     payload: reactionPayload('message', rowId('to_id', MESSAGE_SENDER, 'id')),
   },
@@ -588,7 +592,7 @@ export const IMPLIED_JOB_CASES = {
     from: 'concertmaster_entries',
     where: `kind = 'ask' AND (status = 'open' OR EXISTS (SELECT 1 FROM notices AS n
       WHERE n.workspace_id = concertmaster_entries.workspace_id
-        AND n.dedupe_key = 'concertmaster-ask:' || concertmaster_entries.id
+        AND n.dedupe_key = ('concertmaster-ask:' || concertmaster_entries.id){C}
         AND n.resolved_at IS NULL))`,
     key: rowId('session_id', 'id'),
     payload: reactionPayload('concertmasterEntry', rowId('session_id', 'id')),
@@ -677,6 +681,7 @@ const literal = (text: string) => sql.raw(`'${text.replaceAll("'", "''")}'`)
 const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) => {
   const rule: ImpliedJobCase = IMPLIED_JOB_CASES[name]
   const pg = dialectOf(db) === 'pg'
+  const raw = (text: string) => sql.raw(text.replaceAll('{C}', pg ? ' COLLATE "C"' : ''))
   let payload: SQL = sql`CAST(NULL AS TEXT)`
   if (rule.payload !== undefined && 'constant' in rule.payload) {
     payload = literal(rule.payload.constant)
@@ -684,7 +689,7 @@ const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) =>
     const pairs = list(
       Object.entries(rule.payload.fields).flatMap(([field, column]) => [
         literal(field),
-        sql.raw(column),
+        raw(column),
       ]),
     )
     payload = pg ? sql`CAST(json_build_object(${pairs}) AS TEXT)` : sql`json_object(${pairs})`
@@ -698,9 +703,9 @@ const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) =>
     SELECT ${WORKSPACE}, CAST(${P('kind')} AS TEXT), d.job_key, CAST(${P('lane')} AS TEXT), 0,
       ${pg ? sql`CAST(d.payload AS json)` : sql`d.payload`}, CAST(${P('now')} AS BIGINT),
       CAST(${P('now')} AS BIGINT)
-    FROM (SELECT DISTINCT ${sql.raw(rule.key)} AS job_key, ${payload} AS payload
+    FROM (SELECT DISTINCT ${raw(rule.key)} AS job_key, ${payload} AS payload
       FROM ${ident(rule.from)}
-      WHERE workspace_id = ${WORKSPACE} AND ${sql.raw(rule.where)}) AS d
+      WHERE workspace_id = ${WORKSPACE} AND ${raw(rule.where)}) AS d
     WHERE true
     ON CONFLICT (workspace_id, kind, job_key) DO NOTHING
     RETURNING 1 AS one`,
@@ -814,7 +819,11 @@ export async function reserveIds(db: StoreDb, table: string, span: bigint): Prom
 const knownAccounts = preparedGlobal((db) =>
   db.all<{ id: string }>(
     // CONSTANT-IDENTIFIER STATEMENT POD-9039
-    sql`SELECT id FROM identity_user WHERE id IN (SELECT value FROM json_each(${P('ids')}))`,
+    sql`SELECT id FROM identity_user WHERE id IN ${
+      dialectOf(db) === 'pg'
+        ? sql`(SELECT json_array_elements_text(CAST(${P('ids')} AS json)) COLLATE "C")`
+        : sql`(SELECT value FROM json_each(${P('ids')}))`
+    }`,
   ),
 )
 

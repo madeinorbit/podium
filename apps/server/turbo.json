@@ -2944,6 +2944,7 @@
         "src/modules/workflows/sync-write.ts",
         "src/modules/workflows/test-support.ts",
         "src/modules/workflows/trpc.ts",
+        "src/modules/workspace-package/directory.ts",
         "src/modules/workspace-package/exporter.ts",
         "src/modules/workspace-package/format.ts",
         "src/modules/workspace-package/importer.ts",
