@@ -154,13 +154,30 @@ Object.assign(window, {
       let text = ''
       for (let index = 0; text.length < chars; index++) text += sentence(index)
       text = text.slice(0, chars)
-      const frames: { durationMs: number; scriptMs: number; blockingMs: number }[] = []
+      const frames: {
+        atMs: number
+        scripts: string[]
+        durationMs: number
+        scriptMs: number
+        blockingMs: number
+      }[] = []
+      const started = performance.now()
       const loaf = new PerformanceObserver((list) => {
         for (const entry of list.getEntries() as (PerformanceEntry & {
           blockingDuration?: number
-          scripts?: { duration: number }[]
+          scripts?: {
+            duration: number
+            invoker?: string
+            sourceFunctionName?: string
+            sourceCharPosition?: number
+          }[]
         })[])
           frames.push({
+            atMs: Math.round(entry.startTime - started),
+            scripts: (entry.scripts ?? []).map(
+              (script) =>
+                `${Math.round(script.duration)}ms ${script.invoker ?? ''} ${script.sourceFunctionName ?? ''}@${script.sourceCharPosition ?? ''}`,
+            ),
             durationMs: entry.duration,
             scriptMs: (entry.scripts ?? []).reduce((sum, script) => sum + script.duration, 0),
             blockingMs: entry.blockingDuration ?? 0,
@@ -176,7 +193,6 @@ Object.assign(window, {
       let seq = 0
       let drawnWhileStreaming = 0
       let doubled = 0
-      const started = performance.now()
       for (let end = step; ; end += step) {
         const slice = text.slice(0, Math.min(end, chars))
         emit('turnPreview', id, {
@@ -193,6 +209,7 @@ Object.assign(window, {
         if (end >= chars) break
       }
       const streamedMs = performance.now() - started
+      let handOverAtMs = 0
       await frame()
       await new Promise((done) => setTimeout(done, 100))
       const tail = text.slice(-40)
@@ -204,6 +221,7 @@ Object.assign(window, {
         previewRows: document.querySelectorAll('[data-testid="transcript-preview-text"]').length,
         rowsWithText: count(),
       }
+      handOverAtMs = performance.now() - started
       deliver([
         {
           id: 'preview-reply',
@@ -239,6 +257,7 @@ Object.assign(window, {
         frames: seq,
         intervalMs,
         streamedMs,
+        handOverAtMs,
         drawnWhileStreaming,
         doubled,
         beforeHandOver,
