@@ -310,8 +310,6 @@ describe('workspace package on real rows', () => {
     const ws = SELF_HOSTED_WORKSPACE_ID
     const files = new MemoryBlobStorage()
     const source = await openStore(engine, ws)
-    // Production captures every write from the end of the boot.
-    await source.database.attachChangeLog()
     // A sealed secret, under the workspace's vault data key.
     await source.secrets.set(
       'integrations.linearApiKey',
@@ -346,11 +344,15 @@ describe('workspace package on real rows', () => {
     await seedMessage(source.messages, waitingMessage('m-moved', issueId))
     const admin = await source.users.earliestAdmin()
     if (!admin) throw new Error('the self-hosted image seeds an administrator')
-    await source.automations.insert(events.scope, {
-      ...events.automation('a', 1),
-      ownerUserId: asUserId(admin.id),
-      createdByOnBehalfOf: asUserId(admin.id),
-      nextRunAt: '2026-01-01T00:00:00.000Z',
+    // Written as a fixture: the capture row its trigger leaves is discarded in its transaction.
+    await storeSql(source, engine).transaction(async () => {
+      await source.automations.insert(events.scope, {
+        ...events.automation('a', 1),
+        ownerUserId: asUserId(admin.id),
+        createdByOnBehalfOf: asUserId(admin.id),
+        nextRunAt: '2026-01-01T00:00:00.000Z',
+      })
+      if (engine === 'sqlite') await storeSql(source, engine).run(sql`DELETE FROM sync_capture`)
     })
     await putFiles(files, ws)
     const exported = await exportOf(source, ws, files)
@@ -360,7 +362,6 @@ describe('workspace package on real rows', () => {
 
     // A wrong key is refused before anything is written.
     const target = await openStore(engine, 'ws_boot')
-    await target.database.attachChangeLog()
     const targetFiles = new MemoryBlobStorage()
     await expect(
       importPackage({
