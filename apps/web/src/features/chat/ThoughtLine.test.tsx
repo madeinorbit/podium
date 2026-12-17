@@ -202,14 +202,18 @@ it('opens where find lands without changing what the reader chose', () => {
   expect(text()).toBeNull()
 })
 
-it('copies the opened text through its own action', () => {
+it('copies the opened text through its own action', async () => {
   render(thought())
   click(opener())
-  click(text()?.querySelector('[data-message-action="copy-thought"]'))
+  await act(async () => {
+    text()
+      ?.querySelector('[data-message-action="copy-thought"]')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
   expect(written).toEqual(['Weighing the **guard** against the ONLY-IN-THINKING path.'])
 })
 
-it('keeps thinking out of the answer: no quote or copy of its own text, never selected with it', () => {
+it('keeps thinking out of the answer: no quote or copy of its own text, never selected with it', async () => {
   const quoted: QuoteInput[] = []
   const answer: TranscriptItem = { id: 'a1', role: 'assistant', text: 'Fixed.', answer: true }
   act(() => {
@@ -241,7 +245,11 @@ it('keeps thinking out of the answer: no quote or copy of its own text, never se
   const actions = host.querySelectorAll<HTMLElement>('[data-testid="message-actions"]')
   expect(actions).toHaveLength(1)
   click(actions[0]!.querySelector('[data-message-action="quote"]'))
-  click(actions[0]!.querySelector('[data-message-action="copy"]'))
+  await act(async () => {
+    actions[0]!
+      .querySelector('[data-message-action="copy"]')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
   expect(quoted.map((quote) => quote.text)).toEqual(['Fixed.'])
   expect(written).toEqual(['Fixed.'])
   // A drag across the answer and the thought leaves the thought out.
