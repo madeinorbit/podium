@@ -51,6 +51,7 @@ import {
   type PendingInteraction,
   RAW_FIRST_TURN_ATTACHMENT_REFUSAL,
   type RuntimeEvent,
+  type SendOptions,
   type TerminalInstrumentationSections,
 } from '@podium/harness/driver/host'
 import { decodeCursor, encodeCursor, fileByteSource, readFileItems } from '@podium/harness/store'
@@ -78,6 +79,7 @@ import type { TerminalWriteRole } from './injection.js'
 import {
   createTerminalRuntime,
   EVENT_LOG_LIMIT,
+  erroredTerminalTakesRow,
   RECONCILE_CATCH_UP_LIMIT,
   stateEventForObservation,
   type TerminalHarnessProfile,
@@ -5447,6 +5449,119 @@ describe('the history entry a delivered send became', () => {
       transcriptItem: { id: 'claude-uuid-3', cursor: 'cursor-claude-uuid-3' },
     })
     expect(shownUserIds(world)).toEqual(['claude-uuid-3'])
+    world.runtime.dispose()
+  })
+})
+
+/**
+ * A TERMINAL SESSION STOPPED ON AN ERROR TAKES AN ANSWER TO IT (POD-9036).
+ *
+ * Claude's prompt takes input again after a failed turn. Held for an `idle`
+ * only a new turn brings, auto-continue and a person's "Continue" waited out
+ * the delivery queue's 60 s ceiling and failed as not accepting input. They
+ * are typed at once now and proven by their record like any send; mail keeps
+ * the short ceiling.
+ */
+describe('continue into an errored terminal session (POD-9036)', () => {
+  const RETRYABLE: AgentRuntimeState = {
+    phase: 'errored',
+    since: '2026-08-14T00:00:00.000Z',
+    nativeSubagentCount: 0,
+    error: { class: 'overloaded', retryable: true },
+  }
+  const opts = (origin: SendOptions['origin']): SendOptions => ({
+    origin,
+    delivery: 'when-ready',
+  })
+
+  it('takes auto-continue on a retryable error and a person on any error, never mail', () => {
+    const fatal: AgentRuntimeState = {
+      ...RETRYABLE,
+      error: { class: 'authentication', retryable: false },
+    }
+    expect(erroredTerminalTakesRow(opts('auto_continue'), RETRYABLE)).toBe(true)
+    expect(erroredTerminalTakesRow(opts('auto_continue'), fatal)).toBe(false)
+    expect(erroredTerminalTakesRow(opts('auto_continue'), { ...RETRYABLE, error: undefined })).toBe(
+      false,
+    )
+    for (const origin of ['human', 'controller'] as const) {
+      expect(erroredTerminalTakesRow(opts(origin), RETRYABLE)).toBe(true)
+      expect(erroredTerminalTakesRow(opts(origin), fatal)).toBe(true)
+    }
+    for (const origin of ['mail', 'steward', 'system', 'provider', 'unknown'] as const) {
+      expect(erroredTerminalTakesRow(opts(origin), RETRYABLE)).toBe(false)
+    }
+  })
+
+  const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
+  const deliveries = (world: World) =>
+    world.frames.flatMap((frame) =>
+      frame.type === 'runtimeEvent' && frame.event.t === 'delivery' ? [frame.event] : [],
+    )
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 80 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  /** A Claude session whose turn ended on a retryable provider error, with
+   *  its prompt's record landing a second after the submit hook. */
+  const erroredClaude = async (prompt: string) => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    world.observe(sessionId, {
+      transitionKind: 'turn_terminal',
+      priorPhase: 'working',
+      nextPhase: 'errored',
+      state: { ...RETRYABLE, since: new Date(world.now()).toISOString() },
+    })
+    expect((await session.state()).phase).toBe('errored')
+    world.hookOnSubmit(sessionId)
+    const onHook = world.runtime.onHookPayload.bind(world.runtime)
+    world.runtime.onHookPayload = (id, payload) => {
+      onHook(id, payload)
+      world.host.setTimer(() => {
+        world.runtime.observe({
+          type: 'transcriptDelta',
+          sessionId: id,
+          items: claudeRecordToItems({
+            type: 'user',
+            uuid: 'continue-record',
+            timestamp: '2026-08-14T00:00:01.000Z',
+            message: { role: 'user', content: prompt },
+          }).map((item) => ({ ...item, cursor: `cursor-${item.id}` })),
+        })
+      }, 1_000)
+    }
+    return { world, session }
+  }
+
+  for (const [label, origin, text] of [
+    ['auto-continue', 'auto_continue', 'continue'],
+    ['a person', 'human', 'Continue'],
+  ] as const) {
+    it(`types ${label}'s continue at once and confirms it by its record`, async () => {
+      const { world, session } = await erroredClaude(text)
+      const receipt = await session.send({ text, rowId: 'row-continue' }, opts(origin))
+      expect(receipt.outcome).toBe('queued')
+      await waitFor(() => deliveries(world).some((event) => event.transcriptItem !== undefined))
+      expect(deliveries(world)).toEqual([
+        expect.objectContaining({
+          rowId: 'row-continue',
+          outcome: 'delivered',
+          transcriptItem: expect.objectContaining({ id: 'continue-record' }),
+        }),
+      ])
+      world.runtime.dispose()
+    })
+  }
+
+  it('does not type mail into the errored session', async () => {
+    const { world, session } = await erroredClaude('mail')
+    const before = world.written.length
+    await session.send({ text: 'mail', rowId: 'row-mail' }, opts('mail'))
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(world.written.slice(before)).toEqual([])
+    expect(deliveries(world)).toEqual([])
     world.runtime.dispose()
   })
 })

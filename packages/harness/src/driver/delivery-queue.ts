@@ -1,4 +1,5 @@
 import {
+  type AgentRuntimeState,
   type HarnessRef,
   mergeHarnessRefs,
   type NotInConversationCause,
@@ -33,8 +34,14 @@ import type { SendOptions, TurnInput, TurnReceipt } from './turns.js'
  * protocol, which works after a failed turn exactly as after a finished one,
  * and that new turn is the only thing that ever leaves `errored`. Held back,
  * every row (a continue included) failed a minute later and the session was
- * stranded. A driver says so with `erroredTakesTurn`; the terminal driver,
- * which reads `errored` off a screen, keeps the short ceiling.
+ * stranded. A driver says so with `erroredTakesTurn`.
+ *
+ * A TERMINAL DRIVER DECIDES PER ROW (POD-9036). It reads `errored` off a
+ * screen, and the CLI's prompt takes input again after a failed turn, so a
+ * row whose sender means to answer the error is typed at once: an
+ * auto-continue, and a person's own message. Every other sender (mail, the
+ * steward, the system) keeps the short ceiling there. `erroredTakesTurn` is
+ * then a predicate over the row's send options and the state read.
  */
 const ENDS_ON_ITS_OWN: ReadonlySet<string> = new Set(['working', 'compacting', 'needs_user'])
 const STUCK_CEILING_MS = 60_000
@@ -47,6 +54,12 @@ const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
 ])
 
 export type DeliveryOutcome = Extract<RuntimeEventBody, { t: 'delivery' }>
+
+/** Whether an `errored` agent takes this row now: for every row, or decided per
+ *  row from its send options and the state just read. */
+export type ErroredTakesTurn =
+  | boolean
+  | ((options: SendOptions, state: AgentRuntimeState) => boolean)
 
 /** The daemon's existing runtime-event journal, scoped to this session. A
  * retained stored record proves coverage of a row's first admission. A missing
@@ -96,8 +109,10 @@ export function withDeliveryQueue(
   alive: () => boolean = () => true,
   journal?: DeliveryJournal,
   steersBusyTurn: () => boolean = () => false,
-  erroredTakesTurn = false,
+  erroredTakesTurn: ErroredTakesTurn = false,
 ): AgentSessionHandle {
+  const takesErroredTurn = (options: SendOptions, state: AgentRuntimeState): boolean =>
+    typeof erroredTakesTurn === 'function' ? erroredTakesTurn(options, state) : erroredTakesTurn
   type Row = {
     input: TurnInput
     options: SendOptions
@@ -359,7 +374,7 @@ export function withDeliveryQueue(
           rows.clear()
           return
         }
-        const [id, row] = rows.entries().next().value!
+        let [id, row] = rows.entries().next().value!
         if (row.abort.signal.aborted) {
           rows.delete(id)
           continue
@@ -397,8 +412,30 @@ export function withDeliveryQueue(
           // busy/lease boundary for deliveryAttempt instead of creating a second queue.
           const state = await handle.state()
           if (row.abort.signal.aborted) continue
-          const accepting =
-            (state.phase === 'idle' || (erroredTakesTurn && state.phase === 'errored')) && ready()
+          let accepting =
+            (state.phase === 'idle' ||
+              (state.phase === 'errored' && takesErroredTurn(row.options, state))) &&
+            ready()
+          if (!accepting && state.phase === 'errored' && ready()) {
+            // AN ANSWER TO THE ERROR DOES NOT WAIT BEHIND A ROW THAT CANNOT
+            // LAND (POD-9036): mail at the head of an errored terminal session
+            // waits out its ceiling, and a continue behind it would wait the
+            // same minute. The first row the session takes now is typed
+            // instead; the rows ahead keep their place and their own ceiling,
+            // and the turn it opens lets them land at its end.
+            const taker = [...rows].find(
+              ([, waiting]) =>
+                waiting !== row &&
+                !waiting.abort.signal.aborted &&
+                !waiting.input.deliveryRecovery &&
+                takesErroredTurn(waiting.options, state),
+            )
+            if (taker) {
+              row.stuckSince ??= Date.now()
+              ;[id, row] = taker
+              accepting = true
+            }
+          }
           // A STEER INTO A RUNNING TURN (POD-5855): the program takes input
           // mid-turn into its own queue and fits it in itself — at its next
           // step, or as the next turn — so holding the row for the boundary

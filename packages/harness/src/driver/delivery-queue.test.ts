@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type DeliveryJournal, withDeliveryQueue } from './delivery-queue.js'
+import { type DeliveryJournal, type ErroredTakesTurn, withDeliveryQueue } from './delivery-queue.js'
 import type { AgentSessionHandle } from './driver.js'
 import type { RuntimeEventBody } from './events.js'
 import type { SendOptions, TurnInput } from './turns.js'
@@ -296,7 +296,7 @@ describe('exact history proof contradicting a final failure (POD-4894)', () => {
 })
 
 describe('durable row delivery', () => {
-  const fixture = (options: { erroredTakesTurn?: boolean } = {}) => {
+  const fixture = (options: { erroredTakesTurn?: ErroredTakesTurn } = {}) => {
     vi.useFakeTimers()
     let phase = 'working'
     let composerReady = true
@@ -682,6 +682,57 @@ describe('durable row delivery', () => {
     expect(f.emit).toHaveBeenCalledWith(
       expect.objectContaining({ rowId: 'after-error', outcome: 'delivered' }),
     )
+  })
+
+  // A TERMINAL DRIVER DECIDES PER ROW (POD-9036): an answer to the error (an
+  // auto-continue, a person's message) is typed into an errored session at
+  // once; every other sender keeps the short ceiling.
+  const answersTheError: ErroredTakesTurn = (options) =>
+    options.origin === 'auto_continue' || options.origin === 'human'
+
+  it('types an answer to the error at once and holds other senders to the ceiling', async () => {
+    const f = fixture({ erroredTakesTurn: answersTheError })
+    f.setPhase('errored')
+    await f.handle.send(
+      { rowId: 'continue', text: 'continue' },
+      { origin: 'auto_continue', delivery: 'when-ready' },
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send.mock.calls.map(([input]) => input.text)).toEqual(['continue'])
+    expect(f.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 'continue', outcome: 'delivered' }),
+    )
+    await f.handle.send({ rowId: 'mail', text: 'mail' }, { origin: 'mail', delivery: 'when-ready' })
+    await vi.advanceTimersByTimeAsync(60_200)
+    expect(f.send).toHaveBeenCalledTimes(1)
+    expect(f.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: 'mail', outcome: 'failed', cause: 'not-accepting-input' }),
+    )
+  })
+
+  it('types an answer to the error ahead of a row that cannot land, which lands after', async () => {
+    const f = fixture({ erroredTakesTurn: answersTheError })
+    f.setPhase('errored')
+    await f.handle.send({ rowId: 'mail', text: 'mail' }, { origin: 'mail', delivery: 'when-ready' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(f.send).not.toHaveBeenCalled()
+    await f.handle.send(
+      { rowId: 'person', text: 'Continue' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send.mock.calls.map(([input]) => input.text)).toEqual(['Continue'])
+    // The continue opened a turn; the mail waits for its end with no deadline.
+    f.setPhase('working')
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(f.send).toHaveBeenCalledTimes(1)
+    f.ready()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send.mock.calls.map(([input]) => input.text)).toEqual(['Continue', 'mail'])
+    expect(f.emit.mock.calls.map(([event]) => [event.rowId, event.outcome])).toEqual([
+      ['person', 'delivered'],
+      ['mail', 'delivered'],
+    ])
   })
 
   it('still waits through a running turn for a driver that takes a turn after a failure', async () => {

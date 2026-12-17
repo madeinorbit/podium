@@ -82,6 +82,7 @@ import { asSessionId, isProofOnlyItem, transcriptItemRefOf } from '@podium/model
 import type { AgentObservation, ObservationProvenance, ProviderCursor } from '@podium/protocol'
 import {
   type DaemonMessage,
+  isHumanInputOrigin,
   isRuntimeFineEvent,
   type RuntimeHistoryPage,
 } from '@podium/protocol/daemon'
@@ -493,6 +494,31 @@ export interface TerminalHarnessProfile {
 // ---------------------------------------------------------------------------
 // Observation → RuntimeEvent translation
 // ---------------------------------------------------------------------------
+
+/**
+ * WHICH ROWS A TERMINAL SESSION STOPPED ON AN ERROR TAKES (POD-9036).
+ *
+ * The CLI's prompt takes input again after a failed turn: the error is drawn
+ * above it and the composer waits. Held for an `idle` that only a new turn
+ * brings, every continue waited out the delivery queue's 60 s ceiling and
+ * failed as "agent not accepting input"; auto-continue reached the agent only
+ * when a screen reading flipped back to `idle` inside that minute.
+ *
+ * So two senders are typed into an `errored` session at once:
+ * - auto-continue, whose only job is to answer a retryable error. A
+ *   non-retryable one keeps the wait, as the server never arms it there.
+ * - a person (`human`, `controller`), whatever the error: they see the screen
+ *   and choose to answer it (`continue`, `/compact` after an overflow, …).
+ *
+ * MAIL AND OTHER SENDERS STILL WAIT, with the short ceiling (POD-7624). A
+ * reading of `errored` off a screen is weaker than a headless driver's, and an
+ * agent's mail is not an answer to the error: it fails as not accepting input
+ * and the sender can resend once the session is running again.
+ */
+export function erroredTerminalTakesRow(options: SendOptions, state: AgentRuntimeState): boolean {
+  if (options.origin === 'auto_continue') return state.error?.retryable === true
+  return isHumanInputOrigin(options.origin)
+}
 
 /** An observation already contains the folded state, including identity and
  * phase details that cannot be reconstructed from its transition label. This
@@ -3228,6 +3254,7 @@ export function createTerminalRuntime(
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
       () => profile?.queuesBusyInput === true,
+      erroredTerminalTakesRow,
     )
   }
 
