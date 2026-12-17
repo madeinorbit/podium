@@ -132,17 +132,15 @@ function ThoughtText({ text, summary }: { text: string; summary: boolean }) {
   }, [text])
   return (
     <View testID="thought-text" style={styles.thoughtBody}>
-      <View style={styles.thoughtHead}>
-        {summary ? <Text style={styles.thoughtKind}>{THOUGHT_SUMMARY_LABEL}</Text> : null}
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel={copied ? 'Thinking copied' : 'Copy thinking'}
-          onPress={copy}
-          style={styles.thoughtCopy}
-        >
-          <Icon as={copied ? Check : Copy} size={13} color={color.textMicro} />
-        </PressableScale>
-      </View>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={copied ? 'Thinking copied' : 'Copy thinking'}
+        onPress={copy}
+        style={styles.thoughtCopy}
+      >
+        <Icon as={copied ? Check : Copy} size={13} color={color.textMicro} />
+      </PressableScale>
+      {summary ? <Text style={styles.thoughtKind}>{THOUGHT_SUMMARY_LABEL}</Text> : null}
       <Text style={styles.thoughtText}>{text.trim()}</Text>
     </View>
   )
@@ -250,14 +248,17 @@ const styles = StyleSheet.create({
   thoughtBody: {
     marginLeft: 6,
     paddingLeft: 15,
+    paddingRight: 34,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: color.hairline,
     marginBottom: space.xs,
   },
-  thoughtHead: { flexDirection: 'row', alignItems: 'center', minHeight: 28, gap: space.sm },
-  thoughtKind: { ...sans(500), color: color.textMicro, fontSize: 12 },
+  thoughtKind: { ...sans(500), color: color.textMicro, fontSize: 12, lineHeight: 18 },
+  // The copy action rides the text's first line instead of a row of its own.
   thoughtCopy: {
-    marginLeft: 'auto',
+    position: 'absolute',
+    top: -4,
+    right: 0,
     minWidth: 32,
     minHeight: 28,
     alignItems: 'center',

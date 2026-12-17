@@ -79,7 +79,6 @@ export const ThoughtLine = observer(function ThoughtLine({
 
   // Runs in the commit that opened or closed the text, before paint. A
   // mount draws nothing new for the feed to measure.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the open state is the trigger; the measurements are read from the DOM.
   useLayoutEffect(() => {
     const before = topBefore.current
     topBefore.current = null
@@ -177,20 +176,18 @@ function ThoughtText({
   )
   return (
     <div id={id} className="thought-body" data-testid="thought-text">
-      <div className="thought-body-head">
-        {summary && <span className="thought-body-kind">{THOUGHT_SUMMARY_LABEL}</span>}
-        <button
-          data-pressable
-          type="button"
-          className="msg-action thought-copy"
-          data-message-action="copy-thought"
-          onClick={copy}
-          title="Copy thinking"
-          aria-label={copied ? 'Thinking copied' : 'Copy thinking'}
-        >
-          <MetaGlyph name={copied ? 'check' : 'copy'} />
-        </button>
-      </div>
+      <button
+        data-pressable
+        type="button"
+        className="msg-action thought-copy"
+        data-message-action="copy-thought"
+        onClick={copy}
+        title="Copy thinking"
+        aria-label={copied ? 'Thinking copied' : 'Copy thinking'}
+      >
+        <MetaGlyph name={copied ? 'check' : 'copy'} />
+      </button>
+      {summary && <div className="thought-body-kind">{THOUGHT_SUMMARY_LABEL}</div>}
       {/* biome-ignore lint/a11y/noStaticElementInteractions: delegated clicks activate semantic links in the sanitized markdown. */}
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: keyboard users activate those anchors natively. */}
       <div

@@ -47,10 +47,12 @@ for (const theme of ['dark', 'light']) {
     })
     await p.close()
   }
-  // Phone: unfold the run, then shoot closed and open.
-  for (const open of ['0', '1']) {
+  // Phone: unfold the run, then shoot closed and open. The measurement runs
+  // on a transcript taller than the screen; a short one sits at the bottom
+  // and grows upward, so it has no reading place to keep.
+  for (const open of ['0', '1', 'measure']) {
     const p = await page(
-      `${phone}/thought-harness.html?theme=${theme}&open=${open}&long=1`,
+      `${phone}/thought-harness.html?theme=${theme}&open=${open === '1' ? 1 : 0}${open === 'measure' ? '&long=1' : ''}`,
       { width: 402, height: 874 },
       theme,
     )
@@ -59,7 +61,7 @@ for (const theme of ['dark', 'light']) {
       .first()
       .click()
     await p.waitForTimeout(400)
-    if (open === '0') {
+    if (open === 'measure') {
       const row = p.getByTestId('thought-row').first()
       // The first row whose top is inside the list: the reading place.
       const firstVisible = () =>
@@ -91,6 +93,8 @@ for (const theme of ['dark', 'light']) {
         closed: firstClosed,
       }
       report.moves[`phone-${theme}`] = { open: opened - before, close: closed - before }
+      await p.close()
+      continue
     }
     await p.screenshot({ path: `${out}/phone-${theme}-${open === '1' ? 'open' : 'closed'}.png` })
     await p.close()
