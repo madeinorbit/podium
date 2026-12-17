@@ -236,10 +236,24 @@ The job runner does nothing for rows that have no job. At finish, each case in
 | `machines.pairing-code-expiry` | `machine_pairing_codes` | Any (once) |
 | `quota-history.prune` | `quota_windows` | Any (once) |
 | `identity.invitation-expiry` | `identity_invitation` | Any (once) |
+| `machine.revoke-after-uninstall` | `machine_commands` | A succeeded uninstall whose machine is not revoked yet (per machine) |
+| `cloud-machine-reconcile` | `cloud_machines` | Any cloud machine (once) |
 
 Every other job kind is listed in `NOT_IMPLIED_JOB_KINDS` with the reason the import does not
-schedule it. A typical reason: the kind is armed by a machine's or a person's next action, or by
-the server's own boot. A test holds the two lists to the kinds the server defines, in both
+schedule it. The reasons fall into four groups:
+
+- **Seeded when the workspace is provisioned.** `beginImport` calls `seedHousekeepingJobs`, as
+  for every new workspace: `usage.measure`, the recurring prunes and `projector-lag`.
+- **Armed by what happens next on the new home.** A machine connecting, a person asking, a new
+  event to notify.
+- **Nothing in a package for them to do.** Examples: sealing plain-text secrets (refused at
+  export), the purge of a deleting workspace (never exported), the source host's own
+  operations.
+- **Outside this layer.** The separate identity database. A cloud machine's lifecycle call to
+  the control plane is not re-issued; the implied reconcile corrects observed power, and the
+  move driver decides about a wish in flight.
+
+A test holds the two lists to the kinds the server defines, in both
 directions, so a new job kind must be placed in one of them. The round trip checks that the
 implied jobs exist. The real-rows test runs `messages.deliver` and
 `housekeeping.automation-fires` on the target and sees a waiting message delivered and a due

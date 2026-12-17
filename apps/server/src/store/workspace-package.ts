@@ -494,6 +494,17 @@ export const IMPLIED_JOB_CASES = {
   'machines.pairing-code-expiry': { from: 'machine_pairing_codes', where: 'true', key: `''` },
   'quota-history.prune': { from: 'quota_windows', where: 'true', key: `''` },
   'identity.invitation-expiry': { from: 'identity_invitation', where: 'true', key: `''` },
+  // A succeeded uninstall whose machine is not revoked yet: the revoke its end scheduled.
+  'machine.revoke-after-uninstall': {
+    from: 'machine_commands',
+    where: `kind = 'machine.uninstall' AND state = 'succeeded' AND EXISTS (SELECT 1 FROM machines AS m
+      WHERE m.workspace_id = machine_commands.workspace_id AND m.id = machine_commands.machine_id
+        AND m.revoked_at IS NULL)`,
+    key: 'machine_id',
+    payload: { fields: { machineId: 'machine_id', commandId: 'id' } },
+  },
+  // The reconcile runs in every workspace with a cloud machine (design cloud-machines.md 5.5).
+  'cloud-machine-reconcile': { from: 'cloud_machines', where: 'true', key: `''` },
 } as const satisfies Record<string, ImpliedJobCase>
 
 /**
@@ -501,7 +512,53 @@ export const IMPLIED_JOB_CASES = {
  * and {@link IMPLIED_JOB_CASES} to the kinds the server defines, both ways: a new job kind is
  * either scheduled from the rows that imply it or named here with the reason.
  */
-export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {}
+export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
+  // Seeded by provisioning: `beginImport` calls `seedHousekeepingJobs`, as every new workspace.
+  'usage.measure': 'seeded when the import provisions the workspace (seedHousekeepingJobs)',
+  'housekeeping.event-log-prune': 'seeded when the import provisions the workspace',
+  'housekeeping.change-log-prune': 'seeded when the import provisions the workspace',
+  'housekeeping.maintenance-commands-prune': 'seeded when the import provisions the workspace',
+  'housekeeping.applied-mutations-prune': 'seeded when the import provisions the workspace',
+  'housekeeping.projector-lag': 'seeded when the import provisions the workspace',
+  'usage.prune': 'scheduled by usage.measure after each measurement',
+  // Armed by what happens next on the new home, not by stored rows.
+  'housekeeping.connect-scans':
+    "a machine's scans after it connects; every machine connects to the new home afresh",
+  'machines.login-copy':
+    "login propagation runs when a machine connects (it needs an online donor); a copy in flight is the source's, and runs again on the new home",
+  'machines.diagnostic': 'asked for by a person, for a connected machine',
+  'credentials.chatgpt-renew':
+    'asked for by the login keeper when a session needs a fresh ChatGPT login',
+  'members.access-follow-up': "follows a change of a member's access, made on the new home",
+  'notify.attention-push': 'a notice at the moment of an event; old events are not notified again',
+  'notify.email': 'a notice at the moment of an event; old events are not notified again',
+  // Nothing in a package for them to do.
+  'secrets.seal': 'the exporter refuses a secret in plain text, so an import has none to seal',
+  'vault.rewrap': "the importer wraps the vault key with this server's current key itself",
+  'workspace.purge': 'a deleting workspace is never exported',
+  'workspace.purge-blobs': 'a deleting workspace is never exported',
+  'operations.cleanup':
+    "retries the cleanup of a cancelled update or server move of the SOURCE server's host, meaningless on another server",
+  'limits.expire':
+    'install-wide counters (workspace id empty), not part of a workspace; the counter row schedules its own',
+  // A separate identity database: the import writes the store's identity rows only.
+  'identity.code-expiry': "one-time login codes are a person's (identity `stays`), not carried",
+  'identity.separate-code-expiry':
+    'sweeps the separate identity database, which an import does not write',
+  'identity.separate-invitation-expiry':
+    'sweeps the separate identity database, which an import does not write',
+  'identity.membership-catch-up':
+    'follows changes of the separate identity database, which an import does not write',
+  // Cloud machines: the reconcile is implied; a call to the control plane is not re-issued.
+  'cloud-machine-create':
+    'a lifecycle call to the control plane is not re-issued by an import; the implied reconcile corrects observed power and fails an operation past its deadline, and the move driver (POD-9038) decides about a wish in flight',
+  'cloud-machine-wake':
+    'a lifecycle call to the control plane is not re-issued by an import; see cloud-machine-create',
+  'cloud-machine-sleep':
+    'a lifecycle call to the control plane is not re-issued by an import; see cloud-machine-create',
+  'cloud-machine-delete':
+    'a lifecycle call to the control plane is not re-issued by an import; see cloud-machine-create',
+}
 /** An implied-job case; its name is its job kind. */
 export type ImpliedJobCaseName = keyof typeof IMPLIED_JOB_CASES
 
