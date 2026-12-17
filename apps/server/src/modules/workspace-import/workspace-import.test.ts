@@ -275,7 +275,15 @@ describe('the hosted import', () => {
     expect(lifecycle.suspensions).toEqual([])
     const grant = hosted.grants.grants.get('grant-1')
     expect(grant?.state).toBe('finished')
-    expect(grant?.members?.map((m) => [m.memberId, m.state, m.email])).toEqual([
+    // The image's own administrator (no e-mail) travels too, as an active member to invite by hand.
+    expect(grant?.members?.filter((m) => !m.memberId.startsWith('m-'))).toMatchObject([
+      { state: 'active', email: null },
+    ])
+    expect(
+      grant?.members
+        ?.filter((m) => m.memberId.startsWith('m-'))
+        .map((m) => [m.memberId, m.state, m.email]),
+    ).toEqual([
       ['m-gone', 'removed', 'gone@example.com'],
       ['m-nomail', 'active', null],
       ['m-off', 'disabled', 'off@example.com'],
