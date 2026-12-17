@@ -42,7 +42,7 @@ export interface MissionScreenOptions {
   /** Persist a device preference. The pool's preference row is the stored
    * value (the UiStore is not built), so the screen reads it back from there. */
   setPreference?: (key: string, raw: string | null) => void
-  /** The desktop deck draws Full only, whatever mode the phone stored. */
+  /** The desktop and phone decks draw Full only, whatever mode an older phone stored. */
   fullOnly?: boolean
   /** How a session is named where the mission search matches it. */
   sessionName?: (session: SessionView) => string
@@ -230,8 +230,9 @@ export class MissionScreen {
       void task.word
       void task.entity.missionBucket
       void task.shown
-      // The desktop draws Full's leaf counts and words. Its opening must not
-      // also derive the older modes' subtree counters and progress units.
+      // The desktop and the phone draw Full's leaf counts and words. Their
+      // opening must not also derive the older modes' subtree counters and
+      // progress units (POD-9075: about 35 MiB on the phone for 1,286 tasks).
       if (this.options.fullOnly) return
       const row = task.row
       void row.tasks

@@ -29,7 +29,13 @@ import {
   DeckTasks,
   MissionDeckList,
 } from './MissionDeckList'
-import { DeckAgentRow, DeckPhaseHeading, DeckSeatRow, DeckTaskRow } from './MissionDeckRows'
+import {
+  DECK_ROW_MENU_AHEAD,
+  DeckAgentRow,
+  DeckPhaseHeading,
+  DeckSeatRow,
+  DeckTaskRow,
+} from './MissionDeckRows'
 import { DeckGauge, DeckVitalsLine, deckVitals } from './MissionGauge'
 import { MissionProposalRow } from './MissionProposalRow'
 import { MissionProposalSlot } from './MissionProposalSlot'
@@ -536,7 +542,11 @@ const TaskRows = observer(function TaskRows({
   const seats = shape === LOADING ? [] : shape.seats
   const onPress = useCallback(() => onOpenTask(task.id), [onOpenTask, task])
   const onLongPress = useCallback(() => onOpenTaskMenu(task.id), [onOpenTaskMenu, task])
-  const issue = task.deck.screen.reader.issue(task.id)
+  // Only the iOS row builds its context menu ahead of the press (UIKit owns
+  // the long press there). Elsewhere the long press opens the sheet by id, so
+  // a drawn row must not build the task's whole issue model (POD-9075: about
+  // 28 MiB of phone web heap for the 1,286-task deck).
+  const issue = DECK_ROW_MENU_AHEAD ? task.deck.screen.reader.issue(task.id) : undefined
   const menu = useMemo<DeckTaskRowProps['menu']>(
     () =>
       issue && issue !== LOADING

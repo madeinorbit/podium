@@ -88,6 +88,9 @@ function useRowType() {
 
 const rowInsets = (trailing = 12) => listRowInsets({ leading: INSET, trailing, top: 0, bottom: 0 })
 
+/** UIKit's context menu owns the long press: a task row builds its menu, and the task's issue model, before the press. */
+export const DECK_ROW_MENU_AHEAD = true
+
 export const DeckTaskRow = observer(function DeckTaskRow({
   task,
   indent,
