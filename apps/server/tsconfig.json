@@ -1,5 +1,5 @@
 {
   "extends": "../../tooling/tsconfig/node.json",
-  "include": ["src"],
+  "include": ["src", "scripts/workspace-package.ts"],
   "exclude": ["src/**/*.bun.test.ts"]
 }

@@ -34,6 +34,7 @@ import { WorkspacePackageRefusal } from '../src/modules/workspace-package/format
 import { abortImport, importPackage, readManifest } from '../src/modules/workspace-package/importer'
 import { SELF_HOSTED_WORKSPACE_ID } from '../src/self-hosted-workspace'
 import { SessionStore } from '../src/store'
+import { LifecycleRefusal } from '../src/workspace-lifecycle'
 
 const [command, ...rest] = process.argv.slice(2)
 const args = new Map(
@@ -157,7 +158,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  if (error instanceof WorkspacePackageRefusal) {
+  if (error instanceof WorkspacePackageRefusal || error instanceof LifecycleRefusal) {
     console.error(`refused (${error.code}): ${error.message}`)
     process.exit(1)
   }
