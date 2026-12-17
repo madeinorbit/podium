@@ -186,6 +186,9 @@ beforeEach(() => {
       observe(element: Element) {
         this.targets.add(element)
       }
+      unobserve(element: Element) {
+        this.targets.delete(element)
+      }
       disconnect() {
         this.targets.clear()
       }
@@ -324,6 +327,25 @@ describe('transcript scrolling', () => {
     expect(bounds).not.toHaveBeenCalled()
     resize()
     expect(scroller().scrollTop).toBe(840)
+  })
+
+  it('observes a streamed row as it mounts instead of every loaded row again', async () => {
+    renderHarness(<Harness />)
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe')
+    const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve')
+    await act(async () => root.render(<Harness keys={[...held, 'row-12']} />))
+    const content = scroller().firstElementChild
+    expect(observe.mock.calls.map(([target]) => target)).toEqual(
+      expect.arrayContaining([content, row('row-12')]),
+    )
+    expect(observe).toHaveBeenCalledTimes(2)
+    await act(async () => root.render(<Harness keys={held.slice(1)} />))
+    expect(
+      unobserve.mock.calls.map(([target]) => (target as HTMLElement).dataset.rowKey).sort(),
+    ).toEqual(['row-0', 'row-12'])
+    expect(observe).toHaveBeenCalledTimes(3)
+    resize()
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewport)
   })
 
   it('does not request history from a browser clamp after a page becomes short', () => {

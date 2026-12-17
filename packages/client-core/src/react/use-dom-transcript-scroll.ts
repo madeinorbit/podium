@@ -542,22 +542,26 @@ export function useDomTranscriptScroll(
     }
   }, [active, sessionId, scrollerRef, traceInCommit])
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: row/session changes must reobserve the mounted DOM even when its refs stay the same.
+  const reconcileRef = useRef(reconcileLayout)
+  reconcileRef.current = reconcileLayout
+  const rowObserver = useRef<ResizeObserver | null>(null)
+  const observerFrame = useRef<number | null>(null)
+
+  // One row observer for the life of the scroller and session. Its initial
+  // delivery opens a conversation at its tail. Geometry is read after the
+  // browser's natural layout, before paint, rather than forcing the whole page
+  // to lay out during React's commit. Two rows can resize in opposite
+  // directions without changing the content box, so rows are observed too and
+  // net-zero reflow still conserves place. Rows are observed as they mount and
+  // released as they go; a streamed change costs its new rows, not every row.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another session starts its own observation and initial delivery.
   useLayoutEffect(() => {
     if (!active || !scroller || !content) return
-    // ResizeObserver's initial delivery also opens a conversation at its tail.
-    // Read geometry after the browser's natural layout, before paint, rather
-    // than forcing the whole page to lay out during React's commit. Reobserve
-    // on row changes to reconcile replacement/prepend and net-zero reflows.
     const observer = new ResizeObserver((entries) => {
       let rowsResized = false
       let resizedRows = 0
       for (const entry of entries) {
-        if (
-          !entry.target.hasAttribute('data-block') &&
-          !entry.target.hasAttribute('data-transcript-row')
-        )
-          continue
+        if (!isRow(entry.target)) continue
         const previous = rowHeights.current.get(entry.target)
         if (previous !== entry.contentRect.height) {
           rowsResized = true
@@ -565,26 +569,74 @@ export function useDomTranscriptScroll(
         }
         rowHeights.current.set(entry.target, entry.contentRect.height)
       }
+      // A second delivery in the same frame that resized nothing and left the
+      // scroll range as the first reconcile saw it has nothing to repair.
+      const frame = scroller.ownerDocument.timeline?.currentTime
+      const sameFrame = typeof frame === 'number' && frame === observerFrame.current
+      observerFrame.current = typeof frame === 'number' ? frame : null
+      if (
+        sameFrame &&
+        !rowsResized &&
+        geometry.current.height === scroller.scrollHeight &&
+        geometry.current.viewport === scroller.clientHeight
+      ) {
+        traceScroll('resize coalesced', sessionRef.current, null, { entries: entries.length })
+        return
+      }
       traceScroll('resize observed', sessionRef.current, null, {
         entries: entries.length,
         resizedRows,
       })
-      reconcileLayout({ rowsResized })
+      reconcileRef.current({ rowsResized })
     })
+    const rows = '[data-block], [data-transcript-row]'
+    const track = (node: Node, observe: boolean): number => {
+      if (!(node instanceof Element)) return 0
+      let count = 0
+      const apply = (row: Element) => {
+        if (observe) observer.observe(row)
+        else observer.unobserve(row)
+        count += 1
+      }
+      if (node.matches(rows)) apply(node)
+      for (const row of node.querySelectorAll(rows)) apply(row)
+      return count
+    }
     observer.observe(content)
     observer.observe(scroller)
-    // Two rows can resize in opposite directions without changing the content
-    // box. Observe row sizes too, so that net-zero reflow still conserves place.
     let observed = 0
-    for (const row of content.querySelectorAll<HTMLElement>(
-      '[data-block], [data-transcript-row]',
-    )) {
+    for (const row of content.querySelectorAll(rows)) {
       observer.observe(row)
       observed += 1
     }
+    const mutations = new MutationObserver((records) => {
+      let added = 0
+      let removed = 0
+      for (const record of records) {
+        for (const node of record.removedNodes) removed += track(node, false)
+        for (const node of record.addedNodes) added += track(node, true)
+      }
+      if (added || removed)
+        traceScroll('rows observed', sessionRef.current, null, { added, removed })
+    })
+    mutations.observe(content, { childList: true, subtree: true })
+    rowObserver.current = observer
     traceInCommit('row observer attached', { observed })
-    return () => observer.disconnect()
-  }, [sessionId, active, scroller, content, rowsToRender, reconcileLayout, traceInCommit])
+    return () => {
+      mutations.disconnect()
+      observer.disconnect()
+      rowObserver.current = null
+    }
+  }, [sessionId, active, scroller, content, traceInCommit])
+
+  // A row change that resizes nothing (a replacement of equal height) still
+  // reconciles once. Re-arming the content box's observation delivers it after
+  // this commit's layout, before paint, in the same callback as the new rows.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new row list is the trigger.
+  useLayoutEffect(() => {
+    if (!content) return
+    rowObserver.current?.observe(content)
+  }, [rowsToRender, content])
 
   const onScroll = useCallback(() => {
     const element = scrollerRef.current
