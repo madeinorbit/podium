@@ -155,11 +155,13 @@ export function syntheticRows(
         const parent = parents.find((key) => key.column === column.name)
         if (parent !== undefined) {
           // A row the parent table holds: the generator fills parents first (the import order).
+          // A parent the package does not carry (a person's login) stays unset.
           const rows = written.get(parent.parent) ?? []
+          if (rows.length === 0) return null
           const at = tablePlan(parent.parent).columns.findIndex(
             (c) => c.name === parent.parentColumn,
           )
-          return rows.length === 0 ? null : (rows[i % rows.length]?.[at] ?? null)
+          return rows[i % rows.length]?.[at] ?? null
         }
         if (column.name === 'id' && (AUTOINC_TABLES as readonly string[]).includes(table)) {
           return FIRST_ID + i

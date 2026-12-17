@@ -341,8 +341,12 @@ describe('workspace package on real rows', () => {
     const issue = await mail.createIssue({ title: 'Mail target' })
     const issueId = asIssueId(issue.id)
     await seedMessage(source.messages, waitingMessage('m-moved', issueId))
+    const admin = await source.users.earliestAdmin()
+    if (!admin) throw new Error('the self-hosted image seeds an administrator')
     await source.automations.insert(events.scope, {
       ...events.automation('a', 1),
+      ownerUserId: asUserId(admin.id),
+      createdByOnBehalfOf: asUserId(admin.id),
       nextRunAt: '2026-01-01T00:00:00.000Z',
     })
     await putFiles(files, ws)

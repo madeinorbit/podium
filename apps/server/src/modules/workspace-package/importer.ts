@@ -36,6 +36,7 @@ import { systemWriteQueries } from '../../store/executor/sync-drizzle'
 import {
   IMPLIED_JOB_CASES,
   type ImpliedJobCaseName,
+  missingAccounts,
   PACKAGE_PAGE,
   reserveIds,
   tablePlan,
@@ -385,6 +386,22 @@ class Import {
     return out
   }
 
+  /** The logins the memberships among `writes` name, after the account binding. */
+  private accountsNamed(
+    writes: readonly ({ kind: 'r'; table: string; rows: Carried[][] } | { kind: 'f' })[],
+  ): string[] {
+    const at = tablePlan('identity_membership').columns.findIndex((c) => c.name === 'account_id')
+    const ids = new Set<string>()
+    for (const write of writes) {
+      if (write.kind !== 'r' || write.table !== 'identity_membership') continue
+      for (const row of write.rows) {
+        const id = row[at]
+        if (typeof id === 'string') ids.add(id)
+      }
+    }
+    return [...ids]
+  }
+
   /** One rows part, in one system write with the progress row. */
   private async rowsPart(state: ImportState, entry: PartEntry): Promise<ImportState> {
     const bytes = await readPart(this.options.reader, entry)
@@ -446,12 +463,20 @@ class Import {
       }
     }
     next.nextPart = entry.index + 1
+    const accounts = this.accountsNamed(writes)
     const applied = await this.lifecycle.inImport(this.workspaceId, async (queries) => {
       const statements = new WorkspacePackageStatements(queries.db)
       const now = parseState(await statements.readImportState())
       // A REPEATED PART: the progress row is past it, its rows are in.
       if (now === undefined || now.digest !== this.digest || now.nextPart !== entry.index) {
         return now
+      }
+      const missing = await missingAccounts(this.options.database.queries.db, accounts)
+      if (missing.length > 0) {
+        throw new WorkspacePackageRefusal(
+          'account-missing',
+          `a member of the workspace names ${missing.length} login(s) this server does not have (${missing.slice(0, 3).join(', ')}); bind them with the import's account binding`,
+        )
       }
       for (const write of writes) {
         if (write.kind === 'r') await statements.insert(write.table, JSON.stringify(write.rows))

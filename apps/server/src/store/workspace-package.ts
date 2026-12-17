@@ -593,4 +593,25 @@ export async function reserveIds(db: StoreDb, table: string, span: bigint): Prom
   return base
 }
 
+/** Which of `ids` name a person's login on this SQLite database (`identity_user`). */
+const knownAccounts = preparedGlobal((db) =>
+  db.all<{ id: string }>(
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    sql`SELECT id FROM identity_user WHERE id IN (SELECT value FROM json_each(${P('ids')}))`,
+  ),
+)
+
+/**
+ * The ids of `ids` that name no login here. On SQLite a membership's `account_id` is a foreign
+ * key to `identity_user`, so an absent login is refused by name before the write; on Postgres the
+ * people are the separate identity database's and the store holds no such key: none is missing.
+ */
+export async function missingAccounts(db: StoreDb, ids: readonly string[]): Promise<string[]> {
+  if (ids.length === 0 || dialectOf(db.drizzle) === 'pg') return []
+  const found = new Set(
+    (await executeRaw(knownAccounts(db), { ids: JSON.stringify(ids) })).map((row) => row.id),
+  )
+  return ids.filter((id) => !found.has(id))
+}
+
 export type { WorkspaceId }
