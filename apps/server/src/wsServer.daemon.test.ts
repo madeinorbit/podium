@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
-import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_REPORTS_V1 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { PairingManager } from './hub/pairing'
@@ -47,7 +47,10 @@ function fakeWs() {
 
 const frame = (value: unknown): string => JSON.stringify(value)
 
-it('server-first self-hosted rollout admits a wire-3 daemon and delivers its update grant', async () => {
+it.each([
+  ['wire-3', { v: 3 }, 3],
+  ['wire-4 (production)', { v: 4, vmin: 3 }, 4],
+] as const)('server-first self-hosted rollout admits a %s daemon and delivers its update grant', async (_name, offer, agreed) => {
   const store = await openTestStore(':memory:')
   const machineId = asMachineId('rollout-machine')
   await store.machines.upsertMachine({
@@ -66,7 +69,7 @@ it('server-first self-hosted rollout admits a wire-3 daemon and delivers its upd
       'message',
       frame({
         type: 'peerHello',
-        v: 3,
+        ...offer,
         peerRole: 'machine',
         caps: ['update.delivery.feed'],
         credential: { kind: 'machineToken', token: 'rollout-token', machineHint: machineId },
@@ -75,12 +78,12 @@ it('server-first self-hosted rollout admits a wire-3 daemon and delivers its upd
       }),
     )
     await vi.waitFor(() => expect(reg.live.machines.linkedHere(machineId)).toBe(true))
-    expect(JSON.parse(ws.sent[0] ?? '{}')).toMatchObject({ type: 'peerHelloOk', v: 3 })
+    expect(JSON.parse(ws.sent[0] ?? '{}')).toMatchObject({ type: 'peerHelloOk', v: agreed })
     const target = {
       version: '0.4.1-dev.23+bbbbbbb',
       critical: true,
       trust: 'instance' as const,
-      daemonWire: { min: 3, max: 4 },
+      daemonWire: { min: MIN_DAEMON_WIRE_VERSION, max: DAEMON_WIRE_VERSION },
       artifacts: { headless: { delivery: 'feed' as const, platforms: {} } },
     }
     await reg.live.updates.targets.setTarget('dev', target)
