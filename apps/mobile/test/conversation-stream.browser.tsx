@@ -122,6 +122,16 @@ void previewConversation?.start()
 /** The answer being written (POD-9050): `turnPreview` frames through the real
  *  hub, then the finished item and the terminal frame. Reports every long
  *  animation frame with its script time, and how often the text is drawn. */
+/** The streamed answer: prose with a short list every seventh sentence. */
+function answerText(chars: number): string {
+  const sentence = (index: number) =>
+    index % 7 === 6
+      ? `\n\n- item ${index} with \`inline code\` and **bold words**\n- another item ${index}\n\n`
+      : `Sentence ${index} of the answer explains one more step of the change in plain words. `
+  let text = ''
+  for (let index = 0; text.length < chars; index++) text += sentence(index)
+  return text.slice(0, chars)
+}
 const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()))
 Object.assign(window, {
   __conversationPreview: {
@@ -140,9 +150,7 @@ Object.assign(window, {
     /** Today's arrival, for comparison: the finished item with no streaming
      *  before it. Reports the longest script time of a frame around it. */
     async arrivalOnly({ chars = 5_000, id = 'arrival-only' } = {}) {
-      const text = 'Sentence of the finished answer in plain words. '
-        .repeat(chars / 40)
-        .slice(0, chars)
+      const text = answerText(chars)
       const scripts: number[] = []
       const loaf = new PerformanceObserver((list) => {
         for (const entry of list.getEntries() as (PerformanceEntry & {
@@ -169,13 +177,7 @@ Object.assign(window, {
         if (previewMode) previewIntake?.(items, { reset: false })
         else for (const listener of listeners) listener(items, { reset: false })
       }
-      const sentence = (index: number) =>
-        index % 7 === 6
-          ? `\n\n- item ${index} with \`inline code\` and **bold words**\n- another item ${index}\n\n`
-          : `Sentence ${index} of the answer explains one more step of the change in plain words. `
-      let text = ''
-      for (let index = 0; text.length < chars; index++) text += sentence(index)
-      text = text.slice(0, chars)
+      const text = answerText(chars)
       const frames: {
         atMs: number
         scripts: string[]
