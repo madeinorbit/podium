@@ -343,11 +343,28 @@ describe('stopSession', () => {
         deliveryId: `duplicate-${i}`,
         event: item,
       })
+      // An older observer's replay of the item: stored apart, insert-only (POD-9053), with no
+      // event row, no checkpoint move and no restore.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         type: 'runtimeEvent',
         sessionId,
         deliveryId: `stale-${i}`,
-        event: { ...item, observerGeneration: 3 },
+        event: { ...item, observerGeneration: 0 },
+      })
+      // A generation jump of anything but a complete item is still refused, and restores nothing.
+      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+        type: 'runtimeEvent',
+        sessionId,
+        deliveryId: `jump-${i}`,
+        event: {
+          t: 'process',
+          ev: { ev: 'exited', code: 0, signal: null, classification: 'clean' },
+          at: item.at,
+          provenance: 'live',
+          cursor: { segmentId: 'parked-replay', components: { seq: 1 } },
+          observerGeneration: 3,
+          turnEpoch: 0,
+        },
       })
     }
     expect(materialize).not.toHaveBeenCalled()
@@ -367,6 +384,11 @@ describe('stopSession', () => {
     expect(daemon).toContainEqual({
       type: 'runtimeEventAck',
       deliveryId: 'stale-19',
+      outcome: 'committed',
+    })
+    expect(daemon).toContainEqual({
+      type: 'runtimeEventAck',
+      deliveryId: 'jump-19',
       outcome: 'rejected',
       rejectionReason: 'observer-generation-jump',
     })

@@ -30,6 +30,12 @@
  * session; its row assumes a third of the 7351 issues do, a few to a session
  * (POD-7582, so `issueProjection.startedBy` is planned under numbers of the
  * operator's shape rather than SQLite's default). The next refresh replaces it.
+ *
+ * Three rows are modelled too: the indexes of `chat_items` (POD-9053), a table the capture
+ * predates. They assume a million stored items over the operator's ~1,500 sessions with a
+ * checkpoint (`runtime_event_checkpoints`), about 670 a session, one per key, seq and rev, so the
+ * item store's reads are planned under numbers of the operator's shape. The next refresh
+ * replaces them.
  */
 export const OPERATOR_STATISTICS_CAPTURED_AT = '2026-11-16'
 
@@ -39,6 +45,9 @@ export const OPERATOR_PLANNER_STATISTICS: readonly (readonly [
   stat: string,
 ])[] = [
   ['applied_mutations', 'idx_applied_mutations_applied_at', '82431 1'],
+  ['chat_items', 'chat_items_key', '1000000 1000000 670 1'],
+  ['chat_items', 'idx_chat_items_rev', '1000000 1000000 670 1'],
+  ['chat_items', 'sqlite_autoindex_chat_items_1', '1000000 1000000 670 1'],
   ['applied_mutations', 'sqlite_autoindex_applied_mutations_1', '82431 1'],
   ['changes', 'changes_entity', '72973 1001 501 2 1'],
   ['changes', 'changes_event_time', '72973 1001 2 1'],

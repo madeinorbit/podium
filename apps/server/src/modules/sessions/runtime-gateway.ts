@@ -7,6 +7,7 @@ import {
   type RuntimeEvent,
 } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
+import type { ChatItemPosition } from '../../store/chat-items'
 import type { InboxPrincipalReference, QueuedDelivery } from './inbox'
 import {
   isBatchableRuntimeEvent,
@@ -94,10 +95,15 @@ export interface SessionRuntimeGatewayPorts {
 }
 
 export type RuntimeEventListener = (sessionId: SessionId, event: RuntimeEvent) => Promise<void>
-/** One session's accepted events of one ingress slice, in order (POD-7429). */
+/**
+ * One session's accepted events of one ingress slice, in order (POD-7429), and beside each the
+ * positions its finished items took in the session's item store (POD-9053; `undefined` for an
+ * event that carries none).
+ */
 export type RuntimeEventBatchListener = (
   sessionId: SessionId,
   events: readonly RuntimeEvent[],
+  positions: readonly (readonly ChatItemPosition[] | undefined)[],
 ) => Promise<void>
 
 /** Most complete items one session commits in one ingress transaction. */
@@ -272,13 +278,17 @@ export class SessionRuntimeGateway {
       events.length > 1 && this.ports.events.recordBatch
         ? await this.ports.events.recordBatch(sessionId, events)
         : [await this.ports.events.record(sessionId, events[0]!)]
-    const published = events.filter((_event, index) => {
-      const kind = results[index]?.kind
-      return kind === 'accepted' || kind === 'fine-live-only'
-    })
+    const published: RuntimeEvent[] = []
+    const positions: (readonly ChatItemPosition[] | undefined)[] = []
+    for (const [index, event] of events.entries()) {
+      const result = results[index]
+      if (result?.kind !== 'accepted' && result?.kind !== 'fine-live-only') continue
+      published.push(event)
+      positions.push(result.kind === 'accepted' ? result.chatItems : undefined)
+    }
     if (published.length === 0) return results
     for (const listener of [...this.listeners]) {
-      if ('batch' in listener) await listener.batch(sessionId, published)
+      if ('batch' in listener) await listener.batch(sessionId, published, positions)
       else for (const event of published) await listener.each(sessionId, event)
     }
     return results

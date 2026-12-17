@@ -1025,6 +1025,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         'runtime.delivery',
         async () => await bag.inbox.deliveryOutcome(sessionId, event),
       ),
+    chatItems: store.chatItems,
     events: store.events,
     session: (sessionId) => bag.sessions.get(sessionId),
     readSession: async (sessionId) => {

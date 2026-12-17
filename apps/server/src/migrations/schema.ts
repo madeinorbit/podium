@@ -398,6 +398,11 @@ export const sessions = sqliteTable(
      */
     concertmaster: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     /**
+     * THE SESSION HAS STORED CONVERSATION ITEMS (POD-9053): set once, by the append that writes
+     * the session's first `chat_items` row, in that commit. Never cleared. No record reads it.
+     */
+    hasTranscript: integer('has_transcript', { mode: 'boolean' }).default(sql`0`).notNull(),
+    /**
      * THE TITLE IS LOCKED (POD-7671): the agent set a specific title, or the first prompt
      * named the session, so the prompt-title fallback no longer renames it. Stored because
      * the daemon reports a title only when it changes: after a server restart an unchanged
@@ -1430,6 +1435,39 @@ export const sessionActivity = sqliteTable(
     primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_activity_pk' }),
     // The activity feed reads the rows saved after its position on every wake-up.
     index('idx_session_activity_saved').on(table.workspaceId, table.savedAt),
+  ],
+)
+
+/**
+ * A SESSION'S FINISHED CONVERSATION ITEMS (POD-9053; design POD-9047). Every complete transcript
+ * item the machine role confirms to the daemon is written here in that same commit, once
+ * (`store/chat-items.ts`, `appendChatItems`). Text still being written is never stored.
+ * - `item_key`: the item's `id`, or its `cursor` when the id is empty; unique per session.
+ * - `rev`: one counter per session. A new item takes the next rev, which is also its `seq`; a
+ *   changed item keeps its seq and takes the next rev. "Everything since rev N" is one range of
+ *   `idx_chat_items_rev`; the session's head is that index's last entry.
+ * - `seq`: the item's place on screen, never changed. Rising, with gaps.
+ * - `body`: the `TranscriptItem` as JSON text, `body_bytes` its UTF-8 length.
+ * Outside the change log: no record source and no collection reads it. No foreign key, like the
+ * session's other satellites: the hard delete of a session removes its rows (`purgeSession`).
+ */
+export const chatItems = sqliteTable(
+  'chat_items',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    seq: integer().notNull(),
+    itemKey: text('item_key').notNull(),
+    rev: integer().notNull(),
+    role: text().notNull(),
+    ts: text(),
+    body: text().notNull(),
+    bodyBytes: integer('body_bytes').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId, table.seq], name: 'chat_items_pk' }),
+    uniqueIndex('chat_items_key').on(table.workspaceId, table.sessionId, table.itemKey),
+    index('idx_chat_items_rev').on(table.workspaceId, table.sessionId, table.rev),
   ],
 )
 

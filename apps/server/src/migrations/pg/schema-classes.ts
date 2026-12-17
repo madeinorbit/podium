@@ -103,6 +103,11 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'expires_at',
     text: 'old_token_hash device_sign_in_id sealed member_id old_label workspace_id',
   },
+  chat_items: {
+    timestamp: 'ts',
+    json: 'body',
+    text: 'session_id item_key role workspace_id',
+  },
   checkout_lost: {
     timestamp: 'lost_at',
     text: 'user_id machine_id path workspace_id',

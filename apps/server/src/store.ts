@@ -57,6 +57,7 @@ import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
+import { ChatItemsRepository } from './store/chat-items'
 import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
 import { CloudMachinesRepository } from './store/cloud-machines'
@@ -1667,6 +1668,8 @@ export class SessionStore {
   readonly pendingUploads: PendingUploadsRepository
   readonly fileAudit: FileAuditRepository
   readonly blobDeletions: BlobDeletionsRepository
+  /** Every session's finished conversation items (POD-9053), written by the runtime event gate. */
+  readonly chatItems: ChatItemsRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
   readonly housekeeping: HousekeepingRepository
@@ -1892,6 +1895,7 @@ export class SessionStore {
     )
     this.fileAudit = new FileAuditRepository(this.queries)
     this.blobDeletions = new BlobDeletionsRepository(this.queries)
+    this.chatItems = new ChatItemsRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {

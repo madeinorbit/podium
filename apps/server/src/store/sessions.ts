@@ -53,6 +53,7 @@ import type {
 } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
+import { deleteChatItemsOfSession } from './chat-items'
 import { dialectOf, dialectPrepared } from './executor/dialect-prepared'
 import { applyAfterCommit, spanOpen } from './executor/executor'
 import { operationLoader } from './executor/operation-loader'
@@ -2671,6 +2672,7 @@ export class SessionsRepository {
       await deleteUserStateOf(this.db).run({ id })
       await deleteOfferOf(this.db).run({ id })
       await deleteSavedReadingsOfSession(this.db, id)
+      await deleteChatItemsOfSession(this.db, id)
       await deleteToolTokenOf(this.db).run({ id })
       await this.scrubTabOrders(id)
     })

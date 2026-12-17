@@ -8,6 +8,7 @@ import {
 } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
+import { sql as drizzleSql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../live/relay'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
@@ -35,6 +36,7 @@ import { openTestStore } from '../test-support/open-test-store'
 import { deliveredTurns } from '../test-support/session-deliver'
 import { started } from '../test-support/session-run'
 import { countStatements } from '../test-support/statement-count'
+import { storeSql } from '../test-support/store-sql'
 import { RUNTIME_EVENT_LOG_KIND, type RuntimeEventLogRecord } from './events'
 import { afterCommit } from './executor/executor'
 
@@ -338,10 +340,9 @@ describe('durable runtime observation gate', () => {
       await send(
         terminalItemEvent({ at: liveItem.ts, seq: 2_007, item: { ...liveItem, text: 'stale' } }),
       )
-      expect(acks.at(-1)).toMatchObject({
-        outcome: 'rejected',
-        rejectionReason: 'stale-observer-generation',
-      })
+      // The older observer's item is stored apart, insert-only (POD-9053): acknowledged, never
+      // published, and the stored item keeps the newer body.
+      expect(acks.at(-1)).toMatchObject({ outcome: 'committed' })
       expect(terminal.transcriptItems().at(-1)?.text).toBe(liveItem.text)
     } finally {
       clearTimeout(heartbeat)
@@ -412,7 +413,8 @@ describe('durable runtime observation gate', () => {
         ['b', 'committed', undefined],
         ['b-again', 'committed', undefined],
         ['bad-time', 'rejected', 'invalid-event-time'],
-        ['stale', 'rejected', 'stale-observer-generation'],
+        // An older observer's item: stored apart in the same commit (POD-9053), no event row.
+        ['stale', 'committed', undefined],
         ['c', 'committed', undefined],
       ])
       const events = await store.events.listRuntimeEvents(sessionId, 100)
@@ -1516,8 +1518,8 @@ describe('durable runtime observation gate', () => {
     })
 
     // NEGATIVE CONTROL, unchanged rule: an ordinary event that skips epochs is
-    // still a lost edge, not a re-seed.
-    await route('jump', stateEvent({ at: at(3_000), seq: 4, observerGeneration: 1, turnEpoch: 7 }))
+    // still a lost edge, not a re-seed. (A complete item would be stored, POD-9053.)
+    await route('jump', turnEvent({ at: at(3_000), seq: 4, turnEpoch: 7, ev: 'completed' }))
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(3)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({ turnEpoch: 1 })
 
@@ -2904,3 +2906,232 @@ it('retains the binding projection cursor when receipt persistence fails', async
 // POD-7682: "a finished turn ends the session's working state (POD-4641)" moved to the daemon,
 // which owns the state and its turn rules: apps/daemon/src/agent-state/owner.test.ts keeps the
 // same event sequences.
+
+describe('the conversation item store behind the gate (POD-9053)', () => {
+  const AT = '2026-12-17T10:00:00.000Z'
+
+  async function gateFixture() {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const acks: Extract<ControlMessage, { type: 'runtimeEventAck' }>[] = []
+    const sessionId = await bindContract(
+      registry,
+      store,
+      (msg) => {
+        if (msg.type === 'runtimeEventAck') acks.push(msg)
+      },
+      'generic-pty',
+    )
+    const send = (deliveryId: string, event: RuntimeEvent) =>
+      registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        sessionId,
+        deliveryId,
+        event,
+      })
+    const ack = (deliveryId: string) => acks.filter((a) => a.deliveryId === deliveryId)
+    const stored = async () =>
+      (
+        await storeSql(store).all<{ item_key: string; seq: number | string }>(
+          drizzleSql`SELECT item_key, seq FROM chat_items WHERE session_id = ${sessionId} ORDER BY seq`,
+        )
+      ).map((row) => row.item_key)
+    const close = async () => {
+      await registry.dispose()
+      await store.close()
+    }
+    return { store, registry, sessionId, send, ack, stored, close }
+  }
+
+  /** A complete item at a stream position. */
+  const itemAt = (input: {
+    key: string
+    seq: number
+    turnEpoch: number
+    observerGeneration?: number
+  }): RuntimeEvent => ({
+    t: 'item',
+    item: {
+      kind: 'complete',
+      item: { id: input.key, cursor: `native:${input.key}`, role: 'assistant', text: input.key },
+    },
+    at: AT,
+    provenance: 'live',
+    cursor: { segmentId: 'runtime-segment', components: { seq: input.seq } },
+    observerGeneration: input.observerGeneration ?? 1,
+    turnEpoch: input.turnEpoch,
+  })
+
+  /**
+   * The stream before each case: generation 1, turn 2 started (epoch 2, open), the first item
+   * stored. Each case then sends one complete item a turn rule refused until POD-9053.
+   */
+  async function opened() {
+    const f = await gateFixture()
+    await f.send('first', itemAt({ key: 'first', seq: 1, turnEpoch: 1 }))
+    await f.send('turn-2', turnEvent({ at: AT, seq: 2, turnEpoch: 2, ev: 'started' }))
+    expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+      observerGeneration: 1,
+      turnEpoch: 2,
+      closedTurnEpoch: null,
+    })
+    return f
+  }
+
+  it.each([
+    {
+      rule: 'turn-epoch-regressed',
+      event: itemAt({ key: 'late', seq: 3, turnEpoch: 1 }),
+      checkpoint: { observerGeneration: 1, turnEpoch: 2, cursor: { components: { seq: 3 } } },
+    },
+    {
+      rule: 'turn-epoch-jump',
+      event: itemAt({ key: 'late', seq: 3, turnEpoch: 4 }),
+      checkpoint: { observerGeneration: 1, turnEpoch: 4, cursor: { components: { seq: 3 } } },
+    },
+    {
+      rule: 'observer-generation-jump',
+      event: itemAt({ key: 'late', seq: 3, turnEpoch: 2, observerGeneration: 3 }),
+      checkpoint: { observerGeneration: 3, turnEpoch: 2, cursor: { components: { seq: 3 } } },
+    },
+  ])('stores a complete item the $rule rule refused, and acknowledges it (acceptance 3)', async ({
+    event,
+    checkpoint,
+  }) => {
+    const f = await opened()
+    try {
+      await f.send('late', event)
+      expect(f.ack('late')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'late', outcome: 'committed' },
+      ])
+      expect(await f.stored()).toEqual(['first', 'late'])
+      expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject(checkpoint)
+      // Still a duplicate by cursor: the replay stores nothing more.
+      await f.send('late-again', event)
+      expect(f.ack('late-again')).toMatchObject([{ outcome: 'committed' }])
+      expect(await f.stored()).toEqual(['first', 'late'])
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('stores a complete item the terminal-epoch-closed rule refused, and acknowledges it (acceptance 3)', async () => {
+    const f = await opened()
+    try {
+      // A closed epoch above the turn's: the state in which the rule refused an item of an
+      // epoch it had closed, other than the closing turn's own (POD-4641).
+      const current = (await f.store.events.runtimeEventCheckpoint(f.sessionId))!
+      await storeSql(f.store).transaction(
+        async () =>
+          await f.store.events.saveRuntimeEventCheckpoint({ ...current, closedTurnEpoch: 3 }),
+      )
+      await f.send('closed', itemAt({ key: 'closed', seq: 3, turnEpoch: 2 }))
+      expect(f.ack('closed')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'closed', outcome: 'committed' },
+      ])
+      expect(await f.stored()).toEqual(['first', 'closed'])
+      expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+        turnEpoch: 2,
+        closedTurnEpoch: 3,
+        cursor: { components: { seq: 3 } },
+      })
+      // The rule still fences what is not an item.
+      await f.send('turn-closed', turnEvent({ at: AT, seq: 4, turnEpoch: 2, ev: 'completed' }))
+      expect(f.ack('turn-closed')).toMatchObject([
+        { outcome: 'rejected', rejectionReason: 'terminal-epoch-closed' },
+      ])
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('stores an older observer generation’s item apart, insert-only, and acknowledges it (acceptance 3)', async () => {
+    const f = await opened()
+    try {
+      const before = await f.store.events.runtimeEventCheckpoint(f.sessionId)
+      const rows = (await f.store.events.listRuntimeEvents(f.sessionId, 100)).length
+      await f.send('stale', itemAt({ key: 'stale', seq: 9, turnEpoch: 1, observerGeneration: 0 }))
+      expect(f.ack('stale')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'stale', outcome: 'committed' },
+      ])
+      expect(await f.stored()).toEqual(['first', 'stale'])
+      // No event row and no checkpoint move: its cursor is another process's position.
+      expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toEqual(before)
+      expect(await f.store.events.listRuntimeEvents(f.sessionId, 100)).toHaveLength(rows)
+      // Insert-only: an older observer never replaces what a newer one stored.
+      await f.send('stale-first', {
+        ...itemAt({ key: 'first', seq: 10, turnEpoch: 1, observerGeneration: 0 }),
+        item: {
+          kind: 'complete',
+          item: { id: 'first', cursor: 'native:first', role: 'assistant', text: 'older text' },
+        },
+      })
+      expect(f.ack('stale-first')).toMatchObject([{ outcome: 'committed' }])
+      const body = await storeSql(f.store).get<{ body: string }>(
+        drizzleSql`SELECT CAST(body AS TEXT) AS body FROM chat_items WHERE session_id = ${f.sessionId} AND item_key = 'first'`,
+      )
+      expect(JSON.parse(body!.body)).toMatchObject({ text: 'first' })
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('a crash before the commit leaves neither the checkpoint nor the rows; the retry stores each item once (acceptance 5)', async () => {
+    const f = await opened()
+    try {
+      const before = await f.store.events.runtimeEventCheckpoint(f.sessionId)
+      const crash = vi
+        .spyOn(f.store.events, 'saveRuntimeEventCheckpoint')
+        .mockImplementationOnce(async () => {
+          throw new Error('the process died before the commit')
+        })
+      const event = itemAt({ key: 'crashed', seq: 3, turnEpoch: 2 })
+      await f.send('crashed', event).catch(() => undefined)
+      crash.mockRestore()
+      // The append ran (its rows were written) and the commit did not.
+      expect(f.ack('crashed').filter((a) => a.outcome === 'committed')).toEqual([])
+      expect(await f.stored()).toEqual(['first'])
+      expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toEqual(before)
+      // The daemon resends from its outbox: stored once, and once only on a second resend.
+      await f.send('crashed-retry', event)
+      await f.send('crashed-retry-2', event)
+      expect(f.ack('crashed-retry')).toMatchObject([{ outcome: 'committed' }])
+      expect(f.ack('crashed-retry-2')).toMatchObject([{ outcome: 'committed' }])
+      expect(await f.stored()).toEqual(['first', 'crashed'])
+      expect(await f.store.chatItems.head(f.sessionId)).toBe(2)
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('stores a reset insert-only and hands each event’s positions to batch listeners', async () => {
+    const f = await opened()
+    try {
+      const seen: { kinds: string[]; positions: unknown[] }[] = []
+      f.registry.live.sessions.runtimeGateway.onEvents(async (_id, events, positions) => {
+        seen.push({ kinds: events.map((event) => event.t), positions: [...positions] })
+      })
+      await f.send('reset', {
+        ...itemAt({ key: 'reset', seq: 3, turnEpoch: 2 }),
+        t: 'transcript-reset',
+        items: [
+          { id: 'first', cursor: 'native:first', role: 'assistant', text: 'a new body' },
+          { id: 'second', cursor: 'native:second', role: 'user', text: 'second' },
+        ],
+      } as unknown as RuntimeEvent)
+      expect(f.ack('reset')).toMatchObject([{ outcome: 'committed' }])
+      expect(await f.stored()).toEqual(['first', 'second'])
+      expect(seen.at(-1)).toEqual({
+        kinds: ['transcript-reset'],
+        positions: [
+          [
+            { key: 'first', seq: 1, rev: 1, change: 'same' },
+            { key: 'second', seq: 2, rev: 2, change: 'new' },
+          ],
+        ],
+      })
+    } finally {
+      await f.close()
+    }
+  })
+})

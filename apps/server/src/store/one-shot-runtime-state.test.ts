@@ -176,8 +176,11 @@ async function fixture() {
         // It never moves the session's state, which is what this file pins.
         const telemetry =
           frame.event.t === 'metadata' && frame.event.change.kind === 'context-observation'
+        // A complete item is never lost to a turn rule (POD-9053): the superseded turn's late
+        // output is stored; its other events stay fenced.
+        const completeItem = frame.event.t === 'item' && frame.event.item.kind === 'complete'
         expect(ack, `ack of ${JSON.stringify(frame.event)}`).toMatchObject(
-          frame.event.turnEpoch === rejectedEpoch
+          frame.event.turnEpoch === rejectedEpoch && !completeItem
             ? { outcome: 'rejected', rejectionReason: 'turn-epoch-regressed' }
             : telemetry && ack?.type === 'runtimeEventAck' && ack.outcome === 'rejected'
               ? { rejectionReason: 'stale-observer-generation' }

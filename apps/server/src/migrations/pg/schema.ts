@@ -360,6 +360,26 @@ export const carriedSignIns = pgTable(
   ],
 )
 
+export const chatItems = pgTable(
+  'chat_items',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'chatItems'>['sessionId']>(),
+    seq: int8('seq').notNull().$type<SqliteRow<'chatItems'>['seq']>(),
+    itemKey: textC('item_key').notNull().$type<SqliteRow<'chatItems'>['itemKey']>(),
+    rev: int8('rev').notNull().$type<SqliteRow<'chatItems'>['rev']>(),
+    role: textC('role').notNull().$type<SqliteRow<'chatItems'>['role']>(),
+    ts: isoTimestamp('ts').$type<SqliteRow<'chatItems'>['ts']>(),
+    body: jsonText('body').notNull().$type<SqliteRow<'chatItems'>['body']>(),
+    bodyBytes: int8('body_bytes').notNull().$type<SqliteRow<'chatItems'>['bodyBytes']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'chatItems'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'chat_items_pk', columns: [table.workspaceId, table.sessionId, table.seq] }),
+    uniqueIndex('chat_items_key').on(table.workspaceId, table.sessionId, table.itemKey),
+    index('idx_chat_items_rev').on(table.workspaceId, table.sessionId, table.rev),
+  ],
+)
+
 export const chatgptSignInAttempts = pgTable(
   'chatgpt_sign_in_attempts',
   {
@@ -3445,6 +3465,10 @@ export const sessions = pgTable(
       .notNull()
       .default(false)
       .$type<SqliteRow<'sessions'>['concertmaster']>(),
+    hasTranscript: boolean('has_transcript')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'sessions'>['hasTranscript']>(),
     titleLocked: boolean('title_locked')
       .notNull()
       .default(false)

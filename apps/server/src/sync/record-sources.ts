@@ -987,10 +987,13 @@ export const RECORD_SOURCES: RecordSources = {
     // `title_locked`, the server's own lock against the prompt-title fallback
     // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
     // stored agent state was reported live, which only the server's boot reads (POD-7757).
+    // Nor `has_transcript`, set once by the first stored conversation item (POD-9053), which
+    // no published value carries: the chat item append writes it without a record change.
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
           sessions.asksUser,
+          sessions.hasTranscript,
           sessions.agentStateLive,
           sessions.titleLocked,
           sessions.terminalCols,

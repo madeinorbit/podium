@@ -266,6 +266,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   session_user_state: bounded("Per person per session; deleted with the session's purge."),
   session_drafts: bounded('At most one draft per session.'),
   session_context_use: bounded('One last measurement per session; purgeSession removes it.'),
+  chat_items: unbounded(
+    "Every finished conversation item of every session: the conversation people read back. Kept until the session is deleted: its purge (purgeSession) and the workspace purge remove its rows. Packing moves a quiet session's rows to files later (POD-9047).",
+  ),
   session_activity: bounded(
     "One saved activity row per session that ever reported; deleted with the session's purge.",
   ),

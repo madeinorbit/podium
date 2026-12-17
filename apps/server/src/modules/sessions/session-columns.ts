@@ -74,6 +74,7 @@ export const SESSION_COLUMN_OWNER = {
   agentStateJson: 'machine',
   agentStateLive: 'machine',
   asksUser: 'machine',
+  hasTranscript: 'machine',
   lastActiveAt: 'machine',
   workingMsTotal: 'machine',
   agentColor: 'machine',

@@ -407,6 +407,10 @@ export const TABLE_MANIFEST = {
     hard: true,
   },
   session_context_use: workspace('natural', "a session's saved context measurement (POD-8046)"),
+  chat_items: workspace(
+    'natural',
+    "a session's finished conversation items, keyed by session and item key (POD-9053)",
+  ),
   session_activity: workspace('natural', "a session's saved terminal activity (POD-8050)"),
   session_drafts: workspace('natural', 'per session'),
   session_message_hops: workspace('natural', "the hop of a workspace session's current turn"),

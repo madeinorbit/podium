@@ -1313,6 +1313,15 @@ const othersGroup: Group = {
       1000,
     )
     await store.sync.recordAppliedMutation('mut-1' as MutationId, 'proc', `${tag}-result`, 1000)
+    // The same session and item keys in both workspaces, a different number of items (POD-9053).
+    await store.chatItems.append(
+      S1,
+      Array.from({ length: tag === 'a' ? 1 : 2 }, (_, n) => ({
+        id: `chat-${n}`,
+        role: 'assistant' as const,
+        text: `${tag} item ${n}`,
+      })),
+    )
     await store.sync.recordAccessMoves(new Map([['u-1', tag === 'a' ? 1 : 2]]), tag === 'a' ? 3 : 4)
     await store.sync.enqueueMessage({
       id: 'queued-1',
@@ -1433,6 +1442,15 @@ const othersGroup: Group = {
           ...(await store.fileAudit.referenced('artifacts', [{ issue: ISS1, upload: 'upload-1' }])),
         ],
       }),
+    },
+    chatItems: {
+      read: async ({ store }) => ({ head: await store.chatItems.head(S1) }),
+      write: async ({ store }) => {
+        await store.chatItems.append(S1, [
+          { id: 'chat-0', role: 'assistant', text: 'changed in one workspace' },
+          { id: 'chat-new', role: 'user', text: 'new in one workspace' },
+        ])
+      },
     },
     blobDeletions: {
       read: async ({ store }) => ({

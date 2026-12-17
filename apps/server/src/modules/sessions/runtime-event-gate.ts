@@ -1,8 +1,9 @@
 import { compareProviderCursor } from '@podium/harness/metadata'
 import { createLogger, describeError } from '@podium/logger'
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { SessionId, TranscriptItem } from '@podium/model'
 import type { InteractionEvent } from '@podium/protocol'
 import { isRuntimeFineEvent, type RuntimeEvent, type TurnEvent } from '@podium/protocol/daemon'
+import type { ChatItemPosition, ChatItemsRepository } from '../../store/chat-items'
 import {
   type EventsRepository,
   RUNTIME_EVENT_LOG_KIND,
@@ -67,7 +68,16 @@ function countingPorts(ports: RuntimeEventGatePorts, onCall: () => void): Runtim
 }
 
 export type RuntimeEventGateResult =
-  | { kind: 'accepted'; eventId: number }
+  | {
+      kind: 'accepted'
+      eventId: number
+      /**
+       * Where the event's finished conversation items stand in the session's item store
+       * (POD-9053), one per item of a complete item or a `transcript-reset`, in order; absent
+       * for an event that carries none.
+       */
+      chatItems?: readonly ChatItemPosition[]
+    }
   | { kind: 'duplicate' }
   | {
       kind: 'rejected'
@@ -86,6 +96,13 @@ export type RuntimeEventGateResult =
         | 'terminal-epoch-closed'
     }
   | { kind: 'fine-live-only' }
+  /**
+   * A complete item from an OLDER observer generation (POD-9053): stored in the session's item
+   * store, insert-only (an older process never overwrites what a newer one stored), and nothing
+   * else: no event row, no checkpoint move, not published. Its cursor is another process's
+   * position. Acknowledged as committed, as an accepted event is.
+   */
+  | { kind: 'item-stored'; chatItems: readonly ChatItemPosition[] }
   /** A delivery report, applied to its message by row id (POD-4796). It is
    *  not part of the activity stream: no event row, no checkpoint move. */
   | { kind: 'delivery-applied' }
@@ -112,6 +129,12 @@ export interface RuntimeEventGatePorts {
    * a row this session no longer holds is a no-op.
    */
   delivery(sessionId: SessionId, event: Extract<RuntimeEvent, { t: 'delivery' }>): Promise<void>
+  /**
+   * THE CONVERSATION ITEM STORE (POD-9053): every finished item an admitted event carries is
+   * appended in the same commit as its event row and the checkpoint, so the acknowledgement the
+   * daemon gets after that commit means the item is stored.
+   */
+  chatItems?: Pick<ChatItemsRepository, 'append'>
   events: Pick<
     EventsRepository,
     | 'appendEvent'
@@ -253,19 +276,6 @@ function announcesAdoption(event: RuntimeEvent): boolean {
 }
 
 /**
- * THE CLOSING TURN'S OWN LAST WORD (POD-4641).
- *
- * `turn/completed` closes the epoch, and the terminal driver reconciles the turn's final
- * transcript items once it has seen the turn end, in that same epoch. A complete item is the
- * record the turn already produced, so it is admitted in the CLOSED epoch itself; every other
- * arm stays fenced, and an older epoch never gets here (`turn-epoch-regressed`). The verdict
- * states that also followed a close are the daemon's since POD-7682.
- */
-function endsClosedTurn(event: RuntimeEvent): boolean {
-  return event.t === 'item' && event.item.kind === 'complete'
-}
-
-/**
  * WHAT ONE SESSION-LEDGER TRANSACTION MAY CARRY SEVERAL OF (POD-7429).
  *
  * A complete transcript item changes no turn, state, ask or fence: its only
@@ -277,6 +287,54 @@ function endsClosedTurn(event: RuntimeEvent): boolean {
  */
 export function isBatchableRuntimeEvent(event: RuntimeEvent): boolean {
   return event.t === 'item' && event.item.kind === 'complete'
+}
+
+/**
+ * A FINISHED CONVERSATION ITEM IS NEVER LOST TO A TURN RULE (POD-9053).
+ *
+ * The turn rules (`turn-epoch-regressed`, `terminal-epoch-closed`, `turn-epoch-jump`, a stale
+ * or jumping observer generation) order a session's turn lifecycle. A complete item is not on
+ * that lifecycle: it is the record the agent already wrote, and a rejected event is
+ * acknowledged and deleted from the daemon's outbox. So a complete item passes those rules: it
+ * stores its item and moves the cursor, and the checkpoint's turn epoch and generation take the
+ * larger of the two (an item never moves either back). Ordering by cursor still decides a
+ * duplicate, and the segment and bootstrap rules still apply. (Until then only the closing
+ * turn's own last items were admitted in its closed epoch, POD-4641.)
+ */
+function isCompleteItem(event: RuntimeEvent): boolean {
+  return event.t === 'item' && event.item.kind === 'complete'
+}
+
+/** The finished items an event carries, and whether stored keys are left as they are. */
+function finishedItemsOf(
+  event: RuntimeEvent,
+): { items: readonly TranscriptItem[]; insertOnly: boolean } | undefined {
+  if (event.t === 'item' && event.item.kind === 'complete')
+    return { items: [event.item.item], insertOnly: false }
+  // A reset re-sends what the session holds: a stored key is left untouched (POD-9053).
+  if (event.t === 'transcript-reset') return { items: event.items, insertOnly: true }
+  return undefined
+}
+
+/**
+ * The checkpoint an admitted complete item leaves (POD-9053): its cursor and generation (an
+ * item of an older generation is never admitted: {@link RuntimeEventGate} stores it apart), and
+ * a turn epoch that never moves back.
+ */
+function itemCheckpoint(
+  sessionId: SessionId,
+  current: RuntimeEventCheckpoint | null | undefined,
+  event: RuntimeEvent,
+  updatedAt: string,
+): RuntimeEventCheckpoint {
+  return {
+    sessionId,
+    observerGeneration: event.observerGeneration,
+    cursor: event.cursor,
+    turnEpoch: Math.max(current?.turnEpoch ?? 0, event.turnEpoch),
+    closedTurnEpoch: current?.closedTurnEpoch ?? null,
+    updatedAt,
+  }
 }
 
 function turnEpochMatches(event: RuntimeEvent): boolean {
@@ -357,6 +415,8 @@ export class RuntimeEventGate {
     if (current) this.readySessions.add(sessionId)
     const results: RuntimeEventGateResult[] = []
     const admitted: { index: number; event: RuntimeEvent }[] = []
+    /** Complete items of an older observer generation: stored apart, in the same commit. */
+    const older: { index: number; event: RuntimeEvent }[] = []
     let head = current
     let cut = events.length
     for (const [index, event] of events.entries()) {
@@ -374,6 +434,10 @@ export class RuntimeEventGate {
           results[index] = decision
           continue
         }
+        if (decision.kind === 'store-only') {
+          older.push({ index, event })
+          continue
+        }
         if (decision.kind === 'duplicate') {
           if (decision.rebaseGeneration) {
             cut = index
@@ -386,21 +450,14 @@ export class RuntimeEventGate {
       admitted.push({ index, event })
       // The head the next event is decided against: what record() would have
       // committed for this one. An item never opens or closes a turn.
-      head = {
-        sessionId,
-        observerGeneration: event.observerGeneration,
-        cursor: event.cursor,
-        turnEpoch: event.turnEpoch,
-        closedTurnEpoch: head?.closedTurnEpoch ?? null,
-        updatedAt: new Date(this.ports.now()).toISOString(),
-      }
+      head = itemCheckpoint(sessionId, head, event, new Date(this.ports.now()).toISOString())
     }
-    if (admitted.length > 0) {
-      const last = head!
-      const ids = await this.withSession(sessionId, async (resident) => {
-        if (!resident) return undefined
+    if (admitted.length > 0 || older.length > 0) {
+      const last = head
+      let positions: readonly (readonly ChatItemPosition[] | undefined)[] = []
+      // No session field changes with a run of events: no session row is written (POD-7678).
+      const commit = async (): Promise<number[]> => {
         const ids: number[] = []
-        // No session field changes with a run of events: no session row is written (POD-7678).
         await this.ports.append(sessionId, async () => {
           for (const { event } of admitted) {
             ids.push(
@@ -412,18 +469,36 @@ export class RuntimeEventGate {
               }),
             )
           }
-          await this.ports.events.saveRuntimeEventCheckpoint(last)
+          // Every item of the run in ONE append: its statements do not grow with the run.
+          positions = await this.storeItems(sessionId, [
+            ...admitted.map(({ event }) => ({ event, insertOnly: false })),
+            ...older.map(({ event }) => ({ event, insertOnly: true })),
+          ])
+          if (last && admitted.length > 0) await this.ports.events.saveRuntimeEventCheckpoint(last)
         })
         return ids
-      })
+      }
+      // Only an admitted event holds the runtime; older items are rows alone (POD-6713).
+      const ids =
+        admitted.length > 0
+          ? await this.withSession(sessionId, async (resident) =>
+              resident ? await commit() : undefined,
+            )
+          : await commit()
       for (const [n, { index }] of admitted.entries()) {
         const eventId = ids?.[n]
+        const chatItems = positions[n]
         results[index] =
           eventId === undefined
             ? { kind: 'rejected', reason: 'unknown-session' }
-            : { kind: 'accepted', eventId }
+            : { kind: 'accepted', eventId, ...(chatItems ? { chatItems } : {}) }
       }
-      if (ids) this.readySessions.add(sessionId)
+      for (const [n, { index }] of older.entries()) {
+        results[index] = ids
+          ? { kind: 'item-stored', chatItems: positions[admitted.length + n] ?? [] }
+          : { kind: 'rejected', reason: 'unknown-session' }
+      }
+      if (ids && admitted.length > 0) this.readySessions.add(sessionId)
     }
     if (results.slice(0, cut).some((result) => result.kind !== 'rejected')) {
       await this.scheduleBoardProjection()
@@ -480,6 +555,7 @@ export class RuntimeEventGate {
     if (current) {
       const decision = this.decide(current, event)
       if (decision.kind === 'rejected') return decision
+      if (decision.kind === 'store-only') return await this.storeOlderItem(sessionId, event)
       if (decision.kind === 'duplicate') {
         if (decision.rebaseGeneration) {
           await this.withSession(sessionId, async () => {
@@ -500,24 +576,30 @@ export class RuntimeEventGate {
 
     return await this.withSession<RuntimeEventGateResult>(sessionId, async (session) => {
       if (!session) return { kind: 'rejected', reason: 'unknown-session' }
-      const next: RuntimeEventCheckpoint = {
-        sessionId,
-        observerGeneration: event.observerGeneration,
-        cursor: event.cursor,
-        // Auxiliary workspace/browser events carry the session's identity, not a
-        // turn's: their epoch is ordering only. Never regress the checkpoint's
-        // turnEpoch on a late auxiliary (origin epoch < current after the next
-        // turn started) — that would relabel old work as current and move the
-        // fence other arms read. Take the max so late results admit without
-        // moving the turn lifecycle at all.
-        turnEpoch:
-          event.t === 'workspace' || event.t === 'open-url'
-            ? Math.max(current?.turnEpoch ?? 0, event.turnEpoch)
-            : event.turnEpoch,
-        closedTurnEpoch: closesTurn(event) ? event.turnEpoch : (current?.closedTurnEpoch ?? null),
-        updatedAt: new Date(this.ports.now()).toISOString(),
-      }
+      const updatedAt = new Date(this.ports.now()).toISOString()
+      const next: RuntimeEventCheckpoint = isCompleteItem(event)
+        ? itemCheckpoint(sessionId, current, event, updatedAt)
+        : {
+            sessionId,
+            observerGeneration: event.observerGeneration,
+            cursor: event.cursor,
+            // Auxiliary workspace/browser events carry the session's identity, not a
+            // turn's: their epoch is ordering only. Never regress the checkpoint's
+            // turnEpoch on a late auxiliary (origin epoch < current after the next
+            // turn started) — that would relabel old work as current and move the
+            // fence other arms read. Take the max so late results admit without
+            // moving the turn lifecycle at all.
+            turnEpoch:
+              event.t === 'workspace' || event.t === 'open-url'
+                ? Math.max(current?.turnEpoch ?? 0, event.turnEpoch)
+                : event.turnEpoch,
+            closedTurnEpoch: closesTurn(event)
+              ? event.turnEpoch
+              : (current?.closedTurnEpoch ?? null),
+            updatedAt,
+          }
       let eventId = 0
+      let chatItems: readonly ChatItemPosition[] | undefined
       const appendEvent = async (): Promise<void> => {
         eventId = await this.ports.events.appendEvent({
           ts: event.at,
@@ -525,6 +607,7 @@ export class RuntimeEventGate {
           subject: sessionId,
           payload: event,
         })
+        ;[chatItems] = await this.storeItems(sessionId, [{ event, insertOnly: false }])
         await this.ports.events.saveRuntimeEventCheckpoint(next)
       }
       // The server stamps no time on a runtime event (POD-7678): only an OOM kill changes the
@@ -554,13 +637,56 @@ export class RuntimeEventGate {
       this.readySessions.add(sessionId)
       if (
         !current ||
-        current.observerGeneration !== event.observerGeneration ||
+        current.observerGeneration !== next.observerGeneration ||
         event.t === 'binding'
       )
         this.ports.contextAdmissionTransition?.(sessionId, event)
       await this.scheduleBoardProjection()
-      return { kind: 'accepted', eventId }
+      return { kind: 'accepted', eventId, ...(chatItems ? { chatItems } : {}) }
     })
+  }
+
+  /**
+   * Append the finished items of events to the session's item store (POD-9053), in the
+   * caller's commit, all of them in ONE append. Answers each event's positions, in order:
+   * `undefined` for an event that carries no item. A `transcript-reset`'s items, and an older
+   * generation's (`insertOnly`), leave a stored key untouched.
+   */
+  private async storeItems(
+    sessionId: SessionId,
+    events: readonly { event: RuntimeEvent; insertOnly: boolean }[],
+  ): Promise<(readonly ChatItemPosition[] | undefined)[]> {
+    const store = this.ports.chatItems
+    const carried = events.map(({ event, insertOnly }) => {
+      const finished = finishedItemsOf(event)
+      return finished && { ...finished, insertOnly: finished.insertOnly || insertOnly }
+    })
+    if (!store || carried.every((entry) => entry === undefined)) return events.map(() => undefined)
+    const items = carried.flatMap((entry) => entry?.items ?? [])
+    const insertOnly = carried.flatMap((entry) =>
+      entry ? entry.items.map(() => entry.insertOnly) : [],
+    )
+    const positions = await store.append(sessionId, items, { insertOnly })
+    let at = 0
+    return carried.map((entry) => {
+      if (!entry) return undefined
+      const own = positions.slice(at, at + entry.items.length)
+      at += entry.items.length
+      return own
+    })
+  }
+
+  /** See the `item-stored` result: the item alone, insert-only, in a commit of its own. */
+  private async storeOlderItem(
+    sessionId: SessionId,
+    event: RuntimeEvent,
+  ): Promise<RuntimeEventGateResult> {
+    // Rows only, on the session's write turn: a parked session is not restored for it (POD-6713).
+    let positions: readonly (readonly ChatItemPosition[] | undefined)[] = []
+    await this.ports.append(sessionId, async () => {
+      positions = await this.storeItems(sessionId, [{ event, insertOnly: true }])
+    })
+    return { kind: 'item-stored', chatItems: positions[0] ?? [] }
   }
 
   private async withSession<T>(
@@ -764,14 +890,21 @@ export class RuntimeEventGate {
     event: RuntimeEvent,
   ):
     | { kind: 'accept' }
+    | { kind: 'store-only' }
     | { kind: 'duplicate'; rebaseGeneration: boolean }
     | Extract<RuntimeEventGateResult, { kind: 'rejected' }> {
+    // A complete item passes every turn rule (POD-9053, `isCompleteItem`).
+    const item = isCompleteItem(event)
     if (event.observerGeneration < current.observerGeneration) {
+      // Another process's position: its cursor says nothing against this one. The item is
+      // stored, insert-only, and nothing else moves (the `item-stored` result). Without an
+      // item store there is nothing to keep it in.
+      if (item && this.ports.chatItems) return { kind: 'store-only' }
       return { kind: 'rejected', reason: 'stale-observer-generation' }
     }
 
     const replacing = event.observerGeneration > current.observerGeneration
-    if (replacing && event.observerGeneration !== current.observerGeneration + 1) {
+    if (replacing && event.observerGeneration !== current.observerGeneration + 1 && !item) {
       return { kind: 'rejected', reason: 'observer-generation-jump' }
     }
 
@@ -798,7 +931,12 @@ export class RuntimeEventGate {
       ) {
         return { kind: 'rejected', reason: 'cursor-not-after-checkpoint' }
       }
-      if (event.turnEpoch < current.turnEpoch && event.t !== 'workspace' && event.t !== 'open-url')
+      if (
+        event.turnEpoch < current.turnEpoch &&
+        event.t !== 'workspace' &&
+        event.t !== 'open-url' &&
+        !item
+      )
         return { kind: 'rejected', reason: 'turn-epoch-regressed' }
       return { kind: 'accept' }
     }
@@ -832,7 +970,7 @@ export class RuntimeEventGate {
       // session/issue, never by epoch, so the epoch here is ordering only.
       // Exempting these arms from turn-epoch fences is what lets late results
       // survive while turn finality stays intact for every other arm.
-      if (event.t !== 'workspace' && event.t !== 'open-url') {
+      if (event.t !== 'workspace' && event.t !== 'open-url' && !item) {
         return { kind: 'rejected', reason: 'turn-epoch-regressed' }
       }
     }
@@ -849,7 +987,7 @@ export class RuntimeEventGate {
         event.t !== 'transcript-reset' &&
         event.t !== 'workspace' &&
         event.t !== 'open-url' &&
-        !(event.turnEpoch === current.closedTurnEpoch && endsClosedTurn(event))
+        !item
       ) {
         return { kind: 'rejected', reason: 'terminal-epoch-closed' }
       }
@@ -858,6 +996,7 @@ export class RuntimeEventGate {
       if (
         event.t !== 'workspace' &&
         event.t !== 'open-url' &&
+        !item &&
         (event.turnEpoch !== current.turnEpoch + 1 || !startsTurn(event))
       ) {
         return { kind: 'rejected', reason: 'turn-epoch-jump' }
