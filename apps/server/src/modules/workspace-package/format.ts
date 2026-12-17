@@ -199,6 +199,19 @@ export function encodeValue(carrier: Carrier, raw: unknown): Carried {
   }
 }
 
+/**
+ * What a refused value looked like, for the error: its type and, for text, its shape with
+ * every letter `a` and every digit `9`. The value itself never reaches an error text (it may
+ * be a secret).
+ */
+function shapeOf(raw: unknown): string {
+  if (typeof raw !== 'string') return raw instanceof Date ? 'a Date' : typeof raw
+  return `a string shaped '${raw
+    .slice(0, 40)
+    .replace(/[A-Za-z]/g, 'a')
+    .replace(/\d/g, '9')}'`
+}
+
 /** One row as read (by column name), carried in `columns`' order. */
 export function encodeRow(
   table: string,
@@ -210,7 +223,7 @@ export function encodeRow(
       return encodeValue(column.carrier, row[column.name])
     } catch (error) {
       throw new Error(
-        `workspace package: ${table}.${column.name} holds a value its ${column.carrier} column cannot carry (${error instanceof Error ? error.message : String(error)})`,
+        `workspace package: ${table}.${column.name} holds a value its ${column.carrier} column cannot carry (${error instanceof Error ? error.message : String(error)}; read as ${shapeOf(row[column.name])})`,
       )
     }
   })

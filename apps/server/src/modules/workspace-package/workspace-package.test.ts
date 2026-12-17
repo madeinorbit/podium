@@ -46,6 +46,7 @@ import {
   type TestStoreEngine,
   testStoreEngine,
 } from '../../test-support/pg-test-database'
+import { useRealMigrationChain } from '../../test-support/pre-migrated-store'
 import { seedMessage } from '../../test-support/seed-message'
 import { storeSql } from '../../test-support/store-sql'
 import { countRows, fillEveryTable } from '../../test-support/workspace-package-fill'
@@ -60,6 +61,9 @@ import { MemoryPackage } from './package-io'
 import { AUTOINC_REFERENCES, AUTOINC_TABLES, RESET_COLUMNS } from './tables'
 
 const engine = testStoreEngine()
+// The Postgres leg refuses a SQLite store; this file's pairs need both engines, so its SQLite
+// stores boot through the real migration chain there.
+if (engine === 'pg') useRealMigrationChain()
 const ENGINES: readonly TestStoreEngine[] = engine === 'pg' ? ['sqlite', 'pg'] : ['sqlite']
 const PAIRS = ENGINES.flatMap((from) => ENGINES.map((to) => [from, to] as const))
 
@@ -353,7 +357,7 @@ describe('workspace package on real rows', () => {
         createdByOnBehalfOf: asUserId(admin.id),
         nextRunAt: '2026-01-01T00:00:00.000Z',
       })
-      if (engine === 'sqlite') await storeSql(source, engine).run(sql`DELETE FROM sync_capture`)
+      await storeSql(source, engine).run(sql`DELETE FROM sync_capture`)
     })
     await putFiles(files, ws)
     const exported = await exportOf(source, ws, files)
@@ -455,7 +459,7 @@ async function copyMembers(store: SessionStore, from: WorkspaceId, to: Workspace
           SELECT ${to}, ${columns} FROM ${sql.identifier(table)} WHERE workspace_id = ${from}`,
       )
     }
-    if (engine === 'sqlite') await run.run(sql`DELETE FROM sync_capture`)
+    await run.run(sql`DELETE FROM sync_capture`)
   })
 }
 
