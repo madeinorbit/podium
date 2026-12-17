@@ -22,8 +22,8 @@ import {
   parseAgentProfileMarkdown,
 } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { resolveAgentRelay } from '@podium/runtime/config'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 type Proc = {
   query(input?: unknown): Promise<unknown>
@@ -410,7 +410,7 @@ export async function profileCliMain(argv: string[]): Promise<void> {
   const relay = resolveAgentRelay()
   const client = (relay
     ? makeRelayIssueClient(relay)
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))) as unknown as ProfileClient
+    : operatorIssueClient()) as unknown as ProfileClient
   try {
     console.log(await runProfileCli(argv, { client, cwd: process.cwd() }))
   } catch (error) {

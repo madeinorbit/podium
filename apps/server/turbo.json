@@ -3401,6 +3401,8 @@
         "src/causal-observation-gate.test.ts",
         "src/characterization.test.ts",
         "src/checkout-reach.ts",
+        "src/cli-paired-sign-in.test.ts",
+        "src/cli-pairing-sign-in.test.ts",
         "src/client-error-diagnostics.test.ts",
         "src/client-error-diagnostics.ts",
         "src/client-refusal.ts",

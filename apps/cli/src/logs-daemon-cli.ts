@@ -5,10 +5,9 @@
  */
 
 import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
-import { localServerUrl, resolvePort } from '@podium/runtime/config'
 import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
 import { formatDuration, LogsLevelCliError, parseRaiseDuration } from './logs-level-cli'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 /** The levels, restated for `logs-level-cli.ts`'s reason: this package depends
  *  on neither `@podium/commands` nor `@podium/logger`, the enum has been five
@@ -310,9 +309,7 @@ export async function logsDaemonCliMain(argv: string[]): Promise<void> {
     return
   }
   try {
-    const client = makeOperatorIssueClient(
-      localServerUrl(resolvePort()),
-    ) as unknown as LogsDaemonClient
+    const client = operatorIssueClient() as unknown as LogsDaemonClient
     const result = await runLogsDaemonCli(argv, client)
     console.log(result.text)
     if (!result.ok) process.exitCode = 1
@@ -323,10 +320,8 @@ export async function logsDaemonCliMain(argv: string[]): Promise<void> {
     fail(
       error instanceof LogsLevelCliError
         ? message
-        : // The far end is this host's server. "fetch failed" on its own sends a
-          // reader to check their network; the likely cause is that nothing is
-          // listening, which they can check in one command.
-          `${message} (this command talks to the local server over /trpc — is it running? \`podium status\`)`,
+        : // The transport already names the server and the cause (POD-9037).
+          message,
     )
   }
 }

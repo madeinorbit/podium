@@ -56,9 +56,8 @@
  */
 
 import { asMachineId, type MachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
-import { localServerUrl, resolvePort } from '@podium/runtime/config'
 import { clientLogFile, logFileKey } from '@podium/runtime/forwarded-log-files'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 export class LogsLevelCliError extends Error {}
 
@@ -421,9 +420,7 @@ export async function logsLevelCliMain(argv: string[]): Promise<void> {
     return
   }
   try {
-    const client = makeOperatorIssueClient(
-      localServerUrl(resolvePort()),
-    ) as unknown as LogsLevelClient
+    const client = operatorIssueClient() as unknown as LogsLevelClient
     const result = await runLogsLevelCli(argv, client)
     console.log(result.text)
     if (!result.ok) process.exitCode = 1
@@ -434,10 +431,8 @@ export async function logsLevelCliMain(argv: string[]): Promise<void> {
     fail(
       error instanceof LogsLevelCliError
         ? message
-        : // The far end is this host's server. "fetch failed" on its own sends a
-          // reader to check their network; the likely cause is that nothing is
-          // listening, which they can check in one command.
-          `${message} (this command talks to the local server over /trpc — is it running? \`podium status\`)`,
+        : // The transport already names the server and the cause (POD-9037).
+          message,
     )
   }
 }

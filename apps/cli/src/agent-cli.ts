@@ -27,10 +27,10 @@ import {
   repeatUntilAnswered,
 } from '@podium/issue-client'
 import type { IssueId, SessionId } from '@podium/model'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import { flagTable } from './argv'
 import { MailCliError, MESSAGING_GLOBAL_FLAGS, parseMailArgs } from './mail-cli'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 import { renderStatus, type StatusWire } from './session-cli'
 
 type Proc = { mutate(input?: unknown): Promise<unknown> }
@@ -285,7 +285,7 @@ export async function agentCliMain(argv: string[]): Promise<void> {
   const outsideScope = argv.includes('--outside-scope')
   const client = (relay
     ? makeRelayIssueClient(relay, { outsideScope })
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))) as unknown as AgentClient
+    : operatorIssueClient()) as unknown as AgentClient
   try {
     console.log(await runAgentCli(argv, client))
   } catch (error) {

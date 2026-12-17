@@ -155,6 +155,11 @@ export interface IssueClientOptions {
    *  used for every call of this client. A rejection fails that call with the
    *  function's own message. */
   sessionToken?: string | (() => Promise<string | undefined>)
+  /** Also send the token as `Authorization: Bearer` to an HTTPS server: a sign-in a native
+   *  client received as a bearer (the CLI on a paired machine, POD-9037). The server reads a
+   *  bearer only over HTTPS, and refuses one that arrives over plain HTTP, so none is sent
+   *  there; the cookie stands alone, as before. */
+  bearer?: boolean
   /** Stable hosted workspace selector sent before authentication. */
   workspaceId?: string
   /** Injected in tests. */
@@ -193,11 +198,14 @@ export function makeIssueClient(baseUrl: string, opts: IssueClientOptions = {}):
   ): Promise<Response> => {
     const headers = new Headers(init?.headers)
     const sessionToken = await resolvedSessionToken()
-    if (sessionToken && sendCookie)
+    if (sessionToken && sendCookie) {
       headers.set(
         'cookie',
         `${deviceSignInCookieName(origin.protocol)}=${encodeURIComponent(sessionToken)}`,
       )
+      if (opts.bearer && origin.protocol === 'https:')
+        headers.set('authorization', `Bearer ${sessionToken}`)
+    }
     const { workspaceId } = opts
     if (workspaceId) headers.set('Podium-Workspace-Id', workspaceId)
     const res = await doFetch(input as never, { ...init, headers })

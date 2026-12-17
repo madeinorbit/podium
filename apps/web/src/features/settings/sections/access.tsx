@@ -3,7 +3,7 @@ import { relativeTime } from '@podium/client-core/focus'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import type { DeviceSignInView } from '@podium/protocol'
-import { Laptop, Shield, Smartphone } from 'lucide-react'
+import { Laptop, Shield, Smartphone, SquareTerminal } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { type JSX, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { serverConfig } from '@/app/trpc'
@@ -276,7 +276,14 @@ const WorkspaceAccess = observer(function WorkspaceAccess({
 
 /** One icon per kind of sign-in, shared by Access and a member's Devices. */
 export function SignInIcon({ kind }: { kind: string }): JSX.Element {
-  const Icon = kind === 'phone' ? Smartphone : kind === 'host' ? Shield : Laptop
+  const Icon =
+    kind === 'phone'
+      ? Smartphone
+      : kind === 'cli'
+        ? SquareTerminal
+        : kind === 'host'
+          ? Shield
+          : Laptop
   return <Icon size={18} aria-hidden="true" />
 }
 
@@ -284,6 +291,7 @@ const KIND_LABEL: Record<SignIn['kind'], string> = {
   browser: 'Browser',
   desktop: 'Desktop',
   phone: 'Phone',
+  cli: 'Command line',
   host: 'Host recovery',
 }
 

@@ -224,7 +224,7 @@ export function registerMobilePairingRoutes(
           code: parsed.data.pairCode,
           challenge: parsed.data.claimHash,
           device: {
-            kind: 'phone',
+            kind: parsed.data.client === 'cli' ? 'cli' : 'phone',
             deviceId: parsed.data.deviceId,
             name: parsed.data.deviceName,
             platform: parsed.data.platform,
@@ -259,6 +259,7 @@ export function registerMobilePairingRoutes(
         platform: status.device.platform,
         delivery: status.delivery === 'bearer' ? 'native' : 'browser',
         phrase: status.phrase,
+        client: status.device.kind === 'cli' ? 'cli' : 'phone',
       })
     }
     return c.json(status)
@@ -307,6 +308,7 @@ export function registerMobilePairingRoutes(
         verifier: Buffer.from(parsed.data.claimSecret, 'base64url'),
         onWrongVerifier: () => pairingFailures.fail(key, at),
       },
+      // The kind the claim recorded (phone or cli) wins over this one.
       { kind: 'phone' },
       deliveryOf(c),
       factsOf(c),

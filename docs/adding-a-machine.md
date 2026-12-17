@@ -208,6 +208,41 @@ and expires after 1 hour; click **New code** for a fresh one if it lapses.
 > `~/podium-repos` before starting or handing off the session. Repositories without a clone URL
 > still need to be provisioned manually.
 
+## The `podium` command on a paired machine
+
+On a machine that only runs a daemon, paired to a server elsewhere (every machine of a hosted
+workspace is), the `podium` command talks to that server: the HTTP form of the `serverUrl` the
+daemon dials. On the server's own machine it talks to the local server, as before.
+`PODIUM_STATE_DIR` and `PODIUM_PORT` still select another local instance. A machine with no
+server of either kind says so: *This machine is not connected to a Podium server.*
+
+**Agents need nothing.** A command an agent runs inside a session goes through the daemon's
+agent relay, with the session's own scope, and works the same on every machine.
+
+**A person signs the command in once per machine** with the same pairing a phone uses:
+
+1. In a client app signed in to the workspace (web, desktop or phone), open
+   **Settings → Account → Pair a phone** and copy the link.
+2. On the machine, run `podium auth login '<link>'` (without a link it asks for one). It prints
+   three words.
+3. Check that the client app shows the same three words and approve there. The command
+   finishes by itself.
+
+Pairing needs the server's HTTPS address. The sign-in is listed as **Command line** under
+**Where you're signed in** (and in the hosted account's sign-ins), ends with the client app
+sign-in that approved it, and stops working at the next call when the person is disabled or
+removed. Ctrl-C or an expired code leaves nothing anyone can redeem. It is kept for that server
+only (`cli-sign-ins.json` in the state directory, owner-readable), so pairing the machine to
+another server sends it nowhere. `podium auth logout` ends it at the server and forgets it
+here. `podium status` shows the server and the sign-in state.
+
+Without a sign-in a command answers *Not signed in to `<server>`. Run `podium auth login`.*,
+with exit code 1 (`--json`: `{"ok":false,"error":…}`); a server that cannot be reached, a
+sign-in the server no longer accepts and an account that is not a member of the machine's
+workspace each get their own sentence. The commands that work only beside the server
+(`podium vault`, `podium auth mint-session`, `sessions`, `revoke-sessions`, `recovery-link`)
+say so in one line.
+
 ## Update channels
 
 `podium update` self-updates the headless bundle in place (download → verify signature →

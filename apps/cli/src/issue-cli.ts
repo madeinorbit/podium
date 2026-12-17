@@ -1,5 +1,5 @@
 import { ISSUE_COMMANDS, type IssueTrpc, makeRelayIssueClient } from '@podium/issue-client'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import type { z } from 'zod'
 import {
   declareFlags,
@@ -11,7 +11,7 @@ import {
   withUnknownFlagAs,
 } from './argv'
 import { readArtifactSource } from './artifact-source'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 import { cliPlanLimitMessage } from './plan-limits'
 import { inferRepoPath } from './repo-inference'
 
@@ -310,9 +310,7 @@ export async function issueCliMain(argv: string[]): Promise<void> {
     console.error(
       'podium issue: routing via this session’s agent relay (PODIUM_STATE_DIR/PODIUM_PORT ignored; set PODIUM_NO_RELAY=1 to target another instance explicitly)',
     )
-  const client = relay
-    ? makeRelayIssueClient(relay, { outsideScope })
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))
+  const client = relay ? makeRelayIssueClient(relay, { outsideScope }) : operatorIssueClient()
   try {
     const outcome = await runIssueCliOutcome(argv, client, {
       discoveryWaitMs: relay ? 0 : 5_000,

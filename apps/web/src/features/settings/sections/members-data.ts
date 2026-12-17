@@ -84,4 +84,10 @@ export const memberRoleLabel = (role: string): string =>
 
 export const deviceLabel = (device: MemberSignInsAnswer['signIns'][number]): string =>
   device.deviceName ||
-  { browser: 'Browser', desktop: 'Desktop', phone: 'Phone', host: 'Host recovery' }[device.kind]
+  {
+    browser: 'Browser',
+    desktop: 'Desktop',
+    phone: 'Phone',
+    cli: 'Command line',
+    host: 'Host recovery',
+  }[device.kind]

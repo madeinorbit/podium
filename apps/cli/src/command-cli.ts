@@ -16,10 +16,10 @@ import {
   waitSecondsOf,
 } from '@podium/issue-client'
 import { machineByRef, type NameableMachine } from '@podium/model'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import { declareFlags, MissingFlagValueError, parseFlags, UnknownFlagError } from './argv'
 import { exitCodeOf } from './issue-cli'
-import { makeOperatorIssueClient } from './operator-client'
+import { operatorIssueClient } from './operator-client'
 
 const HELP = `podium command — a machine command's status
 
@@ -124,9 +124,7 @@ export async function runCommandCli(
 /** Entry from cli.ts: the session's relay inside an agent session, else the local server. */
 export async function commandCliMain(argv: string[]): Promise<void> {
   const relay = resolveAgentRelay()
-  const client = relay
-    ? makeRelayIssueClient(relay, {})
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))
+  const client = relay ? makeRelayIssueClient(relay, {}) : operatorIssueClient()
   try {
     const outcome = await runCommandCli(argv, client)
     console.log(outcome.output)

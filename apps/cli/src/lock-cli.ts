@@ -6,7 +6,7 @@ import {
   parseDurationSeconds,
 } from '@podium/issue-client'
 import { DEFAULT_MERGE_LOCK_BRANCH, MERGE_LOCK_PREFIX, mergeLockName } from '@podium/protocol'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import {
   declareFlags,
   type FlagDeclaration,
@@ -16,7 +16,7 @@ import {
   parseFlags,
   withUnknownFlagAs,
 } from './argv'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 import { inferRepoPath } from './repo-inference'
 
 /**
@@ -501,9 +501,7 @@ export async function runLockCli(
 function buildClient(argv: string[]): IssueTrpc {
   const relay = resolveAgentRelay()
   const outsideScope = argv.includes('--outside-scope')
-  return relay
-    ? makeRelayIssueClient(relay, { outsideScope })
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))
+  return relay ? makeRelayIssueClient(relay, { outsideScope }) : operatorIssueClient()
 }
 
 /**

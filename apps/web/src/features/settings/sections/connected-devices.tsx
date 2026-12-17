@@ -10,6 +10,7 @@ import {
   type MobilePairStatusResponse as MobilePairStatus,
   MobilePairStatusResponse,
   type DeviceSignInView as MobileSessionView,
+  type PairingClient,
 } from '@podium/protocol'
 import {
   ArrowRight,
@@ -23,6 +24,7 @@ import {
   Server,
   ShieldAlert,
   Smartphone,
+  SquareTerminal,
   TriangleAlert,
 } from 'lucide-react'
 import { compareShallow } from 'mobx'
@@ -77,9 +79,9 @@ type PairStage =
   | { kind: 'waiting' }
   | ({ kind: 'claimed' } & Pick<
       Extract<MobilePairStatus, { state: 'claimed' }>,
-      'deviceName' | 'platform' | 'phrase'
+      'deviceName' | 'platform' | 'phrase' | 'client'
     >)
-  | { kind: 'approved' }
+  | { kind: 'approved'; client?: PairingClient }
   | { kind: 'denied' }
   | { kind: 'cancelled' }
   | { kind: 'expired' }
@@ -258,13 +260,20 @@ function displayPlatform(session: Pick<MobileSessionView, 'kind' | 'platform'>):
     desktop: 'Desktop app',
     browser: 'Browser',
     phone: 'Phone',
+    cli: 'Command line',
     host: 'Host recovery',
   }[session.kind]
   return os ? `${kind} · ${os}` : kind
 }
 
 function DeviceIcon({ kind }: { kind: MobileSessionView['kind'] }): JSX.Element {
-  const Icon = { desktop: Monitor, browser: Globe, phone: Smartphone, host: Server }[kind]
+  const Icon = {
+    desktop: Monitor,
+    browser: Globe,
+    phone: Smartphone,
+    cli: SquareTerminal,
+    host: Server,
+  }[kind]
   return <Icon className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden="true" />
 }
 
@@ -346,7 +355,9 @@ function PairingCode({
         </p>
         {mode === 'pair' && (
           <p className="settings-micro mt-2 text-warning">
-            This temporary link is a secret. Share it only with the phone you are pairing.
+            This temporary link is a secret. Share it only with the client app you are pairing. To
+            sign in the podium command on a machine, run <code>podium auth login</code> there and
+            paste this link.
           </p>
         )}
         {expiresAt && <PairingExpiry expiresAt={expiresAt} />}
@@ -442,21 +453,32 @@ function ClaimRequest({
         role="status"
       >
         <WorkingMark size={13} />
-        <p className="settings-prose">Waiting for a phone to scan this code…</p>
+        <p className="settings-prose">
+          Waiting for a phone to scan this code, or for <code>podium auth login</code> to use its
+          link…
+        </p>
       </div>
     )
   }
   if (stage.kind === 'claimed') {
+    const cli = stage.client === 'cli'
+    const ClientIcon = cli ? SquareTerminal : Smartphone
     return (
       <div className="mt-4 rounded-lg border border-warning/35 bg-warning/5 p-4">
         <div className="flex items-start gap-3">
-          <Smartphone className="mt-0.5 size-4 flex-none text-warning" aria-hidden="true" />
+          <ClientIcon className="mt-0.5 size-4 flex-none text-warning" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <h4 className="settings-h2">{stage.deviceName} wants to connect</h4>
             <p className="settings-micro mt-1">
-              {displayPlatform({ kind: 'phone', platform: stage.platform })}
+              {cli
+                ? 'Podium command line'
+                : displayPlatform({ kind: 'phone', platform: stage.platform })}
             </p>
-            <p className="settings-prose mt-3">Confirm that the phone shows these exact words:</p>
+            <p className="settings-prose mt-3">
+              {cli
+                ? 'Confirm that the terminal running podium auth login shows these exact words:'
+                : 'Confirm that the phone shows these exact words:'}
+            </p>
             <fieldset
               className="mt-2 border-0 p-0 font-mono text-[18px] font-semibold tracking-tight text-foreground"
               aria-label={`Verification phrase: ${stage.phrase.join(' ')}`}
@@ -464,7 +486,9 @@ function ClaimRequest({
               {stage.phrase.join(' · ')}
             </fieldset>
             <p className="settings-micro mt-3">
-              If the words differ or you do not recognize this phone, deny the request.
+              {cli
+                ? 'If the words differ or you did not run podium auth login on that machine, deny the request.'
+                : 'If the words differ or you do not recognize this phone, deny the request.'}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -475,7 +499,7 @@ function ClaimRequest({
                 disabled={busy !== null}
                 onClick={onApprove}
               >
-                Approve phone
+                {cli ? 'Approve command line' : 'Approve phone'}
               </Button>
               <Button
                 type="button"
@@ -501,18 +525,24 @@ function ClaimRequest({
   }
   let copy: readonly [string, string]
   if (stage.kind === 'approved') {
-    copy = [
-      'Phone approved',
-      'The phone can finish connecting now. This code cannot enroll another device.',
-    ]
+    copy =
+      stage.client === 'cli'
+        ? [
+            'Command line approved',
+            'The podium command on that machine finishes signing in by itself. This code cannot sign in another client app.',
+          ]
+        : [
+            'Phone approved',
+            'The phone can finish connecting now. This code cannot sign in another client app.',
+          ]
   } else if (stage.kind === 'cancelled') {
-    copy = ['Pairing code cancelled', 'This code can no longer connect a phone.']
+    copy = ['Pairing code cancelled', 'This code can no longer connect a client app.']
   } else if (stage.kind === 'denied') {
-    copy = ['Request denied', 'No mobile session was created.']
+    copy = ['Request denied', 'No sign-in was created.']
   } else if (stage.kind === 'expired') {
     copy = [
       'Pairing code expired',
-      'No mobile session was created. The code may have timed out or been cleared by a server restart; create a new code when the phone is ready.',
+      'No sign-in was created. The code may have timed out or been cleared by a server restart; create a new code when the client app is ready.',
     ]
   } else {
     copy = [
@@ -924,11 +954,18 @@ export function PhonePairingFlow({
                 deviceName: status.deviceName,
                 platform: status.platform,
                 phrase: status.phrase,
+                client: status.client,
               },
             }
           }
           if (status.state === 'approved' || status.state === 'completed') {
-            return { ...current, url: '', stage: { kind: 'approved' } }
+            const client =
+              status.state === 'approved'
+                ? status.client
+                : current.stage.kind === 'claimed'
+                  ? current.stage.client
+                  : undefined
+            return { ...current, url: '', stage: { kind: 'approved', client } }
           }
           if (status.state === 'denied') {
             return { ...current, url: '', stage: { kind: 'denied' } }

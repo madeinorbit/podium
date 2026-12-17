@@ -22,7 +22,7 @@ import {
 } from '@podium/issue-client'
 import type { ThreadId } from '@podium/model'
 import { deadLetterDeliveryLine, deadLetterSenderGloss, MESSAGE_ACCEPTED_LINE } from '@podium/model'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import {
   declareFlags,
   type FlagDeclaration,
@@ -30,7 +30,7 @@ import {
   parseFlags,
   withUnknownFlagAs,
 } from './argv'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 type MailProc = {
   mutate(input?: unknown): Promise<unknown>
@@ -422,7 +422,7 @@ export async function mailCliMain(argv: string[]): Promise<void> {
   const outsideScope = argv.includes('--outside-scope')
   const client = (relay
     ? makeRelayIssueClient(relay, { outsideScope })
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))) as unknown as MailClient
+    : operatorIssueClient()) as unknown as MailClient
   try {
     console.log(await runMailCli(argv, client))
   } catch (error) {

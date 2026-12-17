@@ -13,6 +13,7 @@ const DEVICE_NAMES = {
   browser: 'Web browser',
   desktop: 'Podium desktop',
   phone: 'Phone',
+  cli: 'Podium command line',
   host: 'Host recovery session',
 } as const
 

@@ -2,6 +2,9 @@
 
 This project tracks work in Podium's built-in issue tracker. Use the `podium issue` CLI —
 it is relayed through your daemon with a capability scoped to the issue you're working on.
+That holds on a machine paired to a server elsewhere too, hosted included: an agent needs no
+sign-in. A person's own shell there does; see
+[adding-a-machine.md § The podium command on a paired machine](../adding-a-machine.md#the-podium-command-on-a-paired-machine).
 
 ## The loop
 1. `podium issue prime` — your current issue, acceptance, open children, blockers, and workflow.

@@ -60,8 +60,8 @@ import {
   probeTimeoutDescription,
 } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { resolveAgentRelay } from '@podium/runtime/config'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 import { cliPlanLimitMessage } from './plan-limits'
 
 type Proc = { query(input?: unknown): Promise<unknown> }
@@ -603,7 +603,7 @@ export async function machineCliMain(argv: string[]): Promise<void> {
   // instance-local transport as the other administration commands.
   const client = (relay
     ? makeRelayIssueClient(relay)
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))) as unknown as MachineClient
+    : operatorIssueClient()) as unknown as MachineClient
   try {
     console.log(await runMachineCli(argv, client))
   } catch (error) {

@@ -1,11 +1,15 @@
 /**
- * `podium auth` uses the running server's user-only socket to issue and
- * redeem host recovery codes. The signed credential alone goes to stdout.
+ * `podium auth`. On a machine paired to a server elsewhere, `login` and `logout` sign the
+ * podium command in and out there (auth-login.ts). On the server's own machine, the other
+ * commands use the running server's user-only socket to issue and redeem host recovery
+ * codes; the signed credential alone goes to stdout.
  */
 import { DeviceSignInKind, DeviceSignInsResponse } from '@podium/protocol'
 import { saveCachedSessionToken, sessionTokenPath } from '@podium/runtime/session-token'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
+import { type AuthLoginDeps, AuthLoginError, authLogin, authLogout } from './auth-login'
 import { controlRequest } from './cli-doctor'
+import { localOnlyRefusal, resolveServerEndpoint, type ServerEndpoint } from './operator-client'
 
 export class AuthCliError extends Error {}
 
@@ -13,6 +17,15 @@ export const AUTH_USAGE = [
   'usage: podium auth <command>',
   '',
   'Commands:',
+  '  login [<pairing-link>]',
+  '      On a machine paired to a server elsewhere: sign the podium command in there.',
+  '      Create the link in a client app signed in to the workspace (Settings → Account →',
+  '      Pair a phone), run this, check the three words match, and approve in the client app.',
+  '      Without a link it asks for one.',
+  '  logout',
+  "      End this machine's sign-in at its server and forget it here.",
+  '',
+  'On the machine that runs the server:',
   '  mint-session [--ttl <duration>] [--print-only]',
   '      Ask the running server for a revocable host sign-in and print it.',
   '      Cached to the state dir so `podium issue` and friends carry it automatically;',
@@ -20,7 +33,7 @@ export const AUTH_USAGE = [
   '      (default 30d, matching a browser login).',
   '  sessions',
   '      List live device sign-ins: kind, public id and expiry.',
-  '  revoke-sessions [--kind <browser|desktop|phone|host>]',
+  '  revoke-sessions [--kind <browser|desktop|phone|cli|host>]',
   '      Revoke one kind of sign-in. Defaults to host.',
   '  recovery-link <email>',
   '      Print a single-use link that sets a new password for that member. The way back',
@@ -147,7 +160,7 @@ async function showSessions(io: AuthCliIo, request: HostRequest): Promise<void> 
 
 async function revokeSessions(argv: string[], io: AuthCliIo, request: HostRequest): Promise<void> {
   const kind = DeviceSignInKind.safeParse(flagValue(argv, 'kind') ?? 'host')
-  if (!kind.success) throw new AuthCliError('--kind takes browser, desktop, phone or host')
+  if (!kind.success) throw new AuthCliError('--kind takes browser, desktop, phone, cli or host')
   const answer = await askHost(request, '/v1/sign-ins/revoke', { kind: kind.data })
   if (typeof answer.revoked !== 'number')
     throw new AuthCliError('Podium returned no revoke result.')
@@ -160,7 +173,12 @@ const AUTH_FLAGS = flagTable(declareFlags({ known: [] }), {
   sessions: {},
   'revoke-sessions': { known: ['kind'] },
   'recovery-link': {},
+  login: {},
+  logout: {},
 })
+
+/** The commands that talk to this machine's server over its user-only socket. */
+const HOST_COMMANDS = new Set(['mint-session', 'sessions', 'revoke-sessions', 'recovery-link'])
 
 export async function authCliMain(
   argv: string[],
@@ -168,6 +186,8 @@ export async function authCliMain(
   requestRecovery: RecoveryLinkRequest = async (email) =>
     await controlRequest('/v1/member-recovery', { email }),
   requestHost: HostRequest = controlRequest,
+  endpoint: () => ServerEndpoint = () => resolveServerEndpoint(),
+  login: AuthLoginDeps = {},
 ): Promise<void> {
   const sub = argv[0]
   if (sub === undefined || sub === 'help' || sub === '--help' || sub === '-h') {
@@ -184,6 +204,18 @@ export async function authCliMain(
         keys: 'raw',
       }),
   )
+  // A paired machine has no server of its own to ask (POD-9037).
+  if (HOST_COMMANDS.has(sub)) {
+    const refusal = localOnlyRefusal(`auth ${sub}`, endpoint)
+    if (refusal) throw new AuthCliError(refusal)
+  }
+  try {
+    if (sub === 'login') return await authLogin(argv.slice(1), io, { endpoint, ...login })
+    if (sub === 'logout') return await authLogout(io, { endpoint, ...login })
+  } catch (error) {
+    if (error instanceof AuthLoginError) throw new AuthCliError(error.message)
+    throw error
+  }
   if (sub === 'mint-session') return await mintSession(argv.slice(1), io, requestHost)
   if (sub === 'sessions') return await showSessions(io, requestHost)
   if (sub === 'revoke-sessions') return await revokeSessions(argv.slice(1), io, requestHost)

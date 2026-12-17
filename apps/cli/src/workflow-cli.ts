@@ -13,7 +13,7 @@ import {
   type WorkflowStep,
   type WorkflowWire,
 } from '@podium/protocol'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import { requestApproval } from './approval-cli'
 import {
   declareFlags,
@@ -22,7 +22,7 @@ import {
   parseFlags,
   withUnknownFlagAs,
 } from './argv'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 type WorkflowClient = Pick<IssueTrpc, 'workflows'> & SyncSubmitTransport
 type ArgValue = string | boolean
@@ -501,7 +501,7 @@ export async function workflowCliMain(argv: string[]): Promise<void> {
   const outsideScope = argv.includes('--outside-scope')
   const client = relayEndpoint
     ? makeRelayIssueClient(relayEndpoint, { outsideScope })
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))
+    : operatorIssueClient()
   try {
     console.log(
       await runWorkflowCli(argv, {

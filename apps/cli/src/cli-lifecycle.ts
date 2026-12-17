@@ -23,6 +23,14 @@ import { desiredParentUnit, legacyUnitNames } from '@podium/runtime/topology-mig
 import { declareFlags, parseFlags, UnknownFlagError } from './argv'
 import { type Diagnosis, diagnose, renderChecks } from './cli-doctor'
 import { restartSystemdUnits } from './cli-systemd'
+import {
+  type OperatorClientOptions,
+  operatorCredential,
+  operatorRequestHeaders,
+  resolveServerEndpoint,
+  type ServerEndpoint,
+  unreachableMessage,
+} from './operator-client'
 
 /** Human "3s / 4m / 2h / 1d ago" from an ISO start time. */
 export function humanUptime(startedAtIso: string, nowMs: number): string {
@@ -54,6 +62,9 @@ export interface StatusView {
    *  the server has an installation identity and Connect publishing is on. */
   stableLink?: string
   diagnosis?: Diagnosis
+  /** On a machine whose server is elsewhere: that server, and whether the CLI is
+   *  signed in to it (POD-9037). Never the credential itself. */
+  cliServer?: { origin: string; signIn: string }
 }
 
 /**
@@ -174,6 +185,10 @@ export function renderStatus(view: StatusView): string {
     : (config.publicUrl ?? localServerUrl(view.port ?? config.port ?? 18787))
   if (url) lines.push(`  URL: ${url}`)
   if (view.stableLink) lines.push(`  Stable link: ${view.stableLink}`)
+  if (view.cliServer) {
+    lines.push(`  Server: ${view.cliServer.origin}`)
+    lines.push(`  CLI sign-in: ${view.cliServer.signIn}`)
+  }
   return lines.join('\n')
 }
 
@@ -227,6 +242,7 @@ export async function statusCommand(): Promise<void> {
   const port = resolvePort(config)
   const diagnosis = await diagnose({ config })
   const { serverHealthy, stableLink } = diagnosis
+  const cliServer = await pairedServerStatus()
   console.log(
     renderStatus({
       live: listLive(),
@@ -238,8 +254,63 @@ export async function statusCommand(): Promise<void> {
       diagnosis,
       ...(stableLink ? { stableLink } : {}),
       ...(connectivity ? { connectivity } : {}),
+      ...(cliServer ? { cliServer } : {}),
     }),
   )
+}
+
+/**
+ * The paired server's origin and, in words, whether the CLI is signed in to it: the
+ * stored sign-in, then one question to the server's `/auth/status` (3 s at most). Only
+ * on a machine whose server is elsewhere; undefined on a server's own machine.
+ */
+export async function pairedServerStatus(
+  deps: {
+    endpoint?: () => ServerEndpoint
+    fetchImpl?: typeof fetch
+    options?: OperatorClientOptions
+  } = {},
+): Promise<{ origin: string; signIn: string } | undefined> {
+  let endpoint: ServerEndpoint
+  try {
+    endpoint = (deps.endpoint ?? (() => resolveServerEndpoint()))()
+  } catch (error) {
+    return { origin: '(none)', signIn: error instanceof Error ? error.message : String(error) }
+  }
+  if (endpoint.kind !== 'paired') return undefined
+  const { origin } = endpoint
+  let lookup: Awaited<ReturnType<typeof operatorCredential>>
+  try {
+    lookup = await operatorCredential(endpoint, deps.options)
+  } catch (error) {
+    return { origin, signIn: error instanceof Error ? error.message : String(error) }
+  }
+  if (!lookup.token)
+    return {
+      origin,
+      signIn: lookup.expired
+        ? 'expired — run `podium auth login`'
+        : 'not signed in — run `podium auth login`',
+    }
+  try {
+    const response = await (deps.fetchImpl ?? fetch)(`${origin}/auth/status`, {
+      headers: await operatorRequestHeaders(endpoint, deps.options),
+      signal: AbortSignal.timeout(3_000),
+    })
+    const body = (await response.json().catch(() => ({}))) as {
+      authed?: unknown
+      denied?: unknown
+    }
+    if (response.ok && body.authed === true) return { origin, signIn: 'signed in' }
+    if (body.denied === 'not_workspace_member' || response.status === 404)
+      return { origin, signIn: 'signed in, but not as a member of this machine’s workspace' }
+    return {
+      origin,
+      signIn: 'rejected by the server (expired or revoked) — run `podium auth login`',
+    }
+  } catch (error) {
+    return { origin, signIn: `unknown: ${unreachableMessage(endpoint, error)}` }
+  }
 }
 
 /** `podium stop` — systemd mode stops the units; detached/foreground reclaims each live role. */

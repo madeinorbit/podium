@@ -366,12 +366,20 @@ export const MobilePairStartResponse = z.discriminatedUnion('mode', [
 ])
 export type MobilePairStartResponse = z.infer<typeof MobilePairStartResponse>
 
+/**
+ * The client app that claims a pairing code: the phone app, or the `podium` command on a
+ * machine (`podium auth login`, POD-9037). Absent means a phone, as every phone build sends it.
+ */
+export const PairingClient = z.enum(['phone', 'cli'])
+export type PairingClient = z.infer<typeof PairingClient>
+
 export const MobilePairClaimRequest = z.object({
   pairCode: z.string().min(20).max(256),
   claimHash: z.string().regex(/^[a-f0-9]{64}$/),
   deviceId: safeDeviceId,
   deviceName: safeDeviceName,
   platform: MobilePlatform,
+  client: PairingClient.optional(),
 })
 export type MobilePairClaimRequest = z.infer<typeof MobilePairClaimRequest>
 
@@ -388,6 +396,8 @@ const claimedDevice = z.object({
   platform: MobilePlatform,
   delivery: MobileDelivery,
   phrase: z.tuple([z.string(), z.string(), z.string()]),
+  /** Which client app asks; the approving screen names it. Absent from older servers: a phone. */
+  client: PairingClient.optional(),
 })
 export const MobilePairStatusResponse = z.discriminatedUnion('state', [
   z.object({ state: z.literal('pending'), expiresAt: z.string().datetime() }),
@@ -444,7 +454,7 @@ export const MobilePairCompleteResult = z.union([
 export type MobilePairCompleteResult = z.infer<typeof MobilePairCompleteResult>
 
 /** The public description of a device sign-in. It holds no credential. */
-export const DeviceSignInKind = z.enum(['browser', 'desktop', 'phone', 'host'])
+export const DeviceSignInKind = z.enum(['browser', 'desktop', 'phone', 'cli', 'host'])
 export type DeviceSignInKind = z.infer<typeof DeviceSignInKind>
 export const DeviceSignInView = z.object({
   id: z.string().min(1),

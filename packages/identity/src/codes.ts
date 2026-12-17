@@ -63,6 +63,11 @@ interface StoredDevice {
   life?: { ttlMs: number; fixed: boolean }
 }
 
+/** A pairing claim makes a phone sign-in, or a CLI one when the command claimed it. */
+function pairedKind(device: DeviceDescription | undefined): 'phone' | 'cli' {
+  return device?.kind === 'cli' ? 'cli' : 'phone'
+}
+
 function storedDevice(row: CodeRow): StoredDevice {
   if (!row.device) return {}
   try {
@@ -130,7 +135,7 @@ export function oneTimeCodeOperations(
         const phrase = (input.phrase ?? defaultPhrase)(claimId, input.challenge)
         const stored: StoredDevice = {
           workspaceId,
-          device: { ...input.device, kind: 'phone' },
+          device: { ...input.device, kind: pairedKind(input.device) },
           delivery: input.delivery,
           phrase,
         }
@@ -338,7 +343,7 @@ export function oneTimeCodeOperations(
           // Step 5: the device sign-in.
           const claimed = row.purpose === 'pair-device'
           const described: DeviceDescription = claimed
-            ? { ...(stored.device ?? device), kind: 'phone' }
+            ? { ...(stored.device ?? device), kind: pairedKind(stored.device) }
             : row.purpose === 'host-sign-in'
               ? { ...device, kind: 'host' }
               : device

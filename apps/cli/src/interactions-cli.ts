@@ -34,9 +34,8 @@
 
 import type { IssueTrpc } from '@podium/issue-client'
 import type { PendingInteractionWire } from '@podium/protocol'
-import { localServerUrl, resolvePort } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 /** `already-answered` / `expired` — a no-op, distinct from a real failure. */
 export const EXIT_SETTLED = 3
@@ -233,7 +232,7 @@ export async function runInteractionsCommand(
  * `RELAY_ALLOWED` with a scope gate written for it.
  */
 export function buildInteractionsClient(): IssueTrpc {
-  return makeOperatorIssueClient(localServerUrl(resolvePort()))
+  return operatorIssueClient()
 }
 
 export async function interactionsCliMain(argv: string[]): Promise<void> {

@@ -2,7 +2,7 @@
 import { asMachineId, type MachineId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
 import { readMachineState } from '@podium/runtime/local-machine'
-import { makeOperatorIssueClient } from './operator-client'
+import { operatorIssueClient } from './operator-client'
 
 interface RepairClient {
   updates: {
@@ -12,10 +12,6 @@ interface RepairClient {
       }>
     }
   }
-}
-
-export function coordinatorHttpUrl(serverUrl: string): string {
-  return serverUrl.replace(/^ws:/, 'http:').replace(/^wss:/, 'https:')
 }
 
 /**
@@ -42,9 +38,9 @@ export async function runPayloadRepair(options: {
   client?: RepairClient
   stateDir?: string
 }): Promise<void> {
-  const client =
-    options.client ??
-    (makeOperatorIssueClient(coordinatorHttpUrl(options.serverUrl)) as unknown as RepairClient)
+  // The same server and credential every other verb uses (POD-9037): on a paired
+  // daemon that is the server `serverUrl` names, with the sign-in kept for it.
+  const client = options.client ?? (operatorIssueClient() as unknown as RepairClient)
   const machineId = options.pairedDaemon ? readPairedMachineId(options.stateDir) : undefined
   const result = await client.updates.repairPayload.mutate(
     machineId === undefined ? undefined : { id: machineId },

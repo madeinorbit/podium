@@ -381,7 +381,8 @@ export interface IssuedSignIn {
   bearer: string | null
 }
 
-export type DeviceKind = 'browser' | 'desktop' | 'phone' | 'host'
+/** `cli`: the `podium` command on a machine, signed in through pairing (POD-9037). */
+export type DeviceKind = 'browser' | 'desktop' | 'phone' | 'cli' | 'host'
 
 export interface DeviceDescription {
   kind: DeviceKind

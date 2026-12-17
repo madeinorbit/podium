@@ -114,6 +114,11 @@ parent.
 The same commands for `podium-green` operate green. For deterministic automation, set explicit
 server, hook, and relay ports rather than relying on derived ports.
 
+An instance whose `config.json` is in a paired mode (`daemon`, `client`, `supervisor`) has no
+server of its own: a direct `podium` command there dials the server its `serverUrl` names, with
+that instance's own CLI sign-in (POD-9037). Any other instance, including one with no mode
+chosen, keeps dialling its local port.
+
 ## Route commands from an agent session
 
 A spawned agent receives `PODIUM_INSTANCE`, `PODIUM_SESSION_INSTANCE`,

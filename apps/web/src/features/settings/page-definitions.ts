@@ -316,14 +316,14 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       section(
         'devices',
         'Where you’re signed in',
-        'Every browser, desktop app and phone signed in to your account.',
+        'Every browser, desktop app, phone and command line signed in to your account.',
         'sessions devices last active',
       ),
       section(
         'devices',
         'Pair a phone',
-        'Connect the Podium phone app.',
-        'mobile qr connect ios android',
+        'Connect the Podium phone app, or sign in the podium command on a machine.',
+        'mobile qr connect ios android cli command line terminal auth login',
       ),
       row(
         'devices',

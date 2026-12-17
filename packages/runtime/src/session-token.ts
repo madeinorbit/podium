@@ -47,6 +47,82 @@ export function readCachedSessionToken(
   return Date.parse(parsed.expiresAt) > now() ? parsed.token : undefined
 }
 
+// ── Sign-ins to a server on another machine (POD-9037) ───────────────────────
+//
+// A machine that only runs a daemon paired to a server elsewhere keeps the
+// person's CLI sign-in here, one entry per server origin. The entry is looked up
+// by the exact origin the command is about to call, so after a re-pair to
+// another server nothing of the old server's sign-in is ever sent to the new one.
+
+const REMOTE_CACHE_VERSION = 1
+
+export interface RemoteSignIn extends MintedSession {
+  /** The device sign-in's public id, when the server named it; used to revoke it. */
+  id?: string
+}
+
+/** Where the CLI keeps its sign-ins to servers on other machines. */
+export function remoteSignInsPath(at: string = stateDir()): string {
+  return join(at, 'cli-sign-ins.json')
+}
+
+function readRemoteSignIns(at: string): Record<string, RemoteSignIn> {
+  try {
+    const parsed = JSON.parse(readFileSync(remoteSignInsPath(at), 'utf8')) as {
+      version?: number
+      signIns?: unknown
+    }
+    if (parsed?.version !== REMOTE_CACHE_VERSION) return {}
+    const signIns = parsed.signIns
+    if (!signIns || typeof signIns !== 'object' || Array.isArray(signIns)) return {}
+    return signIns as Record<string, RemoteSignIn>
+  } catch {
+    return {}
+  }
+}
+
+function writeRemoteSignIns(signIns: Record<string, RemoteSignIn>, at: string): void {
+  const path = remoteSignInsPath(at)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `${JSON.stringify({ version: REMOTE_CACHE_VERSION, signIns }, null, 2)}\n`, {
+    mode: 0o600,
+  })
+}
+
+/** The stored sign-in to exactly `origin`, if present and unexpired. Any problem reads as none. */
+export function readRemoteSignIn(
+  origin: string,
+  at: string = stateDir(),
+  now: () => number = Date.now,
+): RemoteSignIn | undefined {
+  const entry = readRemoteSignIns(at)[origin]
+  if (!entry || typeof entry.token !== 'string' || typeof entry.expiresAt !== 'string')
+    return undefined
+  return Date.parse(entry.expiresAt) > now() ? entry : undefined
+}
+
+/** Keep a sign-in to `origin`, owner-readable only, beside any other origin's. */
+export function saveRemoteSignIn(
+  origin: string,
+  signIn: RemoteSignIn,
+  at: string = stateDir(),
+): void {
+  writeRemoteSignIns({ ...readRemoteSignIns(at), [origin]: signIn }, at)
+}
+
+/** Forget the sign-in to `origin`. Answers the removed entry, if there was one. */
+export function removeRemoteSignIn(
+  origin: string,
+  at: string = stateDir(),
+): RemoteSignIn | undefined {
+  const all = readRemoteSignIns(at)
+  const removed = all[origin]
+  if (!removed) return undefined
+  delete all[origin]
+  writeRemoteSignIns(all, at)
+  return removed
+}
+
 /** The form of a session token from before shared sign-in: 32 random bytes, base64url, unsigned. */
 const OLD_SESSION_TOKEN = /^[A-Za-z0-9_-]{43}$/
 

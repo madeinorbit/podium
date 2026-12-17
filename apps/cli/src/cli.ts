@@ -1077,6 +1077,8 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
       : []),
     '',
     'Access:',
+    '  auth login            Sign this machine’s podium command in to the server it is paired to',
+    '  auth logout           End that sign-in and forget it here',
     '  auth mint-session     Mint this host’s operator session (password-protected instances)',
     '  auth sessions         List client sessions by label; revoke-sessions to drop a class',
     '',
@@ -1152,13 +1154,11 @@ export async function resolveCliFeatures(
   let client = providedClient
   if (!client) {
     const { makeRelayIssueClient } = await import('@podium/issue-client')
-    const { makeOperatorIssueClient } = await import('./operator-client')
+    const { operatorIssueClient } = await import('./operator-client')
     const relay = resolveAgentRelay(env)
     client = (relay
       ? makeRelayIssueClient(relay)
-      : makeOperatorIssueClient(
-          localServerUrl(resolvePort(config, env), env),
-        )) as unknown as CliFeaturesClient
+      : operatorIssueClient(config, env)) as unknown as CliFeaturesClient
   }
   try {
     const features = client.features
@@ -2455,10 +2455,22 @@ export async function main(
     case 'auth': {
       const { authCliMain } = await import('./auth-cli')
       try {
-        await authCliMain(plan.args, {
-          print: (line) => console.log(line),
-          printErr: (line) => console.error(line),
-        })
+        // `auth login` waits for a person; Ctrl-C ends the wait with nothing saved.
+        const cancelled =
+          plan.args[0] === 'login'
+            ? new Promise<void>((resolve) => process.once('SIGINT', () => resolve()))
+            : undefined
+        await authCliMain(
+          plan.args,
+          {
+            print: (line) => console.log(line),
+            printErr: (line) => console.error(line),
+          },
+          undefined,
+          undefined,
+          undefined,
+          cancelled ? { cancelled } : {},
+        )
       } catch (err) {
         console.error(`podium auth: ${err instanceof Error ? err.message : String(err)}`)
         process.exitCode = 1

@@ -17,9 +17,9 @@ import type {
 } from '@podium/model'
 import { canonicalIssueCloseReason } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
-import { localServerUrl, resolveAgentRelay, resolvePort } from '@podium/runtime/config'
+import { resolveAgentRelay } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
-import { makeOperatorIssueClient, workspaceExitCode } from './operator-client'
+import { operatorIssueClient, workspaceExitCode } from './operator-client'
 
 type SessionResult = {
   ok: boolean
@@ -517,7 +517,7 @@ export async function sessionCliMain(argv: string[]): Promise<void> {
   const outsideScope = argv.includes('--outside-scope')
   const client = (relay
     ? makeRelayIssueClient(relay, { outsideScope })
-    : makeOperatorIssueClient(localServerUrl(resolvePort()))) as unknown as SessionControlClient
+    : operatorIssueClient()) as unknown as SessionControlClient
   try {
     console.log(await runSessionCli(argv, client, { hasRelay: Boolean(relay) }))
   } catch (error) {
