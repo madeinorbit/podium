@@ -740,6 +740,15 @@ async function scaleRun(options: {
     const totalRows = exported.manifest.tables.reduce((sum, t) => sum + t.rows, 0)
     expect(messageRows).toBe(bulk + (filled.rows.get('messages') ?? 0))
 
+    // The source is not needed again: closed and removed, so the disk holds the package and
+    // the target only (the reference size is about 2 GB of each).
+    const dataKey = workspace.vault.exportDataKey()
+    opened.splice(opened.indexOf(source), 1)
+    await source.close()
+    for (const suffix of ['', '-wal', '-shm']) {
+      await rm(join(dir, `source.db${suffix}`), { force: true })
+    }
+
     // IMPORT, into Postgres.
     const target = await openStore('pg', 'ws_boot')
     const importBase = heapNow()
@@ -752,7 +761,7 @@ async function scaleRun(options: {
       database: target.database,
       reader: pkg,
       files: new MemoryBlobStorage().forWorkspace(ws),
-      vaultKey: workspace.vault.exportDataKey(),
+      vaultKey: dataKey,
       hooks: { afterPart: sample },
       progress: sample,
     })
