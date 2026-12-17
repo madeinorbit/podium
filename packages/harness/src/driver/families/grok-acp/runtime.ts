@@ -869,6 +869,9 @@ export function createGrokAcpRuntime(
         if (!text) return
         flushThought(session, provenance, native)
         const current = session.assistantBuffer
+        // Where this chunk starts in the reply (POD-9051): the buffer IS the
+        // reply's text so far, kept at every watch level.
+        const offset = current?.text.length ?? 0
         if (current) {
           current.text += text
           if (native.eventId) current.lastEventId = native.eventId
@@ -899,6 +902,7 @@ export function createGrokAcpRuntime(
               item: {
                 kind: 'delta',
                 itemId: buffer.id,
+                offset,
                 textDelta: text,
               },
             },
@@ -2451,6 +2455,22 @@ export function createGrokAcpRuntime(
           released = true
           session.watchers[level] = Math.max(0, session.watchers[level] - 1)
         }
+      },
+
+      /** The reply still being written, whole (POD-9051): the buffer is the one
+       *  open item, and its flush is the record that ends it. */
+      resendInProgress(): void {
+        const buffer = session.assistantBuffer
+        if (!buffer?.text || session.watchers.fine <= 0) return
+        if (session.openTurnEpoch === undefined) return
+        emit(
+          session,
+          {
+            t: 'item',
+            item: { kind: 'delta', itemId: buffer.id, offset: 0, textDelta: buffer.text },
+          },
+          iso(),
+        )
       },
 
       async state() {

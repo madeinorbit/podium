@@ -21,6 +21,8 @@ interface World {
   watches: ReturnType<typeof createRuntimeWatchLifecycle>
   acquires: number
   releases: number
+  /** `resendInProgress()` calls, by session (POD-9051). */
+  resends: SessionId[]
   tick(ms: number): Promise<void>
   settle(): Promise<void>
   gate(): void
@@ -31,23 +33,33 @@ function world(opts: { levels?: readonly ('coarse' | 'fine')[]; handle?: boolean
   const timers: { at: number; fn: () => void; id: number }[] = []
   let now = 0
   let nextTimer = 1
-  const state = { acquires: 0, releases: 0 }
+  const state = { acquires: 0, releases: 0, resends: [] as SessionId[] }
   let gate: Promise<void> | undefined
   let openGate: (() => void) | undefined
 
-  const handle = {
-    async watch(level: string) {
-      expect(level).toBe('fine')
-      state.acquires += 1
-      if (gate) await gate
-      return () => {
-        state.releases += 1
-      }
-    },
-  } as unknown as AgentSessionHandle
+  const handleOf = (sessionId: SessionId): AgentSessionHandle =>
+    ({
+      async watch(level: string) {
+        expect(level).toBe('fine')
+        state.acquires += 1
+        if (gate) await gate
+        return () => {
+          state.releases += 1
+        }
+      },
+      resendInProgress() {
+        state.resends.push(sessionId)
+      },
+    }) as unknown as AgentSessionHandle
+  const handles = new Map<SessionId, AgentSessionHandle>()
 
   const watches = createRuntimeWatchLifecycle({
-    handleFor: () => (opts.handle === false ? undefined : handle),
+    handleFor: (sessionId) => {
+      if (opts.handle === false) return undefined
+      const existing = handles.get(sessionId) ?? handleOf(sessionId)
+      handles.set(sessionId, existing)
+      return existing
+    },
     capabilitiesFor: () => capabilities(opts.levels ?? ['coarse', 'fine']),
     releaseDelayMs: 30_000,
     setTimer: (fn, ms) => {
@@ -74,6 +86,9 @@ function world(opts: { levels?: readonly ('coarse' | 'fine')[]; handle?: boolean
     },
     get releases() {
       return state.releases
+    },
+    get resends() {
+      return state.resends
     },
     settle,
     gate: () => {
@@ -104,6 +119,39 @@ describe('fine watch lifecycle', () => {
     // acquire here is a refcount nothing will ever release.
     expect(w.acquires).toBe(1)
     expect(w.watches.held()).toEqual([SESSION])
+  })
+
+  it('sends the text in progress once the watch is live, and again when asked while held (POD-9051)', async () => {
+    const w = world()
+    w.gate()
+    w.watches.want(SESSION, 'fine')
+    // Asked again while `watch()` is still resolving: the acquire's own resend
+    // covers it, so nothing is sent before the watch is live.
+    w.watches.want(SESSION, 'fine')
+    await w.settle()
+    expect(w.resends).toEqual([])
+    w.open()
+    await w.settle()
+    expect(w.resends).toEqual([SESSION])
+    // A new server process, or a viewer back after the last one left, starts
+    // its rows from nothing: the held watch sends the text again.
+    w.watches.want(SESSION, 'fine')
+    expect(w.resends).toEqual([SESSION, SESSION])
+    expect(w.acquires).toBe(1)
+  })
+
+  it('resends for every session holding a fine watch, and only those (POD-9051)', async () => {
+    const w = world()
+    const other = 'sess-other' as SessionId
+    const leaving = 'sess-leaving' as SessionId
+    w.watches.want(SESSION, 'fine')
+    w.watches.want(other, 'fine')
+    w.watches.want(leaving, 'fine')
+    await w.settle()
+    w.watches.forget(leaving)
+    w.resends.length = 0
+    w.watches.resendInProgress()
+    expect([...w.resends].sort()).toEqual([other, SESSION].sort())
   })
 
   it('holds the watch through a debounce, and releases when nobody came back', async () => {

@@ -257,6 +257,9 @@ export const TranscriptItemDelta = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('delta'),
     itemId: z.string().min(1),
+    /** The length of the item's text before this fragment (POD-9051). `0`
+     *  with the whole text so far is a snapshot and replaces the row. */
+    offset: z.number().int().nonnegative(),
     textDelta: z.string(),
   }),
   /** An item that EXISTS and is still running — a tool call between its start
@@ -483,6 +486,7 @@ export const RuntimeFineEvent = z.intersection(
       z.object({
         kind: z.literal('delta'),
         itemId: z.string().min(1),
+        offset: z.number().int().nonnegative(),
         textDelta: z.string(),
       }),
       z.object({ kind: z.literal('partial'), item: TranscriptItem }),

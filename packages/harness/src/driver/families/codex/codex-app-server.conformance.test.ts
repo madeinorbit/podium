@@ -304,6 +304,8 @@ function makeWorld(options: WorldOptions = {}): {
   /** Distinct item ids per streamed reply, so two turns in one property cannot
    *  alias each other's fragments. */
   let streamSeq = 0
+  /** The item `streamOpenAssistantText` writes into, per session (POD-9051). */
+  const openItems = new Map<SessionId, string>()
 
   const control: ConformanceControl = {
     askInteraction(sessionId, spec) {
@@ -356,6 +358,19 @@ function makeWorld(options: WorldOptions = {}): {
       const itemId = `msg_stream_${streamSeq++}`
       for (const chunk of chunks) server.emitDelta(itemId, chunk)
       server.emitAgentMessage(chunks.join(''), itemId)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    },
+
+    /** Fragments only: no `item/completed`, so the message stays open, and a
+     *  second call continues it (POD-9051). */
+    async streamOpenAssistantText(sessionId, chunks) {
+      const server = serverFor(sessionId)
+      let itemId = openItems.get(sessionId)
+      if (itemId === undefined) {
+        itemId = `msg_open_${streamSeq++}`
+        openItems.set(sessionId, itemId)
+      }
+      for (const chunk of chunks) server.emitDelta(itemId, chunk)
       await new Promise((resolve) => setTimeout(resolve, 20))
     },
 

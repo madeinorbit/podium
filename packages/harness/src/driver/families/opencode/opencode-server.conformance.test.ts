@@ -316,6 +316,8 @@ function makeWorld(options: WorldOptions = {}): {
   /** Distinct message/part ids per streamed reply, so two turns in one property
    *  cannot alias each other's fragments. */
   let streamSeq = 0
+  /** The part `streamOpenAssistantText` writes into, per session (POD-9051). */
+  const openParts = new Map<SessionId, { messageId: string; partId: string }>()
 
   const control: ConformanceControl = {
     askInteraction(sessionId, spec) {
@@ -399,6 +401,49 @@ function makeWorld(options: WorldOptions = {}): {
      * fragments came to carry an identity no consumer could join, and exactly
      * what this fixture makes the corpus able to see.
      */
+    /** Deltas into one text part that is never closed: no final
+     *  `message.part.updated`, and a second call continues the part (POD-9051). */
+    async streamOpenAssistantText(sessionId, chunks) {
+      const server = serverFor(sessionId)
+      const opencodeId = opencodeIdFor(sessionId)
+      let open = openParts.get(sessionId)
+      if (!open) {
+        open = { messageId: `msg_open_${streamSeq++}`, partId: `prt_open_${streamSeq++}` }
+        openParts.set(sessionId, open)
+        const start = Date.now()
+        server.emit('message.updated', {
+          sessionID: opencodeId,
+          info: {
+            id: open.messageId,
+            role: 'assistant',
+            sessionID: opencodeId,
+            time: { created: start },
+          },
+        })
+        server.emit('message.part.updated', {
+          sessionID: opencodeId,
+          part: {
+            type: 'text',
+            text: '',
+            messageID: open.messageId,
+            sessionID: opencodeId,
+            id: open.partId,
+            time: { start },
+          },
+          time: start,
+        })
+      }
+      for (const chunk of chunks) {
+        server.emit('message.part.delta', {
+          sessionID: opencodeId,
+          messageID: open.messageId,
+          partID: open.partId,
+          field: 'text',
+          delta: chunk,
+        })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    },
     async streamAssistantText(sessionId, chunks) {
       const server = serverFor(sessionId)
       const opencodeId = opencodeIdFor(sessionId)

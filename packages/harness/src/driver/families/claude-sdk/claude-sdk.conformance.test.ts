@@ -193,6 +193,17 @@ function makeWorld(): {
       }
       await Promise.resolve()
     },
+    /** The message stays open until the turn ends: its record is written by
+     *  `completeTurn` (POD-9051). */
+    async streamOpenAssistantText(sessionId, chunks) {
+      const turn = pending.get(sessionId)
+      if (!turn) return
+      for (const chunk of chunks) {
+        turn.text += chunk
+        turn.onPartialText(turn.text, turn.itemId)
+      }
+      await Promise.resolve()
+    },
     processEvent(sessionId, event) {
       runtime?.processEvent(sessionId, event)
     },

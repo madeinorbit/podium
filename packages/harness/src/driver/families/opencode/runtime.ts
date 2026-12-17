@@ -70,6 +70,7 @@ import type { HarnessContext } from '../../../harness-context-types.js'
 import { reduceAgentState } from '../../../observer.js'
 import type { PodiumGrants } from '../../../posture-types.js'
 import { stampOpencodeItems } from '../../../store/sources/sqlite.js'
+import { streamItemIdOf } from '../../../store/stream-identity.js'
 import type { OpencodeMessagePartRow } from '../../../transcript-types.js'
 import type { AttachEndpoint, AttachRequest, SessionLease } from '../../attach.js'
 import type {
@@ -95,6 +96,7 @@ import {
   type WatchLevel,
 } from '../../events.js'
 import { sessionHealth } from '../../health.js'
+import { InProgressText } from '../../in-progress-text.js'
 import type {
   InteractionAnswer,
   InteractionAnswerOutcome,
@@ -551,6 +553,9 @@ interface DriverSession {
   serverGone: boolean
   lease: SessionLease | null
   watchers: { coarse: number; fine: number }
+  /** The text of the open turn's parts still being written, kept at every
+   *  watch level so a snapshot can be sent again (POD-9051). */
+  inProgress: InProgressText
   log: { seq: number; event: RuntimeEvent }[]
   wakers: Set<() => void>
   state: AgentRuntimeState
@@ -692,6 +697,11 @@ export function createOpencodeRuntime(
     }
     session.log.push({ seq: session.seq, event })
     contextFor(session).event(event)
+    // The record of an item ends its in-progress text, and a turn boundary ends
+    // all of it: neither may be sent again as a snapshot (POD-9051).
+    if (body.t === 'item' && body.item.kind === 'complete') {
+      session.inProgress.finish(streamItemIdOf(body.item.item))
+    } else if (body.t === 'turn') session.inProgress.clear()
     if (session.log.length > OPENCODE_EVENT_LOG_LIMIT) {
       session.log.splice(0, session.log.length - OPENCODE_EVENT_LOG_LIMIT)
     }
@@ -799,10 +809,6 @@ export function createOpencodeRuntime(
         break
       }
       case 'message.part.delta': {
-        // FINE WATCH ONLY. Token fragments are live-only by nature and exist to
-        // make a viewer's chat feel live; emitting them with nobody watching is
-        // the always-on token stream the two watch levels exist to avoid.
-        if (session.watchers.fine <= 0) break
         if (event.properties.field !== 'text') break
         const delta = event.properties.delta
         if (!delta) break
@@ -819,24 +825,23 @@ export function createOpencodeRuntime(
         // preview that was correctly replaced. Enforced here rather than left to
         // each consumer, so the invariant holds for every one of them.
         if (session.turnEpoch <= session.fencedTurnEpoch) break
-        emit(
-          session,
-          {
-            t: 'item',
-            item: {
-              kind: 'delta',
-              // THE JOINABLE IDENTITY, not the raw part id (POD-2293). A bare
-              // `partID` joins to nothing a consumer can see: the complete item
-              // carries the part id folded into a stamped cursor, never on its
-              // own. `deltaItemIdForPart` derives the same value `streamItemIdOf`
-              // returns for that item, which is what makes the preview clear
-              // when the real text lands instead of rendering beside it.
-              itemId: deltaItemIdForPart(streamSessionId, event.properties.partID),
-              textDelta: delta,
-            },
-          },
-          at,
+        // KEPT AT EVERY LEVEL (POD-9051): a watch taken mid-part starts from a
+        // snapshot of all of it, and the offsets after it must be right. Keyed
+        // by THE JOINABLE IDENTITY, not the raw part id (POD-2293): a bare
+        // `partID` joins to nothing a consumer can see, because the complete
+        // item carries the part id folded into a stamped cursor, never on its
+        // own. `deltaItemIdForPart` derives the same value `streamItemIdOf`
+        // returns for that item, which is what makes the preview clear when the
+        // real text lands instead of rendering beside it.
+        const fragment = session.inProgress.append(
+          deltaItemIdForPart(streamSessionId, event.properties.partID),
+          delta,
         )
+        // FINE WATCH ONLY. Token fragments are live-only by nature and exist to
+        // make a viewer's chat feel live; emitting them with nobody watching is
+        // the always-on token stream the two watch levels exist to avoid.
+        if (session.watchers.fine <= 0) break
+        emit(session, { t: 'item', item: fragment }, at)
         break
       }
       case 'session.status': {
@@ -2545,6 +2550,14 @@ export function createOpencodeRuntime(
         }
       },
 
+      resendInProgress(): void {
+        if (session.watchers.fine <= 0 || session.turnEpoch <= session.fencedTurnEpoch) return
+        const at = iso()
+        for (const delta of session.inProgress.snapshots()) {
+          emit(session, { t: 'item', item: delta }, at)
+        }
+      },
+
       async state(): Promise<AgentRuntimeState> {
         return session.state
       },
@@ -2874,6 +2887,7 @@ export function createOpencodeRuntime(
       serverGone: false,
       lease: null,
       watchers: { coarse: 0, fine: 0 },
+      inProgress: new InProgressText(),
       log: [],
       wakers: new Set(),
       state: { phase: 'idle', since: iso(), nativeSubagentCount: 0 },

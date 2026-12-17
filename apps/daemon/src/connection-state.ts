@@ -229,6 +229,14 @@ export interface DaemonConnectionDeps {
    * session that lost one, once, so the host re-seeds just those from their history.
    */
   readonly onTranscriptGaps?: (sessionIds: readonly string[]) => void
+  /**
+   * THE TEXT THE OUTAGE TOOK (POD-9051). Fragments of text still being written
+   * are live-only: the ones sent while no link was up are gone, and the viewer's
+   * row stopped where the link did. Called on every new link right after the
+   * runtime event outbox was replayed, so each fine-watched session sends a
+   * snapshot of its open items behind the events that came before them.
+   */
+  readonly onRuntimeEventsReplayed?: () => void
   readonly openSocket?: (url: string) => SocketLike
   /**
    * Fetch for the Podium Connect locator read and the candidates' locate
@@ -1079,6 +1087,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     }
     replayQueueDrainReports()
     replayRuntimeEvents()
+    deps.onRuntimeEventsReplayed?.()
     if (transcriptGaps.size > 0) {
       const gaps = [...transcriptGaps]
       transcriptGaps.clear()

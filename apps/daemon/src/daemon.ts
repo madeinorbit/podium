@@ -225,6 +225,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       host.linkLost()
     },
     onTranscriptGaps: (sessionIds) => host.reseedTranscripts(sessionIds),
+    onRuntimeEventsReplayed: () => host.resendInProgress(),
     bindingSessionIds: host.bindingSessionIds,
     onTerminal: async () => {
       try {

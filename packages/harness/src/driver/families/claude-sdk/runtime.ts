@@ -17,6 +17,7 @@ import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { ContextReadOptions } from '../../../context-types.js'
 import { reduceAgentState } from '../../../observer.js'
 import { type TranscriptAnnotation, toolSummaryAnnotation } from '../../../store/annotations.js'
+import { streamItemIdOf } from '../../../store/stream-identity.js'
 import type { ProcessIdentity } from '../../binding.js'
 import { type ConfigureValueChecks, decideConfigure, noWhitespaceCheck } from '../../configure.js'
 import { RuntimeContextRelay } from '../../context-relay.js'
@@ -52,6 +53,7 @@ import type {
   TurnReceipt,
   WatchLevel,
 } from '../../host.js'
+import { InProgressText } from '../../in-progress-text.js'
 import type { OnQueueAbandoned } from '../../queue-abandonment.js'
 import { type AskUserGate, askUserRefusal, isAskUserTool } from '../ask-user-gate.js'
 import type { SessionDriverSlots } from '../session-slots.js'
@@ -344,7 +346,9 @@ interface SessionCore {
    *  nothing to interrupt. Bounds the idle-interrupt receipt to one per epoch so
    *  a repeatedly-pressed button cannot bury the transcript. */
   idleInterruptNotedEpoch: number
-  partialText: string
+  /** The text of the open turn's messages still being written, kept at every
+   *  watch level so a snapshot can be sent again (POD-9051). */
+  inProgress: InProgressText
   partialItemId: string
   /** Podium-owned item ids already published (tool summaries). See
    *  `notePublishedToolItem`. */
@@ -469,6 +473,11 @@ export function createClaudeSdkRuntime(
     })
     contextFor(core).event(core.log[core.log.length - 1]!.event)
     if (core.log.length > 512) core.log.splice(0, core.log.length - 512)
+    // The record of an item ends its in-progress text, and a turn boundary ends
+    // all of it: neither may be sent again as a snapshot (POD-9051).
+    if (body.t === 'item' && body.item.kind === 'complete') {
+      core.inProgress.finish(streamItemIdOf(body.item.item))
+    } else if (body.t === 'turn') core.inProgress.clear()
     // Only coarse events checkpoint at the gate, so only they need to survive
     // a restart, and a per-token write would cost a file write per token.
     if (!(body.t === 'item' && body.item.kind !== 'complete')) {
@@ -1068,17 +1077,11 @@ export function createClaudeSdkRuntime(
         onTypingStarted: options.onTypingStarted,
         onPartialText(text, itemHint) {
           if (!core.turnOpen || core.turnEpoch !== epoch) return
-          const delta = text.startsWith(core.partialText)
-            ? text.slice(core.partialText.length)
-            : text
-          core.partialText = text
           if (itemHint) core.partialItemId = itemHint
-          if (delta && (core.watchers.get('fine') ?? 0) > 0) {
-            push(core, {
-              t: 'item',
-              item: { kind: 'delta', itemId: core.partialItemId, textDelta: delta },
-            })
-          }
+          // Kept whether or not anyone watches: a watch taken mid-message
+          // starts from a snapshot of all of it (POD-9051).
+          const delta = core.inProgress.set(core.partialItemId, text)
+          if (delta && (core.watchers.get('fine') ?? 0) > 0) push(core, { t: 'item', item: delta })
         },
         onPermission(request) {
           // D5 (POD-6108): a session below a coordinator is denied the
@@ -1157,7 +1160,7 @@ export function createClaudeSdkRuntime(
     const conversationIsNew = !core.conversationStarted
     epoch = openTurn(core, options.origin)
     watchFile(core, conversationIsNew ? 'start' : 'end')
-    core.partialText = ''
+    core.inProgress.clear()
     core.partialItemId = `claude-sdk-${core.sessionId}-${epoch}`
     core.textDeliveries += 1
     core.lastRequestedModel = input.overrides?.supported ? input.overrides.value : core.spec.model
@@ -1593,6 +1596,10 @@ export function createClaudeSdkRuntime(
           core.watchers.set(level, Math.max(0, (core.watchers.get(level) ?? 1) - 1))
         }
       },
+      resendInProgress() {
+        if (!core.turnOpen || (core.watchers.get('fine') ?? 0) <= 0) return
+        for (const delta of core.inProgress.snapshots()) push(core, { t: 'item', item: delta })
+      },
       async state() {
         return core.state
       },
@@ -1749,7 +1756,7 @@ export function createClaudeSdkRuntime(
       interruptRequested: false,
       interruptsInFlight: 0,
       idleInterruptNotedEpoch: -1,
-      partialText: '',
+      inProgress: new InProgressText(),
       partialItemId: '',
       publishedToolItems: new Set<string>(),
       fileItems: new Map(),

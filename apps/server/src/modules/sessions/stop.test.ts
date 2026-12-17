@@ -326,7 +326,10 @@ describe('stopSession', () => {
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'runtimeFineEvent',
       sessionId,
-      event: { ...item, item: { kind: 'delta', itemId: 'preview', textDelta: 'late fragment' } },
+      event: {
+        ...item,
+        item: { kind: 'delta', itemId: 'preview', offset: 0, textDelta: 'late fragment' },
+      },
     })
     expect(recordFine).not.toHaveBeenCalled()
     expect(readFine).not.toHaveBeenCalled()

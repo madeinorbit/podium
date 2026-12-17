@@ -2,11 +2,14 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, type MachineId } from '@podium/model'
+import { InProgressText, type TextDelta } from '@podium/harness/driver/host'
+import { asSessionId, type MachineId, type SessionId } from '@podium/model'
+import type { TurnPreviewMessage } from '@podium/protocol'
 import { DAEMON_WIRE_VERSION, type PeerHelloReply } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
   type ControlMessage,
+  type DaemonMessage,
   parseControlMessage,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -287,7 +290,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
         sessionId,
         event: {
           t: 'item',
-          item: { kind: 'delta', itemId: 'fine-1', textDelta: 'lost-live-token' },
+          item: { kind: 'delta', itemId: 'fine-1', offset: 0, textDelta: 'lost-live-token' },
           at,
           provenance: 'live',
           cursor: { segmentId: 'segment', components: { seq: 2 } },
@@ -407,6 +410,184 @@ describe('coarse runtime events across a daemon disconnect', () => {
         rejectionReason: 'state-owned-by-daemon',
       })
       expect(await registry.sessionStore.events.listRuntimeEvents(sessionId)).toHaveLength(2)
+    } finally {
+      if (serverSend) registry.gateway.detachDaemon(machineId, serverSend)
+      await connection?.close()
+      await registry.dispose()
+    }
+  })
+})
+
+describe('text in progress across a daemon disconnect (POD-9051)', () => {
+  it('shows the whole text written so far once the link is back, never one with its middle missing', async () => {
+    const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await assignHostMachine(registry.sessionStore)
+    const machineId: MachineId = registry.sessionStore.hostMachine!.id
+    const sockets = [new FakeSocket(), new FakeSocket()]
+    let socketIndex = 0
+    let activeSocket: FakeSocket | undefined
+    let retry: (() => void) | undefined
+    let serverSend: DaemonControlPeer | undefined
+    let connection: DaemonConnection | undefined
+    const pendingWork: Promise<unknown>[] = []
+    const track = (work: Promise<unknown>): void => {
+      pendingWork.push(work)
+    }
+    const settled = async (): Promise<void> => {
+      while (pendingWork.length > 0) await Promise.all(pendingWork.splice(0))
+    }
+    // The driver's side: the text of its open item, kept as every streaming
+    // family keeps it, sent as offset fragments and resent as a snapshot.
+    const text = new InProgressText()
+    let sessionId: SessionId | undefined
+    let seq = 10
+    const fine = (delta: TextDelta): DaemonMessage => ({
+      type: 'runtimeFineEvent',
+      sessionId: sessionId!,
+      event: {
+        t: 'item',
+        item: delta,
+        at: new Date().toISOString(),
+        provenance: 'live',
+        cursor: { segmentId: 'segment', components: { seq: ++seq } },
+        observerGeneration: 1,
+        turnEpoch: 1,
+      },
+    })
+
+    try {
+      connection = createDaemonConnection({
+        options: {
+          serverUrl: 'ws://server',
+          identityDir: temp(),
+          reconnectTimers: {
+            setTimeout: (fn) => {
+              retry = fn
+              return fn
+            },
+            clearTimeout: vi.fn(),
+          },
+        },
+        build: buildReport(process.env, undefined),
+        machineId,
+        identity: { token: 'machine-token' },
+        queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
+        runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
+        receiveApplicationFrame: (raw) => {
+          const message = parseControlMessage(raw.toString())
+          if (message.type === 'runtimeEventAck') {
+            connection?.acknowledgeRuntimeEvent(message.deliveryId)
+          }
+        },
+        sendApplicationFrame: (_socket, message) => {
+          track(registry.gateway.routeDaemonFrame(machineId, message))
+          return true
+        },
+        onConnected: () => {
+          const socket = activeSocket
+          if (!socket) throw new Error('connected without an active socket')
+          track(
+            attachCommandDaemon(registry, machineId, (message) => socket.message(message)).then(
+              (attached) => {
+                serverSend = attached
+              },
+            ),
+          )
+        },
+        // What the host does on a new link: every fine-watched session resends.
+        onRuntimeEventsReplayed: () => {
+          for (const snapshot of text.snapshots()) connection?.send(fine(snapshot))
+        },
+        onTerminal: vi.fn(),
+        openSocket: () => {
+          const socket = sockets[socketIndex++]
+          if (!socket) throw new Error('unexpected reconnect')
+          activeSocket = socket
+          return socket
+        },
+      })
+
+      const started = connection.start()
+      sockets[0]?.emit('open')
+      sockets[0]?.message(helloOk)
+      await started
+      await settled()
+
+      sessionId = (await registry.live.sessions.createSession({ agentKind: 'codex', cwd: '/repo' }))
+        .sessionId
+      await runStarted(registry, sessionId)
+      track(
+        registry.gateway.routeDaemonFrame(machineId, {
+          type: 'bind',
+          sessionId,
+          cmd: 'codex app-server',
+          cwd: '/repo',
+          agentKind: 'codex',
+          geometry: { cols: 80, rows: 24 },
+          driverId: 'codex-app-server',
+        }),
+      )
+      await settled()
+      connection.send({
+        type: 'runtimeEvent',
+        deliveryId: 'turn-1',
+        sessionId,
+        event: {
+          t: 'turn',
+          ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
+          at: (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? '',
+          provenance: 'bootstrap',
+          cursor: { segmentId: 'segment', components: { seq: 1 } },
+          observerGeneration: 1,
+          turnEpoch: 1,
+        },
+      })
+      await settled()
+
+      const resident = registry.live.sessions.sessions.get(sessionId)
+      if (!resident) throw new Error('the session is not resident')
+      const frames: TurnPreviewMessage[] = []
+      const apply = resident.terminal.applyTurnPreview.bind(resident.terminal)
+      vi.spyOn(resident.terminal, 'applyTurnPreview').mockImplementation((frame) => {
+        frames.push(frame)
+        apply(frame)
+      })
+      const rowText = (): string | undefined => {
+        const row = frames.at(-1)?.items[0]
+        return row?.kind === 'text' ? row.text : undefined
+      }
+      const coalesced = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 150))
+
+      connection.send(fine(text.append('msg-1', 'The answer ')))
+      connection.send(fine(text.append('msg-1', 'begins ')))
+      await settled()
+      await coalesced()
+      expect(rowText()).toBe('The answer begins ')
+
+      if (serverSend) registry.gateway.detachDaemon(machineId, serverSend)
+      sockets[0]?.close()
+      // Written while no link is up: these fragments are gone for good.
+      connection.send(fine(text.append('msg-1', 'and its middle ')))
+      connection.send(fine(text.append('msg-1', 'goes on ')))
+
+      if (!retry) throw new Error('disconnect did not schedule reconnect')
+      retry()
+      sockets[1]?.emit('open')
+      sockets[1]?.message(helloOk)
+      await settled()
+      connection.send(fine(text.append('msg-1', 'to the end.')))
+      await settled()
+      await coalesced()
+
+      expect(rowText()).toBe('The answer begins and its middle goes on to the end.')
+      // And no frame ever showed the text with its middle missing.
+      for (const frame of frames) {
+        const row = frame.items[0]
+        if (row?.kind !== 'text') continue
+        expect('The answer begins and its middle goes on to the end.'.startsWith(row.text)).toBe(
+          true,
+        )
+      }
     } finally {
       if (serverSend) registry.gateway.detachDaemon(machineId, serverSend)
       await connection?.close()

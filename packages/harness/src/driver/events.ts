@@ -176,7 +176,16 @@ export interface GitActivity {
  */
 export type TranscriptItemDelta =
   | { kind: 'complete'; item: TranscriptItem }
-  | { kind: 'delta'; itemId: string; textDelta: string }
+  /**
+   * A FRAGMENT OF TEXT STILL BEING WRITTEN (POD-9051). `offset` is the length
+   * of the item's text before this fragment, so a consumer applies it only
+   * where it fits and never splices a fragment onto text that missed its
+   * predecessors. `offset: 0` carries the whole text so far: a SNAPSHOT, which
+   * replaces whatever the consumer holds for the item. A driver keeps the text
+   * of its open items and sends one snapshot per item from
+   * `AgentSessionHandle.resendInProgress()`.
+   */
+  | { kind: 'delta'; itemId: string; offset: number; textDelta: string }
   /**
    * AN ITEM THAT EXISTS AND IS STILL RUNNING (POD-2293) — a tool call between
    * its start and its result, carrying whatever the provider knows so far.

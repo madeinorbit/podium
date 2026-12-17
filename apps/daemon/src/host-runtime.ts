@@ -337,6 +337,9 @@ export interface DaemonHostRuntime {
   linkLost(): void
   /** Re-seed the transcripts that lost lines while no link was up (`onTranscriptGaps`). */
   reseedTranscripts(sessionIds: readonly string[]): void
+  /** The text still being written, sent again once a new link replayed the outbox
+   *  (`onRuntimeEventsReplayed`, POD-9051). */
+  resendInProgress(): void
   /**
    * Pick every held session up again (POD-7684): once, at daemon start, with or without a link.
    * Resolves when every recovery has settled.
@@ -2909,6 +2912,7 @@ export async function createDaemonHostRuntime(args: {
     connected,
     linkLost,
     reseedTranscripts,
+    resendInProgress: () => ctx.agentRuntime?.resendInProgress?.(),
     recoverHeldSessions: async () => {
       await heldSessions?.recoverAll()
     },

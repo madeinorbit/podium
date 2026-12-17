@@ -8,11 +8,13 @@
  * sent one frame per token.
  */
 
-import type { SessionId, TranscriptItem } from '@podium/model'
+import type { MachineId, SessionId, TranscriptItem } from '@podium/model'
 import type { TurnPreviewMessage } from '@podium/protocol'
-import type { RuntimeEvent } from '@podium/protocol/daemon'
+import { isRuntimeFineEvent, type RuntimeEvent } from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { TurnPreviewAccumulator } from './turn-preview'
+import type { RuntimeEventGate, RuntimeEventGateResult } from './runtime-event-gate'
+import { SessionRuntimeGateway } from './runtime-gateway'
+import { TurnPreviewAccumulator, type TurnPreviewPorts } from './turn-preview'
 
 const SESSION = 'sess-preview' as SessionId
 
@@ -23,7 +25,7 @@ interface World {
   at(): number
 }
 
-function world(): World {
+function world(extra: Pick<TurnPreviewPorts, 'readCheckpoint'> = {}): World {
   let now = 1_000
   const timers: { at: number; fn: () => void; id: number }[] = []
   let nextTimer = 1
@@ -40,6 +42,7 @@ function world(): World {
       const index = timers.findIndex((t) => t.id === (handle as unknown as number))
       if (index >= 0) timers.splice(index, 1)
     },
+    ...extra,
   })
   return {
     fold,
@@ -56,6 +59,9 @@ function world(): World {
 }
 
 let seq = 0
+/** The text each item has had so far, so `delta` carries the offset a driver
+ *  would (POD-9051). Reset with `seq`. */
+const written = new Map<string, number>()
 const envelope = (turnEpoch: number): Omit<RuntimeEvent, 't'> =>
   ({
     at: new Date(1_786_700_000_000 + ++seq).toISOString(),
@@ -65,11 +71,25 @@ const envelope = (turnEpoch: number): Omit<RuntimeEvent, 't'> =>
     turnEpoch,
   }) as Omit<RuntimeEvent, 't'>
 
-const delta = (turnEpoch: number, itemId: string, textDelta: string): RuntimeEvent =>
+/** The next fragment of an item, at the offset where its text so far ends. */
+const delta = (turnEpoch: number, itemId: string, textDelta: string): RuntimeEvent => {
+  const key = `${turnEpoch}:${itemId}`
+  const offset = written.get(key) ?? 0
+  written.set(key, offset + textDelta.length)
+  return fragment(turnEpoch, itemId, offset, textDelta)
+}
+
+/** A fragment at an explicit offset; `0` is a snapshot of the whole text. */
+const fragment = (
+  turnEpoch: number,
+  itemId: string,
+  offset: number,
+  textDelta: string,
+): RuntimeEvent =>
   ({
     ...envelope(turnEpoch),
     t: 'item',
-    item: { kind: 'delta', itemId, textDelta },
+    item: { kind: 'delta', itemId, offset, textDelta },
   }) as RuntimeEvent
 
 const partial = (turnEpoch: number, item: TranscriptItem): RuntimeEvent =>
@@ -108,6 +128,7 @@ const toolItem = (id: string): TranscriptItem => ({
 describe('turn preview — coalescing', () => {
   beforeEach(() => {
     seq = 0
+    written.clear()
   })
 
   it('publishes the FIRST fragment immediately, then at most one frame per window', () => {
@@ -145,6 +166,7 @@ describe('turn preview — coalescing', () => {
 describe('turn preview — the three rules', () => {
   beforeEach(() => {
     seq = 0
+    written.clear()
   })
 
   it('retires a row when the durable item carrying its identity lands', () => {
@@ -281,9 +303,156 @@ describe('turn preview — the three rules', () => {
   })
 })
 
+describe('turn preview — text in progress after a break (POD-9051)', () => {
+  beforeEach(() => {
+    seq = 0
+    written.clear()
+  })
+
+  const textRows = (w: World) => w.sent.at(-1)?.items
+
+  it('applies a fragment only where it fits: one at the wrong offset changes nothing', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, fragment(1, 'a', 0, 'Hello'))
+    // The fragments for offsets 5 to 9 were lost on a broken link. Appending
+    // this one would show "Hellouvwxyz": a reply with its middle missing.
+    w.fold.record(SESSION, fragment(1, 'a', 10, 'uvwxyz'))
+    w.tick(100)
+    expect(textRows(w)).toEqual([{ kind: 'text', itemId: 'a', text: 'Hello' }])
+    w.fold.record(SESSION, fragment(1, 'a', 5, ', world'))
+    w.tick(100)
+    expect(textRows(w)).toEqual([{ kind: 'text', itemId: 'a', text: 'Hello, world' }])
+  })
+
+  it('replaces the row with a snapshot, and continues from it', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, fragment(1, 'a', 0, 'Hel'))
+    w.fold.record(SESSION, fragment(1, 'a', 9, 'ld'))
+    w.fold.record(SESSION, fragment(1, 'a', 0, 'Hello, wor'))
+    w.fold.record(SESSION, fragment(1, 'a', 10, 'ld'))
+    w.tick(100)
+    expect(textRows(w)).toEqual([{ kind: 'text', itemId: 'a', text: 'Hello, world' }])
+  })
+
+  it('parks a snapshot for a turn it has not admitted, and applies it when the turn is', () => {
+    const w = world()
+    w.fold.record(SESSION, fragment(1, 'a', 0, 'Hello, wor'))
+    // The fragment after the snapshot extends what is parked: dropping it would
+    // leave the row one fragment short, and every fragment after it would miss.
+    w.fold.record(SESSION, fragment(1, 'a', 10, 'ld'))
+    w.tick(1000)
+    expect(w.sent).toEqual([])
+    w.fold.record(SESSION, turnStart(1))
+    w.tick(100)
+    expect(textRows(w)).toEqual([{ kind: 'text', itemId: 'a', text: 'Hello, world' }])
+    w.fold.record(SESSION, fragment(1, 'a', 12, '!'))
+    w.tick(100)
+    expect(textRows(w)).toEqual([{ kind: 'text', itemId: 'a', text: 'Hello, world!' }])
+  })
+
+  it('applies a parked snapshot once the replayed outbox brings the turn start through the gate', async () => {
+    const w = world()
+    let commit!: () => void
+    const committed = new Promise<void>((resolve) => {
+      commit = resolve
+    })
+    const events: Pick<RuntimeEventGate, 'record' | 'ready' | 'recent' | 'replayBoardProjection'> =
+      {
+        record: async (_sessionId, event): Promise<RuntimeEventGateResult> => {
+          if (isRuntimeFineEvent(event)) return { kind: 'fine-live-only' }
+          await committed
+          return { kind: 'accepted', eventId: event.cursor.components.seq ?? 0 }
+        },
+        ready: () => true,
+        recent: async () => [],
+        replayBoardProjection: async () => {},
+      }
+    const gateway = new SessionRuntimeGateway({ events })
+    gateway.onEvent(async (sessionId, event) => {
+      await w.fold.record(sessionId, event)
+    })
+    const machine = 'machine-preview' as MachineId
+    // The new link replays the turn's start first; its commit is still running
+    // when the driver's resend arrives, and fragments skip the session queue.
+    const started = gateway.record(machine, { sessionId: SESSION, event: turnStart(1) })
+    await gateway.record(machine, { sessionId: SESSION, event: fragment(1, 'a', 0, 'Hello, wor') })
+    await gateway.record(machine, { sessionId: SESSION, event: fragment(1, 'a', 10, 'ld') })
+    expect(w.sent).toEqual([])
+    commit()
+    await started
+    expect(textRows(w)).toEqual([{ kind: 'text', itemId: 'a', text: 'Hello, world' }])
+  })
+
+  it('after a restart, reads the checkpoint once and shows the whole text of a turn still open', async () => {
+    const reads: SessionId[] = []
+    const w = world({
+      readCheckpoint: async (sessionId) => {
+        reads.push(sessionId)
+        return { turnEpoch: 3, closedTurnEpoch: 2 }
+      },
+    })
+    // No state at all: this process never saw turn 3 start, and nothing will
+    // bring that start through its gate again.
+    await w.fold.record(SESSION, fragment(3, 'a', 0, 'Hello, wor'))
+    await w.fold.record(SESSION, fragment(3, 'a', 10, 'ld'))
+    await w.fold.record(SESSION, fragment(3, 'b', 0, 'second item'))
+    w.tick(100)
+    expect(textRows(w)).toEqual([
+      { kind: 'text', itemId: 'a', text: 'Hello, world' },
+      { kind: 'text', itemId: 'b', text: 'second item' },
+    ])
+    // One read for the session, and nothing else: the fold has no way to
+    // write, and the text being written is never stored.
+    expect(reads).toEqual([SESSION])
+  })
+
+  it('after a restart, shows nothing for a turn the checkpoint says has ended', async () => {
+    let reads = 0
+    const w = world({
+      readCheckpoint: async () => {
+        reads += 1
+        return { turnEpoch: 3, closedTurnEpoch: 3 }
+      },
+    })
+    await w.fold.record(SESSION, fragment(3, 'a', 0, 'late snapshot'))
+    await w.fold.record(SESSION, fragment(3, 'a', 0, 'later snapshot'))
+    w.tick(1000)
+    expect(w.sent).toEqual([])
+    expect(reads).toBe(1)
+  })
+
+  it('never shows a finished item again from a snapshot sent after it', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, delta(1, 'msg_1', 'the whole reply'))
+    w.fold.record(SESSION, complete(1, { id: 'msg_1', role: 'assistant', text: 'the whole reply' }))
+    w.tick(100)
+    expect(textRows(w)).toEqual([])
+    // RULE 1 for resends: the reply is on the record, and a row beside it would
+    // show it twice.
+    w.fold.record(SESSION, fragment(1, 'msg_1', 0, 'the whole reply'))
+    w.tick(100)
+    expect(textRows(w)).toEqual([])
+  })
+
+  it('never applies a parked snapshot of an item that finished before its turn was admitted', () => {
+    const w = world()
+    w.fold.record(SESSION, turnStart(1))
+    w.fold.record(SESSION, turnEnd(1))
+    w.fold.record(SESSION, fragment(2, 'msg_2', 0, 'parked'))
+    w.fold.record(SESSION, complete(2, { id: 'msg_2', role: 'assistant', text: 'parked' }))
+    w.fold.record(SESSION, turnStart(2))
+    w.tick(100)
+    expect(w.sent.at(-1)?.items ?? []).toEqual([])
+  })
+})
+
 describe('turn preview — replay and teardown', () => {
   beforeEach(() => {
     seq = 0
+    written.clear()
   })
 
   it('leaves its viewers the current preview, and a done frame once it ends', () => {

@@ -81,6 +81,7 @@ import type {
   UsageSnapshot,
   WatchLevel,
 } from '../host.js'
+import { InProgressText } from '../in-progress-text.js'
 
 // ---------------------------------------------------------------------------
 // The surviving-process registry — what makes `adopt()` testable
@@ -302,6 +303,9 @@ export interface FakeControl {
    *  behaviour a fine watcher exists to see. See
    *  `ConformanceControl.streamAssistantText`. */
   streamAssistantText(sessionId: SessionId, chunks: readonly string[]): void
+  /** Stream fragments into one assistant item that stays open; a second call
+   *  continues it. See `ConformanceControl.streamOpenAssistantText`. */
+  streamOpenAssistantText(sessionId: SessionId, chunks: readonly string[]): void
 }
 
 export interface FakeDriver extends RuntimeDriver {
@@ -377,6 +381,8 @@ interface SessionCore {
    *  the fake keeps the discipline the real one must (spec §6). */
   connectSecret: string | null
   watchers: Map<WatchLevel, number>
+  /** The open turn's text still being written (POD-9051). */
+  inProgress: InProgressText
   usage: UsageSnapshot
   context: ContextObservation | undefined
   contextDetail: ContextDetailResult | undefined
@@ -589,6 +595,9 @@ export function createFakeDriver(options: FakeDriverOptions = {}): FakeDriver {
         turnEpoch: core.turnEpoch,
       },
     })
+    if (event.t === 'item' && event.item.kind === 'complete')
+      core.inProgress.finish(event.item.item.id)
+    else if (event.t === 'turn') core.inProgress.clear()
     for (const wake of [...core.wakers]) wake()
   }
 
@@ -1073,6 +1082,11 @@ export function createFakeDriver(options: FakeDriverOptions = {}): FakeDriver {
         }
       },
 
+      resendInProgress() {
+        if (!core.turnOpen || (core.watchers.get('fine') ?? 0) <= 0) return
+        for (const delta of core.inProgress.snapshots()) push(core, { t: 'item', item: delta })
+      },
+
       async state() {
         return core.state
       },
@@ -1304,6 +1318,7 @@ export function createFakeDriver(options: FakeDriverOptions = {}): FakeDriver {
       lastHeadless: undefined,
       connectSecret: requiresConnectSecret ? `secret-${sessionId}` : null,
       watchers: new Map(),
+      inProgress: new InProgressText(),
       usage: {},
       context: undefined,
       contextDetail: undefined,
@@ -1501,16 +1516,26 @@ export function createFakeDriver(options: FakeDriverOptions = {}): FakeDriver {
       let text = ''
       for (const chunk of chunks) {
         text += chunk
-        // Gated exactly as a real driver gates it: no watcher, no fragment; and
-        // never into an epoch the fence already closed.
-        if ((core.watchers.get('fine') ?? 0) > 0 && core.turnOpen) {
-          push(core, { t: 'item', item: { kind: 'delta', itemId, textDelta: chunk } })
-        }
+        // Kept at every level (POD-9051); sent exactly as a real driver gates
+        // it: no watcher, no fragment; and never into an epoch the fence
+        // already closed.
+        if (!core.turnOpen) continue
+        const delta = core.inProgress.append(itemId, chunk)
+        if ((core.watchers.get('fine') ?? 0) > 0) push(core, { t: 'item', item: delta })
       }
       const item: TranscriptItem = { id: itemId, role: 'assistant', text }
       core.items.push(item)
       push(core, { t: 'item', item: { kind: 'complete', item } })
       for (const wake of [...core.wakers]) wake()
+    },
+    streamOpenAssistantText(sessionId, chunks) {
+      const core = coreFor(sessionId)
+      const itemId = `fake-open-${core.turnEpoch}`
+      for (const chunk of chunks) {
+        if (!core.turnOpen) continue
+        const delta = core.inProgress.append(itemId, chunk)
+        if ((core.watchers.get('fine') ?? 0) > 0) push(core, { t: 'item', item: delta })
+      }
     },
   }
 

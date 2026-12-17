@@ -40,9 +40,12 @@
  */
 
 import { streamItemIdOf } from '@podium/harness/store'
+import { createLogger, describeError } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import type { TurnPreviewItem, TurnPreviewMessage } from '@podium/protocol'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
+
+const log = createLogger('server:turn-preview')
 
 /**
  * How often a session may emit a preview frame, at most.
@@ -62,7 +65,26 @@ export interface TurnPreviewPorts {
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimer?: (handle: ReturnType<typeof setTimeout>) => void
   intervalMs?: number
+  /**
+   * The session's durable turn record (POD-9051): which turn the gate last
+   * opened and which it last closed. Read only for a snapshot of a turn this
+   * process has not seen start — after a machine-role restart the turn's start
+   * was committed by the process before, and nothing will admit it here.
+   */
+  readCheckpoint?(
+    sessionId: SessionId,
+  ): Promise<{ turnEpoch: number; closedTurnEpoch: number | null } | null | undefined>
 }
+
+/** A text the accumulator cannot show yet (POD-9051): its turn was not
+ *  admitted when it came. Applied when the turn is, dropped when it ends. */
+interface ParkedText {
+  turnEpoch: number
+  text: string
+  seq: number
+}
+
+type TextDelta = Extract<Extract<RuntimeEvent, { t: 'item' }>['item'], { kind: 'delta' }>
 
 interface SessionPreview {
   turnEpoch: number
@@ -76,6 +98,15 @@ interface SessionPreview {
   /** Epochs whose terminal has arrived. A fragment for one of these is dropped
    *  rather than applied — rule 2. */
   fencedThrough: number
+  /** Text for a turn not admitted yet, newest per item (POD-9051). Only one
+   *  turn's: parking a newer turn's text drops an older one's. */
+  parked: Map<string, ParkedText>
+  /** Items whose complete form was seen, by epoch, until the epoch is fenced:
+   *  a snapshot never brings one back — rule 1, stated for resends. */
+  finished: Map<number, Set<string>>
+  /** The newest epoch the session's checkpoint was read for, or -1: at most
+   *  one read per session and turn. */
+  checkpointReadFor: number
   dirty: boolean
   timer?: ReturnType<typeof setTimeout>
   lastSentAt: number
@@ -106,7 +137,7 @@ export class TurnPreviewAccumulator {
    * and the turn terminal that clears the epoch. A fold that saw only the fine
    * plane would show previews that never went away.
    */
-  record(sessionId: SessionId, event: RuntimeEvent): void {
+  record(sessionId: SessionId, event: RuntimeEvent): void | Promise<void> {
     if (event.t === 'turn') {
       if (event.ev.ev === 'completed' || event.ev.ev === 'failed') this.fence(sessionId, event)
       else if (event.ev.ev === 'started') this.admit(sessionId, event.turnEpoch)
@@ -116,29 +147,28 @@ export class TurnPreviewAccumulator {
 
     if (event.item.kind === 'complete') {
       const state = this.sessions.get(sessionId)
-      if (!state || state.turnEpoch !== event.turnEpoch) return
-      this.retire(state, streamItemIdOf(event.item.item))
+      if (!state) return
+      const itemId = streamItemIdOf(event.item.item)
+      this.noteFinished(state, event.turnEpoch, itemId)
+      if (state.turnEpoch !== event.turnEpoch) return
+      this.retire(state, itemId)
       this.schedule(sessionId, state, event.cursor.components.seq ?? state.seq)
       return
     }
 
+    const seq = event.cursor.components.seq
+    if (event.item.kind === 'delta') return this.text(sessionId, event.turnEpoch, event.item, seq)
+
     const state = this.open(sessionId, event.turnEpoch)
     if (!state) return
-    const row: TurnPreviewItem =
-      event.item.kind === 'delta'
-        ? {
-            kind: 'text',
-            itemId: event.item.itemId,
-            text: textOf(state.rows.get(event.item.itemId)) + event.item.textDelta,
-          }
-        : {
-            kind: 'running',
-            itemId: streamItemIdOf(event.item.item),
-            item: event.item.item,
-          }
+    const row: TurnPreviewItem = {
+      kind: 'running',
+      itemId: streamItemIdOf(event.item.item),
+      item: event.item.item,
+    }
     if (!state.rows.has(row.itemId)) state.order.push(row.itemId)
     state.rows.set(row.itemId, row)
-    this.schedule(sessionId, state, event.cursor.components.seq ?? state.seq + 1)
+    this.schedule(sessionId, state, seq ?? state.seq + 1)
   }
 
   /** The session is gone, rebound, or its daemon changed: no preview survives
@@ -175,19 +205,133 @@ export class TurnPreviewAccumulator {
   private admit(sessionId: SessionId, turnEpoch: number): void {
     const state = this.sessions.get(sessionId)
     if (!state) {
-      this.sessions.set(sessionId, {
-        turnEpoch,
-        admitted: turnEpoch,
-        seq: 0,
-        order: [],
-        rows: new Map(),
-        fencedThrough: -1,
-        dirty: false,
-        lastSentAt: 0,
-      })
+      this.sessions.set(sessionId, { ...blankState(), turnEpoch, admitted: turnEpoch })
       return
     }
     state.admitted = Math.max(state.admitted, turnEpoch)
+    this.unpark(sessionId, state)
+  }
+
+  /**
+   * ONE FRAGMENT OF TEXT (POD-9051). It changes the row only where it fits: a
+   * snapshot (`offset: 0`) replaces the row, and any other fragment is
+   * appended only when it starts exactly where the row's text ends. A fragment
+   * that does not fit leaves the row as it is until a snapshot comes — the
+   * fragments between were lost on a broken link, and splicing past them is
+   * how a reply came to show with its middle missing.
+   *
+   * A fragment for a turn not admitted yet is PARKED, not dropped: fragments
+   * skip the per-session queue, so after a reconnect the driver's resend can
+   * arrive before the replayed outbox has brought the turn's start through the
+   * gate. With no turn start seen in this process at all — after a machine-role
+   * restart — nothing will bring one, so the checkpoint is read once and
+   * admits the turn if it is open there.
+   */
+  private text(
+    sessionId: SessionId,
+    turnEpoch: number,
+    delta: TextDelta,
+    seq: number | undefined,
+  ): void | Promise<void> {
+    const existing = this.sessions.get(sessionId)
+    if (existing && turnEpoch <= existing.fencedThrough) return
+    if (existing?.finished.get(turnEpoch)?.has(delta.itemId)) return
+    if (existing && turnEpoch === existing.admitted) {
+      this.applyText(
+        sessionId,
+        existing,
+        turnEpoch,
+        delta.itemId,
+        delta.offset,
+        delta.textDelta,
+        seq,
+      )
+      return
+    }
+    if (existing && turnEpoch < existing.admitted) return
+    const state = existing ?? blankState()
+    if (!existing) this.sessions.set(sessionId, state)
+    const parked = state.parked.get(delta.itemId)
+    if (delta.offset === 0) {
+      for (const [itemId, other] of state.parked) {
+        if (other.turnEpoch < turnEpoch) state.parked.delete(itemId)
+      }
+      state.parked.set(delta.itemId, { turnEpoch, text: delta.textDelta, seq: seq ?? 0 })
+    } else if (parked?.turnEpoch === turnEpoch && parked.text.length === delta.offset) {
+      parked.text += delta.textDelta
+      parked.seq = seq ?? parked.seq
+    } else return
+    if (state.checkpointReadFor >= turnEpoch || !this.ports.readCheckpoint) return
+    state.checkpointReadFor = turnEpoch
+    return this.readCheckpoint(sessionId, state)
+  }
+
+  private async readCheckpoint(sessionId: SessionId, state: SessionPreview): Promise<void> {
+    let checkpoint: Awaited<ReturnType<NonNullable<TurnPreviewPorts['readCheckpoint']>>>
+    try {
+      checkpoint = await this.ports.readCheckpoint?.(sessionId)
+    } catch (err) {
+      // Liveness only (rule 3): the text stays parked for a start that may
+      // still come through the gate.
+      log.warn('turn preview checkpoint read failed', { sessionId, err: describeError(err) })
+      return
+    }
+    if (!checkpoint || this.sessions.get(sessionId) !== state) return
+    const closed = checkpoint.closedTurnEpoch
+    if (closed !== null && closed > state.fencedThrough) {
+      state.fencedThrough = closed
+      for (const [itemId, parked] of state.parked) {
+        if (parked.turnEpoch <= closed) state.parked.delete(itemId)
+      }
+    }
+    if (closed === null || closed < checkpoint.turnEpoch)
+      this.admit(sessionId, checkpoint.turnEpoch)
+  }
+
+  /** Apply what was parked for the admitted turn; drop what can no longer be. */
+  private unpark(sessionId: SessionId, state: SessionPreview): void {
+    for (const [itemId, parked] of [...state.parked]) {
+      if (parked.turnEpoch > state.admitted) continue
+      state.parked.delete(itemId)
+      if (parked.turnEpoch < state.admitted || parked.turnEpoch <= state.fencedThrough) continue
+      if (state.finished.get(parked.turnEpoch)?.has(itemId)) continue
+      this.applyText(sessionId, state, parked.turnEpoch, itemId, 0, parked.text, parked.seq)
+    }
+  }
+
+  private applyText(
+    sessionId: SessionId,
+    existing: SessionPreview,
+    turnEpoch: number,
+    itemId: string,
+    offset: number,
+    text: string,
+    seq: number | undefined,
+  ): void {
+    if (offset !== 0) {
+      const row = existing.turnEpoch === turnEpoch ? existing.rows.get(itemId) : undefined
+      if (row?.kind !== 'text' || row.text.length !== offset) return
+    }
+    const state = this.open(sessionId, turnEpoch)
+    if (!state) return
+    const before = state.rows.get(itemId)
+    const row: TurnPreviewItem = {
+      kind: 'text',
+      itemId,
+      text: offset === 0 ? text : textOf(before) + text,
+    }
+    if (!before) state.order.push(itemId)
+    state.rows.set(itemId, row)
+    this.schedule(sessionId, state, seq ?? state.seq + 1)
+  }
+
+  private noteFinished(state: SessionPreview, turnEpoch: number, itemId: string): void {
+    if (turnEpoch <= state.fencedThrough) return
+    const parked = state.parked.get(itemId)
+    if (parked?.turnEpoch === turnEpoch) state.parked.delete(itemId)
+    const finished = state.finished.get(turnEpoch) ?? new Set<string>()
+    finished.add(itemId)
+    state.finished.set(turnEpoch, finished)
   }
 
   private open(sessionId: SessionId, turnEpoch: number): SessionPreview | undefined {
@@ -236,18 +380,24 @@ export class TurnPreviewAccumulator {
     const state = this.sessions.get(sessionId)
     if (!state) {
       this.sessions.set(sessionId, {
+        ...blankState(),
         turnEpoch: event.turnEpoch,
-        admitted: -1,
         seq: event.cursor.components.seq ?? 0,
-        order: [],
-        rows: new Map(),
         fencedThrough: event.turnEpoch,
-        dirty: false,
-        lastSentAt: 0,
       })
       return
     }
-    if (event.turnEpoch < state.turnEpoch) return
+    // What was kept for this turn and the ones before it can never show again.
+    for (const [itemId, parked] of state.parked) {
+      if (parked.turnEpoch <= event.turnEpoch) state.parked.delete(itemId)
+    }
+    for (const epoch of state.finished.keys()) {
+      if (epoch <= event.turnEpoch) state.finished.delete(epoch)
+    }
+    if (event.turnEpoch < state.turnEpoch) {
+      state.fencedThrough = Math.max(state.fencedThrough, event.turnEpoch)
+      return
+    }
     state.fencedThrough = Math.max(state.fencedThrough, event.turnEpoch)
     state.order = []
     state.rows.clear()
@@ -302,3 +452,18 @@ export class TurnPreviewAccumulator {
 }
 
 const textOf = (row: TurnPreviewItem | undefined): string => (row?.kind === 'text' ? row.text : '')
+
+/** A session the accumulator has seen nothing of: no turn admitted, none fenced. */
+const blankState = (): SessionPreview => ({
+  turnEpoch: -1,
+  admitted: -1,
+  seq: 0,
+  order: [],
+  rows: new Map(),
+  fencedThrough: -1,
+  parked: new Map(),
+  finished: new Map(),
+  checkpointReadFor: -1,
+  dirty: false,
+  lastSentAt: 0,
+})

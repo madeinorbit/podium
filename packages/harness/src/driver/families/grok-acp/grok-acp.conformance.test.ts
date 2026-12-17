@@ -533,6 +533,12 @@ function makeWorld(options: WorldOptions = {}): {
       serverFor(sessionId).streamAgentText(chunks)
       await Promise.resolve()
     },
+    /** Grok's reply stays one buffered item until a tool call or the fence
+     *  flushes it, so streaming alone holds it open (POD-9051). */
+    async streamOpenAssistantText(sessionId, chunks) {
+      serverFor(sessionId).streamAgentText(chunks)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    },
 
     async failTurn(sessionId) {
       serverFor(sessionId).completeTurn('refusal')

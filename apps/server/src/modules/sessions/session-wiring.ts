@@ -1165,9 +1165,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     const previews = new TurnPreviewAccumulator({
       publish: (sessionId, frame) => bag.sessions.get(sessionId)?.terminal.applyTurnPreview(frame),
       now: () => bag.now(),
+      // A snapshot for a turn this process never saw start (POD-9051).
+      readCheckpoint: (sessionId) => store.events.runtimeEventCheckpoint(sessionId),
     })
     bag.runtimeGateway.onEvent(async (sessionId: SessionId, event: RuntimeEvent) => {
-      previews.record(sessionId, event)
+      await previews.record(sessionId, event)
     })
     bag.turnPreviews = previews
   }

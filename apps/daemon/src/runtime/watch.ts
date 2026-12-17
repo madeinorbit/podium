@@ -52,12 +52,20 @@ const log = createLogger('daemon:runtime-watch')
 export const FINE_WATCH_RELEASE_DELAY_MS = 30_000
 
 export interface RuntimeWatchLifecycle {
-  /** Reconcile one session's desired level. Idempotent and last-write-wins. */
+  /** Reconcile one session's desired level. Idempotent and last-write-wins;
+   *  a `fine` for a watch already held only resends the text in progress. */
   want(sessionId: SessionId, level: RuntimeWatchLevel): void
   /** Drop this session's watch NOW, debounce and all — the session is going
    *  away, or its binding was replaced and the release function belongs to a
    *  handle that no longer exists. */
   forget(sessionId: SessionId): void
+  /**
+   * Ask every session holding a fine watch to send its text still being written
+   * again (POD-9051). Called once a new link has replayed the outbox: the
+   * fragments sent while the link was down are gone, and the viewer's row has
+   * to be made whole again from a snapshot.
+   */
+  resendInProgress(): void
   dispose(): void
   /** Sessions currently holding a fine watch. Test seam and diagnostics. */
   held(): readonly SessionId[]
@@ -94,6 +102,15 @@ export function createRuntimeWatchLifecycle(
 
   const supportsFine = (sessionId: SessionId): boolean =>
     deps.capabilitiesFor(sessionId)?.observation.watchLevels.includes('fine') === true
+
+  const resend = (sessionId: SessionId, handle: AgentSessionHandle | undefined): void => {
+    try {
+      handle?.resendInProgress?.()
+    } catch (err) {
+      // Liveness only: the next snapshot makes the row whole.
+      log.warn('in-progress text resend failed', { err, sessionId })
+    }
+  }
 
   const cancelPendingRelease = (entry: Entry): void => {
     if (entry.releaseTimer === undefined) return
@@ -149,7 +166,14 @@ export function createRuntimeWatchLifecycle(
       }
 
       cancelPendingRelease(entry)
-      if (entry.release || entry.acquiring) return
+      if (entry.acquiring) return
+      if (entry.release) {
+        // ASKED AGAIN WHILE HELD (POD-9051): a new server process, or a viewer
+        // that came back, is starting its rows from nothing. The watch is
+        // unchanged; the text written so far is sent again.
+        resend(sessionId, deps.handleFor(sessionId))
+        return
+      }
       const handle = deps.handleFor(sessionId)
       if (!handle) {
         entries.delete(sessionId)
@@ -175,6 +199,10 @@ export function createRuntimeWatchLifecycle(
             return
           }
           live.release = release
+          // THE TEXT WRITTEN BEFORE THE WATCH (POD-9051). Nothing was sent
+          // while nobody watched, so a viewer who opened the chat mid-answer
+          // starts from a snapshot of all of it.
+          resend(sessionId, handle)
           // THE INVARIANT'S ONE OBSERVABLE. "Fine must not stay on with nobody
           // watching" is not checkable from outside this file otherwise: the
           // frames it gates are the driver's, and their absence looks exactly
@@ -208,6 +236,12 @@ export function createRuntimeWatchLifecycle(
         releaseNow(sessionId, entry)
       }
       entries.clear()
+    },
+
+    resendInProgress() {
+      for (const [sessionId, entry] of entries) {
+        if (entry.release !== undefined) resend(sessionId, deps.handleFor(sessionId))
+      }
     },
 
     held: () => [...entries].filter(([, e]) => e.release !== undefined).map(([id]) => id),

@@ -66,6 +66,15 @@ export interface ConformanceControl {
    * NOT close it; `completeTurn` still owns the terminal.
    */
   streamAssistantText?(sessionId: SessionId, chunks: readonly string[]): void | Promise<void>
+  /**
+   * Stream `chunks` into ONE assistant item that stays open (POD-9051): no
+   * complete item, no turn end, and a second call continues the same item. The
+   * resend property needs text still being written when it asks the driver to
+   * send it again. Required exactly when the driver declares `fine`, like
+   * {@link streamAssistantText}, and it must return only after the driver has
+   * taken in every chunk.
+   */
+  streamOpenAssistantText?(sessionId: SessionId, chunks: readonly string[]): void | Promise<void>
   processEvent(sessionId: SessionId, ev: ProcessEvent): void
   failNextVerification(sessionId: SessionId): void
   /**

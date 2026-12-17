@@ -88,6 +88,7 @@ import type { AgentStateEvent } from '../../../agent-state/types.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
 import { reduceAgentState } from '../../../observer.js'
 import type { PodiumGrants } from '../../../posture-types.js'
+import { streamItemIdOf } from '../../../store/stream-identity.js'
 import type { AttachEndpoint, AttachRequest, SessionLease } from '../../attach.js'
 import type {
   ProcessIdentity,
@@ -118,6 +119,7 @@ import {
 } from '../../events.js'
 import { type HeadlessTurnResult, headlessInterruptMark } from '../../headless-interrupt.js'
 import { sessionHealth } from '../../health.js'
+import { InProgressText } from '../../in-progress-text.js'
 import type {
   InteractionAnswer,
   InteractionAnswerOutcome,
@@ -645,6 +647,9 @@ interface DriverSession {
    *  connection carries them either way (POD-2745), so this count is what makes
    *  the level a per-viewer fact rather than a per-connection one. */
   watchers: { coarse: number; fine: number }
+  /** The text of the open turn's agent messages still being written, kept at
+   *  every watch level so a snapshot can be sent again (POD-9051). */
+  inProgress: InProgressText
   log: { seq: number; event: RuntimeEvent }[]
   wakers: Set<() => void>
   state: AgentRuntimeState
@@ -766,6 +771,11 @@ export function createCodexRuntime(
     }
     session.log.push({ seq: session.seq, event })
     contextFor(session).event(event)
+    // The record of an item ends its in-progress text, and a turn boundary ends
+    // all of it: neither may be sent again as a snapshot (POD-9051).
+    if (body.t === 'item' && body.item.kind === 'complete') {
+      session.inProgress.finish(streamItemIdOf(body.item.item))
+    } else if (body.t === 'turn') session.inProgress.clear()
     if (session.log.length > CODEX_EVENT_LOG_LIMIT) {
       session.log.splice(0, session.log.length - CODEX_EVENT_LOG_LIMIT)
     }
@@ -963,44 +973,32 @@ export function createCodexRuntime(
         break
       }
       case 'item/agentMessage/delta': {
-        /**
-         * FINE WATCH ONLY, AND THIS LINE IS THE ONLY GATE (POD-2745).
-         *
-         * These now reach the driver at every level — the handshake stopped
-         * muting them at the server, because a mute that can only be lifted by
-         * reconnecting made the level a property of the connection and cost a
-         * mid-turn viewer the very turn they came to watch. So the count decides,
-         * and it decides HERE, ahead of `emit`: a dropped fragment costs no
-         * `seq`, no entry in the bounded event log, no journal write, and
-         * nothing forwarded to the daemon. "Fine must not stay on with nobody
-         * watching" is enforced by this comparison and nothing else, which is
-         * why it is the first statement in the arm rather than a condition
-         * further down.
-         */
-        if (session.watchers.fine <= 0) break
         // NOT INTO A CLOSED TURN (POD-2293). `closeTurn` clears `openTurnId`, so
         // an absent one means the fence already landed and the viewer already
         // has the durable item — a fragment now could only revive a preview that
         // was correctly replaced. The absorb rule, stated in fragment terms.
         if (session.openTurnId === undefined) break
-        emit(
-          session,
-          {
-            t: 'item',
-            item: {
-              kind: 'delta',
-              // Keyed by the ITEM id, which is what the `item/completed` for the
-              // same message carries as its `id`. Unlike opencode — whose item
-              // ids are derived from their text and therefore change on every
-              // update — Codex's `msg_…` id is stable for the item's whole life,
-              // so a consumer reconciles a fragment stream against the complete
-              // item on the id itself.
-              itemId: note.params.itemId,
-              textDelta: note.params.delta,
-            },
-          },
-          iso(),
-        )
+        // KEPT AT EVERY LEVEL (POD-9051): a watch taken mid-message starts from
+        // a snapshot of all of it, and the offsets after it must be right.
+        // Keyed by the ITEM id, which is what the `item/completed` for the same
+        // message carries as its `id`. Unlike opencode — whose item ids are
+        // derived from their text and therefore change on every update —
+        // Codex's `msg_…` id is stable for the item's whole life, so a consumer
+        // reconciles a fragment stream against the complete item on the id.
+        const delta = session.inProgress.append(note.params.itemId, note.params.delta)
+        /**
+         * FINE WATCH ONLY, AND THIS LINE IS THE ONLY GATE (POD-2745).
+         *
+         * These reach the driver at every level — the handshake stopped muting
+         * them at the server, because a mute that can only be lifted by
+         * reconnecting made the level a property of the connection and cost a
+         * mid-turn viewer the very turn they came to watch. So the count
+         * decides, and it decides HERE, ahead of `emit`: an unwatched fragment
+         * costs no `seq`, no entry in the bounded event log, no journal write,
+         * and nothing forwarded to the daemon.
+         */
+        if (session.watchers.fine <= 0) break
+        emit(session, { t: 'item', item: delta }, iso())
         break
       }
       case 'serverRequest/resolved': {
@@ -2436,6 +2434,14 @@ export function createCodexRuntime(
         }
       },
 
+      resendInProgress(): void {
+        if (session.openTurnId === undefined || session.watchers.fine <= 0) return
+        const at = iso()
+        for (const delta of session.inProgress.snapshots()) {
+          emit(session, { t: 'item', item: delta }, at)
+        }
+      },
+
       async state(): Promise<AgentRuntimeState> {
         return session.state
       },
@@ -2920,6 +2926,7 @@ export function createCodexRuntime(
       queue: [],
       lease: null,
       watchers: { coarse: 0, fine: 0 },
+      inProgress: new InProgressText(),
       log: [],
       wakers: new Set(),
       state: { phase: 'idle', since: iso(), nativeSubagentCount: 0 },

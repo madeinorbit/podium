@@ -147,7 +147,7 @@ describe('runtime event retention contract', () => {
     expect(
       isDurableRuntimeEvent(
         event(
-          { t: 'item', item: { kind: 'delta', itemId: 'item', textDelta: 'token' } },
+          { t: 'item', item: { kind: 'delta', itemId: 'item', offset: 0, textDelta: 'token' } },
           provenance,
         ),
       ),

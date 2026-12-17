@@ -1,7 +1,7 @@
 import type { RuntimeEvent, SessionBinding } from '@podium/harness/driver/host'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { DriverTimingRecorder, type DriverTimingRecord } from './driver-timing'
+import { type DriverTimingRecord, DriverTimingRecorder } from './driver-timing'
 
 const SESSION = asSessionId('timing-session')
 
@@ -54,7 +54,7 @@ describe('driver timing recorder', () => {
     now += 15
     timing.runtimeEvent(
       binding(),
-      event({ t: 'item', item: { kind: 'delta', itemId: 'a', textDelta: 'O' } }),
+      event({ t: 'item', item: { kind: 'delta', itemId: 'a', offset: 0, textDelta: 'O' } }),
     )
     now += 75
     timing.runtimeEvent(
@@ -152,7 +152,7 @@ describe('driver timing recorder', () => {
     )
     timing.runtimeEvent(
       terminal,
-      event({ t: 'item', item: { kind: 'delta', itemId: 'b', textDelta: 'H' } }, 2),
+      event({ t: 'item', item: { kind: 'delta', itemId: 'b', offset: 0, textDelta: 'H' } }, 2),
     )
     now += 100
     timing.runtimeEvent(
@@ -169,7 +169,9 @@ describe('driver timing recorder', () => {
       'turn_first_response',
       'turn_completed',
     ])
-    expect(records.find(({ stage, turnId }) => stage === 'turn_started' && turnId === 'turn-2')).toMatchObject({
+    expect(
+      records.find(({ stage, turnId }) => stage === 'turn_started' && turnId === 'turn-2'),
+    ).toMatchObject({
       turnId: 'turn-2',
       source: 'runtime-send',
       turnEpoch: 2,

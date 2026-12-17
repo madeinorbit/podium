@@ -140,7 +140,7 @@ function foreignFrames(sessionId: SessionId, durableLabel: string, requestId: st
       event: {
         ...envelope,
         t: 'item',
-        item: { kind: 'delta', itemId: item.id, textDelta: 'foreign fragment' },
+        item: { kind: 'delta', itemId: item.id, offset: 0, textDelta: 'foreign fragment' },
       },
     },
     runtimeQueueDrainAbandoned: {

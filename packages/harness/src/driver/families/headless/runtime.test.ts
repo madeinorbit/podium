@@ -1005,26 +1005,55 @@ describe('headless dispatch', () => {
     }
   })
 
-  it('streams partial text as turn-scoped previews and never as complete items', async () => {
+  it('streams partial text as offset fragments under the record identity, never as complete items', async () => {
     const { runtime, runners } = makeRuntime()
     try {
       const { handle, sessionId } = await createHandle(runtime)
+      const release = await handle.watch('fine')
       await handle.send(makeTurn(sessionId), { origin: 'system', delivery: 'when-ready' })
       runners.turns[0]?.emit({ kind: 'partial-text', text: 'half', itemHint: 'm-1' })
       runners.turns[0]?.emit({ kind: 'partial-text', text: 'half done', itemHint: 'm-1' })
       runners.turns[0]?.resolve({ harnessSessionId: 'harness-1', output: 'half done' })
       await flush()
       const events = await takeEvents(handle)
-      const partials: string[] = []
-      for (const event of events) {
-        if (event.t === 'item' && event.item.kind === 'partial') {
-          partials.push(event.item.item.text)
-        }
-      }
-      expect(partials).toEqual(['half', 'half done'])
+      const fragments = events.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'delta' ? [event.item] : [],
+      )
+      expect(fragments).toEqual([
+        { kind: 'delta', itemId: 'm-1', offset: 0, textDelta: 'half' },
+        { kind: 'delta', itemId: 'm-1', offset: 4, textDelta: ' done' },
+      ])
       expect(events.some((event) => event.t === 'item' && event.item.kind === 'complete')).toBe(
         false,
       )
+      release()
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it('sends the text still being written again as one snapshot, and the next fragment continues it (POD-9051)', async () => {
+    const { runtime, runners } = makeRuntime()
+    try {
+      const { handle, sessionId } = await createHandle(runtime)
+      await handle.send(makeTurn(sessionId), { origin: 'system', delivery: 'when-ready' })
+      // Written while nobody watched: kept, not sent.
+      runners.turns[0]?.emit({ kind: 'partial-text', text: 'one ', itemHint: 'm-1' })
+      runners.turns[0]?.emit({ kind: 'partial-text', text: 'one two ', itemHint: 'm-1' })
+      const release = await handle.watch('fine')
+      runners.turns[0]?.emit({ kind: 'partial-text', text: 'one two three', itemHint: 'm-1' })
+      handle.resendInProgress?.()
+      runners.turns[0]?.emit({ kind: 'partial-text', text: 'one two three four', itemHint: 'm-1' })
+      await flush()
+      const fragments = (await takeEvents(handle)).flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'delta' ? [event.item] : [],
+      )
+      expect(fragments).toEqual([
+        { kind: 'delta', itemId: 'm-1', offset: 8, textDelta: 'three' },
+        { kind: 'delta', itemId: 'm-1', offset: 0, textDelta: 'one two three' },
+        { kind: 'delta', itemId: 'm-1', offset: 13, textDelta: ' four' },
+      ])
+      release()
     } finally {
       runtime.dispose()
     }

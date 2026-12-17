@@ -113,6 +113,15 @@ export interface AgentSessionHandle {
    *  watch — an always-on token stream with nobody reading it is the exact cost
    *  the two levels exist to avoid. */
   watch(level: WatchLevel): Promise<() => void>
+  /**
+   * SEND THE TEXT STILL BEING WRITTEN AGAIN (POD-9051): one snapshot fragment
+   * (`offset: 0`, the whole text so far) per open item of the open turn, on the
+   * event stream, while a fine watch is held. The daemon calls it after a link
+   * comes back and after it takes a fine watch, because fragments are live-only
+   * and the ones sent before either moment never reached the viewer. Absent on
+   * a driver that streams no text.
+   */
+  resendInProgress?(): void
   /** Poll-free projection. `since` is EVENT-time, never observe-time. */
   state(): Promise<AgentRuntimeState>
 

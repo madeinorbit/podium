@@ -749,6 +749,7 @@ function remoteConnection(
   const onTerminal = vi.fn()
   const onLinkLost = vi.fn()
   const onTranscriptGaps = vi.fn()
+  const onRuntimeEventsReplayed = vi.fn()
   const store = testReportStore(extra.reportDir ?? temp())
   const queueDrainOutbox = createQueueDrainOutbox(store)
   const runtimeEventOutbox = createRuntimeEventOutbox(store)
@@ -771,6 +772,7 @@ function remoteConnection(
     onTerminal,
     onLinkLost,
     onTranscriptGaps,
+    onRuntimeEventsReplayed,
     random,
     now: extra.now,
     openSocket: () => {
@@ -785,6 +787,7 @@ function remoteConnection(
     onTerminal,
     onLinkLost,
     onTranscriptGaps,
+    onRuntimeEventsReplayed,
     sendApplicationFrame,
     queueDrainOutbox,
     runtimeEventOutbox,
@@ -1755,6 +1758,57 @@ const retainedEvent = (deliveryId: string): DurableRuntimeEvent => ({
     t: 'state',
     change: { kind: 'activity' },
   },
+})
+
+it('asks for the text in progress on every new link, right after the outbox replay (POD-9051)', async () => {
+  const sockets = [new FakeSocket(), new FakeSocket()]
+  const harness = timerHarness()
+  const { state, onRuntimeEventsReplayed, sendApplicationFrame } = remoteConnection(
+    sockets,
+    harness.timers,
+  )
+
+  const started = state.start()
+  sockets[0]?.emit('open')
+  sockets[0]?.message(ok)
+  await started
+  expect(onRuntimeEventsReplayed).toHaveBeenCalledTimes(1)
+
+  // Sent on the first link and never acknowledged: the next link replays it.
+  state.send(retainedEvent('in-flight'))
+  sockets[0]?.emit('close')
+  // Written while no link is up: retained, replayed too.
+  state.send(retainedEvent('while-down'))
+
+  harness.runNext(500)
+  sockets[1]?.emit('open')
+  sockets[1]?.message(ok)
+  expect(state.state).toBe('connected')
+  expect(onRuntimeEventsReplayed).toHaveBeenCalledTimes(2)
+
+  // The snapshots travel behind every replayed event, so a turn's start the
+  // outage held back reaches the server before the text written in it.
+  const resendOrder = onRuntimeEventsReplayed.mock.invocationCallOrder[1]!
+  const replayOrders = sendApplicationFrame.mock.calls.flatMap((call, index) => {
+    const [socket, message] = call as unknown as [
+      unknown,
+      { type?: string; deliveryId?: string } | undefined,
+    ]
+    return socket === sockets[1] && message?.type === 'runtimeEvent'
+      ? [
+          {
+            deliveryId: message.deliveryId,
+            order: sendApplicationFrame.mock.invocationCallOrder[index]!,
+          },
+        ]
+      : []
+  })
+  expect(replayOrders.map((replay) => replay.deliveryId).sort()).toEqual([
+    'in-flight',
+    'while-down',
+  ])
+  for (const replay of replayOrders) expect(replay.order).toBeLessThan(resendOrder)
+  await state.close()
 })
 
 it('names each session whose transcript the server may not have read once the link is back (POD-7956)', async () => {

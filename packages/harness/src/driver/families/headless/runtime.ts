@@ -33,6 +33,7 @@ import type { HarnessObserveInput } from '../../../manifest.js'
 import { declaredValue, supported, unsupported } from '../../../manifest.js'
 import { reduceAgentState } from '../../../observer.js'
 import { contextCapabilityFor, harnessAdapterFor } from '../../../registry.js'
+import { streamItemIdOf } from '../../../store/stream-identity.js'
 import { decideConfigure, noWhitespaceCheck } from '../../configure.js'
 import { configureFieldsForDriver } from '../../configure-catalog.js'
 import { RuntimeContextRelay } from '../../context-relay.js'
@@ -71,6 +72,7 @@ import {
   type UsageSnapshot,
 } from '../../contract.js'
 import type { CausalEnvelope } from '../../events.js'
+import { InProgressText } from '../../in-progress-text.js'
 import { claudeSdkHarnessKind } from '../claude-sdk/session.js'
 import type { EngineProcessOwner } from '../engine-supervision.js'
 import type { SessionDriverSlots } from '../session-slots.js'
@@ -316,6 +318,9 @@ interface LiveTurn {
   harnessSessionId?: string
   /** The transcript tail is bound to `harnessSessionId` already. */
   bound: boolean
+  /** The text of this turn's messages still being written, kept at every watch
+   *  level so a snapshot can be sent again (POD-9051). */
+  inProgress: InProgressText
 }
 
 interface HeadlessDriverSession {
@@ -556,6 +561,11 @@ export function createHeadlessRuntime(
     }
     session.log.push({ seq: session.seq, event })
     contextFor(session).event(event)
+    // The record of an item ends its in-progress text, and a turn boundary ends
+    // all of it: neither may be sent again as a snapshot (POD-9051).
+    if (body.t === 'item' && body.item.kind === 'complete') {
+      session.liveTurn?.inProgress.finish(streamItemIdOf(body.item.item))
+    } else if (body.t === 'turn' && body.ev.ev !== 'started') session.liveTurn?.inProgress.clear()
     if (session.log.length > HEADLESS_EVENT_LOG_LIMIT) {
       session.log.splice(0, session.log.length - HEADLESS_EVENT_LOG_LIMIT)
     }
@@ -772,10 +782,11 @@ export function createHeadlessRuntime(
   }
 
   /** Translate one legacy turn event into contract preview state. `partial-text`
-   *  is cumulative per assistant message, so each emission replaces the
-   *  turn-scoped preview fragment; `status` carries the harness session id that
-   *  arms the transcript bind. Terminal results never flow through here — the
-   *  tail owns them. */
+   *  is cumulative per assistant message: it is kept whole for the turn and
+   *  sent as offset fragments under the identity the message's record will
+   *  have, the API message id the CLI names it by (POD-9051); `status` carries
+   *  the harness session id that arms the transcript bind. Terminal results
+   *  never flow through here — the tail owns them. */
   function onTurnEvent(
     session: HeadlessDriverSession,
     live: LiveTurn,
@@ -783,22 +794,13 @@ export function createHeadlessRuntime(
   ): void {
     if (session.liveTurn !== live || session.disposed) return
     if (event.kind === 'partial-text') {
-      emit(
-        session,
-        {
-          t: 'item',
-          item: {
-            kind: 'partial',
-            item: {
-              id: `headless:${live.turnId}:${event.itemHint ?? 'text'}`,
-              role: 'assistant',
-              text: event.text,
-              ts: new Date(host.now()).toISOString(),
-            },
-          },
-        },
-        'live',
+      const delta = live.inProgress.set(
+        event.itemHint ?? `headless:${live.turnId}:text`,
+        event.text,
       )
+      if (delta && (session.watchers.get('fine') ?? 0) > 0) {
+        emit(session, { t: 'item', item: delta }, 'live')
+      }
       return
     }
     if (event.harnessSessionId) bindTranscript(session, event.harnessSessionId)
@@ -1273,6 +1275,7 @@ export function createHeadlessRuntime(
       interrupted: false,
       handle,
       bound: false,
+      inProgress: new InProgressText(),
     }
     // The old callback cannot retain asks once a replacement owns the turn.
     // Expire them under the old epoch, before announcing the new one.
@@ -1590,6 +1593,13 @@ export function createHeadlessRuntime(
           const count = (session.watchers.get(level) ?? 1) - 1
           if (count <= 0) session.watchers.delete(level)
           else session.watchers.set(level, count)
+        }
+      },
+      resendInProgress(): void {
+        const live = session.liveTurn
+        if (!live || session.disposed || (session.watchers.get('fine') ?? 0) <= 0) return
+        for (const delta of live.inProgress.snapshots()) {
+          emit(session, { t: 'item', item: delta }, 'live')
         }
       },
       async state(): Promise<AgentRuntimeState> {

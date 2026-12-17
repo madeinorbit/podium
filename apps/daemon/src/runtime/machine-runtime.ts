@@ -134,6 +134,9 @@ export interface DaemonMachineRuntime extends MachineAgentRuntime {
   setWatchLevel(sessionId: SessionId, level: RuntimeWatchLevel): void
   /** Drop any watch held for a session whose handle is gone or replaced. */
   forgetWatch(sessionId: SessionId): void
+  /** Every fine-watched session sends its text still being written again
+   *  (POD-9051): after a new link replayed the outbox. */
+  resendInProgress(): void
   journalledServerProcess(sessionId: SessionId): JournalledServerProcess | undefined
   dispose(): void
 }
@@ -349,6 +352,9 @@ export function createDaemonMachineRuntime(input: {
     },
     forgetWatch(sessionId) {
       watches.forget(sessionId)
+    },
+    resendInProgress() {
+      watches.resendInProgress()
     },
     reportOomKill(sessionId, scopeUnit) {
       // Every family is asked; only the one holding the session emits. A

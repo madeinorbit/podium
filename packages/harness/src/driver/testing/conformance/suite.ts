@@ -124,7 +124,7 @@ export const drainUntil = (
  *  the union arm is what every property in the fine-watch group is about. */
 type DeltaEvent = RuntimeEvent & {
   t: 'item'
-  item: { kind: 'delta'; itemId: string; textDelta: string }
+  item: { kind: 'delta'; itemId: string; offset: number; textDelta: string }
 }
 const isDeltaEvent = (event: RuntimeEvent): event is DeltaEvent =>
   event.t === 'item' && event.item.kind === 'delta'
@@ -1285,11 +1285,22 @@ export function describeDriverConformance(target: ConformanceTarget): void {
           if (event.t !== 'item' || event.item.kind !== 'complete') continue
           completedText.set(streamItemIdOf(event.item.item), event.item.item.text ?? '')
         }
+        // EVERY FRAGMENT SAYS WHERE IT GOES (POD-9051): a snapshot (offset 0)
+        // starts the item over, and any other fragment starts exactly where
+        // the text so far ends. A gap or an overlap here is a consumer splicing
+        // text onto the wrong place.
         const byItem = new Map<string, string>()
         for (const delta of deltas) {
+          const sofar = byItem.get(delta.item.itemId) ?? ''
+          if (delta.item.offset !== 0) {
+            expect(
+              delta.item.offset,
+              `fragment for '${delta.item.itemId}' does not start where its text ends`,
+            ).toBe(sofar.length)
+          }
           byItem.set(
             delta.item.itemId,
-            (byItem.get(delta.item.itemId) ?? '') + delta.item.textDelta,
+            (delta.item.offset === 0 ? '' : sofar) + delta.item.textDelta,
           )
         }
         for (const [itemId, streamed] of byItem) {
@@ -1301,6 +1312,59 @@ export function describeDriverConformance(target: ConformanceTarget): void {
           ).toBe(true)
         }
         expect([...byItem.values()].join('')).toContain(WHOLE)
+      })
+
+      it('sends the text still being written again as one snapshot, and the next fragment continues it (POD-9051)', async () => {
+        const { handle, control, driver } = setup()
+        if (!driver.capabilities().observation.watchLevels.includes('fine')) return
+        const streamOpen = control.streamOpenAssistantText
+        expect(
+          typeof streamOpen === 'function',
+          `driver declares watch level 'fine' but its control cannot hold an item open`,
+        ).toBe(true)
+        const session = await handle
+        expect(
+          typeof session.resendInProgress,
+          'a driver that streams fragments must be able to send them again',
+        ).toBe('function')
+        if (!streamOpen || !session.resendInProgress) return
+        const release = await session.watch('fine')
+        await settleWatch()
+        const receipt = await session.send(
+          { text: 'resend' },
+          { origin: 'human', delivery: 'when-ready' },
+        )
+        expect(receipt.outcome).toBe('accepted')
+        const collected = drainUntil(
+          session.events('bootstrap'),
+          (e) => e.t === 'turn' && (e.ev.ev === 'completed' || e.ev.ev === 'failed'),
+          3000,
+        )
+        const before = ['Hel', 'lo, ']
+        await streamOpen(session.binding.sessionId, before)
+        session.resendInProgress()
+        await streamOpen(session.binding.sessionId, ['world'])
+        await control.completeTurn(session.binding.sessionId)
+        const events = await collected
+        release()
+
+        const deltas = events.filter(isDeltaEvent).map((event) => event.item)
+        expect(deltas.length, 'a fine watcher saw no fragments at all').toBeGreaterThan(0)
+        const itemId = deltas[0]!.itemId
+        const snapshotAt = deltas.findIndex((delta, index) => index > 0 && delta.offset === 0)
+        expect(snapshotAt, `no snapshot among ${JSON.stringify(deltas)}`).toBe(before.length)
+        expect(deltas[snapshotAt]).toEqual({
+          kind: 'delta',
+          itemId,
+          offset: 0,
+          textDelta: before.join(''),
+        })
+        expect(deltas[snapshotAt + 1]).toEqual({
+          kind: 'delta',
+          itemId,
+          offset: before.join('').length,
+          textDelta: 'world',
+        })
       })
 
       it('stamps every fragment with the OPEN turn epoch, never a fenced one', async () => {

@@ -965,7 +965,7 @@ describe('durable runtime observation gate', () => {
         sessionId,
         event: {
           t: 'item',
-          item: { kind: 'delta', itemId: 'item-1', textDelta: 'token' },
+          item: { kind: 'delta', itemId: 'item-1', offset: 0, textDelta: 'token' },
           at: new Date(Date.parse(secondAt) + 1_000).toISOString(),
           provenance: 'live',
           cursor: { segmentId: 'runtime-segment', components: { seq: 4 } },
