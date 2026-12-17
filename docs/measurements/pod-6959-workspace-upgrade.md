@@ -65,3 +65,31 @@ padded to the table plus index size. This one pads to each table's own b-tree si
 to 1.1 times, closer to the reference. On less data the rebuilds take less time, so the two
 measurements agree that the upgrade is well inside the expectation. The design's own estimate,
 about 3 minutes, was a rebuild of every table of the reference at that time.
+
+## Workspace package: a 2,000,000-row SQLite → Postgres import (POD-9039)
+
+Measured on 2026-12-17 on an agent VM (16 CPUs, 24 GiB). Postgres 17 ran in a container on the
+VM's disk, not on tmpfs. The test is "imports a 2,000,000-row table in fixed batches, never
+reading it whole" in `apps/server/src/modules/workspace-package/workspace-package.test.ts`; it
+runs only with `PODIUM_PACKAGE_SCALE=1` on the Postgres leg.
+
+| What | Value |
+|---|---|
+| Rows in the package | 2,000,359 (2,000,003 of them in `messages`; every other table filled by the generator) |
+| Package size | 2,215 MiB in 277 parts |
+| Building the SQLite source (fixture, not measured work) | 738.6 s |
+| Export, SQLite source to a package directory | 75.4 s |
+| Import, package to Postgres, through `finish` | 1,053.6 s |
+| Heap growth during export / import (after a forced collection) | 169 MiB / 193 MiB (bound 256 MiB) |
+| Insert batch | 500 rows |
+
+The import reads each part once and inserts in fixed batches; neither side reads a table whole,
+and the heap growth stays under the bound at this size.
+
+**The reference-size run was skipped.** A second test ("times a reference-size SQLite →
+Postgres import", about 795,000 rows and about 1.9 GiB of message bodies, the size of the
+reference database) needs about 5 GB of free disk at its peak (source, package and target at
+once). An earlier attempt filled the agent VM host's disk, so the coordinator held it back until
+a host has its own disk budget. It runs only with `PODIUM_PACKAGE_REFERENCE=1` as well. The
+reference database's own row profile was not kept, so that test puts its rows in `messages`;
+the 2,000,000-row run above is the measured figure until then.
