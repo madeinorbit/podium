@@ -443,16 +443,18 @@ describe('workspace package on real rows', () => {
  * made from the image, so an import of `to` finds them on its target.
  */
 async function copyMembers(store: SessionStore, from: WorkspaceId, to: WorkspaceId) {
-  const columns = sql.join(
-    tablePlan('identity_membership').columns.map((column) => sql.identifier(column.name)),
-    sql`, `,
-  )
   const run = storeSql(store, engine)
   await run.transaction(async () => {
-    await run.run(
-      sql`INSERT INTO identity_membership (workspace_id, ${columns})
-        SELECT ${to}, ${columns} FROM identity_membership WHERE workspace_id = ${from}`,
-    )
+    for (const table of ['users', 'identity_membership']) {
+      const columns = sql.join(
+        tablePlan(table).columns.map((column) => sql.identifier(column.name)),
+        sql`, `,
+      )
+      await run.run(
+        sql`INSERT INTO ${sql.identifier(table)} (workspace_id, ${columns})
+          SELECT ${to}, ${columns} FROM ${sql.identifier(table)} WHERE workspace_id = ${from}`,
+      )
+    }
     if (engine === 'sqlite') await run.run(sql`DELETE FROM sync_capture`)
   })
 }
