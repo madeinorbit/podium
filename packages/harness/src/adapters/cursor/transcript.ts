@@ -92,6 +92,9 @@ function contentParts(content: unknown): {
       if (item) extraItems.push(item)
       return
     }
+    // Cursor records no readable thinking (its blocks are redacted); a
+    // reasoning-shaped part is never part of the answer text (POD-9052).
+    if (kind === 'thinking' || kind === 'redacted_thinking' || kind === 'reasoning') return
     const text = stringField(part, 'text')
     if (text) textParts.push(text)
   }
