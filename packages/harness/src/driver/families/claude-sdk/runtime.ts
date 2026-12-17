@@ -36,6 +36,7 @@ import type {
   ModelPolicy,
   PendingInteraction,
   ProcessEvent,
+  QuestionPrompt,
   Refusal,
   RuntimeDriver,
   RuntimeEvent,
@@ -58,6 +59,8 @@ import type { SessionDriverSlots } from '../session-slots.js'
 import { claudeSdkCapabilities } from './capabilities.js'
 import { classifyClaudeSdkFailure, redactClaudeSdkFailureDetail } from './classify.js'
 import { claudeUserMessageUuid } from './message-uuid.js'
+import type { ClaudePermissionAnswer } from './protocol.js'
+import { askUserQuestionPrompts, askUserQuestionReply, enterWorktreePath } from './tool-asks.js'
 import { claudeTranscriptReceipts } from './transcript-receipt.js'
 
 const RECEIPT_WATCH_MS = 120_000
@@ -160,10 +163,7 @@ export interface ClaudeSdkTurnHandle {
    * Absent = the host cannot tell, and no "no" is ever proven from an exit.
    */
   exited?: Promise<void>
-  answerPermission(
-    interactionId: string,
-    answer: { decision: 'allow-once' | 'allow-always' | 'deny'; feedback?: string },
-  ): void | Promise<void>
+  answerPermission(interactionId: string, answer: ClaudePermissionAnswer): void | Promise<void>
   dispose?(): void | Promise<void>
 }
 
@@ -190,6 +190,12 @@ export interface ClaudeSdkRuntimeHost {
   observeNative?(sessionId: SessionId, listener: (payload: unknown) => void): () => void
   /** Refuses the ask-the-user tools for a session below a coordinator (POD-6108). */
   askUserGate?: AskUserGate
+  /**
+   * Is `path` a working tree of the session folder's repository? Decides an
+   * `EnterWorktree` ask without a person (POD-9028). Absent: every such ask
+   * goes to the person.
+   */
+  isSessionWorktree?(workdir: string, path: string): Promise<boolean>
   /**
    * THE STREAM POSITION ACROSS DAEMON LIVES (POD-6280), the codex rule: the
    * ordinal and turn epoch never restart for a session id, and every new life
@@ -1014,6 +1020,91 @@ export function createClaudeSdkRuntime(
     })
   }
 
+  /**
+   * WHERE ONE `can_use_tool` ASK GOES.
+   *
+   * D5 (POD-6108): a session below a coordinator is denied the ask-the-user
+   * tools, and the denial says where to ask instead. Only those tools wait on
+   * the gate. Then POD-9028: an `AskUserQuestion` opens as the question it is,
+   * and an `EnterWorktree` into this repository's own worktree is allowed
+   * without a person. Every other ask opens a permission card at once.
+   */
+  async function routePermission(
+    core: SessionCore,
+    request: ClaudeSdkPermissionRequest,
+    answer: (id: string, reply: ClaudePermissionAnswer) => void | Promise<void>,
+  ): Promise<void> {
+    if (host.askUserGate && isAskUserTool(request.toolName)) {
+      const reason = await askUserRefusal(host.askUserGate, core.sessionId)
+      if (reason !== null) {
+        await answer(request.id, { decision: 'deny', feedback: reason })
+        return
+      }
+    }
+    if (request.toolName === 'AskUserQuestion') {
+      const prompts = askUserQuestionPrompts(request.input)
+      if (prompts) {
+        openQuestion(core, request, prompts, answer)
+        return
+      }
+    }
+    if (request.toolName === 'EnterWorktree') {
+      const path = enterWorktreePath(request.input)
+      if (path && host.isSessionWorktree && (await isSessionWorktree(core.spec.workdir, path))) {
+        if (core.alive) await answer(request.id, { decision: 'allow-once' })
+        return
+      }
+    }
+    openPermission(core, request)
+  }
+
+  /** The host's worktree answer; a failure is a no, so the person decides. */
+  async function isSessionWorktree(workdir: string, path: string): Promise<boolean> {
+    try {
+      return (await host.isSessionWorktree?.(workdir, path)) === true
+    } catch {
+      return false
+    }
+  }
+
+  /** An `AskUserQuestion` as a question card; the person's picks are the
+   *  allow reply's `answers` (POD-9028). */
+  function openQuestion(
+    core: SessionCore,
+    request: ClaudeSdkPermissionRequest,
+    questions: QuestionPrompt[],
+    answer: (id: string, reply: ClaudePermissionAnswer) => void | Promise<void>,
+  ): void {
+    if (!core.alive || core.interactions.has(request.id) || core.answered.has(request.id)) return
+    const interaction: PendingInteraction = {
+      id: request.id,
+      sessionId: core.sessionId,
+      kind: 'question',
+      payload: { v: 1, questions },
+      askedAt: host.now(),
+      source: 'sdk-callback',
+      answerable: 'structured',
+    }
+    core.interactions.set(request.id, interaction)
+    core.interactionResponders.set(request.id, async (raw) => {
+      await answer(request.id, askUserQuestionReply(request.input, questions, raw))
+    })
+    push(core, { t: 'interaction', ev: { ev: 'asked', interaction } })
+    foldState(core, {
+      kind: 'needs_user',
+      need: 'question',
+      summary: questions[0]?.question ?? 'AskUserQuestion',
+      interview: {
+        questions: questions.map((q) => ({
+          question: q.question,
+          ...(q.header ? { header: q.header } : {}),
+          multiSelect: q.multiSelect,
+          options: q.options.map((o) => ({ ...o })),
+        })),
+      },
+    })
+  }
+
   function openTestInteraction(core: SessionCore, spec: InteractionAskSpec): string {
     const id = `claude-sdk-test-${core.sessionId}-${core.seq + 1}`
     const interaction = {
@@ -1081,21 +1172,11 @@ export function createClaudeSdkRuntime(
           }
         },
         onPermission(request) {
-          // D5 (POD-6108): a session below a coordinator is denied the
-          // ask-the-user tools, and the denial says where to ask instead. Only
-          // those tools wait on the gate; every other permission opens at once.
-          if (!host.askUserGate || !isAskUserTool(request.toolName)) {
-            openPermission(core, request)
-            return
-          }
-          void askUserRefusal(host.askUserGate, core.sessionId)
-            .then(async (reason) => {
-              if (reason === null) openPermission(core, request)
-              else await child.answerPermission(request.id, { decision: 'deny', feedback: reason })
-            })
-            .catch(() => {
-              // The turn ended under the gate read: nothing is left to answer.
-            })
+          void routePermission(core, request, (id, answer) =>
+            child.answerPermission(id, answer),
+          ).catch(() => {
+            // The turn ended under the gate read: nothing is left to answer.
+          })
         },
         onToolSummary(summary) {
           if (!core.turnOpen || core.turnEpoch !== epoch) return

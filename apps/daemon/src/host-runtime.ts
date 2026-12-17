@@ -225,6 +225,7 @@ import { MachineQuotaReporting } from './quota-reporting'
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
+import { isWorktreeOfSessionRepository } from './repo-root-check'
 import { sessionAnswerCommand } from './runtime/answer-command'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
 import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
@@ -1976,6 +1977,7 @@ export async function createDaemonHostRuntime(args: {
     facts: claudeFacts,
     engine: claudeEngine,
     stageAttachment,
+    isSessionWorktree: (workdir, path) => isWorktreeOfSessionRepository(workdir, path),
     annotations: transcriptAnnotations(),
     transcript: {
       readHistory: contractHost.readHistory,

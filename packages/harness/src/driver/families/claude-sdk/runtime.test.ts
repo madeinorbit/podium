@@ -611,18 +611,24 @@ describe('a session below a coordinator is denied the ask-the-user tools', () =>
     return { host: gated, answers, permissions }
   }
 
-  async function ask(gate: ClaudeSdkRuntimeHost['askUserGate'], toolName: string) {
-    const w = gatedHost(gate)
+  async function ask(
+    gate: ClaudeSdkRuntimeHost['askUserGate'],
+    toolName: string,
+    input: unknown = {},
+    extra: Partial<ClaudeSdkRuntimeHost> = {},
+  ) {
+    const g = gatedHost(gate)
+    const w = { ...g, host: { ...g.host, ...extra } }
     const runtime = createClaudeSdkRuntime(w.host, createMemoryDriverSlots())
     const handle = await runtime.createWithId(SESSION, spec())
     void handle.send({ id: 'msg-ask', text: 'go' }, { origin: 'human', delivery: 'when-ready' })
     await vi.waitFor(() => expect(w.permissions).toHaveLength(1))
-    w.permissions[0]!({ id: 'perm-1', toolName, input: {} })
+    w.permissions[0]!({ id: 'perm-1', toolName, input })
     const asked = (): Promise<RuntimeEvent[]> =>
       eventsUntil(handle, (events) =>
         events.some((e) => e.t === 'interaction' && e.ev.ev === 'asked'),
       )
-    return { ...w, asked }
+    return { ...w, asked, handle }
   }
 
   it('answers AskUserQuestion with a deny carrying the seat refusal', async () => {
@@ -646,6 +652,75 @@ describe('a session below a coordinator is denied the ask-the-user tools', () =>
 
   it('opens the ask for a session that may talk to the user', async () => {
     const w = await ask(async () => null, 'ExitPlanMode')
+    await w.asked()
+    expect(w.answers).toEqual([])
+  })
+
+  /**
+   * POD-9028: allowing AskUserQuestion with its own input tells the model "The
+   * user did not answer the questions" (measured, 2.1.351). It opens as the
+   * question, and the picks travel in the allow reply's `updatedInput.answers`.
+   */
+  it('opens AskUserQuestion as a question and answers with the picks', async () => {
+    const input = {
+      questions: [
+        {
+          question: 'Pick a color',
+          multiSelect: false,
+          options: [{ label: 'Red' }, { label: 'Blue' }],
+        },
+      ],
+    }
+    const w = await ask(async () => null, 'AskUserQuestion', input)
+    const events = await w.asked()
+    const asked = events.find((e) => e.t === 'interaction' && e.ev.ev === 'asked')
+    expect(asked).toMatchObject({
+      ev: { interaction: { id: 'perm-1', kind: 'question', answerable: 'structured' } },
+    })
+    expect(
+      await w.handle.answer('perm-1', { kind: 'question', selections: [{ optionIndices: [2] }] }),
+    ).toEqual({ ok: true })
+    expect(w.answers).toEqual([
+      {
+        id: 'perm-1',
+        answer: {
+          decision: 'allow-once',
+          updatedInput: { ...input, answers: { 'Pick a color': 'Blue' } },
+        },
+      },
+    ])
+  })
+
+  /**
+   * POD-9028: EnterWorktree on a path outside `.claude/worktrees/` is a safety
+   * check auto mode cannot clear (2.1.348, 2.1.351). A worktree of the session's
+   * own repository is allowed without a person; anything else still asks.
+   */
+  it('allows EnterWorktree into the session repository without a card', async () => {
+    const check = vi.fn(async () => true)
+    const w = await ask(
+      undefined,
+      'EnterWorktree',
+      { path: '/repo/.worktrees/a' },
+      {
+        isSessionWorktree: check,
+      },
+    )
+    await vi.waitFor(() =>
+      expect(w.answers).toEqual([{ id: 'perm-1', answer: { decision: 'allow-once' } }]),
+    )
+    expect(check).toHaveBeenCalledWith(spec().workdir, '/repo/.worktrees/a')
+  })
+
+  it('asks the person for an EnterWorktree elsewhere', async () => {
+    const w = await ask(
+      undefined,
+      'EnterWorktree',
+      { path: '/elsewhere' },
+      {
+        isSessionWorktree: async () => false,
+      },
+    )
     await w.asked()
     expect(w.answers).toEqual([])
   })

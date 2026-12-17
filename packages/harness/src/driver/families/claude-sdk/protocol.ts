@@ -464,6 +464,16 @@ export interface ClaudeStreamTurnAcceptance {
   duplicate: boolean
 }
 
+/**
+ * Podium's reply to one `can_use_tool` ask. `updatedInput` replaces the tool's
+ * input on an allow: `AskUserQuestion` takes its answers there (POD-9028).
+ */
+export interface ClaudePermissionAnswer {
+  decision: 'allow-once' | 'allow-always' | 'deny'
+  feedback?: string
+  updatedInput?: Record<string, unknown>
+}
+
 export interface ClaudeStreamTurn {
   done: Promise<ClaudeStreamTurnOutcome>
   /** Settles once: the CLI's ack of the user line, or the failure that ended
@@ -488,10 +498,7 @@ export interface ClaudeStreamTurn {
   ): Promise<ClaudeStreamTurnAcceptance>
   /** The operator's interrupt, which owes an answer. Absent verdict → unconfirmed, never success. */
   requestInterrupt(): Promise<ClaudeStreamInterruptAck>
-  answerPermission(
-    interactionId: string,
-    answer: { decision: 'allow-once' | 'allow-always' | 'deny'; feedback?: string },
-  ): void
+  answerPermission(interactionId: string, answer: ClaudePermissionAnswer): void
   /**
    * THE CLI PROCESS THIS TURN RODE EXITED (POD-4887): the transport's own exit,
    * never a dead-pipe guess, and never `close()` — Podium letting go of the
@@ -515,10 +522,7 @@ export interface ClaudeStreamClient {
     callbacks: ClaudeStreamTurnCallbacks,
     options?: { userMessageUuid?: string; onTypingStarted?: () => void },
   ): ClaudeStreamTurn
-  answerPermission(
-    interactionId: string,
-    answer: { decision: 'allow-once' | 'allow-always' | 'deny'; feedback?: string },
-  ): void
+  answerPermission(interactionId: string, answer: ClaudePermissionAnswer): void
   close(): void
 }
 
@@ -1184,10 +1188,7 @@ export function createClaudeStreamClient(
     }
   }
 
-  function answerPermission(
-    interactionId: string,
-    answer: { decision: 'allow-once' | 'allow-always' | 'deny'; feedback?: string },
-  ): void {
+  function answerPermission(interactionId: string, answer: ClaudePermissionAnswer): void {
     const pending = pendingPermissions.get(interactionId)
     if (!pending) return
     pendingPermissions.delete(interactionId)
@@ -1201,7 +1202,7 @@ export function createClaudeStreamClient(
     } else {
       writeControlResponse(pending.cliRequestId, {
         behavior: 'allow',
-        updatedInput: pending.input,
+        updatedInput: answer.updatedInput ?? pending.input,
         ...(answer.decision === 'allow-always' && pending.suggestions
           ? { updatedPermissions: pending.suggestions }
           : {}),

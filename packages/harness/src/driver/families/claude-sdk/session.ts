@@ -138,6 +138,9 @@ export interface ClaudeSdkSessionDeps extends ServerSessionFramePorts {
   /** The daemon's attachment stager (POD-6093): the same landing every family
    *  writes into, so the send-time ownership check covers this one too. */
   stageAttachment: AttachmentStager
+  /** Is `path` a working tree of the session folder's repository? Lets an
+   *  `EnterWorktree` ask pass without a person (POD-9028). */
+  isSessionWorktree?(workdir: string, path: string): Promise<boolean>
   /** Podium's annotation log (POD-6258): where items the CLI never writes to
    *  its JSONL are kept, for the daemon's read layer to weave back in. */
   annotations?: Pick<TranscriptAnnotationStore, 'append'>
@@ -222,6 +225,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
     reportObservedMode: ({ sessionId, mode }) => deps.sessionFacts?.mode(sessionId, mode),
     onQueueAbandoned: reportQueueAbandonment('claude-sdk', deps.send),
     ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
+    ...(deps.isSessionWorktree ? { isSessionWorktree: deps.isSessionWorktree } : {}),
     stopEngine: (sessionId, retire) => deps.engine.stopEngine(sessionId, retire),
     recordModelPolicy(sessionId, policy) {
       const entry = deps.engine.bindings.recorded(sessionId)
