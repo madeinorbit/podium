@@ -892,6 +892,7 @@ async function runOnce(
       await cdp.send('Profiler.start')
     }
     await call('__chatScroll.recorder.start()')
+    await call('__chatScroll.remounts?.start()')
     const outcome = ((await scenario.record(ctx)) ?? {}) as Outcome
     // POD-9066: rows in view must not stay blank once input stops.
     await sleep(500)
@@ -901,6 +902,11 @@ async function runOnce(
     const timeline = await call<Timeline>('__chatScroll.recorder.stop()')
     timeline.atRest = atRest
     if (atRest) Object.assign(outcome, { atRest })
+    // POD-9017: shells that came back rich at another height.
+    const remounts = scenario.selfCheck
+      ? null
+      : await call<Outcome | null>('__chatScroll.remounts?.summary() ?? null')
+    if (remounts) Object.assign(outcome, remounts)
     const after = await cdpMetrics(cdp)
     let profileSummary: ProfileSummary | undefined
     if (profile && cdp) {

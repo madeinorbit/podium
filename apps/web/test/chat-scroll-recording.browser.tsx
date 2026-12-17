@@ -79,6 +79,117 @@ if (trace) {
 
 /** Common helpers the runner calls on either page. */
 const activeScroller = () => (selfCheck ? selfScroller() : feedScroller())
+
+/** What a row holds, coarsely, for the remount log (POD-9017). */
+function rowKind(row: HTMLElement): string {
+  const parts: string[] = []
+  if (row.querySelector('[data-turn-fold]')) parts.push('turn-line')
+  else if (row.querySelector('[data-operator-prompt="true"]')) parts.push('prompt')
+  else if (row.querySelector('[data-system-kind="compaction"]')) parts.push('compaction')
+  else if (row.querySelector('.tl-answer')) parts.push('answer')
+  else if (row.querySelector('[data-transcript-run-toggle]')) parts.push('tools')
+  else if (row.querySelector('.tl-say')) parts.push('narration')
+  else parts.push(row.firstElementChild?.classList[0] ?? 'row')
+  if (row.querySelector('.transcript-daymark')) parts.push('day')
+  if (row.querySelector('img')) parts.push('img')
+  if (row.querySelector('pre, code')) parts.push('code')
+  if (row.querySelector('table')) parts.push('table')
+  return parts.join('+')
+}
+
+/** Every shell → rich remount while recording: the shell's height, the rich
+ *  row's height at its first layout, and 500 ms later (POD-9017 cause 2). */
+const remountLog = (() => {
+  let on = false
+  const shellHeight = new Map<string, number>()
+  const log: { key: string; kind: string; shell: number; first: number; later?: number }[] = []
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      const row = record.target as HTMLElement
+      const key = row.dataset.transcriptRow
+      if (!key) continue
+      const shell = row.hasAttribute('data-transcript-placeholder')
+      if (shell && record.oldValue === null) {
+        shellHeight.set(key, Number.parseFloat(row.style.height) || 0)
+        continue
+      }
+      if (shell || record.oldValue === null || !on) continue
+      const before = shellHeight.get(key)
+      if (before === undefined) continue
+      const entry: (typeof log)[number] = {
+        key,
+        kind: rowKind(row),
+        shell: before,
+        first: row.getBoundingClientRect().height,
+      }
+      log.push(entry)
+      setTimeout(() => {
+        if (row.isConnected && !row.hasAttribute('data-transcript-placeholder'))
+          entry.later = row.getBoundingClientRect().height
+      }, 500)
+    }
+  })
+  observer.observe(document.documentElement, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['data-transcript-placeholder'],
+    attributeOldValue: true,
+  })
+  return {
+    start() {
+      on = true
+      log.length = 0
+    },
+    /** Totals and the rows whose height differed, by kind. */
+    summary() {
+      on = false
+      const changed = (value: number | undefined, shell: number) =>
+        value !== undefined && Math.abs(value - shell) >= 0.5
+      const kinds: Record<string, { n: number; first: number; later: number; maxDiff: number }> = {}
+      let maxDiff = 0
+      for (const entry of log) {
+        const kind = kinds[entry.kind] ?? { n: 0, first: 0, later: 0, maxDiff: 0 }
+        kinds[entry.kind] = kind
+        kind.n += 1
+        const diff = Math.max(
+          Math.abs(entry.first - entry.shell),
+          entry.later === undefined ? 0 : Math.abs(entry.later - entry.shell),
+        )
+        if (changed(entry.first, entry.shell)) kind.first += 1
+        if (changed(entry.later, entry.shell)) kind.later += 1
+        kind.maxDiff = Math.max(kind.maxDiff, Math.round(diff * 10) / 10)
+        maxDiff = Math.max(maxDiff, diff)
+      }
+      return {
+        remounts: log.length,
+        remountsChangedFirst: log.filter((entry) => changed(entry.first, entry.shell)).length,
+        remountsChangedLater: log.filter((entry) => changed(entry.later, entry.shell)).length,
+        remountMaxDiff: Math.round(maxDiff * 10) / 10,
+        remountKinds: Object.fromEntries(
+          Object.entries(kinds).filter(([, kind]) => kind.first > 0 || kind.later > 0),
+        ),
+        remountSamples: log
+          .filter((entry) => changed(entry.first, entry.shell) || changed(entry.later, entry.shell))
+          .slice(0, 8),
+      }
+    },
+  }
+})()
+
+/** Why a rich row far outside the window is still mounted (POD-9017). */
+function retainedBecause(row: HTMLElement): string {
+  if (row.contains(document.activeElement)) return 'focus'
+  const selection = document.getSelection()
+  if (selection && !selection.isCollapsed && selection.rangeCount)
+    if (selection.getRangeAt(0).intersectsNode(row)) return 'selection'
+  if (row.querySelector('[data-transcript-retain]')) return 'retain'
+  if (row.querySelector('[aria-expanded="true"]:not([data-transcript-run-toggle])'))
+    return 'expanded'
+  if (row.querySelector('[data-open="true"]:not([data-transcript-run-view])')) return 'open'
+  if (row.querySelector('dialog[open], details[open]')) return 'details'
+  if ([...row.querySelectorAll('img')].some((image) => !image.complete)) return 'image'
+  return 'none'
+}
 const common = {
   recorder,
   frames,
@@ -650,6 +761,7 @@ function installChat() {
         const reach = scroller.clientHeight * 4
         const shells: string[] = []
         const stranded: string[] = []
+        const strandedWhy: Record<string, number> = {}
         let inView = 0
         for (const row of scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')) {
           const rect = row.getBoundingClientRect()
@@ -657,8 +769,11 @@ function installChat() {
           if (rect.height > 0 && rect.bottom > box.top + 1 && rect.top < box.bottom - 1) {
             inView += 1
             if (shell) shells.push(row.dataset.transcriptRow!)
-          } else if (!shell && (rect.bottom < box.top - reach || rect.top > box.bottom + reach))
+          } else if (!shell && (rect.bottom < box.top - reach || rect.top > box.bottom + reach)) {
             stranded.push(row.dataset.transcriptRow!)
+            const why = retainedBecause(row)
+            strandedWhy[why] = (strandedWhy[why] ?? 0) + 1
+          }
         }
         return {
           unmountedInView: shells.length,
@@ -666,8 +781,10 @@ function installChat() {
           keys: shells.slice(0, 12),
           strandedRich: stranded.length,
           strandedKeys: stranded.slice(0, 12),
+          strandedWhy,
         }
       },
+      remounts: remountLog,
       setPane,
       composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
     },

@@ -98,6 +98,8 @@ export interface AtRest {
   /** Rich rows more than four viewports outside the window: never released. */
   strandedRich: number
   strandedKeys: string[]
+  /** Why each stranded row is still mounted, by retain rule ('none': no rule holds it). */
+  strandedWhy?: Record<string, number>
 }
 
 export interface RecorderOptions {
