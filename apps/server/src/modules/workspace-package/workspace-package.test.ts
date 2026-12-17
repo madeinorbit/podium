@@ -36,6 +36,7 @@ import {
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { type MessageRow, SessionStore } from '../../store'
 import { runJobNow } from '../../test-support/jobs'
 import {
@@ -304,7 +305,8 @@ describe('workspace package round trip', () => {
 
 describe('workspace package on real rows', () => {
   it('opens the vault with the handed key, finds a word, and hands on mail and an automation', async () => {
-    const ws = asWorkspaceId('ws_a')
+    // The self-hosted workspace: its image seeds the administrator the mail service needs.
+    const ws = SELF_HOSTED_WORKSPACE_ID
     const files = new MemoryBlobStorage()
     const source = await openStore(engine, ws)
     // A sealed secret, under the workspace's vault data key.

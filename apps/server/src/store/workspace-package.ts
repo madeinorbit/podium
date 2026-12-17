@@ -109,8 +109,9 @@ export function tablePlan(name: string): TablePlan {
   const pk =
     config.primaryKeys[0]?.columns.map((column) => column.name) ??
     config.columns.filter((column) => column.primary).map((column) => column.name)
+  // Empty for a table of one row a workspace (its key is the workspace id alone).
   const key = pk.filter((column) => column !== 'workspace_id')
-  if (key.length === 0) throw new Error(`workspace package: ${name} has no primary key`)
+  if (pk.length === 0) throw new Error(`workspace package: ${name} has no primary key`)
   for (const column of key) {
     if (columns.find((c) => c.name === column)?.carrier === 'ms') {
       throw new Error(`workspace package: ${name}'s key column ${column} is a timestamp`)
@@ -152,7 +153,7 @@ function readExpression(db: StoreDrizzle, column: ColumnPlan): SQL {
 const pageRows = preparedFamily((db, _t, shape: string) => {
   const [table = '', after] = shape.split('|')
   const plan = tablePlan(table)
-  const keys = list(plan.key.map(ident))
+  const keys = list((plan.key.length === 0 ? ['workspace_id'] : plan.key).map(ident))
   const from =
     after === 'after'
       ? sql` AND (${keys}) > (${list(plan.key.map((_, i) => sql`${P(`k${i}`)}`))})`

@@ -12,8 +12,11 @@
  * filled by this generator or the round-trip tests say which one is not.
  */
 
-import { type SQL, sql } from 'drizzle-orm'
+import * as sqliteIdentity from '@podium/identity/schema/sqlite'
+import { getTableName, is, type SQL, sql } from 'drizzle-orm'
 import { getTableConfig } from 'drizzle-orm/pg-core'
+import { getTableConfig as getSqliteTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
+import * as sqliteSchema from '../migrations/schema'
 import { type Carried, encodeValue } from '../modules/workspace-package/format'
 import {
   AUTOINC_REFERENCES,
@@ -61,6 +64,39 @@ function sqlText(value: SQL): string {
     .join('')
 }
 
+let sqliteTables: Map<string, SQLiteTable> | undefined
+
+/**
+ * A table's foreign keys, from its SQLite twin (Postgres declares none): each child column with
+ * the parent table and column it names. A reference to the table itself is a self-reference,
+ * written by the fix-up, and left out.
+ */
+function foreignKeysOf(table: string): { column: string; parent: string; parentColumn: string }[] {
+  if (sqliteTables === undefined) {
+    sqliteTables = new Map()
+    for (const source of [sqliteSchema, sqliteIdentity] as readonly object[]) {
+      for (const value of Object.values(source)) {
+        if (is(value, SQLiteTable)) sqliteTables.set(getTableName(value), value)
+      }
+    }
+  }
+  const twin = sqliteTables.get(table)
+  if (twin === undefined) return []
+  const out: { column: string; parent: string; parentColumn: string }[] = []
+  for (const key of getSqliteTableConfig(twin).foreignKeys) {
+    const reference = key.reference()
+    const parent = getTableName(reference.foreignTable)
+    if (parent === table) continue
+    reference.columns.forEach((column, i) => {
+      const parentColumn = reference.foreignColumns[i]?.name
+      if (column.name !== 'workspace_id' && parentColumn !== undefined) {
+        out.push({ column: column.name, parent, parentColumn })
+      }
+    })
+  }
+  return out
+}
+
 /** Rows shaped by hand: what a column's type and checks cannot tell. */
 const OVERRIDES: Readonly<Record<string, (i: number) => Readonly<Record<string, Carried>>>> = {
   machines: () => ({ credential_kind: 'bearer-hash', token_hash: 'hash', public_key: null }),
@@ -101,15 +137,30 @@ function syntheticValue(
 }
 
 /** The synthetic rows of `table`, carried, in its column order. */
-export function syntheticRows(table: string, count: number, tag = 'a'): Carried[][] {
+export function syntheticRows(
+  table: string,
+  count: number,
+  tag = 'a',
+  written: ReadonlyMap<string, Carried[][]> = new Map(),
+): Carried[][] {
   const plan = tablePlan(table)
   const forced = checkedValues(table)
+  const parents = foreignKeysOf(table)
   const rows: Carried[][] = []
   for (let i = 0; i < count; i++) {
     const shaped = OVERRIDES[table]?.(i) ?? {}
     rows.push(
       plan.columns.map((column) => {
         if (column.name in shaped) return shaped[column.name] ?? null
+        const parent = parents.find((key) => key.column === column.name)
+        if (parent !== undefined) {
+          // A row the parent table holds: the generator fills parents first (the import order).
+          const rows = written.get(parent.parent) ?? []
+          const at = tablePlan(parent.parent).columns.findIndex(
+            (c) => c.name === parent.parentColumn,
+          )
+          return rows.length === 0 ? null : (rows[i % rows.length]?.[at] ?? null)
+        }
         if (column.name === 'id' && (AUTOINC_TABLES as readonly string[]).includes(table)) {
           return FIRST_ID + i
         }
@@ -144,13 +195,14 @@ export async function fillEveryTable(
   const { queries } = store as unknown as { queries: WorkspaceQueries }
   const rows = new Map<string, number>()
   const failed = new Map<string, string>()
+  const kept = new Map<string, Carried[][]>()
   for (const table of exportedTables()) {
     let error: unknown
     for (const n of [count, 1]) {
       try {
         await queries.createOrJoinTransaction(async () => {
           const statements = new WorkspacePackageStatements(queries.db)
-          const written = syntheticRows(table, n, options.tag)
+          const written = syntheticRows(table, n, options.tag, kept)
           await statements.insert(table, JSON.stringify(written))
           const plan = tablePlan(table)
           for (const column of plan.selfReferences) {
@@ -161,6 +213,7 @@ export async function fillEveryTable(
           }
         })
         rows.set(table, n)
+        kept.set(table, syntheticRows(table, n, options.tag, kept))
         error = undefined
         break
       } catch (thrown) {
@@ -168,7 +221,15 @@ export async function fillEveryTable(
       }
     }
     if (error !== undefined) {
-      failed.set(table, error instanceof Error ? error.message.slice(0, 300) : String(error))
+      const cause = (error as { cause?: unknown }).cause
+      failed.set(
+        table,
+        cause instanceof Error
+          ? cause.message
+          : error instanceof Error
+            ? error.message.slice(0, 300)
+            : String(error),
+      )
     }
   }
   return { rows, failed }
