@@ -66,7 +66,8 @@ const OVERRIDES: Readonly<Record<string, (i: number) => Readonly<Record<string, 
   machines: () => ({ credential_kind: 'bearer-hash', token_hash: 'hash', public_key: null }),
   accounts: () => ({ credential: '' }),
   workspace_secrets: (i) => ({ value: `vault:v1:sealed-${i}` }),
-  steward_state: (i) => (i === 0 ? { key: 'cursor', value: String(FIRST_ID) } : {}),
+  steward_state: (i): Readonly<Record<string, Carried>> =>
+    i === 0 ? { key: 'cursor', value: String(FIRST_ID) } : {},
   sessions: () => ({ created_by_on_behalf_of: null }),
   settings_audit_events: () => ({ on_behalf_of: null }),
 }

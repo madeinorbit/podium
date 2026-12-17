@@ -126,7 +126,8 @@ export function tablePlan(name: string): TablePlan {
   return plan
 }
 
-const ident = (name: string) => sql.identifier(name)
+/** A quoted identifier, as SQL (so it joins with other SQL). */
+const ident = (name: string): SQL => sql`${sql.identifier(name)}`
 const P = (name: string) => sql.placeholder(name)
 const list = (parts: readonly SQL[]): SQL => sql.join([...parts], sql`, `)
 

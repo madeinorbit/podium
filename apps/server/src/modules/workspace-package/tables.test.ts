@@ -45,7 +45,7 @@ describe('the export rules', () => {
     const planned = {
       ...TABLE_MANIFEST,
       issues: { ...TABLE_MANIFEST.issues, origin: 'planned' },
-    } as typeof TABLE_MANIFEST
+    } as unknown as typeof TABLE_MANIFEST
     expect(() => exportedTables(planned)).toThrow(/issues is a planned table/)
     const pending = {
       ...TABLE_MANIFEST,
