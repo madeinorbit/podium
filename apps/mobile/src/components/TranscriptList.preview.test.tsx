@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const markdownRenders = vi.hoisted(() => new Map<string, number>())
 const viewportRenders = vi.hoisted(() => ({ count: 0 }))
+const rowShapes = vi.hoisted(() => ({ count: 0 }))
 
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
@@ -41,6 +42,17 @@ vi.mock('./TranscriptViewport', async (importOriginal) => {
     )
   })
   return { ...actual, TranscriptViewport: CountingViewport }
+})
+vi.mock('../lib/transcript-feed', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/transcript-feed')>()
+  return {
+    ...actual,
+    // Every settled row the phone builds is shaped here.
+    shapeMobileChatRow: (...args: Parameters<typeof actual.shapeMobileChatRow>) => {
+      rowShapes.count++
+      return actual.shapeMobileChatRow(...args)
+    },
+  }
 })
 vi.mock('./RichMarkdown', () => ({
   RichMarkdownInline: ({ text }: { text: string }) => <>{text}</>,
@@ -78,6 +90,7 @@ afterEach(() => {
   cleanup()
   markdownRenders.clear()
   viewportRenders.count = 0
+  rowShapes.count = 0
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -321,18 +334,14 @@ describe('phone streamed answer', () => {
         [...markdownRenders].filter(([text]) => text.startsWith('Settled answer')),
       )
       expect(settled.size).toBeGreaterThan(0)
-      const rows = chat.conversation.presentation.keys.map((key) =>
-        chat.conversation.presentation.row(key),
-      )
+      const shapes = rowShapes.count
 
       for (let frame = 1; frame <= 20; frame++)
         chat.frame([{ kind: 'text', itemId: 'reply', text: ANSWER.slice(0, frame * 3) }])
 
       expect(viewportRenders.count - bodyRenders).toBe(0)
       for (const [text, count] of settled) expect(markdownRenders.get(text)).toBe(count)
-      chat.conversation.presentation.keys.forEach((key, index) => {
-        expect(chat.conversation.presentation.row(key)).toBe(rows[index])
-      })
+      expect(rowShapes.count - shapes).toBe(0)
     } finally {
       chat.dispose()
     }
