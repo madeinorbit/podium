@@ -5959,6 +5959,7 @@
         "src/test-support/statement-count.ts",
         "src/test-support/steward-poll.ts",
         "src/test-support/store-sql.ts",
+        "src/test-support/sync-wire-header.ts",
         "src/test-support/test-identity.ts",
         "src/test-support/test-store-engines.ts",
         "src/test-support/throttled-ws-client.ts",

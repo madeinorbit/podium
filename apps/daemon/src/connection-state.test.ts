@@ -190,7 +190,7 @@ function connection(
   })
 }
 
-it('daemon-first self-hosted rollout links a wire-4 daemon to the old wire-3 server', async () => {
+it('daemon-first self-hosted rollout links a wire-5 daemon to an old wire-3 server', async () => {
   let offered: PeerHello | undefined
   const options = localOptions(() => {}, { machineToken: 'retained-token' })
   options.testServer = {
@@ -214,7 +214,7 @@ it('daemon-first self-hosted rollout links a wire-4 daemon to the old wire-3 ser
   const state = connection(options, { token: 'retained-token' })
   try {
     await state.start()
-    expect(offered).toMatchObject({ v: 4, vmin: 3 })
+    expect(offered).toMatchObject({ v: 5, vmin: 3 })
     expect(state.state).toBe('connected')
   } finally {
     await state.close()
