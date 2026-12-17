@@ -39,7 +39,12 @@ import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '..
 import type { Carried } from '../workspace-package/format'
 import { WorkspacePackageRefusal } from '../workspace-package/format'
 import { abortImport, importPackage, readManifest } from '../workspace-package/importer'
-import { type ImportedMember, type ImportFailure, importGrantsOf } from './grants'
+import {
+  type ImportedMember,
+  type ImportFailure,
+  importGrantsOf,
+  type WorkspaceImportGrants,
+} from './grants'
 import { WORKSPACE_IMPORT } from './refs'
 import { ImportRefusal, openSealedVaultKey, VaultKeyBody } from './service'
 import { ImportSpool } from './spool'

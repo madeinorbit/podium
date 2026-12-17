@@ -190,7 +190,7 @@ async function hostedSide(options: { partsPerMinute?: number; limits?: object | 
   )
   const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
     const init: RequestInit = { method, headers: { authorization: `Bearer ${token}` } }
-    if (body instanceof Uint8Array) init.body = body
+    if (body instanceof Uint8Array) init.body = new Blob([new Uint8Array(body)])
     else if (body !== undefined) {
       init.body = JSON.stringify(body)
       ;(init.headers as Record<string, string>)['content-type'] = 'application/json'
