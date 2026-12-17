@@ -653,7 +653,8 @@ describe('a refused import writes nothing', () => {
 })
 
 /*
- * AT SCALE (PODIUM_PACKAGE_SCALE=1, Postgres leg only; minutes, so never in a default run).
+ * AT SCALE (PODIUM_PACKAGE_SCALE=1, Postgres leg only; minutes, so never in a default run; the
+ * reference size also needs PODIUM_PACKAGE_REFERENCE=1 and about 5 GB of free disk).
  * A SQLite workspace in a file, exported to a package on disk, imported into Postgres:
  *   - 2,000,000 rows of one table, imported in the importer's fixed batches with the heap
  *     flat (a whole-table read would hold the table: hundreds of MB);
@@ -663,6 +664,8 @@ describe('a refused import writes nothing', () => {
  *     kept, so its rows sit in one table here).
  */
 const SCALE = process.env.PODIUM_PACKAGE_SCALE === '1'
+/** The reference-size run needs about 5 GB of disk at its peak: only on a host with that budget. */
+const REFERENCE = process.env.PODIUM_PACKAGE_REFERENCE === '1'
 
 /** The heap now, after a full collection where the runtime offers one. */
 function heapNow(): number {
@@ -803,13 +806,17 @@ describe.skipIf(!SCALE || engine !== 'pg')('workspace package at scale', () => {
     expect(reading.messageRows).toBeGreaterThanOrEqual(2_000_000)
   }, 3_600_000)
 
-  it('times a reference-size SQLite → Postgres import', async () => {
-    // 795,151 rows and about 1.9 GB of rows: the generator's rows, then messages padded so
-    // the rows come to the reference's used bytes.
-    await scaleRun({
-      label: 'reference',
-      rows: { total: 795_151 },
-      body: Math.round((1.9 * 1024 ** 3) / 795_151) - 400,
-    })
-  }, 3_600_000)
+  it.skipIf(!REFERENCE)(
+    'times a reference-size SQLite → Postgres import',
+    async () => {
+      // 795,151 rows and about 1.9 GB of rows: the generator's rows, then messages padded so
+      // the rows come to the reference's used bytes.
+      await scaleRun({
+        label: 'reference',
+        rows: { total: 795_151 },
+        body: Math.round((1.9 * 1024 ** 3) / 795_151) - 400,
+      })
+    },
+    3_600_000,
+  )
 })

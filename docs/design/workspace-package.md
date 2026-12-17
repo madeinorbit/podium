@@ -317,5 +317,5 @@ copies, never on a live instance. The usage is in the file's header.
 | A client app's old log position loads from the start | "gives the import a feed of its own" |
 | Ten kills at random parts resume to equal digests; ten aborts leave no row or file | "a killed import" |
 | Refusals; nothing written | "a refused import writes nothing" |
-| A 2,000,000-row table in fixed batches, heap flat; a reference-size SQLite → Postgres import timed | "at scale" (`PODIUM_PACKAGE_SCALE=1`, Postgres leg); the times are in `docs/measurements/pod-6959-workspace-upgrade.md` |
+| A 2,000,000-row table in fixed batches, heap flat; a reference-size SQLite → Postgres import timed | "at scale" (`PODIUM_PACKAGE_SCALE=1`, Postgres leg; the reference size also `PODIUM_PACKAGE_REFERENCE=1`, about 5 GB of disk); the times are in `docs/measurements/pod-6959-workspace-upgrade.md` |
 | Coverage of tables, identity tables, auto-numbered ids and job kinds | `tables.test.ts` |
