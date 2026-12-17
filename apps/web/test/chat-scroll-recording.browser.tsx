@@ -1,0 +1,539 @@
+/**
+ * The chat scroll recording page (POD-9015). The production ChatView, TranscriptFeed,
+ * scroll controller, windowing and paging run over a generated transcript; only
+ * the data source is stubbed. `apps/web/harness/chat-scroll-recording.ts` builds
+ * this page in production mode and drives it.
+ *
+ * Query: rows (default 5000), seed (default 9015), pageDelay ms (default 300),
+ * trace=0 to leave the controller's trace level alone, selfcheck=1 for the plain
+ * scroller that proves the metric.
+ */
+import { asClientPrincipal } from '@podium/client-core/principal'
+import { StoreProvider } from '@podium/client-core/react'
+import { addSink, type LogRecord, setNamespaceLevel } from '@podium/logger'
+import type { TranscriptItem } from '@podium/model/browser'
+import { asSessionId, asUserId } from '@podium/model/browser'
+import { type JSX, useSyncExternalStore } from 'react'
+import { createRoot } from 'react-dom/client'
+import { attachWorklistPool } from '../src/app/store-worklist-pool'
+import { ChatView } from '../src/features/chat/ChatView'
+import { createRecorder, type Recorder } from './chat-scroll-recorder'
+import { generateTranscript, seededRandom } from './chat-scroll-transcript'
+import { createHeaderFixture } from './header-fixture'
+import '../src/index.css'
+import '../src/styles.css'
+
+const params = new URLSearchParams(location.search)
+const rows = Number(params.get('rows') ?? 5000)
+const seed = Number(params.get('seed') ?? 9015)
+let pageDelay = Number(params.get('pageDelay') ?? 300)
+const trace = params.get('trace') !== '0'
+const selfCheck = params.get('selfcheck') === '1'
+
+const nextFrame = () => new Promise<number>((done) => requestAnimationFrame(done))
+const frames = async (count: number) => {
+  for (let n = 0; n < count; n += 1) await nextFrame()
+}
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+/** Pane state the runner changes: hide/show and width. */
+const pane = { active: true, hidden: false, narrowBy: 0 }
+const paneListeners = new Set<() => void>()
+let paneVersion = 0
+function setPane(patch: Partial<typeof pane>) {
+  Object.assign(pane, patch)
+  paneVersion += 1
+  for (const listener of paneListeners) listener()
+}
+function usePane() {
+  useSyncExternalStore(
+    (listener) => {
+      paneListeners.add(listener)
+      return () => paneListeners.delete(listener)
+    },
+    () => paneVersion,
+  )
+  return pane
+}
+
+const feedScroller = () => document.querySelector<HTMLElement>('[data-feed-scroller]')
+const selfScroller = () => document.querySelector<HTMLElement>('[data-selfcheck-scroller]')
+const recorder: Recorder = createRecorder({
+  scroller: () => (selfCheck ? selfScroller() : feedScroller()),
+  rowAttribute: 'data-transcript-row',
+  shellAttribute: 'data-transcript-placeholder',
+})
+
+if (trace) {
+  // Raise the controller's own trace through the logger; no product change.
+  setNamespaceLevel('client-core:transcript-scroll', 'trace')
+  addSink({
+    name: 'chat-scroll-recording',
+    minLevel: 'trace',
+    write(record: LogRecord) {
+      if (record.ns !== 'client-core:transcript-scroll') return
+      recorder.event(record.msg.replace(/^transcript scroll: /, ''), record)
+    },
+  })
+}
+
+/** Common helpers the runner calls on either page. */
+const activeScroller = () => (selfCheck ? selfScroller() : feedScroller())
+const common = {
+  recorder,
+  frames,
+  sleep,
+  /** The row under the probe line now: key and viewport offset. */
+  readerRow(): { key: string; top: number } | null {
+    const scroller = activeScroller()
+    if (!scroller || scroller.clientHeight === 0) return null
+    const box = scroller.getBoundingClientRect()
+    for (const offset of [0, 3, -3, 8, -8, 16, -16, 32, -32]) {
+      const row = document
+        .elementFromPoint(box.left + box.width / 2, box.top + scroller.clientHeight * 0.4 + offset)
+        ?.closest<HTMLElement>('[data-transcript-row]')
+      if (row && scroller.contains(row))
+        return { key: row.dataset.transcriptRow!, top: row.getBoundingClientRect().top - box.top }
+    }
+    return null
+  },
+  /** A row's viewport offset by key; null when it is not in the DOM. */
+  rowOffset(key: string): number | null {
+    const scroller = activeScroller()
+    const row = scroller?.querySelector<HTMLElement>(`[data-transcript-row="${CSS.escape(key)}"]`)
+    if (!scroller || !row) return null
+    return row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  },
+  /** Touch scrolling by script for engines without compositor input
+   *  (WebKit phone emulation): touch events for the controller's intent
+   *  listeners, and the movement applied per frame as the browser would. */
+  async emulateTouch(dy: number, durationMs: number, momentum = false) {
+    const scroller = selfCheck ? selfScroller() : feedScroller()
+    if (!scroller) throw new Error('No scroller')
+    const box = scroller.getBoundingClientRect()
+    const x = box.left + box.width / 2
+    let y = box.top + box.height / 2
+    // Playwright's WebKit (WPE) has no Touch constructor, so `new Touch` throws
+    // there; it then gets a plain Event carrying a `touches` list, which is all
+    // the scroll controller's touch listeners read. `kind` reports which was used.
+    let kind: 'TouchEvent' | 'Event' | 'none' = 'none'
+    const touch = (type: string) => {
+      const list =
+        type === 'touchend' ? [] : [{ identifier: 1, target: scroller, clientX: x, clientY: y }]
+      try {
+        const point = new Touch({ identifier: 1, target: scroller, clientX: x, clientY: y })
+        scroller.dispatchEvent(
+          new TouchEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            touches: type === 'touchend' ? [] : [point],
+            changedTouches: [point],
+          }),
+        )
+        kind = 'TouchEvent'
+      } catch {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        Object.defineProperty(event, 'touches', { value: list })
+        Object.defineProperty(event, 'changedTouches', { value: list })
+        scroller.dispatchEvent(event)
+        kind = 'Event'
+      }
+    }
+    touch('touchstart')
+    const started = performance.now()
+    let moved = 0
+    let velocity = 0
+    let last = started
+    while (performance.now() - started < durationMs) {
+      const now = await nextFrame()
+      const target = (dy * Math.min(1, (performance.now() - started) / durationMs)) | 0
+      const step = target - moved
+      velocity = step / Math.max(1, now - last)
+      last = now
+      // A finger moves opposite to the content: scrolling up drags down.
+      y -= step / 4
+      touch('touchmove')
+      scroller.scrollBy(0, step)
+      moved = target
+    }
+    touch('touchend')
+    if (momentum) {
+      // A decaying flick after the finger lifts, as iOS momentum would.
+      while (Math.abs(velocity) > 0.05) {
+        const now = await nextFrame()
+        const elapsed = Math.max(1, now - last)
+        last = now
+        scroller.scrollBy(0, velocity * elapsed)
+        velocity *= 0.95 ** (elapsed / 16.7)
+      }
+    }
+    return { touchEvent: kind, moved }
+  },
+  /** POD-9023: does this engine implement CSS overflow-anchor? Feature check and
+   *  three behaviours in a plain scroller with no script repair. */
+  async anchorProbe() {
+    // One plain scroller per setting. Rows above the reader carry text that wraps,
+    // so a width change reflows them. `none` is set from script, as the scroll
+    // controller sets it on the feed.
+    const probe = async (anchor: 'auto' | 'none') => {
+      const host = document.createElement('div')
+      host.style.cssText =
+        'position:fixed;left:0;top:0;width:360px;height:400px;overflow-y:auto;z-index:99999;background:#fff;font:14px/20px sans-serif'
+      host.style.overflowAnchor = anchor
+      const rowsInProbe: HTMLElement[] = []
+      for (let n = 0; n < 120; n += 1) {
+        const row = document.createElement('div')
+        row.style.cssText = 'min-height:50px;border-bottom:1px solid #ccc'
+        row.textContent =
+          n < 60 ? `row ${n} ${'words that wrap when the column narrows '.repeat(2)}` : `row ${n}`
+        host.append(row)
+        rowsInProbe.push(row)
+      }
+      document.body.append(host)
+      const readerTop = () =>
+        rowsInProbe[70]!.getBoundingClientRect().top - host.getBoundingClientRect().top
+      const run = async (label: string, change: () => void) => {
+        host.style.width = '360px'
+        await frames(2)
+        host.scrollTop = rowsInProbe[70]!.offsetTop - 100
+        await frames(2)
+        const before = { scrollTop: host.scrollTop, reader: readerTop() }
+        change()
+        await frames(3)
+        const after = { scrollTop: host.scrollTop, reader: readerTop() }
+        return {
+          label,
+          scrollTopDelta: Math.round(after.scrollTop - before.scrollTop),
+          readerMoved: Math.round(after.reader - before.reader),
+          held: Math.abs(after.reader - before.reader) < 1,
+        }
+      }
+      const results = [
+        await run('prepend 200px as first child', () => {
+          const extra = document.createElement('div')
+          extra.style.height = '200px'
+          host.prepend(extra)
+        }),
+        await run('insert 120px above the viewport (mid list)', () => {
+          const extra = document.createElement('div')
+          extra.style.height = '120px'
+          rowsInProbe[20]!.before(extra)
+        }),
+        await run('grow a row above the viewport by 80px', () => {
+          rowsInProbe[30]!.style.minHeight = '130px'
+        }),
+        await run('narrow the scroller 360 → 240px (rows above rewrap)', () => {
+          host.style.width = '240px'
+        }),
+      ]
+      const computed = getComputedStyle(host).overflowAnchor
+      host.remove()
+      return { setting: anchor, computedOverflowAnchor: computed ?? null, results }
+    }
+    return {
+      userAgent: navigator.userAgent,
+      supports: CSS.supports('overflow-anchor', 'auto'),
+      supportsNone: CSS.supports('overflow-anchor', 'none'),
+      // `auto`: the browser should hold the reader (held: true).
+      // `none`: the browser must leave scrollTop alone (scrollTopDelta 0, held: false).
+      auto: await probe('auto'),
+      none: await probe('none'),
+    }
+  },
+}
+
+function SelfCheckPage(): JSX.Element {
+  // Rows of mixed height in a plain scroller. Browser anchoring is off, so an
+  // injected shift stays visible, exactly what the metric must report.
+  const random = seededRandom(seed)
+  const heights = Array.from({ length: 300 }, () => 30 + Math.floor(random() * 120))
+  return (
+    <div
+      data-selfcheck-scroller=""
+      style={{ height: '100dvh', overflowY: 'auto', overflowAnchor: 'none' }}
+    >
+      {heights.map((height, n) => (
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: static synthetic rows.
+          key={n}
+          data-transcript-row={`s-${n}`}
+          style={{ height, borderBottom: '1px solid #8884', padding: 4, font: '12px sans-serif' }}
+        >
+          Self-check row {n}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function installSelfCheck() {
+  const root = createRoot(document.getElementById('root')!)
+  root.render(<SelfCheckPage />)
+  Object.assign(window, {
+    __chatScroll: {
+      ...common,
+      ready: () => Boolean(selfScroller()?.querySelector('[data-transcript-row="s-299"]')),
+      scroller: selfScroller,
+      /** Insert `px` of height above the reader row, between two rows. */
+      /** Insert `px` of height above the reader row: two rows above it (inside the
+       *  viewport), or, with `aboveViewport`, before the last row wholly above the
+       *  viewport top, where browser anchoring can compensate. */
+      inject(px: number, aboveViewport = false) {
+        const scroller = selfScroller()!
+        const box = scroller.getBoundingClientRect()
+        const hit = document
+          .elementFromPoint(box.left + box.width / 2, box.top + scroller.clientHeight * 0.4)
+          ?.closest<HTMLElement>('[data-transcript-row]')
+        const above = aboveViewport
+          ? [...scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')]
+              .filter((row) => row.getBoundingClientRect().bottom < box.top)
+              .at(-1)
+          : hit?.previousElementSibling?.previousElementSibling
+        if (!above) throw new Error('No row above the reader')
+        const spacer = document.createElement('div')
+        spacer.style.height = `${px}px`
+        spacer.dataset.injected = ''
+        above.before(spacer)
+      },
+      setAnchoring(on: boolean) {
+        selfScroller()!.style.overflowAnchor = on ? 'auto' : 'none'
+      },
+    },
+  })
+}
+
+function installChat() {
+  const generated = generateTranscript({ rows, seed, origin: location.origin })
+  let items: TranscriptItem[] = generated.items
+  const turnStarts = new Set(generated.turnStarts)
+  const fixture = createHeaderFixture(20)
+  const id = asSessionId('synthetic-session-0')
+  const listeners = new Set<(items: TranscriptItem[], meta: { reset: boolean }) => void>()
+  const errors: string[] = []
+  const reads: {
+    t: number
+    anchor: string | null
+    start: number
+    count: number
+    startsInsideTurn: boolean
+  }[] = []
+  let minServed = items.length
+  const indexOf = (cursor: string) => Number(cursor.slice(2))
+  Object.assign(fixture.api, {
+    messages: { records: { query: async () => ({ records: [] }) } },
+    sessions: {
+      transcriptRead: {
+        query: async (request: {
+          anchor?: string
+          direction: 'before' | 'after'
+          limit: number
+        }) => {
+          if (request.direction === 'after') {
+            const from = request.anchor ? indexOf(request.anchor) + 1 : items.length
+            return { items: items.slice(from), hasMore: false, tail: items.at(-1)?.cursor }
+          }
+          if (request.anchor !== undefined && pageDelay > 0) await sleep(pageDelay)
+          const end = request.anchor ? indexOf(request.anchor) : items.length
+          const start = Math.max(0, end - request.limit)
+          const page = items.slice(start, end)
+          if (request.limit > 1) {
+            minServed = Math.min(minServed, start)
+            reads.push({
+              t: performance.now(),
+              anchor: request.anchor ?? null,
+              start,
+              count: page.length,
+              startsInsideTurn: start > 0 && !turnStarts.has(start),
+            })
+            recorder.mark('history read', { start, count: page.length })
+          }
+          return {
+            items: page,
+            hasMore: start > 0,
+            head: page[0]?.cursor,
+            tail: items.at(-1)?.cursor,
+          }
+        },
+      },
+    },
+  })
+
+  // A live tail: the last item grows on a timer and new items are appended.
+  let streamTimers: ReturnType<typeof setInterval>[] = []
+  let streamSeq = 0
+  const random = seededRandom(seed + 1)
+  const stream = {
+    start(growMs = 100, appendMs = 800) {
+      stream.stop()
+      streamTimers = [
+        setInterval(() => {
+          const last = items.at(-1)!
+          const grown = {
+            ...last,
+            text: `${last.text}${last.text ? ' ' : ''}streamed word ${++streamSeq}${streamSeq % 12 === 0 ? '\n\n' : ''}`,
+          }
+          items = [...items.slice(0, -1), grown]
+          for (const listener of listeners) listener([grown], { reset: false })
+        }, growMs),
+        setInterval(() => {
+          const index = items.length
+          const tool = random() < 0.5
+          const next = {
+            id: `r-${index}`,
+            cursor: `c-${index}`,
+            ts: new Date().toISOString(),
+            role: tool ? 'tool' : 'assistant',
+            text: tool ? '' : 'Live narration.',
+            ...(tool
+              ? { toolName: 'Bash', toolInput: 'git status --short', toolResult: 'ok' }
+              : {}),
+          } as TranscriptItem
+          items = [...items, next]
+          for (const listener of listeners) listener([next], { reset: false })
+        }, appendMs),
+      ]
+    },
+    stop() {
+      for (const timer of streamTimers) clearInterval(timer)
+      streamTimers = []
+    },
+  }
+
+  function Pane(): JSX.Element {
+    const state = usePane()
+    return (
+      <main style={{ height: '100dvh', display: 'flex' }}>
+        <div
+          data-chat-pane=""
+          style={{
+            height: '100%',
+            width: `calc(100% - ${state.narrowBy}px)`,
+            display: state.hidden ? 'none' : 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <ChatView sessionId={id} active={state.active} />
+        </div>
+      </main>
+    )
+  }
+
+  const root = createRoot(document.getElementById('root')!)
+  document.documentElement.classList.add('dark')
+  document.body.style.margin = '0'
+  root.render(
+    <StoreProvider
+      principal={asClientPrincipal(asUserId('operator'))}
+      config={{ httpOrigin: location.origin, wsClientUrl: 'ws://offline.invalid' }}
+      api={fixture.api}
+      networkEnabled={false}
+      createReplicaFn={() => fixture.newReplica()}
+      onFatalError={(error) => errors.push(String(error))}
+      attachRuntime={(runtime) => {
+        fixture.bindHub(runtime.services.connection.hub, undefined, runtime.live)
+        fixture.publishMachines()
+        runtime.services.connection.hub.subscribeTranscript = (_id, _since, listener) => {
+          listeners.add(listener)
+          return () => {
+            listeners.delete(listener)
+          }
+        }
+        return attachWorklistPool(runtime, (error) => errors.push(error.message))
+      }}
+    >
+      <Pane />
+    </StoreProvider>,
+  )
+  window.addEventListener('error', (event) => errors.push(event.message))
+
+  /** Nudge the controller as a reader at the top would, until history from
+   *  `targetIndex` is loaded and mounted, or the time runs out. Not recorded.
+   *  By default it keeps nudging until the row count settles, which can load
+   *  pages past the target (the baseline was recorded that way); `exact` stops
+   *  nudging once the target is served. */
+  async function preloadOlder(targetIndex: number, maxMs = 60_000, exact = false) {
+    const started = performance.now()
+    let stable = 0
+    let lastTotal = -1
+    while (performance.now() - started < maxMs) {
+      const scroller = feedScroller()!
+      const total = scroller.querySelectorAll('[data-transcript-row]').length
+      if (minServed <= targetIndex && total === lastTotal && ++stable >= 3) break
+      if (total !== lastTotal) stable = 0
+      lastTotal = total
+      if (!exact || minServed > targetIndex) {
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+        scroller.scrollTop = 0
+      }
+      await sleep(Math.max(250, pageDelay + 200))
+      await frames(2)
+    }
+    return { minServed, reads: reads.length, ms: performance.now() - started }
+  }
+
+  Object.assign(window, {
+    __chatScroll: {
+      ...common,
+      generated: {
+        rows: generated.estimatedRows,
+        items: generated.items.length,
+        nonLatinBefore: generated.nonLatinBefore,
+        compactionAt: generated.compactionAt,
+        turns: generated.turnStarts.length,
+        imageCount: generated.imageCount,
+      },
+      ready: () =>
+        listeners.size > 0 &&
+        Boolean(feedScroller()?.querySelector('[data-transcript-row]')) &&
+        (feedScroller()?.scrollHeight ?? 0) > (feedScroller()?.clientHeight ?? 0) + 200,
+      scroller: feedScroller,
+      errors: () => [...errors],
+      stats: () => ({
+        minServed,
+        reads: reads.map((read) => ({ ...read })),
+        items: items.length,
+        rows: feedScroller()?.querySelectorAll('[data-transcript-row]').length ?? 0,
+        fonts: [...document.fonts]
+          .filter((face) => face.status === 'loaded')
+          .map((face) => `${face.family} ${face.unicodeRange}`),
+      }),
+      setPageDelay(ms: number) {
+        pageDelay = ms
+      },
+      preloadOlder,
+      /** Enter reading mode and put the reader at a fraction of the range. */
+      async placeReader(fraction: number) {
+        const scroller = feedScroller()!
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
+        scroller.scrollTop = fraction * (scroller.scrollHeight - scroller.clientHeight)
+        await frames(4)
+        await sleep(400)
+        return scroller.scrollTop
+      },
+      /** Put the item `index` (its row or the turn row that holds it) near the probe. */
+      async placeRowNear(index: number) {
+        const scroller = feedScroller()!
+        const rowsInFeed = [...scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')]
+        const target =
+          rowsInFeed.find((row) => {
+            const match = /^r-(\d+)$/.exec(row.dataset.transcriptRow ?? '')
+            return match && Number(match[1]) >= index
+          }) ?? rowsInFeed[0]
+        if (!target) return null
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
+        const box = scroller.getBoundingClientRect()
+        scroller.scrollTop +=
+          target.getBoundingClientRect().top - box.top - scroller.clientHeight * 0.4
+        await frames(4)
+        await sleep(400)
+        return target.dataset.transcriptRow
+      },
+      stream,
+      setPane,
+      composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
+    },
+  })
+}
+
+if (selfCheck) installSelfCheck()
+else installChat()
