@@ -146,7 +146,7 @@ function readField(db: StoreDrizzle, column: ColumnPlan): SQL {
 
 /** What the page families need of the engine's query builder (any table of the engine). */
 interface SelectBuilder {
-  select(fields: Record<string, SQL>): {
+  select(fields: Record<string, SQL.Aliased>): {
     from(table: object): {
       where(condition: SQL): {
         orderBy(...order: SQL[]): {
@@ -188,8 +188,10 @@ const pageRows = preparedFamily((db, t, shape: string) => {
     after === 'after'
       ? sql` AND (${keys}) > (${list(plan.key.map((_, i) => sql`${P(`k${i}`)}`))})`
       : sql``
+  // Each field named: an unnamed expression comes back under its type's name, and two of the
+  // same name would collapse in the driver's row.
   const fields = Object.fromEntries(
-    plan.columns.map((column) => [column.name, readField(db, column)]),
+    plan.columns.map((column) => [column.name, readField(db, column).as(column.name)]),
   )
   return (db as unknown as SelectBuilder)
     .select(fields)
@@ -215,7 +217,7 @@ const pageSelfReferences = preparedFamily((db, t, shape: string) => {
   }
   const from = after === 'after' ? sql` AND ${ident(key)} > ${P('k0')}` : sql``
   return (db as unknown as SelectBuilder)
-    .select({ k: ident(key), v: ident(column) })
+    .select({ k: ident(key).as('k'), v: ident(column).as('v') })
     .from(engineTable(t, table))
     .where(sql`workspace_id = ${WORKSPACE} AND ${ident(column)} IS NOT NULL${from}`)
     .orderBy(ident(key))
@@ -284,10 +286,14 @@ const setSelfReferences = preparedFamily((db, _t, reference: string) => {
     throw new Error(`workspace package: ${reference} is no self-reference of a one-column key`)
   }
   if (dialectOf(db) === 'pg') {
-    const type = plan.columns.find((c) => c.name === column)?.pgType ?? 'text'
+    // A column's type may carry its collation (`text COLLATE "C"`), which follows the cast.
+    const [type = 'text', collation] = (
+      plan.columns.find((c) => c.name === column)?.pgType ?? 'text'
+    ).split(' COLLATE ')
+    const collate = collation === undefined ? sql`` : sql` COLLATE ${sql.raw(collation)}`
     return db.all<{ one: number }>(
       // CONSTANT-IDENTIFIER STATEMENT POD-9039
-      sql`UPDATE ${ident(table)} AS target SET ${ident(column)} = CAST(f.v AS ${sql.raw(type)})
+      sql`UPDATE ${ident(table)} AS target SET ${ident(column)} = CAST(f.v AS ${sql.raw(type)})${collate}
       FROM (SELECT j.v ->> 0 AS k, j.v ->> 1 AS v
         FROM json_array_elements(CAST(${P('refs')} AS json)) AS j(v)) AS f
       WHERE target.workspace_id = ${WORKSPACE} AND target.${ident(key)} = f.k
@@ -516,11 +522,15 @@ const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) =>
   }
   return db.all<{ one: number }>(
     // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    // The payload is DISTINCT as text (Postgres json has no equality) and stored as the column's
+    // type: json on Postgres, text on SQLite.
     sql`INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, payload_json, created_at, updated_at)
-    SELECT DISTINCT ${WORKSPACE}, CAST(${P('kind')} AS TEXT), ${sql.raw(rule.key)},
-      CAST(${P('lane')} AS TEXT), 0, ${payload}, CAST(${P('now')} AS BIGINT), CAST(${P('now')} AS BIGINT)
-    FROM ${ident(rule.from)}
-    WHERE workspace_id = ${WORKSPACE} AND ${sql.raw(rule.where)}
+    SELECT ${WORKSPACE}, CAST(${P('kind')} AS TEXT), d.job_key, CAST(${P('lane')} AS TEXT), 0,
+      ${pg ? sql`CAST(d.payload AS json)` : sql`d.payload`}, CAST(${P('now')} AS BIGINT),
+      CAST(${P('now')} AS BIGINT)
+    FROM (SELECT DISTINCT ${sql.raw(rule.key)} AS job_key, ${payload} AS payload
+      FROM ${ident(rule.from)}
+      WHERE workspace_id = ${WORKSPACE} AND ${sql.raw(rule.where)}) AS d
     ON CONFLICT (workspace_id, kind, job_key) DO NOTHING
     RETURNING 1 AS one`,
   )
