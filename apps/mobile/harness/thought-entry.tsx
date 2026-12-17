@@ -14,7 +14,26 @@ const params = new URLSearchParams(location.search)
 const light = params.get('theme') === 'light'
 document.body.style.background = light ? '#ffffff' : '#000000'
 const t = (s: number) => new Date(Date.UTC(2026, 11, 17, 10, 4, s)).toISOString()
+const earlier: TranscriptItem[] =
+  params.get('long') === '1'
+    ? Array.from({ length: 8 }, (_, n): TranscriptItem[] => [
+        {
+          id: `q${n}`,
+          role: 'user',
+          ts: t(-80 + n * 8),
+          text: `Earlier question ${n + 1}: where does the guard run?`,
+        },
+        {
+          id: `a${n}`,
+          role: 'assistant',
+          ts: t(-76 + n * 8),
+          answer: true,
+          text: `Earlier answer ${n + 1}. The guard runs in the send path, before the insert, and reads the session row it expects to find there.`,
+        },
+      ]).flat()
+    : []
 const items: TranscriptItem[] = [
+  ...earlier,
   {
     id: 'ask',
     role: 'user',
