@@ -524,7 +524,7 @@ const TurnEntry = observer(function TurnEntry({
       data-row-key={id}
       data-transcript-member-key={id}
       data-turn-preview={index < 0 || undefined}
-      data-testid={(preview || index < 0) && narration ? 'streaming-text' : undefined}
+      data-testid={(fromPreview || index < 0) && narration ? 'streaming-text' : undefined}
     >
       {narration ? (
         <>
@@ -535,7 +535,7 @@ const TurnEntry = observer(function TurnEntry({
           )}
           <StableMarkdown
             html={renderMarkdown(item.text)}
-            className={cn('chat-md', (preview || index < 0) && 'chat-md--streaming')}
+            className={cn('chat-md', (fromPreview || index < 0) && 'chat-md--streaming')}
             sessionId={sessionId}
             cwd={cwd}
             openFile={openFile}

@@ -290,10 +290,8 @@ export class ConversationService {
     // its preview row are one publication, so the text is never drawn twice.
     if (this.transcript) {
       if (change.rebuild) this.handover.resetWindow(this.transcript.items)
-      else if (change.added.length || change.changed.length) {
-        this.handover.windowChanged(change.added)
-        this.handover.windowChanged(change.changed)
-      }
+      // `changed` carries every arriving item, new ones included.
+      else if (change.changed.length) this.handover.windowChanged(change.changed)
     }
     this.options.onTranscriptChange?.(change)
   }
