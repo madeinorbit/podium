@@ -69,7 +69,12 @@ import {
   viewOfRow,
 } from '../machine-commands'
 import { commitMessages } from '../messages/writer'
-import { isInitialPromptRow, type QueuedInboxMessage, sentByAPerson } from './inbox'
+import {
+  isInitialPromptRow,
+  NOT_ACCEPTING_INPUT_WAIT,
+  type QueuedInboxMessage,
+  sentByAPerson,
+} from './inbox'
 import { credentialNamedBy } from './launch-config'
 import { scheduleQueuedInputRetry } from './queued-input-retry'
 import { inboxRowOf } from './queued-row'
@@ -459,6 +464,15 @@ export async function ensureDeliverCommands(
       // report keeps it from the retry job only, and the menu's clearing asks (POD-8383).
       const heldShellRow = session.agentKind === 'shell' && raw.deliveryOwner !== 'daemon'
       if (raw.failureReportedAt !== null && !heldShellRow) continue
+      if (
+        !opts.retry &&
+        raw.deliveryOwner !== 'daemon' &&
+        raw.deliveryWaitingReason === NOT_ACCEPTING_INPUT_WAIT
+      ) {
+        // ITS AGENT TOOK NO INPUT A MOMENT AGO (POD-9032): it goes again with the retry job, a
+        // minute on, and keeps its place meanwhile: nothing behind it goes first.
+        return undefined
+      }
       const { next, tries } = await triesOf(store, sessionId, 'deliver', raw.id)
       const newest = tries[0]
       if (

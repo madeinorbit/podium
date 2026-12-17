@@ -237,7 +237,27 @@ export interface InboxQueuePort {
    * for the caller whose mark was written; false when it was already marked or the row is gone.
    */
   markFailureReported(id: string, at: number): Promise<boolean>
+  /**
+   * THE AGENT TOOK NO INPUT; THE ROW WAITS FOR ANOTHER TRY (POD-9032). Its machine waited out the
+   * stuck ceiling and typed nothing: the machine's custody lapses (attempts and journal stay, so
+   * the next hand-over is a recovery the daemon answers as a new try), the row reads waiting with
+   * {@link NOT_ACCEPTING_INPUT_WAIT}, and the queued input retry is scheduled. The row keeps its
+   * place: only the retry job hands it over again. One transaction.
+   */
+  waitForInput(id: string): Promise<void>
 }
+
+/** The waiting reason of a row whose agent took no input (POD-9032); see `waitForInput`. */
+export const NOT_ACCEPTING_INPUT_WAIT = 'not-accepting-input'
+
+/**
+ * HOW LONG A ROW NO PERSON SENT KEEPS TRYING AN AGENT THAT TAKES NO INPUT (POD-9032). Mail is
+ * written to wait for the agent: an agent stopped on an error screen takes input again once
+ * anything types into it, and a failure after one minute lost every message sent to it meanwhile.
+ * After a day of tries the row fails as before, so an agent that never comes back does not hold a
+ * message forever.
+ */
+export const NOT_ACCEPTING_INPUT_RETRY_MS = 24 * 60 * 60 * 1000
 
 /**
  * THE DELIVERY COMMANDS (POD-8062, `deliver-command.ts`): what hands a queued row to its
@@ -288,8 +308,8 @@ export interface InboxAuthorizationPort {
      */
     principal?: InboxPrincipalReference
     reason: string
-    /** Why, when the daemon said so: `never-live` = the agent was not
-     *  accepting input, so nothing was typed. Absent = no cause known. */
+    /** Why, when the daemon said so: `not-accepting-input` = the agent was not
+     *  taking input, so nothing was typed. Absent = no cause known. */
     cause?: MessageFailedCause
   }): Promise<void>
   /** The row was handed on and nobody can say any more whether it arrived:
@@ -1138,6 +1158,20 @@ export class SessionInbox {
         sessionId,
         sourceMessageId: row.sourceMessageId,
       })
+    } else if (
+      event.cause === 'not-accepting-input' &&
+      !sentByAPerson(row) &&
+      !isInitialPromptRow(sessionId, row) &&
+      this.deps.now() - row.queuedAt < NOT_ACCEPTING_INPUT_RETRY_MS
+    ) {
+      // NOT TYPED, AND NOT GIVEN UP ON (POD-9032). The agent took no input for the daemon's
+      // stuck ceiling (an `errored` screen, typically, which ends only when something types
+      // into it). Mail and notifications are written to wait for the agent, so the row waits
+      // for the next try instead of failing its sender a minute after it was sent. A person's
+      // own words still fail at once, back into the composer, so nobody waits on a silent row;
+      // so does a new session's task, whose spawner must hear at once that it never started.
+      await this.deps.queue.waitForInput(row.id)
+      return
     } else if (event.cause === 'unconfirmed' || !failureCauseKnown(event.cause)) {
       // The daemon may have typed it and could not prove it landed: `unknown`,
       // never failed, and never written back into the draft (POD-4775). Keyed
@@ -1161,7 +1195,7 @@ export class SessionInbox {
       const reason = event.reason ?? "the agent's machine could not deliver it"
       const cause: MessageFailedCause =
         event.cause === 'not-accepting-input'
-          ? 'never-live'
+          ? 'not-accepting-input'
           : isNotInConversationCause(event.cause)
             ? event.cause
             : 'delivery-failed'
@@ -1173,7 +1207,12 @@ export class SessionInbox {
         cause,
       })
       if (sentByAPerson(row)) await this.restoreDraft(sessionId, row)
-      failure = promptFailure(row, reason, false, sentByAPerson(row) || cause === 'never-live')
+      failure = promptFailure(
+        row,
+        reason,
+        false,
+        sentByAPerson(row) || cause === 'not-accepting-input',
+      )
     }
     const settled = await this.deps.transact(async () => {
       if (!(await this.deps.queue.claim(row.id))) return false

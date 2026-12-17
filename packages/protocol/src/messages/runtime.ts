@@ -778,13 +778,23 @@ export const QueueDrainAbandonedReason = z.enum(['never-live', 'teardown', 'deli
 export type QueueDrainAbandonedReason = z.infer<typeof QueueDrainAbandonedReason>
 
 /**
+ * NEVER TYPED, ON A MACHINE'S WORD: a drain-abandoned reason (above), or
+ * `not-accepting-input` (POD-9032): the daemon's delivery queue waited out its
+ * stuck ceiling on an agent that was not taking input (an `errored` screen, a
+ * composer that never became ready) and typed nothing. Kept apart from
+ * `never-live`, which is only the terminal injection drain's own deadline.
+ * Server-side only; never a value of the drain-abandoned frame.
+ */
+export type NeverTypedCause = QueueDrainAbandonedReason | 'not-accepting-input'
+
+/**
  * WHY THE SERVER RECORDS A MESSAGE `failed` ON A MACHINE'S WORD: a driver queue
  * gave up before typing it (above), or the agent program's own evidence
  * proved it is not in the conversation (POD-4887, `NOT_IN_CONVERSATION_CAUSES`).
  * Server-side only, stored as the row's `delivery_deferred_reason`; never a
  * value of the drain-abandoned frame above.
  */
-export type MessageFailedCause = QueueDrainAbandonedReason | NotInConversationCause
+export type MessageFailedCause = NeverTypedCause | NotInConversationCause
 
 /**
  * daemon → server: a driver queue gave up on turns it had accepted. No turn was

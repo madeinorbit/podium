@@ -55,7 +55,7 @@ import {
   SESSION_RETRACT_KIND,
   withdrawQueuedRow,
 } from './deliver-command'
-import { SYSTEM_INBOX_PRINCIPAL } from './inbox'
+import { NOT_ACCEPTING_INPUT_WAIT, SYSTEM_INBOX_PRINCIPAL } from './inbox'
 import { inboxRowOf } from './queued-row'
 import { SESSION_LAUNCH_KIND } from './session-launch-kind'
 import { retractTurnOnRows } from './turn-rows'
@@ -532,6 +532,32 @@ describe('a delivery through the machine', () => {
     expect((await f.store.sync.listQueuedMessages(f.sessionId))[0]?.failureReportedAt).not.toBe(
       null,
     )
+  })
+
+  it('A ROW WHOSE AGENT TOOK NO INPUT (POD-9032) keeps its place and goes again only with the retry job, as a recovery', async () => {
+    const f = await live()
+    await f.queue('row-1', 'mail written to wait')
+    await f.queue('row-2', 'behind it')
+    const first = await nextDeliverCommand(f.frames, f.sessionId)
+    await endDeliver(f.reg, f.machineId, first)
+    await deliveriesSettled(f.reg, f.sessionId)
+    // What the inbox's `waitForInput` does when the daemon reports `not-accepting-input`.
+    await f.store.transact(async () => {
+      await f.store.sync.lapseQueuedCustody('row-1')
+      await f.store.sync.markQueuedWaiting('row-1', NOT_ACCEPTING_INPUT_WAIT)
+    })
+    expect(await ensureDeliverCommands(f.store, f.sessionId)).toBeUndefined()
+    await pause(50)
+    expect(deliverCommandsSent(f.frames, f.sessionId)).toHaveLength(1)
+    await ensureDeliverCommands(f.store, f.sessionId, { retry: true })
+    const again = await nextDeliverCommand(f.frames, f.sessionId, { after: 1 })
+    expect(again.id).toBe('deliver:row-1:2')
+    expect(deliverBody(again)).toMatchObject({ rowId: 'row-1', recovery: true })
+    expect((await f.store.sync.listQueuedMessages(f.sessionId))[0]).toMatchObject({
+      id: 'row-1',
+      deliveryOwner: 'daemon',
+      deliveryWaitingReason: null,
+    })
   })
 
   it('the same end twice, and an end whose row is gone, change nothing and throw nothing', async () => {

@@ -1,3 +1,4 @@
+import { addSink, type LogRecord } from '@podium/logger'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type DeliveryJournal, type ErroredTakesTurn, withDeliveryQueue } from './delivery-queue.js'
 import type { AgentSessionHandle } from './driver.js'
@@ -2123,5 +2124,151 @@ describe("the program's own ids for a row (POD-4841)", () => {
         harnessRef: [turn, echo],
       },
     ])
+  })
+})
+
+describe('a row handed over again after the agent took no input (POD-9032)', () => {
+  const options = { origin: 'mail', delivery: 'when-ready' } as const
+
+  function fixture(journal?: DeliveryJournal) {
+    vi.useFakeTimers()
+    // A terminal agent stopped on an error: it reads `errored`, which the terminal driver does
+    // not count as taking a turn, so the row waits out the stuck ceiling.
+    let phase = 'errored'
+    const emit = vi.fn<(event: RuntimeEventBody) => void>()
+    const send = vi.fn(async (_input: TurnInput, sendOptions: SendOptions) => {
+      sendOptions.onTypingStarted?.()
+      return {
+        outcome: 'accepted',
+        turnEpoch: 1,
+        deliveredAs: 'when-ready',
+        provenBy: 'protocol-ack',
+        at: new Date().toISOString(),
+      }
+    })
+    const handle = withDeliveryQueue(
+      {
+        send,
+        state: async () => ({ phase }),
+        stop: async () => {},
+        binding: { sessionId: 's-9032', family: 'terminal' },
+      } as unknown as AgentSessionHandle,
+      emit,
+      () => true,
+      () => true,
+      journal,
+      () => false,
+      false,
+      () => ({ live: true, liveAtMs: 5 }),
+    )
+    return {
+      handle,
+      send,
+      emit,
+      idle: () => {
+        phase = 'idle'
+      },
+    }
+  }
+
+  const outcomes = (emit: ReturnType<typeof fixture>['emit']) =>
+    emit.mock.calls.map(([event]) =>
+      event.t === 'delivery' ? `${event.outcome}${event.cause ? `/${event.cause}` : ''}` : event.t,
+    )
+
+  it('types the row on its next hand-over instead of replaying the ceiling failure', async () => {
+    const f = fixture()
+    await f.handle.send({ rowId: 'mail-1', text: 'from the coordinator' }, options)
+    await vi.advanceTimersByTimeAsync(60_400)
+    expect(f.send).not.toHaveBeenCalled()
+    expect(outcomes(f.emit)).toEqual(['failed/not-accepting-input'])
+    f.idle()
+    // The server kept the row and hands it over again as a recovery (attempts above zero).
+    await f.handle.send(
+      { rowId: 'mail-1', text: 'from the coordinator', deliveryRecovery: true },
+      options,
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send).toHaveBeenCalledTimes(1)
+    expect(outcomes(f.emit)).toEqual(['failed/not-accepting-input', 'delivered'])
+  })
+
+  it('types it again when only the journal remembers the failure', async () => {
+    const records = new Map<string, Extract<RuntimeEventBody, { t: 'delivery' }>>()
+    const started = new Set<string>()
+    const journal: DeliveryJournal = {
+      id: 'db-1',
+      read: (id) =>
+        records.has(id) || started.has(id)
+          ? { typingStarted: started.has(id), outcome: records.get(id) }
+          : undefined,
+      store: () => {},
+      start: (id) => {
+        started.add(id)
+      },
+      clear: (id) => {
+        started.delete(id)
+      },
+      record: (outcome) => {
+        records.set(outcome.rowId, outcome)
+      },
+    }
+    const before = fixture(journal)
+    await before.handle.send({ rowId: 'mail-2', text: 'fyi', deliveryRecovery: false }, options)
+    await vi.advanceTimersByTimeAsync(60_400)
+    expect(outcomes(before.emit)).toEqual(['failed/not-accepting-input'])
+    await before.handle.stop()
+
+    // A new daemon process: its memory is empty, the journal says the row failed untyped.
+    const after = fixture(journal)
+    after.idle()
+    await after.handle.send(
+      { rowId: 'mail-2', text: 'fyi', deliveryRecovery: true, deliveryJournal: 'db-1' },
+      options,
+    )
+    await vi.advanceTimersByTimeAsync(400)
+    expect(after.send).toHaveBeenCalledTimes(1)
+    expect(outcomes(after.emit)).toEqual(['delivered'])
+  })
+
+  it('still replays any other failure by id, never typing it twice', async () => {
+    const f = fixture()
+    f.idle()
+    const refused = vi.fn(async () => ({
+      outcome: 'refused',
+      refusal: { reason: 'unsupported', detail: 'no' },
+    }))
+    f.send.mockImplementationOnce(refused as never)
+    await f.handle.send({ rowId: 'mail-3', text: 'x' }, options)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(outcomes(f.emit)).toEqual(['failed'])
+    await f.handle.send({ rowId: 'mail-3', text: 'x', deliveryRecovery: true }, options)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(f.send).toHaveBeenCalledTimes(1)
+    expect(outcomes(f.emit)).toEqual(['failed', 'failed'])
+  })
+
+  it('logs the state read and the driver readings when a row hits the ceiling', async () => {
+    const records: LogRecord[] = []
+    const restore = addSink({ name: 'pod-9032-ceiling', write: (record) => records.push(record) })
+    try {
+      const f = fixture()
+      await f.handle.send({ rowId: 'mail-4', text: 'x' }, options)
+      await vi.advanceTimersByTimeAsync(60_400)
+      const line = records.find((record) => record.msg === 'a queued row hit the stuck ceiling')
+      expect(line).toMatchObject({
+        level: 'warn',
+        sessionId: 's-9032',
+        rowId: 'mail-4',
+        why: 'stuck',
+        phase: 'errored',
+        ready: true,
+        alive: true,
+        live: true,
+        liveAtMs: 5,
+      })
+    } finally {
+      restore()
+    }
   })
 })

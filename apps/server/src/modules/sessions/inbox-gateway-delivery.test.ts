@@ -104,6 +104,7 @@ function harness(
         failureReported.add(id)
         return true
       },
+      waitForInput: async () => {},
     },
     authorization: {
       authorizeAtDrain: async () => ({ ok: true }) as const,

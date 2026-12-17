@@ -42,6 +42,7 @@ import {
   type InboxQueuePort,
   inboxActorColumns,
   initialPromptQueueId,
+  NOT_ACCEPTING_INPUT_WAIT,
   type QueuedWake,
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
@@ -70,7 +71,7 @@ import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionObserverIdentity } from './observer-identity'
 import { sessionsWithOpenPark } from './park-command'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
-import { enqueueWithRetry } from './queued-input-retry'
+import { enqueueWithRetry, scheduleQueuedInputRetry } from './queued-input-retry'
 import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
 import { SessionRepository } from './repository'
@@ -521,6 +522,14 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         return row === undefined ? undefined : inboxRowOf(row)
       },
       markFailureReported: (id, at) => store.sync.markQueuedFailureReported(id, at),
+      // POD-9032: the agent took no input; the row waits for the retry job's next hand-over.
+      waitForInput: async (id) => {
+        await store.transact(async () => {
+          await store.sync.lapseQueuedCustody(id)
+          await store.sync.markQueuedWaiting(id, NOT_ACCEPTING_INPUT_WAIT)
+          await scheduleQueuedInputRetry(store)
+        })
+      },
     },
     // An agent's rows reach its machine as machine commands (POD-8062): rows only.
     deliveries: {

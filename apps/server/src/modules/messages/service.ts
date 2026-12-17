@@ -40,6 +40,7 @@ import {
 import { asDelegationRef } from '@podium/protocol'
 import type {
   MessageFailedCause,
+  NeverTypedCause,
   QueueDrainAbandonedReason,
   RuntimeAttachmentRef,
   TurnReceipt,
@@ -583,8 +584,9 @@ function capUrgency(requested: MessageUrgency, max: MessageUrgency): MessageUrge
  *  - `not-allowed`   the sender lost the authority to reach it (apply-time
  *                    re-authorization, a refused wake placement); `detail`
  *                    is the refusing gate's own reason.
- *  - `never-typed`   the target's side gave up before typing it: `never-live`
- *                    (not accepting input), `teardown` (stopped first),
+ *  - `never-typed`   the target's side gave up before typing it:
+ *                    `not-accepting-input` (the agent did not take input, POD-9032),
+ *                    `never-live` (the injection drain's deadline), `teardown` (stopped first),
  *                    `delivery-failed` (the hand-off failed); `detail` names a
  *                    refusal more precisely when there is one.
  *  - `not-in-conversation` (POD-4887) typed, and the agent program's own
@@ -595,7 +597,7 @@ export type SendFailure =
   | { kind: 'session-gone'; mayHaveArrived?: boolean; issueEnded?: boolean }
   | { kind: 'issue-ended'; deleted?: boolean }
   | { kind: 'not-allowed'; detail?: string }
-  | { kind: 'never-typed'; cause: QueueDrainAbandonedReason; detail?: string }
+  | { kind: 'never-typed'; cause: NeverTypedCause; detail?: string }
   | { kind: 'not-in-conversation'; cause: NotInConversationCause }
 
 const SESSION_GONE: SendFailure = { kind: 'session-gone' }
@@ -3608,6 +3610,12 @@ export class MessageDeliveryService {
           return notInConversationWords(failure.cause)
         case 'never-typed':
           switch (failure.cause) {
+            case 'not-accepting-input':
+              return {
+                reason:
+                  'the agent was not taking input (it stopped on an error, or its prompt never became ready); it was never typed, and its owner has been told',
+                action: 'Sending it again later is safe; nothing is waiting in its queue.',
+              }
             case 'never-live':
               return {
                 reason:

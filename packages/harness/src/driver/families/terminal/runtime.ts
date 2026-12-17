@@ -3255,6 +3255,15 @@ export function createTerminalRuntime(
       slots.deliveryJournal?.(session.sessionId),
       () => profile?.queuesBusyInput === true,
       erroredTerminalTakesRow,
+      // What `deliveryReady` reads, said when a row gives up at the ceiling (POD-9032).
+      () => ({
+        live: session.live,
+        sessionAlive: session.alive,
+        liveAtMs: session.liveAtMs,
+        lastOutputAtMs: session.lastOutputAtMs,
+        terminalAttached: terminalFor(session) !== undefined,
+        trackedPhase: host.trackedState(session.sessionId)?.phase,
+      }),
     )
   }
 

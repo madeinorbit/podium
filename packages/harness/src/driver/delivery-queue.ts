@@ -1,3 +1,4 @@
+import { createLogger } from '@podium/logger'
 import {
   type AgentRuntimeState,
   type HarnessRef,
@@ -45,6 +46,15 @@ import type { SendOptions, TurnInput, TurnReceipt } from './turns.js'
  */
 const ENDS_ON_ITS_OWN: ReadonlySet<string> = new Set(['working', 'compacting', 'needs_user'])
 const STUCK_CEILING_MS = 60_000
+const log = createLogger('harness:delivery-queue')
+
+/**
+ * A ROW THAT FAILED BEFORE ANY BYTE WAS TYPED, AT THE STUCK CEILING (POD-9032). The server may
+ * keep such a row and hand it over again later (mail written to wait), so a second hand-over
+ * of the same row id is a new try, never a replay of that failure.
+ */
+const neverTypedForNoInput = (outcome: DeliveryOutcome | undefined): boolean =>
+  outcome?.outcome === 'failed' && outcome.cause === 'not-accepting-input'
 const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
   'claude-uuid',
   'codex-client-message',
@@ -110,6 +120,8 @@ export function withDeliveryQueue(
   journal?: DeliveryJournal,
   steersBusyTurn: () => boolean = () => false,
   erroredTakesTurn: ErroredTakesTurn = false,
+  /** The driver's own readiness readings, logged when a row hits the stuck ceiling (POD-9032). */
+  readiness?: () => Record<string, unknown>,
 ): AgentSessionHandle {
   const takesErroredTurn = (options: SendOptions, state: AgentRuntimeState): boolean =>
     typeof erroredTakesTurn === 'function' ? erroredTakesTurn(options, state) : erroredTakesTurn
@@ -362,6 +374,28 @@ export function withDeliveryQueue(
     rows.clear()
     for (const [key, value] of entries) rows.set(key, value)
   }
+  /**
+   * SAID WHEN A ROW GIVES UP AT THE CEILING (POD-9032): the state read and the readiness behind
+   * it, so the next "not accepting input" names its own cause instead of leaving it to inference.
+   */
+  function logCeiling(id: string, why: 'stuck' | 'not-running', phase: string | undefined): void {
+    let readings: Record<string, unknown> = {}
+    try {
+      readings = readiness?.() ?? {}
+    } catch {
+      // A reading that throws says nothing more; the failure itself is still logged.
+    }
+    log.warn('a queued row hit the stuck ceiling', {
+      sessionId: handle.binding?.sessionId,
+      rowId: id,
+      why,
+      phase,
+      ready: ready(),
+      alive: alive(),
+      ceilingMs: STUCK_CEILING_MS,
+      ...readings,
+    })
+  }
   async function drain() {
     if (draining) return
     draining = true
@@ -469,6 +503,7 @@ export function withDeliveryQueue(
               // The composer has been stuck for the whole ceiling, not
               // mid-turn: nothing will end this state on its own. The row's
               // failure stays recoverable for an operator retry.
+              logCeiling(id, 'stuck', state.phase)
               settle(id, 'failed', 'agent not accepting input', 'not-accepting-input')
             } else {
               await pause(200)
@@ -570,6 +605,7 @@ export function withDeliveryQueue(
           const now = Date.now()
           row.notRunningSince ??= now
           if (now - row.notRunningSince >= STUCK_CEILING_MS) {
+            logCeiling(id, 'not-running', undefined)
             settle(id, 'failed', 'agent not accepting input', 'not-accepting-input')
           } else {
             await pause(200)
@@ -680,6 +716,15 @@ export function withDeliveryQueue(
         },
       }
     }
+    // HANDED OVER AGAIN AFTER A NEVER-TYPED CEILING FAILURE (POD-9032): the server kept the row
+    // for a later try. Nothing of it was typed, so this hand-over is a new try of the same row.
+    const earlier = journal?.read(input.rowId)
+    const retry =
+      !rows.has(input.rowId) &&
+      !held.has(input.rowId) &&
+      earlier?.typingStarted !== true &&
+      neverTypedForNoInput(finished.get(input.rowId) ?? earlier?.outcome)
+    if (retry) finished.delete(input.rowId)
     // A RECOVERY ROW THIS JOURNAL NEVER SAW (POD-7957). The server reserves a
     // row before it forwards it, so a frame lost with a dying link comes back
     // as a recovery. When the server first handed it to this journal and the
@@ -699,26 +744,29 @@ export function withDeliveryQueue(
     if (fresh && unseen) journal?.store(input.rowId)
     const recovered = journal?.read(input.rowId)
     const recorded = recovered?.outcome
-    const prior =
-      finished.get(input.rowId) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined)
+    const prior = retry
+      ? undefined
+      : (finished.get(input.rowId) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined))
     if (prior) finished.set(input.rowId, prior)
     if (prior) emit(prior)
     if (!prior && !rows.has(input.rowId) && !held.has(input.rowId)) {
       // Answered `queued` AT ONCE: the reply must land inside the server's
       // RPC window, never after the turn the row waits on.
       admit(input.rowId, {
-        input: journal
-          ? {
-              ...input,
-              deliveryRecovery:
-                recovered?.typingStarted === true ||
-                recorded?.outcome === 'accepted' ||
-                (!fresh && (!recovered || input.held === 'durable')),
-              ...(recorded?.outcome === 'accepted' && recorded.held === 'durable'
-                ? { held: 'durable' }
-                : {}),
-            }
-          : input,
+        input: retry
+          ? { ...input, deliveryRecovery: false }
+          : journal
+            ? {
+                ...input,
+                deliveryRecovery:
+                  recovered?.typingStarted === true ||
+                  recorded?.outcome === 'accepted' ||
+                  (!fresh && (!recovered || input.held === 'durable')),
+                ...(recorded?.outcome === 'accepted' && recorded.held === 'durable'
+                  ? { held: 'durable' }
+                  : {}),
+              }
+            : input,
         options,
         abort: new AbortController(),
         interrupt: options.delivery === 'interrupt',

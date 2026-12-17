@@ -12,8 +12,12 @@
  * `unknown`, not failed. So every failed row here is one the agent never took,
  * or (POD-4887) one its own evidence proves is not in its conversation.
  *
- *  - `never-live`       the agent was not accepting input (a composer that never
- *                       became ready, or a session that never started).
+ *  - `not-accepting-input` (POD-9032) the agent's machine waited out its
+ *                       stuck ceiling and the agent never took input (it sat on
+ *                       an error screen, or its composer never became ready).
+ *  - `never-live`       the terminal injection drain's deadline passed before the
+ *                       session became live (and rows stored before POD-9032 for
+ *                       the case above).
  *  - `teardown`         the session was torn down before it was typed into.
  *  - `delivery-failed`  the agent's machine refused or failed the hand-off.
  *  - `dropped-by-agent`, `not-recorded`, `agent-exited` (POD-4887): typed, and
@@ -58,7 +62,8 @@ export function deadLetterDeliveryLine(reason: string | null | undefined): strin
   if (reason === 'dropped-by-agent') return 'not delivered · the agent dropped it'
   if (reason === 'not-recorded') return 'not delivered · the agent did not record it'
   if (reason === 'agent-exited') return 'not delivered · the agent exited without it'
-  if (reason === 'never-live') return 'not delivered · agent not accepting input'
+  if (reason === 'not-accepting-input' || reason === 'never-live')
+    return 'not delivered · agent not accepting input'
   if (reason === 'teardown') return 'not delivered · session torn down'
   if (reason === 'delivery-failed') return 'not delivered · delivery failed'
   return 'dead-lettered · target gone'
@@ -74,7 +79,8 @@ export function deadLetterSenderGloss(reason: string | null | undefined): string
     return 'the agent program ended the turn without recording it — not in its conversation, safe to resend'
   if (reason === 'agent-exited')
     return 'the agent program exited without recording it — not in its conversation, safe to resend'
-  if (reason === 'never-live') return 'the agent was not accepting input — never typed, not dropped'
+  if (reason === 'not-accepting-input' || reason === 'never-live')
+    return 'the agent was not accepting input — never typed, not dropped'
   if (reason === 'teardown')
     return 'the session was torn down before it could be typed into — never typed, not dropped'
   if (reason === 'delivery-failed') return 'delivery failed before the agent took it — not dropped'

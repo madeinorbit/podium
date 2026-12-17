@@ -27,6 +27,15 @@ describe('shared dead-letter wording [POD-4704]', () => {
     expect(deadLetterSenderGloss('never-live')).not.toMatch(/deadline|target (was )?gone/)
   })
 
+  it('words not-accepting-input the same way, never as a vanished target [POD-9032]', () => {
+    expect(deadLetterDeliveryLine('not-accepting-input')).toBe(
+      'not delivered · agent not accepting input',
+    )
+    expect(deadLetterSenderGloss('not-accepting-input')).toContain(
+      'the agent was not accepting input',
+    )
+  })
+
   it('never claims a failed row was typed [POD-4775]', () => {
     // Typed-but-unproven is `unknown` now, never failed, so no failed gloss
     // may say it was typed.
