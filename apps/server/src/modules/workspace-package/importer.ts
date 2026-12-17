@@ -354,6 +354,55 @@ class Import {
   }
 
   /** The values `values` of `table` as this server writes them. */
+  /**
+   * The columns of `table` whose stored values differ from the values written, for a refused
+   * verify: the package's rows read again and transformed as they were, compared by key with the
+   * rows read back. Names only: a value never reaches the refusal (it may be a secret).
+   */
+  private async differingColumns(table: string, state: ImportState): Promise<string[]> {
+    const plan = tablePlan(table)
+    const keyAt = (plan.key.length === 0 ? [] : plan.key).map((name) =>
+      plan.columns.findIndex((column) => column.name === name),
+    )
+    const keyOf = (values: readonly Carried[]) => JSON.stringify(keyAt.map((i) => values[i]))
+    const written = new Map<string, Carried[]>()
+    for (const entry of this.manifest.parts) {
+      if (entry.kind !== 'rows') continue
+      for (const record of recordsOf(
+        await readPart(this.options.reader, entry),
+      ) as Iterable<RowsRecord>) {
+        if (record[0] === 'r' && record[1] === table) {
+          const values = this.transform(table, record[2], state)
+          written.set(keyOf(values), values)
+        }
+      }
+    }
+    const differing = new Set<string>()
+    await this.options.database.readWorkspaceConsistently(this.workspaceId, async (queries) => {
+      const statements = new WorkspacePackageStatements(queries.db)
+      let after: unknown[] | undefined
+      for (;;) {
+        const page = await statements.page(table, after)
+        for (const row of page) {
+          if (leftOut(table, row)) continue
+          const values = encodeRow(table, plan.columns, row)
+          const want = written.get(keyOf(values))
+          if (want === undefined) {
+            differing.add('(the key)')
+            continue
+          }
+          plan.columns.forEach((column, i) => {
+            if (JSON.stringify(want[i]) !== JSON.stringify(values[i])) differing.add(column.name)
+          })
+        }
+        if (page.length < PACKAGE_PAGE) return
+        const last = page.at(-1) as Record<string, unknown>
+        after = plan.key.map((column) => last[column])
+      }
+    })
+    return [...differing]
+  }
+
   private transform(table: string, values: readonly Carried[], state: ImportState): Carried[] {
     const plan = tablePlan(table)
     const out = [...values]
@@ -608,9 +657,10 @@ class Import {
     for (const [table, digest] of stored) {
       const want = state.tables[table]
       if (want === undefined || digest.hex() !== want.t || digest.rows !== want.tn) {
+        const columns = await this.differingColumns(table, state)
         throw new WorkspacePackageRefusal(
           'verify',
-          `the rows of ${table} stored here do not match the rows written (${digest.rows} of ${want?.tn ?? 0})`,
+          `the rows of ${table} stored here do not match the rows written (${digest.rows} of ${want?.tn ?? 0}; differing in ${columns.length === 0 ? 'no single column' : columns.join(', ')})`,
         )
       }
     }

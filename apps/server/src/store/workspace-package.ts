@@ -523,7 +523,8 @@ const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) =>
   return db.all<{ one: number }>(
     // CONSTANT-IDENTIFIER STATEMENT POD-9039
     // The payload is DISTINCT as text (Postgres json has no equality) and stored as the column's
-    // type: json on Postgres, text on SQLite.
+    // type: json on Postgres, text on SQLite. `WHERE true` keeps SQLite from reading ON CONFLICT
+    // as the subquery's join constraint.
     sql`INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, payload_json, created_at, updated_at)
     SELECT ${WORKSPACE}, CAST(${P('kind')} AS TEXT), d.job_key, CAST(${P('lane')} AS TEXT), 0,
       ${pg ? sql`CAST(d.payload AS json)` : sql`d.payload`}, CAST(${P('now')} AS BIGINT),
@@ -531,6 +532,7 @@ const scheduleImpliedJobs = preparedFamily((db, _t, name: ImpliedJobCaseName) =>
     FROM (SELECT DISTINCT ${sql.raw(rule.key)} AS job_key, ${payload} AS payload
       FROM ${ident(rule.from)}
       WHERE workspace_id = ${WORKSPACE} AND ${sql.raw(rule.where)}) AS d
+    WHERE true
     ON CONFLICT (workspace_id, kind, job_key) DO NOTHING
     RETURNING 1 AS one`,
   )
