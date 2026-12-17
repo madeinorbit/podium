@@ -3,6 +3,7 @@ import { buildChatRows, pairToolResults, transcriptActivityFacts } from '@podium
 import type { TranscriptItem } from '@podium/model'
 import { expect, it } from 'vitest'
 import { foldLayout, foldLead, TurnFoldState, turnFolds } from './turn-fold'
+import { PresentedTurn } from './turn-line-model'
 
 const at = (seconds: number) => new Date(Date.UTC(2026, 9, 31, 12, 0, seconds)).toISOString()
 const say = (id: string, answer = false, ts = at(1)): TranscriptItem => ({
@@ -198,4 +199,33 @@ it("folds the agent's recorded thinking as work, never as its words (POD-9052)",
   expect(mixed.folds.map((fold) => fold.members)).toEqual([[1]])
   expect(mixed.byMember.has(2)).toBe(false)
   expect(mixed.folds[0]?.durationMs).toBe(7000)
+})
+
+it('keeps three thoughts and four calls in order inside one fold and counts the thoughts (POD-9063)', () => {
+  const thought = (id: string): TranscriptItem => ({
+    id,
+    role: 'thinking',
+    text: `weighing ${id}`,
+    thinking: { visibility: 'full' },
+    ts: at(2),
+  })
+  const read = (id: string) => tool(id, { toolName: 'Read', toolInput: `${id}.ts` })
+  const order = ['t1', 'c1', 'c2', 't2', 'c3', 't3', 'c4']
+  const work = order.map((id) => (id.startsWith('t') ? thought(id) : read(id)))
+  const folds = turnFolds(rows([say('intro'), ...work, say('answer', true, at(9))]), prompt)
+  expect(folds.folds).toHaveLength(1)
+  const fold = folds.folds[0]!
+  const turn = new PresentedTurn(fold.rows[0]!.row, undefined, fold)
+  expect(turn.members.map((member) => member.id)).toEqual(order)
+  expect(turn.countTitle).toBe('Thought 3 times, read 4 files')
+  expect(turn.summary).toBe('thought 3 times and read 4 files')
+  // A turn that only thought still has its fold line.
+  const only = turnFolds(
+    rows([say('intro'), thought('a'), thought('b'), say('answer', true)]),
+    prompt,
+  )
+  expect(only.folds).toHaveLength(1)
+  const alone = new PresentedTurn(only.folds[0]!.rows[0]!.row, undefined, only.folds[0])
+  expect(alone.countTitle).toBe('Thought 2 times')
+  expect(alone.summary).toBe('thought 2 times')
 })

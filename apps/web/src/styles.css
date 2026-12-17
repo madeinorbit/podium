@@ -5234,6 +5234,47 @@ button.pane-branch:hover {
   margin: 0;
 }
 
+/* THE AGENT'S FINISHED THINKING (POD-9063): one quiet line that opens below
+   itself. Never part of a selection of the answer around it — the opened text
+   carries its own copy action instead. */
+.thinking-note {
+  margin: 6px 0 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--quiet-mark);
+  text-align: center;
+}
+.thought-line {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.thought-line-still {
+  cursor: default;
+}
+.thought-body {
+  margin: 0 0 6px 7px;
+  padding: 0 0 0 18px;
+  border-left: 1px solid var(--chat-rule);
+}
+.thought-body-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+.thought-body-kind {
+  font-size: 11.5px;
+  color: var(--quiet-mark);
+}
+.thought-copy {
+  margin-left: auto;
+}
+.chat-md.thought-md {
+  font-size: 13px;
+  line-height: 21px;
+  color: var(--quiet-ink-hover);
+}
+
 /* POD-2304: a turn starts closed, so nothing ever folds away under the reader. */
 .turn-line-row > .transcript-body {
   padding-top: 0;

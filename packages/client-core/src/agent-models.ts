@@ -367,3 +367,20 @@ export function draftForReportedModels<T extends { model: string; effort: string
   if (effort !== 'auto' && !entry.efforts?.includes(effort)) return { ...draft, effort: 'auto' }
   return undefined
 }
+
+/**
+ * The one quiet note a conversation opens with when its harness records none
+ * of the agent's thinking (POD-9063): "Cursor does not record its thinking."
+ * Undefined for a harness that records it in full or as a summary, and for a
+ * kind this build cannot name.
+ */
+export function noThinkingNote(
+  kind: string | null | undefined,
+  descriptors?: readonly HarnessDescriptorWire[],
+): string | undefined {
+  if (!kind) return undefined
+  const descriptor = descriptorFor(kind, descriptors)
+  return descriptor?.capabilities.thinking === 'none'
+    ? `${descriptor.label} does not record its thinking.`
+    : undefined
+}

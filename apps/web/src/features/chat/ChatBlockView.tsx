@@ -920,7 +920,17 @@ export const ChatBlockView = observer(function ChatBlockView(
   props: ChatBlockViewProps,
 ): JSX.Element | null {
   // The agent's recorded thinking is work, never a message (POD-9052).
-  if (isThoughtBlock(props.block)) return <ThoughtLine index={props.index} />
+  if (isThoughtBlock(props.block))
+    return (
+      <ThoughtLine
+        block={props.block}
+        index={props.index}
+        forceOpen={props.highlighted}
+        sessionId={props.sessionId}
+        cwd={props.cwd}
+        openFile={props.openFile}
+      />
+    )
   return <MessageBlockView {...props} />
 })
 

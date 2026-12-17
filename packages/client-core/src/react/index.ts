@@ -13,3 +13,4 @@ export * from './use-model-catalog'
 // `hub.subscribeRoom` directly.
 export * from './use-presence-room'
 export * from './use-session-transition'
+export * from './use-thought-disclosure'

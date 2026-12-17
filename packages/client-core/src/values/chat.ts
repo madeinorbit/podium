@@ -8,6 +8,7 @@ import {
 } from '@podium/commands/mail-command'
 import type { MessageRecordWire, TranscriptItem } from '@podium/model'
 import { machinePathBasename, splitMessageContext } from '@podium/model'
+import { formatWorkDuration } from '../transcript-time'
 import {
   isOperatorQuestion,
   type ParsedEnvelopeBatch,
@@ -542,15 +543,44 @@ export function mcpLabel(toolName: string): string | null {
 }
 
 /**
- * WHAT A THINKING ITEM SAYS IN THE CHAT (POD-9052): one plain word, in the
- * turn's folded work. The agent's recorded reasoning is never drawn as a
- * message; opening it to read is a later change.
+ * WHAT A THINKING ITEM SAYS IN THE CHAT (POD-9052, POD-9063): one quiet line in
+ * the turn's folded work, "Thought for 12s" when the item knows when it began
+ * and ended, else "Thought". The agent's recorded reasoning is never drawn as a
+ * message; a tap opens its text below the line.
  */
 export const THOUGHT_LABEL = 'Thought'
+/** What the opened view of a `summary` thought says it holds (POD-9063). */
+export const THOUGHT_SUMMARY_LABEL = 'Summary'
 
 /** Whether this block is the agent's recorded thinking (POD-9052). */
 export function isThoughtBlock(block: Pick<ChatBlock, 'item'>): boolean {
   return block.item.role === 'thinking'
+}
+
+/** How long the thought took, from its own two times; undefined unless both
+ *  are recorded and the end is after the start. Never guessed. */
+export function thoughtDurationMs(
+  item: Pick<TranscriptItem, 'ts' | 'thinking'>,
+): number | undefined {
+  const end = item.thinking?.endTs
+  if (!item.ts || !end) return undefined
+  const ms = Date.parse(end) - Date.parse(item.ts)
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined
+}
+
+/** The thought's line: "Thought for 12s", the seconds rounded UP so a 0.4 s
+ *  thought reads "Thought for 1s" and no line ever says "Thought for 0s". */
+export function thoughtLabel(item: Pick<TranscriptItem, 'ts' | 'thinking'>): string {
+  const ms = thoughtDurationMs(item)
+  return ms === undefined
+    ? THOUGHT_LABEL
+    : `${THOUGHT_LABEL} for ${formatWorkDuration(Math.ceil(ms / 1000) * 1000)}`
+}
+
+/** Whether the line opens: a redacted thought has no text anyone can read, so
+ *  it shows its line and duration and nothing to open. */
+export function thoughtOpens(item: Pick<TranscriptItem, 'text' | 'thinking'>): boolean {
+  return item.thinking?.visibility !== 'redacted' && item.text.trim() !== ''
 }
 
 /** A stretch of neighbouring commands and notes, folded under one summary. */
@@ -759,9 +789,10 @@ const pluralizeNoun = (noun: string): string =>
 const articleFor = (noun: string): string => (/^[aeiou]/i.test(noun) ? 'an' : 'a')
 const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1)
 const clauseFor = (verb: string, noun: string, count: number): string =>
-  // Recorded thinking reads as one word however often it happened (POD-9052).
+  // Recorded thinking is counted in times, not objects: "Thought", "thought 3
+  // times" (POD-9063). One string for both apps' fold summaries.
   noun === 'thought'
-    ? THOUGHT_LABEL
+    ? `${THOUGHT_LABEL}${count > 1 ? ` ${count} times` : ''}`
     : noun === 'inbox'
       ? `${verb} the inbox${count > 1 ? ` ${count} times` : ''}`
       : count === 1
@@ -907,7 +938,7 @@ function toolGerund(toolName: string | undefined): string {
  * falls back to the tool's own name so the line is never empty.
  */
 export function toolCallPhrase(item: TranscriptItem): string {
-  if (item.role === 'thinking') return THOUGHT_LABEL
+  if (item.role === 'thinking') return thoughtLabel(item)
   const target = toolSubject(item, Number.POSITIVE_INFINITY)
   // An MCP call names its server as the subject already ("Gmail · send"), so a
   // gerund in front of it would read as "Running Gmail · send".

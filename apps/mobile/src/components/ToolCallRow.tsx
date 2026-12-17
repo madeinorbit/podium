@@ -1,3 +1,4 @@
+import { useThoughtDisclosure } from '@podium/client-core/react'
 import {
   activitySingletonDisplay,
   type ChatBlock,
@@ -5,15 +6,31 @@ import {
   formatClock,
   isThoughtBlock,
   resolveToolEdit,
-  THOUGHT_LABEL,
+  THOUGHT_SUMMARY_LABEL,
+  thoughtLabel,
+  thoughtOpens,
   toolSubject,
   toolVerdict,
 } from '@podium/client-core/values'
-import { lazy, Suspense, useState } from 'react'
+import * as Clipboard from 'expo-clipboard'
+import { observer } from 'mobx-react-lite'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { color, mono, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
-import { FileText, Globe, Mail, Search, SquareTerminal, Users } from './icons'
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FileText,
+  Globe,
+  Lightbulb,
+  Mail,
+  Search,
+  SquareTerminal,
+  Users,
+} from './icons'
 import { PressableScale } from './PressableScale'
 import { ToolCallContent } from './ToolCallContent'
 import { ToolDescription } from './ToolDescription'
@@ -22,17 +39,111 @@ import { useWorkRunDisclosure } from './work-run-disclosure'
 const ToolCallDetails = lazy(() => import('./ToolCallDetails'))
 
 /** A call opens in its fold before the full recorded output needs a sheet.
- *  The agent's recorded thinking sits among the calls as one plain line
- *  (POD-9052). */
-export function ToolCallRow({ block }: { block: ChatBlock }) {
-  return isThoughtBlock(block) ? <ThoughtRow /> : <CallRow block={block} />
+ *  The agent's recorded thinking sits among the calls as one quiet line that
+ *  opens (POD-9052, POD-9063). */
+export function ToolCallRow({
+  block,
+  forceOpen = false,
+}: {
+  block: ChatBlock
+  forceOpen?: boolean
+}) {
+  return isThoughtBlock(block) ? (
+    <ThoughtRow block={block} forceOpen={forceOpen} />
+  ) : (
+    <CallRow block={block} />
+  )
 }
 
-/** The agent's recorded thinking: one plain line, never a message (POD-9052). */
-export function ThoughtRow() {
+const COPY_ACK_MS = 1400
+
+/**
+ * THE AGENT'S FINISHED THINKING ON THE PHONE (POD-9063): "Thought for 12s",
+ * one quiet line that opens its text below on a tap. Open or closed is kept
+ * on the conversation; the transcript's host holds the first visible row
+ * still before the text grows (`beforeToggle` → `retainPosition`). Never a
+ * message: no hold menu, so quoting or selecting an answer never takes it;
+ * the opened text has its own copy action. A redacted thought has its line
+ * and duration and nothing to open.
+ */
+export const ThoughtRow = observer(function ThoughtRow({
+  block,
+  forceOpen = false,
+}: {
+  block: ChatBlock
+  /** Find landed here: show the text without changing the reader's choice. */
+  forceOpen?: boolean
+}) {
+  const { item } = block
+  const opens = thoughtOpens(item)
+  const { open: wantsOpen, toggle } = useThoughtDisclosure(item.id, forceOpen)
+  const open = opens && wantsOpen
+  const label = thoughtLabel(item)
+  const summary = item.thinking?.visibility === 'summary'
+  const face = (
+    <>
+      <Icon as={Lightbulb} size={14} color={color.textMicro} />
+      <Text style={styles.thought} numberOfLines={1}>
+        {label}
+      </Text>
+      {opens ? (
+        <Icon as={open ? ChevronDown : ChevronRight} size={12} color={color.textMicro} />
+      ) : null}
+    </>
+  )
   return (
-    <View testID="thought-row" accessible accessibilityLabel={THOUGHT_LABEL} style={styles.row}>
-      <Text style={styles.thought}>{THOUGHT_LABEL}</Text>
+    <View testID="thought-row">
+      {opens ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`${open ? 'Collapse' : 'Expand'} thinking: ${label}`}
+          accessibilityState={{ expanded: open }}
+          aria-expanded={open}
+          onPress={toggle}
+          style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+        >
+          {face}
+        </PressableScale>
+      ) : (
+        <View accessible accessibilityLabel={label} style={styles.row}>
+          {face}
+        </View>
+      )}
+      {open ? <ThoughtText text={item.text} summary={summary} /> : null}
+    </View>
+  )
+})
+
+function ThoughtText({ text, summary }: { text: string; summary: boolean }) {
+  const [copied, setCopied] = useState(false)
+  const ack = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (ack.current) clearTimeout(ack.current)
+    },
+    [],
+  )
+  const copy = useCallback(() => {
+    void Clipboard.setStringAsync(text.trim()).then(() => {
+      setCopied(true)
+      if (ack.current) clearTimeout(ack.current)
+      ack.current = setTimeout(() => setCopied(false), COPY_ACK_MS)
+    })
+  }, [text])
+  return (
+    <View testID="thought-text" style={styles.thoughtBody}>
+      <View style={styles.thoughtHead}>
+        {summary ? <Text style={styles.thoughtKind}>{THOUGHT_SUMMARY_LABEL}</Text> : null}
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={copied ? 'Thinking copied' : 'Copy thinking'}
+          onPress={copy}
+          style={styles.thoughtCopy}
+        >
+          <Icon as={copied ? Check : Copy} size={13} color={color.textMicro} />
+        </PressableScale>
+      </View>
+      <Text style={styles.thoughtText}>{text.trim()}</Text>
     </View>
   )
 }
@@ -135,5 +246,23 @@ const styles = StyleSheet.create({
     borderRadius: radius.control,
   },
   showAllText: { ...sans(500), color: color.textDim, fontSize: 13 },
-  thought: { ...sans(400), color: color.textDim, fontSize: 13, marginLeft: 22 },
+  thought: { ...sans(400), color: color.textDim, fontSize: 13, flexShrink: 1 },
+  thoughtBody: {
+    marginLeft: 6,
+    paddingLeft: 15,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: color.hairline,
+    marginBottom: space.xs,
+  },
+  thoughtHead: { flexDirection: 'row', alignItems: 'center', minHeight: 28, gap: space.sm },
+  thoughtKind: { ...sans(500), color: color.textMicro, fontSize: 12 },
+  thoughtCopy: {
+    marginLeft: 'auto',
+    minWidth: 32,
+    minHeight: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.control,
+  },
+  thoughtText: { ...sans(400), color: color.textDim, fontSize: 14, lineHeight: 20 },
 })

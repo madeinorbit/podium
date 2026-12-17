@@ -1,11 +1,18 @@
+import { noThinkingNote } from '@podium/client-core/agent-models'
 import {
   type ConversationRetract,
   conversationBubblePosition,
+  ThoughtDisclosure,
   type TranscriptActivityRun,
   type TranscriptLog,
   type TurnPreviewMember,
 } from '@podium/client-core/conversation'
-import { useActivityDisclosure, useMailBody } from '@podium/client-core/react'
+import {
+  type ThoughtHost,
+  ThoughtHostContext,
+  useActivityDisclosure,
+  useMailBody,
+} from '@podium/client-core/react'
 import { dayKey, dayMarksByPosition } from '@podium/client-core/transcript-time'
 import {
   activitySingletonDisplay,
@@ -893,6 +900,7 @@ const WorkRunChildRow = observer(function WorkRunChildRow({
   transcript,
   sourceIds,
   highlighted,
+  found = false,
   dimmed,
   onRefPress,
   mailReply,
@@ -905,6 +913,8 @@ const WorkRunChildRow = observer(function WorkRunChildRow({
   transcript?: Pick<TranscriptLog, 'ids' | 'byId' | 'items'>
   sourceIds?: readonly string[]
   highlighted: boolean
+  /** Find's active match is this very child: a thought shows its text. */
+  found?: boolean
   dimmed: boolean
   onRefPress?: (ref: string) => void
   mailReply?: MailReply
@@ -946,7 +956,7 @@ const WorkRunChildRow = observer(function WorkRunChildRow({
           onHold={onHold}
         />
       ) : (
-        <ToolCallRow block={block} />
+        <ToolCallRow block={block} forceOpen={found} />
       )}
     </View>
   )
@@ -1826,7 +1836,15 @@ export const TranscriptList = observer(function TranscriptList({
   hidePendingQuestion = false,
   findRequest = 0,
   pinRequest = 0,
+  thoughts,
+  agentKind,
 }: {
+  /** The conversation's opened thoughts (POD-9063): kept with the conversation
+   *  so a thought stays open across scrolling and chat switches. */
+  thoughts?: ThoughtDisclosure
+  /** The session's harness, for the one note a conversation without recorded
+   *  thinking opens with (POD-9063). */
+  agentKind?: string | null
   items?: TranscriptItem[]
   transcript?: Pick<TranscriptLog, 'ids' | 'byId' | 'items'>
   presentation?: MobileConversationPresentation
@@ -2103,6 +2121,17 @@ export const TranscriptList = observer(function TranscriptList({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a newly published first match can anchor the pending cursor after this viewport commits.
   useLayoutEffect(() => find?.anchor(), [find, matches])
   const listRef = useRef<TranscriptViewportHandle>(null)
+  // A thought opens below its line: hold the first visible row still and stop
+  // following the end before its text takes height (POD-9063).
+  const [ownThoughts] = useState(() => new ThoughtDisclosure())
+  const thinkingNote = useMemo(() => noThinkingNote(agentKind), [agentKind])
+  const thoughtHost = useMemo<ThoughtHost>(
+    () => ({
+      thoughts: thoughts ?? ownThoughts,
+      beforeToggle: () => listRef.current?.retainPosition?.(),
+    }),
+    [thoughts, ownThoughts],
+  )
   const seenKeys = useRef<Set<string> | null>(null)
   const previousKeys = useRef<string[]>([])
   const seenSuffixKeys = useRef(new Set<string>())
@@ -2474,6 +2503,7 @@ export const TranscriptList = observer(function TranscriptList({
                 transcript={presentation ? undefined : transcript}
                 sourceIds={rowSources.get(entry.key)}
                 highlighted={search.activeRow === index}
+                found={entry.id === activeChildId}
                 dimmed={query.trim().length > 0 && !search.matchingRows.has(index)}
                 mailReply={mailReply}
                 onQuote={onQuote}
@@ -2522,6 +2552,13 @@ export const TranscriptList = observer(function TranscriptList({
             )
           return (
             <View>
+              {viewportIndex === 0 && !moreAbove && thinkingNote ? (
+                // Not a transcript row: one quiet line at the very start of a
+                // conversation whose harness records no thinking (POD-9063).
+                <Text testID="thinking-note" style={styles.thinkingNote}>
+                  {thinkingNote}
+                </Text>
+              ) : null}
               {placedPendingRows
                 .get(index)
                 ?.map((row, pendingIndex, pending) =>
@@ -2627,13 +2664,23 @@ export const TranscriptList = observer(function TranscriptList({
     </View>
   )
   return (
-    <WorkRunDisclosures key={transcriptId} identity={disclosureIdentity}>
-      {viewportContent}
-    </WorkRunDisclosures>
+    <ThoughtHostContext value={thoughtHost}>
+      <WorkRunDisclosures key={transcriptId} identity={disclosureIdentity}>
+        {viewportContent}
+      </WorkRunDisclosures>
+    </ThoughtHostContext>
   )
 })
 
 const styles = StyleSheet.create({
+  thinkingNote: {
+    ...sans(400),
+    color: color.textMicro,
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    marginBottom: space.md,
+  },
   listFrame: {
     flex: 1,
     minHeight: 0,

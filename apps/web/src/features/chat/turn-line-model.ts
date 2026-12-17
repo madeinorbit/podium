@@ -185,16 +185,23 @@ export class PresentedTurn {
         : /(?:s|x|ch|sh)$/.test(noun)
           ? `${noun}es`
           : `${noun}s`
+      // Thinking is counted in times, never as objects (POD-9063).
       const object =
-        noun === 'inbox'
-          ? `the inbox${count > 1 ? ` ${count} times` : ''}`
-          : `${count} ${count === 1 ? noun : plural}`
+        noun === 'thought'
+          ? count > 1
+            ? `${count} times`
+            : ''
+          : noun === 'inbox'
+            ? `the inbox${count > 1 ? ` ${count} times` : ''}`
+            : `${count} ${count === 1 ? noun : plural}`
       const objects = verbs.get(verb) ?? []
       objects.push(object)
       verbs.set(verb, objects)
     }
     const clauses = [...verbs].flatMap(([verb, objects]) =>
-      objects.map((object, index) => (index === 0 ? `${verb.toLowerCase()} ${object}` : object)),
+      objects.map((object, index) =>
+        index === 0 ? `${verb.toLowerCase()}${object ? ` ${object}` : ''}` : object,
+      ),
     )
     return joinCounts(clauses)
   }

@@ -915,6 +915,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
                 transcript={transcript}
                 presentation={model.presentation}
                 preview={model}
+                thoughts={model.thoughts}
+                agentKind={session.agentKind}
                 transcriptQuestion={transcriptQuestion}
                 live={session.status === 'live'}
                 assetContext={assetContext}

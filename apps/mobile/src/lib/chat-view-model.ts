@@ -104,6 +104,11 @@ export class MobileChatViewModel {
   @lazy get hasPreviewText() {
     return this.service.hasPreviewText
   }
+  /** The warm service's opened thoughts (POD-9063): the reader's choice
+   *  outlives this view, so a chat switch and back finds them as left. */
+  get thoughts() {
+    return this.service.thoughts
+  }
   markRendered(): void {
     this.service.transcript.markRendered()
   }

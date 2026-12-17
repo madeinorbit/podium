@@ -526,8 +526,18 @@ export function StretchMember({
   forceOpen: boolean
   ordinary?: boolean
 }) {
-  // Recorded thinking sits among the calls as one plain line (POD-9052).
-  if (isThoughtBlock(block)) return <ThoughtLine />
+  // Recorded thinking sits among the calls as one quiet line that opens
+  // (POD-9052, POD-9063).
+  if (isThoughtBlock(block))
+    return (
+      <ThoughtLine
+        block={block}
+        forceOpen={forceOpen}
+        sessionId={toolProps.sessionId}
+        cwd={toolProps.cwd}
+        openFile={toolProps.openFile}
+      />
+    )
   const display = activitySingletonDisplay(block)
   if (display.kind === 'received-notes')
     return (

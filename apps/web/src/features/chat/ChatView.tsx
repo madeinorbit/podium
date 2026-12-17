@@ -1,4 +1,5 @@
 import { isSwitchTraced, markSwitch } from '@podium/client-core/perf'
+import { type ThoughtHost, ThoughtHostContext } from '@podium/client-core/react'
 import {
   issueClosedPlaceholder,
   principalShortName,
@@ -10,7 +11,7 @@ import { useVoiceInput } from '@podium/terminal-client-react'
 import { ArrowDownToLine } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { JSX, MutableRefObject, RefObject } from 'react'
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { TranscriptFeedBoundary } from '@/features/chat/TranscriptFeedBoundary'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { lazy } from '@/lib/lazy-surface'
@@ -516,53 +517,61 @@ const ConversationTranscript = observer(function ConversationTranscript({
   outcome: SessionIssueOutcome | null
   resumeTimedOut: boolean
 }) {
+  // A thought's open state lives on the conversation, and opening one stops
+  // following the end so its text grows below a line that stays put (POD-9063).
+  const thoughtHost = useMemo<ThoughtHost>(
+    () => ({ thoughts: chat.conversation.thoughts, beforeToggle: chat.scroll.releaseFollow }),
+    [chat.conversation.thoughts, chat.scroll.releaseFollow],
+  )
   return (
-    <TranscriptFeedBoundary
-      chat={chat}
-      resumeTimedOut={resumeTimedOut}
-      setScrollerRef={chat.scroll.setScrollerRef}
-      setContentRef={chat.scroll.setContentRef}
-      onScroll={chat.scroll.onScroll}
-      onPointerUp={chat.scroll.onPointerUp}
-      compact={chat.view.compact}
-      phase={chat.view.phase}
-      rows={chat.view.rowsToRender}
-      blockCount={chat.view.presentation.blockCount}
-      markdownHtml={chat.view.presentation.markdownHtml}
-      search={chat.view.presentation.search}
-      revealedRow={chat.revealedRow}
-      moreAbove={chat.view.moreAbove}
-      loadingOlder={chat.view.loadingOlder}
-      loadOlder={chat.scroll.loadOlder}
-      sessionId={sessionId}
-      cwd={chat.view.cwd}
-      session={chat.view.session}
-      httpOrigin={chat.httpOrigin}
-      openFile={chat.openFile}
-      onOpenImage={chat.setLightbox}
-      onAnswerAsk={chat.answerAsk}
-      answerInteractionId={chat.view.question?.id}
-      livePendingAskIndex={chat.view.livePendingAskIndex}
-      pendingAskBlock={chat.view.pendingAskBlock}
-      lastAnswerBlockIndex={chat.view.presentation.lastAnswer.blockIndex}
-      // Every conversation folds context blocks (POD-7777).
-      collapseContext
-      stickyEnabled={chat.view.stickyEnabled}
-      isOperatorPromptRow={chat.view.isOperatorPromptRow}
-      onRetryPending={chat.retryPending}
-      onDiscardPending={chat.discardPending}
-      onSendAgain={chat.sendAgain}
-      onRetractQueued={chat.retractQueuedMessage}
-      offlineMachineName={chat.view.offlineMachineName}
-      presenceOfflineMachineName={chat.view.presenceOfflineMachineName}
-      attribution={chat.view.attribution}
-      expandRuns={false}
-      // Per-message Quote (POD-376): the feed builds the blockquote, the
-      // shell owns the draft. Appended rather than replacing, so quoting
-      // twice — or quoting into a half-written reply — never eats text.
-      onQuote={onQuote}
-      outcome={outcome}
-    />
+    <ThoughtHostContext value={thoughtHost}>
+      <TranscriptFeedBoundary
+        chat={chat}
+        resumeTimedOut={resumeTimedOut}
+        setScrollerRef={chat.scroll.setScrollerRef}
+        setContentRef={chat.scroll.setContentRef}
+        onScroll={chat.scroll.onScroll}
+        onPointerUp={chat.scroll.onPointerUp}
+        compact={chat.view.compact}
+        phase={chat.view.phase}
+        rows={chat.view.rowsToRender}
+        blockCount={chat.view.presentation.blockCount}
+        markdownHtml={chat.view.presentation.markdownHtml}
+        search={chat.view.presentation.search}
+        revealedRow={chat.revealedRow}
+        moreAbove={chat.view.moreAbove}
+        loadingOlder={chat.view.loadingOlder}
+        loadOlder={chat.scroll.loadOlder}
+        sessionId={sessionId}
+        cwd={chat.view.cwd}
+        session={chat.view.session}
+        httpOrigin={chat.httpOrigin}
+        openFile={chat.openFile}
+        onOpenImage={chat.setLightbox}
+        onAnswerAsk={chat.answerAsk}
+        answerInteractionId={chat.view.question?.id}
+        livePendingAskIndex={chat.view.livePendingAskIndex}
+        pendingAskBlock={chat.view.pendingAskBlock}
+        lastAnswerBlockIndex={chat.view.presentation.lastAnswer.blockIndex}
+        // Every conversation folds context blocks (POD-7777).
+        collapseContext
+        stickyEnabled={chat.view.stickyEnabled}
+        isOperatorPromptRow={chat.view.isOperatorPromptRow}
+        onRetryPending={chat.retryPending}
+        onDiscardPending={chat.discardPending}
+        onSendAgain={chat.sendAgain}
+        onRetractQueued={chat.retractQueuedMessage}
+        offlineMachineName={chat.view.offlineMachineName}
+        presenceOfflineMachineName={chat.view.presenceOfflineMachineName}
+        attribution={chat.view.attribution}
+        expandRuns={false}
+        // Per-message Quote (POD-376): the feed builds the blockquote, the
+        // shell owns the draft. Appended rather than replacing, so quoting
+        // twice — or quoting into a half-written reply — never eats text.
+        onQuote={onQuote}
+        outcome={outcome}
+      />
+    </ThoughtHostContext>
   )
 })
 

@@ -13,6 +13,7 @@ import {
   type ConversationFrameSchedulerOptions,
 } from './frame-scheduler'
 import { Sends, type SendsOptions } from './sends'
+import { ThoughtDisclosure } from './thought-disclosure'
 import { TranscriptGraph } from './transcript-graph'
 import { type TranscriptChange, TranscriptLog, type TranscriptLogOptions } from './transcript-log'
 import { type TurnPreview, TurnPreviewHandover } from './turn-preview'
@@ -69,6 +70,9 @@ export class ConversationService {
   readonly transcript: TranscriptLog
   readonly graph: TranscriptGraph
   readonly sends: Sends
+  /** Which finished thoughts this reader opened (POD-9063): kept with the
+   *  conversation so it survives scrolling away and a chat switch; never synced. */
+  readonly thoughts = new ThoughtDisclosure()
   @observableRef accessor preview: TurnPreview | null = null
   @observable accessor turnError: string | null = null
   /** The failure this view already dismissed by sending or clearing: its time. */

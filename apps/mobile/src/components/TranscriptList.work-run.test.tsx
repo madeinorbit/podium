@@ -1,4 +1,4 @@
-import { TranscriptGraph } from '@podium/client-core/conversation'
+import { ThoughtDisclosure, TranscriptGraph } from '@podium/client-core/conversation'
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { autorun, observable, runInAction } from 'mobx'
@@ -468,5 +468,124 @@ it("shows the agent's recorded thinking as one line 'Thought' inside the work ru
   expect(line.textContent).toBe('Thought')
   expect(screen.queryByText('THE-HIDDEN-REASONING')).toBeNull()
   expect(screen.getByText('Fixed.')).toBeTruthy()
+  graph.dispose()
+})
+
+function thoughtTurn() {
+  const items: TranscriptItem[] = [
+    { id: 'ask', role: 'user', text: 'fix the guard' },
+    {
+      id: 'thought',
+      role: 'thinking',
+      text: 'the ONLYINTHINKING branch is dead',
+      ts: '2026-12-17T10:00:00.000Z',
+      thinking: { visibility: 'full', endTs: '2026-12-17T10:00:12.000Z' },
+    },
+    { id: 'call', role: 'tool', text: '', toolName: 'Bash', toolUseId: 'use', toolInput: 'ls' },
+    { id: 'answer', role: 'assistant', text: 'Fixed.', answer: true },
+  ]
+  const graph = new TranscriptGraph(items)
+  const rank = new Map(items.map((item, at) => [item.id, at]))
+  const presentation = new MobileConversationPresentation(
+    graph,
+    shapeMobileChatRow,
+    (id) => rank.get(id) ?? -1,
+  )
+  return { graph, presentation, find: new MobileTranscriptSearch(presentation) }
+}
+
+it('opens a thought below its line, holding the first visible row still first (POD-9063)', () => {
+  const { graph, presentation } = thoughtTurn()
+  const thoughts = new ThoughtDisclosure()
+  const order: string[] = []
+  viewport.retain.mockImplementation(() => order.push('retain'))
+  const toggle = vi.spyOn(thoughts, 'toggle').mockImplementation(function (
+    this: ThoughtDisclosure,
+    id,
+  ) {
+    order.push('toggle')
+    this.setOpen(id, !this.isOpen(id))
+  })
+  const view = (
+    <TranscriptList
+      presentation={presentation}
+      thoughts={thoughts}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />
+  )
+  render(view)
+  fireEvent.click(screen.getByLabelText(/^Expand work run:/))
+  order.length = 0
+  fireEvent.click(screen.getByLabelText('Expand thinking: Thought for 12s'))
+  expect(order).toEqual(['retain', 'toggle'])
+  expect(screen.getByTestId('thought-text').textContent).toContain('ONLYINTHINKING')
+  expect(toggle).toHaveBeenCalledWith('thought')
+  // The choice lives on the conversation: a new mount (scrolled away and back,
+  // or another chat and back) finds the thought still open.
+  cleanup()
+  render(view)
+  fireEvent.click(screen.getByLabelText(/^Expand work run:/))
+  expect(screen.getByTestId('thought-text')).toBeTruthy()
+  // Quoting or selecting the answer never takes the thinking: it is its own
+  // row, with no hold menu, and the answer's text is only the answer.
+  const answer = presentation.row(presentation.graph.rowIds.at(-1)!)
+  expect(answer?.item.text).toBe('Fixed.')
+  viewport.retain.mockReset()
+  graph.dispose()
+})
+
+it('finds a word only in thinking, counts it, and opens the run and the thought (POD-9063)', () => {
+  const { graph, presentation, find } = thoughtTurn()
+  render(
+    <TranscriptList
+      presentation={presentation}
+      find={find}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />,
+  )
+  expect(screen.queryByTestId('thought-row')).toBeNull()
+  act(() => find.setQuery('onlyinthinking'))
+  expect(find.search.total).toBe(1)
+  expect(find.activeId).toBe('thought')
+  // The fold opened and the found thought shows its text.
+  expect(screen.getByTestId('thought-row')).toBeTruthy()
+  expect(screen.getByTestId('thought-text').textContent).toContain('ONLYINTHINKING')
+  // Leaving find puts the line back the way the reader left it.
+  act(() => find.setQuery(''))
+  expect(screen.queryByTestId('thought-text')).toBeNull()
+  graph.dispose()
+})
+
+it('opens with one quiet note when the harness records no thinking (POD-9063)', () => {
+  const { graph, presentation } = thoughtTurn()
+  render(
+    <TranscriptList
+      presentation={presentation}
+      agentKind="cursor"
+      moreAbove={false}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />,
+  )
+  expect(screen.getAllByTestId('thinking-note').map((note) => note.textContent)).toEqual([
+    'Cursor does not record its thinking.',
+  ])
+  cleanup()
+  render(
+    <TranscriptList
+      presentation={presentation}
+      agentKind="claude-code"
+      moreAbove={false}
+      live={false}
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+    />,
+  )
+  expect(screen.queryByTestId('thinking-note')).toBeNull()
   graph.dispose()
 })

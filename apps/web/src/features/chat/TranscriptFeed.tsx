@@ -59,6 +59,7 @@ import { IssueOutcomeCard } from './IssueOutcomeCard'
 import { MetaGlyph } from './MetaGlyph'
 import type { MailReply } from './mail-reply'
 import { NarrowMessageActions, useNarrowMessageActions } from './message-actions-layout'
+import { ThinkingNote } from './ThinkingNote'
 import { ToolBatchView } from './ToolBatchView'
 import { TranscriptCold } from './TranscriptCold'
 import { TranscriptStandby } from './TranscriptStandby'
@@ -877,6 +878,8 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               )}
             </button>
           )}
+          {/* A harness that records no thinking says so once, at the start (POD-9063). */}
+          {blockCount > 0 && !moreAbove && <ThinkingNote agentKind={session?.agentKind} />}
           {feedRows.map(({ row, index }, pos) => (
             <TranscriptWindowRow
               key={windowKeys[pos]}
