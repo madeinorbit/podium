@@ -140,12 +140,9 @@ describe('thread items → transcript items', () => {
     /**
      * An unmapped arm costs an absent item. A guessed one puts a line in the
      * user's chat that misdescribes what the agent did, and a reader cannot tell
-     * the two apart afterwards. `reasoning` is skipped for the same reason the
-     * rollout mapper skips it: model-internal, not chat.
+     * the two apart afterwards. (`reasoning` is mapped since POD-9052, to a
+     * thought, as the rollout mapper maps it.)
      */
-    expect(
-      threadItemToItems({ type: 'reasoning', id: 'r1', summary: [], content: [] }, AT),
-    ).toEqual([])
     expect(threadItemToItems({ type: 'somethingCodexAddedLastWeek', id: 'x1' }, AT)).toEqual([])
   })
 })

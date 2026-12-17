@@ -83,8 +83,8 @@ describe('grokRecordToItems', () => {
         }),
       ),
     ).toEqual([])
+    // The agent's thinking is its own item (POD-9052), tested in thinking-capture.test.ts.
     for (const update of [
-      { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } },
       {
         sessionUpdate: 'hook_execution',
         event_name: 'user_prompt_submit',

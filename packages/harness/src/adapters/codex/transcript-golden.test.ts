@@ -36,20 +36,27 @@ describe('codexRecordToItems golden fixture', () => {
     expect(shape).toEqual([
       // line 6: event_msg user_message
       { role: 'user', tool: undefined },
+      // Each reasoning item is a thought with no text: these carry only
+      // encrypted content (POD-9052).
+      { role: 'thinking', tool: undefined },
       // line 8: function_call exec_command
       { role: 'tool', tool: 'Bash' },
       // line 9: function_call_output
       { role: 'tool', tool: undefined },
+      { role: 'thinking', tool: undefined },
       // line 12: function_call exec_command
       { role: 'tool', tool: 'Bash' },
       // line 13: function_call_output
       { role: 'tool', tool: undefined },
+      { role: 'thinking', tool: undefined },
       // line 17: response_item message role=assistant
       { role: 'assistant', tool: undefined },
+      { role: 'thinking', tool: undefined },
       // line 19: function_call update_plan
       { role: 'tool', tool: 'update_plan' },
       // line 20: function_call_output "Plan updated"
       { role: 'tool', tool: undefined },
+      { role: 'thinking', tool: undefined },
       // line 24: response_item message role=assistant
       { role: 'assistant', tool: undefined },
       // lines 25-28: parallel function_calls exec_command

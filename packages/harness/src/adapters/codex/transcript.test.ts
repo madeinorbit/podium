@@ -499,12 +499,27 @@ describe('codexRecordToItems', () => {
     expect(items[0]).toMatchObject({ role: 'tool', toolUseId: 'call_1', toolResult: 'total 0\n' })
   })
 
-  it('skips reasoning, session_meta, turn_context, and other event_msg', () => {
+  it('keeps reasoning as a thought without its encrypted content; skips session_meta, turn_context, other event_msg', () => {
+    // POD-9052: no summary and no content is a thought with no text.
     expect(
       codexRecordToItems(
-        env('response_item', { type: 'reasoning', encrypted_content: 'x', summary: [] }),
+        env('response_item', {
+          type: 'reasoning',
+          id: 'rs_1',
+          encrypted_content: 'x',
+          summary: [],
+        }),
       ),
-    ).toEqual([])
+    ).toEqual([
+      {
+        id: 'rs_1',
+        role: 'thinking',
+        text: '',
+        ts: '2026-06-16T16:11:00.000Z',
+        thinking: { visibility: 'redacted' },
+      },
+    ])
+    expect(codexRecordToItems(env('event_msg', { type: 'agent_reasoning', text: 'x' }))).toEqual([])
     expect(codexRecordToItems(env('session_meta', { id: 'u', cwd: '/x' }))).toEqual([])
     expect(codexRecordToItems(env('turn_context', {}))).toEqual([])
     expect(codexRecordToItems(env('event_msg', { type: 'task_started', turn_id: 't1' }))).toEqual(

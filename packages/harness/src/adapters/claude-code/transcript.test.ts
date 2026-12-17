@@ -581,7 +581,7 @@ describe('claudeRecordToItems — final answer vs intermediate narration', () =>
     expect(item?.answer).toBeUndefined()
   })
 
-  it('ignores thinking blocks (no text item from a thinking-only record)', () => {
+  it('keeps a thinking-only record as a thought, never as text or an answer (POD-9052)', () => {
     const rec = {
       type: 'assistant',
       uuid: 'a-think',
@@ -591,7 +591,9 @@ describe('claudeRecordToItems — final answer vs intermediate narration', () =>
         content: [{ type: 'thinking', thinking: 'hmm', signature: 'x' }],
       },
     }
-    expect(claudeRecordToItems(rec)).toEqual([])
+    expect(claudeRecordToItems(rec)).toEqual([
+      { id: 'a-think', role: 'thinking', text: 'hmm', thinking: { visibility: 'summary' } },
+    ])
   })
 })
 

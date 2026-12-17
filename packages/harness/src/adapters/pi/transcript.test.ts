@@ -44,6 +44,14 @@ describe('piRecordToItems', () => {
         }),
       ),
     ).toEqual([
+      // POD-9052: the thinking is its own item, first, never part of the text.
+      {
+        id: '57f31578:thinking:0',
+        role: 'thinking',
+        text: 'let me look',
+        thinking: { visibility: 'full' },
+        ts,
+      },
       { id: '57f31578', role: 'assistant', text: 'Listing first.', ts },
       {
         id: 'call_1',
