@@ -386,6 +386,7 @@
     "apps/server/src/modules/workflows/advance-receipts.test.ts": "Workflow advance receipts must be text Postgres stores: their NUL-joined key failed every advance with a mutation id there (POD-8664).",
     "apps/server/src/modules/workflows/multi-user.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/workflows/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/workspace-package/workspace-package.test.ts": "Round trips a workspace package between every pair of engines (POD-9039); on the Postgres leg it covers the SQLite→Postgres, Postgres→SQLite and Postgres→Postgres pairs and two workspaces imported into one Postgres database.",
     "apps/server/src/modules/workspace-purge/purge-job.test.ts": "The workspace purge (POD-8495) deletes a workspace's rows table by table on the shared database and must leave the other workspace whole on both store engines.",
     "apps/server/src/operator-routes.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/relay.archive-cascade.test.ts": "Issue archive cascades assert durable session rows, follower catch-up and machine park/free ordering on both engines.",
