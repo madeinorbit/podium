@@ -2471,7 +2471,7 @@ describe('agent drain via the runtime contract', () => {
     expect(h.setSessionDraft).not.toHaveBeenCalled()
   })
 
-  it("an agent's message whose target took no input for a day fails and tells the owner, without a draft", async () => {
+  it("an agent's message whose target took no input for the whole mail life fails and tells the owner, without a draft", async () => {
     vi.useFakeTimers()
     const h = harness()
     await h.inbox.queueText({
@@ -2482,7 +2482,9 @@ describe('agent drain via the runtime contract', () => {
       inputOrigin: 'mail',
       principal: agentPrincipal(),
     })
-    await vi.advanceTimersByTimeAsync(NOT_ACCEPTING_INPUT_RETRY_MS)
+    await vi.advanceTimersByTimeAsync(0)
+    // The clock only: the row was queued a whole mail life ago.
+    vi.setSystemTime(Date.now() + NOT_ACCEPTING_INPUT_RETRY_MS)
     await h.inbox.deliveryOutcome(SID, {
       rowId: 'msg_agent',
       outcome: 'failed',

@@ -37,7 +37,7 @@ import {
   type NotInConversationCause,
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
-import { asDelegationRef, type DelegationRef } from '@podium/protocol'
+import { asDelegationRef, type DelegationRef, MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
 import { sessionRunStatus } from '@podium/protocol/command-status'
 import type { MessageFailedCause, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
@@ -251,13 +251,14 @@ export interface InboxQueuePort {
 export const NOT_ACCEPTING_INPUT_WAIT = 'not-accepting-input'
 
 /**
- * HOW LONG A ROW NO PERSON SENT KEEPS TRYING AN AGENT THAT TAKES NO INPUT (POD-9032). Mail is
- * written to wait for the agent: an agent stopped on an error screen takes input again once
- * anything types into it, and a failure after one minute lost every message sent to it meanwhile.
- * After a day of tries the row fails as before, so an agent that never comes back does not hold a
- * message forever.
+ * HOW LONG A ROW NO PERSON SENT KEEPS TRYING AN AGENT THAT TAKES NO INPUT (POD-9032): the
+ * normal life of waiting mail, {@link MESSAGE_WAIT_TTL_MS}, and no attempt cap. Mail is written
+ * to wait for the agent: an agent stopped on an error screen takes input again once auto-continue
+ * or a person answers the error, however long that outage lasts, and a failure after one minute
+ * lost every message sent to it meanwhile. The message's own expiry covers only mail not handed
+ * on yet, so this bound is where a handed-on row to an agent that never comes back ends.
  */
-export const NOT_ACCEPTING_INPUT_RETRY_MS = 24 * 60 * 60 * 1000
+export const NOT_ACCEPTING_INPUT_RETRY_MS = MESSAGE_WAIT_TTL_MS
 
 /**
  * THE DELIVERY COMMANDS (POD-8062, `deliver-command.ts`): what hands a queued row to its
