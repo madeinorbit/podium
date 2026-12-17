@@ -79,8 +79,9 @@ describe('only the repository names a saved-reading table', () => {
   const root = join(__dirname, '..')
   /**
    * The files that may name the table: its schema, the install manifests, the repository,
-   * and the machine-id sentinel census, which names the table only to list its machine_id
-   * column (not to read or write a row).
+   * the machine-id sentinel census, which names the table only to list its machine_id
+   * column (not to read or write a row), and the workspace package's table rules, which name
+   * every workspace table to say how a package carries it (POD-9039).
    */
   const ALLOWED = new Set([
     'migrations/schema.ts',
@@ -90,6 +91,7 @@ describe('only the repository names a saved-reading table', () => {
     'store/retention.ts',
     'store/workspace-manifest.ts',
     'store/saved-readings.ts',
+    'modules/workspace-package/tables.ts',
   ])
   const files = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {

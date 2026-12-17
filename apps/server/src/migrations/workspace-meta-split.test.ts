@@ -58,8 +58,9 @@ const WORKSPACE_SECRETS_AT_SPLIT = keysOf(WORKSPACE_SECRET_KEYS).filter(
 // The workspace's update keys were install keys at the split; a later migration moved them
 // (POD-8192, workspace-update-keys.test.ts). At the split they stay in meta.
 const META_KEYS_MOVED_AFTER_SPLIT = ['updates.execution.v1', 'machines.fleet-channel.v1']
-// Hosted grant receipts did not exist at the split; a look-ahead sample stays unknown there.
-const META_KEYS_CREATED_AFTER_SPLIT = ['updates.hosted-grant.v1:example']
+// Hosted grant receipts and an import's progress row (POD-9039) did not exist at the split; a
+// look-ahead sample stays unknown there.
+const META_KEYS_CREATED_AFTER_SPLIT = ['updates.hosted-grant.v1:example', 'workspace_import.v1']
 const WORKSPACE_META_AT_SPLIT = keysOf(WORKSPACE_META_KEYS).filter(
   (key) =>
     !META_KEYS_MOVED_AFTER_SPLIT.includes(key) && !META_KEYS_CREATED_AFTER_SPLIT.includes(key),
