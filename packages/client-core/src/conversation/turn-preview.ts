@@ -69,7 +69,7 @@ export class TurnPreviewHandover {
   }
 
   /** The window was rebuilt: its identities are computed again, once. */
-  resetWindow(items: readonly TranscriptItem[]): void {
+  resetWindow(items: Iterable<TranscriptItem>): void {
     this.finished.clear()
     for (const item of items) this.finished.add(this.identityOf(item))
     this.settle()
