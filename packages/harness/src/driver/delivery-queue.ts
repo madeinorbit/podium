@@ -237,6 +237,7 @@ export function withDeliveryQueue(
     harnessRef?: HarnessRef,
   ) {
     if (finished.has(id)) return
+    if (outcome !== 'failed' || cause !== 'not-accepting-input') ceilingLogged.delete(id)
     const named = outcome === 'delivered' ? (transcriptItem ?? namedEarly.get(id)) : undefined
     const ids = mergeHarnessRefs(idsOf.get(id), harnessRef)
     namedEarly.delete(id)
@@ -379,13 +380,17 @@ export function withDeliveryQueue(
    * it, so the next "not accepting input" names its own cause instead of leaving it to inference.
    */
   function logCeiling(id: string, why: 'stuck' | 'not-running', phase: string | undefined): void {
+    // A row handed over again hits the ceiling once a minute while its agent stays stopped:
+    // the first hit is a warning, the repeats are debug.
+    const first = !ceilingLogged.has(id)
+    ceilingLogged.add(id)
     let readings: Record<string, unknown> = {}
     try {
       readings = readiness?.() ?? {}
     } catch {
       // A reading that throws says nothing more; the failure itself is still logged.
     }
-    log.warn('a queued row hit the stuck ceiling', {
+    log[first ? 'warn' : 'debug']('a queued row hit the stuck ceiling', {
       sessionId: handle.binding?.sessionId,
       rowId: id,
       why,
@@ -396,6 +401,8 @@ export function withDeliveryQueue(
       ...readings,
     })
   }
+  /** Rows whose ceiling hit was said at warn already; forgotten when the row ends otherwise. */
+  const ceilingLogged = new Set<string>()
   async function drain() {
     if (draining) return
     draining = true

@@ -2277,7 +2277,11 @@ describe('a row handed over again after the agent took no input (POD-9032)', () 
 
   it('logs the state read and the driver readings when a row hits the ceiling', async () => {
     const records: LogRecord[] = []
-    const restore = addSink({ name: 'pod-9032-ceiling', write: (record) => records.push(record) })
+    const restore = addSink({
+      name: 'pod-9032-ceiling',
+      minLevel: 'trace',
+      write: (record) => records.push(record),
+    })
     try {
       const f = fixture()
       await f.handle.send({ rowId: 'mail-4', text: 'x' }, options)
@@ -2294,6 +2298,11 @@ describe('a row handed over again after the agent took no input (POD-9032)', () 
         live: true,
         liveAtMs: 5,
       })
+      // Handed over again and stuck again: said once more, at debug only.
+      await f.handle.send({ rowId: 'mail-4', text: 'x', deliveryRecovery: true }, options)
+      await vi.advanceTimersByTimeAsync(60_400)
+      const lines = records.filter((record) => record.msg === 'a queued row hit the stuck ceiling')
+      expect(lines.map((record) => record.level)).toEqual(['warn', 'debug'])
     } finally {
       restore()
     }
