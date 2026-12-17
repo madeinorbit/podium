@@ -120,6 +120,11 @@ async function sourceWorkspace(): Promise<{
   for (const [key, bytes] of Object.entries(FILES)) {
     await files.forWorkspace(SOURCE).put(blobKey(key), bytes)
   }
+  // A sealed secret makes the workspace's vault data key.
+  await store.vault.seal(
+    { credentialId: 'credential-1', type: 'anthropic.api-key', version: 1 },
+    Buffer.from('FAKE-secret'),
+  )
   const workspace = await store.database.workspace(SOURCE)
   const dataKey = workspace.vault.exportDataKey()
   if (dataKey === null) throw new Error('the source has no vault key')
