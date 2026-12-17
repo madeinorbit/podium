@@ -184,18 +184,15 @@ function list(chat: PhoneConversation) {
   )
 }
 
-/** Markdown bodies on screen: a handed-over preview row is hidden until it leaves. */
-const shownBodies = () =>
-  [...document.querySelectorAll('[data-markdown]')].filter(
-    (node) => !node.closest('[data-testid="transcript-preview-leaving"]'),
-  )
-/** How many shown markdown bodies carry exactly this text. */
-const drawn = (text: string) => shownBodies().filter((node) => node.textContent === text).length
+/** How many drawn markdown bodies carry exactly this text. */
+const drawn = (text: string) =>
+  [...document.querySelectorAll('[data-markdown]')].filter((node) => node.textContent === text)
+    .length
 
 /** Every sentence fragment of the answer must be on screen at most once. */
 function expectOnce(text: string) {
   expect(drawn(text)).toBe(1)
-  const bodies = shownBodies().map((node) => node.textContent)
+  const bodies = [...document.querySelectorAll('[data-markdown]')].map((node) => node.textContent)
   expect(bodies.filter((body) => body?.includes(text.slice(0, 12)))).toHaveLength(1)
 }
 
@@ -225,14 +222,6 @@ describe('phone streamed answer', () => {
       chat.deliver([say('reply', ANSWER)])
       expectOnce(ANSWER)
       expect(screen.queryByTestId('transcript-preview-text')).toBeNull()
-      // The streamed row hides in the hand-over frame and leaves in the next,
-      // so that frame does not also take it apart.
-      expect(screen.getByTestId('transcript-preview-leaving').getAttribute('aria-hidden')).toBe(
-        'true',
-      )
-      act(() => vi.advanceTimersByTime(32))
-      expect(screen.queryByTestId('transcript-preview-leaving')).toBeNull()
-      expectOnce(ANSWER)
 
       // The terminal frame afterwards draws nothing again.
       chat.frame([], { done: true })
