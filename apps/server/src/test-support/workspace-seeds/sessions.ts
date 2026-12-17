@@ -178,6 +178,19 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     }),
   )
   await store.sessions.softDeleteForIssue(scope, [sid(4)], iss(2), at)
+  // Stored conversation items (POD-9053): the same session and keys in both workspaces, a
+  // different number of items.
+  await store.transact(
+    async () =>
+      await store.chatItems.append(
+        sid(1),
+        Array.from({ length: tag === 'a' ? 1 : 2 }, (_, n) => ({
+          id: `chat-${n}`,
+          role: 'assistant' as const,
+          text: `${tag} item ${n}`,
+        })),
+      ),
+  )
 
   await store.sessions.addPin(ALICE, 'panel', sid(1), at)
   await store.sessions.addPin(ALICE, 'panel', only(tag), at)
