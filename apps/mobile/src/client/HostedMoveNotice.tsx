@@ -88,6 +88,7 @@ export function PhoneMoveText({
   const [text, setText] = useState<MoveText>()
   useEffect(() => {
     let live = true
+    setText(undefined)
     void mobileMetadataStorage()
       .getItem(key)
       .then((raw) => {
@@ -99,7 +100,13 @@ export function PhoneMoveText({
       live = false
     }
   }, [key, workspaceId, memberId])
-  if (!text || (!text.drafts.length && !text.queued.length)) return null
+  if (
+    !text ||
+    text.memberId !== memberId ||
+    text.workspaceId !== workspaceId ||
+    (!text.drafts.length && !text.queued.length)
+  )
+    return null
   return (
     <ScrollView
       style={{

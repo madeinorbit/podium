@@ -123,7 +123,7 @@ for (const surface of ['web', 'desktop']) {
           text,
         )
         await act(async () => confirm(true))
-        expect(signIn).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(signIn).toHaveBeenCalledTimes(1))
       } else {
         fireEvent.click(screen.getByRole('link'))
         const target = new URL(String(openTab.mock.calls[0]?.[0]))

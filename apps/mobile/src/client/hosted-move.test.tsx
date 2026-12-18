@@ -4,6 +4,7 @@ import {
   preflightServer,
   singleServerProfile,
 } from '@podium/client-core/accounts'
+import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { HostedMoveNotice, PhoneMoveText } from './HostedMoveNotice'
@@ -109,4 +110,23 @@ it('phone confirms once, replaces its saved sign-in and offers text only to the 
   await screen.findByText('Draft to keep')
   expect(screen.getByText('Queued text')).toBeTruthy()
   expect(request).toHaveBeenCalledTimes(2)
+})
+
+it('accepts a redeemed hosted selector on the phone without guessing a workspace from /version', async () => {
+  vi.stubGlobal('fetch', async (input: string) =>
+    new URL(input).pathname === '/version'
+      ? Response.json({
+          instanceId: 'cloud',
+          wireVersion: CLIENT_WIRE_VERSION,
+          minSupportedVersion: CLIENT_WIRE_VERSION,
+        })
+      : Response.json({ error: 'workspace_not_found' }, { status: 404 }),
+  )
+  expect(await preflightServer(movedTo, workspaceId, { native: true })).toMatchObject({
+    ok: false,
+    kind: 'workspace-mismatch',
+  })
+  expect(
+    await preflightServer(movedTo, workspaceId, { native: true, hostedHandoff: true }),
+  ).toMatchObject({ ok: true, workspaceId, mode: 'protected' })
 })

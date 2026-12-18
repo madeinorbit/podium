@@ -27,6 +27,8 @@ export interface PreflightPolicy {
   native: boolean
   allowDevelopmentLan?: boolean
   savedProfile?: ServerProfile
+  /** Native hosted sign-in returns an origin-bound workspace selector. */
+  hostedHandoff?: boolean
 }
 
 export interface PairingCrypto {
@@ -329,18 +331,19 @@ export async function preflightServer(
       typeof version.workspaceId === 'string' && version.workspaceId.length > 0
         ? version.workspaceId
         : undefined
-    // Hosted /version describes the process. Only a previously verified native
-    // profile on this exact HTTPS origin can supply an absent workspace selector.
+    // Hosted /version describes the process. Use the workspace selector from a
+    // redeemed native sign-in or a profile already verified on this exact origin.
     const saved = policy.savedProfile
     const verifiedHosted =
       policy.native &&
       origin.startsWith('https://') &&
-      saved?.mode === 'protected' &&
-      saved.httpOrigin === origin &&
-      !!saved.instanceId &&
-      saved.instanceId === version.instanceId &&
       !!workspaceId &&
-      saved.workspaceId === workspaceId
+      (policy.hostedHandoff === true ||
+        (saved?.mode === 'protected' &&
+          saved.httpOrigin === origin &&
+          !!saved.instanceId &&
+          saved.instanceId === version.instanceId &&
+          saved.workspaceId === workspaceId))
     const selectedWorkspaceId =
       verifiedHosted && version.workspaceId === undefined ? workspaceId : advertisedWorkspaceId
     if (workspaceId && selectedWorkspaceId !== workspaceId) {

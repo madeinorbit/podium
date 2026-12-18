@@ -907,6 +907,24 @@ describe('feed delivery through the assembled sink (POD-1241)', () => {
 // Every case below therefore asserts on the SECOND principal, not the first.
 
 describe('local persistence is per-principal on mobile (doc §3.2)', () => {
+  it('a hosted move erases the old feed and starts the same member with no cursor', async () => {
+    const file = freshDatabaseFile()
+    const storage = deviceStorage({})
+    const principal = JSON.stringify(['source-installation', 'member'])
+    const old = await open({ file, storage, principal })
+    seedIssue(old.store, principal, { id: 'old', title: 'Cached issue' })
+    await old.store.settled()
+    expect(old.replica.getCursor()).toBe(1)
+    await old.erase()
+    await old.dispose()
+    for (const id of [JSON.stringify(['ws_cloud', 'member']), principal]) {
+      const current = await open({ file, storage, principal: id })
+      expect(current.replica.getCursor()).toBeNull()
+      expect(current.replica.rows('issueProjections')).toEqual([])
+      await current.dispose()
+    }
+  })
+
   it("a user switch in a live process never adopts the previous principal's rows or cursor", async () => {
     const file = freshDatabaseFile()
     const device = deviceStorage({})

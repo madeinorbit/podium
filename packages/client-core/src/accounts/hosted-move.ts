@@ -15,10 +15,15 @@ export function readHostedMove(
   body: unknown,
 ): HostedMove | undefined {
   if (response.status !== 410 || response.redirected || !response.url) return
-  const source = new URL(origin)
+  let source: URL
+  try {
+    source = new URL(origin)
+    if (new URL(response.url).origin !== origin) return
+  } catch {
+    return
+  }
   if (
     source.origin !== origin ||
-    new URL(response.url).origin !== origin ||
     (source.protocol !== 'https:' &&
       !(
         source.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(source.hostname)
@@ -35,7 +40,12 @@ export function readHostedMove(
     !/^[\w-]{1,128}$/.test(workspaceId)
   )
     return
-  const target = new URL(movedTo)
+  let target: URL
+  try {
+    target = new URL(movedTo)
+  } catch {
+    return
+  }
   if (target.protocol !== 'https:' || target.origin !== movedTo) return
   return { source: origin, movedTo, workspaceId }
 }

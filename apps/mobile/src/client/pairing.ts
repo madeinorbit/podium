@@ -16,11 +16,13 @@ export function preflightServer(
   httpOrigin: string,
   workspaceId?: string,
   savedProfile?: PreflightPolicy['savedProfile'],
+  hostedHandoff = false,
 ) {
   return startupTiming.measure('profile.preflight', () =>
     preflight(httpOrigin, workspaceId, {
       native: Platform.OS !== 'web',
       savedProfile,
+      hostedHandoff,
       allowDevelopmentLan:
         (typeof __DEV__ !== 'undefined' && __DEV__) ||
         process.env.EXPO_PUBLIC_ALLOW_CLEARTEXT === '1',

@@ -474,7 +474,9 @@ fn retarget_existing_window(
 ) -> Result<(), String> {
     // The local daemon has moved. The signed-in page waits for its own
     // notice and confirmation, with no machine-transfer cookie handoff.
-    if bootstrap::cloud_move::pending_desktop_source().is_some() {return Ok(())}
+    if bootstrap::cloud_move::pending_desktop_source().is_some() {
+        return Ok(());
+    }
     match retarget_session_cookie(app, source_url, server_url)? {
         true => {
             log::info!("copied the device sign-in cookie in memory for the transferred origin")
@@ -586,6 +588,10 @@ fn spawn_local_document_watchdog(
             // Keep the persisted build stamp current while the server is up, so the stale
             // guard on a later baked boot grades against the right build.
             polls_since_stamp = polls_since_stamp.saturating_add(1);
+            if !healthy && bootstrap::cloud_move::pending_desktop_source().is_some() {
+                // A retired origin serves a 410 notice. Keep it on screen for confirmation.
+                return;
+            }
             if healthy && polls_since_stamp >= LOCAL_BUILD_STAMP_REFRESH_POLLS {
                 polls_since_stamp = 0;
                 bootstrap::record_local_build_stamp(port);
@@ -1531,7 +1537,7 @@ fn remote_server_answers(server_url: &str) -> bool {
         else {
             return false;
         };
-        matches!(client.get(health).send().await, Ok(response) if response.status().is_success() || response.status()==reqwest::StatusCode::GONE)
+        matches!(client.get(health).send().await, Ok(response) if response.status().is_success() || response.status() == reqwest::StatusCode::GONE)
     })
 }
 
@@ -1817,11 +1823,11 @@ fn main() {
                 log::error!("could not initialize desktop update channel: {error}");
                 error
             })?;
-            let pending_source=bootstrap::cloud_move::pending_desktop_source();
+            let pending_source = bootstrap::cloud_move::pending_desktop_source();
             let action = bootstrap::resolve_launch(
                 cfg.mode.as_deref(),
                 pending_source.as_deref().or(cfg.server_url.as_deref()),
-                if pending_source.is_some(){ None }else{cfg.ui_url.as_deref()},
+                if pending_source.is_some() { None } else { cfg.ui_url.as_deref() },
             );
             log::info!("launch action: {action:?}");
             // Reject an insecure configured server before starting a daemon, loading its page, or

@@ -22,11 +22,17 @@ const received = 'podium.move-received'
 // Transfer only to the window opened by the link and only at the advertised
 // destination. No text goes into a URL, a request, or the sign-in flow.
 export function receiveBrowserMove() {
-  if (location.hash !== '#podium-move' || !window.opener) return
+  const source = new URLSearchParams(location.hash.slice(1)).get('podium-move')
+  if (!source || !window.opener) return
+  try {
+    if (new URL(source).origin !== source || source === 'null') return
+  } catch {
+    return
+  }
   const opener: Window = window.opener
   history.replaceState(null, '', location.pathname + location.search)
   const receive = (event: MessageEvent) => {
-    if (event.source !== opener || event.data?.type !== key) return
+    if (event.source !== opener || event.origin !== source || event.data?.type !== key) return
     window.removeEventListener('message', receive)
     sessionStorage.setItem(key, JSON.stringify(event.data.text))
     opener.postMessage(received, event.origin)
@@ -35,14 +41,14 @@ export function receiveBrowserMove() {
   }
   window.addEventListener('message', receive)
   // This is a fixed ready signal, never an identity or any content.
-  opener.postMessage(ready, '*')
+  opener.postMessage(ready, source)
 }
 
 export function followBrowserMove(move: WebMove) {
   const { movedTo, workspaceId } = move.notice
   const target = new URL(movedTo === origins.api ? origins.app : movedTo)
   target.searchParams.set('workspaceId', workspaceId)
-  target.hash = 'podium-move'
+  target.hash = 'podium-move=' + encodeURIComponent(move.notice.source)
   const child = window.open(target.href, '_blank')
   if (!child) throw new Error('Allow the new tab and try again.')
   return new Promise<void>((resolve, reject) => {
@@ -54,10 +60,14 @@ export function followBrowserMove(move: WebMove) {
       stop()
       reject(new Error('Could not open Podium Cloud.'))
     }, 30000)
+    let sent = false
     const answer = (event: MessageEvent) => {
       if (event.source !== child || event.origin !== target.origin) return
-      if (event.data === ready) child.postMessage({ type: key, text: move.text }, target.origin)
-      if (event.data === received) {
+      if (event.data === ready && !sent) {
+        sent = true
+        child.postMessage({ type: key, text: move.text }, target.origin)
+      }
+      if (sent && event.data === received) {
         stop()
         move.erase().then(resolve, reject)
       }
@@ -211,7 +221,8 @@ export function SavedMoveText({ principal }: { principal: ClientPrincipal }) {
       window.removeEventListener(received, read)
     }
   }, [principal])
-  if (!text || !(text.drafts.length + text.queued.length)) return null
+  if (!text || !moveTextFor(text, principal) || !(text.drafts.length + text.queued.length))
+    return null
   return (
     <aside
       role="dialog"

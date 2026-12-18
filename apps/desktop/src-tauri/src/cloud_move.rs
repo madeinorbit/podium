@@ -28,9 +28,6 @@ fn source_of(config: &Value) -> Option<Url> {
 pub fn pending_desktop_source() -> Option<String> {
     let config: Value =
         serde_json::from_slice(&std::fs::read(state_dir().join("config.json")).ok()?).ok()?;
-    if !super::hosted_server(config["serverUrl"].as_str()?) {
-        return None;
-    }
     config.get("desktopMoveSource")?;
     Some(source_of(&config)?.origin().ascii_serialization())
 }

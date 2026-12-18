@@ -1014,7 +1014,9 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         const result = await hostedSignIn.redeem(hostedReturn.link)
         session = result
         if (!current()) return
-        const checked = await preflightServer(result.server, result.workspaceId)
+        const checked = result.workspaceId
+          ? await preflightServer(result.server, result.workspaceId, undefined, true)
+          : await preflightServer(result.server, result.workspaceId)
         if (!current()) return
         if (!checked.ok) throw new Error('Could not verify this workspace. Start sign-in again.')
         const status = await fetchAuthStatus(result.server, result.token, result.workspaceId)
@@ -1037,6 +1039,8 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           }
           throw new Error('This account cannot enter this workspace.')
         }
+        if (result.workspaceId && status.syncBoundaryId !== result.workspaceId)
+          throw new Error('The hosted sign-in belongs to another workspace.')
         session = null
         await finishSetup(checked, result.token, status.userId)
         setHandoffStatus('')
@@ -1600,6 +1604,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     const { notice } = cloudMove
     return (
       <LaunchReadyView screen="server-unavailable">
+        <HandoffStatus text={handoffStatus} />
         <HostedMoveNotice
           notice={notice}
           switched={switched}

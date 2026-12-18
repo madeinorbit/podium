@@ -40,6 +40,7 @@ try {
       })
       await page.goto('http://127.0.0.1:55642/harness/hosted-move.html?' + surface)
       await page.getByText('This workspace moved to Podium Cloud').waitFor({ timeout: 30000 })
+      await page.evaluate(() => document.fonts.ready)
       await page.screenshot({ path: resolve(output, surface + '.png') })
       await page.close()
     }
