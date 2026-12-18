@@ -214,7 +214,7 @@ describe('paging across rows, packs and uploaded history (acceptance 4)', () => 
       sessionId,
       Array.from({ length: 3_000 }, (_, n) => item(n + 1)),
     )
-    // 2. The machine uploads 250 older items: two history packs below the lowest seq.
+    // 2. The machine uploads 250 older items, numbered below the join (seq 1): two history packs.
     const history = Array.from({ length: 250 }, (_, n) => ({
       seq: n - 249,
       item: {
@@ -241,7 +241,7 @@ describe('paging across rows, packs and uploaded history (acceptance 4)', () => 
       expect(
         await store.transact(
           async () =>
-            await store.chatHistory.insert(sessionId, MACHINE, last === 0 ? 1 : last + 1, {
+            await store.chatHistory.insert(sessionId, MACHINE, 1, {
               firstSeq: first,
               lastSeq: last,
               sha256: encoded.sha256,
@@ -329,9 +329,9 @@ describe('the first page (acceptance 7)', () => {
         expect((result as TranscriptSlice).items).toHaveLength(200)
       },
     })
-    // The session's row, its head and its newest rows.
-    const small = await expectConstantStatements(pin([2_000, 20_000]), 3)
-    const large = await expectConstantStatements(pin([20_000, 100_000]), 3)
+    // The session's row, then its newest rows with the head rev in one statement.
+    const small = await expectConstantStatements(pin([2_000, 20_000]), 2)
+    const large = await expectConstantStatements(pin([20_000, 100_000]), 2)
     expect(large.small.statements).toBe(small.large.statements)
   }, 300_000)
 })

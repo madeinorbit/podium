@@ -10,6 +10,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { artifactStoreOnDisk } from './test-support/artifact-store'
 import { OPERATOR } from './test-support/capabilities'
+import { storeChatItems } from './test-support/chat-items'
 import { followingCaller } from './test-support/following-caller'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
@@ -17,7 +18,6 @@ import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
-import { storeSql } from './test-support/store-sql'
 
 const TEST_PRINCIPAL = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
 
@@ -293,9 +293,7 @@ describe('appRouter', () => {
     })
     const { sessionId } = await call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     const item = { id: 'stored-1', role: 'assistant' as const, text: 'stored' }
-    await storeSql(registry.sessionStore).transaction(
-      async () => await registry.sessionStore.chatItems.append(sessionId, [item]),
-    )
+    await storeChatItems(registry.sessionStore, sessionId, [item])
     await expect(
       call.sessions.transcriptRead({ sessionId, direction: 'before', limit: 100 }),
     ).resolves.toEqual({

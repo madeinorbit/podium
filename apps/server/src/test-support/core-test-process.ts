@@ -58,6 +58,7 @@ import { newCredentialId } from '../store/credentials'
 import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
+import { storeChatItems } from './chat-items'
 import { coreTestApiAlone } from './core-test-api-alone'
 import { coreTestAttentionPush } from './core-test-attention-push'
 import type {
@@ -131,7 +132,6 @@ import { QUEUED_WAKE_ROW, queuedWakeState, queueWake } from './queued-wake'
 import { quotaSample } from './quota-history'
 import { testRecordWritingStores } from './record-writing-stores'
 import { coreSessionFollowUp } from './session-follow-ups'
-import { storeSql } from './store-sql'
 import { cookieOf } from './test-identity'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
@@ -407,9 +407,7 @@ async function coreConversation(
 ): Promise<unknown> {
   const sessionId = asSessionId(command.sessionId)
   if (command.action === 'append') {
-    return await storeSql(store).transaction(
-      async () => await store.chatItems.append(sessionId, command.items as TranscriptItem[]),
-    )
+    return await storeChatItems(store, sessionId, command.items as TranscriptItem[])
   }
   if (command.action === 'questionStored') {
     if (!interactionService) throw new Error('this process stores no state reports')
