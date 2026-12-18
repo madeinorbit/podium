@@ -31,6 +31,7 @@ import {
   type PeerHelloRejected,
   SERVICE_RESTART_CLOSE,
   SERVICE_RESTART_REDIAL_MAX_MS,
+  UpdateGrantMessage,
   WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
@@ -134,6 +135,8 @@ export function describeSocketError(error: unknown): string {
 
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 5_000
+/** This daemon's wire window, sent to the live directory (design section 9). */
+const DAEMON_WIRE = { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION } as const
 const MACHINE_LIMIT_RECONNECT_MAX_MS = 60_000
 /**
  * A LINK CLOSED FOR ITS BUDGET (4431, POD-8714): the server held its frames over the link's or its
@@ -1407,6 +1410,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         use: 'daemon',
         ...(activeWorkspaceId ? { workspace: activeWorkspaceId } : {}),
         ...(avoid ? { avoid } : {}),
+        wire: DAEMON_WIRE,
       }))().catch((error: unknown) => ({
       ok: false as const,
       refusal: 'unavailable' as const,
@@ -1430,6 +1434,27 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     lastCloseReason = undefined
     if (answer.retryAfterMs !== undefined)
       reconnectBackoffMs = Math.max(reconnectBackoffMs, answer.retryAfterMs)
+    if (answer.refusal === 'update-required') {
+      // DESIGN SECTION 9: below the server's wire floor no live link opens, so the directory
+      // carries the update grant the link would have sent. It goes to the host as that frame.
+      const grant = UpdateGrantMessage.safeParse(
+        answer.body && typeof answer.body === 'object'
+          ? (answer.body as { updateGrant?: unknown }).updateGrant
+          : undefined,
+      )
+      if (grant.success) {
+        log.info('the live directory sent an update grant', {
+          grantId: grant.data.grantId,
+          targetVersion: grant.data.target.version,
+        })
+        deps.receiveApplicationFrame(Buffer.from(JSON.stringify(grant.data)) as RawData)
+      } else
+        log.error('protocol mismatch — update the daemon to match the server', {
+          source: 'live-directory',
+        })
+      scheduleReconnect()
+      return
+    }
     if (answer.refusal === 'deleted') scheduleReconnect(WORKSPACE_DELETED_CLOSE.code)
     else if (answer.refusal === 'suspended') scheduleReconnect(WORKSPACE_SUSPENDED_CLOSE.code)
     else if (workspaceLink.answered(answer.refusal === 'not-found'))
@@ -1622,6 +1647,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       serverUrl,
       use,
       ...(workspaceId ? { workspace: workspaceId } : {}),
+      wire: DAEMON_WIRE,
     })
     if (!answer.ok)
       throw new Error(

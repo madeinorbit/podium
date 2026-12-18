@@ -14,19 +14,21 @@
  * connection id, so neither proof passes as the other.
  */
 import {
+  LIVE_WHERE_PROOF_DOMAIN,
   MACHINE_PROOF_HEADER,
   type MachineChallenge,
   machineKeyProofHeader,
+  machinePairProofHeader,
   machineTokenProofHeader,
 } from '@podium/protocol'
-
-/** The installation id a directory proof's challenge carries: never a real installation's. */
-export const LIVE_WHERE_PROOF_DOMAIN = 'live-where-v1'
 
 /** How long the self-built challenge is good for; the signer refuses an expired one. */
 const PROOF_CHALLENGE_LIFE_MS = 60_000
 
-/** The challenge a machine key signs for one directory request. */
+/**
+ * The challenge a machine key signs for one directory request: its hello transcript is
+ * `liveWhereTranscript` of the protocol, which the server checks.
+ */
 export function liveWhereChallenge(input: {
   readonly machineId: string
   /** The exact `?workspace=` value the request sends; empty when it sends none. */
@@ -47,6 +49,8 @@ export function liveWhereChallenge(input: {
 export type MachineLiveCredential =
   | { readonly kind: 'machineKey' }
   | { readonly kind: 'machineToken'; readonly token: string }
+  /** A machine pairing with a one-use code; the directory peeks it without spending it. */
+  | { readonly kind: 'pairCode'; readonly code: string }
 
 /** The directory request's proof header, for `resolveLive`'s `headers`. */
 export async function machineLiveProofHeaders(input: {
@@ -60,6 +64,10 @@ export async function machineLiveProofHeaders(input: {
   if (input.credential.kind === 'machineToken')
     return {
       [MACHINE_PROOF_HEADER]: machineTokenProofHeader(input.machineId, input.credential.token),
+    }
+  if (input.credential.kind === 'pairCode')
+    return {
+      [MACHINE_PROOF_HEADER]: machinePairProofHeader(input.machineId, input.credential.code),
     }
   const issuedAtMs = (input.now ?? Date.now)()
   const signature = await input.sign(

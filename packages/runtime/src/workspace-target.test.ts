@@ -40,6 +40,17 @@ describe('the directory request', () => {
     ).toBe('http://127.0.0.1:7777/live/where?workspace=ws_1&use=daemon&avoid=m1')
   })
 
+  it("carries a daemon's wire window", () => {
+    expect(
+      liveWhereUrl({
+        serverUrl: 'https://podium.example',
+        use: 'daemon',
+        workspace: 'ws_1',
+        wire: { v: 12, vmin: 10 },
+      }),
+    ).toBe('https://podium.example/live/where?workspace=ws_1&use=daemon&v=12&vmin=10')
+  })
+
   it('omits the workspace on a self-hosted server that names its one workspace', () => {
     expect(liveWhereUrl({ serverUrl: 'http://box:7777', use: 'machine' })).toBe(
       'http://box:7777/live/where?use=machine',
@@ -78,6 +89,12 @@ describe('the directory request', () => {
         with_(answer(403, { error: 'workspace_suspended', reason: 'billing' })),
       ),
     ).toMatchObject({ ok: false, refusal: 'suspended', body: { reason: 'billing' } })
+    expect(
+      await resolveLive(
+        ask,
+        with_(answer(426, { error: 'daemon_update_required', updateGrant: {} })),
+      ),
+    ).toMatchObject({ ok: false, refusal: 'update-required', body: { updateGrant: {} } })
     expect(await resolveLive(ask, with_(answer(401, { error: 'unauthorized' })))).toMatchObject({
       ok: false,
       refusal: 'unauthorized',

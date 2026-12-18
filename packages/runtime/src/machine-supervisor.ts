@@ -11,12 +11,14 @@ import {
 } from '@podium/model'
 import {
   createHandshakeDialer,
+  liveWhereTranscript,
   MACHINE_PROOF_HEADER,
   MachineChallenge,
   MachineSupervisorControlMessage,
   type MachineSupervisorMessage,
   machineHelloTranscript,
   machineKeyProofHeader,
+  machinePairProofHeader,
   machineRotationTranscript,
   machineTokenProofHeader,
   type PeerBuild,
@@ -32,7 +34,6 @@ import {
 import { type PodiumConfig, PodiumMode, stateDir } from './config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from './connectivity'
 import { fsyncPath } from './fsync'
-import { liveWhereChallenge } from './live-proof'
 import { loadMachineState, readMachineState, updateMachineState } from './local-machine'
 import {
   acknowledgeMachineCredentialRotation,
@@ -1182,15 +1183,12 @@ export function createMachineSupervisorConnection(
     if (selected.kind === 'machineToken')
       return { [MACHINE_PROOF_HEADER]: machineTokenProofHeader(machineId, selected.token) }
     if (selected.kind === 'pairCode')
-      return { [MACHINE_PROOF_HEADER]: `pair ${machineId} ${selected.code}` }
+      return { [MACHINE_PROOF_HEADER]: machinePairProofHeader(machineId, selected.code) }
     // The key the server knows now: the enrolled one, also while a rotation waits for its ACK.
     const key = readMachineCredential(deps.stateDir)
     if (!key) throw new Error('enrolled machine key unavailable')
     const issuedAtMs = Date.now()
-    const signature = signWithMachine(
-      key,
-      machineHelloTranscript(liveWhereChallenge({ machineId, selector, issuedAtMs })),
-    )
+    const signature = signWithMachine(key, liveWhereTranscript({ machineId, selector, issuedAtMs }))
     return { [MACHINE_PROOF_HEADER]: machineKeyProofHeader({ machineId, issuedAtMs, signature }) }
   }
 

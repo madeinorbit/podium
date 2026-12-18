@@ -13,6 +13,7 @@ import { asMachineId } from '@podium/model'
 import {
   CONNECT_TOKEN_INVALID,
   DAEMON_WIRE_VERSION,
+  MIN_DAEMON_WIRE_VERSION,
   type PeerHelloReply,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
@@ -37,6 +38,8 @@ const temp = (): string => {
   roots.push(root)
   return root
 }
+
+const WIRE = { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION }
 
 const ok: PeerHelloReply = { type: 'peerHelloOk', v: DAEMON_WIRE_VERSION, caps: [], name: 'box' }
 
@@ -115,6 +118,7 @@ function link(
   const asks: LiveAsk[] = []
   const store = testReportStore(temp())
   const onConnected = vi.fn()
+  const receiveApplicationFrame = vi.fn()
   const state = createDaemonConnection({
     options: {
       serverUrl: 'ws://server',
@@ -125,7 +129,7 @@ function link(
     build: buildReport(process.env, undefined),
     machineId: asMachineId('11111111-1111-4111-8111-111111111111'),
     identity: { token: 'token' },
-    receiveApplicationFrame: vi.fn(),
+    receiveApplicationFrame,
     sendApplicationFrame: vi.fn(() => true),
     queueDrainOutbox: createQueueDrainOutbox(store),
     runtimeEventOutbox: createRuntimeEventOutbox(store),
@@ -144,7 +148,7 @@ function link(
       return answer
     },
   })
-  return { state, sockets, asks, onConnected, ...harness }
+  return { state, sockets, asks, onConnected, receiveApplicationFrame, ...harness }
 }
 
 const settle = async () => {
@@ -164,7 +168,9 @@ describe('the daemon asks the live directory before every dial', () => {
       void state.start()
       expect(sockets).toHaveLength(0)
       await settle()
-      expect(asks).toEqual([{ serverUrl: 'ws://server', use: 'daemon', workspace: 'ws_1' }])
+      expect(asks).toEqual([
+        { serverUrl: 'ws://server', use: 'daemon', workspace: 'ws_1', wire: WIRE },
+      ])
       expect(sockets[0]?.url).toBe('ws://server/live/m1/daemon?workspace=ws_1&t=tok1')
       sockets[0]?.emit('open')
       await settle()
@@ -313,7 +319,7 @@ describe('the daemon asks the live directory before every dial', () => {
     try {
       void state.start()
       await settle()
-      expect(asks).toEqual([{ serverUrl: 'ws://server', use: 'daemon' }])
+      expect(asks).toEqual([{ serverUrl: 'ws://server', use: 'daemon', wire: WIRE }])
       expect(sockets[0]?.url).toBe('ws://server/daemon?workspace=ws_1&t=tok1')
     } finally {
       await state.close()
@@ -374,8 +380,57 @@ describe('the daemon asks the live directory before every dial', () => {
         serverUrl: 'ws://server',
         use: 'desktop-stream',
         workspace: 'ws_1',
+        wire: WIRE,
       })
       expect(url).toBe('ws://server/live/m1/desktop-stream/attach?workspace=ws_1&t=tok2')
+    } finally {
+      await state.close()
+    }
+  })
+
+  it('acceptance 9: below the floor, the grant in the directory answer goes to the host as the link frame', async () => {
+    const grant = {
+      type: 'updateGrant' as const,
+      grantId: 'grant-1',
+      target: { version: '0.4.2', critical: false, artifacts: {} },
+    }
+    const { state, sockets, receiveApplicationFrame, redial } = link(
+      [
+        {
+          ok: false,
+          refusal: 'update-required',
+          status: 426,
+          error: 'daemon_update_required',
+          body: { error: 'daemon_update_required', updateGrant: grant },
+        },
+      ],
+      { workspaceId: 'ws_1' },
+    )
+    try {
+      void state.start()
+      await settle()
+      expect(sockets).toHaveLength(0)
+      expect(receiveApplicationFrame).toHaveBeenCalledTimes(1)
+      const frame = receiveApplicationFrame.mock.calls[0]?.[0] as Buffer
+      expect(JSON.parse(frame.toString())).toEqual(grant)
+      // No live link opens; the link asks again later, by when the update has restarted it.
+      expect(state.state).toBe('backoff')
+      expect(redial()?.ms).toBeGreaterThan(0)
+    } finally {
+      await state.close()
+    }
+  })
+
+  it('below the floor with no grant, nothing reaches the host and the link backs off', async () => {
+    const { state, receiveApplicationFrame } = link(
+      [{ ok: false, refusal: 'update-required', status: 426, body: { error: 'x' } }],
+      { workspaceId: 'ws_1' },
+    )
+    try {
+      void state.start()
+      await settle()
+      expect(receiveApplicationFrame).not.toHaveBeenCalled()
+      expect(state.state).toBe('backoff')
     } finally {
       await state.close()
     }

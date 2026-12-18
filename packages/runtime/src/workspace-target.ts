@@ -6,6 +6,7 @@ import {
   LIVE_WHERE_PATH,
   type LiveUse,
   LiveWhereAnswer,
+  WORKSPACE_HOLDER_UNREACHABLE,
 } from '@podium/protocol'
 
 /**
@@ -41,10 +42,7 @@ export function workspaceRequestUrl(url: string, workspaceId?: string): string {
  * parse, the dial address and the wait/avoid table of section 6 are the same code on both.
  */
 
-/** A 503 body: the workspace's holder did not answer the machine process that was dialled. */
-export const WORKSPACE_HOLDER_UNREACHABLE = 'workspace_holder_unreachable'
-
-export { CONNECT_TOKEN_INVALID, LIVE_WHERE_PATH, type LiveUse }
+export { CONNECT_TOKEN_INVALID, LIVE_WHERE_PATH, type LiveUse, WORKSPACE_HOLDER_UNREACHABLE }
 
 /** The directory's answer: where the workspace is live, for one dial. */
 export type LiveTarget = Pick<
@@ -57,6 +55,8 @@ export type LiveTarget = Pick<
  * - `not-found`: no such workspace, or this caller may not dial it (the same answer by design).
  * - `deleted`, `suspended`: the workspace's state, as on today's live refusals.
  * - `unauthorized`: the directory refused the caller's own credential (401).
+ * - `update-required`: the caller's wire version is below the server's floor (426); a daemon's
+ *   answer may carry the update grant the live link would have sent (design section 9).
  * - `unavailable`: the directory did not answer usefully (network, 5xx, a body it cannot read);
  *   the caller backs off and asks again.
  */
@@ -64,7 +64,13 @@ export type LiveResolution =
   | { readonly ok: true; readonly target: LiveTarget }
   | {
       readonly ok: false
-      readonly refusal: 'not-found' | 'deleted' | 'suspended' | 'unauthorized' | 'unavailable'
+      readonly refusal:
+        | 'not-found'
+        | 'deleted'
+        | 'suspended'
+        | 'unauthorized'
+        | 'update-required'
+        | 'unavailable'
       readonly status?: number
       readonly body?: unknown
       readonly retryAfterMs?: number
@@ -80,6 +86,8 @@ export type LiveAsk = {
   readonly workspace?: string
   /** The slot whose dial just failed before its socket opened. */
   readonly avoid?: string
+  /** A daemon's wire window, so the directory can answer a daemon below the floor with its grant. */
+  readonly wire?: { readonly v: number; readonly vmin: number }
 }
 
 /** The directory request's URL. */
@@ -90,6 +98,10 @@ export function liveWhereUrl(ask: LiveAsk): string {
   if (ask.workspace) url.searchParams.set('workspace', ask.workspace)
   url.searchParams.set(LIVE_USE_QUERY, ask.use)
   if (ask.avoid) url.searchParams.set(LIVE_AVOID_QUERY, ask.avoid)
+  if (ask.wire) {
+    url.searchParams.set('v', String(ask.wire.v))
+    url.searchParams.set('vmin', String(ask.wire.vmin))
+  }
   return url.toString()
 }
 
@@ -153,6 +165,7 @@ export async function resolveLive(
   if (response.status === 403 && error === 'workspace_suspended')
     return { ok: false, refusal: 'suspended', ...refused }
   if (response.status === 401) return { ok: false, refusal: 'unauthorized', ...refused }
+  if (response.status === 426) return { ok: false, refusal: 'update-required', ...refused }
   return { ok: false, refusal: 'unavailable', ...refused }
 }
 

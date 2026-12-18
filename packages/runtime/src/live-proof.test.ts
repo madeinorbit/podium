@@ -1,6 +1,12 @@
-import { MACHINE_PROOF_HEADER, machineHelloTranscript, parseMachineProof } from '@podium/protocol'
+import {
+  LIVE_WHERE_PROOF_DOMAIN,
+  liveWhereTranscript,
+  MACHINE_PROOF_HEADER,
+  machineHelloTranscript,
+  parseMachineProof,
+} from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import { LIVE_WHERE_PROOF_DOMAIN, liveWhereChallenge, machineLiveProofHeaders } from './live-proof'
+import { liveWhereChallenge, machineLiveProofHeaders } from './live-proof'
 
 describe("a machine's proof on the live directory", () => {
   it('is a hello challenge with the directory domain in place of the installation id', () => {
@@ -13,6 +19,13 @@ describe("a machine's proof on the live directory", () => {
       nonce: '1000',
       expiresAtMs: 61_000,
     })
+    // Its hello transcript is exactly what the server checks.
+    for (const selector of ['ws_1', ''])
+      expect(
+        machineHelloTranscript(
+          liveWhereChallenge({ machineId: 'm_1', selector, issuedAtMs: 1_000 }),
+        ),
+      ).toBe(liveWhereTranscript({ machineId: 'm_1', selector, issuedAtMs: 1_000 }))
     // No selector (a self-hosted server): the challenge still parses as one.
     expect(
       liveWhereChallenge({ machineId: 'm_1', selector: '', issuedAtMs: 1_000 }).connectionId,
@@ -55,6 +68,21 @@ describe("a machine's proof on the live directory", () => {
       kind: 'token',
       machineId: 'm_1',
       token: 'secret',
+    })
+  })
+
+  it('sends a pairing machine its code, which the directory peeks without spending', async () => {
+    const headers = await machineLiveProofHeaders({
+      machineId: 'm_1',
+      credential: { kind: 'pairCode', code: 'ABCD-1234' },
+      selector: 'ws_1',
+      sign: () => {
+        throw new Error('a pair proof signs nothing')
+      },
+    })
+    expect(parseMachineProof(headers[MACHINE_PROOF_HEADER] ?? null)).toMatchObject({
+      kind: 'pair',
+      machineId: 'm_1',
     })
   })
 })
