@@ -46,7 +46,7 @@ import {
   ServerTransferService,
   type ServerTransferTargetState,
 } from './modules/server-transfer/service'
-import { estimatePortableBytes } from './modules/server-transfer/snapshot'
+import { portableStateBytes } from './modules/server-transfer/snapshot'
 import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { updateOperationKind } from './modules/updates/operation'
@@ -267,7 +267,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           client: (origin) => hostedImportClient(origin),
           sourceHealthy: () => transferStore.checkpointForTransfer(),
           schemaLevel: () => buildSchemaLevel(),
-          estimateBytes: () => estimatePortableBytes(stateDir()),
+          estimateBytes: () => portableStateBytes(stateDir()),
           figures: async () => ({
             members: (await store.users.list()).length,
             machines: (await machines.listMachines()).filter((machine) => !machine.revokedAt)

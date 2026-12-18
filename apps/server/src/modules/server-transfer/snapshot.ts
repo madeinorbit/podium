@@ -156,11 +156,25 @@ export function serverTransferManifestDigest(manifest: ServerTransferManifest): 
   return createHash('sha256').update(canonicalServerTransferManifest(manifest)).digest('hex')
 }
 
+/** The portable state's size, refused above the machine-to-machine snapshot's limit. */
 export async function estimatePortableBytes(stateRoot: string): Promise<number> {
+  const total = await portableStateBytes(stateRoot, MAX_TRANSFER_BYTES)
+  if (total > MAX_TRANSFER_BYTES) throw new Error('portable state exceeds the transfer limit')
+  return total
+}
+
+/**
+ * The portable state's size, counted up to `stopAbove`. A move to Podium Cloud sends a workspace
+ * package, not this snapshot: its limit is the one the hosted side names (POD-9044).
+ */
+export async function portableStateBytes(
+  stateRoot: string,
+  stopAbove = Number.POSITIVE_INFINITY,
+): Promise<number> {
   let total = 0
   for (const path of await regularFiles(stateRoot)) {
     total += (await lstat(join(stateRoot, ...path.split('/')))).size
-    if (total > MAX_TRANSFER_BYTES) throw new Error('portable state exceeds the transfer limit')
+    if (total > stopAbove) return total
   }
   return total
 }
