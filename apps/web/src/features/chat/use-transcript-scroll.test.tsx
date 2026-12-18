@@ -265,6 +265,24 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(true)
   })
 
+  it('waits for a focused composer only while the visual viewport (keyboard) changes', () => {
+    const visual = new EventTarget()
+    vi.stubGlobal('visualViewport', visual)
+    renderHarness(<Harness />)
+    const textarea = host.querySelector('textarea')!
+    act(() => textarea.focus())
+    // A pane resize with no keyboard transition keeps the tail at once.
+    viewport = 300
+    resize()
+    expect(scroller().scrollTop).toBe(940)
+    // The keyboard opening resizes the visual viewport first: wait for a row change.
+    act(() => visual.dispatchEvent(new Event('resize')))
+    viewport = 220
+    resize()
+    expect(scroller().scrollTop).toBe(940)
+    expect(document.activeElement).toBe(textarea)
+  })
+
   it('continues following real content growth while the composer is focused', () => {
     renderHarness(<Harness />)
     const textarea = host.querySelector('textarea')!

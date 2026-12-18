@@ -52,6 +52,9 @@ const SCROLL_ROUNDING_EPSILON = 1
 // Chromium and WebKit land element scroll offsets on whole CSS pixels.
 const SUBPIXEL_HOLD = 0.5
 const HISTORY_EDGE = 120
+// How long after a visual viewport resize (an on-screen keyboard opening or
+// closing) the keyboard transition counts as running.
+const KEYBOARD_TRANSITION_MS = 500
 // Where the reader's eye rests, as a fraction of the viewport from its top.
 // The anchor is the row on this line: growth in rows between the viewport's
 // top edge and the line moves what is being read, so it is held as well.
@@ -202,6 +205,9 @@ export function useDomTranscriptScroll(
   // For the first frames after a reveal, a change of scrollTop is the browser's
   // (WebKit restores a display:none scroller to a stale offset), not reading.
   const restoring = useRef(false)
+  // Until when a visual viewport resize (keyboard) is under way. Without the
+  // visualViewport API every focused-composer change counts as one.
+  const keyboardUntil = useRef(0)
   const hidden = useRef(false)
   const selectionPaused = useRef(false)
   // The row the reader last pressed or activated, until they scroll again.
@@ -325,12 +331,16 @@ export function useDomTranscriptScroll(
         focused?.matches('textarea, input') || (focused as HTMLElement | null)?.isContentEditable
       // Safari pans/resizes the viewport as its keyboard opens. Writing a new
       // tail offset during that transition can cancel focus and close it again.
+      // The transition is a visual viewport resize within KEYBOARD_TRANSITION_MS.
       // Keep geometry current, but wait for an observed row change before moving
       // the offset. Keyboard chrome can change content padding as well as the
       // viewport; neither is new transcript content. This also covers duplicate
       // deliveries and a scroll event arriving before the row observation.
       // Reader input re-anchors at once: its own scroll is under way.
-      if (editing && !rowsResized && !immediate && !restoring.current) {
+      const keyboardMoving =
+        !scroller.ownerDocument.defaultView?.visualViewport ||
+        performance.now() < keyboardUntil.current
+      if (editing && keyboardMoving && !rowsResized && !immediate && !restoring.current) {
         trace('reconcile deferred while editing', { following: following.current })
         geometry.current = { height, viewport }
         lastTop.current = scroller.scrollTop
@@ -839,6 +849,11 @@ export function useDomTranscriptScroll(
         releaseFollow('pointer down at scroller edge')
       } else prioritize(event.target)
     }
+    const view = scroller.ownerDocument.defaultView
+    const onKeyboard = (): void => {
+      keyboardUntil.current = performance.now() + KEYBOARD_TRANSITION_MS
+    }
+    view?.visualViewport?.addEventListener('resize', onKeyboard)
     scroller.addEventListener('wheel', onWheel, { passive: true })
     scroller.addEventListener('touchstart', onTouchStart, { passive: true })
     scroller.addEventListener('touchmove', onTouchMove, { passive: true })
@@ -848,6 +863,7 @@ export function useDomTranscriptScroll(
     scroller.addEventListener('podium-transcript-layout', onWindowLayout)
     scroller.addEventListener('beforematch', onNativeFind, true)
     return () => {
+      view?.visualViewport?.removeEventListener('resize', onKeyboard)
       scroller.removeEventListener('wheel', onWheel)
       scroller.removeEventListener('touchstart', onTouchStart)
       scroller.removeEventListener('touchmove', onTouchMove)
