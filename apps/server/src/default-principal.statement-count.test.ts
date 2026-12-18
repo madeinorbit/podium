@@ -152,4 +152,6 @@ describe('the owner per state report: pinned at 5 and 200 sessions', () => {
 // POD-7682 (9d4701738f) rejects runtime state events; pin the accepted report and its reactions instead.
 // POD-7725 (f65d60f897) adds batch bookkeeping; POD-8045 (a97808d0d8) reads draft times in projections.
 // POD-7301 (30dc2fa3d9): the first phase events also schedule housekeeping.steward-poll (+1).
-const AGENT_STATE = 27
+// A needs_user report runs the owner notification and attention reactions, reading the
+// owner's settings once: the integrated report costs 42 statements at both sizes.
+const AGENT_STATE = 42
