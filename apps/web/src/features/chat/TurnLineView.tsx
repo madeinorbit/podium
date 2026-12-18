@@ -408,11 +408,15 @@ const TurnList = observer(function TurnList({
   // Streaming text is not the fold's: it renders below the line, where the
   // finished message will land and close this fold (POD-6258). The conversation
   // never keeps a preview row whose finished item is in the window (POD-9049).
+  const previewed = newest
+    ? previewMembers(props).filter((member) => member.block.item.role !== 'assistant')
+    : []
+  // The feed's seed row stands in for the first preview row until the turn has
+  // a finished item: that row is drawn once, from the preview (POD-9068).
+  const previewKeys = new Set(previewed.map((member) => member.key))
   const members = [
-    ...model.members,
-    ...(newest
-      ? previewMembers(props).filter((member) => member.block.item.role !== 'assistant')
-      : []),
+    ...model.members.filter((member) => member.index >= 0 || !previewKeys.has(member.key)),
+    ...previewed,
   ]
   const arriving = useFeedArrivals(members.map((member) => member.key))
   return (
