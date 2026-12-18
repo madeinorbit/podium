@@ -156,6 +156,8 @@ interface CellResult {
   /** What the frames showed, for the first samples and the slowest one (see WatchResult.steps). */
   timelines?: { value: number | null; steps: readonly (readonly [number, string])[] }[]
   slowest?: { value: number; steps: readonly (readonly [number, string])[] }
+  /** What the page looked like at the first failures (WatchResult.detail). */
+  failureDetails?: Record<string, unknown>[]
 }
 
 interface GroupResult {
@@ -502,6 +504,8 @@ const PLACEHOLDERS = [
 ].join(', ')
 
 interface Rig {
+  /** The probe's output folder (screenshots), when probing. */
+  probeDir?: string
   readonly origin: string
   readonly link: ShapedLink
   readonly daemon: FakeDaemon
@@ -734,6 +738,8 @@ function record(result: CellResult, outcome: WatchResult, value?: number): void 
   else {
     result.failed++
     if (result.failures.length < 10) result.failures.push(outcome.reason ?? 'not measured')
+    if (outcome.detail && (result.failureDetails ??= []).length < 5)
+      result.failureDetails.push(outcome.detail)
   }
 }
 
@@ -1384,6 +1390,7 @@ async function probe(root: string, surfaces: readonly Surface[]): Promise<void> 
     sessionIds: tpl.fixture.sessions.map((s) => s.id),
   })
   const rig: Rig = {
+    probeDir: out,
     origin: `http://127.0.0.1:${link.port}`,
     link,
     daemon,
@@ -1576,13 +1583,57 @@ async function probeFlows(
       measureF6(rig, at('F6', surface, 2000), liveSession, turns, newest, 2, c),
     )
     newest = turns.lastMarked
-    if (surface === 'web')
-      await step(`${surface}.F5-packed`, (c) =>
-        measureF5(rig, at('F5', surface, 20_000), big[0]!, 6, c),
-      )
+    if (surface === 'web') await probeDeepPaging(rig, big[0]!, out)
   }
   out.costs = summarizeCosts()
   return out
+}
+
+/** Page up far back through a packed conversation; screenshots where paging stops. */
+async function probeDeepPaging(
+  rig: Rig,
+  session: ChatFixture['sessions'][number],
+  out: Record<string, unknown>,
+): Promise<void> {
+  const client = await openForLive(rig, 'web', session, session.newestMarker)
+  const pages: unknown[] = []
+  let shot = 0
+  try {
+    for (let i = 0; i < 90; i++) {
+      const r = await watch(client.page, {
+        marker: session.newestMarker,
+        placeholders: PLACEHOLDERS,
+        start: 'now',
+        timeoutMs: 15_000,
+        pageUp: true,
+      })
+      const state = await client.page.evaluate(() => {
+        const rows = document.querySelectorAll('[data-transcript-row]')
+        return {
+          rows: rows.length,
+          first: rows[0]?.getAttribute('data-transcript-row'),
+          text: (rows[0]?.textContent ?? '').slice(0, 60),
+        }
+      })
+      pages.push({
+        i,
+        ok: r.ok,
+        ms: r.ok ? Math.round(r.readableAt! - r.startedAt) : r.reason,
+        detail: r.detail,
+        ...state,
+      })
+      if (!r.ok && shot < 2) {
+        await client.page.screenshot({
+          path: join(rig.probeDir ?? '.', `web-paging-stop-${shot++}.png`),
+        })
+      }
+      await client.page.waitForTimeout(500)
+    }
+  } finally {
+    await client.context.close()
+  }
+  out['web.F5-deep'] = pages
+  log(`probe web.F5-deep: ${JSON.stringify(pages).slice(0, 6000)}`)
 }
 
 function summarizeCosts(): { frames: number; p50: number; p95: number; max: number } {

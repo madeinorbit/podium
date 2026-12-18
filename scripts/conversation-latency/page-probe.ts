@@ -217,12 +217,43 @@ export function installLatencyProbe(): void {
           return
         }
         lastScroller = scroller
-        // The row at the top edge before the gesture (a web row's shell outlives its content).
+        // The row nearest the top edge before the gesture (a web row's shell outlives its
+        // content). An overlay or a gap can sit at the very top: look a little further down.
         const box = scroller.getBoundingClientRect()
-        const leaf = document.elementFromPoint(box.left + box.width / 2, box.top + 4)
-        const hit = leaf && scroller.contains(leaf) && leaf !== scroller ? leaf : el
+        let hit: Element | undefined
+        const seen: string[] = []
+        for (let dy = 4; !hit && dy < box.height / 2; dy += 24)
+          for (const x of [box.left + box.width / 2, box.left + 48]) {
+            const leaf = document.elementFromPoint(x, box.top + dy)
+            if (seen.length < 6)
+              seen.push(
+                leaf
+                  ? `${leaf.tagName.toLowerCase()}.${String(leaf.className).slice(0, 40)}[${leaf.getAttribute('data-testid') ?? ''}]${scroller.contains(leaf) ? '' : ' (outside)'}`
+                  : 'none',
+              )
+            if (leaf && leaf !== scroller && scroller.contains(leaf)) {
+              hit = leaf
+              break
+            }
+          }
+        hit ??= el
         if (!hit) {
-          finish({ ok: false, reason: 'pageUp: nothing at the top edge', startedAt, frames })
+          finish({
+            ok: false,
+            reason:
+              scroller.scrollTop === 0
+                ? 'pageUp: at the top, no row on screen'
+                : 'pageUp: nothing at the top edge',
+            startedAt,
+            frames,
+            detail: {
+              scrollTop: scroller.scrollTop,
+              scrollHeight: scroller.scrollHeight,
+              clientHeight: scroller.clientHeight,
+              rows: scroller.querySelectorAll('[data-transcript-row]').length,
+              seen,
+            },
+          })
           return
         }
         const top = hit.closest('[data-transcript-row]') ?? hit
