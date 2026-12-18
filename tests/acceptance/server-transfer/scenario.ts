@@ -248,18 +248,26 @@ async function successCase(
     bindHost: '0.0.0.0',
     confirmation: 'TRANSFER SERVER',
   })
-  // A move that ends before its package reaches the target says why, rather than a timeout.
+  // A move that ends before its package reaches the target says why, rather than a timeout: a
+  // refused start, or its operation failing on the source.
   let ended: string | undefined
   transfer.then(
     (answer) => {
-      ended = JSON.stringify(answer)
+      if (!answer.started) ended = JSON.stringify(answer)
     },
     (error: unknown) => {
       ended = String(error)
     },
   )
   await eventually(
-    () => existsSync('/coord/first-success-chunk-held') || ended !== undefined,
+    async () => {
+      if (existsSync('/coord/first-success-chunk-held') || ended !== undefined) return true
+      const failed = (
+        await source.operations.history.query({ kind: 'server-move', limit: 5 })
+      ).find((entry) => entry.state === 'failed')
+      if (failed) ended = JSON.stringify(failed)
+      return failed !== undefined
+    },
     Boolean,
     'package upload hold',
     scenario === 'g2' ? LARGE_MOVE_WAIT_MS : undefined,

@@ -101,6 +101,16 @@ async function seedSourceOwner(): Promise<void> {
     if (!owner) throw new Error('source setup created no owner')
     await identity.credentials.setEmail(asUserId(owner.id), 'owner@example.test')
     await identity.credentials.setPassword(asUserId(owner.id), 'transfer-owner-password')
+    // The machines reach the servers over plain ws on the fixture's internal network: it is
+    // declared trusted, as an operator declares a VPN, or the move hands no credentials over.
+    const settings = await store.settings.getSettings()
+    await store.settings.setSettings({
+      ...settings,
+      daemonLink: {
+        ...settings.daemonLink,
+        trustedNetworks: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'],
+      },
+    })
     // A sign-in from another machine needs HTTPS: the scenario stands in for the TLS proxy
     // (compose.yml), so the cookie is the HTTPS variant.
     const cookie = cookieOf(
