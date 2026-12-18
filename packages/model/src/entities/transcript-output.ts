@@ -74,9 +74,9 @@ type Utf8Codecs = {
   TextEncoder: new () => { encode(input: string): Uint8Array }
   TextDecoder: new () => { decode(input?: Uint8Array): string }
 }
-const codecs = globalThis as unknown as Utf8Codecs
-const encoder = new codecs.TextEncoder()
-const decoder = new codecs.TextDecoder()
+const { TextEncoder, TextDecoder } = globalThis as unknown as Utf8Codecs
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
 
 /** UTF-8 size of `text`, without encoding it when the length alone decides. */
 export function utf8Bytes(text: string): number {

@@ -514,6 +514,18 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'table name',
     'the column plan of a carried table, from the schema',
   ),
+  nothing(
+    `${S}store/workspace-package.ts`,
+    'sqliteTables',
+    'table name',
+    'the SQLite table objects of the schema modules, by name',
+  ),
+  nothing(
+    `${S}store/workspace-package.ts`,
+    'sectionPlans',
+    'table name',
+    'the column plan of an installation-section table, from the schema',
+  ),
   // --- Sync capture: schema facts ---
   nothing(
     `${S}sync/capture-columns.ts`,
