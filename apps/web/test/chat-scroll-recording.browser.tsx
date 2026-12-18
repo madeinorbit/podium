@@ -850,8 +850,27 @@ function installChat() {
    *  nudging once the target is served. */
   async function preloadOlder(targetIndex: number, maxMs = 60_000, exact = false) {
     const started = performance.now()
-    let stable = 0
-    let lastTotal = -1
+    const stable = 0
+    const lastTotal = -1
+    // POD-9025: not recorded, so pages are served at once and the nudges come
+    // as fast as rows mount. With 160-item pages and the recorded page delay
+    // the loop ran out of time on every 5000-row setup.
+    const recordedDelay = pageDelay
+    pageDelay = 0
+    try {
+      return await preloadLoop(targetIndex, maxMs, exact, started, stable, lastTotal)
+    } finally {
+      pageDelay = recordedDelay
+    }
+  }
+  async function preloadLoop(
+    targetIndex: number,
+    maxMs: number,
+    exact: boolean,
+    started: number,
+    stable: number,
+    lastTotal: number,
+  ) {
     while (performance.now() - started < maxMs) {
       const scroller = feedScroller()!
       const total = scroller.querySelectorAll('[data-transcript-row]').length
@@ -862,7 +881,7 @@ function installChat() {
         scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
         scroller.scrollTop = 0
       }
-      await sleep(Math.max(250, pageDelay + 200))
+      await sleep(30)
       await frames(2)
     }
     return { minServed, reads: reads.length, ms: performance.now() - started }
