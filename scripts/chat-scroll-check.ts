@@ -100,6 +100,8 @@ function measure(
       const base = small ? Math.max(...small.map((other) => Number(other.metrics.p95FrameMs))) : 0
       return base > 0 && rows !== 300 ? Number(m.p95FrameMs) / base : null
     }
+    case 'remounts':
+      return number(run.outcome?.remounts)
     case 'msToTail':
     case 'framesOffTailAfterReaching':
       // Never reaching the tail fails the limit.

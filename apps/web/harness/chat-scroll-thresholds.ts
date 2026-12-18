@@ -73,6 +73,10 @@ export type Measure =
   | 'peakMounted'
   /** Most rows (shells and rich) in the DOM at once: a page committed whole. */
   | 'peakTotal'
+  /** Rows unmounted and mounted again during the recording (outcome.remounts). */
+  | 'remounts'
+  /** Frames in which most mounted rows changed height at once. */
+  | 'massResizes'
   /** p95 input-frame time at 5000 rows over the same at 300 rows (C5, page commits). */
   | 'p95Ratio'
   /** After a send: ms until the view reaches the tail, and frames off the tail
@@ -96,7 +100,9 @@ export interface Limit {
  *  (paging), one 16.7 ms frame step of headroom; long frames up-loaded 3,
  *  paging 2, fling 22, WebKit send 2; peak mounted rows hide-show 26, font-late
  *  34; to the tail 99 ms (desktop) and 318 ms (WebKit), frames off it after 0
- *  and 5; rows in the DOM while paging 155 (deterministic). Movement, lost rows, blank rows and writes during input are the brief's
+ *  and 5; rows in the DOM while paging 155 (deterministic); font-swap
+ *  remounts 15 and no mass resize (a remount of every row on the font load:
+ *  about 880 and 1). Movement, lost rows, blank rows and writes during input are the brief's
  *  fixed limits, not fitted. */
 export const LIMITS: Limit[] = [
   {
@@ -131,7 +137,7 @@ export const LIMITS: Limit[] = [
     scenario: 'font-swap',
     project: '*',
     rows: 5000,
-    max: { peakMounted: 60 },
+    max: { peakMounted: 60, remounts: 60, massResizes: 0 },
     why: 'A font load remounted every row rich (3 026 in the baseline font-late). font-late itself is not in the check: with 160-item pages its setup no longer reaches the non-Latin rows, so no font loads while it records.',
   },
   {
