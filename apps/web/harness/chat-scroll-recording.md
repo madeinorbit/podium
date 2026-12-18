@@ -217,7 +217,18 @@ row has an answer's height when the finished row replaces it.
 `bun run test:chat-scroll` (`scripts/chat-scroll-check.ts`) records a fixed subset, one run
 each, and fails on the limits in `chat-scroll-thresholds.ts`; docs/agents/testing.md says when
 it is required. It finds the VM's Chromium and WebKit library caches by itself. Its output
-folder holds `check.md` (every limit, value and verdict) and the recordings.
+folder holds `check.md` (every limit, value and verdict) and the recordings. It exits 0 when
+every limit holds, 1 when one is exceeded, 2 when a recording failed. A scenario name selects
+its group, so `send-while-up` also records `newest-while-up`, and `read-while-streaming` its
+composer variant.
+
+Its 5000-row setups page history in for 20 s (`--preload-ms 20000`), not the 60 s the
+recorded series use: the app reveals about one 160-item page per 1.7 s, so even 60 s loads
+some 5700 of the 9000 items the setup asks for.
+
+To prove a change to the check still catches regressions, apply the regression on the VM
+inside the same command and revert it there, so the VM checkout stays clean:
+`remote-lane <vm> <issue> run bash -c "trap 'git checkout -- apps/web/src' EXIT; git apply <patch> && bun scripts/chat-scroll-check.ts"`.
 
 ## Reading a timeline
 
