@@ -7,6 +7,7 @@ import {
   connectKeysFromEnv,
   createConnectGate,
   dialWorkspace,
+  helloPredatesDirectory,
   mintConnectToken,
   readConnectToken,
   useOfLivePath,
@@ -75,21 +76,36 @@ describe('a pairing token', () => {
 })
 
 describe('a self-hosted daemon from before the directory (LEGACY, design section 9)', () => {
-  it('dials /daemon and /machine without a token; nothing else does', () => {
+  it('dials /daemon and /machine without a token, marked for its hello check; nothing else does', () => {
     const gate = (edition: 'self-hosted' | 'hosted') =>
       createConnectGate({ keys: KEYS, slot: 'local', mode: 'required', edition })
-    const dial = (edition: 'self-hosted' | 'hosted', path: string, v?: number) =>
-      gate(edition).check(
-        new Request(`https://podium.example${path}${v === undefined ? '' : `?v=${v}`}`),
-        path,
-      )
+    const at = (path: string) => new Request(`https://podium.example${path}`)
+    for (const path of ['/daemon', '/machine']) {
+      expect(gate('self-hosted').check(at(path), path)).toBeUndefined()
+      expect(gate('self-hosted').legacyDial(at(path), path)).toBe(true)
+      expect(gate('hosted').check(at(path), path)?.status).toBe(401)
+    }
+    expect(gate('self-hosted').check(at('/client'), '/client')?.status).toBe(401)
+    expect(gate('self-hosted').legacyDial(at('/client'), '/client')).toBe(false)
+    const { token } = mintConnectToken(
+      KEYS,
+      { ...CLAIMS, slot: 'local', use: 'daemon' },
+      Date.now(),
+    )
+    expect(gate('self-hosted').legacyDial(at(`/daemon?t=${token}`), '/daemon')).toBe(false)
+  })
+
+  it('its hello must offer a wire version from before the directory', () => {
     const old = FIRST_DIRECTORY_DAEMON_WIRE_VERSION - 1
-    expect(dial('self-hosted', '/daemon', old)).toBeUndefined()
-    expect(dial('self-hosted', '/machine', old)).toBeUndefined()
-    expect(dial('self-hosted', '/daemon', FIRST_DIRECTORY_DAEMON_WIRE_VERSION)?.status).toBe(401)
-    expect(dial('self-hosted', '/daemon')?.status).toBe(401)
-    expect(dial('self-hosted', '/client', old)?.status).toBe(401)
-    expect(dial('hosted', '/daemon', old)?.status).toBe(401)
+    expect(helloPredatesDirectory(JSON.stringify({ type: 'peerHello', v: old }))).toBe(true)
+    expect(
+      helloPredatesDirectory(
+        Buffer.from(JSON.stringify({ type: 'peerHello', v: FIRST_DIRECTORY_DAEMON_WIRE_VERSION })),
+      ),
+    ).toBe(false)
+    // Not an envelope hello: left to the daemon admission, which refuses or answers it.
+    expect(helloPredatesDirectory('{"type":"hello"}')).toBe(true)
+    expect(helloPredatesDirectory('nonsense')).toBe(true)
   })
 })
 

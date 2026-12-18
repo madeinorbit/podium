@@ -73,6 +73,18 @@ function composition(
   }
 }
 
+const UPDATE_GRANT: UpdateGrantMessage = {
+  type: 'updateGrant',
+  grantId: 'g1',
+  issuedAt: 1000,
+  target: {
+    version: '0.4.1',
+    critical: true,
+    trust: 'instance',
+    artifacts: { headless: { delivery: 'feed', platforms: {} } },
+  },
+}
+
 const request = (query: string, headers: Record<string, string> = {}) =>
   new Request(`https://podium.example/live/where?workspace=${WS}${query}`, { headers })
 
@@ -181,11 +193,7 @@ describe('GET /live/where', () => {
   })
 
   it('a machine below the wire window gets 426 with its update grant; above it, none', async () => {
-    const grant = {
-      type: 'updateGrant' as const,
-      grantId: 'g1',
-      target: { version: '1.2.3' },
-    } as unknown as UpdateGrantMessage
+    const grant = UPDATE_GRANT
     const updateGrant = vi.fn(async () => grant)
     const dial = (query: string) =>
       answerLiveWhere(

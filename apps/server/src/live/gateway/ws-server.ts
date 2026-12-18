@@ -83,7 +83,7 @@ import {
   type SweepTimers,
 } from '../../gateway/plane-liveness'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
-import type { ConnectGate } from '../../live-directory/connect-token'
+import { type ConnectGate, helloPredatesDirectory } from '../../live-directory/connect-token'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
@@ -296,6 +296,11 @@ interface SocketData {
     checking: boolean
     proof: PreparedDaemonAcceptor
   }
+  /**
+   * LEGACY(remove-after: 2027-06): a self-hosted daemon link that dialed without a connect token
+   * (POD-9106): its hello must offer a wire version from before the live directory.
+   */
+  legacyTokenless?: true
   /**
    * An admitted daemon link's frame rate (POD-8459): frames past it wait here, in order. Absent
    * for a workspace held permanently.
@@ -609,6 +614,11 @@ export function attachWebSockets(
     if (!dataHold) return
     const admission = data.admission
     if (!admission) return
+    if (data.legacyTokenless && !helloPredatesDirectory(first)) {
+      data.recordRefusal?.()
+      socket.end(DAEMON_REFUSED_CLOSE.code, DAEMON_REFUSED_CLOSE.reason)
+      return
+    }
     const verdict = await admitDaemonFrame(
       dataHold.workspace.store,
       first,
@@ -1354,6 +1364,9 @@ export function attachWebSockets(
             url: request.url,
             workspaceId,
             dataHold,
+            ...(deps.connectGate?.legacyDial(request, pathname)
+              ? { legacyTokenless: true as const }
+              : {}),
             ...(link !== undefined ? { link } : {}),
             ...(deps.admission
               ? { recordRefusal: () => deps.admission?.record(request, workspaceId) }

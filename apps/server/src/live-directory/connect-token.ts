@@ -21,7 +21,6 @@ import {
   FIRST_DIRECTORY_DAEMON_WIRE_VERSION,
   LIVE_PATH_PREFIXES,
   LIVE_USES,
-  LIVE_WIRE_QUERY,
   type LiveUse,
 } from '@podium/protocol'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -219,6 +218,12 @@ export interface ConnectGate {
    * hosted process name it by id (a self-hosted server has one).
    */
   check(request: Request, path: string): Response | undefined
+  /**
+   * The dial went on without a token only as a daemon from before the directory (self-hosted,
+   * `required`): its hello must then offer a wire version from before it
+   * ({@link helloPredatesDirectory}), or the socket is refused.
+   */
+  legacyDial(request: Request, path: string): boolean
 }
 
 /** The workspace a dial selects, by id, or undefined when it names none or several. */
@@ -233,12 +238,26 @@ export function dialWorkspace(request: Request, mode: ServerMode): string | unde
 }
 
 // LEGACY(remove-after: 2027-06): a self-hosted daemon from before the live directory dials
-// without a token; it is admitted as before so its live link delivers its update (design
-// POD-9105 section 9, decision 2). Removing it drops the update path of such a daemon.
-function predatesDirectory(request: Request, use: LiveUse, edition: ServerMode): boolean {
-  if (edition !== 'self-hosted' || (use !== 'daemon' && use !== 'machine')) return false
-  const offered = Number(new URL(request.url).searchParams.get(LIVE_WIRE_QUERY))
-  return Number.isSafeInteger(offered) && offered < FIRST_DIRECTORY_DAEMON_WIRE_VERSION
+// without a token (and names its wire version only in its hello); it is admitted as before so its
+// live link delivers its update (design POD-9105 section 9, decision 2). Removing it drops the
+// update path of such a daemon.
+function legacyDaemonPath(use: LiveUse, edition: ServerMode): boolean {
+  return edition === 'self-hosted' && (use === 'daemon' || use === 'machine')
+}
+
+/**
+ * Whether a tokenless daemon's first frame offers a wire version from before the directory. A
+ * frame that is no envelope hello is left to the daemon admission, which refuses or answers it.
+ */
+export function helloPredatesDirectory(first: string | Buffer): boolean {
+  let frame: unknown
+  try {
+    frame = JSON.parse(typeof first === 'string' ? first : first.toString('utf8'))
+  } catch {
+    return true
+  }
+  const v = (frame as { v?: unknown } | null)?.v
+  return typeof v !== 'number' || v < FIRST_DIRECTORY_DAEMON_WIRE_VERSION
 }
 
 /** The one answer of every refused dial. */
@@ -264,8 +283,7 @@ export function createConnectGate(options: ConnectGateOptions): ConnectGate {
         return connectTokenRefusal()
       }
       if (tokens.length === 0) {
-        if (options.mode !== 'required' || predatesDirectory(request, use, options.edition))
-          return undefined
+        if (options.mode !== 'required' || legacyDaemonPath(use, options.edition)) return undefined
         return refuse('missing')
       }
       if (tokens.length > 1) return refuse('malformed')
@@ -276,6 +294,15 @@ export function createConnectGate(options: ConnectGateOptions): ConnectGate {
       if (claims.use !== use || (claims.principal.kind === 'pairing' && use !== 'machine'))
         return refuse('use')
       return undefined
+    },
+    legacyDial(request, path) {
+      const use = useOfLivePath(path)
+      return (
+        options.mode === 'required' &&
+        use !== undefined &&
+        legacyDaemonPath(use, options.edition) &&
+        !new URL(request.url).searchParams.has(CONNECT_TOKEN_QUERY)
+      )
     },
   }
 }
