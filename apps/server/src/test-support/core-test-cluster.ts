@@ -624,6 +624,8 @@ function spawnCore(
         PODIUM_OPERATOR_TOKENS: JSON.stringify({ test_operator: CORE_TEST_OPERATOR_TOKEN }),
         PODIUM_TEST_RUNTIME: process.env.PODIUM_TEST_RUNTIME,
         PODIUM_LIVE_STATE_DIR: process.env.PODIUM_LIVE_STATE_DIR,
+        // The connect key the test's dials mint their tokens with (test-support/live-dial.ts).
+        PODIUM_LIVE_CONNECT_KEY: process.env.PODIUM_LIVE_CONNECT_KEY,
         PODIUM_STATE_DIR: stateDir,
         PODIUM_VAULT_KEY_FILE: join(root, 'vault.key'),
         PODIUM_DATABASE_URL: databaseUrl,

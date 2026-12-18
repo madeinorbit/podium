@@ -6100,6 +6100,7 @@
         "src/test-support/many-workspaces/audit.ts",
         "src/test-support/many-workspaces/cluster.ts",
         "src/test-support/many-workspaces/ledger-jobs.ts",
+        "src/test-support/many-workspaces/operator-fetch.ts",
         "src/test-support/many-workspaces/process-hooks.ts",
         "src/test-support/many-workspaces/server-root.ts",
         "src/test-support/member-machine-fixture.ts",

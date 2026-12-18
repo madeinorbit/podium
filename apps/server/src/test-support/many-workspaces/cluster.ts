@@ -37,6 +37,7 @@ import {
   quotePgIdentifier,
 } from '../pg-test-database'
 import { preparePgTestServer } from '../pg-test-host'
+import { operatorFetch } from './operator-fetch'
 import {
   type HeapClassesAnswer,
   IDLE_DROP_MS_ENV,
@@ -385,7 +386,7 @@ export class Cluster {
     })
     const entry: HarnessProcess = {
       diagnostics: () =>
-        fetch(
+        operatorFetch(
           `http://127.0.0.1:${ready.port}${kind === 'self-hosted' ? '/version' : '/operator/version'}`,
           {
             headers: { authorization: `Bearer ${this.options.operatorToken}` },

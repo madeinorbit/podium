@@ -51,6 +51,7 @@ import { JOB_CHANNEL } from '../../store/workspace-wake-up-pg'
 import { LifecycleRefusal } from '../../workspace-lifecycle'
 import type { CloseRecord, WorkspaceDriver } from './driver'
 import { check, number, round, waitUntil, writeResult } from './figures'
+import { operatorFetch } from './operator-fetch'
 import { type Rig, startRig, stopRig } from './proof'
 import { PURGE_HOOK_ENV } from './server-root'
 
@@ -213,7 +214,7 @@ async function jobsSettled(query: Query, id: string, timeoutMs = 30_000): Promis
 async function operator(life: LifeRig, method: 'PUT' | 'DELETE', id: string): Promise<unknown> {
   const api = life.rig.cluster.of('api')[0]
   if (!api) throw new Error('no api process')
-  const response = await fetch(
+  const response = await operatorFetch(
     `${api.url}/operator/workspaces/${id}/suspensions/${SUSPENSION.kind}`,
     {
       method,
@@ -448,7 +449,7 @@ async function scheduleDeletion(
 ): Promise<{ status: number; text: string }> {
   const api = life.rig.cluster.of('api')[0]
   if (!api) throw new Error('no api process')
-  const response = await fetch(`${api.url}/operator/workspaces/${id}/deletion`, {
+  const response = await operatorFetch(`${api.url}/operator/workspaces/${id}/deletion`, {
     method: 'POST',
     headers: { authorization: `Bearer ${life.rig.token}`, 'content-type': 'application/json' },
     body: JSON.stringify({ graceMs: 0 }),

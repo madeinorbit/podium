@@ -61,6 +61,7 @@ import {
   waitUntil,
   writeResult,
 } from './figures'
+import { operatorFetch } from './operator-fetch'
 import { markersIn, type ProvisionedWorkspace, provisionWorkspaces } from './provision'
 import { type RouterPools, TestRouter } from './router'
 import { FAULTS_ENV } from './server-root'
@@ -1133,10 +1134,13 @@ async function scenarioG(rig: Rig): Promise<void> {
   const back = moving.slice(0, Math.ceil(moving.length / 2))
   const drainAt = Date.now()
   const drained = await inBatches(back, 5, async (driver) => {
-    const response = await fetch(`${other.url}/operator/workspaces/${driver.workspace.id}/drain`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${rig.token}` },
-    })
+    const response = await operatorFetch(
+      `${other.url}/operator/workspaces/${driver.workspace.id}/drain`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${rig.token}` },
+      },
+    )
     return response.status
   })
   const moved = await waitServed(rig, back, drainAt, 120_000)

@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { OperatorWorkspaceFigures } from '../../operator-routes'
 import type { LoopDelay } from '../../workspace-activity'
 import type { HarnessProcess, ProcessStop } from './cluster'
+import { operatorFetch } from './operator-fetch'
 
 // ---- output --------------------------------------------------------------------------------
 
@@ -158,7 +159,7 @@ export interface OperatorView {
 }
 
 export async function operatorOf(process: HarnessProcess, token: string): Promise<OperatorView> {
-  const response = await fetch(`${process.url}/operator/workspaces`, {
+  const response = await operatorFetch(`${process.url}/operator/workspaces`, {
     headers: { authorization: `Bearer ${token}` },
   })
   if (response.status !== 200) {

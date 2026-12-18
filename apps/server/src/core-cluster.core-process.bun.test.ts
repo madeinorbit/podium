@@ -40,7 +40,8 @@ test.each([
     const daemon = await cluster.enrollDaemon(0)
     const daemonSocket = await cluster.connectDaemon(reader, daemon)
     try {
-      expect(daemonSocket.url).toBe(readerRoute.daemonSocketUrl)
+      // The route's URL, with the connect token the dial carries (POD-9106).
+      expect(daemonSocket.url.startsWith(`${readerRoute.daemonSocketUrl}?t=v1.`)).toBe(true)
       expect(daemonSocket.readyState).toBe(WebSocket.OPEN)
     } finally {
       daemonSocket.terminate()
