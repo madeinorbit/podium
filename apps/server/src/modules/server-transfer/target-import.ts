@@ -78,11 +78,11 @@ export async function importServerMove(
       `a server move to a machine carries the self-hosted workspace, not ${manifest.workspaceId}`,
     )
   }
-  const hostMachine = { id: asMachineId(input.targetMachineId) }
+  const targetMachine = { id: asMachineId(input.targetMachineId) }
   const options = { vaultKeyFile: input.vaultKeyFile }
 
   // 1. A fresh database: migrated, no workspace.
-  await (await StoreDatabase.open(databasePath, hostMachine, options)).close()
+  await (await StoreDatabase.open(databasePath, targetMachine, options)).close()
 
   // 2. The installation section, on the offline file.
   const provider = await fileKeyProvider(input.vaultKeyFile)
@@ -128,7 +128,7 @@ export async function importServerMove(
 
   // 3. The workspace, unless a run before this one finished it.
   const workspaceId = asWorkspaceId(manifest.workspaceId)
-  const database = await StoreDatabase.open(databasePath, hostMachine, options)
+  const database = await StoreDatabase.open(databasePath, targetMachine, options)
   try {
     const state = await database.workspaceLifecycle.stateOf(workspaceId)
     const finished = state.exists && !state.suspensions.some((s) => s.kind === 'importing')
