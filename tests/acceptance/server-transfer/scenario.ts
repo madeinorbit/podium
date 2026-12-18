@@ -208,6 +208,14 @@ async function successCase(
       attaches += 1
     },
   })
+  // A client app follows a move through its one adopt (followHub in client-core); this one's
+  // adopt is the smallest: dial the announced server with the SAME sign-in, which the move
+  // carried along (the installation section), so no new sign-in is needed.
+  let relocatedTo: string | undefined
+  hub.on('serverRelocation', (move) => {
+    relocatedTo = move.publicUrl
+    hub.retarget(move.publicUrl)
+  })
   hub.connect()
   await eventually(
     () => attaches,
@@ -384,6 +392,7 @@ async function successCase(
     agentSessionId,
     sessionId,
     nativeClientAttaches: attaches,
+    nativeClientFollowed: relocatedTo,
     sourceMachineId: sourceMachine.id,
     targetMachineId: targetMachine.id,
     importedPreMoveWrite: preMoveIssueTitle,
