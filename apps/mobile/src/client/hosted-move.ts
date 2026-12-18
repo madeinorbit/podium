@@ -44,14 +44,15 @@ export async function savedPhoneMove(
   const store = await openMobileEntityStore(MOBILE_REPLICA_DB, () => {})
   try {
     if (store.durability() !== 'durable') throw new Error('Cannot read the saved workspace')
-    const rows = await store.viewFor(principal).outbox.read()
-    const queue = rows
-      .filter((row) => ['queued', 'sending', 'accepted'].includes(row.state))
-      .map((row) => ({ kind: row.command.name.replace(/^sessions\./, ''), input: row.input }))
     return {
       profileId: profile.id,
       notice,
-      text: keepMoveText(profile.memberId, notice.workspaceId, drafts, queue),
+      text: keepMoveText(
+        profile.memberId,
+        notice.workspaceId,
+        drafts,
+        await store.viewFor(principal).outbox.read(),
+      ),
     }
   } finally {
     store.close()
