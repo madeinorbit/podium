@@ -205,7 +205,7 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     }
     // Browser scroll that continues an input-driven scroll (smooth scrolling of a
     // key or wheel notch, fling momentum) is input too, however slow the frames.
-    const input =
+    const input: boolean =
       SCROLL_PHASES.has(b.phase) ||
       b.t - lastInput <= INPUT_WINDOW_MS ||
       (previousInput && Math.abs(browser) >= DEADBAND_PX)
