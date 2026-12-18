@@ -272,7 +272,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
       c.tail = []
       return result
     })
-    steps.push({ step: name, scrollTop: await scrollTop(page), ...state, ...extra })
+    steps.push({ ...state, step: name, scrollTop: await scrollTop(page), ...extra })
     await page.screenshot({
       path: join(out, project, `${steps.length}-${name.replace(/\W+/g, '-')}.png`),
     })
