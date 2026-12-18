@@ -45,7 +45,7 @@ bearer token.
 | --- | --- | --- |
 | `POST /import/v1/begin` | `{ manifest, figures }` | the parts held, the handover public key |
 | `PUT /import/v1/parts/:index` | the part's bytes | `{ index, held }` |
-| `GET /import/v1/status` | | the state, the parts held, the progress |
+| `GET /import/v1/status` | | the state, the parts held, the progress; in every state, a waiting grant included, what this server takes: `schemaLevel`, `maxPackageBytes` and `minDaemonWireVersion`, so a source refuses before it fences its workspace. It spends nothing |
 | `POST /import/v1/vault-key` | `{ ephemeralPublicKey, nonce, ciphertext }` | `{ state }` |
 | `POST /import/v1/finish` | `{ moverMemberId }` | 202 `{ state: 'importing' }` |
 | `POST /import/v1/abort` | | 202 `{ state: 'aborting' }` |
