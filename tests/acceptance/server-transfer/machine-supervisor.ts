@@ -202,7 +202,10 @@ async function writeEvidence(): Promise<void> {
     primaryPid: primary?.pid ?? null,
     primaryExited,
     config: readJson(join(stateRoot, 'config.json')),
-    connectivity: readJson(join(stateRoot, 'connectivity.json')),
+    // The machine's connectivity lives in its machine.json (connectivity.json is gone).
+    connectivity:
+      (readJson(join(stateRoot, 'machine.json'))?.connectivity as Record<string, unknown> | null) ??
+      null,
     sourceJournal: readJson(join(stateRoot, '.server-transfer', 'journal.json')),
     transferStages: transferStages(),
     issueTitles: health ? issueTitles() : [],
