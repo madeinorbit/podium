@@ -16,6 +16,7 @@ let viewport = 400
 let tail = 40
 let heights = new Map<string, number>()
 let observers: Array<{ notify: () => void; targets: Set<Element> }> = []
+let clock = 0
 const held = Array.from({ length: 12 }, (_, index) => `row-${index}`)
 
 function rect(top: number, height: number): DOMRect {
@@ -115,8 +116,11 @@ function scrollTo(offset: number, { rest: stop = true }: { rest?: boolean } = {}
   if (stop) rest()
 }
 
-/** The reader's input and its momentum are over. */
+/** The reader's input and its momentum are over: the wheel's quiet period and
+ *  the window for a movement still waiting for its event have passed. Tests
+ *  that mock `performance.now` themselves keep their own clock. */
 function rest(): void {
+  clock += 1200
   act(() => scroller().dispatchEvent(new Event('scrollend')))
 }
 
@@ -169,6 +173,9 @@ it('lets native Find leave the tail without restoring the old anchor or requesti
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  clock = 0
+  const realNow = performance.now.bind(performance)
+  vi.spyOn(performance, 'now').mockImplementation(() => realNow() + clock)
   viewport = 400
   tail = 40
   heights = new Map()
@@ -1108,6 +1115,22 @@ it('centers the selected member when two commands share a row address', () => {
   expect(top('row-3') + first.getBoundingClientRect().height / 2).toBe(viewport / 2)
 })
 
+it('puts a hold back when the browser answers it with a stale offset', () => {
+  renderHarness(<Harness />)
+  scrollTo(320, { rest: false })
+  heights.set('row-0', 700)
+  resize()
+  expect(scroller().scrollTop).toBe(920)
+  // WebKit's scrolling thread answers the write with an older offset; no
+  // layout changed and the reader's input does not explain the distance.
+  act(() => {
+    scroller().scrollTop = 400
+    scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  expect(scroller().scrollTop).toBe(920)
+  expect(top('row-4')).toBe(80)
+})
+
 it('keeps a scrollbar drag where the thumb puts it, right after a hold', () => {
   renderHarness(<Harness />)
   scrollTo(320)
@@ -1384,37 +1407,18 @@ describe('with browser scroll anchoring', () => {
     expect(top('row-4')).toBe(155)
   })
 
-  it('puts a write back when the browser answers it with a stale offset', () => {
-    renderHarness(<Harness />)
-    scrollTo(320, { rest: false })
-    heights.set('row-0', 700)
-    resize()
-    expect(scroller().scrollTop).toBe(920)
-    // WebKit's scrolling thread answers the write with an older offset; no
-    // layout changed and the reader's input does not explain the distance.
-    act(() => {
-      scroller().scrollTop = 400
-      scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
-    })
-    expect(scroller().scrollTop).toBe(920)
-    expect(top('row-4')).toBe(80)
-  })
-
-  it('repairs at once a page the browser missed during input', () => {
+  it('waits for rest even with a page the browser missed during input', () => {
     renderHarness(<Harness />)
     scrollTo(320, { rest: false })
     expect(top('row-4')).toBe(80)
-    // A page lands above the reader and this engine does not adjust for it:
-    // the reader would lose their place, so the controller writes mid-input.
+    // A page lands above the reader and the browser does not adjust for it.
+    // Only the top edge is written during input on this path.
     heights.set('row-0', 700)
     resize()
-    expect(scroller().scrollTop).toBe(920)
-    expect(top('row-4')).toBe(80)
-    // The reader keeps scrolling; their 20 px stay.
-    scrollTo(900, { rest: false })
+    expect(scroller().scrollTop).toBe(320)
     rest()
-    expect(scroller().scrollTop).toBe(900)
-    expect(top('row-4')).toBe(100)
+    expect(scroller().scrollTop).toBe(920)
+    expect(top('row-4')).toBe(80)
   })
 
   it('holds a prepend at the top edge, where no engine anchors', () => {

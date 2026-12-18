@@ -121,24 +121,6 @@ function largeChange(scroller: HTMLElement): number {
 }
 
 /**
- * Whether the browser failed to hold a large layout change above the anchor row
- * since its capture. The row's document position moved by `shift`; an engine
- * that held it scrolled by about that much, besides the reader's own scroll,
- * which is far smaller than the change. Small changes are not judged.
- */
-function browserMissed(
-  anchor: { offset: number; scrollTop: number },
-  row: HTMLElement,
-  scroller: HTMLElement,
-): boolean {
-  const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-  const scrolled = scroller.scrollTop - anchor.scrollTop
-  const shift = offset - anchor.offset + scrolled
-  if (Math.abs(shift) < largeChange(scroller)) return false
-  return Math.abs(scrolled - shift) > Math.abs(shift) / 2
-}
-
-/**
  * With browser anchoring, the part of the scroll since the anchor's capture
  * that is the reader's. Scroll events re-capture, so this is movement whose
  * event has not arrived (a long frame). It is the reader's if it fits their
@@ -360,6 +342,8 @@ export function useDomTranscriptScroll(
   const touchActive = useRef(false)
   const dragActive = useRef(false)
   const inputUntil = useRef(0)
+  // The end of the quiet period after the last wheel notch or scroll key.
+  const discreteUntil = useRef(0)
   const settlePending = useRef(false)
   // The offset before an at-rest repair, until the frame that paints it.
   const unpaintedRepair = useRef<number | null>(null)
@@ -634,21 +618,9 @@ export function useDomTranscriptScroll(
           // Without anchoring the controller is the only hold: it writes the
           // exact correction at once, during input too.
           const atTopEdge = scroller.scrollTop <= 0 && (anchor?.scrollTop ?? 0) <= 0
-          let waiting = nativeAnchoring.current && readerInput() && !atTopEdge && !restoring.current
-          let missed = false
-          // A scrollbar drag places the view by the thumb: carrying a repair to
-          // its release would jump. Its scroll events re-capture instead.
-          if (waiting && nativeAnchoring.current && !scriptHeld.current && !dragActive.current) {
-            if (anchor?.element?.isConnected && browserMissed(anchor, anchor.element, scroller)) {
-              // A page the browser did not hold moves the reader by its height:
-              // losing the place costs more than the momentum a write stops.
-              scriptHeld.current = true
-              waiting = false
-              missed = true
-              trace('browser missed a page during input')
-            }
-          }
-          if (waiting && nativeAnchoring.current && !scriptHeld.current) {
+          const waiting =
+            nativeAnchoring.current && readerInput() && !atTopEdge && !restoring.current
+          if (waiting && !scriptHeld.current) {
             // The browser holds the reader; its scroll events re-capture. The
             // reader's own movement since capture cannot be told apart from a
             // failed adjustment until rest.
@@ -684,12 +656,6 @@ export function useDomTranscriptScroll(
                     )
                   : scroller.scrollTop - anchor.scrollTop
             const delta = rowShift + moved
-            // A page-sized change would leave the reader lost until rest, which
-            // costs more than the momentum a write stops: hold it now.
-            if (waiting && Math.abs(delta) >= largeChange(scroller)) {
-              waiting = false
-              missed = true
-            }
             const wanted = Math.max(0, Math.min(max, scroller.scrollTop + delta))
             // Offsets land on whole pixels (WebKit truncates a fractional write).
             // Write the nearest pixel and keep the fraction in the anchor below.
@@ -702,11 +668,9 @@ export function useDomTranscriptScroll(
                 target,
                 atTopEdge && readerInput()
                   ? 'reconcile: hold at top edge'
-                  : missed
-                    ? 'reconcile: hold a page during input'
-                    : settled
-                      ? 'reconcile: hold at rest'
-                      : 'reconcile: hold anchor',
+                  : settled
+                    ? 'reconcile: hold at rest'
+                    : 'reconcile: hold anchor',
                 {
                   anchorKey: anchor.key,
                   anchorBlock: element.dataset.block,
@@ -776,18 +740,7 @@ export function useDomTranscriptScroll(
     // With browser anchoring the layout read here is already adjusted.
     if ((!nativeAnchoring.current || scriptHeld.current) && !following.current && anchor?.element)
       reconcileLayout({ immediate: true })
-    else if (
-      nativeAnchoring.current &&
-      !following.current &&
-      anchor?.element?.isConnected &&
-      scrollerRef.current &&
-      readerInput() &&
-      !dragActive.current &&
-      browserMissed(anchor, anchor.element, scrollerRef.current)
-    ) {
-      // The reconcile repairs it at once, as the browser should have.
-      reconcileLayout({ immediate: true })
-    } else captureReadingAnchor()
+    else captureReadingAnchor()
   }, [captureReadingAnchor, reconcileLayout, readerInput, scrollerRef])
 
   const releaseFollow = useCallback(
@@ -1276,6 +1229,7 @@ export function useDomTranscriptScroll(
       restoring.current = false
       if (performance.now() >= inputUntil.current) inputStarts()
       noteInput()
+      discreteUntil.current = inputUntil.current
       if (event.deltaY < 0) onUpwardInput('wheel up')
       // After the release, whose capture starts the count from this notch.
       inputTravel.current +=
@@ -1305,9 +1259,13 @@ export function useDomTranscriptScroll(
       if (y !== undefined && touchY.current !== undefined) inputTravel.current += touchY.current - y
       touchY.current = y
     }
+    // Momentum (a fling, a drag's release) is over. A wheel notch or key has no
+    // end of its own: Chromium ends each discrete notch's scroll with a
+    // scrollend, even while the next comes 17 ms later, so their quiet period
+    // stays (POD-9025: repairs written between notches during input).
     const onScrollEnd = (): void => {
       if (touchActive.current || dragActive.current) return
-      inputUntil.current = 0
+      inputUntil.current = discreteUntil.current
       settle()
     }
     const onDragEnd = (): void => {
@@ -1336,6 +1294,7 @@ export function useDomTranscriptScroll(
         restoring.current = false
         if (performance.now() >= inputUntil.current) inputStarts()
         noteInput()
+        discreteUntil.current = inputUntil.current
         inputTravel.current = Number.NaN
         if (
           ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ||

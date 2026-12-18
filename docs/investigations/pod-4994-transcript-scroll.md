@@ -143,28 +143,25 @@ did not hold:
 - **The top edge.** No engine anchors at scroll offset 0. WebKit also skips
   anchoring while rubber-banding.
 
-WebKit 26.4 sometimes does not hold a change during input: in the recordings,
-a page of history that mounted while a touch scroll ran moved the reader by
-its full height. Besides the check on scroll events above, the controller
-checks each layout change during input against the captured row. If the row
-moved in the document by at least a viewport (and at least 400 px) and
-the scroll offset did not follow, the browser missed it. Such a miss moves the
-reader by a page, which costs more than the momentum a write stops, so the
-controller repairs it at once (`reconcile: hold a page during input`). WebKit's
-scrolling thread can answer such a write with a stale offset in its next
-scroll event, as it does to a follower (below). During input and within 500
-ms of a write, an event far from it (at least a viewport) with no layout
-change, which the reader's input since cannot explain, gets the write back
-(`reconcile: restore a stale answer`). A scrollbar drag is never such an
-answer: the thumb places the view by any amount. A smaller
-miss found on a scroll event waits: until the next rest the controller tracks
-the row in script, carries the correction and applies it at rest.
+On this path the controller writes nothing during input, with one exception:
+the top edge, as `reconcile: hold at top edge`. No engine anchors at offset 0.
+The hold applies only when the offset is 0 and was 0 at the last capture, so
+the correction is exact. The reader's upward scroll is already clamped there,
+so the write interrupts nothing. A change the browser did not hold during input,
+even a page, waits for rest; so does a sub-pixel residue.
 
-The controller also holds the reader during input at the top edge, as
-`reconcile: hold at top edge`. Together with a missed page, these are the only
-exceptions to the rule. The top-edge hold applies only when the offset is 0 and was 0 at the last capture, so the
-correction is exact. The reader's upward scroll is already clamped there, so
-the write interrupts nothing.
+Input ends at rest, and rest is the timer's to call. A wheel notch or scroll
+key keeps the reader in input for 150 ms. Chromium fires `scrollend` after every
+discrete notch, even with the next one 17 ms away, so `scrollend` ends only
+momentum (a fling, a drag's release), never a notch's quiet period. Before this
+rule, repairs landed between notches: 1 px writes in up-paging-fast and a
+25 px write in font-swap on chromium-desktop (POD-9025).
+
+New input drops a pending repair. A touch, a scrollbar drag, or a wheel notch
+or scroll key after rest re-captures the anchor from what the reader sees. A
+repair the rest timer wrote in the same frame, before it was painted, is taken
+back. On chromium-pixel return-to-tail such a repair had landed at touchdown,
+moving the view by 162 px (POD-9025).
 
 ### Engines without anchoring
 
