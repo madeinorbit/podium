@@ -52,16 +52,148 @@ const SCROLL_ROUNDING_EPSILON = 1
 // Chromium and WebKit land element scroll offsets on whole CSS pixels.
 const SUBPIXEL_HOLD = 0.5
 const HISTORY_EDGE = 120
-// How long after a visual viewport resize (an on-screen keyboard opening or
-// closing) the keyboard transition counts as running.
-const KEYBOARD_TRANSITION_MS = 500
 // Where the reader's eye rests, as a fraction of the viewport from its top.
 // The anchor is the row on this line: growth in rows between the viewport's
 // top edge and the line moves what is being read, so it is held as well.
 const READING_LINE = 0.4
 
+// Reader input is in progress until this long after its last wheel notch, key,
+// touch end or momentum scroll event (when the engine sends no `scrollend`).
+const REST_QUIET_MS = 150
+// How long after input a movement without its scroll event still counts as the
+// reader's (a long frame delays the event).
+const PENDING_SCROLL_MS = 1000
+// How long after a write WebKit's scrolling thread may answer with a stale offset.
+const STALE_ANSWER_MS = 500
+// How long after a visual viewport resize (an on-screen keyboard opening or
+// closing) the keyboard transition counts as running.
+const KEYBOARD_TRANSITION_MS = 500
+
 const isRow = (element: Element): boolean =>
   element.hasAttribute('data-transcript-row') || element.hasAttribute('data-block')
+
+/**
+ * Whether this engine holds a scroller's position across layout changes above
+ * the viewport (CSS scroll anchoring). Parsing `overflow-anchor` is not enough:
+ * an engine can accept the property and not anchor. A detached probe scroller
+ * grows a block above its anchor and reads the adjustment. Both Blink and
+ * WebKit apply it after any layout, including this forced one.
+ */
+let anchoringProbe: boolean | undefined
+let anchoringOverride: boolean | undefined
+function engineAnchors(doc: Document): boolean {
+  if (anchoringOverride !== undefined) return anchoringOverride
+  if (anchoringProbe !== undefined) return anchoringProbe
+  const view = doc.defaultView
+  if (!view?.CSS?.supports?.('overflow-anchor', 'auto') || !doc.body) {
+    anchoringProbe = false
+    return false
+  }
+  const box = doc.createElement('div')
+  box.style.cssText =
+    'position:fixed;left:-10000px;top:0;width:100px;height:100px;overflow-y:scroll;' +
+    'overflow-anchor:auto;contain:strict;opacity:0;pointer-events:none'
+  const above = doc.createElement('div')
+  above.style.height = '50px'
+  const anchor = doc.createElement('div')
+  anchor.style.height = '100px'
+  const below = doc.createElement('div')
+  below.style.height = '200px'
+  box.append(above, anchor, below)
+  doc.body.append(box)
+  try {
+    box.scrollTop = 60
+    above.style.height = '90px'
+    anchoringProbe = Math.abs(box.scrollTop - 100) < 1
+  } finally {
+    box.remove()
+  }
+  return anchoringProbe
+}
+/** A change the reader cannot be left with until rest: a viewport or more. */
+function largeChange(scroller: HTMLElement): number {
+  return Math.max(400, scroller.clientHeight)
+}
+
+/**
+ * Whether the browser failed to hold a large layout change above the anchor row
+ * since its capture. The row's document position moved by `shift`; an engine
+ * that held it scrolled by about that much, besides the reader's own scroll,
+ * which is far smaller than the change. Small changes are not judged.
+ */
+function browserMissed(
+  anchor: { offset: number; scrollTop: number },
+  row: HTMLElement,
+  scroller: HTMLElement,
+): boolean {
+  const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+  const scrolled = scroller.scrollTop - anchor.scrollTop
+  const shift = offset - anchor.offset + scrolled
+  if (Math.abs(shift) < largeChange(scroller)) return false
+  return Math.abs(scrolled - shift) > Math.abs(shift) / 2
+}
+
+/**
+ * With browser anchoring, the part of the scroll since the anchor's capture
+ * that is the reader's. Scroll events re-capture, so this is movement whose
+ * event has not arrived (a long frame). It is the reader's if it fits their
+ * input since capture (same direction, no larger); if the browser also held a
+ * change, the rest after its adjustment is. Anything else is the browser's.
+ */
+function readerScroll(scrolled: number, rowShift: number, travel: number): number {
+  if (Math.abs(scrolled) < 0.5 || Number.isNaN(travel)) return 0
+  if (!browserHeld(scrolled, rowShift, travel)) return scrolled
+  // Held: the reader's part is the row's move on screen if it fits the input.
+  // A residue under half a pixel is rounding, which the repair keeps.
+  const reader = -rowShift
+  return Math.abs(reader) >= 0.5 && fitsInput(reader, travel) ? reader : 0
+}
+
+/** Movement the reader's input explains: none, or no more than it, its way. */
+function fitsInput(movement: number, travel: number): boolean {
+  return (
+    Math.abs(movement) < 0.5 ||
+    (Math.sign(movement) === Math.sign(travel) && Math.abs(movement) <= Math.abs(travel) + 1)
+  )
+}
+
+/**
+ * Whether the browser held a layout change that came with the scroll since
+ * capture. Missed: the scroll is the reader's alone (`scrolled`). Held: the
+ * browser kept the row's place and the reader moved it on screen (`-rowShift`).
+ * A reading fits the reader's input if it is no movement, or movement in the
+ * input's direction and no larger. When both fit, the one nearer the input
+ * wins; when neither does, or the input's size is unknown, the browser held.
+ */
+function browserHeld(scrolled: number, rowShift: number, travel: number): boolean {
+  // No scroll at all: a browser that held a change would have scrolled.
+  if (Math.abs(scrolled) < 0.5) return Math.abs(rowShift) < 0.5
+  if (Number.isNaN(travel)) return true
+  const held = -rowShift
+  if (fitsInput(scrolled, travel) && fitsInput(held, travel))
+    return Math.abs(held - travel) < Math.abs(scrolled - travel)
+  return !fitsInput(scrolled, travel)
+}
+
+/** Tests: force browser anchoring on or off (undefined: detect). */
+export function setTranscriptAnchoringForTests(anchors: boolean | undefined): void {
+  anchoringOverride = anchors
+}
+
+// While reading with browser anchoring, only the row being read (or the row the
+// reader just activated) may be the browser's anchor. Rows between the
+// viewport's top edge and the reading line, the history pager, the spacer and
+// banners are excluded with their subtrees, so growth in them moves the content
+// above the reader rather than the reader.
+const ANCHOR_STYLE_ID = 'podium-transcript-anchoring'
+function ensureAnchorStyle(doc: Document): void {
+  if (doc.getElementById(ANCHOR_STYLE_ID)) return
+  const style = doc.createElement('style')
+  style.id = ANCHOR_STYLE_ID
+  style.textContent =
+    '[data-transcript-anchoring] > :not([data-reading-anchor]) { overflow-anchor: none; }'
+  doc.head.append(style)
+}
 
 /** The outermost transcript row containing `element`: a window shell, or else
  *  the outermost `[data-block]` (an open turn nests its members' blocks). */
@@ -150,13 +282,18 @@ export function forgetTranscriptPositions(): void {
 }
 
 /**
- * The transcript has one scroll authority.
+ * The transcript has one scroll authority per mode.
  *
  * Follow is reader intent, never a conclusion drawn from a content resize.
- * While following, layout changes keep the tail at the bottom. While reading,
- * they keep a retained row at its viewport offset. User movement updates that
- * anchor; a page request does not own it or consume it on an intermediate commit.
- * Browser anchoring is disabled so it cannot compete with these corrections.
+ * While following, browser anchoring is off and the controller keeps the tail at
+ * the bottom. While reading, an engine with scroll anchoring holds the row being
+ * read itself (`overflow-anchor: auto`, every other row excluded); the controller
+ * only tracks that row and, at rest, repairs what the browser left (a width
+ * rewrap, a removed anchor). Without anchoring the controller holds the row, but
+ * also only at rest. Reader input is never interrupted by a write: during input
+ * a needed correction waits for rest. The one exception is the top edge, where
+ * no engine anchors and the reader's upward scroll is already clamped. Explicit
+ * jumps (search, minimap, pinned prompt, send, reveal) are the controller's.
  */
 export function useDomTranscriptScroll(
   opts: UseDomTranscriptScrollOptions,
@@ -205,19 +342,42 @@ export function useDomTranscriptScroll(
   // For the first frames after a reveal, a change of scrollTop is the browser's
   // (WebKit restores a display:none scroller to a stale offset), not reading.
   const restoring = useRef(false)
-  // Until when a visual viewport resize (keyboard) is under way. Without the
-  // visualViewport API every focused-composer change counts as one.
-  const keyboardUntil = useRef(0)
   const hidden = useRef(false)
   const selectionPaused = useRef(false)
   // The row the reader last pressed or activated, until they scroll again.
   const priorityRow = useRef<HTMLElement | null>(null)
+  // Whether the browser holds the reader while reading (see engineAnchors).
+  const nativeAnchoring = useRef(anchoringOverride ?? anchoringProbe ?? false)
+  // The row marked as the browser's only anchor candidate.
+  const anchorMark = useRef<HTMLElement | null>(null)
+  // Reader input: a touch or scrollbar drag in progress, or a wheel notch, key or
+  // momentum scroll within REST_QUIET_MS. A correction needed meanwhile waits.
+  const touchActive = useRef(false)
+  const dragActive = useRef(false)
+  const inputUntil = useRef(0)
+  const settlePending = useRef(false)
+  // The browser did not hold a large change during input (an engine that drops
+  // anchoring while script or the reader scrolls). Until rest, this anchor is
+  // held the way an engine without anchoring is: corrections carried, applied
+  // at rest.
+  const scriptHeld = useRef(false)
+  // The reader's input since the anchor's capture (px, scrollTop direction): wheel
+  // deltas and finger travel. NaN after keys, whose distance is not known.
+  const inputTravel = useRef(0)
+  const writtenAt = useRef(0)
+  // Touch state outlives the listener effect, which re-runs on renders (a
+  // history page mounting) in the middle of a touch.
+  const touchY = useRef<number | undefined>(undefined)
+  // Until when a visual viewport resize (keyboard) is under way. Without the
+  // visualViewport API every focused-composer change counts as one.
+  const keyboardUntil = useRef(0)
 
   const setScrollerRef = useCallback<RefCallback<HTMLDivElement>>(
     (element) => {
       scrollerRef.current = element
       if (element) {
-        element.style.overflowAnchor = 'none'
+        element.style.overflowAnchor =
+          nativeAnchoring.current && !following.current ? 'auto' : 'none'
         element.style.scrollBehavior = 'auto'
       }
       setScroller(element)
@@ -228,17 +388,72 @@ export function useDomTranscriptScroll(
   const contentRef = useRef<HTMLDivElement | null>(null)
   const setContentRef = useCallback<RefCallback<HTMLDivElement>>((element) => {
     contentRef.current = element
+    if (element && nativeAnchoring.current && !following.current)
+      element.setAttribute('data-transcript-anchoring', '')
     setContent(element)
   }, [])
 
-  const setFollowing = useCallback((next: boolean, reason: string) => {
-    if (following.current === next) return
-    // Also called from commits; the write that follows carries the geometry.
-    traceScroll(next ? 'follow on' : 'follow off', sessionRef.current, null, { reason })
-    following.current = next
-    setAtBottom(next)
-    followChangeRef.current?.(next)
+  /**
+   * Hand layout changes to the browser while reading and take them back while
+   * following, in the same task as the intent flips: no layout change is
+   * handled by both authorities or by neither.
+   */
+  const applyAnchoringMode = useCallback(() => {
+    const scroller = scrollerRef.current
+    const browserHolds = nativeAnchoring.current && !following.current
+    if (scroller) scroller.style.overflowAnchor = browserHolds ? 'auto' : 'none'
+    const content = contentRef.current
+    if (content) {
+      if (browserHolds) content.setAttribute('data-transcript-anchoring', '')
+      else content.removeAttribute('data-transcript-anchoring')
+    }
+  }, [scrollerRef])
+
+  const markAnchor = useCallback((row: HTMLElement | null) => {
+    if (anchorMark.current === row) return
+    anchorMark.current?.removeAttribute('data-reading-anchor')
+    anchorMark.current = row
+    row?.setAttribute('data-reading-anchor', '')
   }, [])
+
+  const setFollowing = useCallback(
+    (next: boolean, reason: string) => {
+      if (following.current === next) return
+      // Also called from commits; the write that follows carries the geometry.
+      traceScroll(next ? 'follow on' : 'follow off', sessionRef.current, null, {
+        reason,
+        browserAnchoring: nativeAnchoring.current && !next,
+      })
+      following.current = next
+      applyAnchoringMode()
+      setAtBottom(next)
+      followChangeRef.current?.(next)
+    },
+    [applyAnchoringMode],
+  )
+
+  const readerInput = useCallback((): boolean => {
+    if (touchActive.current || dragActive.current) return true
+    const now = performance.now()
+    if (now < inputUntil.current) return true
+    // A long frame can outlast the quiet period while the reader's last movement
+    // still waits for its scroll event. Until it arrives, that movement would
+    // read as drift: rest needs the offset to match the last event's.
+    // An anchoring adjustment also moves the offset before its event, but keeps
+    // the row being read in place: only movement on screen is the reader's.
+    const scroller = scrollerRef.current
+    if (
+      scroller === null ||
+      now - inputUntil.current >= PENDING_SCROLL_MS ||
+      writtenTop.current !== null ||
+      Math.abs(scroller.scrollTop - lastTop.current) < SUBPIXEL_HOLD
+    )
+      return false
+    const anchor = readingAnchor.current
+    if (!nativeAnchoring.current || !anchor?.element?.isConnected) return true
+    const offset = anchor.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    return Math.abs(offset - anchor.offset) >= 1
+  }, [scrollerRef])
 
   const captureReadingAnchor = useCallback(
     (unappliedOffset = 0) => {
@@ -246,6 +461,7 @@ export function useDomTranscriptScroll(
       if (!scroller) return
       const viewport = scroller.getBoundingClientRect()
       readingAnchor.current = null
+      inputTravel.current = 0
       const visible = (row: HTMLElement | undefined): DOMRect | undefined => {
         if (!row?.isConnected) return undefined
         const rect = row.getBoundingClientRect()
@@ -267,7 +483,11 @@ export function useDomTranscriptScroll(
           rect = visible(retained)
         }
       }
-      if (!retained || !rect) return
+      if (!retained || !rect) {
+        markAnchor(null)
+        return
+      }
+      if (nativeAnchoring.current) markAnchor(retained)
       // The rich row can leave the window during a prepend. Its measured shell
       // stays connected and includes the same margins/day mark before and after.
       const block = retained.hasAttribute('data-block')
@@ -288,7 +508,7 @@ export function useDomTranscriptScroll(
         unappliedOffset,
       })
     },
-    [scrollerRef],
+    [markAnchor, scrollerRef],
   )
 
   const writeOffset = useCallback(
@@ -308,6 +528,7 @@ export function useDomTranscriptScroll(
         })
         scroller.scrollTop = target
         writtenTop.current = scroller.scrollTop
+        writtenAt.current = performance.now()
         lastTop.current = scroller.scrollTop
       }
     },
@@ -318,9 +539,12 @@ export function useDomTranscriptScroll(
     ({
       rowsResized = false,
       immediate = false,
+      settled = false,
     }: {
       rowsResized?: boolean
       immediate?: boolean
+      /** Applying a correction queued while the reader's input was in progress. */
+      settled?: boolean
     } = {}) => {
       const scroller = scrollerRef.current
       if (!active || !scroller || scroller.clientHeight === 0) return
@@ -340,7 +564,14 @@ export function useDomTranscriptScroll(
       const keyboardMoving =
         !scroller.ownerDocument.defaultView?.visualViewport ||
         performance.now() < keyboardUntil.current
-      if (editing && keyboardMoving && !rowsResized && !immediate && !restoring.current) {
+      if (
+        editing &&
+        keyboardMoving &&
+        !rowsResized &&
+        !immediate &&
+        !settled &&
+        !restoring.current
+      ) {
         trace('reconcile deferred while editing', { following: following.current })
         geometry.current = { height, viewport }
         lastTop.current = scroller.scrollTop
@@ -388,6 +619,34 @@ export function useDomTranscriptScroll(
             writeOffset(scroller.scrollHeight, 'reconcile: remembered row missing')
           }
         } else {
+          // Never write during the reader's input: a write stops iOS momentum
+          // and replaces Chromium's running scroll animation. The correction
+          // waits for rest. At the top edge no engine anchors and the upward
+          // scroll is already clamped, so nothing is running to interrupt.
+          const atTopEdge = scroller.scrollTop <= 0 && (anchor?.scrollTop ?? 0) <= 0
+          let waiting = readerInput() && !atTopEdge && !restoring.current
+          let missed = false
+          // A scrollbar drag places the view by the thumb: carrying a repair to
+          // its release would jump. Its scroll events re-capture instead.
+          if (waiting && nativeAnchoring.current && !scriptHeld.current && !dragActive.current) {
+            if (anchor?.element?.isConnected && browserMissed(anchor, anchor.element, scroller)) {
+              // A page the browser did not hold moves the reader by its height:
+              // losing the place costs more than the momentum a write stops.
+              scriptHeld.current = true
+              waiting = false
+              missed = true
+              trace('browser missed a page during input')
+            }
+          }
+          if (waiting && nativeAnchoring.current && !scriptHeld.current) {
+            // The browser holds the reader; its scroll events re-capture. The
+            // reader's own movement since capture cannot be told apart from a
+            // failed adjustment until rest.
+            settlePending.current = true
+            geometry.current = { height: scroller.scrollHeight, viewport: scroller.clientHeight }
+            onPositionChange?.()
+            return
+          }
           let unappliedOffset = 0
           if (anchor && element?.isConnected) {
             // Include movement since capture: a compositor scroll can precede its
@@ -396,40 +655,69 @@ export function useDomTranscriptScroll(
             // A smaller range can move the browser to its boundary before either
             // callback. Only discard that observed clamp, not input which already
             // moved below the new boundary before the layout changed.
+            // With browser anchoring every scroll since capture is the
+            // browser's adjustment or the reader's (rest has none): what is left
+            // of the row's displacement is what the browser did not hold.
+            const rowShift =
+              element.getBoundingClientRect().top -
+              scroller.getBoundingClientRect().top -
+              anchor.offset
+            const native = nativeAnchoring.current && !scriptHeld.current
             const moved =
               restoring.current || !anchor.element || (clamped && anchor.scrollTop > max)
                 ? 0
-                : scroller.scrollTop - anchor.scrollTop
-            const delta =
-              element.getBoundingClientRect().top -
-              scroller.getBoundingClientRect().top -
-              anchor.offset +
-              moved
+                : native
+                  ? readerScroll(
+                      scroller.scrollTop - anchor.scrollTop,
+                      rowShift,
+                      inputTravel.current,
+                    )
+                  : scroller.scrollTop - anchor.scrollTop
+            const delta = rowShift + moved
+            // A page-sized change would leave the reader lost until rest, which
+            // costs more than the momentum a write stops: hold it now.
+            if (waiting && Math.abs(delta) >= largeChange(scroller)) {
+              waiting = false
+              missed = true
+            }
             const wanted = Math.max(0, Math.min(max, scroller.scrollTop + delta))
             // Offsets land on whole pixels (WebKit truncates a fractional write).
             // Write the nearest pixel and keep the fraction in the anchor below.
             // A write that changes no pixel changes nothing on screen, but marks
             // the next scroll event, often the reader's own, as the controller's.
             const target = Math.round(wanted)
-            if (Math.abs(target - scroller.scrollTop) >= SUBPIXEL_HOLD)
-              writeOffset(target, 'reconcile: hold anchor', {
-                anchorKey: anchor.key,
-                anchorBlock: element.dataset.block,
-                anchorRemembered: !anchor.element,
-                anchorReResolved: anchor.element !== undefined && anchor.element !== element,
-                anchorOffset: anchor.offset,
-                delta,
-                moved,
-                restoring: restoring.current,
-                clamped,
-                rowsResized,
-                immediate,
-              })
+            if (waiting) settlePending.current = true
+            else if (Math.abs(target - scroller.scrollTop) >= SUBPIXEL_HOLD)
+              writeOffset(
+                target,
+                atTopEdge && readerInput()
+                  ? 'reconcile: hold at top edge'
+                  : missed
+                    ? 'reconcile: hold a page during input'
+                    : settled
+                      ? 'reconcile: hold at rest'
+                      : 'reconcile: hold anchor',
+                {
+                  anchorKey: anchor.key,
+                  anchorBlock: element.dataset.block,
+                  anchorRemembered: !anchor.element,
+                  anchorReResolved: anchor.element !== undefined && anchor.element !== element,
+                  anchorOffset: anchor.offset,
+                  delta,
+                  moved,
+                  restoring: restoring.current,
+                  clamped,
+                  rowsResized,
+                  immediate,
+                  browserAnchoring: nativeAnchoring.current,
+                },
+              )
             // Keep the reachable fraction the browser could not apply. Adopting
             // the rounded row offset would lose it on every small reflow.
             unappliedOffset = wanted - scroller.scrollTop
           }
           captureReadingAnchor(unappliedOffset)
+          if (!waiting) scriptHeld.current = false
         }
       }
       geometry.current = { height: scroller.scrollHeight, viewport: scroller.clientHeight }
@@ -441,6 +729,7 @@ export function useDomTranscriptScroll(
       scrollerRef,
       onPositionChange,
       lookupAnchorRow,
+      readerInput,
       setFollowing,
       trace,
       writeOffset,
@@ -456,16 +745,57 @@ export function useDomTranscriptScroll(
    * the live anchor against it first; scroll since its capture is kept.
    */
   const reanchor = useCallback(() => {
-    if (!following.current && readingAnchor.current?.element) reconcileLayout({ immediate: true })
-    else captureReadingAnchor()
-  }, [captureReadingAnchor, reconcileLayout])
+    const anchor = readingAnchor.current
+    if (
+      nativeAnchoring.current &&
+      !scriptHeld.current &&
+      !following.current &&
+      anchor?.element?.isConnected
+    ) {
+      // A scroll without input that leaves the row within a pixel of its place
+      // is the browser's anchoring adjustment. Engines round it to whole pixels;
+      // re-capturing would adopt each rounding, and many small reflows would
+      // add up to a visible drift. The at-rest check repairs the remainder.
+      const scroller = scrollerRef.current
+      if (scroller && !readerInput()) {
+        const offset =
+          anchor.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        if (Math.abs(offset - anchor.offset) < 1) return
+      }
+    }
+    // With browser anchoring the layout read here is already adjusted.
+    if ((!nativeAnchoring.current || scriptHeld.current) && !following.current && anchor?.element)
+      reconcileLayout({ immediate: true })
+    else if (
+      nativeAnchoring.current &&
+      !following.current &&
+      anchor?.element?.isConnected &&
+      scrollerRef.current &&
+      readerInput() &&
+      !dragActive.current &&
+      browserMissed(anchor, anchor.element, scrollerRef.current)
+    ) {
+      // The reconcile repairs it at once, as the browser should have.
+      reconcileLayout({ immediate: true })
+    } else captureReadingAnchor()
+  }, [captureReadingAnchor, reconcileLayout, readerInput, scrollerRef])
 
   const releaseFollow = useCallback(
     (reason: string) => {
       userScrolling.current = true
       restoring.current = false
+      const wasFollowing = following.current
       setFollowing(false, reason)
-      reanchor()
+      // Input while already reading leaves a browser-held anchor alone: a
+      // capture now would adopt a change the browser could not hold (the top
+      // edge) before it is repaired. Its scroll events re-capture.
+      if (
+        wasFollowing ||
+        !nativeAnchoring.current ||
+        scriptHeld.current ||
+        !readingAnchor.current?.element
+      )
+        reanchor()
     },
     [reanchor, setFollowing],
   )
@@ -554,6 +884,56 @@ export function useDomTranscriptScroll(
 
   const reconcileRef = useRef(reconcileLayout)
   reconcileRef.current = reconcileLayout
+
+  // Rest: no touch or scrollbar drag, no wheel notch or key within REST_QUIET_MS,
+  // and momentum over (`scrollend`, or REST_QUIET_MS without a scroll event).
+  // The timer only applies a queued correction; it never rejects input.
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const settle = useCallback(() => {
+    if (settleTimer.current !== null) clearTimeout(settleTimer.current)
+    settleTimer.current = null
+    if (touchActive.current || dragActive.current) return
+    const remaining = inputUntil.current - performance.now()
+    if (remaining > 0) {
+      settleTimer.current = setTimeout(settle, remaining + 1)
+      return
+    }
+    if (!settlePending.current) return
+    // A movement still waiting for its scroll event: look again shortly.
+    if (readerInput()) {
+      settleTimer.current = setTimeout(settle, REST_QUIET_MS)
+      return
+    }
+    settlePending.current = false
+    if (following.current) return
+    traceScroll('reader at rest, repairing', sessionRef.current, scrollerRef.current)
+    reconcileRef.current({ settled: true })
+  }, [readerInput, scrollerRef])
+  /** Reader input (or its momentum) continues for at least REST_QUIET_MS. */
+  const noteInput = useCallback(() => {
+    inputUntil.current = performance.now() + REST_QUIET_MS
+    if (settleTimer.current === null) settleTimer.current = setTimeout(settle, REST_QUIET_MS + 1)
+  }, [settle])
+  useEffect(
+    () => () => {
+      if (settleTimer.current !== null) clearTimeout(settleTimer.current)
+      settleTimer.current = null
+    },
+    [],
+  )
+
+  // The probe forces a layout once per page; run it after the first paint.
+  useEffect(() => {
+    if (!scroller) return
+    const anchors = engineAnchors(scroller.ownerDocument)
+    if (anchors) ensureAnchorStyle(scroller.ownerDocument)
+    if (anchors === nativeAnchoring.current) return
+    nativeAnchoring.current = anchors
+    traceScroll('browser anchoring', sessionRef.current, null, { supported: anchors })
+    if (!anchors) markAnchor(null)
+    applyAnchoringMode()
+    if (anchors && !following.current) captureReadingAnchor()
+  }, [scroller, applyAnchoringMode, captureReadingAnchor, markAnchor])
   const rowObserver = useRef<ResizeObserver | null>(null)
   const observerFrame = useRef<number | null>(null)
   // A row that went since the last delivery. It has no resize entry of its own,
@@ -659,11 +1039,42 @@ export function useDomTranscriptScroll(
     if (!element) return
     const top = element.scrollTop
     const previous = lastTop.current
-    const ownWrite = writtenTop.current !== null && Math.abs(top - writtenTop.current) <= 0.5
+    const answered = writtenTop.current
+    const ownWrite = answered !== null && Math.abs(top - answered) <= 0.5
     const layoutChanged =
       geometry.current.height !== element.scrollHeight ||
       geometry.current.viewport !== element.clientHeight
+    // While the browser anchors, the reader's scroll in a frame that also
+    // changed layout is still the reader's: capture it, or rest would undo it.
+    // (Asked before the event updates lastTop: a delayed event is input too.)
+    const duringInput = readerInput()
+    let browserHeldInput =
+      layoutChanged && !ownWrite && nativeAnchoring.current && !scriptHeld.current && duringInput
+    const held = readingAnchor.current
+    if (browserHeldInput && held?.element?.isConnected) {
+      // The row moved in the document by `shift`. If the browser did not hold
+      // it, the scroll since capture is the reader's alone and fits their input;
+      // a scroll beyond the input or against it carries the browser's adjustment.
+      const scrolled = top - held.scrollTop
+      const shift =
+        held.element.getBoundingClientRect().top -
+        element.getBoundingClientRect().top -
+        held.offset +
+        scrolled
+      const travel = inputTravel.current
+      if (
+        Math.abs(shift) >= 1 &&
+        !dragActive.current &&
+        !browserHeld(scrolled, shift - scrolled, travel)
+      ) {
+        browserHeldInput = false
+        scriptHeld.current = true
+        trace('browser missed a change during input', { shift, scrolled, travel })
+      }
+    }
     writtenTop.current = null
+    // Momentum continues the reader's input; a layout scroll at rest does not.
+    if (!ownWrite && !layoutChanged && top !== previous && readerInput()) noteInput()
     if (top !== previous && log.isLevelRequested('trace'))
       trace('scroll event', {
         previous,
@@ -691,9 +1102,32 @@ export function useDomTranscriptScroll(
       !restoring.current &&
       !userScrolling.current &&
       top < previous - SCROLL_ROUNDING_EPSILON
+    // The same answer while reading: far from the write, with no layout change,
+    // and more than the reader's input since explains. Put the write back.
+    const travel = inputTravel.current
+    const answerMoved = answered === null ? 0 : top - answered
+    const staleAnswer =
+      duringInput &&
+      !following.current &&
+      answered !== null &&
+      !ownWrite &&
+      !layoutChanged &&
+      !restoring.current &&
+      !Number.isNaN(travel) &&
+      performance.now() - writtenAt.current < STALE_ANSWER_MS &&
+      Math.abs(answerMoved) >= largeChange(element) &&
+      !(
+        Math.sign(answerMoved) === Math.sign(travel) &&
+        Math.abs(answerMoved) <= Math.abs(travel) + 1
+      )
     if (strayed) {
       trace('browser moved off the tail while following', { previous })
       reconcileLayout({ immediate: true })
+    } else if (staleAnswer) {
+      trace('browser answered a write with a stale offset', { answerMoved, travel })
+      writeOffset(answered, 'reconcile: restore a stale answer')
+      onPositionChange?.()
+      return
     }
     // A revealed panel's scroll comes from the browser, not the reader: put the
     // anchor back rather than adopting the restored offset as a new position.
@@ -719,7 +1153,7 @@ export function useDomTranscriptScroll(
       !following.current &&
       !pending &&
       !ownWrite &&
-      !layoutChanged &&
+      (!layoutChanged || browserHeldInput) &&
       !restoring.current &&
       (top !== previous || readingAnchor.current === null)
     )
@@ -736,12 +1170,22 @@ export function useDomTranscriptScroll(
   }, [
     reanchor,
     loadOlderAnchored,
+    noteInput,
+    readerInput,
     reconcileLayout,
     scrollerRef,
     setFollowing,
     onPositionChange,
     trace,
+    writeOffset,
   ])
+
+  // A pane hidden during a touch or a drag never sees its end.
+  useEffect(() => {
+    if (active) return
+    touchActive.current = false
+    dragActive.current = false
+  }, [active])
 
   // Release before the browser scrolls, so streaming cannot swallow the first
   // wheel notch or touch move. Nested code/table scrollers keep their own input.
@@ -749,6 +1193,7 @@ export function useDomTranscriptScroll(
     if (!active || !scroller) return
     const onNativeFind = (event: Event) => {
       trace('native find', { event: event.type })
+      inputTravel.current = Number.NaN
       userScrolling.current = false
       setFollowing(false, 'native find')
       readingAnchor.current = null
@@ -758,7 +1203,6 @@ export function useDomTranscriptScroll(
       trace('window layout event')
       reconcileLayout({ rowsResized: true })
     }
-    let touchY: number | undefined
     const onUpwardInput = (input: string): void => {
       trace('upward input', { input })
       releaseFollow(input)
@@ -792,10 +1236,22 @@ export function useDomTranscriptScroll(
       priorityRow.current = null
       userScrolling.current = true
       restoring.current = false
+      noteInput()
       if (event.deltaY < 0) onUpwardInput('wheel up')
+      // After the release, whose capture starts the count from this notch.
+      inputTravel.current +=
+        event.deltaY *
+        (event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? scroller.clientHeight : 1)
     }
     const onTouchStart = (event: TouchEvent): void => {
-      touchY = event.touches[0]?.clientY
+      touchY.current = event.touches[0]?.clientY
+      touchActive.current = true
+    }
+    const onTouchEnd = (event: TouchEvent): void => {
+      if (event.touches.length > 0) return
+      touchActive.current = false
+      // A fling's momentum follows; its scroll events extend the input.
+      noteInput()
     }
     const onTouchMove = (event: TouchEvent): void => {
       if (!scrollsFeed(event)) return
@@ -803,8 +1259,21 @@ export function useDomTranscriptScroll(
       priorityRow.current = null
       userScrolling.current = true
       restoring.current = false
-      if (y !== undefined && touchY !== undefined && y > touchY) onUpwardInput('touch drag down')
-      touchY = y
+      touchActive.current = true
+      if (y !== undefined && touchY.current !== undefined && y > touchY.current)
+        onUpwardInput('touch drag down')
+      if (y !== undefined && touchY.current !== undefined) inputTravel.current += touchY.current - y
+      touchY.current = y
+    }
+    const onScrollEnd = (): void => {
+      if (touchActive.current || dragActive.current) return
+      inputUntil.current = 0
+      settle()
+    }
+    const onDragEnd = (): void => {
+      if (!dragActive.current) return
+      dragActive.current = false
+      noteInput()
     }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (
@@ -825,6 +1294,8 @@ export function useDomTranscriptScroll(
         priorityRow.current = null
         userScrolling.current = true
         restoring.current = false
+        noteInput()
+        inputTravel.current = Number.NaN
         if (
           ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ||
           (event.key === ' ' && event.shiftKey)
@@ -846,6 +1317,8 @@ export function useDomTranscriptScroll(
           left: rect.left,
           right: rect.right,
         })
+        dragActive.current = true
+        inputTravel.current = Number.NaN
         releaseFollow('pointer down at scroller edge')
       } else prioritize(event.target)
     }
@@ -857,16 +1330,26 @@ export function useDomTranscriptScroll(
     scroller.addEventListener('wheel', onWheel, { passive: true })
     scroller.addEventListener('touchstart', onTouchStart, { passive: true })
     scroller.addEventListener('touchmove', onTouchMove, { passive: true })
+    scroller.addEventListener('touchend', onTouchEnd, { passive: true })
+    scroller.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    scroller.addEventListener('scrollend', onScrollEnd)
+    view?.addEventListener('pointerup', onDragEnd, true)
+    view?.addEventListener('pointercancel', onDragEnd, true)
     scroller.addEventListener('keydown', onKeyDown)
     scroller.addEventListener('pointerdown', onPointerDown)
     scroller.addEventListener('podium-transcript-find-start', onNativeFind)
     scroller.addEventListener('podium-transcript-layout', onWindowLayout)
     scroller.addEventListener('beforematch', onNativeFind, true)
     return () => {
-      view?.visualViewport?.removeEventListener('resize', onKeyboard)
       scroller.removeEventListener('wheel', onWheel)
       scroller.removeEventListener('touchstart', onTouchStart)
       scroller.removeEventListener('touchmove', onTouchMove)
+      scroller.removeEventListener('touchend', onTouchEnd)
+      scroller.removeEventListener('touchcancel', onTouchEnd)
+      scroller.removeEventListener('scrollend', onScrollEnd)
+      view?.visualViewport?.removeEventListener('resize', onKeyboard)
+      view?.removeEventListener('pointerup', onDragEnd, true)
+      view?.removeEventListener('pointercancel', onDragEnd, true)
       scroller.removeEventListener('keydown', onKeyDown)
       scroller.removeEventListener('pointerdown', onPointerDown)
       scroller.removeEventListener('podium-transcript-find-start', onNativeFind)
@@ -879,6 +1362,8 @@ export function useDomTranscriptScroll(
     reanchor,
     releaseFollow,
     loadOlderAnchored,
+    noteInput,
+    settle,
     setFollowing,
     reconcileLayout,
     trace,

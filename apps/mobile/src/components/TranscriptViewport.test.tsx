@@ -142,6 +142,8 @@ function read(scroller: HTMLElement, top: number): void {
   fireEvent.wheel(scroller, { deltaY: top - scroller.scrollTop })
   scroller.scrollTop = top
   fireEvent.scroll(scroller)
+  // The reader stops: a correction held back during input lands now.
+  scroller.dispatchEvent(new Event('scrollend'))
 }
 
 function resized(): void {

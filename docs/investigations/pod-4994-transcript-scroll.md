@@ -59,22 +59,127 @@ the agent's working state.
 
 | Event | Following | Reading |
 | --- | --- | --- |
-| Content or viewport changes | Place the tail at the bottom before paint. | Keep a retained message at its viewport offset. |
-| Upward wheel, touch, keyboard, or scrollbar input | Release immediately, before browser movement. | Continue reading and refresh the anchor as movement arrives. |
+| Content or viewport changes | The controller places the tail at the bottom before paint. | The browser holds the row being read (scroll anchoring). The controller repairs only what the browser left, at rest. |
+| Upward wheel, touch, keyboard, or scrollbar input | Release immediately, before browser movement. | Continue reading; the controller writes nothing while the input lasts. |
 | Older history is requested or committed | Enter reading. | Preserve the latest reading position through every intermediate commit. |
 | Reader scrolls downward to the actual bottom | Follow. | Resume follow, allowing only 2 px for fractional geometry. |
 | Explicit Jump or send | Follow immediately. | Follow immediately. New upward input can release immediately. |
-| Search/deep link | Enter reading and position the target within this scroller. | Position the target within this scroller. |
-| Hide/show the same pane | Preserve intent. | Preserve intent and reading position. |
+| Search/deep link, minimap, pinned prompt | Enter reading and position the target within this scroller. | Position the target within this scroller. |
+| Hide/show the same pane | Preserve intent. | Preserve intent and reading position (an explicit restore). |
 | Switch conversation | Open the new conversation at its tail. | Open the new conversation at its tail. |
 
-The shared `client-core/react/transcript-scroll` controller is the only browser application scroll writer. Minimap and shelf wheel
-forwarding call it. Native browser anchoring is excluded on this scrollport;
-ordinary browser wheel/touch/keyboard movement still does the scrolling.
-[The browser anchoring API](https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/overflow-anchor)
-exists specifically to opt a controlled scroll region out of native adjustments.
+### One authority per mode (POD-9023)
 
-## Position conservation
+Each mode has exactly one writer for layout changes. Browser anchoring and the
+script repair never act on the same change.
+
+- **Following:** `overflow-anchor: none` on the scroller. The shared
+  `client-core/react/transcript-scroll` controller writes the tail offset.
+- **Reading, on an engine that anchors:** `overflow-anchor: auto` on the
+  scroller. The browser keeps its anchor node in place across layout changes
+  above it, including prepends and image or font growth. The controller marks
+  the row on the reading line (40 % of the viewport) with `data-reading-anchor`,
+  or the row the reader just pressed. The content column carries
+  `data-transcript-anchoring`, and an injected rule gives every other child of
+  that column `overflow-anchor: none`: rows between the top edge and the
+  reading line, the history pager, the spacer, banners, pending bubbles and the
+  tail slot. An excluded element's subtree is excluded too, so the browser's
+  anchor is always inside the row being read. The controller writes nothing for
+  these changes. It keeps tracking the row for hide/show memory, the pinned
+  prompt and the minimap.
+- **The switch** happens in `setFollowing`, in the same task as the change of
+  intent. Upward input releases follow in its `wheel`, `touchmove` or `keydown`
+  listener, before the browser scrolls, so the browser's first anchoring
+  decision already sees `auto`.
+- **Explicit jumps** (search, minimap, pinned prompt, reveal, `scrollToOffset`,
+  Jump to bottom, send) are the controller's writes in both modes.
+
+### Reader input and rest
+
+A controller write during the reader's input interrupts it. On iOS it stops
+momentum, and in Chromium it replaces the running smooth-scroll animation. So
+while reading, the controller never writes during input. Input is in progress
+while any of these hold:
+
+- a touch or a scrollbar drag is active;
+- a wheel notch, scroll key or touch end happened in the last 150 ms;
+- momentum is running: non-controller scroll events keep arriving, and no
+  `scrollend` has come yet;
+- the offset has moved since the last scroll event, within a second of input.
+  A long frame (a page of history mounting) can delay the event past the
+  quiet period; until it arrives, that movement is still the reader's.
+
+Every scroll event during input re-captures the row being read, also one that
+arrives with a layout change. With anchoring that event carries the reader's
+scroll and the browser's adjustment together, and the row's place on screen
+is the reader's. Without the capture, the check at rest would undo the scroll.
+The capture first checks that the browser did hold the change. The controller
+adds up the reader's input since the last capture: wheel deltas and finger
+travel. If the row moved in the document and the scroll since capture fits
+that input (same direction, no larger), the scroll was the reader's alone and
+the browser missed the change. Then the anchor is handled as below until rest.
+After a key the distance is not known, and the browser is trusted.
+
+A correction needed during input is queued. One timer applies it once the
+reader is at rest. The timer never rejects input: there is no period in which
+the reader cannot scroll.
+
+At rest the controller checks the row being read against its captured offset
+after every layout change. With anchoring, that check is in the same
+ResizeObserver delivery as the change, before paint. Both Blink and WebKit apply
+anchoring adjustments after any layout, including a forced one, so the
+controller sees the adjusted geometry. What is left over is what the browser
+did not hold:
+
+- **A width rewrap.** Neither engine anchors one.
+- **A suppressed adjustment.** The anchor node was removed, or a suppression
+  trigger fired: a change to position, size, margin, padding or transform on
+  the anchor or one of its ancestors.
+- **The top edge.** No engine anchors at scroll offset 0. WebKit also skips
+  anchoring while rubber-banding.
+
+WebKit 26.4 sometimes does not hold a change during input: in the recordings,
+a page of history that mounted while a touch scroll ran moved the reader by
+its full height. Besides the check on scroll events above, the controller
+checks each layout change during input against the captured row. If the row
+moved in the document by at least a viewport (and at least 400 px) and
+the scroll offset did not follow, the browser missed it. Such a miss moves the
+reader by a page, which costs more than the momentum a write stops, so the
+controller repairs it at once (`reconcile: hold a page during input`). WebKit's
+scrolling thread can answer such a write with a stale offset in its next
+scroll event, as it does to a follower (below). During input and within 500
+ms of a write, an event far from it (at least a viewport) with no layout
+change, which the reader's input since cannot explain, gets the write back
+(`reconcile: restore a stale answer`). A smaller
+miss found on a scroll event waits: until the next rest the controller handles
+the reader as on an engine without anchoring, and corrections are carried and
+applied at rest.
+
+The controller also holds the reader during input at the top edge, as
+`reconcile: hold at top edge`. Together with a missed page, these are the only
+exceptions to the rule. The top-edge hold applies only when the offset is 0 and was 0 at the last capture, so the
+correction is exact. The reader's upward scroll is already clamped there, so
+the write interrupts nothing.
+
+### Engines without anchoring
+
+On first use the controller detects anchoring with
+`CSS.supports('overflow-anchor', 'auto')` and a detached probe scroller that
+grows a block above its anchor. Chromium has supported anchoring since 56.
+Safari shipped it in 27 (caniuse). Before Safari 27, including the iOS 16.4
+and macOS 11 floors, `overflow-anchor` stays `none` and the controller holds
+the reading row in script.
+
+In that fallback the at-rest rule applies too. During input a correction
+accumulates in the anchor as an unapplied offset, and it is written once at
+rest. Growth above the reader during a fling is therefore visible until the
+fling ends; the POD-9023 handoff gives the measured numbers. A correction of
+at least a viewport (a page of history) is the exception, as with a
+missed adjustment above: it is written at once, during input. Native
+Find and Select All mount many rows at once: with anchoring the browser holds
+the view; without it the at-rest repair does.
+
+## Position conservation (the controller's repair)
 
 The reading anchor holds a stable row identity, its retained element, its
 viewport offset, and the scroll offset at capture. Let `r` be the row's current
@@ -88,7 +193,11 @@ new scrollTop       = s + layout displacement
 
 The final term preserves user movement that the compositor has already applied
 but whose scroll event has not yet reached JavaScript. Without it, a restore
-can undo the reader's latest movement. Growth below the anchor contributes no
+can undo the reader's latest movement. With browser anchoring the term is 0:
+at rest every scroll since capture is the browser's own adjustment, so
+`r - a` is exactly what the browser did not hold. Without anchoring, a
+correction computed during input is carried in the captured offset
+(`a` minus the unapplied part) and written at rest. Growth below the anchor contributes no
 displacement, even when it happens at the same time as a prepend. A total
 `scrollHeight` delta cannot make that distinction.
 
@@ -97,7 +206,8 @@ correction or accepted reader scroll. React layout effects cover row commits;
 one ResizeObserver watches the growing content, its rows, and the viewport, covering
 image/font reflow and pane/composer/keyboard size changes. Exact writes record
 their resulting offset so their later scroll events do not masquerade as input.
-There is no settling timer and no period during which reader input is rejected.
+The only timer applies a correction queued during input once the reader is at
+rest. No period rejects reader input.
 
 Corrections are clamped to the actual scroll range. Absolute pixel conservation
 can be impossible at a range boundary: after a previously short page grows,
@@ -108,6 +218,7 @@ history.
 Observing row sizes also detects opposing changes above and below the reader
 that cancel in total content height. A content-box-only observer misses that
 movement, even though the visible message has changed position.
+
 
 ## Identity and retention
 
