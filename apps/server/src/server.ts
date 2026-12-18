@@ -1805,6 +1805,27 @@ async function bootServer(
       mode: capabilities.mode,
       keys: liveDirectory.keys,
       trustedProxyHops,
+      // THE UPDATE GRANT OVER THE DIRECTORY (POD-9106; design POD-9105 section 9, revised):
+      // hosted, the deployment's own daemon, as the stored grant every machine process of this
+      // deployment joins (one per machine and target), so the daemon updates with no live link.
+      ...(daemonRelease
+        ? {
+            updateGrant: async (composition, machineId) =>
+              (
+                await composition.store.updateRecovery.hostedGrant(
+                  machineId,
+                  daemonRelease.sourceDigest,
+                  {
+                    type: 'updateGrant',
+                    grantId: randomUUID(),
+                    issuedAt: Date.now(),
+                    target: daemonRelease.target,
+                    updatePubkey: daemonRelease.publicKey,
+                  },
+                )
+              ).grant,
+          }
+        : {}),
       ...(liveDirectory.slots && machineQueryPipe
         ? {
             directory: directoryPorts({

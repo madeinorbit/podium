@@ -18,8 +18,10 @@ import {
   CONNECT_TOKEN_INVALID,
   CONNECT_TOKEN_LIFE_MS,
   CONNECT_TOKEN_QUERY,
+  FIRST_DIRECTORY_DAEMON_WIRE_VERSION,
   LIVE_PATH_PREFIXES,
   LIVE_USES,
+  LIVE_WIRE_QUERY,
   type LiveUse,
 } from '@podium/protocol'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -230,6 +232,15 @@ export function dialWorkspace(request: Request, mode: ServerMode): string | unde
   return [...values][0]
 }
 
+// LEGACY(remove-after: 2027-06): a self-hosted daemon from before the live directory dials
+// without a token; it is admitted as before so its live link delivers its update (design
+// POD-9105 section 9, decision 2). Removing it drops the update path of such a daemon.
+function predatesDirectory(request: Request, use: LiveUse, edition: ServerMode): boolean {
+  if (edition !== 'self-hosted' || (use !== 'daemon' && use !== 'machine')) return false
+  const offered = Number(new URL(request.url).searchParams.get(LIVE_WIRE_QUERY))
+  return Number.isSafeInteger(offered) && offered < FIRST_DIRECTORY_DAEMON_WIRE_VERSION
+}
+
 /** The one answer of every refused dial. */
 export function connectTokenRefusal(): Response {
   return new Response(
@@ -252,7 +263,11 @@ export function createConnectGate(options: ConnectGateOptions): ConnectGate {
         options.onRefused?.(reason, path)
         return connectTokenRefusal()
       }
-      if (tokens.length === 0) return options.mode === 'required' ? refuse('missing') : undefined
+      if (tokens.length === 0) {
+        if (options.mode !== 'required' || predatesDirectory(request, use, options.edition))
+          return undefined
+        return refuse('missing')
+      }
       if (tokens.length > 1) return refuse('malformed')
       const claims = readConnectToken(options.keys, tokens[0] as string, now())
       if (typeof claims === 'string') return refuse(claims)

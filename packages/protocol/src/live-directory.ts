@@ -25,6 +25,7 @@
  */
 import { z } from 'zod'
 import { machineHelloTranscript } from './handshake/envelope'
+import { UpdateGrantMessage } from './messages/update'
 import {
   SERVICE_RESTART_CLOSE,
   SIGN_IN_ENDED_CLOSE,
@@ -179,6 +180,34 @@ export function parseMachineProof(value: string | null): MachineProof | undefine
  * workspace load. A browser sees only a failure before open.
  */
 export const CONNECT_TOKEN_INVALID = 'connect_token_invalid'
+
+/**
+ * THE UPDATE GRANT OVER THE DIRECTORY (design POD-9105 section 9, revised). A daemon (and a
+ * machine supervisor) names its wire window on `/live/where` as on a socket dial: `v` its
+ * version, `vmin` its oldest. Below this server's window the directory answers `426`
+ * {@link LiveWhereUpdateRequired}, with the update grant a live link would have sent when it has
+ * one, so a daemon updates without a live link. Without a grant the daemon backs off and says so.
+ */
+export const LIVE_WIRE_QUERY = 'v'
+export const LIVE_WIRE_MIN_QUERY = 'vmin'
+export const DAEMON_UPDATE_REQUIRED = 'daemon_update_required'
+export const LiveWhereUpdateRequired = z
+  .object({
+    error: z.literal(DAEMON_UPDATE_REQUIRED),
+    message: z.string().max(2048).optional(),
+    updateGrant: UpdateGrantMessage.optional(),
+  })
+  .passthrough()
+export type LiveWhereUpdateRequired = z.infer<typeof LiveWhereUpdateRequired>
+
+/**
+ * THE FIRST DAEMON WIRE VERSION THAT DIALS THROUGH THE DIRECTORY. A self-hosted machine process
+ * admits a `/daemon` or `/machine` dial without a connect token when its `v` is below this: a
+ * daemon from before the directory, on its update path (design section 9, decision 2). The
+ * coordinator sets it to the daemon wire version of the release that carries the directory, in
+ * the same commit as that bump (today's DAEMON_WIRE_VERSION is 5).
+ */
+export const FIRST_DIRECTORY_DAEMON_WIRE_VERSION = 6
 
 /** The `503` body `{error}` of a dial whose workspace's holder does not answer (section 6). */
 export const WORKSPACE_HOLDER_UNREACHABLE = 'workspace_holder_unreachable'

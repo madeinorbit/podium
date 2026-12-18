@@ -4,12 +4,15 @@
  */
 import { asUserId } from '@podium/model'
 import {
+  DAEMON_WIRE_VERSION,
   LiveWhereAnswer,
+  LiveWhereUpdateRequired,
   liveWhereTranscript,
   MACHINE_PROOF_HEADER,
   machineKeyProofHeader,
   machinePairProofHeader,
   machineTokenProofHeader,
+  type UpdateGrantMessage,
 } from '@podium/protocol'
 import {
   machinePublicKeyWire,
@@ -59,6 +62,7 @@ function composition(
         }),
       },
       machines: { proveCredential } as never,
+      updateRecovery: {} as never,
       machinePairingCodes: {
         peek: async (code: string) => (code === 'open-code' ? '{}' : undefined),
       } as never,
@@ -174,6 +178,43 @@ describe('GET /live/where', () => {
     })
     expect((await pair('open-code', 'daemon')).status).toBe(404)
     expect((await pair('closed-code', 'machine')).status).toBe(404)
+  })
+
+  it('a machine below the wire window gets 426 with its update grant; above it, none', async () => {
+    const grant = {
+      type: 'updateGrant' as const,
+      grantId: 'g1',
+      target: { version: '1.2.3' },
+    } as unknown as UpdateGrantMessage
+    const updateGrant = vi.fn(async () => grant)
+    const dial = (query: string) =>
+      answerLiveWhere(
+        request(`&use=daemon${query}`, {
+          [MACHINE_PROOF_HEADER]: machineTokenProofHeader(MACHINE, 'secret'),
+        }),
+        composition(),
+        { ...hosted, updateGrant },
+      )
+    const below = await dial(`&v=${DAEMON_WIRE_VERSION - 1}&vmin=1`)
+    expect(below.status).toBe(426)
+    expect(LiveWhereUpdateRequired.parse(await below.json())).toMatchObject({
+      error: 'daemon_update_required',
+      updateGrant: { grantId: 'g1' },
+    })
+    expect(updateGrant).toHaveBeenCalledWith(expect.anything(), MACHINE)
+    const above = await dial(`&v=${DAEMON_WIRE_VERSION + 5}&vmin=${DAEMON_WIRE_VERSION + 5}`)
+    expect(above.status).toBe(426)
+    expect(await above.json()).not.toHaveProperty('updateGrant')
+    expect((await dial(`&v=${DAEMON_WIRE_VERSION}`)).status).toBe(200)
+    expect((await dial('')).status).toBe(200)
+    expect(updateGrant).toHaveBeenCalledTimes(1)
+    // A member's client app is judged by its own socket, not here.
+    const member = await answerLiveWhere(
+      request(`&v=${DAEMON_WIRE_VERSION - 1}`),
+      composition({ member: true }),
+      { ...hosted, updateGrant },
+    )
+    expect(member.status).toBe(200)
   })
 
   it('a caller that proves nothing gets what an unknown workspace answers', async () => {

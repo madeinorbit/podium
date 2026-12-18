@@ -1,6 +1,7 @@
 /**
  * THE CONNECT TOKEN (POD-9106; design POD-9105 section 4).
  */
+import { FIRST_DIRECTORY_DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import {
   connectKeysFromEnv,
@@ -70,6 +71,25 @@ describe('a pairing token', () => {
     }
     expect(dial('/machine', 'machine')).toBeUndefined()
     expect(dial('/daemon', 'daemon')?.status).toBe(401)
+  })
+})
+
+describe('a self-hosted daemon from before the directory (LEGACY, design section 9)', () => {
+  it('dials /daemon and /machine without a token; nothing else does', () => {
+    const gate = (edition: 'self-hosted' | 'hosted') =>
+      createConnectGate({ keys: KEYS, slot: 'local', mode: 'required', edition })
+    const dial = (edition: 'self-hosted' | 'hosted', path: string, v?: number) =>
+      gate(edition).check(
+        new Request(`https://podium.example${path}${v === undefined ? '' : `?v=${v}`}`),
+        path,
+      )
+    const old = FIRST_DIRECTORY_DAEMON_WIRE_VERSION - 1
+    expect(dial('self-hosted', '/daemon', old)).toBeUndefined()
+    expect(dial('self-hosted', '/machine', old)).toBeUndefined()
+    expect(dial('self-hosted', '/daemon', FIRST_DIRECTORY_DAEMON_WIRE_VERSION)?.status).toBe(401)
+    expect(dial('self-hosted', '/daemon')?.status).toBe(401)
+    expect(dial('self-hosted', '/client', old)?.status).toBe(401)
+    expect(dial('hosted', '/daemon', old)?.status).toBe(401)
   })
 })
 

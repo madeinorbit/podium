@@ -17,22 +17,30 @@
  */
 
 import { createLogger } from '@podium/logger'
-import { asMachineId } from '@podium/model'
+import { asMachineId, type MachineId } from '@podium/model'
 import {
+  DAEMON_UPDATE_REQUIRED,
   LIVE_AVOID_QUERY,
   LIVE_SLOT_PATTERN,
   LIVE_USE_QUERY,
   LIVE_USES,
   LIVE_WHERE_PATH,
+  LIVE_WIRE_MIN_QUERY,
+  LIVE_WIRE_QUERY,
   type LiveUse,
   type LiveWhereAnswer,
+  type LiveWhereUpdateRequired,
   liveWhereTranscript,
   MACHINE_PROOF_HEADER,
   MACHINE_PROOF_SKEW_MS,
+  negotiateVersion,
   parseMachineProof,
   SELF_HOSTED_SLOT,
+  type UpdateGrantMessage,
+  WireVersionOffer,
 } from '@podium/protocol'
 import type { Hono } from 'hono'
+import { daemonWireSupportForMode, wireWindowRefusalBody } from '../gateway/client-upgrade'
 import { WORKSPACE_NOT_FOUND } from '../identity/member-of-request'
 import { countPairingAttempt } from '../pairing-admission'
 import { isSecureRequest } from '../request-scheme'
@@ -52,6 +60,14 @@ export interface LiveDirectoryRouteDeps {
   readonly directory?: DirectoryPorts
   /** Self-hosted: how far `x-forwarded-proto` is believed, for the base's scheme. */
   readonly trustedProxyHops?: number
+  /**
+   * The update grant a live link would send `machineId` (design section 9, revised), for a
+   * machine below this server's wire window. Absent, or undefined: the `426` carries none.
+   */
+  readonly updateGrant?: (
+    composition: DirectoryComposition,
+    machineId: MachineId,
+  ) => Promise<UpdateGrantMessage | undefined>
   readonly now?: () => number
 }
 
@@ -61,6 +77,7 @@ export type DirectoryComposition = Pick<DataComposition, 'id' | 'memberOfRequest
     readonly liveHolder: Pick<DataComposition['store']['liveHolder'], 'read'>
     readonly machines: Pick<DataComposition['store']['machines'], 'proveCredential'>
     readonly machinePairingCodes: Pick<DataComposition['store']['machinePairingCodes'], 'peek'>
+    readonly updateRecovery: Pick<DataComposition['store']['updateRecovery'], 'hostedGrant'>
     readonly workspaceId: DataComposition['store']['workspaceId']
     readonly database: {
       readonly countedLimits: Pick<DataComposition['store']['database']['countedLimits'], 'count'>
@@ -143,6 +160,39 @@ function ownOrigin(request: Request, trustedProxyHops: number): string {
   return `${secure ? 'https' : 'http'}://${url.host}`
 }
 
+/**
+ * A machine outside this server's daemon wire window (design section 9, revised): `426`, and,
+ * for an enrolled machine below the window, the update grant a live link would have sent. A
+ * machine that names no window is judged by its socket hello, as before.
+ */
+async function updateRequired(
+  url: URL,
+  composition: DirectoryComposition,
+  principal: ConnectPrincipal,
+  deps: LiveDirectoryRouteDeps,
+): Promise<Response | undefined> {
+  const raw = url.searchParams.get(LIVE_WIRE_QUERY)
+  if (raw === null) return undefined
+  const support = daemonWireSupportForMode(deps.mode)
+  const offered = {
+    min: Number(url.searchParams.get(LIVE_WIRE_MIN_QUERY) ?? raw),
+    max: Number(raw),
+  }
+  const valid = WireVersionOffer.safeParse(offered).success
+  if (valid && negotiateVersion(offered, support).ok) return undefined
+  const below = valid && offered.max < support.min
+  const grant =
+    below && principal.kind === 'machine' && deps.updateGrant
+      ? await deps.updateGrant(composition, asMachineId(principal.id))
+      : undefined
+  const body: LiveWhereUpdateRequired = {
+    error: DAEMON_UPDATE_REQUIRED,
+    message: wireWindowRefusalBody(support),
+    ...(grant ? { updateGrant: grant } : {}),
+  }
+  return json(body, 426)
+}
+
 /** Answer one directory request, already bound to `composition` by the edge. */
 export async function answerLiveWhere(
   request: Request,
@@ -168,6 +218,10 @@ export async function answerLiveWhere(
   const principal = await principalOf(request, composition, now)
   if (principal === undefined || (principal.kind === 'pairing' && use !== 'machine'))
     return notFound()
+  if (principal.kind !== 'member') {
+    const update = await updateRequired(url, composition, principal, deps)
+    if (update) return update
+  }
   if (deps.keys === undefined)
     return json(
       {
