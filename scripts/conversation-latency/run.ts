@@ -1177,7 +1177,12 @@ async function runGroup(
   const browser = await chromium.launch({
     headless: true,
     // Without smooth scrolling a wheel gesture lands at once: the page-up clock is the app's.
-    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-smooth-scrolling'],
+    // Only where pages are turned, so every other flow runs as in a default browser.
+    args: [
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      ...(group.cells.some((c) => c.flow === 'F5') ? ['--disable-smooth-scrolling'] : []),
+    ],
   })
   const daemon = new FakeDaemon({
     port: server.port,
