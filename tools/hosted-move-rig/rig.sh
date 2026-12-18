@@ -69,12 +69,12 @@ wait_health() {
   die "the server did not answer /health"
 }
 
-# A pairing code from the server, asked on the server's own machine (the same-machine rule).
-pair_code() {
-  docker exec source curl -s -X POST -H 'content-type: application/json' -d '{}' \
-    "http://127.0.0.1:$PORT/trpc/machines.pairingCode" \
-    | bun -e 'const t=await Bun.stdin.text(); const j=JSON.parse(t); const c=j?.result?.data?.code ?? j?.result?.data?.json?.code; if(!c){console.error(t); process.exit(1)}; console.log(c)'
+# The first administrator's calls, made inside the server's machine (admin.ts).
+admin() {
+  docker exec -e RIG_PASSWORD="$(password)" source \
+    bun --conditions=@podium/source /workspace/tools/hosted-move-rig/admin.ts "$@"
 }
+pair_code() { admin pair-code | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).code)'; }
 
 case "${1:-}" in
   prepare)
@@ -115,6 +115,7 @@ case "${1:-}" in
     for name in "${MACHINES[@]}"; do rm -rf "${RIG_DIR:?}/$name"; done
     log "fresh"
     ;;
+  admin) shift; admin "$@" ;;
   status)
     docker ps -a --filter "network=$NET" --format '{{.Names}} {{.Status}}'
     echo "health: $(health)"
