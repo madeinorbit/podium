@@ -8,19 +8,16 @@ import './test-support/client-core-mock'
 import { setFakeStore } from './test-support/fake-store-handle'
 
 // ---------------------------------------------------------------------------
-// POD-4808: offline machine chat shows nothing / looks live.
-// Half 1: old HIBERNATED session on OFFLINE machine returns an empty page with
-// no explanation — the server ran the offline branch (no daemon → lake over
-// mirrored bytes → undefined when nothing was mirrored) and returned
-// {items:[], hasMore:false}, which the client treats as done (empty phase).
-// The chat must instead say WHY via the server's offline flag:
-// "machine '<name>' is offline — history will load when it reconnects".
-// Half 2 (review): the 'machine is offline' banner comes from the client's
-// LIVE machine presence (session.machineId -> store machines' online), NOT
-// from the flag frozen into the last transcript read — so it appears when the
-// machine drops and clears when it returns without any re-read.
-// Reconnect: when the machine comes back online the chat re-reads history and
-// replaces the offline message (no reload).
+// POD-4808, POD-9056: a chat whose machine is offline.
+// The conversation is read from Podium's own store (POD-9056), the same with the
+// machine off, so the page carries no offline flag. An empty conversation whose
+// older history its machine has not copied up yet (the session row has no
+// `historyState`, POD-9060) says "Older history is still being copied from the
+// machine"; once the history is handled, or when the machine is revoked and never
+// will send it, nothing is said.
+// The 'machine is offline' banner comes from the client's LIVE machine presence
+// (session.machineId -> store machines' online), so it appears when the machine
+// drops and clears when it returns without any re-read.
 // ---------------------------------------------------------------------------
 
 type DeltaCb = (items: TranscriptItem[], meta: { reset: boolean }) => void
@@ -35,13 +32,7 @@ const fakeHub = {
 
 interface ReadCall {
   input: { sessionId: SessionId; anchor?: string; direction: 'before' | 'after'; limit: number }
-  resolve: (r: {
-    items: TranscriptItem[]
-    head?: string
-    tail?: string
-    hasMore: boolean
-    offline?: { machineName: string }
-  }) => void
+  resolve: (r: { items: TranscriptItem[]; head?: string; tail?: string; hasMore: boolean }) => void
   reject: (err: unknown) => void
 }
 
@@ -76,6 +67,7 @@ let storeMachines: Array<{
   name: string
   online: boolean
   availability?: { daemon: boolean }
+  revokedAt?: string | null
 }> = []
 
 vi.mock('@/app/store', () => {
@@ -158,27 +150,34 @@ async function flush(): Promise<void> {
 }
 
 describe('ChatView machine-offline history (POD-4808)', () => {
-  it('half 1: hibernated session on an offline machine says why history is missing instead of an empty pane', async () => {
+  it.each([
+    ['not handled yet', undefined, null, true],
+    ['handled', 'done', null, false],
+    ['on a revoked machine', undefined, '2026-12-01T00:00:00.000Z', false],
+  ] as const)('an empty conversation whose older history is %s', async (_, historyState, revokedAt, shown) => {
     storeSessions = [
-      meta({ status: 'hibernated', machineId: asMachineId('m1'), machineName: 'desk' }),
+      meta({
+        status: 'hibernated',
+        machineId: asMachineId('m1'),
+        machineName: 'desk',
+        ...(historyState ? { historyState } : {}),
+      } as Partial<SessionViewInput>),
     ]
-    storeMachines = [{ id: 'm1', name: 'desk', online: false }]
+    storeMachines = [{ id: 'm1', name: 'desk', online: false, revokedAt }]
     act(() => {
       setFakeStore({})
       root.render(<ChatView sessionId={asSessionId('s1')} />)
     })
     expect(reads).toHaveLength(1)
     await act(async () => {
-      reads[0]?.resolve({ items: [], hasMore: false, offline: { machineName: 'desk' } })
+      reads[0]?.resolve({ items: [], hasMore: false })
     })
     await flush()
-    await waitFor(() =>
-      expect(container.querySelector('[data-testid="transcript-machine-offline"]')).not.toBeNull(),
-    )
-    const marker = container.querySelector('[data-testid="transcript-machine-offline"]')
-    expect(marker?.textContent).toContain('desk')
-    expect(marker?.textContent?.toLowerCase()).toContain('offline')
-    expect(marker?.textContent?.toLowerCase()).toContain('reconnect')
+    await waitFor(() => expect(container.textContent).not.toBe(''))
+    const marker = container.querySelector('[data-testid="transcript-history-copying"]')
+    if (shown)
+      expect(marker?.textContent).toBe('Older history is still being copied from the machine')
+    else expect(marker).toBeNull()
   })
 
   it('half 2: live banner comes from live machine presence, not the frozen transcript flag', async () => {
@@ -296,7 +295,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     )
   })
 
-  it('reconnect re-reads history and replaces the offline message without a reload', async () => {
+  it('reconnect re-reads history without a reload', async () => {
     storeSessions = [
       meta({ status: 'hibernated', machineId: asMachineId('m1'), machineName: 'desk' }),
     ]
@@ -307,14 +306,10 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     })
     expect(reads).toHaveLength(1)
     await act(async () => {
-      reads[0]?.resolve({ items: [], hasMore: false, offline: { machineName: 'desk' } })
+      reads[0]?.resolve({ items: [], hasMore: false })
     })
     await flush()
-    await waitFor(() =>
-      expect(container.querySelector('[data-testid="transcript-machine-offline"]')).not.toBeNull(),
-    )
-    // Machine reconnects: the chat re-reads and the offline message is
-    // replaced by history — no reload.
+    // Machine reconnects: the chat re-reads, no reload.
     storeMachines = [{ id: 'm1', name: 'desk', online: true }]
     act(() => {
       setFakeStore({})
@@ -325,14 +320,14 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     await act(async () => {
       reads[1]?.resolve({
         items: [{ id: 'a', cursor: 'c1', role: 'assistant', text: 'reconnected history' }],
-        head: 'c1',
-        tail: 'c1',
+        head: 's:1',
+        tail: 's:1',
         hasMore: false,
       })
     })
     await flush()
     await waitFor(() => expect(container.textContent).toContain('reconnected history'))
-    expect(container.querySelector('[data-testid="transcript-machine-offline"]')).toBeNull()
+    expect(container.querySelector('[data-testid="transcript-history-copying"]')).toBeNull()
   })
 })
 

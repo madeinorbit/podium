@@ -604,12 +604,9 @@ export interface TranscriptFeedProps {
    *  PTY chat byte-identical to what it renders today. */
   turnPreview?: TurnPreview | null
   activity?: ChatActivity | null
-  /** The session's machine is offline as of the last transcript read (POD-4808
-   *  half 1) — the server's daemon-presence signal, naming the machine.
-   *  Renders the WHY instead of an empty pane. Null when the last read was
-   *  online. The live banner below does NOT read this (it is frozen at the
-   *  last read); it reads presenceOfflineMachineName. */
-  offlineMachineName?: string | null
+  /** The session's older history is still being copied up from its machine
+   *  (POD-9056): an empty conversation says so above its standby. */
+  historyCopying?: boolean
   /** LIVE machine presence for the half-2 banner (POD-4808 review): derived
    *  from session.machineId -> the store's machines list, so it appears when
    *  the machine drops and clears when it returns without any re-read. */
@@ -672,7 +669,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     onSendAgain,
     turnPreview = null,
     activity = null,
-    offlineMachineName,
+    historyCopying = false,
     presenceOfflineMachineName,
     attribution,
     expandRuns = false,
@@ -828,19 +825,18 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           reader to type into rather than centred in a void (POD-746). */}
           <div className="mt-auto" aria-hidden="true" />
           {phase === 'loading' && <TranscriptCold compact={compact} />}
-          {phase === 'empty' && offlineMachineName ? (
+          {phase === 'empty' && historyCopying && (
             <div
               className="transcript-standby"
-              data-testid="transcript-machine-offline"
+              data-testid="transcript-history-copying"
               role="status"
             >
               <p className="transcript-standby-ask shell-type-column-title">
-                <span>{`machine '${offlineMachineName}' is offline — history will load when it reconnects.`}</span>
+                <span>Older history is still being copied from the machine</span>
               </p>
             </div>
-          ) : (
-            phase === 'empty' && <TranscriptStandby session={session} cwd={cwd} />
           )}
+          {phase === 'empty' && <TranscriptStandby session={session} cwd={cwd} />}
           {presenceOfflineMachineName && phase !== 'empty' && phase !== 'loading' && (
             <div
               className="transcript-offline-banner"

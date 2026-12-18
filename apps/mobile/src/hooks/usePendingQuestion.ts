@@ -6,8 +6,10 @@ import { readTranscriptPage, useTrpc } from '../client/hooks'
 /**
  * One-shot fetch of the session's latest unanswered AskUserQuestion, refetched
  * whenever the caller's `revision` changes (pass agentState.since so a phase
- * change re-checks). Powers inline answering from the Inbox without holding a
- * transcript subscription per card.
+ * change re-checks, and the open question row's id so the server's second ask,
+ * made once the question's item is stored, re-checks too: POD-9056). Powers
+ * inline answering from the Inbox without holding a transcript subscription
+ * per card.
  */
 export function usePendingQuestion(sessionId: SessionId, enabled: boolean, revision?: string) {
   const trpc = useTrpc()

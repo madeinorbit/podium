@@ -3,12 +3,12 @@ import { TranscriptLog, type TranscriptLogOptions } from './transcript-log'
 
 const createTranscriptLog = (options: TranscriptLogOptions) => new TranscriptLog(options)
 
-import { asSessionId, type TranscriptItem } from '@podium/model'
-import { describe, expect, it, vi } from 'vitest'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import { asSessionId, type TranscriptItem } from '@podium/model'
+import { describe, expect, it, vi } from 'vitest'
 import {
   mergeTranscriptFrame,
   TRANSCRIPT_ACTIVITY_SETTLE_MS,

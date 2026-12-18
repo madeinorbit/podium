@@ -27,6 +27,7 @@ import { MachineQueryRefused } from '../machine-queries'
 import { defineQueryKind, type ForMachineContext } from '../machine-queries/kinds'
 import type { LakeReadSession, MemoryReader } from '../memory/service'
 import { DEPLOYMENT, perf } from '../perf/registry'
+import type { SessionHistoryState } from './session'
 
 /** The most items one page holds. */
 export const TRANSCRIPT_PAGE_MAX_ITEMS = 2_000
@@ -54,6 +55,12 @@ export interface TranscriptSlice {
   /** The session's head rev when the page was read: every item new or changed up to it is in
    *  the store. */
   rev: number
+  /**
+   * What became of the session's history from before the store (POD-9060): null while its
+   * machine has not copied it up, then `done`, `none` or `cannot-join`. Set by
+   * {@link SessionTranscripts.read}, from the session's row.
+   */
+  historyState?: SessionHistoryState | null
 }
 
 const ANCHOR = /^s:(-?\d{1,16})$/
@@ -224,12 +231,12 @@ export class SessionTranscripts {
     const startedAt = performance.now()
     try {
       if (!(await this.deps.canReadSession(reader, input.sessionId)))
-        return { items: [], hasMore: false, rev: 0 }
+        return { items: [], hasMore: false, rev: 0, historyState: null }
       const row = await this.deps.store.sessions.getSession(input.sessionId)
-      if (!row || row.deletedAt) return { items: [], hasMore: false, rev: 0 }
+      if (!row || row.deletedAt) return { items: [], hasMore: false, rev: 0, historyState: null }
       const page = await readStoredTranscript(this.deps.store.chatItems, input)
       perf.record('phase', 'transcriptRead.items', page.items.length, DEPLOYMENT)
-      return page
+      return { ...page, historyState: row.historyState ?? null }
     } finally {
       perf.record('phase', 'transcriptRead.total', performance.now() - startedAt, DEPLOYMENT)
     }

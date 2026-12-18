@@ -10,6 +10,7 @@ import { StyleSheet, Text, View } from 'react-native'
 import { issueObserver } from '../client/issue-observer'
 import { useMobilePool } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
+import { useSessionContextQuestion } from '../client/use-session-context'
 import { usePendingQuestion } from '../hooks/usePendingQuestion'
 import { menuAnswer, useAnswerSession } from '../lib/answer-session'
 import { sessionHref } from '../lib/session-route'
@@ -35,10 +36,14 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
   const answerSession = useAnswerSession()
   const continueSession = useCommands<MobileTrpc>().sessions.continueSession
   const needsQuestion = session.agentState?.phase === 'needs_user'
+  // The open question row is part of the revision (POD-9056): a state change can reach the
+  // server before the question's item is stored, and the server asks again once it is, which
+  // replaces the row. The page read on that change has the item.
+  const questionRow = useSessionContextQuestion(session.sessionId)
   const fromTranscript = usePendingQuestion(
     session.sessionId,
     needsQuestion,
-    session.agentState?.since,
+    `${session.agentState?.since ?? ''}|${questionRow?.id ?? ''}`,
   )
   // Claude Code writes an AskUserQuestion into its transcript only once the call
   // RESOLVES, so for the whole time the agent is actually waiting the fetch above

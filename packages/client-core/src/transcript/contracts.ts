@@ -20,6 +20,9 @@ export interface TranscriptPage {
   hasMore: boolean
   /** The session's head rev when the page was read from the server's store (POD-9056). */
   rev?: number
+  /** What became of the session's history from before the store (POD-9060); null while its
+   *  machine has not copied it up. */
+  historyState?: 'done' | 'none' | 'cannot-join' | null
 }
 
 export interface TranscriptReadRequest {

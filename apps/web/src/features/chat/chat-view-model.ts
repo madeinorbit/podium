@@ -124,8 +124,16 @@ export class ChatViewModel {
   @lazy get offlineAsOf() {
     return this.conversation.transcript.offlineAsOf
   }
-  @lazy get offlineMachineName() {
-    return this.conversation.transcript.offlineMachineName
+  /**
+   * The session's older history is still being copied up from its machine (POD-9056, POD-9060):
+   * the server has no word on it yet, and the machine can still send it. A revoked machine never
+   * will, so then nothing is said.
+   */
+  @lazy get historyCopying(): boolean {
+    const session = this.session
+    if (!session || session.historyState) return false
+    const machine = here(this.conversation.pool.model('machine', session.machineId))
+    return machine !== undefined && !machine.revokedAt
   }
   @lazy get canInterrupt(): boolean {
     return this.conversation.sends.canInterrupt
