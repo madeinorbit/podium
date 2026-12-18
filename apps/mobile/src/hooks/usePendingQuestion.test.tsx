@@ -8,9 +8,10 @@ import { asSessionId, type TranscriptItem } from '@podium/model'
 import { renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
-const pages = vi.hoisted(() => ({ items: [] as TranscriptItem[], reads: 0 }))
+const pages = vi.hoisted(() => ({ items: [] as TranscriptItem[], reads: 0, trpc: {} }))
 vi.mock('../client/hooks', () => ({
-  useTrpc: () => ({}),
+  // The client's tRPC handle is one object for the app's life.
+  useTrpc: () => pages.trpc,
   readTranscriptPage: async () => {
     pages.reads += 1
     return { items: pages.items, hasMore: false }
