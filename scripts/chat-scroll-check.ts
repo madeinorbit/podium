@@ -8,7 +8,10 @@
  * files). It builds the recording page once, then records each group with one
  * run per scenario.
  *
- *   bun run test:chat-scroll [-- --out <dir>] [--no-build]
+ *   bun run test:chat-scroll [-- --out <dir>] [--no-build] [--evaluate]
+ *
+ * --evaluate records nothing: it judges the recordings already in --out
+ * against the current limits.
  *
  * Exit 0: every limit holds. 1: a limit is exceeded. 2: a recording failed.
  */
@@ -109,7 +112,8 @@ function measure(
 async function main() {
   await mkdir(out, { recursive: true })
   console.log(`chat scroll check: recordings in ${out}`)
-  if (!argv.includes('--no-build') && record(['--build', '--build-only']) !== 0) {
+  const evaluateOnly = argv.includes('--evaluate')
+  if (!evaluateOnly && !argv.includes('--no-build') && record(['--build', '--build-only']) !== 0) {
     console.log('chat scroll check: the recording page did not build')
     process.exit(2)
   }
@@ -118,20 +122,22 @@ async function main() {
   const failures: string[] = []
   for (const recording of CHECK_RECORDINGS) {
     const dir = join(out, `${recording.project}-${recording.rows}`)
-    const status = record([
-      '--scenario',
-      recording.scenarios.join(','),
-      '--project',
-      recording.project,
-      '--rows',
-      String(recording.rows),
-      '--runs',
-      '1',
-      '--preload-ms',
-      String(CHECK_PRELOAD_MS),
-      '--out',
-      dir,
-    ])
+    const status = evaluateOnly
+      ? 0
+      : record([
+          '--scenario',
+          recording.scenarios.join(','),
+          '--project',
+          recording.project,
+          '--rows',
+          String(recording.rows),
+          '--runs',
+          '1',
+          '--preload-ms',
+          String(CHECK_PRELOAD_MS),
+          '--out',
+          dir,
+        ])
     if (status !== 0)
       failures.push(`${recording.project} ${recording.rows} rows: harness exit ${status}`)
     if (!existsSync(join(dir, 'summary.json'))) continue

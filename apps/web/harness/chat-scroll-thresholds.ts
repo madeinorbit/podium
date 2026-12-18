@@ -71,6 +71,8 @@ export type Measure =
   | 'over50'
   /** Most rich rows mounted at once (C4: a reveal that mounts every row). */
   | 'peakMounted'
+  /** Most rows (shells and rich) in the DOM at once: a page committed whole. */
+  | 'peakTotal'
   /** p95 input-frame time at 5000 rows over the same at 300 rows (C5, page commits). */
   | 'p95Ratio'
   /** After a send: ms until the view reaches the tail, and frames off the tail
@@ -94,7 +96,7 @@ export interface Limit {
  *  (paging), one 16.7 ms frame step of headroom; long frames up-loaded 3,
  *  paging 2, fling 22, WebKit send 2; peak mounted rows hide-show 26, font-late
  *  34; to the tail 99 ms (desktop) and 318 ms (WebKit), frames off it after 0
- *  and 5. Movement, lost rows, blank rows and writes during input are the brief's
+ *  and 5; rows in the DOM while paging 155 (deterministic). Movement, lost rows, blank rows and writes during input are the brief's
  *  fixed limits, not fitted. */
 export const LIMITS: Limit[] = [
   {
@@ -115,8 +117,8 @@ export const LIMITS: Limit[] = [
     scenario: 'up-paging-fast',
     project: 'chromium-desktop',
     rows: 5000,
-    max: { p95Ratio: 2, over50: 6 },
-    why: 'Page commits: a page that lands in one long frame shows here.',
+    max: { p95Ratio: 2, over50: 4, peakTotal: 200 },
+    why: 'Page commits: rows enter in prepared steps (155 rows in the DOM at most); a page committed whole puts 300 more in at once and costs long frames.',
   },
   {
     scenario: 'hide-show',
