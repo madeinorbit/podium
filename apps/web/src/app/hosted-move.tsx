@@ -5,7 +5,7 @@ import {
   moveTextFor,
 } from '@podium/client-core/accounts'
 import type { ClientPrincipal } from '@podium/client-core/principal'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type NativeDesktopBridge, nativeDesktopBridge } from '@/lib/nativeDesktop'
 import origins from '../../../mobile/hosted-origins.json'
 
@@ -76,7 +76,7 @@ export function HostedMoveNotice({
   const { notice, text } = move
   const [phase, setPhase] = useState<'ready' | 'opening' | 'failed' | 'opened'>('ready')
   const started = useRef(false)
-  const follow = async () => {
+  const follow = useCallback(async () => {
     if (started.current) return
     started.current = true
     setPhase('opening')
@@ -99,10 +99,10 @@ export function HostedMoveNotice({
       started.current = false
       setPhase('failed')
     }
-  }
+  }, [desktop, move, notice, text])
   useEffect(() => {
     if (desktop) void follow()
-  }, [desktop])
+  }, [desktop, follow])
   return (
     <main
       style={{
@@ -233,6 +233,7 @@ export function SavedMoveText({ principal }: { principal: ClientPrincipal }) {
       <h2>Saved composer text</h2>
       <p>Copy anything you still need. Check the conversation before sending again.</p>
       {[...text.drafts, ...text.queued].map((value, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: immutable snapshot, repeated identical messages allowed
         <label key={index}>
           {index < text.drafts.length ? 'Draft' : 'Queued message'}
           <textarea

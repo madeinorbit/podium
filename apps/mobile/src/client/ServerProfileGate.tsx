@@ -53,7 +53,7 @@ import { mobileAccountCredentials } from './account-credentials'
 import { mobileAccountEraser } from './account-data'
 import { nativeMissionHref } from './app-link-intent'
 import { clearInitialAppUrl, readInitialAppUrl, subscribeAppUrls } from './app-links'
-import { checkLiveAuth, fetchAuthStatus, logout } from './auth'
+import { fetchAuthStatus, logout } from './auth'
 import { mobileBrowserAccounts } from './browser-accounts'
 import {
   CredentialWriteQueue,
@@ -651,26 +651,17 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           active.syncBoundaryId &&
           active.instanceId &&
           !active.workspaceId &&
-          ['not-podium', 'unreachable'].includes(result.kind)
+          result.move &&
+          (await getProfileCredential(active.id))
         ) {
-          // Do not release the stored bearer to a server that failed preflight.
-          const check = await checkLiveAuth(active.httpOrigin, null)
+          const move = await savedPhoneMove(active, result.move)
           if (!alive || setupOwnsStartup.current) return
           if (generation !== startupLinkGeneration.current) continue
-          if (
-            check.kind === 'unreachable' &&
-            check.move &&
-            (await getProfileCredential(active.id))
-          ) {
-            const move = await savedPhoneMove(active, check.move)
-            if (!alive || setupOwnsStartup.current) return
-            if (generation !== startupLinkGeneration.current) continue
-            setProfileState(startupState)
-            setCredentialReleased(false)
-            setCloudMove(move)
-            setReady(true)
-            return
-          }
+          setProfileState(startupState)
+          setCredentialReleased(false)
+          setCloudMove(move)
+          setReady(true)
+          return
         }
         if (!result.ok && result.kind === 'unreachable' && intent === null) {
           const found = await locateMovedServer(active).catch(() => undefined)
@@ -1438,6 +1429,19 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           let target = profile
           let result = await preflightSavedProfile(profile)
           if (operation !== switchOperation.current) return
+          if (
+            !result.ok &&
+            result.move &&
+            !profile.signedOut &&
+            profile.memberId &&
+            profile.syncBoundaryId &&
+            profile.mode === 'protected' &&
+            (await getProfileCredential(profile.id))
+          ) {
+            const move = await savedPhoneMove(profile, result.move)
+            if (operation === switchOperation.current) setCloudMove(move)
+            return
+          }
           if (!result.ok && result.kind === 'unreachable') {
             const found = await locateMovedServer(profile).catch(() => undefined)
             if (operation !== switchOperation.current) return

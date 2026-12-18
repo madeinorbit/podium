@@ -23,6 +23,7 @@ fn main() {
             "check_update",
             "install_update",
             "set_update_channel",
+            "cloud_move",
             "move_server",
         ]),
     ))

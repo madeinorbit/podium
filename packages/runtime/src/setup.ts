@@ -523,7 +523,12 @@ export function applyServerMoveToWorkspace(
     uiUrl: _oldUiUrl,
     ...kept
   } = prev
-  saveConfig({ ...kept, serverUrl, workspaceId })
+  saveConfig({
+    ...kept,
+    desktopMoveSource: prev.desktopMoveSource ?? prev.serverUrl,
+    serverUrl,
+    workspaceId,
+  })
   return { serverUrl, workspaceId }
 }
 

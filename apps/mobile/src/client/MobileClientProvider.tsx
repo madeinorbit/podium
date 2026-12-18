@@ -90,7 +90,6 @@ import { asUserId, type SessionId } from '@podium/model'
 import { CONNECT_DEFAULT_BASE_URL } from '@podium/protocol/server-locate'
 import type { MemorySignals } from '@podium/sync/replica'
 import { PhoneMoveText } from './HostedMoveNotice'
-import { useOptionalServerProfile as useMoveProfile } from './server-profile-context'
 
 export { BOOT_STALL_MS, STORE_REFRESH_NOTICE } from '@podium/client-core/replica-assembly'
 
@@ -544,7 +543,7 @@ function MobileHubAttach({
   const { serverTransfer, hosted } = useServerCapabilities()
   const hub = useSocketHub()
   const capture = useMoveText()
-  const profile = useMoveProfile()
+  const profile = useOptionalServerProfile()
   useEffect(
     () =>
       signIn

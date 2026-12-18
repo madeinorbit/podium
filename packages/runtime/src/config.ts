@@ -260,6 +260,8 @@ export const PodiumConfig = z.object({
    * address with "This workspace moved to <url>" and serves nothing else there. Removing the
    * install removes it.
    */
+  desktopMoveSource: z.string().optional(),
+  desktopCloudSignIn: z.boolean().optional(),
   movedTo: z
     .object({
       url: z.string().min(1),

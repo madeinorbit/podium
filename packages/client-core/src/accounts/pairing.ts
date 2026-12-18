@@ -11,6 +11,7 @@ import {
   readHttpsRequiredRefusal,
 } from '@podium/protocol'
 import { parseServerOrigin, workspaceRequestInit } from '../transport'
+import { type HostedMove, readHostedMove } from './hosted-move'
 import {
   classifyServerTransport,
   type ServerProfile,
@@ -153,6 +154,7 @@ export type ServerPreflight =
     }
   | {
       ok: false
+      move?: HostedMove
       kind: PreflightFailureKind
       title: string
       detail: string
@@ -256,6 +258,7 @@ export async function preflightServer(
       workspaceRequestInit(
         `${origin}/version`,
         {
+          redirect: 'error',
           cache: 'no-store',
           credentials: 'omit',
           signal: timeoutSignal(),
@@ -282,7 +285,12 @@ export async function preflightServer(
     )
     const versionResponse = await versionRequest
     if (!versionResponse.ok) {
+      const move =
+        versionResponse.status === 410
+          ? readHostedMove(origin, versionResponse, await versionResponse.json().catch(() => null))
+          : undefined
       return {
+        ...(move ? { move } : {}),
         ok: false,
         kind: 'not-podium',
         title: 'Not a Podium server',

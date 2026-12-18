@@ -17,6 +17,7 @@ import {
   removeRemoteSignIn,
   saveRemoteSignIn,
 } from '@podium/runtime/session-token'
+import { applyServerMoveToWorkspace } from '@podium/runtime/setup'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authCliMain } from './auth-cli'
 import { pairedServerStatus } from './cli-lifecycle'
@@ -185,6 +186,25 @@ it('keeps each server’s sign-in under its own origin, owner-only', () => {
   expect(removeRemoteSignIn('https://a.example', dir)?.token).toBe('tok-a')
   expect(readRemoteSignIn('https://a.example', dir)).toBeUndefined()
   expect(readRemoteSignIn('https://b.example', dir)?.token).toBe('tok-b')
+})
+
+it('follows the daemon to Cloud, asks for login once, then uses only the new sign-in', async () => {
+  const old = await standIn(() => unauthorized)
+  const hosted = await standIn((req) => (req.headers.cookie ? envelope([]) : unauthorized))
+  try {
+    pairTo(old.origin)
+    saveRemoteSignIn(old.origin, { token: 'old', expiresAt: FAR }, dir)
+    applyServerMoveToWorkspace(hosted.origin, 'ws_moved')
+    expect((await runIssue(READY)).err.match(/podium auth login/g)).toHaveLength(1)
+    expect(hosted.seen[0]).toMatchObject({ workspace: 'ws_moved', cookie: undefined })
+    saveRemoteSignIn(hosted.origin, { token: 'fresh', expiresAt: FAR }, dir)
+    expect((await runIssue(READY)).err).not.toContain('podium auth login')
+    expect(hosted.seen.at(-1)?.cookie).toContain('=fresh')
+    expect(old.seen).toHaveLength(0)
+  } finally {
+    old.close()
+    hosted.close()
+  }
 })
 
 it('after a re-pair to another server, nothing of the old server’s sign-in is sent', async () => {

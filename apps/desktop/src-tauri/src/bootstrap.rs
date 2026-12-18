@@ -509,6 +509,8 @@ pub fn server_url_for_origin(origin: &Url) -> String {
     }
 }
 
+#[path = "cloud_move.rs"]
+pub mod cloud_move;
 #[path = "server_move.rs"]
 mod server_move;
 pub use server_move::{learn_configured_server_identity, move_server};

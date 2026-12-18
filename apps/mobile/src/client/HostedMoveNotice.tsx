@@ -116,6 +116,7 @@ export function PhoneMoveText({
         Copy anything you still need. Check the conversation before sending again.
       </Text>
       {[...text.drafts, ...text.queued].map((value, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: immutable snapshot, repeated identical messages allowed
         <View key={index}>
           <Text style={{ color: color.dim }}>
             {index < text.drafts.length ? 'Draft' : 'Queued message'}

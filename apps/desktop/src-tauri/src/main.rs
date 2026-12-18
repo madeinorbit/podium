@@ -78,6 +78,7 @@ const NATIVE_WINDOW_PERMISSIONS: &[&str] = &[
     "allow-begin-cloud-sign-in",
     "allow-runtime-probe-report",
     // A remote window may name a candidate; native code verifies the pinned key.
+    "allow-cloud-move",
     "allow-move-server",
     "process:allow-restart",
 ];
@@ -471,6 +472,9 @@ fn retarget_existing_window(
     source_url: &Url,
     server_url: &str,
 ) -> Result<(), String> {
+    // The local daemon has moved. The signed-in page waits for its own
+    // notice and confirmation, with no machine-transfer cookie handoff.
+    if bootstrap::cloud_move::pending_desktop_source().is_some() {return Ok(())}
     match retarget_session_cookie(app, source_url, server_url)? {
         true => {
             log::info!("copied the device sign-in cookie in memory for the transferred origin")
@@ -1285,6 +1289,10 @@ fn native_desktop_hook(
             currentVersion: {current_version_literal},
             staging: {staging},
             hostedOrigins: Object.freeze({hosted_origins}),
+            confirmCloudMove: (notice, text) => window.__TAURI_INTERNALS__.invoke('cloud_move', {{ action: 'confirm', notice, text }}),
+            finishCloudMove: () => window.__TAURI_INTERNALS__.invoke('cloud_move', {{ action: 'finish' }}),
+            readCloudMoveText: () => window.__TAURI_INTERNALS__.invoke('cloud_move', {{ action: 'read' }}),
+            clearCloudMoveText: () => window.__TAURI_INTERNALS__.invoke('cloud_move', {{ action: 'clear' }}),
             bridgeVersion: {NATIVE_DESKTOP_BRIDGE_VERSION},
             launchMode: {launch_mode_expression}{machine_id},
             minimize: () => window.__TAURI_INTERNALS__.invoke('plugin:window|minimize', {{ label: 'main' }}),
@@ -1523,7 +1531,7 @@ fn remote_server_answers(server_url: &str) -> bool {
         else {
             return false;
         };
-        matches!(client.get(health).send().await, Ok(response) if response.status().is_success())
+        matches!(client.get(health).send().await, Ok(response) if response.status().is_success() || response.status()==reqwest::StatusCode::GONE)
     })
 }
 
@@ -1742,6 +1750,7 @@ fn main() {
             install_update,
             set_update_channel,
             repair_payload,
+            bootstrap::cloud_move::cloud_move,
             move_server
         ])
         .setup(move |app| {
@@ -1808,10 +1817,11 @@ fn main() {
                 log::error!("could not initialize desktop update channel: {error}");
                 error
             })?;
+            let pending_source=bootstrap::cloud_move::pending_desktop_source();
             let action = bootstrap::resolve_launch(
                 cfg.mode.as_deref(),
-                cfg.server_url.as_deref(),
-                cfg.ui_url.as_deref(),
+                pending_source.as_deref().or(cfg.server_url.as_deref()),
+                if pending_source.is_some(){ None }else{cfg.ui_url.as_deref()},
             );
             log::info!("launch action: {action:?}");
             // Reject an insecure configured server before starting a daemon, loading its page, or
@@ -3442,6 +3452,7 @@ mod tests {
                 "allow-daemon-connectivity",
                 "allow-begin-cloud-sign-in",
                 "allow-runtime-probe-report",
+                "allow-cloud-move",
                 "allow-move-server",
                 "process:allow-restart",
             ]

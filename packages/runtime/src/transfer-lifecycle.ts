@@ -313,6 +313,7 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
     ...(input.movedTo !== undefined
       ? {
+          desktopMoveSource: prev.desktopMoveSource ?? `http://127.0.0.1:${resolvePort(prev)}`,
           movedTo:
             prev.mode === 'daemon' && prev.movedTo
               ? prev.movedTo
