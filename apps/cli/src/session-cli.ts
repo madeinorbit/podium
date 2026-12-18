@@ -175,6 +175,9 @@ function renderRead(r: SessionReadResult): string {
 
 function renderRecap(r: SessionRecapResult): string {
   return [
+    r.restarted
+      ? '(the saved recap position is from an older Podium; this recap starts at the newest items)'
+      : null,
     r.recap,
     r.watermark
       ? `(watermark: ${r.watermark} — persisted; next recap covers only what follows)`

@@ -42,7 +42,6 @@ import {
   IssueGitState,
   ResumeRef,
   SessionIdField,
-  TranscriptItem,
   UsageBucketWire,
   UsageSourceWire,
   WIRE_ANSWER_LIST_MAX,
@@ -291,50 +290,6 @@ const TranscriptAddress = {
 }
 
 /**
- * One page of a transcript. `head` and `tail` are the cursors of its first and last item
- * (absent on an empty page); `hasMore` says items remain in the direction read.
- */
-const TranscriptPage = z.object({
-  items: boundedArray(TranscriptItem, WIRE_ANSWER_LIST_MAX),
-  head: z.string().optional(),
-  tail: z.string().optional(),
-  hasMore: z.boolean(),
-})
-export type TranscriptPage = z.infer<typeof TranscriptPage>
-
-/** The largest `transcript.read` answer: a page over it is read again with fewer items. */
-export const TRANSCRIPT_PAGE_BYTES = MACHINE_QUERY_MAX_ANSWER_BYTES
-
-/**
- * A page of at most `maxBytes` of JSON (POD-8163). `read(limit)` reads `limit` items in the
- * asked direction; while the page is over the limit it is read again with half the items, so
- * its cursors are the source's own and the next page continues where it ends (`hasMore` is
- * then true). A single item over the limit keeps the start of its text.
- */
-export async function fitTranscriptPage(
-  read: (limit: number) => Promise<TranscriptPage>,
-  limit: number,
-  maxBytes: number = TRANSCRIPT_PAGE_BYTES,
-): Promise<TranscriptPage> {
-  let page = await read(limit)
-  let cut = false
-  while (jsonByteLength(page) > maxBytes && limit > 1) {
-    limit = Math.max(1, Math.floor(limit / 2))
-    page = await read(limit)
-    cut = true
-  }
-  const only = page.items[0]
-  if (only !== undefined && page.items.length === 1 && jsonByteLength(page) > maxBytes) {
-    const over = jsonByteLength(page) - maxBytes
-    // Characters, not bytes: cutting `over + 1024` characters removes at least `over` bytes.
-    const keep = Math.max(0, only.text.length - over - 1024)
-    page = { ...page, items: [{ ...only, text: `${only.text.slice(0, keep)}…` }] }
-    cut = true
-  }
-  return cut ? { ...page, hasMore: true } : page
-}
-
-/**
  * THE KINDS, a fixed list; new kinds are added here and nowhere else in the transport.
  *
  * - `dir.browse`: one folder's sub-folders on the machine's disk, for the repository picker
@@ -560,26 +515,6 @@ export const MACHINE_QUERY_KINDS = {
     maxAnswerBytes: 512 * 1024,
     timeoutMs: 120_000,
     askedBy: ['member', 'server'],
-  }),
-  /**
-   * `transcript.read` (POD-8163): one page of a session's transcript, read off the machine's
-   * disk by the harness's own source. Paged by an opaque cursor (`anchor`): no anchor and
-   * `before` is the newest page, `before` an anchor pages older, `after` newer. A page over
-   * {@link TRANSCRIPT_PAGE_BYTES} is cut to fewer items ({@link fitTranscriptPage}) with
-   * `hasMore`: the client asks for the rest from its `head` (`before`) or `tail` (`after`).
-   */
-  transcriptRead: machineQueryKind({
-    kind: 'transcript.read',
-    request: z.object({
-      ...TranscriptAddress,
-      anchor: z.string().max(4096).optional(),
-      direction: z.enum(['before', 'after']),
-      limit: z.number().int().positive().max(2000),
-    }),
-    answer: TranscriptPage,
-    maxAnswerBytes: TRANSCRIPT_PAGE_BYTES,
-    timeoutMs: 10_000,
-    askedBy: ['server'],
   }),
   /**
    * `transcript.mirror-read` (POD-8163): a byte range of a native transcript file for the

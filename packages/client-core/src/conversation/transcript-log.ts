@@ -79,7 +79,6 @@ export class TranscriptLog {
    *  hold back a loading placeholder that stored history would replace. */
   @observable accessor storedSettled = true
   @observable accessor offlineAsOf: number | null = null
-  @observable accessor offlineMachineName: string | null = null
   private readonly initialLimit: number
   private readonly pageLimit: number
   private started = false
@@ -403,7 +402,6 @@ export class TranscriptLog {
       subscriptionHealthy: true,
       freshness: this.freshness === null ? null : 'rendering',
       offlineAsOf: null,
-      offlineMachineName: page.offline?.machineName ?? null,
       ...bounded.paging,
     })
     this.writeCache()
@@ -465,7 +463,6 @@ export class TranscriptLog {
         subscriptionHealthy: page.items.length > 0,
         freshness: this.freshness === null ? null : page.items.length > 0 ? 'rendering' : 'saved',
         offlineAsOf: null,
-        offlineMachineName: page.offline?.machineName ?? null,
       }
       if (retainHistory) {
         this.applyFrame(page.items, status)
@@ -515,10 +512,6 @@ export class TranscriptLog {
       throw error
     }
     if (!this.accepts(generation, serial)) return false
-    const offlineMachineName = page.offline?.machineName ?? null
-    if (offlineMachineName !== this.offlineMachineName) {
-      this.patch({ offlineMachineName })
-    }
     const remote = page.items.at(-1)
     if (!remote) {
       if (this.orderedItems.length > 0) this.patch({ freshness: 'saved' })

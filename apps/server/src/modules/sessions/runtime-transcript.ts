@@ -42,6 +42,14 @@ export function acceptedTranscriptItems(
 }
 
 /**
+ * An AskUserQuestion call with its input: the item a question's synthesis reads its options from
+ * (`InteractionService.readQuestionOptions`).
+ */
+export function isQuestionItem(item: TranscriptItem): boolean {
+  return item.role === 'tool' && item.toolName === 'AskUserQuestion' && !!item.toolInputJson
+}
+
+/**
  * A SESSION'S FINISHED ITEMS FROM THE CONVERSATION ITEM STORE (`chat_items`, POD-9054): its
  * newest `limit` items, in seq order, the order they arrived in. No session object is needed
  * (POD-8024, POD-8163), and nothing is cut at a `transcript-reset`: the store keeps every item a

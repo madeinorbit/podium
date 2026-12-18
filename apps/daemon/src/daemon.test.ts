@@ -90,7 +90,6 @@ import {
   encodeDaemonMessage as protocolEncode,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
-import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket as WS } from 'ws'
 import type { DaemonContext } from './control/context'
@@ -3989,94 +3988,6 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     for (const s of servers.splice(0)) await new Promise<void>((r) => s.wss.close(() => r()))
   })
 
-  /** Ask the daemon `transcript.read` over the socket, as the server does, and parse the page. */
-  async function readPage(srv: TestServer, id: string, request: Record<string, unknown>) {
-    srv.send({ type: 'machineQuery', id, kind: 'transcript.read', timeoutMs: 10_000, request })
-    await waitFor(() => srv.received.some((m) => m.type === 'machineQueryAnswer' && m.id === id))
-    const frame = srv.received.find(
-      (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
-        m.type === 'machineQueryAnswer' && m.id === id,
-    )
-    expect(frame?.ok).toBe(true)
-    return MACHINE_QUERY_KINDS.transcriptRead.answer.parse(frame?.answer)
-  }
-
-  it('serves a claude transcript.read: newest window (no anchor), cursor-stamped, then pages older', async () => {
-    const home = trackTmp('podium-trx-home-')
-    const cwd = '/work/repo'
-    const resumeValue = 'conv-read-1'
-    await seedClaudeTranscript(home, cwd, resumeValue, ['m0', 'm1', 'm2', 'm3', 'm4'])
-
-    const srv = await startServer()
-    await startTestDaemon(srv, home)
-    await srv.ready
-
-    // No anchor + before → newest window of 3.
-    const newest = await readPage(srv, '00000000-0000-4000-8000-0000000000a1', {
-      sessionId: 's-read',
-      agentKind: 'claude-code',
-      cwd,
-      resume: { kind: 'claude-session', value: resumeValue },
-      direction: 'before',
-      limit: 3,
-    })
-    expect(newest.items.map((i) => i.text)).toEqual(['m2', 'm3', 'm4'])
-    expect(newest.hasMore).toBe(true)
-    // Every served item carries a cursor (interoperates with live deltas).
-    expect(newest.items.every((i) => typeof i.cursor === 'string' && i.cursor.length > 0)).toBe(
-      true,
-    )
-    expect(newest.head).toBe(newest.items[0]?.cursor)
-    expect(newest.tail).toBe(newest.items.at(-1)?.cursor)
-
-    // Page older: anchor on the head of the newest window, before → m0,m1 (head reached).
-    const older = await readPage(srv, '00000000-0000-4000-8000-0000000000a2', {
-      sessionId: 's-read',
-      agentKind: 'claude-code',
-      cwd,
-      resume: { kind: 'claude-session', value: resumeValue },
-      anchor: newest.head,
-      direction: 'before',
-      limit: 3,
-    })
-    expect(older.items.map((i) => i.text)).toEqual(['m0', 'm1'])
-    expect(older.hasMore).toBe(false)
-  })
-
-  it('serves and pages an opencode transcript.read from the SQLite store', async () => {
-    const home = trackTmp('podium-trx-oc-home-')
-    const sid = 'oc-ses-read'
-    seedOpencodeDb(home, asSessionId(sid), ['o0', 'o1', 'o2'])
-
-    const srv = await startServer()
-    await startTestDaemon(srv, home)
-    await srv.ready
-
-    const res = await readPage(srv, '00000000-0000-4000-8000-0000000000b1', {
-      sessionId: 's-oc',
-      agentKind: 'opencode',
-      cwd: '/repo/oc',
-      resume: { kind: 'opencode-session', value: sid },
-      direction: 'before',
-      limit: 2,
-    })
-    expect(res.items.map((i) => i.text)).toEqual(['o1', 'o2'])
-    expect(res.hasMore).toBe(true)
-    expect(res.items.every((i) => i.cursor?.startsWith('') ?? false)).toBe(true)
-
-    const older = await readPage(srv, '00000000-0000-4000-8000-0000000000b2', {
-      sessionId: 's-oc',
-      agentKind: 'opencode',
-      cwd: '/repo/oc',
-      resume: { kind: 'opencode-session', value: sid },
-      anchor: res.head,
-      direction: 'before',
-      limit: 2,
-    })
-    expect(older.items.map((i) => i.text)).toEqual(['o0'])
-    expect(older.hasMore).toBe(false)
-  })
-
   it('a live claude file tail sends its items as runtime events, never a transcript delta (POD-9055)', async () => {
     const home = trackTmp('podium-trx-tail-home-')
     const cwd = home // real cwd so the spawn stays alive while the tail polls
@@ -4151,45 +4062,3 @@ function receivedItems(received: readonly { type: string }[], sessionId: string)
   )
 }
 
-/** Seed a temp opencode store under `home` with one session + N text parts. */
-function seedOpencodeDb(home: string, sessionId: SessionId, texts: string[]): void {
-  const root = join(home, '.local', 'share', 'opencode')
-  mkdirSync(root, { recursive: true })
-  const db = openDatabase(join(root, 'opencode.db'))
-  db.exec(
-    `CREATE TABLE session (id TEXT PRIMARY KEY, project_id TEXT NOT NULL DEFAULT 'proj',
-      parent_id TEXT, slug TEXT NOT NULL DEFAULT 'slug', directory TEXT NOT NULL,
-      title TEXT NOT NULL, version TEXT NOT NULL DEFAULT '1', share_url TEXT,
-      summary_additions INTEGER, summary_deletions INTEGER, summary_files INTEGER,
-      summary_diffs TEXT, revert TEXT, permission TEXT, time_created INTEGER NOT NULL,
-      time_updated INTEGER NOT NULL, time_compacting INTEGER, time_archived INTEGER,
-      workspace_id TEXT, path TEXT, agent TEXT, model TEXT, cost REAL NOT NULL DEFAULT 0,
-      tokens_input INTEGER NOT NULL DEFAULT 0, tokens_output INTEGER NOT NULL DEFAULT 0,
-      tokens_reasoning INTEGER NOT NULL DEFAULT 0, tokens_cache_read INTEGER NOT NULL DEFAULT 0,
-      tokens_cache_write INTEGER NOT NULL DEFAULT 0, metadata TEXT)`,
-  )
-  db.exec(
-    `CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
-      time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)`,
-  )
-  db.exec(
-    `CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL,
-      time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)`,
-  )
-  db.prepare(
-    `INSERT INTO session (id, directory, title, time_created, time_updated) VALUES (?, ?, ?, ?, ?)`,
-  ).run(sessionId, '/repo/oc', 't', 1, 2)
-  const insMsg = db.prepare(
-    `INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)`,
-  )
-  const insPart = db.prepare(
-    `INSERT INTO part (id, message_id, session_id, time_created, time_updated, data)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  )
-  texts.forEach((text, i) => {
-    const t = 100 + i
-    insMsg.run(`msg-${i}`, sessionId, t, t, JSON.stringify({ role: 'user' }))
-    insPart.run(`prt-${i}`, `msg-${i}`, sessionId, t, t, JSON.stringify({ type: 'text', text }))
-  })
-  db.close()
-}

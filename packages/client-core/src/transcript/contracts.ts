@@ -18,11 +18,8 @@ export interface TranscriptPage {
   head?: string
   tail?: string
   hasMore: boolean
-  /** The session's machine is offline; this page is the best the server could
-   *  do without it (POD-4808). Present even when items are present (mirrored
-   *  history) so a live-looking session still names its machine, and present
-   *  on an empty page so it does not read as "done". */
-  offline?: { machineName: string }
+  /** The session's head rev when the page was read from the server's store (POD-9056). */
+  rev?: number
 }
 
 export interface TranscriptReadRequest {
@@ -157,10 +154,6 @@ export interface TranscriptState {
   subscriptionHealthy: boolean
   freshness: TranscriptFreshness
   offlineAsOf: number | null
-  /** The session's machine is offline as of the last authority read (POD-4808).
-   *  Null when the machine is online. Distinct from offlineAsOf, which is the
-   *  CLIENT's own replica fallback when the server is unreachable. */
-  offlineMachineName: string | null
 }
 
 export interface TranscriptRefreshOptions {

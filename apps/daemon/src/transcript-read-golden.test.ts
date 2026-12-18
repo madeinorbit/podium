@@ -5,18 +5,18 @@ import { clearTestManifests, registerTestManifest } from '@podium/harness'
 import { fixtureManifest } from '@podium/harness/adapters/fixture'
 import { type AgentKind, asSessionId, type TranscriptItem } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readTranscript, type TranscriptArchiveContext } from './control/transcripts.js'
+import { sourceForRead, type TranscriptArchiveContext } from './control/transcripts.js'
 
 /**
  * GOLDEN PAGES OF THE DAEMON'S TRANSCRIPT READ (POD-9056).
  *
  * Before the server stopped asking machines for history, these pages were recorded from the
- * daemon's `transcript.read` answer (`readTranscript`) over two harness transcripts written
- * here: the fixture harness and Claude Code, with tool calls. The server's store read is
- * compared with them (`apps/server/src/modules/sessions/transcript-read.golden.test.ts`).
+ * daemon's answer to the `transcript.read` machine query, since removed, over two harness
+ * transcripts written here: the fixture harness and Claude Code, with tool calls. The server's
+ * store read is compared with them (`apps/server/src/transcript-queries.core-process.bun.test.ts`).
  *
- * This test holds the daemon's reader to the recorded pages. `PODIUM_RECORD_GOLDEN=<file>`
- * writes the pages to that file instead, to be saved over the golden file.
+ * This test holds the daemon's transcript source, which that query read through, to the
+ * recorded pages. `PODIUM_RECORD_GOLDEN=<file>` writes the pages to that file instead.
  */
 
 const GOLDEN = new URL(
@@ -120,7 +120,7 @@ describe('golden pages of the daemon transcript read', () => {
 
   const sessions = (): {
     name: string
-    address: Parameters<typeof readTranscript>[1]
+    address: Parameters<typeof sourceForRead>[1]
   }[] => [
     {
       name: 'fixture',
@@ -129,8 +129,6 @@ describe('golden pages of the daemon transcript read', () => {
         agentKind: 'fixture' as AgentKind,
         cwd: '/work',
         resume: { kind: 'fixture-session', value: 'golden' },
-        direction: 'before',
-        limit: 0,
       },
     },
     {
@@ -141,8 +139,6 @@ describe('golden pages of the daemon transcript read', () => {
         cwd: '/golden',
         resume: { kind: 'claude-session', value: 'golden' },
         pathHint: claudePath,
-        direction: 'before',
-        limit: 0,
       },
     },
   ]
@@ -150,13 +146,9 @@ describe('golden pages of the daemon transcript read', () => {
   async function record(): Promise<GoldenCase[]> {
     const cases: GoldenCase[] = []
     for (const { name, address } of sessions()) {
+      const source = await sourceForRead(ctx, address)
       const read = async (direction: 'before' | 'after', limit: number, anchor?: string) =>
-        await readTranscript(ctx, {
-          ...address,
-          direction,
-          limit,
-          ...(anchor ? { anchor } : {}),
-        })
+        await source.readSlice({ direction, limit, ...(anchor ? { anchor } : {}) })
       const all = (await read('before', 4000)).items
       const runs: GoldenCase['runs'] = []
       for (const limit of [50, 80]) {

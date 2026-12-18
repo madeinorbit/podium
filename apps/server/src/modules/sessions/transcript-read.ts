@@ -1,50 +1,74 @@
 /**
- * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
+ * A SESSION'S CONVERSATION, READ FROM PODIUM'S STORE (POD-9056; design POD-9047).
  *
- * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
- * `sessions.recap`), the answer synthesis and delivery, and the credential switch's tail. It
- * reads the session's row, never a resident session, and asks the session's machine the
- * `transcript.read` machine query: over this process's link where it holds one, through the
- * link holder otherwise (POD-8030). Any process serves it; nothing of it waits in memory past
- * the kind's time limit.
+ * One read for the chat views (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
+ * `sessions.recap`), the answer delivery and synthesis, and the credential switch's tail. It reads
+ * the conversation item store (`chat_items` and its packs, `store/chat-items.ts`) and nothing
+ * else: never the session's machine, never the transcript lake. So it answers the same with the
+ * machine off, revoked or gone. Text still being written is not stored, so it is not here; the
+ * live follow carries it.
  *
- * Where the page comes from, in order (POD-4783, docs/spec/search-v1.md §2.2):
- * 1. a session whose lake holds an archived predecessor file: the lake, because only it can
- *    answer a cursor across the whole chain;
- * 2. the machine, when it holds a link: its native file is fresher than the mirror;
- * 3. the lake, when the machine is offline, refuses, or answers an empty page.
- * A machine without a link marks the page `offline` with its name, so an empty page does not
- * read as "done" (POD-4808).
+ * THE PAGE keeps the shape client apps page with: `items`, `head`, `tail`, `hasMore`, `reset`.
+ * Items are in seq order, the order they arrived in. `head` and `tail` are opaque anchors of the
+ * first and last item's seq ({@link transcriptAnchor}); an anchor in any other form (a cursor of
+ * the machine read this replaced, a saved recap position) answers the newest page with `reset`.
+ * `rev` is the session's head rev, read in the same statement as the page. A page holds at most
+ * {@link TRANSCRIPT_PAGE_MAX_ITEMS} items and {@link TRANSCRIPT_PAGE_MAX_BYTES} of items.
+ *
+ * Server code that needs the newest items reads them with {@link readStoredTranscript}, with no
+ * reader to check; a person's or an agent's read goes through {@link SessionTranscripts.read}.
  */
-import {
-  AgentKind,
-  type MachineId,
-  type ResumeRef,
-  type SessionId,
-  type TranscriptItem,
-} from '@podium/model'
+import { AgentKind, type ResumeRef, type SessionId, type TranscriptItem } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K, type QueryParsedRequest } from '@podium/protocol'
 import type { SessionStore } from '../../store'
+import type { ChatItemsRepository, StoredChatItem } from '../../store/chat-items'
 import type { SessionRow } from '../../store/types'
-import { MachineQueryRefused, type MachineQueryService } from '../machine-queries'
+import { MachineQueryRefused } from '../machine-queries'
 import { defineQueryKind, type ForMachineContext } from '../machine-queries/kinds'
-import type { LakeReadSession, MemoryLake, MemoryReader } from '../memory/service'
+import type { LakeReadSession, MemoryReader } from '../memory/service'
 import { DEPLOYMENT, perf } from '../perf/registry'
-import { storedRuntimeTranscript } from './runtime-transcript'
-import { mergeLatestTranscriptPage } from './transcript-merge'
 
-/** A page of a session's transcript as the server answers it. */
+/** The most items one page holds. */
+export const TRANSCRIPT_PAGE_MAX_ITEMS = 2_000
+/** The most bytes of items (their JSON) one page holds; a single larger item is a page alone. */
+export const TRANSCRIPT_PAGE_MAX_BYTES = 4 * 1024 * 1024
+/**
+ * The most store reads one page takes. A packed session's store read reads at most one pack
+ * file, so a page that crosses packs takes one read each; past this the page ends short, with
+ * `hasMore`, and the next page goes on from its end.
+ */
+const PAGE_READS_MAX = 8
+
+/** A page of a session's conversation as the server answers it. */
 export interface TranscriptSlice {
-  /** The client's buffer is replaced: the read answers a fresh first page. */
+  /** The client's buffer is replaced: the anchor was not one of this read's, so this is the
+   *  newest page. */
   reset?: boolean
   items: TranscriptItem[]
+  /** The anchor of the page's first item: `before` it pages older. */
   head?: string
+  /** The anchor of the page's last item: `after` it pages newer. */
   tail?: string
+  /** Items remain in the direction read. */
   hasMore: boolean
-  /** The session's machine has no live link, so this page is the best the server could do
-   *  without it (POD-4808). Present whenever the machine is offline — even when the lake
-   *  served mirrored history. The name is the machine row's. */
-  offline?: { machineName: string }
+  /** The session's head rev when the page was read: every item new or changed up to it is in
+   *  the store. */
+  rev: number
+}
+
+const ANCHOR = /^s:(-?\d{1,16})$/
+
+/** The opaque anchor of an item's place, its seq. */
+export function transcriptAnchor(seq: number): string {
+  return `s:${seq}`
+}
+
+/** The seq an anchor names; undefined for an anchor in any other form. */
+export function anchorSeq(anchor: string): number | undefined {
+  const match = ANCHOR.exec(anchor)
+  if (!match) return undefined
+  const seq = Number(match[1])
+  return Number.isSafeInteger(seq) ? seq : undefined
 }
 
 /** What a transcript read asks for. */
@@ -55,16 +79,17 @@ export interface TranscriptReadInput {
   limit: number
 }
 
-type AddressedRequest = QueryParsedRequest<typeof K.transcriptRead>
+type AddressedRequest = QueryParsedRequest<typeof K.transcriptContext>
 
 /**
- * Fill where the transcript is from the session's row: its harness, folder, resume reference
- * and the path discovery recorded. The machine asked must be the session's own.
+ * Fill where the transcript is from the session's row, for the `transcript.context` query: its
+ * harness, folder, resume reference and the path discovery recorded. The machine asked must be
+ * the session's own.
  */
 async function transcriptAddress<R extends Pick<AddressedRequest, 'sessionId'>>(
   request: R,
   { store, machineId }: ForMachineContext,
-): Promise<R & Omit<AddressedRequest, 'anchor' | 'direction' | 'limit'>> {
+): Promise<R & Omit<AddressedRequest, 'sessionId'>> {
   const session = transcriptSessionOf(await store.sessions.getSession(request.sessionId))
   if (!session || session.machineId !== machineId)
     throw new MachineQueryRefused('forbidden', 'That session is not on this machine.')
@@ -100,156 +125,113 @@ export function transcriptSessionOf(
 
 // Asked by server code only: the caller has checked the reader before it asks.
 defineQueryKind({
-  kind: K.transcriptRead,
-  serverFields: ['agentKind', 'cwd', 'resume', 'pathHint'],
-  forMachine: transcriptAddress,
-})
-defineQueryKind({
   kind: K.transcriptContext,
   serverFields: ['agentKind', 'cwd', 'resume', 'pathHint'],
   forMachine: transcriptAddress,
 })
 
+/** The JSON bytes of an item, as a page carries it. */
+function itemBytes(item: TranscriptItem): number {
+  return Buffer.byteLength(JSON.stringify(item), 'utf8')
+}
+
+/**
+ * ONE PAGE OF A SESSION'S CONVERSATION FROM THE STORE, for server code that has no reader to
+ * check (the credential switch's tail, the answer delivery, the question synthesis) and for
+ * {@link SessionTranscripts.read} once it has checked one.
+ *
+ * The page reads `limit + 1` items, so the one more says whether there are more. An unpacked
+ * session's page is one statement whatever its size: the store read is a seek on the session's
+ * seqs, with its head rev from the same statement. A packed session's store read reads at most
+ * one pack file and may answer fewer items though older ones exist; the page then reads on from
+ * where that read ended, at most {@link PAGE_READS_MAX} reads in all.
+ */
+export async function readStoredTranscript(
+  chatItems: Pick<ChatItemsRepository, 'newest' | 'before' | 'after'>,
+  input: TranscriptReadInput,
+): Promise<TranscriptSlice> {
+  const limit = Math.max(0, Math.min(TRANSCRIPT_PAGE_MAX_ITEMS, Math.floor(input.limit)))
+  const at = input.anchor === undefined ? undefined : anchorSeq(input.anchor)
+  // An anchor this read did not give: the newest page, and the client replaces what it holds.
+  const reset = input.anchor !== undefined && at === undefined
+  const after = !reset && input.direction === 'after'
+  const want = limit + 1
+  let stored: StoredChatItem[] = []
+  let rev: number | undefined
+  // The store has no item past the last one read in the page's direction.
+  let exhausted = false
+  for (let reads = 0; reads < PAGE_READS_MAX; reads++) {
+    const need = want - stored.length
+    const page = after
+      ? await chatItems.after(input.sessionId, stored.at(-1)?.seq ?? (at as number), need)
+      : stored.length === 0 && at === undefined
+        ? await chatItems.newest(input.sessionId, need)
+        : await chatItems.before(input.sessionId, stored[0]?.seq ?? (at as number), need)
+    rev ??= page.head
+    stored = after ? [...stored, ...page.items] : [...page.items, ...stored]
+    if (page.items.length === 0 || (page.packed !== true && page.items.length < need)) {
+      exhausted = true
+      break
+    }
+    if (page.packed !== true || stored.length >= want) break
+  }
+  let hasMore = stored.length > limit || !exhausted
+  // `limit` items, the nearest to the anchor: the oldest of a `before` page are left out.
+  stored = after ? stored.slice(0, limit) : stored.slice(Math.max(0, stored.length - limit))
+  // The byte bound, from the anchor's side: a page keeps at least one item, so paging goes on.
+  let bytes = 0
+  let kept = 0
+  const order = after ? stored : [...stored].reverse()
+  for (const entry of order) {
+    bytes += itemBytes(entry.item)
+    if (kept > 0 && bytes > TRANSCRIPT_PAGE_MAX_BYTES) break
+    kept++
+  }
+  if (kept < stored.length) {
+    hasMore = true
+    stored = after ? stored.slice(0, kept) : stored.slice(stored.length - kept)
+  }
+  const first = stored[0]
+  const last = stored.at(-1)
+  return {
+    ...(reset ? { reset: true } : {}),
+    items: stored.map((entry) => entry.item),
+    ...(first ? { head: transcriptAnchor(first.seq) } : {}),
+    ...(last ? { tail: transcriptAnchor(last.seq) } : {}),
+    hasMore,
+    rev: rev ?? 0,
+  }
+}
+
+/** {@link readStoredTranscript} over a store's items: the read server code is handed. */
+export function storedTranscriptReader(
+  chatItems: Pick<ChatItemsRepository, 'newest' | 'before' | 'after'>,
+): (input: TranscriptReadInput) => Promise<TranscriptSlice> {
+  return async (input) => await readStoredTranscript(chatItems, input)
+}
+
 export interface SessionTranscriptsDeps {
-  readonly store: Pick<SessionStore, 'sessions' | 'chatItems' | 'machineLinks'>
-  readonly queries: Pick<MachineQueryService, 'ask'>
-  readonly lake: MemoryLake
+  readonly store: Pick<SessionStore, 'sessions' | 'chatItems'>
   /** Whether the reader may read the session's transcript. */
   readonly canReadSession: (reader: MemoryReader, sessionId: SessionId) => Promise<boolean>
-  /** The machine row's name, its id when it has none. */
-  readonly machineName: (machineId: MachineId) => Promise<string>
-  /**
-   * Whether THIS process holds the machine's link; `undefined` where it cannot know (a process
-   * without the machine role), and the `machine_links` row decides.
-   */
-  readonly linkedHere: (machineId: MachineId) => boolean | undefined
 }
 
 export class SessionTranscripts {
   constructor(private readonly deps: SessionTranscriptsDeps) {}
 
-  /** Whether a machine holds a live link now: this process's own, else its row. */
-  private async linked(machineId: MachineId): Promise<boolean> {
-    if (this.deps.linkedHere(machineId) === true) return true
-    return (await this.deps.store.machineLinks.of(machineId)) !== undefined
-  }
-
-  /** One page of the session's transcript, for a reader who may read it; else an empty page. */
+  /** One page of the session's conversation, for a reader who may read it; else an empty page. */
   async read(input: TranscriptReadInput, reader: MemoryReader): Promise<TranscriptSlice> {
     const startedAt = performance.now()
-    const recordTotal = (): void => {
+    try {
+      if (!(await this.deps.canReadSession(reader, input.sessionId)))
+        return { items: [], hasMore: false, rev: 0 }
+      const row = await this.deps.store.sessions.getSession(input.sessionId)
+      if (!row || row.deletedAt) return { items: [], hasMore: false, rev: 0 }
+      const page = await readStoredTranscript(this.deps.store.chatItems, input)
+      perf.record('phase', 'transcriptRead.items', page.items.length, DEPLOYMENT)
+      return page
+    } finally {
       perf.record('phase', 'transcriptRead.total', performance.now() - startedAt, DEPLOYMENT)
     }
-    if (!(await this.deps.canReadSession(reader, input.sessionId))) {
-      recordTotal()
-      return { items: [], hasMore: false }
-    }
-    const session = transcriptSessionOf(await this.deps.store.sessions.getSession(input.sessionId))
-    if (!session) {
-      recordTotal()
-      return { items: [], hasMore: false }
-    }
-    const { machineId } = session
-    const nativeId = session.resume?.value
-    const hasPredecessors = nativeId
-      ? await this.deps.lake.hasPredecessors(machineId, nativeId)
-      : false
-    let offlineName = (await this.linked(machineId))
-      ? undefined
-      : await this.deps.machineName(machineId)
-    const withOffline = (slice: TranscriptSlice): TranscriptSlice =>
-      offlineName ? { ...slice, offline: { machineName: offlineName } } : slice
-    const archivePage = async (page: TranscriptSlice): Promise<TranscriptSlice> =>
-      await this.withRuntimeItems(page, input)
-    // Leg timing [POD-701]: transcriptRead.daemon / transcriptRead.lake record the leg that
-    // served the response; transcriptRead.items carries the item count in the ms slot. The
-    // `.wait` phases also record a leg that returned an empty page and lost to the other.
-    let fromLake: TranscriptSlice | undefined
-    let lakeMs = 0
-    let lakeAttempted = false
-    const readLake = async (): Promise<TranscriptSlice | undefined> => {
-      lakeAttempted = true
-      const tLake0 = performance.now()
-      try {
-        return await this.deps.lake.readWindow(session, input)
-      } finally {
-        lakeMs = performance.now() - tLake0
-        perf.record('phase', 'transcriptRead.lake.wait', lakeMs, DEPLOYMENT)
-      }
-    }
-    // A machine can resolve only the provider's CURRENT file. Once the lake has an immutable
-    // predecessor, it is the only source that can answer an opaque cursor across the complete
-    // chain, so it is read first even while the machine is online.
-    if (hasPredecessors) {
-      fromLake = await readLake()
-      if (fromLake) {
-        perf.record('phase', 'transcriptRead.lake', lakeMs, DEPLOYMENT)
-        perf.record('phase', 'transcriptRead.items', fromLake.items.length, DEPLOYMENT)
-        recordTotal()
-        return withOffline(await archivePage(fromLake))
-      }
-    }
-    let fromMachine: TranscriptSlice | undefined
-    let machineMs: number | undefined
-    // A machine with no live link cannot answer at all: straight to the lake rather than
-    // stalling the chat view to learn that.
-    if (!offlineName) {
-      const t0 = performance.now()
-      try {
-        fromMachine = await this.deps.queries.ask(K.transcriptRead, machineId, {
-          sessionId: input.sessionId,
-          ...(input.anchor ? { anchor: input.anchor } : {}),
-          direction: input.direction,
-          limit: input.limit,
-        })
-      } catch (error) {
-        if (!(error instanceof MachineQueryRefused)) throw error
-        // The link went between the presence read and the ask: the page is the lake's.
-        if (error.reason === 'machine-offline') offlineName = await this.deps.machineName(machineId)
-      } finally {
-        machineMs = performance.now() - t0
-        perf.record('phase', 'transcriptRead.daemon.wait', machineMs, DEPLOYMENT)
-      }
-    }
-    if (fromMachine && fromMachine.items.length > 0) {
-      perf.record('phase', 'transcriptRead.daemon', machineMs ?? 0, DEPLOYMENT)
-      perf.record('phase', 'transcriptRead.items', fromMachine.items.length, DEPLOYMENT)
-      recordTotal()
-      return await archivePage(fromMachine)
-    }
-    // An empty or refused answer (or no machine): serve from the mirrored copy.
-    if (!lakeAttempted) fromLake = await readLake()
-    if (fromLake) {
-      perf.record('phase', 'transcriptRead.lake', lakeMs, DEPLOYMENT)
-      perf.record('phase', 'transcriptRead.items', fromLake.items.length, DEPLOYMENT)
-    }
-    recordTotal()
-    const fallback = fromLake ?? fromMachine ?? { items: [], hasMore: false }
-    const projected = withOffline(await archivePage(fallback))
-    if (projected !== fallback) {
-      perf.record('phase', 'transcriptRead.items', projected.items.length, DEPLOYMENT)
-    }
-    return projected
-  }
-
-  /**
-   * The driver's own items on the unanchored latest page: the stored items (`chat_items`) are an
-   * overlay there only. Anchored paging stays the provider source's and its cursor's. The page
-   * holds `limit` items, so the store's newest `limit + 1` decide it: the one more tells
-   * whether there are more. The merge with the provider page orders by timestamp, as before.
-   */
-  private async withRuntimeItems(
-    slice: TranscriptSlice,
-    input: TranscriptReadInput,
-  ): Promise<TranscriptSlice> {
-    if (input.anchor || input.direction !== 'before') return slice
-    const runtimeItems = await storedRuntimeTranscript(
-      this.deps.store.chatItems,
-      input.sessionId,
-      Math.max(0, input.limit) + 1,
-    )
-    if (runtimeItems.length === 0) return slice
-    const merged = mergeLatestTranscriptPage(slice.items, runtimeItems, input.limit)
-    return { ...slice, items: merged.items, hasMore: slice.hasMore || merged.hasMore }
   }
 }

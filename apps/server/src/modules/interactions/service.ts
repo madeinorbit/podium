@@ -272,6 +272,12 @@ export interface InteractionServiceDeps {
    * credential to renew. `undefined`: the harness's own naming.
    */
   loginProviderForSession?(sessionId: SessionId): Promise<string | undefined>
+  /**
+   * The session's stored agent state, outside any transaction; undefined for a session that
+   * ended or has none. Read when a question's item is stored ({@link
+   * InteractionService.onQuestionItemStored}).
+   */
+  storedAgentState?(sessionId: SessionId): Promise<AgentRuntimeState | undefined>
   /** The transcript tail, for reading a live menu's options at synthesis time. */
   readTranscript(input: {
     sessionId: SessionId
@@ -665,6 +671,29 @@ export class InteractionService {
       // break the state-change fan-out that the badge and the inbox ride on.
       log.warn('interaction synthesis failed', { err, sessionId: input.sessionId })
     }
+  }
+
+  /**
+   * A QUESTION'S ITEM WAS STORED (POD-9056). The synthesis of a question reads its options from
+   * the store, and a state change can arrive before the question's item is stored: the question
+   * was then opened without them. The machine role calls this once the item is stored, and the
+   * stored state's handler runs again: its ask now has the options, a different fingerprint, so
+   * it supersedes the optionless one. A session no longer asking a question is left alone; a
+   * state that moved meanwhile has its own handler.
+   */
+  async onQuestionItemStored(sessionId: SessionId, delivery?: InteractionDelivery): Promise<void> {
+    let state: AgentRuntimeState | undefined
+    try {
+      state = await this.deps.storedAgentState?.(sessionId)
+    } catch (err) {
+      log.warn('stored state read failed; the question keeps the options it has', {
+        err,
+        sessionId,
+      })
+      return
+    }
+    if (state?.phase !== 'needs_user' || state.need?.kind !== 'question') return
+    await this.onStateChanged({ sessionId, prev: state, next: state }, delivery)
   }
 
   /**

@@ -1,17 +1,13 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { clearTestManifests, manifestFor, registerTestManifest } from '@podium/harness'
 import { fixtureManifest } from '@podium/harness/adapters/fixture'
-import {
-  clearTestManifests,
-  manifestFor,
-  registerTestManifest,
-} from '@podium/harness'
-import { asSessionId, type AgentKind } from '@podium/model'
+import { type AgentKind, asSessionId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readTranscript, type TranscriptArchiveContext } from './control/transcripts.js'
-import { managementLoginCommandFor } from './harness-management.js'
+import { sourceForRead, type TranscriptArchiveContext } from './control/transcripts.js'
 import { transcriptForExport } from './handoff-package.js'
+import { managementLoginCommandFor } from './harness-management.js'
 import {
   resolveRuntimeDriver,
   selectionAuthForLogin,
@@ -25,7 +21,7 @@ import {
  * every mechanism SERVES it where server frames actually land — the daemon's
  * manifest-dispatched control handlers, not the driver directly:
  *
- *   transcriptRead frame → control/transcripts.ts → manifestFor → Store chain
+ *   transcript source   → control/transcripts.ts → manifestFor → Store chain
  *   spawn planning      → runtime/registry.ts    → select() + terminal profile
  *   login argv          → harness-management.ts  → inventory.loginCommand
  *   export              → handoff-package.ts     → handoffTranscript section
@@ -78,15 +74,14 @@ describe('fixture harness through the server→daemon route', () => {
     await rm(home, { recursive: true, force: true })
   })
 
-  it('serves a transcript.read query with the fixture grammar items', async () => {
-    const page = await readTranscript(ctx, {
+  it('reads the fixture grammar items through the daemon transcript source', async () => {
+    const source = await sourceForRead(ctx, {
       sessionId: asSessionId('sess-row-1'),
       agentKind: FIXTURE,
       cwd: '/work',
       resume: { kind: 'fixture-session', value: 'sess-1' },
-      direction: 'before',
-      limit: 10,
     })
+    const page = await source.readSlice({ direction: 'before', limit: 10 })
     // Assert the answer the server would get back, not just "no throw":
     // the two items, in order, with the model the grammar reports.
     expect(page).toEqual(
@@ -101,13 +96,12 @@ describe('fixture harness through the server→daemon route', () => {
   })
 
   it('degrades an unknown harness to an empty page rather than another grammar', async () => {
-    const page = await readTranscript(ctx, {
+    const source = await sourceForRead(ctx, {
       sessionId: asSessionId('sess-row-2'),
       agentKind: 'some-future-cli' as AgentKind,
       cwd: '/work',
-      direction: 'before',
-      limit: 10,
     })
+    const page = await source.readSlice({ direction: 'before', limit: 10 })
     expect(page).toEqual(expect.objectContaining({ items: [] }))
   })
 
@@ -123,7 +117,12 @@ describe('fixture harness through the server→daemon route', () => {
       archivable: true,
     })
     expect(
-      resolveRuntimeDriver({ agentKind: FIXTURE, requested: undefined, available: [], platform: 'linux' }),
+      resolveRuntimeDriver({
+        agentKind: FIXTURE,
+        requested: undefined,
+        available: [],
+        platform: 'linux',
+      }),
     ).toEqual({ ok: true, driverId: 'generic-pty' })
     // Capability is three facts: the matrix says terminal is implemented, and
     // selection still answers unknown auth — never "will work".

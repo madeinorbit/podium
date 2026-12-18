@@ -990,44 +990,22 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    // A transcript window now travels as the `transcript.read` machine query (POD-8163).
-    name: 'frame.machineQuery.transcriptRead',
+    // A machine query frame: the server asks a machine one kind (POD-8163).
+    name: 'frame.machineQuery.transcriptContext',
     schema: ControlMessage,
     value: {
       type: 'machineQuery',
       id: '0b9e3f1c-6a2d-4e7f-8c15-3d9a7e2b4f60',
-      kind: 'transcript.read',
+      kind: 'transcript.context',
       request: {
         sessionId: 'sess-1',
         agentKind: 'claude-code',
         cwd: '/home/u/repo',
         resume: { kind: 'claude-session', value: 'uuid-1' },
         pathHint: '/home/u/.claude/projects/x/uuid-1.jsonl',
-        anchor: 'cur-1',
-        direction: 'before',
-        limit: 100,
       },
-      timeoutMs: 10_000,
+      timeoutMs: 5_000,
     },
-  },
-  {
-    name: 'query.transcriptRead.request',
-    schema: MACHINE_QUERY_KINDS.transcriptRead.request,
-    value: {
-      sessionId: 'sess-1',
-      agentKind: 'claude-code',
-      cwd: '/home/u/repo',
-      resume: { kind: 'claude-session', value: 'uuid-1' },
-      pathHint: '/home/u/.claude/projects/x/uuid-1.jsonl',
-      anchor: 'cur-1',
-      direction: 'before',
-      limit: 100,
-    },
-  },
-  {
-    name: 'query.transcriptRead.answer',
-    schema: MACHINE_QUERY_KINDS.transcriptRead.answer,
-    value: { items: [TRANSCRIPT_ITEM_FULL], head: 'cur-1', tail: 'cur-1', hasMore: false },
   },
   {
     name: 'query.usageRead.answer',

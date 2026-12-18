@@ -80,7 +80,7 @@ import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { RuntimeEventGate } from './runtime-event-gate'
 import type { RuntimeDurableQueuePort, RuntimeEventBatchListener } from './runtime-gateway'
 import { SessionRuntimeGateway } from './runtime-gateway'
-import { acceptedTranscriptItems } from './runtime-transcript'
+import { acceptedTranscriptItems, isQuestionItem } from './runtime-transcript'
 import { SessionAuthz } from './session-authz'
 import { SessionBindingReceipts } from './session-binding'
 import { SessionClientPlane } from './session-client-plane'
@@ -1108,6 +1108,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     async (...[sessionId, events, positions]: Parameters<RuntimeEventBatchListener>) => {
       const { shown, added } = acceptedTranscriptItems(events, positions)
       if (shown.length === 0) return
+      // A question's options are read from the store: its synthesis runs again once its item is
+      // stored, whether or not the session is resident here (POD-9056).
+      if (added.some(isQuestionItem)) await bag.interactionQuestionStored?.(sessionId)
       await bag.residency.withSession(sessionId, 'runtime.transcript', async () => {
         const session = bag.sessions.get(sessionId)
         if (!session) return

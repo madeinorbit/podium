@@ -228,7 +228,7 @@ import {
 } from './modules/sessions/switch-credential'
 import { registerSessionTitle } from './modules/sessions/title-sync-write'
 import { conversationReader } from './modules/sessions/transcript-conversation'
-import { SessionTranscripts } from './modules/sessions/transcript-read'
+import { SessionTranscripts, storedTranscriptReader } from './modules/sessions/transcript-read'
 import { SessionTranscriptReads } from './modules/sessions/transcript-reads'
 import {
   recordInboxSendOnRows,
@@ -873,16 +873,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     ledger: writes.system('conversations.discovery'),
     lake: lakeReads,
   })
-  // ---- a session's transcript and context, asked of its machine (POD-8163) ----
+  // ---- a session's conversation, from the store (POD-9056); its context, asked of its machine
   // Whether this process holds a machine's link: installed by a machine process (POD-8158).
   const sessionRecordLive = new SessionRecordLiveSlot()
   const transcripts = new SessionTranscripts({
     store,
-    queries: machineQueries,
-    lake: lakeReads,
     canReadSession: async (reader, sessionId) => await memory.canReadSession(reader, sessionId),
-    machineName: async (machineId) => await machines.machineName(machineId),
-    linkedHere: (machineId) => sessionRecordLive.linkedHere(machineId),
   })
   const transcriptReads = new SessionTranscriptReads({
     sessions: store.sessions,
@@ -2141,11 +2137,8 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       if (!checkpoint) return false
       return await store.events.hasCausalTurnFailure(sessionId, checkpoint.turnEpoch)
     },
-    // Read past recorded thinking (POD-9052).
-    readTranscript: conversationReader(
-      async (input) =>
-        await transcripts.read(input, { kind: 'system', id: 'interaction-synthesis' }),
-    ),
+    // The store's own items, past recorded thinking (POD-9052, POD-9056).
+    readTranscript: conversationReader(storedTranscriptReader(store.chatItems)),
     policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
     // A driver's answer is the machine command `session.answer`, created with the claim
     // (POD-8064): rows only, so this process serves it whoever holds the machine's link.

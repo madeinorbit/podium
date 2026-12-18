@@ -14,7 +14,6 @@ import {
 } from '@podium/harness'
 import {
   fileChainSource,
-  type SliceResult,
   type TranscriptAnnotationStore,
   type TranscriptSource,
   transcriptAnnotationStore,
@@ -24,14 +23,13 @@ import {
 } from '@podium/harness/store'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, SessionId } from '@podium/model'
-import { fitTranscriptPage, MACHINE_QUERY_KINDS, type TranscriptPage } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   admitContextReadResult,
   type ContextReadResult,
   contextReadFailure,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
-import { withoutFullOutput } from '../chat-bodies/capture'
 import { managementAccountFor, resolveManagementAccount } from '../harness-management.js'
 import { QueryFailure, type QueryRunContext, registerQueryKind } from '../machine-queries/kinds'
 import { sessionHomeFor } from '../session-harness-context'
@@ -229,50 +227,6 @@ function inReadHome(
   }
 }
 
-// Unified cursor-anchored read, the `transcript.read` query (POD-8163): resolve the right
-// TranscriptSource and serve a page for ANY harness, opencode included (the source layer hides
-// the storage difference). No anchor + 'before' = newest window; an anchor + 'before' pages
-// older; 'after' pages newer. Items carry cursors that interoperate with the live deltas. A page
-// over the kind's answer limit is read again with fewer items (`fitTranscriptPage`).
-export async function readTranscript(
-  ctx: TranscriptAccountContext,
-  msg: TranscriptReadAddress & {
-    anchor?: string | undefined
-    direction: 'before' | 'after'
-    limit: number
-  },
-): Promise<TranscriptPage> {
-  try {
-    const source = await sourceForRead(ctx, msg)
-    const page = await fitTranscriptPage(async (limit) => {
-      const res: SliceResult = await source.readSlice({
-        ...(msg.anchor ? { anchor: msg.anchor } : {}),
-        direction: msg.direction,
-        limit,
-        // POD-724: this on-switch read re-parses an unchanged file every switch
-        // (measured p50 458ms / p90 1s). Opt into the parsed-slice cache — an
-        // append changes size/mtime and misses naturally, so results stay
-        // byte-identical. The parallel boot re-seed (control/session.ts) leaves
-        // this off so it never retains memory.
-        cached: true,
-      })
-      return {
-        // A long output's source (POD-9059) never leaves the machine: a page keeps the preview.
-        items: res.items.map(withoutFullOutput),
-        ...(res.head ? { head: res.head } : {}),
-        ...(res.tail ? { tail: res.tail } : {}),
-        hasMore: res.hasMore,
-      }
-    }, msg.limit)
-    return page
-  } catch (err) {
-    // A read failure (missing file/DB, decode error) answers an empty page, as it always has:
-    // the server then serves its mirrored copy.
-    log.warn('transcript read failed', { err, sessionId: msg.sessionId })
-    return { items: [], hasMore: false }
-  }
-}
-
 /** What a transcript-mirror read answers. */
 export interface TranscriptMirrorChunk {
   data: string
@@ -362,10 +316,6 @@ function archiveOf(context: QueryRunContext): TranscriptAccountContext {
   return context.archive
 }
 
-registerQueryKind(MACHINE_QUERY_KINDS.transcriptRead, (request, context) =>
-  readTranscript(archiveOf(context), { ...addressOf(request), ...pageOf(request) }),
-)
-
 registerQueryKind(MACHINE_QUERY_KINDS.transcriptMirrorRead, (request, context) =>
   readTranscriptMirror(archiveOf(context), request),
 )
@@ -373,18 +323,6 @@ registerQueryKind(MACHINE_QUERY_KINDS.transcriptMirrorRead, (request, context) =
 registerQueryKind(MACHINE_QUERY_KINDS.transcriptContext, async (request, context) => ({
   result: await readTranscriptContext(archiveOf(context), addressOf(request)),
 }))
-
-function pageOf(request: {
-  anchor?: string | undefined
-  direction: 'before' | 'after'
-  limit: number
-}) {
-  return {
-    ...(request.anchor ? { anchor: request.anchor } : {}),
-    direction: request.direction,
-    limit: request.limit,
-  }
-}
 
 registerQueryKind(MACHINE_QUERY_KINDS.transcriptPaths, (request) =>
   checkTranscriptPaths(request.paths),

@@ -307,4 +307,7 @@ export interface SessionRecapResult {
   newItems: number
   /** True when this call summarized a delta (a watermark was in effect). */
   delta: boolean
+  /** The watermark in effect was saved before conversations were stored on the server: this
+   *  recap starts at the newest items, and `watermark` is a new one (POD-9056). */
+  restarted?: true
 }

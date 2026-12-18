@@ -2,12 +2,11 @@ import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
-import { MACHINE_QUERY_MAX_ANSWER_BYTES, machineQueryAnswerBytes } from '@podium/protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   checkTranscriptPaths,
-  readTranscript,
   readTranscriptMirror,
+  sourceForRead,
   type TranscriptArchiveContext,
 } from './transcripts'
 
@@ -40,7 +39,7 @@ describe('retained native archive boundary', () => {
     'stale',
     'absent',
   ])('reads a moved workspace with %s path evidence', async (hint) => {
-    const page = await readTranscript(ctx, {
+    const source = await sourceForRead(ctx, {
       sessionId: asSessionId('parked'),
       agentKind: 'claude-code',
       cwd: '/moved/workspace',
@@ -48,54 +47,14 @@ describe('retained native archive boundary', () => {
       ...(hint === 'absent'
         ? {}
         : { pathHint: hint === 'recorded' ? path : join(homeDir, 'gone.jsonl') }),
-      direction: 'before',
-      limit: 10,
     })
+    const page = await source.readSlice({ direction: 'before', limit: 10 })
     expect(page).toEqual(
       expect.objectContaining({
         items: [expect.objectContaining({ text: 'history without a process' })],
         hasMore: false,
       }),
     )
-  })
-
-  it('cuts a page over the answer limit, and the next page goes on where it ends', async () => {
-    // Twelve messages of 512 KiB: six MiB, over the four MiB a `transcript.read` answer may hold.
-    const text = (n: number) => `${String(n).padStart(2, '0')} ${'x'.repeat(512 * 1024)}`
-    const lines = Array.from({ length: 12 }, (_, n) =>
-      JSON.stringify({
-        type: 'user',
-        uuid: `big-${n}`,
-        sessionId: 'big',
-        message: { role: 'user', content: text(n) },
-      }),
-    )
-    const big = join(path, '..', 'big.jsonl')
-    await writeFile(big, `${lines.join('\n')}\n`)
-    const read = async (anchor?: string) =>
-      await readTranscript(ctx, {
-        sessionId: asSessionId('big'),
-        agentKind: 'claude-code',
-        cwd: '/moved/workspace',
-        resume: { kind: 'claude-session', value: 'big' },
-        pathHint: big,
-        ...(anchor ? { anchor } : {}),
-        direction: 'before',
-        limit: 100,
-      })
-    const seen: string[] = []
-    let page = await read()
-    for (let pages = 0; ; pages++) {
-      expect(pages).toBeLessThan(12)
-      // The answer the runner would send fits its kind's limit.
-      expect(machineQueryAnswerBytes(page)).toBeLessThanOrEqual(MACHINE_QUERY_MAX_ANSWER_BYTES)
-      seen.unshift(...page.items.map((item) => item.text.slice(0, 2)))
-      if (!page.hasMore) break
-      expect(page.head).toBeDefined()
-      page = await read(page.head)
-    }
-    // The first page was cut (it could not hold all twelve), and every message was read once.
-    expect(seen).toEqual(Array.from({ length: 12 }, (_, n) => String(n).padStart(2, '0')))
   })
 
   it('mirrors byte ranges with the native inode, including EOF identity', async () => {

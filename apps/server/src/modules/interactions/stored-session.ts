@@ -9,7 +9,7 @@ import type { InteractionServiceDeps } from './service'
  */
 export function storedSessionDeps(
   store: SessionStore,
-): Pick<InteractionServiceDeps, 'sessionWrite' | 'turnEpochOf'> {
+): Pick<InteractionServiceDeps, 'sessionWrite' | 'turnEpochOf' | 'storedAgentState'> {
   return {
     sessionWrite: async (sessionId, write) =>
       await store.transact(async () => {
@@ -19,6 +19,10 @@ export function storedSessionDeps(
           agentState: session?.agentState ?? undefined,
         })
       }),
+    storedAgentState: async (sessionId) => {
+      const session = await store.sessions.getSession(sessionId)
+      return session && session.status !== 'exited' ? (session.agentState ?? undefined) : undefined
+    },
     turnEpochOf: async (sessionId) =>
       (await store.events.runtimeEventCheckpoint(sessionId))?.turnEpoch,
   }

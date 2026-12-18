@@ -351,6 +351,12 @@ export class SessionLifecycle {
    */
   interactionTurn?: (msg: { sessionId: SessionId; ev: TurnEvent; at: string }) => Promise<void>
   /**
+   * A QUESTION'S ITEM WAS STORED (POD-9056), late-bound like its siblings: a new AskUserQuestion
+   * item the gate committed to the session's item store. A question synthesized from a state
+   * change that arrived before its item is synthesized again, now with its options.
+   */
+  interactionQuestionStored?: (sessionId: SessionId) => Promise<void>
+  /**
    * THE RESOLUTION SINK (POD-2414), late-bound like its two siblings.
    *
    * `runtimeInteractionAsked` carries only the `asked` arm, so a protocol ask

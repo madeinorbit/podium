@@ -267,6 +267,7 @@ import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from '../modules/sessions/switch-credential'
 import { SessionToolMountRegistry } from '../modules/sessions/tool-mounts'
 import { conversationReader, readConversation } from '../modules/sessions/transcript-conversation'
+import { storedTranscriptReader } from '../modules/sessions/transcript-read'
 import type { ShellImageUploads } from '../modules/sessions/upload-submit'
 import { bridgeConfigChanged, type SettingsService } from '../modules/settings/service'
 import { type DockShellService, resolveSampledShellOwners } from '../modules/shells/service'
@@ -2631,17 +2632,14 @@ export class SessionRegistry {
           await asSystemWrite(async () => await issueSessionLifecycle.stopSession({ sessionId }))
         },
         // The conversation, not recorded thinking, carries into the handoff
-        // prompt; the tail reads past thinking rows (POD-9052).
+        // prompt; the tail reads the store's items past thinking rows (POD-9052, POD-9056).
         transcriptTail: async (sessionId, limit) =>
           (
-            await readConversation(
-              async (input) =>
-                await data.services.transcripts.read(input, {
-                  kind: 'system',
-                  id: 'credential-switch',
-                }),
-              { sessionId, direction: 'before', limit },
-            )
+            await readConversation(storedTranscriptReader(this.store.chatItems), {
+              sessionId,
+              direction: 'before',
+              limit,
+            })
           ).items.flatMap((item) =>
             (item.role === 'user' || item.role === 'assistant') && item.text
               ? [{ role: item.role, text: item.text }]
@@ -3231,14 +3229,8 @@ export class SessionRegistry {
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
             transcripts: {
-              // Read past recorded thinking (POD-9052).
-              read: conversationReader(
-                async (readInput) =>
-                  await data.services.transcripts.read(readInput, {
-                    kind: 'system',
-                    id: 'interaction-answer',
-                  }),
-              ),
+              // The store's items, past recorded thinking (POD-9052, POD-9056).
+              read: conversationReader(storedTranscriptReader(this.store.chatItems)),
             },
           },
           input,
@@ -3274,14 +3266,8 @@ export class SessionRegistry {
             messages: messagesSvc,
             writer,
             transcripts: {
-              // Read past recorded thinking (POD-9052).
-              read: conversationReader(
-                async (input) =>
-                  await data.services.transcripts.read(input, {
-                    kind: 'system',
-                    id: 'issue-answer-delivery',
-                  }),
-              ),
+              // The store's items, past recorded thinking (POD-9052, POD-9056).
+              read: conversationReader(storedTranscriptReader(this.store.chatItems)),
             },
           },
           {
@@ -3354,6 +3340,13 @@ export class SessionRegistry {
         },
         liveAnswers,
       )
+    }
+    /**
+     * A QUESTION'S ITEM, STORED (POD-9056): the question synthesized before it had its item is
+     * synthesized again, with its options.
+     */
+    sessionsSvc.interactionQuestionStored = async (sessionId) => {
+      await interactions.onQuestionItemStored(sessionId, liveAnswers)
     }
     /**
      * THE RESOLUTION SINK, BOUND (POD-2414). A protocol ask answered inside the
@@ -3531,14 +3524,8 @@ export class SessionRegistry {
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
             transcripts: {
-              // Read past recorded thinking (POD-9052).
-              read: conversationReader(
-                async (input) =>
-                  await data.services.transcripts.read(input, {
-                    kind: 'system',
-                    id: 'answer-delivery',
-                  }),
-              ),
+              // The store's items, past recorded thinking (POD-9052, POD-9056).
+              read: conversationReader(storedTranscriptReader(this.store.chatItems)),
             },
           },
           { sessionId, answer, principal },

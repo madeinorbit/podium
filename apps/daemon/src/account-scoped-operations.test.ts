@@ -60,7 +60,7 @@ vi.mock('@podium/harness/store', async (original) => {
 import { answerCodexTurn } from './control/codex'
 import { readUsage } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
-import { readTranscript } from './control/transcripts'
+import { sourceForRead } from './control/transcripts'
 import {
   managementAccountFor,
   managementContextFor,
@@ -482,14 +482,13 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
     ]
     for (const [name, agentKind, resumeKind, value] of reads) {
       const { ctx } = daemonCtx(w, snapshot, home)
-      await readTranscript(asAny(ctx), {
+      const source = await sourceForRead(asAny(ctx), {
         sessionId: asSessionId(`t-${name}`),
         agentKind,
         cwd: CWD,
         resume: { kind: resumeKind, value },
-        direction: 'before',
-        limit: 10,
       })
+      await source.readSlice({ direction: 'before', limit: 10 })
       const chain = chains.byResume.get(value) ?? []
       rows[`transcript ${name}`] =
         [...new Set(chain.map((p) => folderOf(w, p)))].join('+') || 'none'

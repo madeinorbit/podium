@@ -1,8 +1,8 @@
 /**
  * A SESSION'S TRANSCRIPT FOR ANOTHER READER: `podium session read` and `podium session recap`
- * (read toolkit tier 2 and tier 3, #237), from rows and the `transcript.read` machine query
- * (POD-8163). Any process serves them; the session's row says it exists, its transcript
- * comes from its machine or the lake (`transcript-read.ts`).
+ * (read toolkit tier 2 and tier 3, #237), from rows and the conversation item store (POD-9056).
+ * Any process serves them; the session's row says it exists, its conversation comes from the
+ * store (`transcript-read.ts`), the same with its machine off or gone.
  *
  *  - read: a bounded raw-transcript window over the uuid-cursor transcript read, hard-capped
  *    per call.
@@ -105,8 +105,8 @@ export class SessionTranscriptReads {
         ...(i.toolInput ? { toolInput: i.toolInput } : {}),
         ...(i.ts ? { ts: i.ts } : {}),
       })),
-      // Truncation can remove the oldest rows. Ask the same source for the
-      // retained window's boundary instead of manufacturing a provider cursor.
+      // Truncation can remove the oldest rows. Ask the same store for the
+      // retained window's boundary.
       cursor:
         kept.length > 0 && kept.length < slice.items.length
           ? ((
@@ -116,10 +116,8 @@ export class SessionTranscriptReads {
                 direction: 'before',
                 limit: kept.length,
               })
-            ).head ??
-            kept[0]?.cursor ??
-            null)
-          : (slice.head ?? kept[0]?.cursor ?? null),
+            ).head ?? null)
+          : (slice.head ?? null),
       hasMore: slice.hasMore || truncated,
       truncated,
     }
@@ -160,6 +158,9 @@ export class SessionTranscriptReads {
           direction: 'before',
           limit: RECAP_ITEM_CAP,
         })
+    // A position the store did not give (saved before conversations were stored on the
+    // server): the recap starts at the newest items and saves a new position (POD-9056).
+    const restarted = since !== undefined && slice.reset === true
     const effectiveSince = slice.reset ? undefined : since
     const items = slice.items
     if (items.length === 0) {
@@ -171,6 +172,7 @@ export class SessionTranscriptReads {
         watermark: effectiveSince ?? null,
         newItems: 0,
         delta: effectiveSince !== undefined,
+        ...(restarted ? { restarted: true } : {}),
       }
     }
     const head = buildTranscriptRecap(items)
@@ -182,11 +184,8 @@ export class SessionTranscriptReads {
         })
       : `Latest activity (${items.length} items):\n${items.map(lineForItem).join('\n')}`
     const recap = `${head}\n\n${body}`.slice(0, RECAP_CHAR_CAP)
-    // The watermark is the newest item's cursor (the transcriptRead paging
-    // anchor). Items without a cursor keep the previous mark rather than
-    // corrupting it.
-    const last = [...items].reverse().find((i) => i.cursor)
-    const watermark = slice.tail ?? last?.cursor ?? effectiveSince ?? null
+    // The watermark is the page's tail: the store's anchor of its newest item.
+    const watermark = slice.tail ?? effectiveSince ?? null
     if (watermark) {
       await this.deps.watermarks.setRecapWatermark(
         reader,
@@ -201,6 +200,7 @@ export class SessionTranscriptReads {
       watermark,
       newItems: items.length,
       delta: effectiveSince !== undefined,
+      ...(restarted ? { restarted: true } : {}),
     }
   }
 
