@@ -177,6 +177,7 @@ import { machineQueriesWithoutLinks } from './modules/machine-queries/without-li
 import { dropPerfPrincipalCache, perfPrincipalCacheSize } from './modules/perf/principal'
 import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
+import { restartSourceAfterRecovery } from './modules/server-transfer/lifecycle'
 import {
   PortableStateFence,
   UNFENCED_PORTABLE_STATE,
@@ -3082,7 +3083,7 @@ async function bootServer(
     // The database owner's part of the child's server move (POD-9044): a fence the child asked
     // for goes when the child does.
     const childTransfer = installation?.transferOwner
-      ? ownerForChild(installation.transferOwner)
+      ? ownerForChild(installation.transferOwner, () => restartSourceAfterRecovery())
       : undefined
     children.startMachineChild(
       () =>

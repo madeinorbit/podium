@@ -18,13 +18,22 @@ export interface TransferStoreOwner {
 /** The transfer's store calls of one process: its own store's, or its owner's and its own. */
 export type TransferStore = TransferStoreOwner
 
+/**
+ * The owner as its machine child reaches it: the store's part, and the restart after a move
+ * that was recovered as aborted. A source that started recovery-only serves again only after
+ * the whole server restarts, the parent included, not the child alone.
+ */
+export interface TransferOwnerLine extends TransferStoreOwner {
+  restartServer(): Promise<void>
+}
+
 export function isTransferStoreRequest(request: Record<string, unknown>): boolean {
   return request.kind === 'transfer-store'
 }
 
 /** Only this server's own machine child can ask; the request carries no paths or values. */
 export async function answerTransferStoreRequest(
-  owner: TransferStoreOwner,
+  owner: TransferStoreOwner & { restartServer?(): Promise<void> },
   request: Record<string, unknown>,
 ): Promise<unknown> {
   switch (request.action) {
@@ -36,6 +45,9 @@ export async function answerTransferStoreRequest(
       return await owner.beginTransferFence()
     case 'release':
       return await owner.endTransferFence()
+    case 'restart':
+      if (!owner.restartServer) throw new Error('this server cannot restart itself')
+      return await owner.restartServer()
     default:
       throw new Error('Unknown transfer store action')
   }
@@ -46,12 +58,16 @@ export async function answerTransferStoreRequest(
  * the child's to release; when the child goes away first (a crash, a restart), the parent
  * releases it, or the server would stay read-only with no move left to finish it.
  */
-export function ownerForChild(owner: TransferStoreOwner): TransferStoreOwner & {
+export function ownerForChild(
+  owner: TransferStoreOwner,
+  restart: () => void,
+): TransferOwnerLine & {
   /** The child exited, restarts or stopped: a fence still held for it goes. */
   childGone(): Promise<boolean>
 } {
   let heldForChild = false
   return {
+    restartServer: async () => restart(),
     schemaVersionForTransfer: () => owner.schemaVersionForTransfer(),
     checkpointForTransfer: () => owner.checkpointForTransfer(),
     beginTransferFence: async () => {
@@ -74,7 +90,7 @@ export function ownerForChild(owner: TransferStoreOwner): TransferStoreOwner & {
 /** Bound to the child's own line to its parent. */
 export function machineChildTransferOwner(
   line: Pick<ParentControlLink, 'request'>,
-): TransferStoreOwner {
+): TransferOwnerLine {
   const ask = async <T>(action: string): Promise<T> => {
     const requestId = randomUUID()
     const answer = await line.request(requestId, { requestId, kind: 'transfer-store', action })
@@ -91,6 +107,7 @@ export function machineChildTransferOwner(
     checkpointForTransfer: () => ask('checkpoint'),
     beginTransferFence: () => ask('fence'),
     endTransferFence: () => ask('release'),
+    restartServer: () => ask('restart'),
   }
 }
 

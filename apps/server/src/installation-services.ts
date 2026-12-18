@@ -15,8 +15,10 @@
  * `not_available_on_this_server` (`NOT_AVAILABLE_ON_THIS_SERVER`, instance-effect-kinds.ts), so
  * the effect kinds a registry serves are always `SERVED_EFFECT_KINDS`.
  */
+
 import type { BlobStore } from '@podium/blob-store'
 import type { OneTimeCodeOperations } from '@podium/identity'
+import { createLogger } from '@podium/logger'
 import type { MachineId } from '@podium/model'
 import {
   SERVER_MOVE_CAPABILITY,
@@ -55,9 +57,12 @@ import type { UpdatesService } from './modules/updates/service'
 import { exportWorkspace } from './modules/workspace-package/exporter'
 import { buildSchemaLevel } from './modules/workspace-package/format'
 import type { SessionStore } from './store'
-import { type TransferStoreOwner, transferStoreOf } from './transfer-store-control'
+import { type TransferOwnerLine, transferStoreOf } from './transfer-store-control'
 
 /** What a workspace's registry gives the installation's services to run on. */
+
+const log = createLogger('server:installation-services')
+
 export interface InstallationServiceParts {
   readonly store: SessionStore
   /** The workspace's user files: a move to Podium Cloud carries them in its package. */
@@ -80,7 +85,7 @@ export interface InstallationServiceParts {
   readonly portableStateFence: PortableStateFenceHandle
   readonly afterServerMoveJournalCommitted: (() => void) | undefined
   /** A machine child's database owner, its parent; none when this process owns the file. */
-  readonly transferOwner: TransferStoreOwner | undefined
+  readonly transferOwner: TransferOwnerLine | undefined
   readonly updates: UpdatesService
   /** The workspace's operations: the installation's kinds are registered on it. */
   readonly operations: OperationsModule
@@ -285,7 +290,19 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
         },
         target,
       ),
-    afterRecoveredAbort: () => restartSourceAfterRecovery(),
+    // A machine child's source restarts as a whole: its parent started recovery-only.
+    afterRecoveredAbort: () => {
+      const owner = parts.transferOwner
+      if (!owner) {
+        restartSourceAfterRecovery()
+        return
+      }
+      void owner.restartServer().catch((error: unknown) => {
+        log.error('the server did not restart after the recovered move; restart it by hand', {
+          error,
+        })
+      })
+    },
   })
   /**
    * THE `update` OPERATION KIND (POD-2097) and the server move's. Registered on the workspace's

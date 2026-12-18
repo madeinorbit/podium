@@ -304,7 +304,7 @@ export type { ScanReposResult } from '../modules/checkouts/query'
 // result shapes from './relay'.
 
 import { createLogger, describeError } from '@podium/logger'
-import type { TransferStoreOwner } from '../transfer-store-control'
+import type { TransferOwnerLine } from '../transfer-store-control'
 
 const log = createLogger('server:relay')
 
@@ -483,7 +483,7 @@ interface SessionRegistryOptions {
   /** Opt-in server-move test evidence, injected by the composition root. */
   afterServerMoveJournalCommitted?: () => void
   /** A machine child's: the database owner's part of a server move (POD-9044). */
-  serverTransferOwner?: TransferStoreOwner
+  serverTransferOwner?: TransferOwnerLine
   /** Reaction contracts to publish on the module seam. Defaults to the registry;
    *  injected only so the runtime refusal of an invalid principal is observable
    *  (POD-1470). Whatever is passed goes through the same totality check the

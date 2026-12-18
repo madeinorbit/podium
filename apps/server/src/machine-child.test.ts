@@ -251,7 +251,7 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
 
   it('releases a fence held for the child when the child goes, and only then', async () => {
     const calls: string[] = []
-    const owner = ownerForChild(store(calls, 'parent'))
+    const owner = ownerForChild(store(calls, 'parent'), () => calls.push('restart'))
     expect(await owner.childGone()).toBe(false)
     await owner.beginTransferFence()
     expect(await owner.childGone()).toBe(true)
@@ -260,5 +260,19 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
     await owner.endTransferFence()
     expect(await owner.childGone()).toBe(false)
     expect(calls).toEqual(['parent:fence', 'parent:release', 'parent:fence', 'parent:release'])
+  })
+
+  it('restarts the whole server, the parent included, after a recovered move', async () => {
+    const calls: string[] = []
+    const parent = ownerForChild(store(calls, 'parent'), () => calls.push('parent restarts'))
+    const remote = machineChildTransferOwner({
+      request: (_id, request) =>
+        ask(
+          forwardToSupervisor(() => undefined, undefined, parent),
+          request,
+        ),
+    })
+    await remote.restartServer()
+    expect(calls).toEqual(['parent restarts'])
   })
 })

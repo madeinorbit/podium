@@ -68,7 +68,7 @@ import {
   answerTransferStoreRequest,
   isTransferStoreRequest,
   machineChildTransferOwner,
-  type TransferStoreOwner,
+  type TransferOwnerLine,
 } from './transfer-store-control'
 import {
   answerUpdateBackupRequest,
@@ -158,7 +158,7 @@ export function machineChildCommand(input: {
 export function forwardToSupervisor(
   link: () => ParentControlLink | undefined = parentControlLink,
   updateBackup?: UpdateBackupStore,
-  transferOwner?: TransferStoreOwner,
+  transferOwner?: TransferOwnerLine,
 ): NonNullable<ChildSupervisorOptions['onControlRequest']> {
   return (request, respond) => {
     const requestId = typeof request.requestId === 'string' ? request.requestId : randomUUID()
