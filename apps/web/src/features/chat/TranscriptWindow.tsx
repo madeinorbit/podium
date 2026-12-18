@@ -1,6 +1,6 @@
 // Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
 import type { JSX, ReactNode, RefObject } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 /** Three viewports on either side cover compositor/wheel bursts (POD-5880).
@@ -397,13 +397,54 @@ export function useTranscriptWindow(
       entry.publish(show)
     }
   }, [scrollRef, measure])
+  // Without scroll anchoring (WebKit), the scroll range can come out short for
+  // a layout after rows switch between shell and rich at their measured
+  // height, and WebKit clamps the offset to it, as if a switched row had no
+  // height: a jump of tens to hundreds of pixels while reading (POD-9097).
+  // Hold the column at its height across the switch and let go two frames
+  // later, when a real change lands and the controller holds it.
+  const held = useRef<{ column: HTMLElement; frame: number } | null>(null)
+  const holdColumn = useCallback(() => {
+    const scroll = scrollRef.current
+    if (!scroll || scroll.style.overflowAnchor !== 'none' || scroll.clientHeight <= 0) return
+    const column = scroll.querySelector<HTMLElement>('[data-transcript-row]')?.parentElement
+    if (!column) return
+    const previous = held.current
+    if (previous) {
+      cancelAnimationFrame(previous.frame)
+      if (previous.column !== column) previous.column.style.minHeight = ''
+    }
+    // While held, the column measures at least the held height: a run of
+    // switches keeps it until two frames after the last one.
+    column.style.minHeight = `${column.getBoundingClientRect().height}px`
+    const release = () => {
+      held.current = null
+      column.style.minHeight = ''
+    }
+    held.current = {
+      column,
+      frame: requestAnimationFrame(() => {
+        if (held.current) held.current.frame = requestAnimationFrame(release)
+      }),
+    }
+  }, [scrollRef])
+  useEffect(
+    () => () => {
+      const current = held.current
+      if (!current) return
+      cancelAnimationFrame(current.frame)
+      current.column.style.minHeight = ''
+    },
+    [],
+  )
   const schedule = useCallback(() => {
     if (frame.current !== null) return
     frame.current = requestAnimationFrame(() => {
       frame.current = null
+      holdColumn()
       flushSync(refresh)
     })
-  }, [refresh])
+  }, [refresh, holdColumn])
   const remeasure = useCallback(
     (key: string) => {
       const entry = entries.current.get(key)
@@ -433,6 +474,7 @@ export function useTranscriptWindow(
       previousLayoutKey.current = layoutKey
       generation.current += 1
     }
+    holdColumn()
     // New page rows are measured once before paint, then immediately reduced
     // to the viewport buffer. Existing shell/row identities survive prepends.
     // A hidden scroller has no layout: keep the last heights.
@@ -442,7 +484,7 @@ export function useTranscriptWindow(
     // using the old scrollTop, then paints shells at the corrected position.
     scrollRef.current?.dispatchEvent(new Event('podium-transcript-layout'))
     refresh()
-  }, [keys, refresh, layoutKey, scrollRef, remeasureMounted])
+  }, [keys, refresh, layoutKey, scrollRef, remeasureMounted, holdColumn])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return

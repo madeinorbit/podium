@@ -389,3 +389,25 @@ it('gives an unsized image that comes back with its row the size it loaded at', 
     else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete')
   }
 })
+
+it('holds the column height across a switch without browser anchoring, then lets go', () => {
+  act(() => root.render(<Fixture />))
+  paint()
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  scroller.style.overflowAnchor = 'none'
+  // WebKit can lay the switched rows out short once and clamp the offset to
+  // that range (POD-9097): the column keeps its height until two frames later.
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('400px')
+  for (let i = 0; i < 10 && frames.length; i++) paint()
+  expect(scroller.style.minHeight).toBe('')
+})
+
+it('leaves the column alone while the browser anchors', () => {
+  act(() => root.render(<Fixture />))
+  paint()
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  scroller.style.overflowAnchor = 'auto'
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('')
+})
