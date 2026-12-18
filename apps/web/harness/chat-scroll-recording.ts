@@ -255,6 +255,61 @@ const SCENARIOS: Record<string, Scenario> = {
       await bursts(ctx, 6, 600, 120, 300)
     },
   },
+  // Reader travel (POD-9025): continuous fast paging up from the tail. Records
+  // when 1000, 2000 and 5000 history items are loaded above the start, and the
+  // time the reader spends at scrollTop 0 waiting for the next page.
+  travel: {
+    group: 'travel',
+    record: async (ctx) => {
+      const generated = await ctx.call<{ items: number }>('__chatScroll.generated')
+      const served = async () =>
+        (await ctx.call<{ minServed: number }>('__chatScroll.stats()')).minServed
+      await ctx.call(`(() => {
+        const state = { wall: 0, wallEpisodes: 0, last: performance.now(), atTop: false }
+        window.__travel = state
+        const tick = (now) => {
+          const s = __chatScroll.scroller()
+          const top = Boolean(s) && s.scrollTop <= 1
+          if (top && state.atTop) state.wall += now - state.last
+          if (top && !state.atTop) state.wallEpisodes += 1
+          state.atTop = top
+          state.last = now
+          if (!state.done) requestAnimationFrame(tick)
+        }
+        requestAnimationFrame(tick)
+      })()`)
+      await ctx.phase('rest')
+      await sleep(400)
+      const start = await served()
+      await ctx.phase('input')
+      const started = Date.now()
+      const reached: Record<string, number | null> = { 1000: null, 2000: null, 5000: null }
+      let loaded = 0
+      while (Date.now() - started < 150_000) {
+        await ctx.scroll(-1500, 100)
+        loaded = start - (await served())
+        for (const mark of [1000, 2000, 5000])
+          if (reached[mark] === null && loaded >= mark) reached[mark] = Date.now() - started
+        if (loaded >= 5000 || (await served()) === 0) break
+      }
+      const wall = await ctx.call<{ wall: number; wallEpisodes: number }>(
+        '(() => { window.__travel.done = true; return window.__travel })()',
+      )
+      await ctx.phase('rest')
+      await sleep(500)
+      return {
+        generatedItems: generated.items,
+        startServed: start,
+        loaded,
+        msTo1000: reached[1000],
+        msTo2000: reached[2000],
+        msTo5000: reached[5000],
+        inputMs: Date.now() - started,
+        wallMs: Math.round(wall.wall),
+        wallEpisodes: wall.wallEpisodes,
+      }
+    },
+  },
   'up-paging-normal': {
     group: 'up-paging',
     record: (ctx) => upPaging(ctx, -400, 200),
