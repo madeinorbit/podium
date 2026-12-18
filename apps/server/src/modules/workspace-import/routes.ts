@@ -11,9 +11,9 @@
  *   POST /import/v1/abort                                         → 202 { state: 'aborting' }
  *
  * UNBOUND at the edge (the `/import/` row of `workspace-edge.ts`): the grant names its workspace,
- * and the front router sends the path to any api process. Hosted only, and only where a plugin
- * answers for grants. A refusal is `{ error, message }` with the step's status; the grant and the
- * vault key never appear in an answer, a log line or an error.
+ * and the front (Caddy) sends the path to an api process (round robin). Hosted only, and only
+ * where a plugin answers for grants. A refusal is `{ error, message }` with the step's status;
+ * the grant and the vault key never appear in an answer, a log line or an error.
  */
 
 import { createLogger } from '@podium/logger'

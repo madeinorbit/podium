@@ -21,9 +21,9 @@ for every control it cannot find in code.
         │  HTTPS, WSS                    │  WSS (daemon link), HTTPS (files)
         ▼                                ▼
  ┌─────────────────────────────────────────────────────┐
- │ front router (public; one Fly app)                  │  cloud: apps/front-router
+ │ Caddy front (public; generated from FRONT_CONTRACT) │  cloud: apps/hosted-server/front/caddy.ts, infra/vega
  └──┬──────────────┬───────────────┬───────────────────┘
-    │ private net  │               │ sticky per workspace
+    │ anything else│ /feed         │ /live/<slot> (slot's machine)
     ▼              ▼               ▼
  ┌──────┐     ┌──────┐        ┌─────────┐   internal pipe  ┌────────┐
  │ api  │     │ sync │        │ machine │◀────────────────▶│ worker │
@@ -34,13 +34,17 @@ for every control it cannot find in code.
  static web app and account pages: a Cloudflare worker (cloud: apps/app)
 ```
 
-- **Front router** (`cloud: apps/front-router`): the only public listener of the pools. It
-  picks a pool by path and, for the machine pool, the process that holds the workspace.
-- **Pools** (`cloud: infra/pools.ts`, `cloud: apps/hosted-server/src/pool.ts`): four Fly apps,
-  one role per process. `api` serves every HTTP path that is not live; `machine` holds
-  daemon links, client request sockets and terminals of the workspaces it owns; `sync` serves
-  `/feed` read only; `worker` runs background jobs and takes no public traffic. No pool has a
-  public service; they listen on the private network only.
+- **Front** (`cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega`): Caddy,
+  generated once per process set from `FRONT_CONTRACT`, and the only public listener of the
+  pools. It knows process names and ports and nothing about workspaces: `/live/<slot>/*` goes to
+  that slot's machine process with the prefix stripped, `/feed` to Sync, and every other path
+  (including `/live/where`) to an api process round robin.
+- **Pools** (`cloud: infra/pools.ts`, `cloud: infra/vega/compose.yaml`,
+  `cloud: apps/hosted-server/src/pool.ts`): four roles, one role per process. `api` serves every
+  HTTP path that is not live; `machine` holds daemon links, client request sockets and terminals
+  of the workspaces it owns; `sync` serves `/feed` read only; `worker` runs background jobs and
+  takes no public traffic. No pool has a public service; they listen on the private network
+  only.
 - **Edge**: the code inside every serving process that binds one request or socket to one
   workspace before any workspace code runs (`apps/server/src/workspace-edge.ts`).
 - **Internal pipe**: the machine pool's private listener through which api and worker
@@ -67,7 +71,7 @@ for every control it cannot find in code.
 
 | Actor | Starts with | Wants |
 |---|---|---|
-| Anonymous internet | Network access to the router, the app worker and the platform pages | An account it did not earn, any workspace data, denial of service |
+| Anonymous internet | Network access to the front, the app worker and the platform pages | An account it did not earn, any workspace data, denial of service |
 | Signed-in stranger | A verified account, no membership of the target workspace | Membership, data or a foothold in someone else's workspace |
 | Member of another workspace | A full workspace of its own on the same processes, its own daemons | Reads or writes in a neighbour workspace through shared processes, caches, jobs, files |
 | Member of the same workspace with less access | A member (non-admin) role | Admin actions, other members' credentials, other members' sessions and machines |
@@ -81,7 +85,7 @@ for every control it cannot find in code.
 
 | Boundary | Between | Crossed by |
 |---|---|---|
-| B1 Front router | Internet and the private pools | Every HTTP request and socket |
+| B1 Front (Caddy) | Internet and the private pools | Every HTTP request and socket |
 | B2 Edge | A request and one workspace's composition | Every request inside a serving process |
 | B3 Api | A signed-in principal and the workspace's rows | Every tRPC call and plain HTTP route |
 | B4 Sync | The change log and a device | `/feed` sockets |
@@ -98,21 +102,19 @@ Each row names one control and the file (and line, at the commits in the header)
 implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identity/src/`;
 `cloud:` paths are in podium-cloud. A reviewer marks each row holds, partial or absent.
 
-### B1 Front router (public entry)
+### B1 Front (public entry)
 
 | Control | File |
 |---|---|
-| Pools have no public service; the router is the only public listener; the pipe port is in no service. The private network also holds the smoke daemon, and the platform reads `x-forwarded-for` from any peer on it (POD-8698) | `cloud: infra/pools.ts:55-59,712-714`, `cloud: infra/router.ts:110-116` |
-| Workspace selectors: `Podium-Workspace-Id`, `Podium-Workspace`, `?workspace=`, artifact and desktop paths; repeated, empty or conflicting selectors give 400, unknown 404 | `cloud: apps/front-router/src/selector.ts:47-119` |
-| Upstream gets only the resolved workspace id; selector headers rewritten | `cloud: apps/front-router/src/selector.ts:122-131,180-203` |
-| Hop-by-hop, `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Fly-*`, `Via` dropped; XFF and proto set, not appended | `cloud: apps/front-router/src/selector.ts:133-164,197-201` |
-| Caller address from `fly-client-ip` (one value, at most 128 characters), else the TCP peer | `cloud: apps/front-router/src/selector.ts:215-225`, `cloud: apps/front-router/src/config.ts:72-73` |
-| `/operator*`, `/platform/operator*` and `/metrics` answer 404 at the router, for the literal spelling only; a percent-encoded path passes (POD-8694) | `cloud: apps/front-router/src/router.ts:25-32`, `cloud: apps/front-router/src/proxy.ts:267-268` |
-| Body size by path; WebSocket message limits; close codes filtered | `cloud: apps/front-router/src/proxy.ts:47-56,102-106,198,260-262,452` |
-| No redirect following upstream | `cloud: apps/front-router/src/proxy.ts:315,405` |
-| HSTS, nosniff, Referrer-Policy added | `cloud: apps/front-router/src/proxy.ts:204-207` |
-| Live paths go only to the placement holder, never a fallback | `cloud: apps/front-router/src/router.ts:114-127` |
-| Resolve cache: hits 5 min, misses 5 s, 50k entries | `cloud: apps/front-router/src/resolve-cache.ts:19-21` |
+| Pools have no public service; Caddy is the only public listener; the pipe port is in no service. The private network also holds the smoke daemon, and the platform reads `x-forwarded-for` from any peer on it (POD-8698) | `cloud: infra/pools.ts`, `cloud: infra/vega/compose.yaml`, `cloud: apps/hosted-server/front/caddy.ts` |
+| The front is generated from `FRONT_CONTRACT` and the deployment's process set: refused paths answer 404 in any spelling and under every live base; `/live/<slot>/*` reaches that slot's machine process with the prefix stripped and no retry elsewhere; `/feed` reaches Sync; `/live/where` and every other path reach an api process round robin, checked on `/ready` | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega/processes.json`, `cloud: infra/vega/caddy/Caddyfile`, `server/live-directory/front-contract.ts` |
+| Every process applies the front guard itself: when the peer is one of the front's addresses in `PODIUM_ROUTER_ADDRESSES` (now the front's addresses), it refuses `/operator*`, `/platform/operator*` and `/metrics` in any spelling (decoded and folded) before any route, not relying on how the front decodes a path | `server/live-directory/front-guard.ts`, `server/server.ts:3011-3016`, `server/sync-process.ts:961-962`, `cloud: apps/hosted-server/front/caddy.ts` |
+| The front knows process names and slots, not workspaces: `GET /live/where` answers the holder slot's base and a 60 s connect token bound to workspace, slot, principal and use; a machine process checks the token before anything else, and a client whose dial fails resolves again with `avoid` | `server/live-directory/route.ts`, `server/live-directory/directory.ts`, `server/live-directory/connect-token.ts`, `server/live-directory/slots.ts` |
+| `x-forwarded-for` is overwritten with the caller's address (the trusted proxy hop in front read right to left), never appended; `X-Forwarded-Proto` set to https; `X-Real-IP`, `Forwarded` and `Via` dropped; the caller's `Host` kept | `cloud: apps/hosted-server/front/caddy.ts` |
+| Caller address keys failed admissions and selector lookups from the last `x-forwarded-for` entry only when the socket peer is a front address in `PODIUM_ROUTER_ADDRESSES`; otherwise the socket peer | `server/admission-refusals.ts` |
+| Body size per path from `FRONT_CONTRACT.body` (longest prefix first), refused past it before the process; WebSocket frames pass with no front limit or close-code filter, and the server's own limits apply | `cloud: apps/hosted-server/front/caddy.ts`, `server/live-directory/front-contract.ts`, `server/edge-limits.ts`, `server/gateway/socket-limits.ts` |
+| HSTS, `nosniff` and `Referrer-Policy` added on every answer; a process's own value wins; no access log, so a live dial's connect-token query is not logged | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega/README.md` |
+| A config reload keeps open sockets for 12 h (`stream_close_delay`); a container restart closes them and client apps and daemons resolve again through `/live/where` | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega/README.md` |
 | The static app and account pages proxy nothing; backend prefixes answer 404 | `cloud: apps/app/src/worker.ts:48-64,193-201` |
 | App shell CSP: hashed scripts, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, frame-ancestors self and tauri. `frame-src` admits the API origin, a deliberate trust of every `/files` response (the route UI-1 used, POD-8674) | `cloud: apps/app/scripts/csp.ts:136-176`, `cloud: apps/app/src/worker.ts:143-175` |
 
@@ -123,7 +125,7 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 | Entry-point table: every path is member, signed-in, credential or unbound | `server/workspace-edge.ts:97-314` |
 | Hosted: a path without a row is bound and member only (fails closed) | `server/workspace-edge.ts:320-364` |
 | Plugin rows after core rows; cannot shadow one | `server/workspace-edge.ts:384-414` |
-| Hosted takes a workspace by id only: slug refused, none 400, two different 400 | `server/workspace-edge.ts:842-887` |
+| Hosted takes a workspace by id: a hosted `api` process resolves a slug in `Podium-Workspace` or `?workspace=` through the hosted edition; `machine` and Sync take the id only; none 400, two different 400 | `server/workspace-edge.ts`, `server/server.ts:1280-1295`, `server/plugins.ts` |
 | Binding and composition kept per Request object; an unbound request throws | `server/workspace-edge.ts:636-672` |
 | Failed-admission block before any load | `server/workspace-edge.ts:692-700,765-767` |
 | Principal must act in the bound workspace | `server/workspace-edge.ts:1072-1085`; tRPC context again at `server/server.ts:2215-2224`, `server/trpc.ts:223-229` |
@@ -282,7 +284,7 @@ the mode (`apps/server/src/server-mode.ts:90-113`, `apps/server/src/server.ts:90
 | Host-local trust | off | same-machine fact needs a host machine; no loopback trust | `apps/server/src/server.ts:943-945`, `apps/server/src/identity/member-of-request.ts:181` |
 | Password reset by admin link | decided by whether mail is configured, not by the shared account scope (POD-8690) | a missing mail secret turns it on | `packages/identity/src/capabilities.ts:16` |
 | Earliest-admin default and setup routes | off | `/trpc` setup bootstrap unreachable | `apps/server/src/server.ts:2183-2194` |
-| Trusted proxy hops | from options or env only, 0 to 16 | a client cannot raise it; the router overwrites `X-Forwarded-*` | `apps/server/src/listen-options.ts:36-46`, `apps/server/src/server.ts:868-876` |
+| Trusted proxy hops | from options or env only, 0 to 16 | a client cannot raise it; the front overwrites `X-Forwarded-For` and sets `X-Forwarded-Proto` | `apps/server/src/listen-options.ts:36-46`, `apps/server/src/server.ts:868-876` |
 | `.well-known` and locate proof | not registered | no self-hosted locator proof on a hosted host | `apps/server/src/server.ts:1690` |
 | api and machine in one process | refused | role parse; pool root allows one role | `packages/runtime/src/config.ts:2688-2701`, `cloud: apps/hosted-server/src/pool.ts:67-89` |
 

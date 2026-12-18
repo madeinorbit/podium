@@ -38,8 +38,8 @@ A wrong, unknown, expired, revoked or used grant is refused on every route with
 ## Routes
 
 The routes live on the api role under `/import/v1`. The edge row `/import/` is unbound: the grant
-names the workspace, and the front router sends the request to any api process. The grant is the
-bearer token.
+names the workspace, and the front (Caddy) sends the request to an api process (round robin). The
+grant is the bearer token.
 
 | Route | Body | Answer |
 | --- | --- | --- |

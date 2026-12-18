@@ -111,8 +111,8 @@ sandbox service, a stub); `apps/control-plane/src/app.ts` (`/v1` routes, no stor
 machine-registration.ts` and `workspaces.machine_id` belong to the older plan of one hosted
 machine per workspace, not to cloud machines. The plan catalog and entitlements (POD-8440,
 `packages/platform/src/billing`) landed; plan limits are `workspacesPerOrg`, `membersPerWorkspace`,
-`machinesPerWorkspace`, `storedBytesPerWorkspace`. The front router answers 404 for `/operator/*`
-and never forwards it (R11).
+`machinesPerWorkspace`, `storedBytesPerWorkspace`. The front (Caddy) answers 404 for `/operator/*`
+and never forwards it, and every process refuses it from the front's address too (R11, POD-9108).
 
 **podium-cloud, unmerged prototype** (POD-7210, 285 files, 84k lines):
 
@@ -632,8 +632,9 @@ Each hop names who proves what. Per-option details are in the appendix.
 3. **Control plane to Podium.**
    - `POST /internal/cloud-machines/enroll` takes the bearer `PODIUM_CLOUD_CALLBACK_TOKEN`,
      compared in constant time. It is never the token Podium uses towards the control plane.
-   - The route is reachable only on the hosted private network: the front router answers 404 for
-     `/internal/*` and never forwards it, as for `/operator/*`.
+   - The route is unbound by the edge and requires the callback token. The front (Caddy)
+     forwards `/internal/*` to an api process; unlike `/operator/*`, it is not refused at the
+     front or by the front guard (POD-9108).
    - Podium answers only for a `runtime_ref` it stored itself, for a pending row of that
      workspace.
 4. **Payload in transit.** It travels over the encrypted private network from Podium to the
@@ -807,7 +808,8 @@ Removed from today's surface: the per-session create route (4.12), `POST /v1/run
 - **Base:** the private address of Podium's api processes (`PODIUM_INTERNAL_URL` in the control
   plane's configuration).
 - **Auth:** `Authorization: Bearer <PODIUM_CLOUD_CALLBACK_TOKEN>`, compared in constant time.
-- **Not public:** the front router answers 404 for `/internal/*` and never forwards it.
+- **Not public:** the route is unbound by the edge and requires `PODIUM_CLOUD_CALLBACK_TOKEN`;
+  the front (Caddy) forwards `/internal/*` to an api process rather than refusing it (POD-9108).
 
 **`POST /internal/cloud-machines/enroll`**
 

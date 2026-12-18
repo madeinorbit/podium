@@ -52,7 +52,7 @@ copy is built from podium-cloud main, with this repository pinned as its `oss/po
 
 - two api processes and two machine processes;
 - the sync process and the background worker;
-- the front router and Postgres;
+- the front (Caddy) and Postgres;
 - an S3-compatible store and the platform with the account page;
 - the client site (web, phone web, account page) behind TLS.
 

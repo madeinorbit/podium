@@ -2,7 +2,8 @@
  * THE STOP OF A POOL PROCESS (POD-8483), on Postgres, with SIGTERM as a rolling deploy sends it.
  *
  * - api: a slow write in flight completes and its answer reaches the caller; a new request
- *   during the stop is refused, `/version` with 503 (what the front router reads as "stopping").
+ *   during the stop is refused, `/ready` and `/version` with 503 (what the front reads as
+ *   "stopping").
  * - Sync: 200 feed sockets are closed with 1012 over the stop window, no more than a tenth of
  *   them in any one second, and each client resumes on another Sync process by its position,
  *   without a full bootstrap.
@@ -119,7 +120,7 @@ test('Sync: SIGTERM closes 200 feed sockets with 1012 over the window, at most a
 
     const stopAt = Date.now()
     const stopped = cluster.stop(1)
-    // `/health` answers 503 at once: the front router sends it no new socket.
+    // `/health` answers 503 at once: the front sends it no new socket.
     await until('the stopping Sync process answers /health 503', async () => {
       const response = await fetch(`${stopping.httpUrl}/health`).catch(() => undefined)
       return response?.status === 503

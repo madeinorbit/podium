@@ -166,7 +166,7 @@ export interface SyncProcessOptions {
   readonly hostMachine?: HostMachine
   readonly allowedOrigins?: ReadonlySet<string>
   readonly trustedProxyHops?: number
-  /** The front router's IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`. */
+  /** The front's (Caddy's) IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`. */
   readonly routerAddresses?: readonly string[]
   readonly publicUrl?: () => string | undefined
   readonly wakeUp?: StoreWakeUpOptions
@@ -963,7 +963,7 @@ async function bootSyncProcess(
       if (peer) peerAddresses.set(request, peer)
       const url = new URL(request.url)
       const path = routedPath(request)
-      // A stopping process answers 503: the front router sends it no new socket (POD-8483).
+      // A stopping process answers 503: the front sends it no new socket (POD-8483).
       if (path === '/health')
         return stopping
           ? Response.json({ ok: false, role: 'sync', stopping: true }, { status: 503 })

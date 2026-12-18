@@ -13,11 +13,12 @@
  * not have: the control plane then stops retrying. A suspended workspace answers 503, and the
  * control plane tries again later. Anything else that fails is a 5xx it retries too.
  *
- * PRIVATE. `/internal/*` is reached on the process's own address inside the private network,
- * never through the front router, and is unbound by the edge: the workspace is the report's. The
- * credential is `PODIUM_CLOUD_CALLBACK_TOKEN` (or the comma-separated
- * `PODIUM_CLOUD_CALLBACK_TOKENS`, so a token can be rotated), sent as `Authorization: Bearer`,
- * compared in constant time. Without either setting the route is not registered.
+ * UNBOUND by the edge (the `/internal/` row): the workspace is the report's. The route is meant
+ * for the process's own address inside the private network; the front (Caddy) forwards
+ * `/internal/*` to an api process, so the credential is what refuses a caller there. It is
+ * `PODIUM_CLOUD_CALLBACK_TOKEN` (or the comma-separated `PODIUM_CLOUD_CALLBACK_TOKENS`, so a
+ * token can be rotated), sent as `Authorization: Bearer`, compared in constant time. Without
+ * either setting the route is not registered.
  */
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { createLogger } from '@podium/logger'

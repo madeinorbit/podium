@@ -180,9 +180,9 @@ export function registerArtifactRoute(
 
   // This path form is deliberately a prefix rather than a query parameter:
   // relative URLs inside an opened artifact HTML document retain the workspace
-  // identity automatically. The hosted router consumes the same segment before
-  // this local route or authentication can run; `binding.mayName` decides
-  // whether this server answers for it.
+  // identity automatically. The workspace edge reads the same segment as a
+  // workspace selector before this local route or authentication can run;
+  // `binding.mayName` decides whether this server answers for it.
   app.get('/files/artifact/workspace/:workspace/:issueId/:artifactId/*', (c) => serve(c, 6))
   app.get('/files/artifact/:issueId/:artifactId/*', (c) => serve(c, 4))
 }

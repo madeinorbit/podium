@@ -583,17 +583,18 @@ invitations or tokens. Three more limits have no setting:
   count would let anybody lock the workspace out. Ten refusals of one key inside a minute, and every
   new request or upgrade with that key is refused `429 admission_refused` (`Retry-After: 60`) for a
   minute, before the workspace is loaded. The caller's address is the socket's peer, or, when the
-  peer matches a front router entry in `PODIUM_ROUTER_ADDRESSES` (comma-separated IPv4 or IPv6
-  addresses or CIDR prefixes, for example `192.0.2.10,198.51.100.0/24,fd00:1234::/64`),
-  the last `x-forwarded-for` entry, which the router must overwrite. Prefixes allow router
+  peer matches an entry in `PODIUM_ROUTER_ADDRESSES` (comma-separated IPv4 or IPv6 addresses or
+  CIDR prefixes, for example `192.0.2.10,198.51.100.0/24,fd00:1234::/64`; the setting now holds
+  the front's (Caddy's) addresses),
+  the last `x-forwarded-for` entry, which the front overwrites. Prefixes allow the front's
   machines to receive their addresses at boot. Only include ranges reserved for trusted
-  routers: every peer inside a prefix can supply that forwarded entry. Prefix lengths range
+  fronts: every peer inside a prefix can supply that forwarded entry. Prefix lengths range
   from 0 to 32 for IPv4 and 0 to 128 for IPv6; a bare address trusts only that address.
   IPv4 peers mapped into IPv6 also match IPv4 entries. Spaces around entries and blank entries
-  are ignored; leaving the setting empty trusts no router. A malformed address or prefix fails
+  are ignored; leaving the setting empty trusts no front. A malformed address or prefix fails
   the process's start with an error naming `PODIUM_ROUTER_ADDRESSES` and the offending entry.
-  A caller that reaches the process directly cannot choose its own key. Leave the router out of
-  the setting and every caller behind it shares the router's one key. The Sync process counts the
+  A caller that reaches the process directly cannot choose its own key. Leave the front out of
+  the setting and every caller behind it shares the front's one key. The Sync process counts the
   same way. A self-hosted server does not count: its callers often share one address.
 - **Read leases, hosted on Postgres.** One workspace's reads hold at most 3 of a process's
   pooled read connections at once; a fourth waits up to the pool's 5-second acquisition timeout,
@@ -671,6 +672,11 @@ temp folder). On Windows it is a loopback port with a secret made at each start,
 server hands to its background worker child. The pipe counts as private, so every query kind
 crosses it.
 
+A hosted deployment's public entry is Caddy, generated from the server's `FRONT_CONTRACT`
+(`apps/hosted-server/front/caddy.ts` in podium-cloud): it sends `/live/<slot>/…` to that slot's
+machine process with the prefix stripped, `/feed` to Sync, and every other path to an api
+process round robin. The front's addresses are what `PODIUM_ROUTER_ADDRESSES` holds.
+
 **A hosted deployment** sets these on its processes:
 
 | Variable | Set on | Meaning |
@@ -718,7 +724,7 @@ to its machine child. The answer's base is the origin the request addressed.
 |---|---|---|
 | `PODIUM_LIVE_CONNECT_KEY` | `api` and `machine` processes | The key connect tokens are signed with; at least 32 characters. A hosted `api` process without it answers `/live/where` with `503 live_directory_unconfigured`. |
 | `PODIUM_LIVE_CONNECT_KEY_PREVIOUS` | `api` and `machine` processes, optional | A previous key that is still accepted during rotation; at least 32 characters. Tokens are always signed with the current key. |
-| `PODIUM_LIVE_SLOTS` | `api` and `machine` processes | A JSON array of the processes that hold workspaces live: `[{"slot":"m1","address":"http://10.0.3.7:18790","base":"https://podium.example/live/m1"}]`. A slot name has 1 to 32 lower-case letters, digits or hyphens. `address` is the process's `PODIUM_INTERNAL_URL`. `base` is the public URL the front routes to it. A `machine` process finds its own slot by its `PODIUM_INTERNAL_URL`, and fails its start if it is not in the list. |
+| `PODIUM_LIVE_SLOTS` | `api` and `machine` processes | A JSON array of the processes that hold workspaces live: `[{"slot":"m1","address":"http://10.0.3.7:18790","base":"https://podium.example/live/m1"}]`. A slot name has 1 to 32 lower-case letters, digits or hyphens. `address` is the process's `PODIUM_INTERNAL_URL`. `base` is the public URL the front (Caddy) routes to it (`/live/<slot>`). A `machine` process finds its own slot by its `PODIUM_INTERNAL_URL`, and fails its start if it is not in the list. |
 
 The directory answers the slot of the process that holds the workspace. When no process holds it,
 the directory places it on the ready process that holds the fewest workspaces, below
@@ -961,7 +967,8 @@ The routes include:
   `moved`: its sockets close with 4503); its next connection loads it again.
 
 They answer for the process that receives them, so reach each process on its own address
-inside the private network, never through the front router, which picks a process by workspace.
+inside the private network, never through the front (Caddy), which answers them 404 and whose
+requests every process refuses.
 A self-hosted server, or a hosted one without any operator credential, does not register them. The same
 request, frame, job and statement figures go to the log as one line per active workspace and interval (`workspace activity`,
 namespace `server:workspace-activity`, 60 seconds): written by the workspace's first request,

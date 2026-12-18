@@ -1277,7 +1277,7 @@ async function bootServer(
     new ProcessTranscriptBudget(resolveTranscriptProcessBytes(process.env)),
   )
   // THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts): hosted only. The caller's
-  // address is the router's `x-forwarded-for` entry, else the socket peer.
+  // address is the front's `x-forwarded-for` entry, else the socket peer.
   const admissionRefusals = hosted ? new AdmissionRefusals() : undefined
   // A WORKSPACE SLUG TO ITS ID (POD-9106): the first plugin that resolves one.
   const slugPlugin = (opts.plugins ?? []).find((plugin) => plugin.resolveWorkspaceSlug)

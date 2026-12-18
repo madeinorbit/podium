@@ -46,9 +46,9 @@
  * constant time. The old shared `PODIUM_OPERATOR_TOKEN` permits diagnostic GETs only.
  *
  * REGISTERED ONLY ON A HOSTED PROCESS WITH THE TOKEN SET, and never bound to a workspace (the
- * edge's `/operator/` row). They are reached on each process's own address inside the private
- * network, never through the front router, which picks a process by workspace id
- * (cloud-requirements.md R11).
+ * edge's `/operator/` row). They answer for the process that receives them, so they are reached
+ * on each process's own address inside the private network, never through the front (Caddy),
+ * which answers them 404 and whose requests every process refuses (cloud-requirements.md R11).
  *
  * Nothing here is in the perf feed or on `/version`.
  */

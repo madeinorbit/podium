@@ -66,7 +66,7 @@ repository) and `docs/design/POD-6958-postgres-store-design.md` (branches
 | Composer uploads | `PendingUploadStore`: `<state>/pending-uploads/<uuid>/meta.json` + `file/<name>`. A claim records the issue in `meta.json`, then the artifact store takes the dir by `rename` (`adopt`); a failed launch moves it back (`relinquish`). `claimedBy` lists the directory | `modules/issues/pending-uploads.ts:138`, `:197`; `artifact-store.ts:401`, `:430`; `modules/issues/service/crud.ts:915-981` |
 | Sweeps | Hourly timer in the relay: pending uploads older than a day, staged CLI uploads older than a day (by directory mtime) | `relay.ts:691`, `:4953-4957`, `pending-uploads.ts:172`, `artifact-store.ts:357` |
 | Serving | `GET /files/artifact/[workspace/<ws>/]<issue>/<artifact>/<rel>`; non-range reads load the whole file (`readFile`), ranges up to 10 MB; HTML gets a CSP sandbox; `immutable` cache. Authorisation is the `/files/*` client guard only | `file-artifact-route.ts:110-111`, `artifact-store.ts:628`, `raw-file-headers.ts`, `server.ts:1823-1825` |
-| Hosted routing | The hosted router reads the workspace from a header, `?workspace=` or the `/files/artifact/workspace/<ws>/` path segment, before auth, so an artifact's relative sibling URLs stay in its workspace | hosted deployment `workspace-router.ts` |
+| Hosted routing | The hosted api edge reads the workspace from a header, `?workspace=` or the `/files/artifact/workspace/<ws>/` path segment, before auth, so an artifact's relative sibling URLs stay in its workspace | `server/workspace-edge.ts` |
 | Transfer | `PortableStateFence` gates every writer while a server move cuts its workspace package, in process; the package carries every file the workspace's file store lists (POD-9043; the file copy of the state folder is gone); the target's import writes them into its own file roots | `modules/server-transfer/portable-fence.ts`, `modules/workspace-package/exporter.ts`, `modules/server-transfer/target-import.ts` |
 | `uploads/` | The daemon's chat-attachment staging dir (`<state>/uploads/<session>/<id>.<ext>`); the server only validates refs into it | `modules/sessions/receipt-send.ts:130-140` |
 | Handoff | `<state>/handoff/<workspaceId>/<token>-<ms>.tgz` is a stage file that lives for one call and is removed in `finally` | `modules/sessions/handoff-transfer.ts` |
@@ -424,7 +424,7 @@ its relative sibling URLs carry no signature and fail; the CSP sandbox header th
 artifact page from touching the app cannot be attached to a presigned response on S3; and the
 workspace and membership check happens once, at the redirect. F3 fixes the relative links but
 adds an edge component, a token scheme and a second place that must enforce headers. F1 keeps
-every rule in one place (the hosted router's path-carried workspace, the client guard, the
+every rule in one place (the hosted api edge's path-carried workspace, the client guard, the
 sandbox, ranges) at the cost of the server carrying the bytes; reads from R2 have no egress
 fee, and the server already carries them today from its volume.
 
@@ -587,7 +587,7 @@ and F8; they are not task edges.
 - **Publish of large CLI bundles.** Compose copies up to 500 MB through the server in one
   effect run. If that is too slow for a request, publish answers when the effect is recorded
   and the panel row appears when it completes, which the effect machinery already supports.
-- **Private hosted repository.** Two facts (the hosted router, the archive bucket) come from
+- **Private hosted repository.** Two facts (the hosted front, the archive bucket) come from
   the hosted deployment's private repository and are described here without its paths.
 
 ## 7. Evidence

@@ -4,8 +4,8 @@
  * A rolling deploy stops each process of a pool with SIGTERM. Each kind of process finishes what
  * it is doing before it closes, within a bound of its own:
  *
- * - `api` ({@link API_STOP_GRACE_ENV}): it answers every new request 503 at once (`/version`, which
- *   the front router probes, included) and lets the requests in flight finish, then closes.
+ * - `api` ({@link API_STOP_GRACE_ENV}): it answers every new request 503 at once (`/ready` and
+ *   `/version`, which the front probes, included) and lets the requests in flight finish, then closes.
  * - `sync` ({@link SYNC_STOP_WINDOW_ENV}): it answers `/health` 503 at once and closes its feed
  *   sockets with 1012 in batches spread evenly over the window, so the client apps it served do
  *   not all reconnect and catch up in the same second.

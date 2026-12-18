@@ -13,8 +13,8 @@
  *  1. Stop intake: hard-terminate WS clients (ws.close() terminates first —
  *     clients and the daemon reconnect with backoff, a hard close is expected).
  *     Awaited only up to a short grace so a pathological hang can't block 2.
- *     Every new request is answered 503 from here on (`/version` included, which
- *     the front router reads as "stopping").
+ *     Every new request is answered 503 from here on (`/ready` and `/version`
+ *     included, which the front reads as "stopping").
  *  1b. Finish the requests in flight (POD-8483): a write, an upload or a sign-in
  *     already running completes and its answer reaches the caller, within the
  *     api's stop grace (`PODIUM_API_STOP_GRACE_MS`; 0 in a self-hosted server).

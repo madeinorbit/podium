@@ -454,7 +454,7 @@ export interface CoreTestRoute {
   /** The Sync process's saved-data socket (POD-7766); a 404 on every other process. */
   readonly feedSocketUrl: string
   readonly daemonSocketUrl: string
-  /** The workspace the Core loaded; every request and socket names it, as the hosted router does. */
+  /** The workspace the Core loaded; every request and socket names it, as a hosted deployment does. */
   readonly workspaceId: string
   /** A signed-in browser arriving through the fixture's trusted proxy hop. */
   readonly clientHeaders: Readonly<Record<string, string>>
@@ -479,7 +479,7 @@ const proxyHeaders = { 'x-forwarded-proto': 'https' }
 /**
  * The headers of a request reaching the hosted Core through the fixture's trusted proxy hop. A
  * hosted server refuses a request that names no workspace (`workspace_required`, since
- * c23d430b86), so the hop names the one the Core loaded, as the hosted router does.
+ * c23d430b86), so the hop names the one the Core loaded, as a hosted deployment does.
  */
 function routedHeaders(workspaceId: string): Record<string, string> {
   return { ...proxyHeaders, [WORKSPACE_ID_HEADER]: workspaceId }

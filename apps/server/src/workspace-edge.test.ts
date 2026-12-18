@@ -129,7 +129,7 @@ describe('reading the selector', () => {
   const read = (path: string, headers: Record<string, string> = {}) =>
     readWorkspaceSelectors(new Request(`${ORIGIN}${path}`, { headers }))
 
-  it("reads the hosted router's order: id header, header, query, artifact path", () => {
+  it("reads the workspace edge's selector order: id header, header, query, artifact path", () => {
     expect(
       read('/files/artifact/workspace/d/iss/art/x?workspace=c', {
         'Podium-Workspace-Id': 'a',
@@ -887,7 +887,7 @@ describe('hosted edge, two workspaces in one database', () => {
           }
         },
       },
-      // Every request comes through the router, as on hosted.
+      // Every request comes through the front, as on hosted.
       admission: admissionGuard(refusals, () => '10.0.0.1', {
         routers: resolveRouterAddresses({}, ['10.0.0.1']),
       }),
@@ -1187,8 +1187,8 @@ describe('hosted edge, two workspaces in one database', () => {
     expect(
       (await call('/trpc/x', { cookie: aliceCookie, 'Podium-Workspace-Id': 'acme' })).status,
     ).toBe(404)
-    // The slug header is the front router's to resolve: present here, whatever it says, it is
-    // refused, beside a matching id too.
+    // The slug header is a hosted api process's to resolve (POD-9106): a process without that
+    // lookup refuses it here, whatever it says, beside a matching id too.
     for (const headers of [
       { 'Podium-Workspace': 'acme' },
       { 'Podium-Workspace': 'ws_a' },

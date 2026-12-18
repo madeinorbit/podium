@@ -139,7 +139,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     })
 
     it('takes the workspace by id only: a slug header is refused, two workspaces conflict (POD-8095)', async () => {
-      // The front router resolves a slug and forwards the id in Podium-Workspace-Id.
+      // A hosted api process resolves a slug at its edge and binds the id (POD-9106).
       for (const headers of [
         { 'Podium-Workspace': 'some-slug' },
         { 'Podium-Workspace': WORKSPACE },

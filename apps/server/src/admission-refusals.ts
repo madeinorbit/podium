@@ -18,11 +18,11 @@
  *
  * Hosted only. A self-hosted server's callers often share one address (its own computer, a
  * reverse proxy in front of it): a revoked daemon redialling there would lock out the person's
- * own browser. THE CALLER'S ADDRESS: when the socket's peer matches the front router's
- * addresses or CIDR prefixes (`PODIUM_ROUTER_ADDRESSES`), the last `x-forwarded-for` entry,
- * the one the router wrote (the router must overwrite the header, never append to one it was
- * sent); otherwise the socket's peer, whatever the request carries, so a caller that reaches
- * the process directly cannot choose its own key.
+ * own browser. THE CALLER'S ADDRESS: when the socket's peer matches the front's (Caddy's)
+ * addresses or CIDR prefixes (`PODIUM_ROUTER_ADDRESSES`, now the front's addresses), the last
+ * `x-forwarded-for` entry, the one the front wrote (the front overwrites the header, never
+ * appends to one it was sent); otherwise the socket's peer, whatever the request carries, so a
+ * caller that reaches the process directly cannot choose its own key.
  */
 import { BlockList, isIP } from 'node:net'
 import { parseCidr, type WorkspaceId } from '@podium/model'
@@ -152,14 +152,14 @@ export interface AdmissionGuard {
   readonly refusals: AdmissionRefusals
 }
 
-/** The setting naming the front router's IP addresses or CIDR prefixes, comma-separated. */
+/** The setting naming the front's (Caddy's) IP addresses or CIDR prefixes, comma-separated. */
 export const ROUTER_ADDRESSES_ENV = 'PODIUM_ROUTER_ADDRESSES'
 
 export interface TrustedRouterAddresses {
   has(address: string): boolean
 }
 
-/** The front router's addresses, parsed once at boot; a malformed entry fails the start. */
+/** The front's addresses, parsed once at boot; a malformed entry fails the start. */
 export function resolveRouterAddresses(
   env: NodeJS.ProcessEnv,
   override?: readonly string[],
@@ -197,8 +197,8 @@ export function resolveRouterAddresses(
 }
 
 /**
- * The address a hosted process keys a caller by: the router's `x-forwarded-for` entry when the
- * peer is the router, else the peer; `unknown` when it has neither.
+ * The address a hosted process keys a caller by: the front's `x-forwarded-for` entry when the
+ * peer is the front, else the peer; `unknown` when it has neither.
  */
 export function hostedCallerAddress(
   request: Request,
@@ -211,7 +211,7 @@ export function hostedCallerAddress(
 }
 
 export interface AdmissionGuardOptions {
-  /** The front router's addresses ({@link resolveRouterAddresses}). */
+  /** The front's addresses ({@link resolveRouterAddresses}). */
   readonly routers: TrustedRouterAddresses
   /** A workspace held permanently is never loaded for a caller: neither counted nor refused. */
   readonly exempt?: (workspaceId: WorkspaceId) => boolean

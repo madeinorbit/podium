@@ -355,7 +355,8 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
       expect(own.status).toBe(200)
       expect(await own.text()).toBe(`BYTES OF ${A}`)
     }
-    // A slug is the hosted router's to resolve (POD-8102): it never reaches the route.
+    // The edge takes the artifact path's workspace segment as an id only (POD-8102, POD-9106):
+    // a slug never reaches the route.
     for (const segment of [B, 'acme', 'other', 'second']) {
       expect((await app.request(prefixed(segment))).status).toBe(404)
     }

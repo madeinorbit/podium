@@ -441,7 +441,8 @@ links.
 ### Rate limits
 
 A limit that protects an account counts in the database; a flood limit on an unauthenticated
-route stays per process, and the hosted front router (POD-8151) limits at the edge.
+route stays per process (the hosted front, Caddy, generated from `FRONT_CONTRACT`, enforces
+request body sizes per path at the edge, not a rate).
 
 Account sign-in lockouts and pairing budgets use the install-class `counted_limits` table
 (POD-7831), outside the workspace write lock. One atomic upsert counts an attempt and sets any
@@ -461,7 +462,8 @@ account lockout table.
 
 `registerLocateProofRoute` (`locate-proof-route.ts`) keeps its unauthenticated flood window per
 process: a database write for every probe would turn a flood into database load. Its configured
-budget therefore applies to each process; the hosted front router provides the edge bound.
+budget therefore applies to each process; the hosted front (Caddy) has no rate limit to bound a
+flood at the edge.
 
 A guard that lives in one process's memory does not hold when a workspace is served by several
 processes (api, machine, Sync, background worker). Decide inside the write transaction for

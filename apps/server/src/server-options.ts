@@ -117,7 +117,7 @@ export interface StartServerOptions {
    */
   workspaceRates?: Partial<WorkspaceRates>
   /**
-   * The front router's IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`.
+   * The front's (Caddy's) IP addresses or CIDR prefixes; overrides `PODIUM_ROUTER_ADDRESSES`.
    * A hosted process reads `x-forwarded-for` only when the socket peer matches an entry.
    */
   routerAddresses?: readonly string[]
