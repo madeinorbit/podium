@@ -64,7 +64,7 @@ async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
   return ((await response.json()) as { result: { data: T } }).result.data
 }
 
-async function seedSession(page: Page): Promise<string> {
+async function seedSession(page: Page, title = 'Click test long session'): Promise<string> {
   const machines = await rpc<Array<{ id?: string; machineId?: string }>>(page, 'machines.list')
   const machineId = machines[0]?.id ?? machines[0]?.machineId
   const repos = await rpc<string[]>(page, 'repos.list')
@@ -72,7 +72,7 @@ async function seedSession(page: Page): Promise<string> {
   const { sessionId } = await rpc<{ sessionId: string }>(page, 'sessions.create', {
     agentKind: 'claude-code',
     cwd,
-    title: 'Click test long session',
+    title,
   })
   for (let n = 0; n < 120; n += 1) {
     const sessions = await rpc<Array<{ sessionId: string; status: string }>>(page, 'sessions.list')
@@ -91,9 +91,13 @@ const SAMPLER = () => {
   const state = {
     step: 'open',
     inputAt: 0,
-    worstJump: { px: 0, step: '', at: 0 },
+    worstJump: { px: 0, step: '', at: 0 } as Record<string, unknown> & { px: number },
+    /** The reader row's movement that the frame's own scroll does not explain:
+     *  a layout shift, with or without input. */
+    worstShift: { px: 0 } as Record<string, unknown> & { px: number },
     blankFrames: 0,
     blankWorst: 0,
+    blankRows: [] as Array<{ key: string; height: number; shell: boolean }>,
     tail: [] as number[],
     frames: 0,
     reader: null as null | { key: string; top: number },
@@ -106,10 +110,17 @@ const SAMPLER = () => {
     })
   const scroller = () =>
     document.querySelector<HTMLElement>('[data-feed-scroller], [data-testid="transcript-scroller"]')
+  // A scroll that runs on from input (smooth wheel, fling momentum) is input
+  // until the first still frame.
+  let driven = false
+  let last = { scrollTop: 0, scrollHeight: 0, rows: 0 }
   const tick = () => {
     const s = scroller()
     if (s) {
       state.frames += 1
+      const ds = s.scrollTop - last.scrollTop
+      if (performance.now() - state.inputAt <= 400) driven = true
+      else if (ds === 0) driven = false
       const box = s.getBoundingClientRect()
       const rows = [...s.querySelectorAll<HTMLElement>('[data-row-key]')]
       const inView = rows.filter((row) => {
@@ -120,6 +131,16 @@ const SAMPLER = () => {
         (row) => row.getBoundingClientRect().height > 24 && (row.innerText ?? '').trim() === '',
       ).length
       if (blank > 0) state.blankFrames += 1
+      if (blank > state.blankWorst)
+        state.blankRows = inView
+          .filter(
+            (row) => row.getBoundingClientRect().height > 24 && (row.innerText ?? '').trim() === '',
+          )
+          .map((row) => ({
+            key: row.dataset.rowKey ?? '',
+            height: Math.round(row.getBoundingClientRect().height),
+            shell: row.closest('[data-transcript-placeholder]') !== null,
+          }))
       state.blankWorst = Math.max(state.blankWorst, blank)
       const line = box.top + box.height / 3
       const reader = inView.find((row) => {
@@ -128,15 +149,27 @@ const SAMPLER = () => {
       })
       const key = reader?.dataset.rowKey ?? ''
       const top = reader?.getBoundingClientRect().top ?? 0
-      const quiet = performance.now() - state.inputAt > 400
+      const quiet = !driven
       // Following the tail moves every row up as the turn grows: not a jump.
       const following = s.scrollHeight - s.scrollTop - s.clientHeight <= 2
-      if (reader && state.reader && state.reader.key === key && quiet && !following) {
-        const jump = Math.abs(top - state.reader.top)
-        if (jump > state.worstJump.px)
-          state.worstJump = { px: jump, step: state.step, at: performance.now() }
+      const context = () => ({
+        step: state.step,
+        at: Math.round(performance.now()),
+        key,
+        ds: Math.round(ds),
+        dHeight: Math.round(s.scrollHeight - last.scrollHeight),
+        dRows: rows.length - last.rows,
+      })
+      if (reader && state.reader && state.reader.key === key && !following) {
+        const moved = top - state.reader.top
+        if (quiet && Math.abs(moved) > state.worstJump.px)
+          state.worstJump = { px: Math.abs(moved), ...context() }
+        const shift = Math.abs(moved + ds)
+        if (shift > state.worstShift.px)
+          state.worstShift = { px: shift, input: !quiet, ...context() }
       }
       state.reader = reader ? { key, top } : null
+      last = { scrollTop: s.scrollTop, scrollHeight: s.scrollHeight, rows: rows.length }
       if (state.step === 'streaming turn')
         state.tail.push(s.scrollHeight - s.scrollTop - s.clientHeight)
     }
@@ -283,6 +316,138 @@ async function agentSaw(text: string, ms: number) {
   }
   return false
 }
+// --- probe: the three questions from the preliminary click test (POD-9025) ------
+/**
+ * `--probe`: per project, (1) whether the reading position survives a switch
+ * inside the app (another view or session and back) and a page load (navigate
+ * away, browser back); (2) which rows are blank when End jumps to the tail
+ * (desktop), three times; (3) the worst layout shift while paging up for 2
+ * minutes, with its frame's context.
+ */
+async function runProbe(context: BrowserContext, project: string, sessionId: string) {
+  const spec = PROJECTS[project]!
+  const page = await context.newPage()
+  await page.addInitScript(SAMPLER)
+  const cdp = spec.touch === 'cdp' ? await context.newCDPSession(page) : null
+  const d: Driver = { page, cdp, touch: spec.touch }
+  const results: Array<Record<string, unknown>> = []
+  const take = async (name: string, extra: Record<string, unknown> = {}) => {
+    const state = await page.evaluate(() => {
+      const c = (window as any).__click
+      const result = { ...c, tail: undefined, tailMax: Math.max(0, ...c.tail) }
+      c.worstJump = { px: 0, step: '', at: 0 }
+      c.worstShift = { px: 0 }
+      c.blankRows = []
+      c.blankWorst = 0
+      c.blankFrames = 0
+      c.tail = []
+      return result
+    })
+    const entry = { ...state, step: name, scrollTop: await scrollTop(page), ...extra }
+    results.push(entry)
+    await page.screenshot({
+      path: join(out, project, `probe-${results.length}-${name.replace(/\W+/g, '-')}.png`),
+    })
+    console.log(
+      `${project} ${name}: ${JSON.stringify({ ...entry, frames: undefined }).slice(0, 600)}`,
+    )
+  }
+  const reader = () =>
+    page.evaluate(() => (window as any).__click.reader as { key: string; top: number } | null)
+  /** Click the first visible match of the first text that has one. */
+  const clickText = async (...texts: string[]) => {
+    for (const text of texts) {
+      const exact = page.getByText(text, { exact: true }).filter({ visible: true }).first()
+      if (await exact.count()) return exact.click()
+      const loose = page.getByText(text).filter({ visible: true }).first()
+      if (await loose.count()) return loose.click()
+    }
+    throw new Error(`nothing to click: ${texts.join(' / ')}`)
+  }
+  const url = phoneWeb(project)
+    ? `${origin}/mobile/session/${sessionId}`
+    : `${origin}/workspace?wt=${encodeURIComponent(cwd)}&pane=${sessionId}`
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  await openChat(page)
+  await sleep(3000)
+  const readUp = async () => {
+    await scroll(d, -6000, 1500)
+    await sleep(2500)
+  }
+
+  // (1) Reading position across switches.
+  const kept = async (name: string, leave: () => Promise<void>, back: () => Promise<void>) => {
+    await readUp()
+    const before = { scrollTop: await scrollTop(page), reader: await reader() }
+    await setStep(page, name)
+    await leave()
+    await sleep(2000)
+    await back()
+    await openChat(page)
+    await sleep(2500)
+    const after = { scrollTop: await scrollTop(page), reader: await reader(), url: page.url() }
+    await take(name, {
+      before,
+      after,
+      kept: before.reader?.key === after.reader?.key,
+      offsetMoved:
+        before.reader && after.reader && before.reader.key === after.reader.key
+          ? Math.round(after.reader.top - before.reader.top)
+          : null,
+    })
+  }
+  if (phoneWeb(project)) {
+    await kept(
+      'in-app: back to the list and open the session again',
+      () => page.getByRole('button', { name: 'Back', exact: true }).first().click(),
+      () => clickText('WOR-1', 'New Claude session'),
+    )
+  } else {
+    await kept(
+      'in-app: Tasks board and back to Work',
+      () => clickText('Tasks'),
+      () => clickText('Work'),
+    )
+    await kept(
+      'in-app: the other session and back',
+      () => clickText('WOR-2'),
+      () => clickText('WOR-1'),
+    )
+  }
+  await kept(
+    'page load: navigate away and browser back',
+    () =>
+      page
+        .goto(phoneWeb(project) ? `${origin}/mobile` : `${origin}/workspace`, {
+          waitUntil: 'domcontentloaded',
+        })
+        .then(() => undefined),
+    () => page.goBack({ waitUntil: 'domcontentloaded' }).then(() => undefined),
+  )
+
+  // (2) Blank rows on the jump to the tail (desktop: End key).
+  if (!phoneWeb(project))
+    for (let n = 1; n <= 3; n += 1) {
+      await readUp()
+      await setStep(page, `End to the tail ${n}`)
+      await page.locator(SCROLLER).first().focus()
+      await page.keyboard.press('End')
+      await sleep(2500)
+      await take(`End to the tail ${n}`, { atTail: await atTail(page) })
+    }
+
+  // (3) Layout shifts while paging up for 2 minutes.
+  await setStep(page, 'page up 2 min')
+  const started = Date.now()
+  while (Date.now() - started < 120_000) {
+    await scroll(d, -1500, 400)
+    await sleep(250)
+  }
+  await sleep(1500)
+  await take('page up 2 min', { rowsLoaded: await page.locator(ROWS).count() })
+  await writeFile(join(out, project, 'probe.json'), JSON.stringify(results, null, 2))
+}
+
 // --- one project ------------------------------------------------------------------
 /** The transcript scroller: the web app's feed, or phone web's transcript. */
 const SCROLLER = '[data-feed-scroller], [data-testid="transcript-scroller"]'
@@ -310,6 +475,8 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
       const c = (window as any).__click
       const result = { ...c, tail: undefined, tailMax: Math.max(0, ...c.tail) }
       c.worstJump = { px: 0, step: '', at: 0 }
+      c.worstShift = { px: 0 }
+      c.blankRows = []
       c.blankWorst = 0
       c.blankFrames = 0
       c.tail = []
@@ -320,7 +487,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
       path: join(out, project, `${steps.length}-${name.replace(/\W+/g, '-')}.png`),
     })
     console.log(
-      `${project} ${name}: jump ${Math.round(state.worstJump.px)} px, blank ${state.blankWorst}, tail ${state.tailMax}`,
+      `${project} ${name}: jump ${Math.round(state.worstJump.px)} px, shift ${Math.round(state.worstShift.px)} px, blank ${state.blankWorst}, tail ${state.tailMax}`,
     )
   }
   const workspace = phoneWeb(project)
@@ -423,9 +590,12 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
 await mkdir(out, { recursive: true })
 const setupBrowser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
 const setupPage = await setupBrowser.newPage()
+const probe = process.argv.includes('--probe')
 await setupPage.goto(origin, { waitUntil: 'domcontentloaded' })
 const sessionId = await seedSession(setupPage)
 console.log(`session ${sessionId}`)
+// The probe switches to a second session and back inside the app.
+if (probe) console.log(`second session ${await seedSession(setupPage, 'Click test other session')}`)
 await setupBrowser.close()
 
 for (const project of projects) {
@@ -447,7 +617,7 @@ for (const project of projects) {
     recordVideo: { dir: join(out, project), size: viewport },
   })
   try {
-    await runProject(context, project, sessionId)
+    await (probe ? runProbe : runProject)(context, project, sessionId)
   } catch (error) {
     console.error(`${project}: ${error instanceof Error ? error.stack : error}`)
     for (const page of context.pages())
