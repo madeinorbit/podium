@@ -40,6 +40,14 @@ const cwd = process.cwd()
 const projectDir = path.join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
 fs.mkdirSync(projectDir, { recursive: true })
 const transcriptPath = path.join(projectDir, `${nativeId}.jsonl`)
+// Trust this folder the way Claude records it, so nothing waits on the question.
+try {
+  const configPath = path.join(home, '.claude.json')
+  const config = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, 'utf8')) : {}
+  config.projects = config.projects ?? {}
+  config.projects[cwd] = { ...(config.projects[cwd] ?? {}), hasTrustDialogAccepted: true }
+  fs.writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`)
+} catch {}
 
 // --- seeded synthetic text -------------------------------------------------
 function random() {

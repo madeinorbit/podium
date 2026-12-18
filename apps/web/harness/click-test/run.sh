@@ -17,6 +17,10 @@ mkdir -p "$root/bin" "$root/state" "$root/agent-home" "$root/work"
 printf '#!/bin/sh\nexec %s %s "$@"\n' "$(command -v bun)" "$here/long-session-claude.cjs" >"$root/bin/claude"
 chmod +x "$root/bin/claude"
 git -C "$root/work" init -q -b main
+# Claude's folder trust, as Podium's own Claude home setup writes it: without it
+# the daemon holds prompts behind the trust question.
+printf '{"hasCompletedOnboarding":true,"projects":{"%s":{"hasTrustDialogAccepted":true},"%s":{"hasTrustDialogAccepted":true}}}\n' \
+  "$repo" "$root/work" >"$root/agent-home/.claude.json"
 git -C "$root/work" -c user.name=click -c user.email=click@example.invalid commit -q --allow-empty -m root
 
 export PODIUM_DEVELOPMENT=1

@@ -126,7 +126,9 @@ const SAMPLER = () => {
       const key = reader?.dataset.rowKey ?? ''
       const top = reader?.getBoundingClientRect().top ?? 0
       const quiet = performance.now() - state.inputAt > 400
-      if (reader && state.reader && state.reader.key === key && quiet) {
+      // Following the tail moves every row up as the turn grows: not a jump.
+      const following = s.scrollHeight - s.scrollTop - s.clientHeight <= 2
+      if (reader && state.reader && state.reader.key === key && quiet && !following) {
         const jump = Math.abs(top - state.reader.top)
         if (jump > state.worstJump.px)
           state.worstJump = { px: jump, step: state.step, at: performance.now() }
@@ -258,12 +260,16 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await setStep(page, 'page up to the start')
   const started = Date.now()
   let stillAtTop = 0
-  while (Date.now() - started < 240_000 && stillAtTop < 4) {
+  while (Date.now() - started < 480_000 && stillAtTop < 4) {
     await scroll(d, -1500, 500)
     await sleep(250)
     stillAtTop = (await scrollTop(page)) <= 1 ? stillAtTop + 1 : 0
   }
-  await snap('page up to the start', { seconds: Math.round((Date.now() - started) / 1000) })
+  await snap('page up to the start', {
+    seconds: Math.round((Date.now() - started) / 1000),
+    reachedStart: stillAtTop >= 4,
+    rowsLoaded: await page.locator('[data-feed-scroller] [data-row-key]').count(),
+  })
 
   await setStep(page, 'fling')
   await scroll(d, 2500, 300, true)
@@ -314,12 +320,17 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await scroll(d, -1800, 500)
   await sleep(1000)
   const before = await scrollTop(page)
+  const readerBefore = await page.evaluate(() => (window as any).__click.reader?.key ?? null)
   await page.goto(`${origin}/workspace`, { waitUntil: 'domcontentloaded' })
   await sleep(2000)
   await page.goBack({ waitUntil: 'domcontentloaded' })
   await openChat(page)
   await sleep(2500)
-  await snap('switch away and back', { scrollTopBefore: before })
+  await snap('switch away and back', {
+    scrollTopBefore: before,
+    readerBefore,
+    readerAfter: await page.evaluate(() => (window as any).__click.reader?.key ?? null),
+  })
 
   await writeFile(join(out, project, 'steps.json'), JSON.stringify(steps, null, 2))
   await page.close()
