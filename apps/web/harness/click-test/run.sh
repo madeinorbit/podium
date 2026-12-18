@@ -6,7 +6,7 @@
 #   remote-lane <vm> <issue> run bash apps/web/harness/click-test/run.sh [click-test options]
 #
 # The daemon needs podium-host: a source checkout builds it with cargo
-# (~/.cargo/bin on the agents VMs). CLICK_TEST_NO_BUILD=1 reuses apps/web/dist.
+# (~/.cargo/bin on the agents VMs). CLICK_TEST_NO_BUILD=1 reuses apps/web/dist and apps/mobile/dist.
 #
 # Synthetic content only; the instance's state lives in a temp dir removed at exit.
 set -euo pipefail
@@ -47,6 +47,11 @@ cd "$repo"
 if [ "${CLICK_TEST_NO_BUILD:-}" != 1 ] || [ ! -f apps/web/dist/index.html ]; then
   (cd apps/web && bun run build) >"$root/build.log" 2>&1 || { tail -40 "$root/build.log"; exit 2; }
 fi
+# Phone web: the apps/mobile export, served at /mobile.
+export PODIUM_MOBILE_WEB_DIR="$repo/apps/mobile/dist"
+if [ "${CLICK_TEST_NO_BUILD:-}" != 1 ] || [ ! -f apps/mobile/dist/index.html ]; then
+  (cd apps/mobile && bun run build) >"$root/build-mobile.log" 2>&1 || { tail -40 "$root/build-mobile.log"; exit 2; }
+fi
 bun --conditions=@podium/source scripts/host.ts >"$root/host.log" 2>&1 &
 pids+=($!)
 for _ in $(seq 1 300); do
@@ -60,4 +65,4 @@ browser_libs="$HOME/.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu"
 webkit_launcher="$HOME/.cache/podium-webkit-deps/run-webkit.sh"
 [ -x "$webkit_launcher" ] && export PODIUM_WEBKIT_EXECUTABLE="${PODIUM_WEBKIT_EXECUTABLE:-$webkit_launcher}"
 if [ -d "$browser_libs" ]; then browser_env=(env LD_LIBRARY_PATH="$browser_libs"); else browser_env=(env -u LD_LIBRARY_PATH); fi
-"${browser_env[@]}" bun "$here/click-test.ts" --origin http://localhost:18797 --cwd "$root/work" --agent-home "$root/agent-home" --out .artifacts/chat-scroll-click-test "$@"
+"${browser_env[@]}" bun "$here/click-test.ts" --origin http://localhost:18797 --cwd "$root/work" --agent-home "$root/agent-home" ${CLICK_TEST_PROJECTS:+--project "$CLICK_TEST_PROJECTS"} --out .artifacts/chat-scroll-click-test "$@"

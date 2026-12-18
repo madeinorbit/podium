@@ -104,7 +104,8 @@ const SAMPLER = () => {
       capture: true,
       passive: true,
     })
-  const scroller = () => document.querySelector<HTMLElement>('[data-feed-scroller]')
+  const scroller = () =>
+    document.querySelector<HTMLElement>('[data-feed-scroller], [data-testid="transcript-scroller"]')
   const tick = () => {
     const s = scroller()
     if (s) {
@@ -151,7 +152,7 @@ interface Driver {
   touch: 'cdp' | 'scripted' | null
 }
 async function feedBox(page: Page) {
-  const box = await page.locator('[data-feed-scroller]').first().boundingBox()
+  const box = await page.locator(SCROLLER).first().boundingBox()
   if (!box) throw new Error('no feed scroller')
   return box
 }
@@ -196,7 +197,9 @@ async function scroll(d: Driver, dy: number, durationMs: number, fling = false) 
     for (let step = 0; step < steps; step += 1) {
       await d.page.evaluate((by) => {
         ;(window as any).__click.inputAt = performance.now()
-        document.querySelector<HTMLElement>('[data-feed-scroller]')?.scrollBy(0, by)
+        document
+          .querySelector<HTMLElement>('[data-feed-scroller], [data-testid="transcript-scroller"]')
+          ?.scrollBy(0, by)
       }, dy / steps)
       await sleep(16)
     }
@@ -210,10 +213,17 @@ async function scroll(d: Driver, dy: number, durationMs: number, fling = false) 
   }
 }
 const scrollTop = (page: Page) =>
-  page.evaluate(() => document.querySelector<HTMLElement>('[data-feed-scroller]')?.scrollTop ?? -1)
+  page.evaluate(
+    () =>
+      document.querySelector<HTMLElement>(
+        '[data-feed-scroller], [data-testid="transcript-scroller"]',
+      )?.scrollTop ?? -1,
+  )
 const atTail = (page: Page) =>
   page.evaluate(() => {
-    const s = document.querySelector<HTMLElement>('[data-feed-scroller]')
+    const s = document.querySelector<HTMLElement>(
+      '[data-feed-scroller], [data-testid="transcript-scroller"]',
+    )
     return s ? s.scrollHeight - s.scrollTop - s.clientHeight <= 2 : false
   })
 const setStep = (page: Page, step: string) =>
@@ -231,9 +241,15 @@ async function agentSaw(text: string, ms: number) {
   return false
 }
 // --- one project ------------------------------------------------------------------
+/** The transcript scroller: the web app's feed, or phone web's transcript. */
+const SCROLLER = '[data-feed-scroller], [data-testid="transcript-scroller"]'
+const ROWS =
+  '[data-feed-scroller] [data-row-key], [data-testid="transcript-scroller"] [data-row-key]'
+/** Phone projects open phone web (the apps/mobile export at /mobile). */
+const phoneWeb = (project: string) => project !== 'chromium-desktop'
 /** A headed Claude session opens on its terminal: switch the pane to Chat. */
 async function openChat(page: Page) {
-  const rows = page.locator('[data-feed-scroller] [data-row-key]').first()
+  const rows = page.locator(ROWS).first()
   const chat = page.locator('[data-testid="mode-chat"]:visible').first()
   await Promise.race([rows.waitFor({ timeout: 60_000 }), chat.waitFor({ timeout: 60_000 })])
   if (!(await rows.isVisible()) && (await chat.isVisible())) await chat.click()
@@ -264,7 +280,9 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
       `${project} ${name}: jump ${Math.round(state.worstJump.px)} px, blank ${state.blankWorst}, tail ${state.tailMax}`,
     )
   }
-  const workspace = `${origin}/workspace?wt=${encodeURIComponent(cwd)}&pane=${sessionId}`
+  const workspace = phoneWeb(project)
+    ? `${origin}/mobile/session/${sessionId}`
+    : `${origin}/workspace?wt=${encodeURIComponent(cwd)}&pane=${sessionId}`
   await page.goto(workspace, { waitUntil: 'domcontentloaded' })
   await openChat(page)
   await sleep(3000)
@@ -281,7 +299,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await snap('page up to the start', {
     seconds: Math.round((Date.now() - started) / 1000),
     reachedStart: stillAtTop >= 4,
-    rowsLoaded: await page.locator('[data-feed-scroller] [data-row-key]').count(),
+    rowsLoaded: await page.locator(ROWS).count(),
   })
 
   await setStep(page, 'fling')
@@ -292,7 +310,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await setStep(page, 'return to the tail')
   const back = Date.now()
   if (spec.touch === null) {
-    await page.locator('[data-feed-scroller]').first().focus()
+    await page.locator(SCROLLER).first().focus()
     await page.keyboard.press('End')
     await sleep(1500)
   }
@@ -309,7 +327,10 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   const composer = page.locator('textarea:visible').last()
   await composer.click()
   await composer.fill(`Click test prompt from ${project}`)
-  await page.keyboard.press('Enter')
+  // Phone web's composer takes Enter as a newline; it sends with its button.
+  if (phoneWeb(project))
+    await page.getByRole('button', { name: 'Send', exact: true }).last().click()
+  else await page.keyboard.press('Enter')
   await sleep(1500)
   await snap('send while scrolled up', { atTail: await atTail(page) })
 
@@ -339,7 +360,9 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await sleep(1000)
   const before = await scrollTop(page)
   const readerBefore = await page.evaluate(() => (window as any).__click.reader?.key ?? null)
-  await page.goto(`${origin}/workspace`, { waitUntil: 'domcontentloaded' })
+  await page.goto(phoneWeb(project) ? `${origin}/mobile` : `${origin}/workspace`, {
+    waitUntil: 'domcontentloaded',
+  })
   await sleep(2000)
   await page.goBack({ waitUntil: 'domcontentloaded' })
   await openChat(page)
