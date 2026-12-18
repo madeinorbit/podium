@@ -1966,6 +1966,11 @@ exec "$CANARY_REAL_CLI" "$@"
           () => specs.every((spec) => daemonReady(spec, sourceUrl)),
           `${label} source target and observer daemon readiness`,
         )
+        // What the source's row says about the target's services when the move starts: the
+        // package carries it, and the new server tells the target's supervisor from it.
+        const preMoveTargetRow = (await sourceApi.machines.list.query()).find(
+          (row) => row.id === targetId,
+        )?.serviceAssignment
         const started = await sourceApi.machines.moveServer.mutate({
           targetMachineId: targetId,
           publicUrl,
@@ -2092,7 +2097,10 @@ exec "$CANARY_REAL_CLI" "$@"
             agentExecution: true,
           })
           // Moving the server preserves the target's existing agent assignment.
-          expect(read(target, 'machine.json').supervisor.assignment).toEqual({
+          expect(
+            read(target, 'machine.json').supervisor.assignment,
+            `target assignment; source row before the move ${JSON.stringify(preMoveTargetRow)}, target row now ${JSON.stringify((await targetApi.machines.list.query()).find((row) => row.id === targetId)?.serviceAssignment)}`,
+          ).toEqual({
             server: true,
             agentExecution: true,
           })
