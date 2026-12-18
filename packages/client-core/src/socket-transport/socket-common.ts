@@ -130,9 +130,44 @@ export function reconnectDelayMs(
   return Math.max(0, retryNotBefore - Date.now()) || jitteredReconnectMs(base)
 }
 
-/** The backoff step after `base`. */
-export function nextReconnectBase(base: number): number {
-  return Math.min(base * 2, RECONNECT_MAX_MS)
+/**
+ * A dropped link can recover without a browser online event. After a working
+ * connection, keep six more retries within 375–749 ms (about four seconds of
+ * coverage including the first retry). Only inbound traffic renews the budget.
+ * A server close or a longer outage returns to ordinary exponential backoff.
+ */
+export class ReconnectBackoff {
+  private base = RECONNECT_MIN_MS
+  private quickRetries = 0
+
+  reset(): void {
+    this.base = RECONNECT_MIN_MS
+    this.quickRetries = 0
+  }
+
+  established(): void {
+    this.base = RECONNECT_MIN_MS
+    this.quickRetries = 6
+  }
+
+  endQuickRetries(): void {
+    this.quickRetries = 0
+  }
+
+  takeBase(cause?: SocketCloseCause): number {
+    const lostLink =
+      cause?.cause === 'heartbeat-timeout' ||
+      (cause?.cause === 'close-event' && cause.code === 1006)
+    const current = this.base
+    if (lostLink && this.quickRetries > 0) {
+      this.quickRetries -= 1
+      this.base = 750
+    } else {
+      this.quickRetries = 0
+      this.base = Math.min(current * 2, RECONNECT_MAX_MS)
+    }
+    return current
+  }
 }
 
 export const interactionNow = (): number =>

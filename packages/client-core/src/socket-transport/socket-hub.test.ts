@@ -1631,6 +1631,24 @@ describe('SocketHub reconnect jitter and connectNow', () => {
     expect(base).toBe(8_000)
   })
 
+  it('retries a lost working link promptly, then backs off even if each dial opens', () => {
+    vi.useFakeTimers()
+    const spy = vi.spyOn(globalThis, 'setTimeout')
+    const { sockets, hub } = multiSetup()
+    hub.connect()
+    sockets[0]?.open()
+    sockets[0]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0' })
+
+    for (const base of [500, 750, 750, 750, 750, 750, 750, 1500, 3000, 6000, 10_000]) {
+      const delay = scheduledDelay(spy, () => sockets.at(-1)?.onclose?.({ code: 1006 }))
+      expect(delay).toBeGreaterThanOrEqual(base / 2)
+      expect(delay).toBeLessThan(base)
+      vi.advanceTimersByTime(delay)
+      sockets.at(-1)?.open()
+    }
+    hub.dispose()
+  })
+
   it('resets the backoff on the first inbound message of a connection', () => {
     vi.useFakeTimers()
     const spy = vi.spyOn(globalThis, 'setTimeout')

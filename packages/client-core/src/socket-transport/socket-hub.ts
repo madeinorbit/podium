@@ -77,8 +77,8 @@ import {
   HEARTBEAT_TIMEOUT_MS,
   helloViewport,
   interactionNow,
-  nextReconnectBase,
   RECONNECT_MIN_MS,
+  ReconnectBackoff,
   reconnectDelayMs,
   type SocketCloseCause,
   type WebSocketLike,
@@ -504,7 +504,7 @@ export class SocketHub {
    */
   private disposed = false
   private everConnected = false
-  private reconnectDelay = RECONNECT_MIN_MS
+  private readonly backoff = new ReconnectBackoff()
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   /** The directory ask in flight, by generation; a newer one or a teardown drops its answer. */
   private resolving: number | undefined
@@ -746,6 +746,8 @@ export class SocketHub {
       ...(answer.status === undefined ? {} : { status: answer.status }),
       ...(answer.error ? { error: answer.error } : {}),
     })
+    // A real HTTP refusal can also map to 1006. The path is up in that case.
+    if (answer.status !== undefined) this.backoff.endQuickRetries()
     if (answer.retryAfterMs !== undefined)
       this.retryNotBefore = Math.max(this.retryNotBefore, Date.now() + answer.retryAfterMs)
     // A server without the directory is named on the condition (`server-too-old`), never as a
@@ -935,7 +937,7 @@ export class SocketHub {
         this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
       if (this.workspaceClose === 'server-too-old')
         this.retryNotBefore = Date.now() + SERVER_TOO_OLD_RETRY_MS
-      if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+      if (this.workspaceClose === 'redial-now') this.backoff.reset()
       if (this.opts.resolveLive) this.planLiveRedial(cause)
     }
     this.notifyConnections()
@@ -976,9 +978,6 @@ export class SocketHub {
     )
     this.avoidSlot = plan.avoid
     this.liveWait = plan.wait === 'backoff' ? undefined : plan.wait
-    // 4503 `workspace_loading` is the ordinary backoff, not the moved redial.
-    if (plan.wait === 'backoff' && this.workspaceClose === 'redial-now')
-      this.reconnectDelay = Math.max(this.reconnectDelay, RECONNECT_MIN_MS)
   }
 
   /** Arms the next attempt and returns the delay it will fire after (the
@@ -986,7 +985,7 @@ export class SocketHub {
    *  path, including a force-close that lands on top of a scheduled retry). */
   private scheduleReconnect(cause?: SocketCloseCause): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
-    const base = this.reconnectDelay
+    const base = this.backoff.takeBase(cause)
     const liveWait = this.liveWait
     this.liveWait = undefined
     const jittered =
@@ -1003,7 +1002,6 @@ export class SocketHub {
       log.debug('reconnecting', { afterMs: jittered })
       this.dialWhenAllowed()
     }, jittered)
-    this.reconnectDelay = nextReconnectBase(base)
     return jittered
   }
 
@@ -1035,7 +1033,7 @@ export class SocketHub {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
     }
-    this.reconnectDelay = RECONNECT_MIN_MS
+    this.backoff.reset()
     this.dialWhenAllowed()
   }
 
@@ -1119,7 +1117,7 @@ export class SocketHub {
       // drops — an auth bounce, a half-deployed proxy — would otherwise reset the
       // delay on every cycle and hammer it at 500ms forever. One inbound frame is
       // the cheapest evidence that the thing on the other end actually serves.
-      this.reconnectDelay = RECONNECT_MIN_MS
+      this.backoff.established()
     }
     if (this.heartbeatDeadline === undefined) return
     clearTimeout(this.heartbeatDeadline)

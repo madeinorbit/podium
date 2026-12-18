@@ -267,6 +267,33 @@ describe('the client app asks the live directory before every dial', () => {
     hub.dispose()
   })
 
+  it('honors a directory cooldown and resumes exponential backoff after a link loss', async () => {
+    const { hub, sockets, asks } = setup([
+      { ok: true, target: target('m1', 1) },
+      { ok: false, refusal: 'unavailable', status: 503, retryAfterMs: 5000 },
+      { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
+      { ok: true, target: target('m1', 2) },
+    ])
+    hub.connect()
+    await settle()
+    sockets[0]?.open()
+    sockets[0]?.onmessage?.({
+      data: JSON.stringify({ type: 'welcome', kindTokens: {}, clientId: 'c0' }),
+    })
+    sockets[0]?.end(1006)
+    await vi.advanceTimersToNextTimerAsync()
+    expect(asks).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(asks).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(asks).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(749)
+    expect(asks).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(751)
+    expect(sockets).toHaveLength(2)
+    hub.dispose()
+  })
+
   it('an answer that arrives after a suspend opens nothing', async () => {
     let answer: (value: LiveResolution) => void = () => {}
     const sockets: FakeSocket[] = []

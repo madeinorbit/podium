@@ -41,8 +41,8 @@ import {
   HEARTBEAT_TIMEOUT_MS,
   helloViewport,
   interactionNow,
-  nextReconnectBase,
   RECONNECT_MIN_MS,
+  ReconnectBackoff,
   reconnectDelayMs,
   type SocketCloseCause,
   type WebSocketLike,
@@ -261,7 +261,7 @@ export class FeedSocket {
   /** Disposed, as opposed to suspended: only a suspend is undone by {@link connectNow}. */
   private disposed = false
   private everConnected = false
-  private reconnectDelay = RECONNECT_MIN_MS
+  private readonly backoff = new ReconnectBackoff()
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private pendingRetryMs = RECONNECT_MIN_MS
   private workspaceClose: WorkspaceClose | undefined
@@ -436,7 +436,7 @@ export class FeedSocket {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
     }
-    this.reconnectDelay = RECONNECT_MIN_MS
+    this.backoff.reset()
     this.connect()
   }
 
@@ -492,7 +492,7 @@ export class FeedSocket {
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
       if (this.workspaceClose === 'rate-limited')
         this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
-      if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+      if (this.workspaceClose === 'redial-now') this.backoff.reset()
     }
     this.setWelcomed(false)
     if (this.intentionalClose) return
@@ -509,7 +509,7 @@ export class FeedSocket {
   private scheduleReconnect(cause?: SocketCloseCause): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
     const jittered = reconnectDelayMs(
-      this.reconnectDelay,
+      this.backoff.takeBase(cause),
       this.retryNotBefore,
       cause,
       this.opts.random,
@@ -520,7 +520,6 @@ export class FeedSocket {
       log.debug('feed socket reconnecting', { afterMs: jittered })
       this.connect()
     }, jittered)
-    this.reconnectDelay = nextReconnectBase(this.reconnectDelay)
     return jittered
   }
 
@@ -555,7 +554,7 @@ export class FeedSocket {
       this.sawTraffic = true
       // THE BACKOFF RESETS HERE, not on TCP open: a server that accepts and then
       // drops would otherwise be hammered at the shortest delay forever.
-      this.reconnectDelay = RECONNECT_MIN_MS
+      this.backoff.established()
     }
     if (this.heartbeatDeadline === undefined) return
     clearTimeout(this.heartbeatDeadline)

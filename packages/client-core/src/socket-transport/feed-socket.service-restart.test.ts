@@ -57,6 +57,20 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('retries a dropped working feed quickly even when subsequent dials fail', () => {
+  const { feed, sockets } = setup(Math.random)
+  feed.connect()
+  sockets[0]?.onopen?.({})
+  sockets[0]?.onmessage?.({ data: JSON.stringify({ type: 'welcome', kindTokens: {} }) })
+  for (const limit of [500, 750, 750]) {
+    const before = sockets.length
+    sockets.at(-1)?.closedByServer(1006, '')
+    vi.advanceTimersByTime(limit)
+    expect(sockets).toHaveLength(before + 1)
+  }
+  feed.dispose()
+})
+
 describe('a feed socket closed with 1012 (service restart)', () => {
   it('redials after the random share of 2 s the injected source draws', async () => {
     const random = vi.fn(() => 0.75)
