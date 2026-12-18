@@ -192,6 +192,7 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     // WHO named the session (#490): always projected; null = nobody named it.
     nameSource: null,
     archived: false,
+    hasTranscript: false,
     workState: null,
     status: 'starting',
     exitCode: null,
