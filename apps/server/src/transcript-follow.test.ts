@@ -365,9 +365,26 @@ describe('a session not in memory (acceptance 3, 4)', () => {
   async function parked(w: World): Promise<SessionId> {
     const sessionId = await w.runningSession()
     await w.send(sessionId, itemEvent(item('p1', 'stored while running')))
+    await w.registry.gateway.routeDaemonFrame(w.machineId, {
+      type: 'agentExit',
+      sessionId,
+      code: 0,
+    })
     expect((await w.registry.live.sessions.hibernateSession({ sessionId })).ok).toBe(true)
     w.registry.live.sessions.residency.sweep()
     expect(w.registry.live.sessions.sessions.has(sessionId)).toBe(false)
+    return sessionId
+  }
+
+  /** A running session this process does not hold, as on a process that has not loaded it. */
+  async function runningOutOfMemory(w: World): Promise<SessionId> {
+    const sessionId = await w.runningSession()
+    await w.send(sessionId, itemEvent(item('r1', 'stored while running')))
+    const sessions = w.registry.live.sessions
+    const session = sessions.sessions.get(sessionId)
+    if (!session) throw new Error('the running session is not resident')
+    sessions.repository.evictResident(session)
+    expect(sessions.sessions.has(sessionId)).toBe(false)
     return sessionId
   }
 
@@ -438,8 +455,10 @@ describe('a session not in memory (acceptance 3, 4)', () => {
 
   it('a followed session not in memory shows text being written; the machine is asked for fine detail once', async () => {
     const w = await world()
-    const sessionId = await parked(w)
-    const acquire = vi.spyOn(w.registry.live.sessions.residency, 'acquire')
+    const sessionId = await runningOutOfMemory(w)
+    const sessions = w.registry.live.sessions
+    const acquire = vi.spyOn(sessions.residency, 'acquire')
+    const ensure = vi.spyOn(sessions.residency, 'ensure')
     const watches = () =>
       w.toDaemon.filter((frame) => frame.type === 'runtimeWatch' && frame.sessionId === sessionId)
     const first = w.client()
@@ -449,6 +468,11 @@ describe('a session not in memory (acceptance 3, 4)', () => {
     await vi.waitFor(() =>
       expect(watches()).toEqual([{ type: 'runtimeWatch', sessionId, level: 'fine' }]),
     )
+    // Following loaded nothing. (The gate loads the session for the turn's events below: storing
+    // events is its work, not the follow's.)
+    expect(acquire).not.toHaveBeenCalled()
+    expect(ensure).not.toHaveBeenCalled()
+    expect(sessions.sessions.has(sessionId)).toBe(false)
     // The turn's text as it is written: fine events, live only.
     const envelope = () => {
       cursorSeq += 1
@@ -480,8 +504,6 @@ describe('a session not in memory (acceptance 3, 4)', () => {
       { timeout: 3_000 },
     )
     expect(watches()).toHaveLength(1)
-    expect(acquire).not.toHaveBeenCalledWith(sessionId, expect.stringContaining('client'))
-    expect(w.registry.live.sessions.sessions.has(sessionId)).toBe(false)
     // The last follower leaves: coarse again.
     first.close()
     second.close()
