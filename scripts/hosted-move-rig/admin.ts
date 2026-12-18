@@ -7,9 +7,12 @@
  *     invite <email> <name> <password>        invite a member and accept the invitation as them
  *     login [<email> <password>]              print a sign-in cookie (the first admin without args)
  *     machines                                the workspace's machines and whether each is online
+ *     wait-machines <n>                       wait until n machines are online
+ *     setup                                   first-run setup (RIG_PASSWORD, RIG_PUBLIC_URL)
  *
  * RIG_SERVER (default http://127.0.0.1:18787). Prints JSON on stdout.
  */
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../apps/server/src/router'
 
@@ -31,7 +34,12 @@ export async function login(email?: string, password = process.env.RIG_PASSWORD)
 
 export function trpc(cookie: string) {
   return createTRPCClient<AppRouter>({
-    links: [httpBatchLink({ url: `${server}/trpc`, headers: { cookie } })],
+    links: [
+      httpBatchLink({
+        url: `${server}/trpc`,
+        headers: { ...TRPC_REQUEST_HEADERS, ...(cookie ? { cookie } : {}) },
+      }),
+    ],
   })
 }
 
@@ -71,6 +79,31 @@ if (import.meta.main) {
       displayName: name,
     })
     console.log(JSON.stringify({ memberId: made.invite.memberId, email }))
+  } else if (command === 'setup') {
+    const password = process.env.RIG_PASSWORD
+    const publicUrl = process.env.RIG_PUBLIC_URL
+    if (!password || !publicUrl) throw new Error('setup needs RIG_PASSWORD and RIG_PUBLIC_URL')
+    // biome-ignore lint/suspicious/noExplicitAny: the first-run call, as the setup screen makes it
+    await (trpc('').setup as any).complete.mutate({ publicUrl, password })
+    console.log(JSON.stringify({ setup: 'complete', publicUrl }))
+  } else if (command === 'wait-machines') {
+    const want = Number(args[0] ?? 3)
+    const cookie = await login()
+    const deadline = Date.now() + 180_000
+    for (;;) {
+      // biome-ignore lint/suspicious/noExplicitAny: read loosely
+      const rows = (await (trpc(cookie).machines as any).list.query()) as any[]
+      const online = rows.filter((m) => m.online === true || m.connected === true)
+      if (online.length >= want) {
+        console.log(JSON.stringify(online.map((m) => ({ id: m.id, name: m.name }))))
+        break
+      }
+      if (Date.now() > deadline) {
+        console.error(JSON.stringify(rows))
+        throw new Error(`${online.length} of ${want} machines online after 180 s`)
+      }
+      await Bun.sleep(2000)
+    }
   } else if (command === 'machines') {
     // biome-ignore lint/suspicious/noExplicitAny: read loosely; the rig prints what it gets
     const rows = (await (trpc(await login()).machines as any).list.query()) as any[]

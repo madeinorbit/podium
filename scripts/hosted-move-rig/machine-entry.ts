@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configPath, saveConfig } from '@podium/runtime/config'
-import { applyLocalSetupDefault } from '@podium/runtime/setup'
+import { applyMode } from '@podium/runtime/setup'
 import { FAKE_CLAUDE_SOURCE } from '../../tests/e2e/delivery/fake-claude'
 
 const role = process.argv[2]
@@ -48,10 +48,9 @@ if (!existsSync(join(work, '.git'))) {
   ])
 }
 
-// The server's own machine enrolls as a local install does (its setup enrollment, approved
-// by the server at its first boot); applied again on every start, it changes nothing once made.
-if (role === 'source') {
-  if (applyLocalSetupDefault() === 'blocked') throw new Error('the source could not be set up')
+// The server's own machine is enrolled by the first-run setup (`admin.ts setup`), as a person's is.
+if (!existsSync(configPath()) && role === 'source') {
+  applyMode({ mode: 'all-in-one' })
 } else if (!existsSync(configPath())) {
   const serverUrl = process.env.RIG_SERVER_URL
   const pairCode = process.env.RIG_PAIR_CODE

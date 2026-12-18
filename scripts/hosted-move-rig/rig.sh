@@ -98,16 +98,24 @@ case "${1:-}" in
   up)
     if ! docker inspect source >/dev/null 2>&1; then
       machine_run source source -p "0.0.0.0:$PORT:$PORT" -e PODIUM_HOST=0.0.0.0 -e PODIUM_PORT=$PORT \
-        -e PODIUM_WEB_DIR="$CHECKOUT/apps/web/dist" -e PODIUM_PASSWORD="$(password)"
+        -e PODIUM_WEB_DIR="$CHECKOUT/apps/web/dist"
     else
       docker start source >/dev/null
     fi
     wait_health
+    # First run: the setup a person completes on the first screen (password and public address),
+    # which also enrolls the server's own machine.
+    if [ ! -f "$RIG_DIR/source/.rig-setup" ]; then
+      docker exec -e RIG_PASSWORD="$(password)" -e RIG_PUBLIC_URL="${RIG_PUBLIC_URL:-http://$(hostname -I | awk '{print $1}'):$PORT}" source \
+        bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/admin.ts" setup || die "setup failed"
+      touch "$RIG_DIR/source/.rig-setup"
+    fi
     for name in laptop buildbox; do
       if docker inspect "$name" >/dev/null 2>&1; then docker start "$name" >/dev/null; continue; fi
       code=$(pair_code) || die "no pairing code"
       machine_run "$name" daemon -e RIG_SERVER_URL="ws://source:$PORT" -e RIG_PAIR_CODE="$code"
     done
+    admin wait-machines 3 || die "the three machines did not come online"
     log "up"
     ;;
   stop) docker stop -t 10 "${2:?name}" >/dev/null; log "stopped $2" ;;
