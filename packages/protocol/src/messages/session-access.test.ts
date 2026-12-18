@@ -34,8 +34,8 @@ function armsOf(options: readonly { shape: unknown }[]): { type: string; keys: s
   })
 }
 
-/** A key that holds a secret: an access or the vault's data key. */
-const SECRET_KEYS = ['access', 'vaultDataKey']
+/** A key that holds a secret: an access, a vault data key or an upload token. */
+const SECRET_KEYS = ['access', 'vaultDataKey', 'token']
 /**
  * The generic machine query frames: their body is a secret when the kind is (`login.export`,
  * `login.install`, POD-8027), which no key of the frame's shape shows.
@@ -107,7 +107,7 @@ describe('messages that carry access', () => {
     expect(carriesAccess('not-a-type')).toBe(false)
   })
 
-  it('the never-logged list is exactly the control types whose shape has access or a vault key, and the machine query', () => {
+  it('the never-logged list is exactly the control types whose shape has access, a vault key or token, and the machine query', () => {
     const withSecret = [
       ...controlArms()
         .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))
@@ -118,7 +118,7 @@ describe('messages that carry access', () => {
     // material since POD-7758, not the spawn frame).
     expect(withSecret).toContain('sessionStartMaterial')
     expect(withSecret).not.toContain('spawn')
-    expect(withSecret).toContain('serverTransferPromoteRequest')
+    expect(withSecret).toContain('serverTransferValidateRequest')
     expect(controlArms().map((arm) => arm.type)).toContain(QUERY_CONTROL_FRAME)
     expect([...SECRET_CARRYING_CONTROL_TYPES].sort()).toEqual(withSecret)
     for (const type of withSecret) expect(carriesSecret(type)).toBe(true)

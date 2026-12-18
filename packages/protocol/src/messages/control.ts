@@ -156,8 +156,8 @@ export function carriesAccess(type: string): boolean {
 
 /**
  * EVERY FRAME THAT CAN CARRY A SECRET, `access` or not (credential management
- * §7 and §8): the access carriers, the server-transfer promote frame, whose
- * `vaultDataKey` is the vault's data key, and the machine query, whose `request`
+ * §7 and §8): the access carriers, the server-transfer validate frame, whose
+ * vault keys carry the workspace and install data keys, and the machine query, whose `request`
  * holds a harness's login file when its kind is `login.install` (a secret kind,
  * POD-8027). Such a frame is named by its type only in a log, a trace or a
  * dropped-frame warning. Pinned against the union's shapes by
@@ -166,7 +166,7 @@ export function carriesAccess(type: string): boolean {
  */
 export const SECRET_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
   ...ACCESS_CARRYING_CONTROL_TYPES,
-  'serverTransferPromoteRequest',
+  'serverTransferValidateRequest',
   'machineQuery',
   // The upload route's bearer token (POD-9060).
   'machineUploadToken',

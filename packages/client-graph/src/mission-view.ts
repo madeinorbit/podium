@@ -50,6 +50,7 @@ import type { IssueModel, MachineModel, ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
 import type { SeatRelation } from './session-seats'
 import { holdingCheckFor } from './shared/holding-relations'
+import { sameIssueStatus } from './shared/predicates'
 import { createRowOverlay } from './shared/overlay-row'
 import { SCHEMA } from './shared/schema'
 import { displayRefOf } from './views'
@@ -731,10 +732,7 @@ export class MissionDeckIssueModel implements FlightDeckRow {
     return this.canonical.ownDisplayRef
   }
   /** What the status glyph reads. */
-  @lazy({
-    equals: (a, b) =>
-      a === b || (!!a && !!b && a.stage === b.stage && a.closedReason === b.closedReason),
-  })
+  @lazy({ equals: sameIssueStatus })
   private get ownStatus(): {
     stage: IssueNavigationModel['stage']
     closedReason: IssueNavigationModel['closedReason']
