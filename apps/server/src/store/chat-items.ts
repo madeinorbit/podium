@@ -39,7 +39,7 @@
 import { type BlobStore, blobKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
-import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, lt, type SQL, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { chatPackSha256, decodeChatPack, readAll } from './chat-pack-file'
 import {
