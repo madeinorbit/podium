@@ -557,6 +557,19 @@ it('an authority message update crosses the real replica boundary and reaches ev
     const card = noticeInteractions(pool, 'seat').cards[0]!
     expect(card.detail).toBe('Read: updated permission')
     expect('interaction' in card && card.interaction).toBe(sharedAsk)
+    const beforeAnswer = authority.head()
+    authority.append({
+      entity: 'pendingInteraction',
+      entityId: askRowId,
+      op: 'upsert',
+      payload: { ...ask, status: 'answered', deliveredVia: 'ordered' },
+    })
+    await replica.receive(authority.frameFor(principal, beforeAnswer))
+    await replica.settled()
+    await settle()
+    expect(chatInteractions(pool, 'seat')).toMatchObject({ blocked: true, question: undefined })
+    expect(card.actions).toEqual([])
+    expect(card.note).toBe('Answer sent.')
     const beforeRemove = authority.head()
     authority.append({ entity: 'message', entityId: rowId, op: 'remove' })
     authority.append({ entity: 'pendingInteraction', entityId: askRowId, op: 'remove' })

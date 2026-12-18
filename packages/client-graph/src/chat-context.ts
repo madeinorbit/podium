@@ -22,6 +22,7 @@ import { omitGone } from './lookup'
 import { machineFacts } from './machine-facts'
 import type { MessageModel } from './message-models'
 import type { SessionModel } from './models'
+import { isAnswerSent } from './notice-card'
 import type { MobxPool } from './pool'
 
 import type { Loaded } from './worklist/rollup'
@@ -113,19 +114,21 @@ export function chatMentionMatches(
 }
 export function chatInteractions(pool: MobxPool, sessionId: string) {
   const membership = omitGone(pool.row('noticeSession', sessionId))
-  const rows: PendingInteractionWire[] = []
+  let blocked = false
+  let question: Extract<PendingInteractionWire, { kind: 'question' }> | undefined
   let pending = loading(membership) ? 1 : 0
   if (membership && !loading(membership))
     for (const id of membership.interactions) {
       const row = omitGone(pool.model('pendingInteraction', id))
       if (loading(row)) pending++
-      else if (row?.sessionId === sessionId && row.status === 'asked') rows.push(row)
+      else if (row?.sessionId === sessionId) {
+        // Keep the bar mounted for the delivery receipt, without letting an
+        // answer already on its way drive the transcript's question controls.
+        if (row.status === 'asked' || isAnswerSent(row)) blocked = true
+        if (row.status === 'asked' && row.kind === 'question') question ??= row
+      }
     }
-  return {
-    blocked: rows.length > 0,
-    question: rows.find((row) => row.kind === 'question'),
-    pending,
-  }
+  return { blocked, question, pending }
 }
 export function chatRecords(pool: MobxPool, sessionId: string) {
   const membership = omitGone(pool.row('noticeSession', sessionId))

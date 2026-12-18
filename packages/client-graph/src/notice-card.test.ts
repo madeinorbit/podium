@@ -107,6 +107,70 @@ describe.each([
   }
 })
 
+describe.each([
+  { name: 'pool', project: graphCard },
+  { name: 'client-core', project: coreCard },
+])('$name MCP confirmations', ({ project }) => {
+  const request = (requestedSchema: Record<string, unknown>): PendingInteractionWire => ({
+    id: 'codex-test:0',
+    sessionId: asSessionId('session-1'),
+    kind: 'elicitation',
+    status: 'asked',
+    source: 'protocol',
+    answerable: 'structured',
+    askedAt: '2026-10-25T12:00:00Z',
+    fingerprint: 'runtime:codex-test:0',
+    payload: {
+      v: 1,
+      message: 'Allow Computer Use to use "Finder"?',
+      serverName: 'cua_repl',
+      requestedSchema,
+    },
+  })
+
+  it('lets the user confirm an explicit empty form without assuming a grant duration', () => {
+    const card = project(request({ type: 'object', properties: {} }))
+    expect(card.surface).toBe('aggregate')
+    expect(card.title).toContain('cua_repl')
+    expect(card.detail).toBe('Allow Computer Use to use "Finder"?')
+    expect(card.note).toBeUndefined()
+    expect(card.actions.map(({ label, answer }) => ({ label, answer }))).toEqual([
+      { label: 'Allow', answer: { kind: 'elicitation', action: 'accept', content: {} } },
+      { label: 'Decline', answer: { kind: 'elicitation', action: 'decline' } },
+    ])
+  })
+
+  it.each([
+    {},
+    { type: 'object' },
+    { type: 'object', properties: null },
+    { type: 'object', properties: [] },
+    { type: 'object', properties: { reason: { type: 'string' } } },
+    { type: 'object', properties: {}, required: ['name'] },
+    { type: 'object', properties: {}, minProperties: 1 },
+    { type: 'object', properties: {}, oneOf: [{ required: ['name'] }] },
+  ])('never approves a missing, malformed or nonempty form %j', (schema) => {
+    const card = project(request(schema))
+    expect(card.actions.map((action) => action.id)).toEqual(['decline'])
+    expect(card.note).toContain('form')
+  })
+
+  it('requires a visible prompt before granting access', () => {
+    const row = request({ type: 'object', properties: {} })
+    if (row.kind !== 'elicitation') throw new Error('Expected an elicitation')
+    const card = project({ ...row, payload: { ...row.payload, message: '  ' } })
+    expect(card.actions.some((action) => action.id === 'accept')).toBe(false)
+  })
+
+  it('requires a structured answer channel', () => {
+    const card = project({
+      ...request({ type: 'object', properties: {} }),
+      answerable: 'keystroke-emulated',
+    })
+    expect(card.actions.some((action) => action.id === 'accept')).toBe(false)
+  })
+})
+
 describe('an answer on its way (POD-8064)', () => {
   const asked: PendingInteractionWire = {
     id: 'per_1',

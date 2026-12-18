@@ -1,4 +1,8 @@
-import type { MessageNotice, PendingInteractionCard } from '@podium/client-core/values'
+import {
+  comparePendingInteractions,
+  type MessageNotice,
+  type PendingInteractionCard,
+} from '@podium/client-core/values'
 import { companion, lazy } from '@podium/mobx-helpers'
 import { deadLetterDeliveryLine, isMessageRecordAttention } from '@podium/model'
 import { machinePathBasename } from '@podium/model/browser'
@@ -65,6 +69,9 @@ export class NoticeInteraction implements PendingInteractionCard {
   }
   get sessionId() {
     return this.interaction.sessionId
+  }
+  get confirmationAt() {
+    return this.card.confirmationAt
   }
   get kind() {
     return this.interaction.kind
@@ -169,11 +176,8 @@ export function noticeInteractions(pool: MobxPool, sessionId: string) {
       // An open ask, or an answer on its way to the machine (POD-8064).
       else if (row?.status === 'asked' || (row !== undefined && isAnswerSent(row))) rows.push(row)
     }
-  // Notice cards previously started in ID order; keep that timestamp tie rule
-
-  rows.sort((a, b) =>
-    a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-  )
+  // Keep the existing ID tie-breaker for equal timestamps.
+  rows.sort((a, b) => comparePendingInteractions(a, b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const cards: PendingInteractionCard[] = rows.map((row) => noticeCompanions(pool).interaction(row))
   return { cards, pending }
 }
