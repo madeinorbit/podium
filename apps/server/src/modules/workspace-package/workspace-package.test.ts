@@ -103,6 +103,8 @@ const FILES: Readonly<Record<string, Uint8Array>> = {
   'artifacts/.uploads/u1/0': new TextEncoder().encode('upload in progress'),
   'pending-uploads/p1': new Uint8Array(0),
   'machine-command-files/c1/out.txt': new TextEncoder().encode('command output'),
+  // A quiet session's packed conversation items (POD-9058).
+  'chat/s1/-3-0123456789abcdef': new Uint8Array([40, 181, 47, 253, 0, 1, 2, 3]),
   // Several parts long, not a multiple of the part size.
   'transcripts/m1/s1.jsonl': new Uint8Array(PART * 3 + 17).map((_, i) => (i * 7) % 251),
 }
@@ -257,6 +259,9 @@ describe('workspace package round trip', () => {
       expect(Number(cursor?.n)).toBe(0)
       // The jobs the rows imply are there, due now.
       expect(result.jobs['housekeeping.queued-messages-expiry']).toBeGreaterThan(0)
+      // A session with item rows has its pack job again (POD-9058); its packs came as rows and files.
+      expect(result.jobs['chat.pack']).toBeGreaterThan(0)
+      expect(again.manifest.files).toMatchObject({ 'chat-pack': { files: 1 } })
     })
   }
 
