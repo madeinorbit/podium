@@ -1,7 +1,8 @@
 /**
  * THE MACHINE ROLE'S HISTORY ANSWERS (POD-9060): a list page of a machine's sessions whose
  * history is not handled, each with its source and join; the wait while the store copy runs; an
- * upload token; and the result it records.
+ * upload token; and the result it records, as a ledger commit on a store whose change capture is
+ * attached (POD-9119: a bare transaction there is refused and the result rolled back).
  */
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { itemFingerprint } from '@podium/harness/driver'
@@ -14,12 +15,13 @@ import {
   type TranscriptItem,
 } from '@podium/model'
 import { type ChatPackRow, encodeChatPack } from '@podium/runtime/chat-pack'
-import { fixtureWriteScope } from '@podium/sync/testing'
+import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { chatPackKey } from '../../store/chat-pack-file'
 import { openTestStore } from '../../test-support/open-test-store'
+import { recordTestWriter } from '../../test-support/record-writer'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { storeSql } from '../../test-support/store-sql'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
@@ -39,7 +41,12 @@ async function fixture() {
   const store = await openTestStore(':memory:')
   stores.push(store)
   const files = new MemoryBlobStorage().forWorkspace(store.workspaceId as never)
-  const service = new ChatHistoryService({ store, files, now: () => NOW })
+  const service = new ChatHistoryService({
+    store,
+    files,
+    now: () => NOW,
+    writer: fixtureCommitWriter(),
+  })
   // The store copy of older items (POD-9054) is scheduled by its migration; here it has finished.
   await store.database.jobs.cancel(store.workspaceId, CHAT_COPY_RUNTIME_ITEMS.kind, '')
   return { store, files, service }
@@ -202,18 +209,54 @@ describe('chat history service', () => {
     expect(verified).toMatchObject({ ok: true, claims: { machineId: MACHINE } })
   })
 
-  it('records the result, and the session leaves the list', async () => {
-    const { store, service } = await fixture()
+  it('commits the result on a capturing store; the session record carries it and leaves the list', async () => {
+    const { store, files } = await fixture()
     const s = await session(store, 's', 1)
+    const later = await session(store, 'later', 2)
+    const elsewhere = await session(store, 'elsewhere', 3, { machineId: asMachineId('other') })
+    // From here every synced write is captured, and a commit that leaves its capture undrained is
+    // refused, as on a registry store in production.
+    const { writer, appended } = recordTestWriter(store, { kinds: ['session'] })
+    const service = new ChatHistoryService({ store, files, now: () => NOW, writer })
+
     const saved = await service.result(MACHINE, {
       type: 'chatHistoryResult',
       requestId: 'r',
       sessionId: s,
-      state: 'cannot-join',
+      state: 'done',
     })
     expect(saved).toEqual({ type: 'chatHistoryResultSaved', requestId: 'r', ok: true })
-    expect((await store.sessions.getSession(s))?.historyState).toBe('cannot-join')
+    expect((await store.sessions.getSession(s))?.historyState).toBe('done')
+    // The commit drained the row's capture into a session record change, which is what a synced
+    // reader (a client's feed) receives.
+    expect(appended).toEqual([
+      expect.objectContaining({
+        entity: 'session',
+        id: s,
+        op: 'upsert',
+        value: expect.objectContaining({ historyState: 'done' }),
+      }),
+    ])
     const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
-    expect(page.sessions).toEqual([])
+    expect(page.sessions.map((x) => x.sessionId)).toEqual([later])
+
+    // Another machine's session: nothing changes and nothing is appended.
+    const refused = await service.result(MACHINE, {
+      type: 'chatHistoryResult',
+      requestId: 'e',
+      sessionId: elsewhere,
+      state: 'none',
+    })
+    expect(refused).toEqual({ type: 'chatHistoryResultSaved', requestId: 'e', ok: true })
+    expect((await store.sessions.getSession(elsewhere))?.historyState).toBeUndefined()
+    expect(appended).toHaveLength(1)
+
+    // The same write in a bare transaction is refused on this store: the capture is live.
+    await expect(
+      store.transact(
+        async () => await store.chatHistory.setState(fixtureWriteScope(), later, MACHINE, 'none'),
+      ),
+    ).rejects.toThrow()
+    expect((await store.sessions.getSession(later))?.historyState).toBeUndefined()
   })
 })

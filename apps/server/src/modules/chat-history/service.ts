@@ -12,7 +12,10 @@
  *   While the copy of the event log's items (`chat.copy-runtime-items`, POD-9054) has not
  *   finished, no page is served: a history range numbered now could meet the rows it copies;
  * - what became of one session (`chatHistoryResult`), written to `sessions.history_state` once,
- *   only for a session of that machine.
+ *   only for a session of that machine. The column is part of the synced session record, so the
+ *   write is a ledger commit on the daemon's writer (`sessions.daemon`): the commit drains the
+ *   row's change capture and the session's new state reaches every client (POD-9119; a bare
+ *   transaction is refused with `UndrainedChangeCapture` once the store's change log is attached).
  */
 import type { BlobKey, BlobStore } from '@podium/blob-store'
 import { itemFingerprint } from '@podium/harness/driver'
@@ -36,6 +39,7 @@ import {
   type MachineUploadTokenRequestMessage,
 } from '@podium/protocol/daemon'
 import { decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
+import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
@@ -52,8 +56,13 @@ const RUNNING = new Set(['starting', 'live'])
 export interface ChatHistoryServiceDeps {
   readonly store: Pick<
     SessionStore,
-    'chatHistory' | 'conversations' | 'database' | 'secrets' | 'transact' | 'workspaceId'
+    'chatHistory' | 'conversations' | 'database' | 'secrets' | 'workspaceId'
   >
+  /**
+   * The writer of a daemon's reports about its sessions (`sessions.daemon`): the result's row
+   * write commits through it, so its change capture drains and its record reaches clients.
+   */
+  readonly writer: Pick<LedgerWriter, 'commit'>
   /** The workspace's file storage: a packed session's lowest item is read from its file. */
   readonly files: Pick<BlobStore, 'get'>
   readonly now?: () => number
@@ -222,10 +231,10 @@ export class ChatHistoryService {
     msg: ChatHistoryResultMessage,
   ): Promise<ChatHistoryResultSavedMessage> {
     const store = this.deps.store
-    const changed = await store.transact(
-      async () =>
-        await store.chatHistory.setState(msg.sessionId as SessionId, machineId, msg.state),
-    )
+    const { result: changed } = await this.deps.writer.commit({
+      write: async (scope) =>
+        await store.chatHistory.setState(scope, msg.sessionId as SessionId, machineId, msg.state),
+    })
     if (!changed)
       log.info('history result for a session not open to it', {
         machineId,

@@ -215,7 +215,12 @@ const sessionsGroup: Group = {
       }),
       write: async ({ store, tag }) => {
         await store.transact(async () => {
-          await store.chatHistory.setState(sessions.sid(1), sessions.MACHINE, 'done')
+          await store.chatHistory.setState(
+            sessions.scope,
+            sessions.sid(1),
+            sessions.MACHINE,
+            'done',
+          )
           await store.chatHistory.insert(sessions.sid(2), sessions.MACHINE, 'none', {
             firstSeq: -5,
             lastSeq: -1,

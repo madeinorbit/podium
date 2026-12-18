@@ -176,7 +176,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'sessions.daemon': {
-    what: "a daemon's reports about its sessions: state and exits, titles, cwd moves, git activity, runtime events, binding receipts, the machine reconcile on attach",
+    what: "a daemon's reports about its sessions: state and exits, titles, cwd moves, git activity, runtime events, binding receipts, the machine reconcile on attach, what became of a session's history upload (POD-9119)",
     kind: 'server',
   },
   'sessions.lifecycle': {

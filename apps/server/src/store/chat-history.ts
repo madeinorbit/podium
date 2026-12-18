@@ -17,6 +17,7 @@
  */
 
 import type { MachineId, SessionId } from '@podium/model'
+import type { WriteScope } from '@podium/sync'
 import { and, asc, desc, eq, gt, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { dialectOf } from './executor/dialect-prepared'
@@ -309,10 +310,12 @@ export class ChatHistoryRepository {
   }
 
   /**
-   * Record what became of a session's history, in the caller's transaction: only for a live
+   * Record what became of a session's history, inside the caller's ledger commit (the row is a
+   * synced session record, so its change capture must be drained there): only for a live
    * session of `machineId` whose history is not handled. Answers whether the row changed.
    */
   async setState(
+    _scope: WriteScope,
     sessionId: SessionId,
     machineId: MachineId,
     state: ChatHistoryState,

@@ -127,7 +127,13 @@ describe('chat history', () => {
     await append(store, ids[54] as SessionId, ['a', 'b'])
     await packOfRows(store, ids[53] as SessionId, 1, 40)
     await store.transact(
-      async () => await store.chatHistory.setState(ids[52] as SessionId, MACHINE, 'done'),
+      async () =>
+        await store.chatHistory.setState(
+          fixtureWriteScope(),
+          ids[52] as SessionId,
+          MACHINE,
+          'done',
+        ),
     )
 
     const first = await store.chatHistory.candidates(MACHINE, undefined, 50)
@@ -186,7 +192,9 @@ describe('chat history', () => {
     const store = await open()
     const s = await session(store, 's', at(0))
     expect(await insert(store, s, 'none', pack(-5, 0))).toEqual({ kind: 'free' })
-    await store.transact(async () => await store.chatHistory.setState(s, MACHINE, 'done'))
+    await store.transact(
+      async () => await store.chatHistory.setState(fixtureWriteScope(), s, MACHINE, 'done'),
+    )
     expect(await insert(store, s, 'none', pack(-5, 0))).toEqual({ kind: 'done' })
     expect(await insert(store, s, 'none', pack(-9, -6))).toEqual({
       kind: 'refused',
@@ -241,7 +249,9 @@ describe('chat history', () => {
     const store = await open()
     const s = await session(store, 's', at(0))
     const set = (machineId: MachineId, state: 'done' | 'none') =>
-      store.transact(async () => await store.chatHistory.setState(s, machineId, state))
+      store.transact(
+        async () => await store.chatHistory.setState(fixtureWriteScope(), s, machineId, state),
+      )
     expect(await set(OTHER, 'done')).toBe(false)
     expect(await set(MACHINE, 'none')).toBe(true)
     expect(await set(MACHINE, 'done')).toBe(false)

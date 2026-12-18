@@ -95,6 +95,7 @@ import type { AgentProfileService } from '../modules/agent-profiles/service'
 import type { ApprovalService } from '../modules/approvals/service'
 import type { AutomationsService } from '../modules/automations/service'
 import { EventBus, type EventMap } from '../modules/bus'
+import { chatHistoryLinkHandlers } from '../modules/chat-history/link-handlers'
 import { ChatHistoryService } from '../modules/chat-history/service'
 import { CheckoutsService } from '../modules/checkouts/service'
 import { ConcertmasterAttention } from '../modules/concertmaster/attention'
@@ -3941,29 +3942,17 @@ export class SessionRegistry {
         },
         serverMove: { onResult: (machineId, msg) => serverMoveLegs.onResult(machineId, msg) },
         // The history backfill (POD-9060): each call answered from rows (and a packed session's
-        // lowest file); an answer that cannot go is asked for again after the next connect.
-        chatHistory: (() => {
-          const history = new ChatHistoryService({ store: this.store, files: workspaceFiles })
-          const answer = async (
-            machineId: MachineId,
-            what: string,
-            build: () => Promise<ControlMessage>,
-          ): Promise<void> => {
-            try {
-              await machines.toMachine(machineId, await build())
-            } catch (err) {
-              log.warn('a history backfill call was not answered', { machineId, what, err })
-            }
-          }
-          return {
-            onUploadTokenRequest: (machineId, msg) =>
-              answer(machineId, 'upload token', () => history.uploadToken(machineId, msg)),
-            onListRequest: (machineId, msg) =>
-              answer(machineId, 'list', () => history.list(machineId, msg)),
-            onResult: (machineId, msg) =>
-              answer(machineId, 'result', () => history.result(machineId, msg)),
-          }
-        })(),
+        // lowest file). The result's write is a daemon report on the session record, so it
+        // commits through `sessions.daemon` (POD-9119). A call the service refuses is logged and
+        // answered `ok: false`; an answer that cannot go is asked for again after the next connect.
+        chatHistory: chatHistoryLinkHandlers({
+          history: new ChatHistoryService({
+            store: this.store,
+            files: workspaceFiles,
+            writer: this.writes.system('sessions.daemon'),
+          }),
+          toMachine: (machineId, message) => machines.toMachine(machineId, message),
+        }),
         machineReports: {
           // Returned, so a routed frame settles once it is handled (production does not wait).
           onState: (machineId, msg) => this.machineReports.onState(machineId, msg),
