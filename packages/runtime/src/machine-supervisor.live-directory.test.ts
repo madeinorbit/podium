@@ -1,0 +1,168 @@
+/**
+ * THE MACHINE LINK ASKS THE LIVE DIRECTORY (POD-9105 sections 6 and 11; POD-9107).
+ *
+ * The supervisor's `/machine` dial resolves first, with this machine's own proof, and follows the
+ * wait/avoid table. The directory is a stub; the socket is a stub that records where it went.
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  MACHINE_PROOF_HEADER,
+  parseMachineProof,
+  WORKSPACE_HELD_ELSEWHERE_CLOSE,
+} from '@podium/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  createMachineSupervisorConnection,
+  loadSupervisorState,
+  saveSupervisorState,
+} from './machine-supervisor'
+import type { LiveAsk, LiveResolution, LiveTarget } from './workspace-target'
+
+const dirs: string[] = []
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+class Socket extends EventTarget {
+  static OPEN = 1
+  static all: Socket[] = []
+  readyState = 0
+  constructor(readonly url: string) {
+    super()
+    Socket.all.push(this)
+  }
+  send() {}
+  close() {}
+  end(code: number, opened: boolean) {
+    if (opened) this.dispatchEvent(new Event('open'))
+    this.readyState = 3
+    this.dispatchEvent(Object.assign(new Event('close'), { code, reason: '' }))
+  }
+}
+
+const target = (slot: string, n: number, base = `https://podium.example/live/${slot}`) =>
+  ({ workspaceId: 'ws_1', slot, base, token: `tok${n}`, expiresInMs: 60_000 }) as LiveTarget
+
+function supervisor(answers: LiveResolution[], serverUrl = 'wss://podium.example') {
+  vi.useFakeTimers()
+  Socket.all = []
+  vi.stubGlobal('WebSocket', Socket)
+  const dir = mkdtempSync(join(tmpdir(), 'podium-supervisor-live-'))
+  dirs.push(dir)
+  const state = loadSupervisorState(dir)
+  state.token = 'machine-token'
+  saveSupervisorState(dir, state)
+  const asks: Array<{ ask: LiveAsk; proof: Record<string, string> }> = []
+  const service = {
+    policy: 'disabled' as const,
+    state: 'stopped' as const,
+    observedAt: new Date().toISOString(),
+  }
+  const connection = createMachineSupervisorConnection({
+    stateDir: dir,
+    state,
+    serverUrl,
+    build: { appVersion: 'test' },
+    deliveryCaps: [],
+    report: () => ({ server: service, agentExecution: service }),
+    onGrant: vi.fn(),
+    liveDirectory: async (ask, proof) => {
+      asks.push({ ask, proof })
+      const answer = answers.shift()
+      if (!answer) throw new Error('the directory was asked more often than scripted')
+      return answer
+    },
+  })
+  return { connection, asks, machineId: state.machineId }
+}
+
+describe('the machine link asks the live directory before every dial', () => {
+  it('dials the answer base with the token, proving itself with its credential', async () => {
+    const { connection, asks, machineId } = supervisor([{ ok: true, target: target('m1', 1) }])
+    try {
+      connection.start()
+      expect(Socket.all).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asks[0]?.ask).toEqual({ serverUrl: 'wss://podium.example', use: 'machine' })
+      expect(parseMachineProof(asks[0]?.proof[MACHINE_PROOF_HEADER] ?? null)).toEqual({
+        kind: 'token',
+        machineId,
+        token: 'machine-token',
+      })
+      expect(Socket.all[0]?.url).toBe('wss://podium.example/live/m1/machine?workspace=ws_1&t=tok1')
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('acceptance 2: refused 4504, it asks again at once and reaches the holder', async () => {
+    const { connection, asks } = supervisor([
+      { ok: true, target: target('m1', 1) },
+      { ok: true, target: target('m2', 2) },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      Socket.all[0]?.end(WORKSPACE_HELD_ELSEWHERE_CLOSE.code, true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asks).toHaveLength(2)
+      expect(asks[1]?.ask.avoid).toBeUndefined()
+      expect(Socket.all[1]?.url).toContain('/live/m2/machine')
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('a dial that fails before open avoids that slot on the next ask, after a backoff', async () => {
+    const { connection, asks } = supervisor([
+      { ok: true, target: target('m1', 1) },
+      { ok: true, target: target('m2', 2) },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      Socket.all[0]?.end(1006, false)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asks).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(asks[1]?.ask.avoid).toBe('m1')
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('acceptance 10: a self-hosted server answers its own origin', async () => {
+    const { connection } = supervisor(
+      [{ ok: true, target: target('local', 1, 'http://box.example:7777') }],
+      'ws://box.example:7777',
+    )
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(Socket.all[0]?.url).toBe('ws://box.example:7777/machine?workspace=ws_1&t=tok1')
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('an unreachable directory backs off and asks again; nothing is dialled meanwhile', async () => {
+    const { connection, asks } = supervisor([
+      { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
+      { ok: true, target: target('m1', 1) },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(Socket.all).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(asks).toHaveLength(2)
+      expect(Socket.all).toHaveLength(1)
+    } finally {
+      connection.close()
+    }
+  })
+})
