@@ -122,6 +122,10 @@ function Phrase({
     )
     const timer = setTimeout(() => setLeaving(undefined), 220)
     return () => {
+      // Canceling rejects `finished`. Browsers mark that rejection handled;
+      // happy-dom does not, so without a handler every canceled phrase change
+      // is an unhandled AbortError in the tests.
+      animation.finished.catch(() => {})
       animation.cancel()
       clearTimeout(timer)
     }
