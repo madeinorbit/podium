@@ -138,6 +138,9 @@ test('after each of two machine restarts during a turn, the window is complete w
 
     await delay(1_500)
     await complete(3_000, 'steady')
+    // The turn's items are stored: the window is compared with something.
+    let held = (await stored()).length
+    expect(held).toBeGreaterThan(10)
     for (const round of [1, 2]) {
       const old = rig.machine(rig.router.table().get(driver.workspace.id)!)
       await rig.startMachine()
@@ -156,6 +159,11 @@ test('after each of two machine restarts during a turn, the window is complete w
       await daemon.connect()
       daemon.keepLinked = true
       await delay(1_500)
+      // The turn goes on after the restart, and the window keeps up with it.
+      await complete(3_000, `after restart ${round}`)
+      const now = (await stored()).length
+      expect(now).toBeGreaterThan(held)
+      held = now
     }
     writing = false
     await writer
