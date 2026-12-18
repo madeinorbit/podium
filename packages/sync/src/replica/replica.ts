@@ -2978,6 +2978,10 @@ export class Replica implements DeviceCollectionReads {
     members: AnswerMembers,
     policy: CachePolicy | null,
     diskHolders?: ReadonlyMap<string, EntityRecord>,
+    reloaded?: {
+      readonly kinds: ReadonlySet<string>
+      readonly preservedCw: ReadonlyMap<string, ReadonlySet<string>>
+    },
   ): ComesWithOperation[] {
     if (members.comesWith.size === 0) return []
     const disk = this.store.readDiskIndex()
@@ -3013,14 +3017,22 @@ export class Replica implements DeviceCollectionReads {
       const answered = this.comesWithAnswered.get(key)
       const memberOf = index.matching(entity, row.value, this.ruleRows, now)
       const specs = comesWithOf(entity, row.value, memberOf, now)
+      const preserved = reloaded?.preservedCw.get(key)
       for (const spec of specs) {
         const via = spec.via as string
         const specKey = instanceKey(spec)
         const target = pointerTargetOf(spec)
+        const companionKind = COLLECTIONS.get(spec.collection)?.of
+        const unchangedComplete =
+          preserved?.has(via) === true &&
+          companionKind !== undefined &&
+          !reloaded?.kinds.has(companionKind)
         const ok =
           members.comesWith.has(specKey) ||
           answered?.has(specKey) === true ||
-          (target !== undefined ? disk.record(target)?.level === 'main' : entry.cw.includes(via))
+          (target !== undefined
+            ? disk.record(target)?.level === 'main'
+            : entry.cw.includes(via) || unchangedComplete)
         done.set(via, (done.get(via) ?? true) && ok)
       }
       const vias = [...done].filter(([, ok]) => ok).map(([via]) => via)
@@ -4261,14 +4273,17 @@ export class Replica implements DeviceCollectionReads {
           this.comesWithAnswered.delete(holder)
         }
         const comesWith: ComesWithOperation[] = []
+        const preservedCw = new Map<string, ReadonlySet<string>>()
         for (const [record, vias] of invalidated) {
           const entry = disk.record(record)
-          if (entry !== undefined)
-            comesWith.push({
-              kind: 'complete',
-              record,
-              vias: entry.cw.filter((via) => !vias.has(via)),
-            })
+          if (entry === undefined) continue
+          const kept = [...vias].filter((via) => entry.cw.includes(via))
+          if (kept.length > 0) preservedCw.set(record, new Set(kept))
+          comesWith.push({
+            kind: 'complete',
+            record,
+            vias: entry.cw.filter((via) => !vias.has(via)),
+          })
         }
         reload = {
           offer,
@@ -4286,6 +4301,7 @@ export class Replica implements DeviceCollectionReads {
           ),
           totals: new Map(),
           required: new Set(policyRequests.map(instanceKey)),
+          ...(preservedCw.size === 0 ? {} : { preservedCw }),
         }
         if (requests.size === 0) {
           this.certifyKindReload(reload)
@@ -4374,23 +4390,9 @@ export class Replica implements DeviceCollectionReads {
       if (entry?.level !== 'main' || rowAsOf(row) !== entry.seq) continue
       holders.set(key, row)
       const memberOf = index.matching(entity, row.value, this.ruleRows, now)
-      const specs = comesWithOf(entity, row.value, memberOf, now)
-      // A comes-with completeness bit is per via. If any companion under a
-      // via changed kind, ask for every companion under that via so the
-      // reload can restore the bit instead of leaving the unchanged half
-      // unconfirmed.
-      const invalidatedVias = new Set(
-        specs.flatMap((spec) => {
-          const of = COLLECTIONS.get(spec.collection)?.of
-          return spec.via !== undefined && of !== undefined && kinds.has(of) ? [spec.via] : []
-        }),
-      )
-      for (const spec of specs) {
+      for (const spec of comesWithOf(entity, row.value, memberOf, now)) {
         const of = COLLECTIONS.get(spec.collection)?.of
-        if (
-          (of !== undefined && kinds.has(of)) ||
-          (spec.via !== undefined && invalidatedVias.has(spec.via))
-        )
+        if (of !== undefined && kinds.has(of))
           requests.set(instanceKey(spec), { spec, holder: key })
       }
     }
@@ -4446,7 +4448,16 @@ export class Replica implements DeviceCollectionReads {
         .map((key) => ({ kind: 'drop' as const, key })),
     ]
     const comesWith =
-      members === undefined ? [] : this.comesWithOperations(members, reload.policy, reload.holders)
+      members === undefined
+        ? []
+        : this.comesWithOperations(
+            members,
+            reload.policy,
+            reload.holders,
+            reload.preservedCw === undefined
+              ? undefined
+              : { kinds: reload.kinds, preservedCw: reload.preservedCw },
+          )
     this.store.applyAtomic({
       operations,
       instances,
@@ -4820,6 +4831,8 @@ interface KindReload {
   readonly ranges: ReadonlyMap<string, InstanceRange>
   readonly totals: Map<string, number>
   readonly required: ReadonlySet<string>
+  /** Vias complete before this reload cleared them, to retain through unchanged companion kinds. */
+  readonly preservedCw?: ReadonlyMap<string, ReadonlySet<string>>
 }
 
 /** An upsert of one change's record, current as of `asOf`. ADR 2 D8: provenance BESIDE the value. */

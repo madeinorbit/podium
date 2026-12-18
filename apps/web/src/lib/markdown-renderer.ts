@@ -6,6 +6,9 @@ import { Marked, marked as sharedMarked, type Tokens } from 'marked'
 // policy stay in markdown.ts on the browser thread.
 type Highlighter = (text: string, lang?: string) => readonly CodeToken[]
 
+export const CODE_COPY_BUTTON =
+  '<button type="button" class="code-copy" aria-label="Copy code" title="Copy"></button>'
+
 export function createMarkdownRenderer(highlight?: Highlighter): (text: string) => string {
   const marked = highlight ? new Marked() : sharedMarked
   marked.setOptions({ gfm: true, breaks: true })
@@ -21,8 +24,7 @@ export function createMarkdownRenderer(highlight?: Highlighter): (text: string) 
   // Colourize unified-diff code blocks (```diff / ```patch, or an unlabelled
   // block that clearly is one). Copy affordance injection remains part of the
   // shared unsafe render, while the click handler stays in the DOM host.
-  const COPY_BUTTON =
-    '<button type="button" class="code-copy" aria-label="Copy code" title="Copy"></button>'
+  const COPY_BUTTON = CODE_COPY_BUTTON
 
   function renderDiff(text: string): string {
     const body = text

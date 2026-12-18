@@ -615,6 +615,7 @@ function nonHarnessCursorLiteralPositions(file: string, source: string): Readonl
     'apps/mobile/src/lib/conversation-presentation.ts',
     'apps/daemon/src/db/item-positions.ts',
     'apps/server/src/gateway/feed-position.ts',
+    'apps/server/src/modules/workspace-package/tables.ts',
     'apps/server/src/store/chat-items.ts',
     'apps/server/src/store/events.ts',
     'apps/server/src/workspace-composition.ts',
@@ -696,6 +697,15 @@ function nonHarnessCursorLiteralPositions(file: string, source: string): Readonl
       )
     }
     if (file === 'apps/daemon/src/desktop/manager.ts') return ts.isCaseClause(parent)
+    if (file === 'apps/server/src/modules/workspace-package/tables.ts') {
+      // The steward's cursor row key in the autoinc reference table, not the harness.
+      return (
+        ts.isPropertyAssignment(parent) &&
+        ts.isIdentifier(parent.name) &&
+        parent.name.text === 'equals' &&
+        parent.initializer === node
+      )
+    }
     if (file === 'apps/server/src/store/chat-items.ts') {
       // A transcript item's cursor field (type key), not the harness.
       return ts.isLiteralTypeNode(parent)

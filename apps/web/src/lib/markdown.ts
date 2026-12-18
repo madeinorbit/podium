@@ -1,7 +1,7 @@
 import { anyRefMatcher, parseAnyRef, parsePodiumLink, soleRefToken } from '@podium/protocol'
 import DOMPurify, { type UponSanitizeAttributeHook } from 'dompurify'
 import { getKnownRefPrefixes, isKnownRefPrefix } from './markdown-references'
-import { renderMarkdownUnsafe } from './markdown-renderer'
+import { CODE_COPY_BUTTON, renderMarkdownUnsafe } from './markdown-renderer'
 import { classifyPodiumLink, internalPodiumTarget, systemBrowserPodiumHref } from './podium-link'
 
 /**
@@ -198,7 +198,12 @@ export function linkifyRefs(html: string): string {
  */
 export function sanitizeRenderedMarkdown(unsafeHtml: string): string {
   const rendered = linkifyCodePaths(unsafeHtml)
-  return externalizeLinks(linkifyRefs(sanitizeMarkdownHtml(rendered)))
+  const sanitized = externalizeLinks(linkifyRefs(sanitizeMarkdownHtml(rendered)))
+  // DOMPurify forbids untrusted buttons; the renderer's own copy control is
+  // trusted chrome, so put it back on each code block after sanitizing.
+  return sanitized.replace(/<pre(\s[^>]*)?>([\s\S]*?)<\/pre>/g, (full, _attrs, body: string) =>
+    body.includes('class="code-copy"') ? full : full.replace(/<\/pre>$/, `${CODE_COPY_BUTTON}</pre>`),
+  )
 }
 
 export function renderMarkdown(text: string): string {
