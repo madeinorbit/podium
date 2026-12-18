@@ -109,6 +109,17 @@ for (const [theme, sameDay] of [
           const step = () => (--left <= 0 ? done(null) : requestAnimationFrame(step))
           requestAnimationFrame(step)
         })
+      // The thought ended and the answer began: Claude streams the answer's
+      // words before the thought's record lands, so the turn is still working.
+      window.handover.frame({
+        turnEpoch: 1,
+        seq: 4,
+        items: [
+          { kind: 'thinking', itemId: ROW, text: TEXT, startedAt: STARTED },
+          { kind: 'text', itemId: 'msg-live', text: 'Fixed: the insert now' },
+        ],
+      })
+      await frames(4)
       const before = { textTop: textTop(), scrollTop: scroller.scrollTop }
       requestAnimationFrame(sample)
       await frames(2)
@@ -150,7 +161,7 @@ for (const [theme, sameDay] of [
       const last = body[body.length - 1]
       return last ? last.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
     }
-    window.handover.frame({ turnEpoch: 1, seq: 4, items: [], done: true })
+    window.handover.frame({ turnEpoch: 1, seq: 5, items: [], done: true })
     for (let at = 0; at < 10; at++) await new Promise((done) => requestAnimationFrame(done))
     return { textTop: textTop(), scrollTop: scroller.scrollTop }
   })
