@@ -402,6 +402,26 @@ export const chatPacks = pgTable(
   ],
 )
 
+export const chatBodies = pgTable(
+  'chat_bodies',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'chatBodies'>['sessionId']>(),
+    sha256: textC('sha256').notNull().$type<SqliteRow<'chatBodies'>['sha256']>(),
+    bytes: int8('bytes').notNull().$type<SqliteRow<'chatBodies'>['bytes']>(),
+    mediaType: textC('media_type').notNull().$type<SqliteRow<'chatBodies'>['mediaType']>(),
+    parts: int8('parts').notNull().$type<SqliteRow<'chatBodies'>['parts']>(),
+    storedAt: int8('stored_at').notNull().$type<SqliteRow<'chatBodies'>['storedAt']>(),
+    lostReason: textC('lost_reason').$type<SqliteRow<'chatBodies'>['lostReason']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'chatBodies'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'chat_bodies_pk',
+      columns: [table.workspaceId, table.sessionId, table.sha256],
+    }),
+  ],
+)
+
 export const chatgptSignInAttempts = pgTable(
   'chatgpt_sign_in_attempts',
   {

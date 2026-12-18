@@ -140,6 +140,8 @@ export function threadItemToItems(
           // finished command has one; an in-progress item carries the call
           // alone, which is what `item/started` means.
           ...(captured ? { toolResult: captured.toolResult } : {}),
+          // A long output's whole text, for the daemon to store as the item's body (POD-9059).
+          ...(captured?.fullOutput ? { fullOutput: captured.fullOutput } : {}),
           toolExecution: {
             ...commandExecution(command),
             ...(captured?.toolExecution ?? { status: 'running' as const }),

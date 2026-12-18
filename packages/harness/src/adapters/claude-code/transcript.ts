@@ -816,16 +816,54 @@ export function claudeToolResultItem(input: {
   ts?: string
   toolUseId?: string
 }): TranscriptItem {
+  const text = executionText(input.output)
+  const persisted = text === undefined ? undefined : claudePersistedOutput(text)
   return {
     id: input.id,
     role: 'tool',
     ...(input.ts ? { ts: input.ts } : {}),
     text: '',
-    ...executionOutput(executionText(input.output), {
+    ...executionOutput(persisted ? persisted.preview : text, {
       ...(input.isError !== undefined ? { status: input.isError ? 'failed' : 'completed' } : {}),
+      ...(persisted
+        ? {
+            file: { path: persisted.path },
+            ...(persisted.path.endsWith('.json') ? { mediaType: 'application/json' } : {}),
+          }
+        : {}),
     }),
     ...(input.toolUseId ? { toolUseId: input.toolUseId } : {}),
   }
+}
+
+/**
+ * CLAUDE CODE'S SIDE FILE (POD-9059). An output too large for its record is written to
+ * `<session>/tool-results/<id>.txt` (or `.json`), and the record keeps only a notice with the
+ * file's path and a preview of about 2 kB:
+ *
+ *     <persisted-output>
+ *     Output too large (33.8KB). Full output saved to: /…/<session>/tool-results/b1qekeurp.txt
+ *
+ *     Preview (first 2KB):
+ *     …
+ *     </persisted-output>
+ *
+ * The path is only where the whole output is: this reader never opens it. The daemon reads
+ * the file, and only inside the session's own tool-results folder.
+ */
+export function claudePersistedOutput(text: string): { path: string; preview: string } | undefined {
+  const head =
+    /^<persisted-output>\r?\nOutput too large \([^)\r\n]*\)\. Full output saved to: ([^\r\n]+)\r?\n/.exec(
+      text,
+    )
+  if (!head?.[1]) return undefined
+  const path = head[1].trim()
+  if (!path.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(path)) return undefined
+  let rest = text.slice(head[0].length)
+  const label = /^\r?\nPreview \([^)\r\n]*\):\r?\n/.exec(rest)
+  rest = label ? rest.slice(label[0].length) : ''
+  rest = rest.replace(/(?:\r?\n\.\.\.)?\r?\n?<\/persisted-output>\s*$/, '')
+  return { path, preview: rest }
 }
 
 const FILE_PATH_KEYS = [

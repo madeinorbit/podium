@@ -16,6 +16,7 @@ export type FileAuditRoot =
   | 'pending-uploads'
   | 'machine-command-files'
   | 'chat'
+  | 'chat-bodies'
   | 'transcripts'
 
 /** Only identities from one bounded storage page; never file or panel contents. */
@@ -105,7 +106,9 @@ const referencesAmong = preparedFamily((db, t, shape: string) => {
           ? ['key']
           : root === 'chat'
             ? ['id', 'sequence', 'key']
-            : ['machine', 'native', 'sequence', 'offset']
+            : root === 'chat-bodies'
+              ? ['id', 'key', 'sequence']
+              : ['machine', 'native', 'sequence', 'offset']
   const rows = sql.join(
     Array.from(
       { length: size },
@@ -188,6 +191,20 @@ const referencesAmong = preparedFamily((db, t, shape: string) => {
             eq(p.firstSeq, integer(3)),
             eq(p.fileKey, text(4)),
           ),
+        )
+        .limit(1)
+        .offset(0),
+    )
+  } else if (root === 'chat-bodies') {
+    // A part of a long tool output's body (POD-9059): its session's stored body of that SHA-256
+    // has more parts than its number, through `chat_bodies_pk`.
+    const b = t.chatBodies
+    referenced = exists(
+      db
+        .select({ one: sql`1` })
+        .from(b)
+        .where(
+          inWorkspace(b, eq(b.sessionId, text(2)), eq(b.sha256, text(3)), gt(b.parts, integer(4))),
         )
         .limit(1)
         .offset(0),

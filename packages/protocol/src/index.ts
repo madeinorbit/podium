@@ -3,6 +3,7 @@
  */
 export * from './binary-envelope'
 export * from './bundle-version'
+export * from './chat-bodies'
 export * from './delegation'
 // Branded entity ids and the two legacy composite-key helpers live in
 // @podium/model (POD-361) — the L0 root, where a brand is reachable from every

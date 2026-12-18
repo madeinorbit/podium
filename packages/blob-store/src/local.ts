@@ -107,6 +107,8 @@ export const DEFAULT_LOCAL_BLOB_ROOTS: readonly string[] = [
   'artifacts',
   // A quiet session's conversation items, packed (POD-9058).
   'chat',
+  // Long tool outputs, stored whole apart from their items (POD-9059).
+  'chat-bodies',
   'pending-uploads',
   'transcripts',
 ]

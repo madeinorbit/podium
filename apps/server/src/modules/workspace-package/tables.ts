@@ -55,6 +55,8 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
     reason:
       'the change log of the source feed; the import starts a new feed with an empty log, so every client app loads from the start',
   },
+  // Long tool outputs' rows (POD-9059): their parts travel as class `chat-body`.
+  chat_bodies: ROWS,
   // The conversation items themselves (POD-9053): the source of truth, not a cache.
   chat_items: ROWS,
   // The pack rows of quiet sessions (POD-9058): their files travel as class `chat-pack`.

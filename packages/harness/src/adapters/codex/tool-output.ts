@@ -26,7 +26,12 @@ export function codexToolOutput(value: unknown): ReturnType<typeof executionOutp
     const remainder = text.slice(chunk[0].length)
     const separator =
       /^(?:Original token count: \d+\r?\n)?(?:Final output|Output):(?:\r?\n|$)/.exec(remainder)
-    if (separator) return executionOutput(remainder.slice(separator[0].length), facts)
+    // `Original token count` is Codex's own mark of an output it shortened before recording it.
+    if (separator)
+      return executionOutput(remainder.slice(separator[0].length), {
+        ...facts,
+        ...(separator[0].startsWith('Original') ? { truncated: true } : {}),
+      })
     // The bounded native corpus includes frames cut off inside this metadata
     // line. That is no evidence of empty command output.
     if (remainder === '' || /^Original t(?:oken count: ?\d*)?$/.test(remainder))

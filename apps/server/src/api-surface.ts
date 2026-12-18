@@ -972,6 +972,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:POST /trpc/*', '/trpc/', A),
   route('http:GET /files/asset', '/files/', spec('d', 'POD-8091', 'POD-8024')),
   route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', A),
+  // A long tool output's body (POD-9059): rows and files of the bound workspace.
+  route('http:GET /files/chat-body/:sessionId/:sha256', '/files/', A),
   route('http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*', '/files/', A),
   // A session's tool token, a row of the request's workspace (`workspaceOf`); no tool is mounted.
   route('http:POST /mcp', '/mcp', A),
@@ -979,6 +981,9 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // A daemon's upload of a session's history (POD-9060): a machine upload token of the request's
   // workspace; rows and files of that workspace.
   route('http:PUT /machine-upload/history/:sessionId/:first/:last', '/machine-upload/', A),
+  // A daemon's upload of a long tool output's body (POD-9059): the same token and binding.
+  route('http:GET /machine-upload/chat-body/:sessionId/:sha256', '/machine-upload/', A),
+  route('http:PUT /machine-upload/chat-body/:sessionId/:sha256/:part', '/machine-upload/', A),
   // Given only the request, before the edge; `register` offers no registry.
   route('hook:plugin onRequest', 'plugin onRequest', A),
   route('unix:control socket', 'control socket', A),

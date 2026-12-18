@@ -2418,6 +2418,9 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     clearSession,
     stopAllTails,
     disposeObservers,
+    /** The transcript the session's tail reads, beside which its harness keeps side files
+     *  (POD-9059); undefined when no tail runs for it. */
+    transcriptPathOf: (sessionId: SessionId): string | undefined => tails.get(sessionId)?.path,
     /** The live observation's adapter — how sessionId-scoped services (browser-
      *  open classification) reach harness-specific behavior. */
     adapterFor: (sessionId: SessionId): HarnessAdapter | undefined =>

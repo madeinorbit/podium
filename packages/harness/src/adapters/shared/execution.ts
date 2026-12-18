@@ -1,12 +1,16 @@
-import type {
-  TranscriptExecutionInput,
-  TranscriptItem,
-  TranscriptToolExecution,
+import {
+  type FullOutputCarrier,
+  type FullOutputSource,
+  needsOutputBody,
+  previewHead,
+  previewTail,
+  type TranscriptExecutionInput,
+  type TranscriptItem,
+  type TranscriptToolExecution,
 } from '@podium/model'
 
 /** Bounds apply to retained content, never to an inferred execution outcome. */
 export const EXECUTION_INPUT_LIMIT = 24_000
-export const EXECUTION_OUTPUT_LIMIT = 2_000
 const INPUT_COUNT_LIMIT = 64
 
 type InputSource = Omit<TranscriptExecutionInput, 'capture'> & {
@@ -61,15 +65,27 @@ interface OutputFacts {
   durationMs?: number
   truncated?: boolean
   note?: string
+  /** The whole output is in a side file the harness wrote; `text` is the part the record holds
+   * (POD-9059). */
+  file?: { path: string; bytes?: number }
+  mediaType?: string
 }
 
 /** The caller supplies native output, without trimming it or guessing whether
- * arbitrary JSON printed by a command is a transport envelope. */
+ * arbitrary JSON printed by a command is a transport envelope.
+ *
+ * LONG OUTPUT (POD-9059). An output of at most 4 kB is kept whole in `toolResult`. A longer one
+ * keeps its first lines there and its last lines in `output.tail`, and the item says where the
+ * whole text is (`fullOutput`): the daemon stores it as the item's body and drops `fullOutput`
+ * before the item leaves the machine. Until then the capture says `truncated`, which is also
+ * what a reader without the daemon (the api and worker roles) keeps. An output the harness put
+ * in a side file (`facts.file`) has only the record's part here; the daemon reads the file for
+ * the preview and the body. */
 export function executionOutput(
   text: string | undefined,
   facts: OutputFacts = {},
-): Pick<TranscriptItem, 'toolResult' | 'toolExecution'> {
-  const clipped = text !== undefined && text.length > EXECUTION_OUTPUT_LIMIT
+): Pick<TranscriptItem, 'toolResult' | 'toolExecution'> & FullOutputCarrier {
+  const long = text !== undefined && needsOutputBody(text)
   const exitCode =
     typeof facts.exitCode === 'number' && Number.isSafeInteger(facts.exitCode)
       ? facts.exitCode
@@ -80,9 +96,22 @@ export function executionOutput(
     facts.durationMs >= 0
       ? facts.durationMs
       : undefined
+  const shared = {
+    ...(facts.mediaType ? { mediaType: facts.mediaType } : {}),
+    ...(facts.truncated ? { truncated: true } : {}),
+  }
+  const fullOutput: FullOutputSource | undefined = facts.file
+    ? {
+        file: facts.file.path,
+        ...(facts.file.bytes !== undefined ? { bytes: facts.file.bytes } : {}),
+        ...shared,
+      }
+    : long
+      ? { text, ...shared }
+      : undefined
   return {
     // Even a non-text result remains a result, so it pairs with its real owner.
-    toolResult: text?.slice(0, EXECUTION_OUTPUT_LIMIT) ?? '',
+    toolResult: long ? previewHead(text) : (text ?? ''),
     toolExecution: {
       ...(facts.status || exitCode !== undefined
         ? {
@@ -93,14 +122,17 @@ export function executionOutput(
       ...(durationMs !== undefined ? { durationMs } : {}),
       output: {
         capture:
-          text === undefined
+          text === undefined && !facts.file
             ? 'unavailable'
-            : clipped || facts.truncated
+            : long || facts.file || facts.truncated
               ? 'truncated'
               : 'complete',
         ...(facts.note ? { note: facts.note.slice(0, 1_000) } : {}),
+        // A side file's end is not in the record: the daemon reads it from the file.
+        ...(long && !facts.file ? { tail: previewTail(text) } : {}),
       },
     },
+    ...(fullOutput ? { fullOutput } : {}),
   }
 }
 

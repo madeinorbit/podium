@@ -62,7 +62,15 @@ const TRANSFER_DIR = '.server-transfer'
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024
 // `pending-uploads`: composer files held until a send claims them (POD-2148).
 // `chat`: a quiet session's conversation items, packed (POD-9058).
-const PORTABLE_ROOTS = ['transcripts', 'artifacts', 'uploads', 'pending-uploads', 'chat'] as const
+// `chat-bodies`: long tool outputs, stored whole (POD-9059).
+const PORTABLE_ROOTS = [
+  'transcripts',
+  'artifacts',
+  'uploads',
+  'pending-uploads',
+  'chat',
+  'chat-bodies',
+] as const
 const PORTABLE_ROOT_FILES = ['podium.db'] as const
 
 type StageState = 'staging' | 'validated' | 'promoting' | 'promoted' | 'aborted' | 'uncertain'

@@ -148,6 +148,8 @@ import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
+import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
 import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
 import {
   cloudCallbackTokens,
@@ -2274,6 +2276,26 @@ async function bootServer(
     }
     return relayed
   }
+  // A long tool output's body, by range (POD-9059): rows and files of the bound workspace; the
+  // session must be the person's to read, by the one private-resource rule.
+  registerChatBodyReadRoute(app, {
+    workspaceOf: (request) => {
+      const data = workspaceOf<DataComposition>(request)
+      return {
+        store: data.store,
+        files: data.files,
+        mayReadSession: async (request, sessionId) =>
+          await privateResourceAccess(
+            {
+              sessionOwnerUserId: async (id) =>
+                (await data.store.sessions.getSession(id))?.ownerUserId,
+              machines: storedMachineRows(data.store),
+            },
+            await principalOfRequest(request),
+          ).ownsSession(sessionId),
+      }
+    },
+  })
   registerAssetRoute(
     app,
     (request) => {
@@ -2333,6 +2355,10 @@ async function bootServer(
   // A daemon's uploads (POD-9060): a machine upload token of the request's workspace; rows and
   // files of that workspace only.
   registerMachineUploadRoute(app, {
+    workspaceOf: (request) => workspaceOf<DataComposition>(request),
+  })
+  // Long tool outputs' bodies (POD-9059), the same token and workspace binding.
+  registerChatBodyUploadRoute(app, {
     workspaceOf: (request) => workspaceOf<DataComposition>(request),
   })
   // Session callers authenticate with their stored tool token, a row of the request's workspace.

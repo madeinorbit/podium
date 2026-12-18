@@ -62,6 +62,7 @@ import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
 import { ChatHistoryRepository } from './store/chat-history'
 import { ChatItemsRepository } from './store/chat-items'
+import { ChatBodiesRepository, deleteChatBodiesOfSession } from './store/chat-bodies'
 import { ChatPacksRepository, deleteChatPacksOfSession } from './store/chat-packs'
 import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
@@ -1677,6 +1678,8 @@ export class SessionStore {
   readonly chatItems: ChatItemsRepository
   /** The pack files of quiet sessions' items (POD-9058), written by the job `chat.pack`. */
   readonly chatPacks: ChatPacksRepository
+  /** Long tool outputs' bodies (POD-9059), uploaded by the daemon after their items. */
+  readonly chatBodies: ChatBodiesRepository
   /** A session's history from before the item store, uploaded by its machine (POD-9060). */
   readonly chatHistory: ChatHistoryRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
@@ -1744,13 +1747,12 @@ export class SessionStore {
       this.queries,
       async (id) => await this.observationCheckpoints.purge(id),
       async (id) => {
-        const files = await deleteChatPacksOfSession(this.queries.db, id)
-        if (files.length > 0)
-          await deleteBlobsLater(
-            this,
-            this.workspaceId,
-            files.map((key) => blobKey(key)),
-          )
+        const files = [
+          ...(await deleteChatPacksOfSession(this.queries.db, id)).map((key) => blobKey(key)),
+          // Its long tool outputs' bodies go the same way (POD-9059).
+          ...(await deleteChatBodiesOfSession(this.queries.db, id)),
+        ]
+        if (files.length > 0) await deleteBlobsLater(this, this.workspaceId, files)
       },
     )
     this.issues = new IssuesRepository(
@@ -1914,6 +1916,7 @@ export class SessionStore {
     this.fileAudit = new FileAuditRepository(this.queries)
     this.blobDeletions = new BlobDeletionsRepository(this.queries)
     this.chatPacks = new ChatPacksRepository(this.queries)
+    this.chatBodies = new ChatBodiesRepository(this.queries)
     this.chatItems = new ChatItemsRepository(this.queries, this.chatPacks, () =>
       boundFileStorage(this.database)?.forWorkspace(this.workspaceId),
     )

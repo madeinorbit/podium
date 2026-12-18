@@ -39,6 +39,7 @@ export const FILE_CLASSES = [
   'machine-command-file',
   'transcript',
   'chat-pack',
+  'chat-body',
 ] as const
 export type FileClass = (typeof FILE_CLASSES)[number]
 
@@ -50,6 +51,7 @@ export function fileClassOf(key: string): FileClass | undefined {
   if (key.startsWith('machine-command-files/')) return 'machine-command-file'
   if (key.startsWith('transcripts/')) return 'transcript'
   if (key.startsWith('chat/')) return 'chat-pack'
+  if (key.startsWith('chat-bodies/')) return 'chat-body'
   return undefined
 }
 

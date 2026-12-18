@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   commandExecution,
   EXECUTION_INPUT_LIMIT,
-  EXECUTION_OUTPUT_LIMIT,
   executionInputs,
   executionOutput,
   executionText,
@@ -54,13 +53,41 @@ describe('retained execution facts', () => {
     expect(executionOutput('').toolExecution?.output?.capture).toBe('complete')
     expect(executionOutput(' \n').toolResult).toBe(' \n')
     expect(executionOutput(undefined).toolExecution?.output?.capture).toBe('unavailable')
-    const clipped = executionOutput('x'.repeat(EXECUTION_OUTPUT_LIMIT + 10))
-    expect(clipped.toolResult).toBe('x'.repeat(EXECUTION_OUTPUT_LIMIT))
-    expect(clipped.toolExecution?.output?.capture).toBe('truncated')
+    const short = 'x'.repeat(4096)
+    expect(executionOutput(short).toolResult).toBe(short)
+    expect(executionOutput(short).fullOutput).toBeUndefined()
     expect(executionOutput('{"status":"failed","output":"user data"}').toolResult).toBe(
       '{"status":"failed","output":"user data"}',
     )
     expect(executionOutput('Error: this is a string example').toolExecution?.status).toBeUndefined()
+  })
+  it('keeps a long output as a preview of whole lines and points at the whole text (POD-9059)', () => {
+    const lines = Array.from({ length: 400 }, (_, i) => `line ${i} ${'é'.repeat(10)}`)
+    const text = `${lines.join('\n')}\n`
+    const long = executionOutput(text)
+    const head = long.toolResult ?? ''
+    const tail = long.toolExecution?.output?.tail ?? ''
+    expect(new TextEncoder().encode(head).byteLength).toBeLessThanOrEqual(2048)
+    expect(new TextEncoder().encode(tail).byteLength).toBeLessThanOrEqual(2048)
+    expect(head.endsWith('\n')).toBe(true)
+    expect(text.startsWith(head)).toBe(true)
+    expect(text.endsWith(tail)).toBe(true)
+    expect(tail.startsWith('line ')).toBe(true)
+    expect(long.fullOutput).toEqual({ text })
+    // Until the daemon stores the body, the item itself holds only part of the output.
+    expect(long.toolExecution?.output?.capture).toBe('truncated')
+  })
+  it('cuts a single long line at whole characters', () => {
+    const text = '€'.repeat(3000)
+    const long = executionOutput(text)
+    expect(long.toolResult).toBe('€'.repeat(682))
+    expect(long.toolExecution?.output?.tail).toBe('€'.repeat(682))
+  })
+  it('a side file is the whole output; the record holds a part of it', () => {
+    const side = executionOutput('partial', { file: { path: '/x/tool-results/a.txt', bytes: 9 } })
+    expect(side.fullOutput).toEqual({ file: '/x/tool-results/a.txt', bytes: 9 })
+    expect(side.toolResult).toBe('partial')
+    expect(side.toolExecution?.output).toEqual({ capture: 'truncated' })
   })
   it('keeps native outcome, duration and capture independently', () => {
     expect(executionOutput('', { exitCode: 7, durationMs: 52 }).toolExecution).toMatchObject({

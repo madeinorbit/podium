@@ -139,6 +139,10 @@ import { BindingStore } from './binding-store'
 import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
 import { ChatHistoryBackfill } from './chat-history/backfill'
+import { type ChatBodyCapture, createChatBodyCapture } from './chat-bodies/capture'
+import { captureFrameBodies } from './chat-bodies/frames'
+import { ChatBodySpool } from './chat-bodies/spool'
+import { ChatBodyUploader } from './chat-bodies/uploader'
 import { ChatHistoryCalls } from './chat-history/calls'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
@@ -635,7 +639,11 @@ export async function createDaemonHostRuntime(args: {
     agentState: () => args.agentState,
     held: () => heldSessions,
   })
-  const send = (message: DaemonMessage): void => {
+  // A long tool output's body (POD-9059): taken from its item before the item is stored or
+  // sent, kept in the state folder until uploaded. Set once the session observers exist.
+  let chatBodyCapture: ChatBodyCapture | undefined
+  const send = (raw: DaemonMessage): void => {
+    const message = captureFrameBodies(raw, chatBodyCapture)
     // Before the sink: a turn the daemon starts is input, and its activity value is numbered
     // before the agent state the sink stores for that turn (POD-7679).
     activityBeforeSend(activity, message)
@@ -2376,6 +2384,22 @@ export async function createDaemonHostRuntime(args: {
           spoolRoot: join(stateDir(), 'chat-history-spool'),
         })
       : undefined
+  // Long tool outputs (POD-9059): bodies wait in the state folder and go after their items.
+  const chatBodySpool = new ChatBodySpool(join(stateDir(), 'chat-body-spool'))
+  chatBodyCapture = createChatBodyCapture({
+    spool: chatBodySpool,
+    transcriptPathOf: (sessionId) => observers.transcriptPathOf(sessionId),
+  })
+  const chatBodies =
+    args.runtimeEventsPending && args.machineUploadUrl
+      ? new ChatBodyUploader({
+          spool: chatBodySpool,
+          calls: chatHistoryCalls,
+          outboxPending: args.runtimeEventsPending,
+          uploadUrl: args.machineUploadUrl,
+          linked: () => args.isConnected(),
+        })
+      : undefined
   if (args.heldSessionStore) {
     heldSessions = new HeldSessions({
       store: args.heldSessionStore,
@@ -2774,6 +2798,8 @@ export async function createDaemonHostRuntime(args: {
     // The history backfill's open calls go again, and a pass starts if none runs (POD-9060).
     ctx.chatHistoryCalls?.linkUp()
     void chatHistory?.linkUp()
+    // Tool output bodies waiting since before this link go now (POD-9059).
+    void chatBodies?.linkUp()
     startConnectedServices()
     pushHostMetrics()
     const convergedVersion = reconcilePendingUpdate({
@@ -2800,6 +2826,7 @@ export async function createDaemonHostRuntime(args: {
    */
   const linkLost = (): void => {
     topicWatches.reset()
+    chatBodies?.linkDown()
     // The server ended every query of this link already (POD-8022).
     ctx.machineQueries.linkDown()
     desktops.disconnectStreams()
@@ -2847,6 +2874,7 @@ export async function createDaemonHostRuntime(args: {
     metricsSampling.close()
     hibernation?.close()
     chatHistory?.close()
+    chatBodies?.close()
     activity.close()
     if (uploadsGcTimer) clearInterval(uploadsGcTimer)
     // Stop the probe and sample timers and release the minute file's fd. The

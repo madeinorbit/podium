@@ -1527,6 +1527,40 @@ export const chatPacks = sqliteTable(
   ],
 )
 
+/**
+ * LONG TOOL OUTPUTS, WHOLE (POD-9059). An item whose output is longer than 4 kB carries a preview
+ * and a reference (`toolExecution.output.body`); the whole text, its "body", is uploaded by the
+ * daemon after the item, in parts of 4 MiB, to `chat-bodies/<session>/<sha256>/<part>` under the
+ * workspace prefix. The api role inserts the row when the last part is in and the whole body's
+ * SHA-256 checks; until then a reader is told the body is on its way.
+ * - `bytes`: the size of the stored body; `parts`: how many files hold it (the last may be
+ *   shorter). `media_type` as the daemon named it.
+ * - `stored_at`: when the row was written, epoch ms.
+ * - `lost_reason`: set when the daemon reported the body will not come (`dropped`); such a row
+ *   has no files (`parts` 0). A later upload of the same body replaces it.
+ * Outside the change log. The hard delete of a session removes its rows and hands the files to
+ * deferred blob deletion in the same commit (`purgeSession`); the workspace purge removes both.
+ */
+export const chatBodies = sqliteTable(
+  'chat_bodies',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    sha256: text().notNull(),
+    bytes: integer().notNull(),
+    mediaType: text('media_type').notNull(),
+    parts: integer().notNull(),
+    storedAt: integer('stored_at').notNull(),
+    lostReason: text('lost_reason'),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.sessionId, table.sha256],
+      name: 'chat_bodies_pk',
+    }),
+  ],
+)
+
 /** The last real context measurement (POD-8046), outside the record change log. */
 export const sessionContextUse = sqliteTable(
   'session_context_use',

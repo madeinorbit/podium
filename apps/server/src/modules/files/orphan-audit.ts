@@ -13,6 +13,7 @@ import type { MachineId, WorkspaceId } from '@podium/model'
 import { LAKE_PART_BYTES } from '@podium/sync'
 import { z } from 'zod'
 import type { BlobDeletionsRepository } from '../../store/blob-deletions'
+import { chatBodyKeyParts } from '../../store/chat-bodies'
 import { chatPackKeyParts } from '../../store/chat-pack-file'
 import type { FileAuditReference, FileAuditRepository } from '../../store/file-audit'
 import { isPendingUploadId } from '../issues/pending-uploads'
@@ -35,9 +36,11 @@ import { type BlobDeletions, immediateBlobDeletions } from './immediate-blob-del
  * commands (POD-8060, `machine-command-files/<id>`, named by
  * `machine_command_files.storage_key`), the pack files of quiet sessions'
  * conversation items (POD-9058, `chat/<session>/<first seq>-<hash>`, named by a
- * `chat_packs` row), then the transcript lake when mirroring is on. Payload
- * version 2 added the command files and version 3 the packs; an older cursor is
- * read as version 3 (its transcript root moves on).
+ * `chat_packs` row), the parts of long tool outputs' bodies (POD-9059,
+ * `chat-bodies/<session>/<sha256>/<part>`, named by a `chat_bodies` row with more
+ * parts), then the transcript lake when mirroring is on. Payload version 2 added
+ * the command files, version 3 the packs and version 4 the bodies; an older cursor
+ * is read as version 4 (its transcript root moves on).
  */
 const log = createLogger('server:orphan-audit')
 export const ORPHAN_MIN_AGE_MS = 24 * 60 * 60 * 1000
@@ -51,6 +54,7 @@ export const AUDITED_ROOTS = [
   'pending-uploads',
   'machine-command-files',
   'chat',
+  'chat-bodies',
   'transcripts',
 ] as const
 export type AuditedRoot = (typeof AUDITED_ROOTS)[number]
@@ -98,7 +102,7 @@ const stateFields = {
 }
 const stateSchema = z.object({
   ...stateFields,
-  version: z.literal(3),
+  version: z.literal(4),
   root: z
     .number()
     .int()
@@ -109,9 +113,32 @@ const stateSchema = z.object({
     'pending-uploads': rootReport,
     'machine-command-files': rootReport,
     chat: rootReport,
+    'chat-bodies': rootReport,
     transcripts: rootReport,
   }),
 })
+// LEGACY(remove-after: 2027-03): a version 3 cursor, saved before the chat-bodies root (POD-9059); removing it restarts such a run's audit from its first root.
+const stateSchemaV3 = z.object({
+  ...stateFields,
+  version: z.literal(3),
+  root: z.number().int().min(0).max(4),
+  roots: z.object({
+    artifacts: rootReport,
+    'pending-uploads': rootReport,
+    'machine-command-files': rootReport,
+    chat: rootReport,
+    transcripts: rootReport,
+  }),
+})
+/** A version 3 cursor as version 4: its root 4 (transcripts) is now root 5. */
+function fromVersion3(state: z.infer<typeof stateSchemaV3>): OrphanAuditState {
+  return {
+    ...state,
+    version: 4,
+    root: state.root === 4 ? 5 : state.root,
+    roots: { ...state.roots, 'chat-bodies': emptyRoot() },
+  }
+}
 // LEGACY(remove-after: 2027-03): a version 2 cursor, saved before the chat root (POD-9058); removing it restarts such a run's audit from its first root.
 const stateSchemaV2 = z.object({
   ...stateFields,
@@ -124,13 +151,13 @@ const stateSchemaV2 = z.object({
     transcripts: rootReport,
   }),
 })
-/** A version 2 cursor as version 3: its root 3 (transcripts) is now root 4. */
+/** A version 2 cursor as version 4: its root 3 (transcripts) is now root 5. */
 function fromVersion2(state: z.infer<typeof stateSchemaV2>): OrphanAuditState {
   return {
     ...state,
-    version: 3,
-    root: state.root === 3 ? 4 : state.root,
-    roots: { ...state.roots, chat: emptyRoot() },
+    version: 4,
+    root: state.root === 3 ? 5 : state.root,
+    roots: { ...state.roots, chat: emptyRoot(), 'chat-bodies': emptyRoot() },
   }
 }
 // LEGACY(remove-after: 2027-03): a version 1 cursor, saved before the command-files root (POD-8060); removing it restarts such a run's audit from its first root.
@@ -144,18 +171,24 @@ const stateSchemaV1 = z.object({
     transcripts: rootReport,
   }),
 })
-/** A version 1 cursor as version 3: its root 2 (transcripts) is now root 4. */
+/** A version 1 cursor as version 4: its root 2 (transcripts) is now root 5. */
 function fromVersion1(state: z.infer<typeof stateSchemaV1>): OrphanAuditState {
   return {
     ...state,
-    version: 3,
-    root: state.root === 2 ? 4 : state.root,
-    roots: { ...state.roots, 'machine-command-files': emptyRoot(), chat: emptyRoot() },
+    version: 4,
+    root: state.root === 2 ? 5 : state.root,
+    roots: {
+      ...state.roots,
+      'machine-command-files': emptyRoot(),
+      chat: emptyRoot(),
+      'chat-bodies': emptyRoot(),
+    },
   }
 }
 export const ORPHAN_AUDIT_PAYLOAD = z
   .union([
     stateSchema,
+    stateSchemaV3.transform(fromVersion3),
     stateSchemaV2.transform(fromVersion2),
     stateSchemaV1.transform(fromVersion1),
   ])
@@ -230,7 +263,7 @@ export class OrphanAudit {
     const state: OrphanAuditState = payload
       ? structuredClone(payload)
       : {
-          version: 3,
+          version: 4,
           root: 0,
           phase: 'count',
           spent: 0,
@@ -241,6 +274,7 @@ export class OrphanAudit {
             'pending-uploads': emptyRoot(),
             'machine-command-files': emptyRoot(),
             chat: emptyRoot(),
+            'chat-bodies': emptyRoot(),
             transcripts: emptyRoot(),
           },
         }
@@ -333,7 +367,7 @@ export class OrphanAudit {
   }
 
   private next(state: OrphanAuditState, report: OrphanAuditReport): OrphanAuditBatch {
-    const last = AUDITED_ROOTS.indexOf(state.lake ? 'transcripts' : 'chat')
+    const last = AUDITED_ROOTS.indexOf(state.lake ? 'transcripts' : 'chat-bodies')
     if (state.root === last) return { report }
     state.root++
     state.phase = 'count'
@@ -365,6 +399,13 @@ function reference(
     // `chat/<session>/<first seq>-<hash>`: named by the session's pack row of that first seq.
     const parts = chatPackKeyParts(key)
     return parts === undefined ? undefined : { id: parts.sessionId, sequence: parts.firstSeq, key }
+  }
+  if (root === 'chat-bodies') {
+    // `chat-bodies/<session>/<sha256>/<part>`: named by the session's body row of that hash.
+    const body = chatBodyKeyParts(key)
+    return body === undefined
+      ? undefined
+      : { id: body.sessionId, key: body.sha256, sequence: body.part }
   }
   if (root === 'machine-command-files') {
     // `machine-command-files/<id>`: named by a row's storage key, or an orphan.

@@ -1,0 +1,325 @@
+/**
+ * A LONG TOOL OUTPUT BECOMES A BODY (POD-9059), on the daemon, before its item leaves.
+ *
+ * An adapter says where an item's whole output is (`fullOutput`, `@podium/model`
+ * `FullOutputSource`): in the record, or in a side file the harness wrote. Here, and only here,
+ * that becomes the item's body:
+ *
+ * - A SIDE FILE is read only when its real path lies directly in the session's own
+ *   `tool-results` folder (the folder beside the session's transcript, also real-pathed) and it
+ *   is a regular file. Anything else is never opened; the item keeps the record's preview.
+ * - A body up to {@link OUTPUT_BODY_WHOLE_MAX_BYTES} is kept whole; above it, the first and the
+ *   last {@link OUTPUT_BODY_KEPT_END_BYTES}, and the item says how much was cut and where.
+ * - The item's preview is redone from the whole output (first and last 2 kB, whole lines), the
+ *   reference set (`toolExecution.output.body`) and `fullOutput` removed: it never leaves the
+ *   machine.
+ * - The stored bytes go to the spool (`spool.ts`) in the same pass that hashes them, and the
+ *   uploader sends them after the item. The item never waits for the upload.
+ *
+ * It runs on the send path, synchronously, so items keep their order: one read of the output,
+ * in 1 MiB steps. A 120 MB output costs one read of 120 MB and one write of 50 MB.
+ */
+import { createHash } from 'node:crypto'
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeSync,
+} from 'node:fs'
+import { basename, dirname, extname, join } from 'node:path'
+import { createLogger } from '@podium/logger'
+import {
+  decodeWindow,
+  type FullOutputCarrier,
+  type FullOutputSource,
+  lineCount,
+  OUTPUT_BODY_KEPT_END_BYTES,
+  OUTPUT_BODY_WHOLE_MAX_BYTES,
+  OUTPUT_PREVIEW_PART_BYTES,
+  OUTPUT_PREVIEW_THRESHOLD_BYTES,
+  previewHead,
+  previewTail,
+  type SessionId,
+  type TranscriptItem,
+  type TranscriptOutputBody,
+} from '@podium/model'
+import type { ChatBodySpool } from './spool'
+
+const log = createLogger('daemon:chat-bodies')
+
+const STEP = 1024 * 1024
+/** Bytes read for a preview: enough for 2 kB of whole characters and the line around them. */
+const PREVIEW_WINDOW = OUTPUT_PREVIEW_PART_BYTES * 2
+const TEXT = 'text/plain; charset=utf-8'
+
+export interface ChatBodyCaptureDeps {
+  readonly spool: ChatBodySpool
+  /** The session's harness transcript, whose side files lie beside it; undefined when unknown. */
+  transcriptPathOf(sessionId: SessionId): string | undefined
+}
+
+/** The `tool-results` folder that belongs to a transcript: `<dir>/<name>/tool-results`. */
+export function toolResultsDirOf(transcriptPath: string): string {
+  const name = basename(transcriptPath, extname(transcriptPath))
+  return join(dirname(transcriptPath), name, 'tool-results')
+}
+
+export type ChatBodyCapture = (sessionId: SessionId, item: TranscriptItem) => TranscriptItem
+
+/** Strip what must not leave the machine, without storing a body (fine-plane items). */
+export function withoutFullOutput(item: TranscriptItem): TranscriptItem {
+  if (!('fullOutput' in item)) return item
+  const { fullOutput: _source, ...rest } = item as TranscriptItem & FullOutputCarrier
+  return rest
+}
+
+export function createChatBodyCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
+  return (sessionId, item) => {
+    const source = (item as TranscriptItem & FullOutputCarrier).fullOutput
+    if (!source) return item
+    const bare = withoutFullOutput(item)
+    let found: Captured | undefined
+    try {
+      found =
+        'text' in source
+          ? captureBytes(deps.spool, sessionId, new TextEncoder().encode(source.text), source)
+          : captureFile(deps, sessionId, source)
+    } catch (err) {
+      log.warn('a tool output body could not be stored', { sessionId, itemId: item.id, err })
+    }
+    if (!found) return unreadable(bare)
+    return withBody(bare, found, source)
+  }
+}
+
+interface Captured {
+  readonly whole: boolean
+  readonly head: string
+  readonly tail: string
+  readonly body?: TranscriptOutputBody
+  /** A short side file: its whole text, kept in the item. */
+  readonly text?: string
+}
+
+function withBody(item: TranscriptItem, found: Captured, source: FullOutputSource): TranscriptItem {
+  const output = item.toolExecution?.output
+  if (found.text !== undefined) {
+    const { tail: _tail, ...rest } = output ?? { capture: 'complete' as const }
+    return {
+      ...item,
+      toolResult: found.text,
+      toolExecution: {
+        ...item.toolExecution,
+        output: { ...rest, capture: source.truncated ? 'truncated' : 'complete' },
+      },
+    }
+  }
+  return {
+    ...item,
+    toolResult: found.head,
+    toolExecution: {
+      ...item.toolExecution,
+      output: {
+        ...output,
+        capture: found.body?.cut || source.truncated ? 'truncated' : 'complete',
+        tail: found.tail,
+        ...(found.body ? { body: found.body } : {}),
+      },
+    },
+  }
+}
+
+function unreadable(item: TranscriptItem): TranscriptItem {
+  const output = item.toolExecution?.output
+  return {
+    ...item,
+    toolExecution: {
+      ...item.toolExecution,
+      output: {
+        ...output,
+        capture: 'truncated',
+        ...(output?.note ? {} : { note: 'The whole output could not be read.' }),
+      },
+    },
+  }
+}
+
+/** The output was in the record. */
+function captureBytes(
+  spool: ChatBodySpool,
+  sessionId: SessionId,
+  bytes: Uint8Array,
+  source: FullOutputSource,
+): Captured {
+  const size = bytes.byteLength
+  const text = new TextDecoder().decode(bytes)
+  if (size <= OUTPUT_PREVIEW_THRESHOLD_BYTES) return { whole: true, head: text, tail: '', text }
+  const kept =
+    size <= OUTPUT_BODY_WHOLE_MAX_BYTES
+      ? [bytes]
+      : [
+          bytes.subarray(0, OUTPUT_BODY_KEPT_END_BYTES),
+          bytes.subarray(size - OUTPUT_BODY_KEPT_END_BYTES),
+        ]
+  let newlines = 0
+  for (let i = 0; i < size; i++) if (bytes[i] === 10) newlines++
+  const scratch = spool.scratchPath()
+  const fd = openSync(scratch, 'w')
+  const hash = createHash('sha256')
+  try {
+    for (const part of kept) {
+      hash.update(part)
+      writeAll(fd, part)
+    }
+  } finally {
+    closeSync(fd)
+  }
+  return finish(spool, sessionId, scratch, hash.digest('hex'), {
+    size,
+    newlines,
+    endsWithNewline: bytes[size - 1] === 10,
+    head: previewHead(text),
+    tail: previewTail(text),
+    mediaType: source.mediaType ?? TEXT,
+  })
+}
+
+/** The output is in a side file: read it only inside the session's tool-results folder. */
+function captureFile(
+  deps: ChatBodyCaptureDeps,
+  sessionId: SessionId,
+  source: Extract<FullOutputSource, { file: string }>,
+): Captured | undefined {
+  const transcript = deps.transcriptPathOf(sessionId)
+  if (!transcript) {
+    log.warn('a side file of a session without a known transcript was not read', { sessionId })
+    return undefined
+  }
+  let real: string
+  let folder: string
+  try {
+    real = realpathSync(source.file)
+    folder = realpathSync(toolResultsDirOf(transcript))
+  } catch {
+    log.warn('a side file was not found', { sessionId })
+    return undefined
+  }
+  if (dirname(real) !== folder) {
+    log.warn("a side file outside the session's tool-results folder was not read", { sessionId })
+    return undefined
+  }
+  const fd = openSync(real, 'r')
+  try {
+    const stat = fstatSync(fd)
+    if (!stat.isFile()) return undefined
+    const size = stat.size
+    if (size <= OUTPUT_PREVIEW_THRESHOLD_BYTES) {
+      const text = new TextDecoder().decode(readAt(fd, 0, size))
+      return { whole: true, head: text, tail: '', text }
+    }
+    const cut = size > OUTPUT_BODY_WHOLE_MAX_BYTES
+    const keptEnds = cut
+      ? [
+          [0, OUTPUT_BODY_KEPT_END_BYTES],
+          [size - OUTPUT_BODY_KEPT_END_BYTES, size],
+        ]
+      : [[0, size]]
+    const scratch = deps.spool.scratchPath()
+    const out = openSync(scratch, 'w')
+    const hash = createHash('sha256')
+    let newlines = 0
+    let last = 0
+    try {
+      const buffer = new Uint8Array(STEP)
+      for (let at = 0; at < size; ) {
+        const n = readSync(fd, buffer, 0, Math.min(STEP, size - at), at)
+        if (n === 0) break
+        const chunk = buffer.subarray(0, n)
+        for (let i = 0; i < n; i++) if (chunk[i] === 10) newlines++
+        last = chunk[n - 1] ?? last
+        // The kept parts of this chunk, hashed and written in order.
+        for (const [from, to] of keptEnds as [number, number][]) {
+          const start = Math.max(from, at)
+          const end = Math.min(to, at + n)
+          if (start >= end) continue
+          const part = chunk.subarray(start - at, end - at)
+          hash.update(part)
+          writeAll(out, part)
+        }
+        at += n
+      }
+    } finally {
+      closeSync(out)
+    }
+    const headText = decodeWindow(readAt(fd, 0, PREVIEW_WINDOW), 'head')
+    const tailText = decodeWindow(readAt(fd, size - PREVIEW_WINDOW, PREVIEW_WINDOW), 'tail')
+    return finish(deps.spool, sessionId, scratch, hash.digest('hex'), {
+      size,
+      newlines,
+      endsWithNewline: last === 10,
+      head: previewHead(headText),
+      tail: previewTail(tailText),
+      mediaType: source.mediaType ?? TEXT,
+    })
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function finish(
+  spool: ChatBodySpool,
+  sessionId: SessionId,
+  scratch: string,
+  sha256: string,
+  facts: {
+    size: number
+    newlines: number
+    endsWithNewline: boolean
+    head: string
+    tail: string
+    mediaType: string
+  },
+): Captured {
+  const cut =
+    facts.size > OUTPUT_BODY_WHOLE_MAX_BYTES
+      ? { at: OUTPUT_BODY_KEPT_END_BYTES, bytes: facts.size - 2 * OUTPUT_BODY_KEPT_END_BYTES }
+      : undefined
+  const body: TranscriptOutputBody = {
+    sha256,
+    bytes: facts.size,
+    mediaType: facts.mediaType,
+    lines: lineCount(facts.size, facts.newlines, facts.endsWithNewline),
+    ...(cut ? { cut } : {}),
+  }
+  try {
+    spool.add(scratch, {
+      sessionId,
+      sha256,
+      bytes: facts.size - (cut?.bytes ?? 0),
+      mediaType: facts.mediaType,
+    })
+  } catch (err) {
+    rmSync(scratch, { force: true })
+    throw err
+  }
+  return { whole: false, head: facts.head, tail: facts.tail, body }
+}
+
+function readAt(fd: number, offset: number, length: number): Uint8Array {
+  const out = new Uint8Array(length)
+  let got = 0
+  while (got < length) {
+    const n = readSync(fd, out, got, length - got, offset + got)
+    if (n === 0) break
+    got += n
+  }
+  return out.subarray(0, got)
+}
+
+function writeAll(fd: number, bytes: Uint8Array): void {
+  for (let done = 0; done < bytes.byteLength; )
+    done += writeSync(fd, bytes, done, bytes.byteLength - done)
+}

@@ -19,6 +19,7 @@
 
 import { z } from 'zod'
 import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
+import { TranscriptOutputBody } from './transcript-output'
 
 /** `thinking` is the agent's FINISHED reasoning, as its harness recorded it
  *  (POD-9052). It is never the answer and never a message: a reader looking
@@ -90,6 +91,11 @@ export const TranscriptToolExecution = z.object({
     .object({
       capture: z.enum(['complete', 'truncated', 'unavailable', 'unknown']),
       note: transcriptDetail.optional(),
+      /** A long output's last lines (POD-9059); `toolResult` holds its first. Set with `body`,
+       *  or alone when the harness kept the start and end of an output it did not keep whole. */
+      tail: transcriptDetail.optional(),
+      /** The whole of a long output, stored apart from the item (POD-9059). */
+      body: TranscriptOutputBody.optional(),
     })
     .optional(),
 })
@@ -217,7 +223,8 @@ export const TranscriptItem = z.object({
    *  file-edit calls (`kind: "file-edit"` — the unfoldable diff). Omitted for
    *  ordinary tools to avoid bloat. */
   toolInputJson: transcriptBody.optional(),
-  /** Truncated tool result text (set on role 'tool' result items). */
+  /** Tool result text (set on role 'tool' result items): the whole output when it is at most
+   *  4 kB, else its first lines, with the rest in `toolExecution.output` (POD-9059). */
   toolResult: transcriptBody.optional(),
   /** Observed effects on result records; the mapper caps the whole list at 24,000. */
   toolEffects: boundedArray(TranscriptToolEffect, WIRE_FRAME_LIST_MAX).optional(),
