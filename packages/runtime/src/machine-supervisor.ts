@@ -11,11 +11,13 @@ import {
 } from '@podium/model'
 import {
   createHandshakeDialer,
+  DAEMON_WIRE_VERSION,
   liveWhereTranscript,
   MACHINE_PROOF_HEADER,
   MachineChallenge,
   MachineSupervisorControlMessage,
   type MachineSupervisorMessage,
+  MIN_DAEMON_WIRE_VERSION,
   machineHelloTranscript,
   machineKeyProofHeader,
   machinePairProofHeader,
@@ -53,6 +55,7 @@ import {
   LiveDialPolicy,
   type LiveResolution,
   liveDialUrl,
+  liveUpdateGrant,
   resolveLive,
   workspaceEndpoint,
 } from './workspace-target'
@@ -1129,6 +1132,8 @@ export function createMachineSupervisorConnection(
       use: 'machine',
       ...(activeWorkspaceId ? { workspace: activeWorkspaceId } : {}),
       ...(avoid ? { avoid } : {}),
+      // The window this link's hello offers: the server judges /machine by the daemon floor.
+      wire: { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION },
     }
     const resolver = deps.liveDirectory
     void (async (): Promise<LiveResolution> => {
@@ -1163,6 +1168,22 @@ export function createMachineSupervisorConnection(
           reportConnectivity({ state: workspaceState })
           settleFirst(false)
           return
+        }
+        if (answer.refusal === 'update-required') {
+          // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the
+          // grant the link would have sent. It goes where that frame would, from this server.
+          const grant = liveUpdateGrant(answer)
+          if (grant) {
+            log.info('the live directory sent an update grant', {
+              grantId: grant.grantId,
+              targetVersion: grant.target.version,
+            })
+            const isCurrent = () => !closed && resolveServerUrl() === grantServerUrl
+            deps.onGrant(grant, { kind: 'coordinator', serverUrl: grantServerUrl, isCurrent })
+          } else
+            log.error('protocol mismatch — update this machine to match the server', {
+              source: 'live-directory',
+            })
         }
         if (answer.refusal === 'server-too-old') {
           // No live directory: the server is older than this machine. No bare dial; every minute.

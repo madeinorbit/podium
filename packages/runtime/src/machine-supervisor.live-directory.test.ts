@@ -8,7 +8,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  DAEMON_WIRE_VERSION,
   MACHINE_PROOF_HEADER,
+  MIN_DAEMON_WIRE_VERSION,
   parseMachineProof,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
 } from '@podium/protocol'
@@ -62,6 +64,7 @@ function supervisor(answers: LiveResolution[], serverUrl = 'wss://podium.example
     state: 'stopped' as const,
     observedAt: new Date().toISOString(),
   }
+  const onGrant = vi.fn()
   const connection = createMachineSupervisorConnection({
     stateDir: dir,
     state,
@@ -69,7 +72,7 @@ function supervisor(answers: LiveResolution[], serverUrl = 'wss://podium.example
     build: { appVersion: 'test' },
     deliveryCaps: [],
     report: () => ({ server: service, agentExecution: service }),
-    onGrant: vi.fn(),
+    onGrant,
     liveDirectory: async (ask, proof) => {
       asks.push({ ask, proof })
       const answer = answers.shift()
@@ -77,7 +80,7 @@ function supervisor(answers: LiveResolution[], serverUrl = 'wss://podium.example
       return answer
     },
   })
-  return { connection, asks, machineId: state.machineId }
+  return { connection, asks, onGrant, machineId: state.machineId }
 }
 
 describe('the machine link asks the live directory before every dial', () => {
@@ -87,7 +90,11 @@ describe('the machine link asks the live directory before every dial', () => {
       connection.start()
       expect(Socket.all).toHaveLength(0)
       await vi.advanceTimersByTimeAsync(0)
-      expect(asks[0]?.ask).toEqual({ serverUrl: 'wss://podium.example', use: 'machine' })
+      expect(asks[0]?.ask).toEqual({
+        serverUrl: 'wss://podium.example',
+        use: 'machine',
+        wire: { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION },
+      })
       expect(parseMachineProof(asks[0]?.proof[MACHINE_PROOF_HEADER] ?? null)).toEqual({
         kind: 'token',
         machineId,
@@ -180,6 +187,37 @@ describe('the machine link asks the live directory before every dial', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(asks).toHaveLength(2)
       expect(Socket.all).toHaveLength(1)
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('below the floor, the grant in the directory answer goes where the link frame would', async () => {
+    const grant = {
+      type: 'updateGrant' as const,
+      grantId: 'grant-1',
+      target: { version: '0.4.2', critical: false, artifacts: {} },
+    }
+    const { connection, onGrant } = supervisor([
+      {
+        ok: false,
+        refusal: 'update-required',
+        status: 426,
+        error: 'daemon_update_required',
+        body: { error: 'daemon_update_required', updateGrant: grant },
+      },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(Socket.all).toHaveLength(0)
+      expect(onGrant).toHaveBeenCalledTimes(1)
+      const [message, authority] = onGrant.mock.calls[0] ?? []
+      expect(message).toEqual(grant)
+      expect(authority).toMatchObject({ kind: 'coordinator', serverUrl: 'wss://podium.example' })
+      expect(authority.isCurrent()).toBe(true)
+      connection.close()
+      expect(authority.isCurrent()).toBe(false)
     } finally {
       connection.close()
     }

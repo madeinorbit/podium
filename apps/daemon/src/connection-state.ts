@@ -31,7 +31,6 @@ import {
   type PeerHelloRejected,
   SERVICE_RESTART_CLOSE,
   SERVICE_RESTART_REDIAL_MAX_MS,
-  UpdateGrantMessage,
   WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
@@ -81,6 +80,7 @@ import {
   type LiveResolution,
   type LiveUse,
   liveDialUrl,
+  liveUpdateGrant,
   resolveLive,
   workspaceEndpoint,
 } from '@podium/runtime/workspace-target'
@@ -1438,17 +1438,13 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (answer.refusal === 'update-required') {
       // DESIGN SECTION 9: below the server's wire floor no live link opens, so the directory
       // carries the update grant the link would have sent. It goes to the host as that frame.
-      const grant = UpdateGrantMessage.safeParse(
-        answer.body && typeof answer.body === 'object'
-          ? (answer.body as { updateGrant?: unknown }).updateGrant
-          : undefined,
-      )
-      if (grant.success) {
+      const grant = liveUpdateGrant(answer)
+      if (grant) {
         log.info('the live directory sent an update grant', {
-          grantId: grant.data.grantId,
-          targetVersion: grant.data.target.version,
+          grantId: grant.grantId,
+          targetVersion: grant.target.version,
         })
-        deps.receiveApplicationFrame(Buffer.from(JSON.stringify(grant.data)) as RawData)
+        deps.receiveApplicationFrame(Buffer.from(JSON.stringify(grant)) as RawData)
       } else
         log.error('protocol mismatch — update the daemon to match the server', {
           source: 'live-directory',

@@ -4,8 +4,12 @@ import {
   LIVE_AVOID_QUERY,
   LIVE_USE_QUERY,
   LIVE_WHERE_PATH,
+  LIVE_WIRE_MIN_QUERY,
+  LIVE_WIRE_QUERY,
   type LiveUse,
   LiveWhereAnswer,
+  LiveWhereUpdateRequired,
+  type UpdateGrantMessage,
   WORKSPACE_HOLDER_UNREACHABLE,
 } from '@podium/protocol'
 
@@ -103,8 +107,8 @@ export function liveWhereUrl(ask: LiveAsk): string {
   url.searchParams.set(LIVE_USE_QUERY, ask.use)
   if (ask.avoid) url.searchParams.set(LIVE_AVOID_QUERY, ask.avoid)
   if (ask.wire) {
-    url.searchParams.set('v', String(ask.wire.v))
-    url.searchParams.set('vmin', String(ask.wire.vmin))
+    url.searchParams.set(LIVE_WIRE_QUERY, String(ask.wire.v))
+    url.searchParams.set(LIVE_WIRE_MIN_QUERY, String(ask.wire.vmin))
   }
   return url.toString()
 }
@@ -176,6 +180,18 @@ export async function resolveLive(
   if (response.status === 401) return { ok: false, refusal: 'unauthorized', ...refused }
   if (response.status === 426) return { ok: false, refusal: 'update-required', ...refused }
   return { ok: false, refusal: 'unavailable', ...refused }
+}
+
+/**
+ * The update grant a 426 directory answer carries for a machine below the server's wire floor
+ * (design section 9), or undefined when it carries none (self-hosted has no grant yet).
+ */
+export function liveUpdateGrant(
+  answer: Extract<LiveResolution, { ok: false }>,
+): UpdateGrantMessage | undefined {
+  if (answer.refusal !== 'update-required') return undefined
+  const parsed = LiveWhereUpdateRequired.safeParse(answer.body)
+  return parsed.success ? parsed.data.updateGrant : undefined
 }
 
 /** How often a caller asks again a server that has no live directory (it is older than the app). */
