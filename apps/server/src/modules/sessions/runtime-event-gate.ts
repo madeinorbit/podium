@@ -73,8 +73,7 @@ export type RuntimeEventGateResult =
       eventId: number
       /**
        * Where the event's finished conversation items stand in the session's item store
-       * (POD-9053), one per item of a complete item or a `transcript-reset`, in order; absent
-       * for an event that carries none.
+       * (POD-9053), one for a complete item; absent for an event that carries none.
        */
       chatItems?: readonly ChatItemPosition[]
     }
@@ -311,8 +310,6 @@ function finishedItemsOf(
 ): { items: readonly TranscriptItem[]; insertOnly: boolean } | undefined {
   if (event.t === 'item' && event.item.kind === 'complete')
     return { items: [event.item.item], insertOnly: false }
-  // A reset re-sends what the session holds: a stored key is left untouched (POD-9053).
-  if (event.t === 'transcript-reset') return { items: event.items, insertOnly: true }
   return undefined
 }
 
@@ -649,8 +646,8 @@ export class RuntimeEventGate {
   /**
    * Append the finished items of events to the session's item store (POD-9053), in the
    * caller's commit, all of them in ONE append. Answers each event's positions, in order:
-   * `undefined` for an event that carries no item. A `transcript-reset`'s items, and an older
-   * generation's (`insertOnly`), leave a stored key untouched.
+   * `undefined` for an event that carries no item. An older generation's items (`insertOnly`)
+   * leave a stored key untouched.
    */
   private async storeItems(
     sessionId: SessionId,
@@ -952,8 +949,7 @@ export class RuntimeEventGate {
       !replacing &&
       event.provenance === 'bootstrap' &&
       event.t !== 'metadata' &&
-      !(current.turnEpoch === 0 && event.turnEpoch === 0) &&
-      event.t !== 'transcript-reset'
+      !(current.turnEpoch === 0 && event.turnEpoch === 0)
     ) {
       return { kind: 'rejected', reason: 'cursor-not-after-checkpoint' }
     }
@@ -984,7 +980,6 @@ export class RuntimeEventGate {
         event.t !== 'process' &&
         event.t !== 'binding' &&
         event.t !== 'metadata' &&
-        event.t !== 'transcript-reset' &&
         event.t !== 'workspace' &&
         event.t !== 'open-url' &&
         !item

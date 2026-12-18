@@ -3832,9 +3832,7 @@ describe('observation translation', () => {
         frame.event.t === 'item' &&
         frame.event.item.kind === 'complete'
           ? [{ event: frame.event, item: frame.event.item.item }]
-          : frame.type === 'runtimeEvent' && frame.event.t === 'transcript-reset'
-            ? frame.event.items.map((item) => ({ event: frame.event, item }))
-            : [],
+          : [],
       )
       expect(items.map((entry) => entry.item.id)).toEqual([user.id, assistant.id])
       expect(items[1]?.event).toMatchObject({ observerGeneration: 2 })
@@ -4040,8 +4038,15 @@ describe('observation translation', () => {
       })
       history[3] = historyItem(3, 'Rewritten tool result')
       turnEnd(world, sessionId)
+      // The window itself is sent as items (POD-9055: there is no reset frame); the reconcile then
+      // sends the rewritten record only, never the older ones the stream did not carry.
       await vi.waitFor(() =>
-        expect(completeItems(world)).toEqual([historyItem(3, 'Rewritten tool result')]),
+        expect(completeItems(world)).toEqual([
+          historyItem(2),
+          historyItem(3),
+          historyItem(4),
+          historyItem(3, 'Rewritten tool result'),
+        ]),
       )
     })
 
@@ -4966,14 +4971,17 @@ describe('driver-owned prime boundary', () => {
   })
 })
 
-describe('terminal transcript replacement events', () => {
-  it('preserves identical and empty resets, clears dedup state, and retains item identity', async () => {
+describe('terminal re-read windows (POD-9055)', () => {
+  it('sends what a re-read holds that the stream has not carried, and nothing else', async () => {
     const world = makeWorld()
     const handle = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
     const sessionId = handle.binding.sessionId
     const item: TranscriptItem = { id: 'stable', cursor: 'native', role: 'assistant', text: 'same' }
+    const changed: TranscriptItem = { ...item, text: 'got its result' }
+    const later: TranscriptItem = { id: 'later', cursor: 'native-2', role: 'user', text: 'next' }
     const before = world.frames.length
     world.runtime.observe({ type: 'transcriptDelta', sessionId, items: [item] })
+    // A rotation re-reads the same window, then an empty one: nothing is new.
     world.runtime.observe({
       type: 'transcriptDelta',
       sessionId,
@@ -4981,21 +4989,24 @@ describe('terminal transcript replacement events', () => {
       reset: true,
       tail: 'native',
     })
-    world.runtime.observe({ type: 'transcriptDelta', sessionId, items: [item] })
     world.runtime.observe({ type: 'transcriptDelta', sessionId, items: [], reset: true })
     world.runtime.observe({ type: 'transcriptDelta', sessionId, items: [item] })
+    // A re-read with a changed item and a new one sends those two.
+    world.runtime.observe({
+      type: 'transcriptDelta',
+      sessionId,
+      items: [changed, later],
+      reset: true,
+    })
     const events = world.frames
       .slice(before)
       .flatMap((frame) => (frame.type === 'runtimeEvent' ? [frame.event] : []))
-    expect(events.map((event) => event.t)).toEqual([
-      'item',
-      'transcript-reset',
-      'transcript-reset',
-      'item',
+      .filter((event) => event.t === 'item')
+    expect(events).toEqual([
+      expect.objectContaining({ item: { kind: 'complete', item }, provenance: 'live' }),
+      expect.objectContaining({ item: { kind: 'complete', item: changed } }),
+      expect.objectContaining({ item: { kind: 'complete', item: later } }),
     ])
-    expect(events[1]).toMatchObject({ t: 'transcript-reset', items: [item], tail: 'native' })
-    expect(events[2]).toMatchObject({ t: 'transcript-reset', items: [] })
-    expect(events[3]).toMatchObject({ t: 'item', item: { kind: 'complete', item } })
   })
 })
 
@@ -6490,12 +6501,9 @@ describe('terminal receipts from the history (POD-4905)', () => {
       post(world, sessionId, items.slice(enqueue, enqueue + 3))
       const shown = world.frames.flatMap((frame) =>
         frame.type === 'runtimeEvent' &&
-        (frame.event.t === 'item' || frame.event.t === 'transcript-reset')
-          ? frame.event.t === 'item'
-            ? frame.event.item.kind === 'complete'
-              ? [frame.event.item.item]
-              : []
-            : frame.event.items
+        frame.event.t === 'item' &&
+        frame.event.item.kind === 'complete'
+          ? [frame.event.item.item]
           : [],
       )
       expect(shown.length).toBeGreaterThan(0)

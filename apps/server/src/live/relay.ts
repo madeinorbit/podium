@@ -3605,10 +3605,10 @@ export class SessionRegistry {
     // typed into a PTY reappears as a user turn carrying its `[podium message
     // <id>]` frame — seeing that echo is what flips the ledger queued → delivered
     // (an honest "the agent has it", never the old enqueue-time lie).
-    this.bus.on('transcript.delta', async ({ sessionId, items, reset }) => {
-      // A reset can replay an old interrupt marker while a new prompt is queued.
-      // Only a fresh tail event is evidence about the current delivery.
-      if (reset !== true) await sessionsSvc.inbox.onTranscriptDelta(sessionId, items)
+    this.bus.on('transcript.delta', async ({ sessionId, items }) => {
+      // Only items the store took as new (POD-9055); an old interrupt marker among them is
+      // weighed against the delivery's start by the inbox.
+      await sessionsSvc.inbox.onTranscriptDelta(sessionId, items)
       await messagesSvc.onTranscriptDelta(sessionId, items)
     })
     const quotaReports = new QuotaReports(this.store)

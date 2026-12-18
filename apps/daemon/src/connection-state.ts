@@ -229,13 +229,6 @@ export interface DaemonConnectionDeps {
    */
   readonly onLinkLost?: () => void
   /**
-   * THE TRANSCRIPT LINES THE OUTAGE TOOK (POD-7956). A `transcriptDelta` sent while no link is
-   * up is dropped, and nothing re-sends it: since POD-7684 a reconnect brings no per-session
-   * reattach, whose re-seed used to cover the gap. Once a link is up again this names every
-   * session that lost one, once, so the host re-seeds just those from their history.
-   */
-  readonly onTranscriptGaps?: (sessionIds: readonly string[]) => void
-  /**
    * THE TEXT THE OUTAGE TOOK (POD-9051). Fragments of text still being written
    * are live-only: the ones sent while no link was up are gone, and the viewer's
    * row stopped where the link did. Called on every new link right after the
@@ -401,28 +394,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let closing = false
   /** The current link reached `connected` and its loss has not been reported. */
   let linkEstablished = false
-  /** Sessions whose transcript may have lost a delta (`onTranscriptGaps`), named at the next link. */
-  const transcriptGaps = new Set<string>()
-  /**
-   * WHAT THE SERVER PROVABLY READ ON THIS LINK. A frame the socket took is not one the server
-   * read: a write just before the peer went away is lost with it. Nothing acknowledges transcript
-   * progress per session, and a frame FROM the server proves nothing about a write it may have
-   * crossed on the wire. What does prove it is the server's `runtimeEventAck`: the server reads
-   * one socket in order, so an ack for an event written after a delta means the delta was read.
-   *
-   * Every write on the link takes the next number. `transcriptsOnLink` keeps each session's last
-   * delta number, `runtimeEventsOnLink` each unacknowledged event's; an ack removes every session
-   * whose last delta came before that event. A lost link owes a re-seed only to what is left.
-   */
-  let linkWrites = 0
-  const transcriptsOnLink = new Map<string, number>()
-  const runtimeEventsOnLink = new Map<string, number>()
   const linkLost = (): void => {
     if (!linkEstablished) return
     linkEstablished = false
-    for (const sessionId of transcriptsOnLink.keys()) transcriptGaps.add(sessionId)
-    transcriptsOnLink.clear()
-    runtimeEventsOnLink.clear()
     try {
       deps.onLinkLost?.()
     } catch (err) {
@@ -647,7 +621,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return
     }
     sendConnected(event)
-    runtimeEventsOnLink.set(event.deliveryId, ++linkWrites)
     runtimeEventSentAtTick.set(event.deliveryId, runtimeEventRetryTick)
   }
 
@@ -1101,11 +1074,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     replayQueueDrainReports()
     replayRuntimeEvents()
     deps.onRuntimeEventsReplayed?.()
-    if (transcriptGaps.size > 0) {
-      const gaps = [...transcriptGaps]
-      transcriptGaps.clear()
-      deps.onTranscriptGaps?.(gaps)
-    }
     resolveStart()
   }
 
@@ -1730,15 +1698,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         if (!isQueueDrainReport && msg.type !== 'runtimeEvent') quiescedFrames.push(msg)
         return
       }
-      if (socket && invalidSockets.has(socket)) {
-        if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
-        return
-      }
-      if (state !== 'connected') {
-        if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
-        return
-      }
-      if (msg.type === 'transcriptDelta') transcriptsOnLink.set(msg.sessionId, ++linkWrites)
+      if (socket && invalidSockets.has(socket)) return
+      if (state !== 'connected') return
       if (msg.type === 'runtimeEvent' && isRetainedRuntimeEvent && msg.deliveryId) {
         sendRuntimeEvent({ ...msg, deliveryId: msg.deliveryId })
         scheduleRuntimeEventRetry()
@@ -1795,12 +1756,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (deps.queueDrainOutbox.pending().length === 0) stopQueueDrainRetry()
     },
     acknowledgeRuntimeEvent(deliveryId) {
-      const readThrough = runtimeEventsOnLink.get(deliveryId)
-      if (readThrough !== undefined) {
-        runtimeEventsOnLink.delete(deliveryId)
-        for (const [sessionId, written] of transcriptsOnLink)
-          if (written < readThrough) transcriptsOnLink.delete(sessionId)
-      }
       deps.runtimeEventOutbox.acknowledge(deliveryId)
       runtimeEventSentAtTick.delete(deliveryId)
       if (deps.runtimeEventOutbox.pendingCount === 0) {

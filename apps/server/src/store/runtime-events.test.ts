@@ -11,6 +11,7 @@ import { TRPCError } from '@trpc/server'
 import { sql as drizzleSql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../live/relay'
+import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { InteractionService } from '../modules/interactions/service'
@@ -253,13 +254,11 @@ describe('durable runtime observation gate', () => {
         text: `Replay message ${n}`,
         ts: new Date(Date.parse(at) + n * 1_000).toISOString(),
       }))
-      // The stream opens on its transcript (POD-7682: a state change never reaches the server,
-      // so there is no bootstrap state event at seq 1 any more).
-      await send({
-        ...terminalItemEvent({ at, seq: 2, item: items[0]! }),
-        t: 'transcript-reset',
-        items: items.slice(0, 207),
-      } as unknown as RuntimeEvent)
+      // The stream opens on its first two items (POD-7682: a state change never reaches the
+      // server). Each finished item arrives once, as its own event (POD-9055); both originals are
+      // stored before the replay renames them, so each keeps its alias.
+      await send(terminalItemEvent({ at, seq: 1, item: items[0]! }))
+      await send(terminalItemEvent({ at, seq: 2, item: items[1]! }))
       await send(turnEvent({ at, seq: 3, turnEpoch: 1, ev: 'completed' }))
       // The first overlap changes id under a stable cursor; the second changes
       // cursor under a stable id. Both must keep their retained aliases.
@@ -310,7 +309,7 @@ describe('durable runtime observation gate', () => {
       expect(acks.every((ack) => ack.outcome === 'committed')).toBe(true)
       const events = await store.events.listRuntimeEvents(sessionId, 3_000)
       expect(events.map((event) => event.cursor.components.seq)).toEqual(
-        Array.from({ length: 2_005 }, (_, n) => n + 2),
+        Array.from({ length: 2_006 }, (_, n) => n + 1),
       )
       expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
         observerGeneration: 1,
@@ -650,18 +649,7 @@ describe('durable runtime observation gate', () => {
       text: 'replay through retained alias',
     }
     expect(mergeTranscriptItems(bridged, [replay], 50)).toEqual([replay])
-    // The real headed sequence: the tail seeds the user first; completion
-    // reconciliation then overlaps that user while adding the assistant.
-    const transcriptDeltaCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
-      store.hostMachine!.id,
-      {
-        type: 'transcriptDelta',
-        sessionId,
-        items: [userItem],
-        reset: true,
-      },
-    )
-    await transcriptDeltaCompletion
+    // One item path (POD-9055): each finished item arrives once as a runtime event.
     for (const [index, item] of items.entries()) {
       const event = terminalItemEvent({ at: item.ts, seq: index + 2, item })
       const terminalItemIndexCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
@@ -2418,16 +2406,16 @@ describe('a delivery report is a fact about one message (POD-4796)', () => {
       )
       await route('g1-turn', turnEvent({ at, seq: 2, turnEpoch: 1, ev: 'started' }))
       await route('g1-done', turnEvent({ at, seq: 3, turnEpoch: 1, ev: 'completed' }))
-      // POD-7682: generation 2's bootstrap replays its transcript; the daemon reports the
-      // state it restored as a whole value.
+      // POD-7682: generation 2 announces its adoption; the daemon reports the state it restored
+      // as a whole value.
       await route('g2-bootstrap', {
         at,
-        provenance: 'bootstrap',
+        provenance: 'live',
         cursor: { segmentId: 'runtime-segment', components: { seq: 4 } },
         observerGeneration: 2,
         turnEpoch: 1,
-        t: 'transcript-reset',
-        items: [],
+        t: 'process',
+        ev: { ev: 'adopted', bindingVersion: 2 },
       } as RuntimeEvent)
       await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
         sessionId,
@@ -2740,77 +2728,6 @@ describe('durable transcript replacement windows', () => {
       await store.close()
     }
   })
-
-  it.each([
-    false,
-    true,
-  ])('removes stale overlays across reset, mixed carriage and restart (empty=%s)', async (empty) => {
-    const store = await openTestStore(':memory:')
-    let registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    try {
-      const sessionId = await bindContract(registry, store, () => {}, null)
-      const at = '2026-08-23T00:00:00.000Z'
-      const old = {
-        id: 'old',
-        cursor: 'old-native',
-        role: 'assistant' as const,
-        text: 'removed',
-        ts: at,
-      }
-      const kept = {
-        id: 'kept',
-        cursor: 'rotated-native',
-        role: 'assistant' as const,
-        text: 'kept',
-        ts: at,
-      }
-      const replacement = empty ? [] : [kept]
-      const send = async (event: RuntimeEvent) =>
-        registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-          type: 'runtimeEvent',
-          sessionId,
-          deliveryId: 'reset-' + event.cursor.components.seq,
-          event,
-        })
-      // POD-7682: no bootstrap state event opens the stream; its first event is the item.
-      await send(terminalItemEvent({ at, seq: 2, item: old }))
-      await send(turnEvent({ at, seq: 3, turnEpoch: 1, ev: 'completed' }))
-      const reset: RuntimeEvent = {
-        at,
-        provenance: 'bootstrap',
-        cursor: { segmentId: 'runtime-segment', components: { seq: 4 } },
-        observerGeneration: 1,
-        turnEpoch: 1,
-        t: 'transcript-reset',
-        items: replacement,
-        ...(empty ? {} : { tail: kept.cursor }),
-      }
-      await send(reset)
-      await send(reset) // durable outbox replay is harmless
-      expect(registry.live.sessions.transcriptFor(sessionId)).toEqual(replacement)
-      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
-        type: 'transcriptDelta',
-        sessionId,
-        items: replacement,
-        reset: true,
-      })
-      expect(registry.live.sessions.transcriptFor(sessionId)).toEqual(replacement)
-      expect(
-        (await store.events.listRuntimeTranscriptEvents(sessionId)).map((event) => event.t),
-      ).toEqual(['item', 'transcript-reset'])
-      await registry.dispose()
-      registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-      expect(registry.live.sessions.transcriptFor(sessionId)).toEqual(replacement)
-      const page = await registry.services.transcripts.read(
-        { sessionId, direction: 'before', limit: 50 },
-        { kind: 'user', id: firstAdminMemberId() },
-      )
-      expect(page.items).toEqual(replacement)
-    } finally {
-      await registry.dispose()
-      await store.close()
-    }
-  })
 })
 
 it('projects native binding receipts after a closed turn and restores the projection on replay', async () => {
@@ -3112,35 +3029,65 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
     }
   })
 
-  it('stores a reset insert-only and hands each event’s positions to batch listeners', async () => {
+  it('tells the bus only what the store took new, and the session buffer what it took new or changed (POD-9055)', async () => {
+    const f = await opened()
+    const murmur = vi.spyOn(MurmurLabelTopic.prototype, 'transcriptChanged')
+    try {
+      const emit = vi.spyOn(f.registry.live.bus, 'emit')
+      const told = () =>
+        emit.mock.calls.flatMap(([name, payload]) =>
+          name === 'transcript.delta'
+            ? (payload as { items: { id: string; text: string }[] }).items.map(
+                (item) => `${item.id}:${item.text}`,
+              )
+            : [],
+        )
+      const buffer = () =>
+        f.registry.live.sessions.sessions
+          .get(f.sessionId)
+          ?.terminal.transcriptItems()
+          .map((item) => `${item.id}:${item.text}`)
+      await f.send('second', itemAt({ key: 'second', seq: 3, turnEpoch: 2 }))
+      // The same item again under a new delivery: the store holds it the same, no one is told.
+      await f.send('second-again', itemAt({ key: 'second', seq: 4, turnEpoch: 2 }))
+      // A changed body: the buffer takes it, the bus does not hear it again.
+      await f.send('second-changed', itemAt({ key: 'second', seq: 5, turnEpoch: 2, text: 'v2' }))
+      for (const id of ['second', 'second-again', 'second-changed'])
+        expect(f.ack(id)).toMatchObject([{ outcome: 'committed' }])
+      expect(told()).toEqual(['second:second'])
+      expect(buffer()).toEqual(['first:first', 'second:v2'])
+      // Murmur labels listen on the same bus event: told once, for the new item.
+      expect(murmur.mock.calls).toEqual([[f.sessionId]])
+    } finally {
+      murmur.mockRestore()
+      await f.close()
+    }
+  })
+
+  it('hands each event’s positions to batch listeners', async () => {
     const f = await opened()
     try {
       const seen: { kinds: string[]; positions: unknown[] }[] = []
       f.registry.live.sessions.runtimeGateway.onEvents(async (_id, events, positions) => {
         seen.push({ kinds: events.map((event) => event.t), positions: [...positions] })
       })
-      await f.send('reset', {
-        t: 'transcript-reset',
-        items: [
-          { id: 'first', cursor: 'native:first', role: 'assistant', text: 'a new body' },
-          { id: 'second', cursor: 'native:second', role: 'user', text: 'second' },
-        ],
+      await f.send('second', {
+        t: 'item',
+        item: {
+          kind: 'complete',
+          item: { id: 'second', cursor: 'native:second', role: 'user', text: 'second' },
+        },
         at: AT,
         provenance: 'live',
         cursor: { segmentId: 'runtime-segment', components: { seq: 3 } },
         observerGeneration: 1,
         turnEpoch: 2,
       })
-      expect(f.ack('reset')).toMatchObject([{ outcome: 'committed' }])
+      expect(f.ack('second')).toMatchObject([{ outcome: 'committed' }])
       expect(await f.stored()).toEqual(['first', 'second'])
       expect(seen.at(-1)).toEqual({
-        kinds: ['transcript-reset'],
-        positions: [
-          [
-            { key: 'first', seq: 1, rev: 1, change: 'same' },
-            { key: 'second', seq: 2, rev: 2, change: 'new' },
-          ],
-        ],
+        kinds: ['item'],
+        positions: [[{ key: 'second', seq: 2, rev: 2, change: 'new' }]],
       })
     } finally {
       await f.close()

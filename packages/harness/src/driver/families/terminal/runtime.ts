@@ -411,6 +411,11 @@ interface DriverSession {
   transcriptCoverage: TranscriptCoverage
   /** Bumped by every reset, so a reconcile that read across one stands down. */
   transcriptResets: number
+  /**
+   * The session came back (a resume or an adopt), so its first re-read window is history the
+   * read-on covers: taken as seen, not sent (POD-9055). A fresh launch sends everything it reads.
+   */
+  seedsSeen: boolean
   /** The turn-end reconcile in flight, and whether a later turn end asked again. */
   reconciling?: Promise<void>
   reconcileAgain?: { observerGeneration: number; bindingVersion: number }
@@ -1204,10 +1209,12 @@ export function createTerminalRuntime(
     session: DriverSession,
     item: TranscriptItem,
     provenance: ObservationProvenance,
+    /** The read-on's items were never sent, whatever a re-read window marked as seen. */
+    force = false,
   ): void {
     const identity = transcriptIdentity(item)
     const version = JSON.stringify(item)
-    if (session.transcriptVersions.get(identity) === version) return
+    if (!force && session.transcriptVersions.get(identity) === version) return
     session.transcriptVersions.set(identity, version)
     emit(
       session,
@@ -1240,7 +1247,7 @@ export function createTerminalRuntime(
         )
       },
       emit: (item) => {
-        emitTranscriptItem(session, item, 'live')
+        emitTranscriptItem(session, item, 'live', true)
         last = item
       },
       current: () => sessions.get(session.sessionId) === session && !session.disposed,
@@ -1348,26 +1355,18 @@ export function createTerminalRuntime(
         )
         // The conversation only: proof-only queue records stay here (POD-4905).
         const shown = msg.items.filter((item) => !isProofOnlyItem(item))
-        if (msg.reset) {
-          session.transcriptVersions.clear()
+        // ONE ITEM PATH (POD-9055): a re-read window sends what it holds that the stream has not
+        // carried, as every other read does. The one exception is the first window of a session
+        // that came back: that is history, and the read-on sends what the machine missed.
+        const seed = msg.reset && session.seedsSeen && session.transcriptResets === 0
+        if (msg.reset) session.transcriptResets += 1
+        if (seed) {
           for (const item of shown) {
             session.transcriptVersions.set(transcriptIdentity(item), JSON.stringify(item))
           }
-          session.transcriptResets += 1
           const newest = shown.at(-1)
-          session.transcriptCoverage = newest
-            ? { kind: 'through', identity: transcriptIdentity(newest) }
-            : { kind: 'start' }
-          emit(
-            session,
-            {
-              t: 'transcript-reset',
-              items: shown,
-              ...(msg.tail !== undefined ? { tail: msg.tail } : {}),
-            },
-            shown.at(-1)?.ts ?? observedAt(),
-            'bootstrap',
-          )
+          if (session.transcriptCoverage.kind === 'unknown' && newest)
+            session.transcriptCoverage = { kind: 'through', identity: transcriptIdentity(newest) }
         } else {
           emitTranscriptItems(session, shown, 'live')
           coverThrough(session, shown)
@@ -2632,6 +2631,7 @@ export function createTerminalRuntime(
       transcriptCoverage:
         registration.resume || registration.rebind ? { kind: 'unknown' } : { kind: 'start' },
       transcriptResets: 0,
+      seedsSeen: Boolean(registration.resume || registration.rebind),
       userTurns: 0,
       alive: true,
       // STARTS FALSE EVEN ON AN ADOPT. The `bind` frame is what says the CLI is

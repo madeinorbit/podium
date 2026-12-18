@@ -132,14 +132,14 @@ describe('the daemon outbound frame sink', () => {
     expect(ctx.sessions.get(SESSION)?.nativeRetryCount).toBe(1)
   })
 
-  it('ignores non-state transcript frames', async () => {
+  it('ignores non-state transcript frames, which stay on the machine (POD-9055)', async () => {
     const { sink, ctx, attach, upstream } = world()
 
     sink({ type: 'transcriptDelta', sessionId: SESSION, items: [] } as unknown as DaemonMessage)
     await settled(ctx)
 
     expect(attach).not.toHaveBeenCalled()
-    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(upstream).not.toHaveBeenCalled()
   })
 
   it('stays fail-open before the context exists', () => {
@@ -297,68 +297,20 @@ describe('proof-only transcript items (POD-4905)', () => {
     return { send, upstream, observed }
   }
 
-  it('the terminal driver sees a queue record; the server never does', () => {
+  it('the driver tap sees every delta, queue records included; none leaves the machine (POD-9055)', () => {
     const { send, upstream, observed } = sink()
-    const delta = {
-      type: 'transcriptDelta',
-      sessionId: SESSION,
-      items: [item('before'), queued, item('after')],
-      tail: 'cursor-after',
-    } as DaemonMessage
-    send(delta)
-    expect(observed).toEqual([delta])
-    expect(upstream).toEqual([
+    const deltas = [
       {
         type: 'transcriptDelta',
         sessionId: SESSION,
-        items: [item('before'), item('after')],
+        items: [item('before'), queued, item('after')],
         tail: 'cursor-after',
       },
-    ])
-  })
-
-  it('a delta holding only queue records is not sent, and its tail never names one', () => {
-    const { send, upstream } = sink()
-    send({
-      type: 'transcriptDelta',
-      sessionId: SESSION,
-      items: [queued],
-      tail: 'cursor-enqueue',
-    } as DaemonMessage)
+      { type: 'transcriptDelta', sessionId: SESSION, items: [queued], reset: true },
+      { type: 'transcriptDelta', sessionId: SESSION, items: [item('a')], tail: 'cursor-a' },
+    ] as DaemonMessage[]
+    for (const delta of deltas) send(delta)
+    expect(observed).toEqual(deltas)
     expect(upstream).toEqual([])
-    send({
-      type: 'transcriptDelta',
-      sessionId: SESSION,
-      items: [item('shown'), queued],
-      tail: 'cursor-enqueue',
-    } as DaemonMessage)
-    expect(upstream).toEqual([
-      { type: 'transcriptDelta', sessionId: SESSION, items: [item('shown')], tail: 'cursor-shown' },
-    ])
-  })
-
-  it('a reset left empty by the strip is still sent: the store was replaced', () => {
-    const { send, upstream } = sink()
-    send({
-      type: 'transcriptDelta',
-      sessionId: SESSION,
-      items: [queued],
-      reset: true,
-    } as DaemonMessage)
-    expect(upstream).toEqual([
-      { type: 'transcriptDelta', sessionId: SESSION, items: [], reset: true },
-    ])
-  })
-
-  it('a delta with no queue record passes through untouched', () => {
-    const { send, upstream } = sink()
-    const delta = {
-      type: 'transcriptDelta',
-      sessionId: SESSION,
-      items: [item('a')],
-      tail: 'cursor-a',
-    } as DaemonMessage
-    send(delta)
-    expect(upstream[0]).toBe(delta)
   })
 })

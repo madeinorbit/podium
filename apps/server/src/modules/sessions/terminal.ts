@@ -377,10 +377,6 @@ export class SessionTerminal {
     return this.publishDelta(items, opts, true)
   }
 
-  applyDelta(items: TranscriptItem[], opts: { reset?: boolean; tail?: string }): boolean {
-    return this.publishDelta(items, opts, false)
-  }
-
   private publishDelta(
     items: TranscriptItem[],
     opts: { reset?: boolean; tail?: string },

@@ -431,3 +431,32 @@ describe('the update path of POD-8002', () => {
     expect(left).toEqual(['context', 'item', 'other'])
   })
 })
+
+describe('the update path of POD-9055', () => {
+  const DROP = '20261218064227_drop-transcript-reset-events'
+
+  it('deletes the waiting transcript resets, and keeps every other event and report', () => {
+    const dir = tempDir('daemon-mig-9055-')
+    const before = BASE.filter((m) => m.name !== DROP)
+    expect(before).toHaveLength(BASE.length - 1)
+    const db = openDaemonDatabase({ dir, guard: heldGuard(), migrations: before })
+    const event = (deliveryId: string, body: Record<string, unknown>) =>
+      JSON.stringify({ type: 'runtimeEvent', sessionId: 's', deliveryId, event: body })
+    const insert = connectionOf(db).sql.prepare(
+      'INSERT INTO reports (delivery_id, type, body, enqueued_at) VALUES (?, ?, ?, 0)',
+    )
+    insert.run('reset', 'runtimeEvent', event('reset', { t: 'transcript-reset', items: [] }))
+    insert.run('item', 'runtimeEvent', event('item', { t: 'item' }))
+    insert.run('turn', 'runtimeEvent', event('turn', { t: 'turn' }))
+    insert.run('other', 'sessionTitle', JSON.stringify({ event: { t: 'transcript-reset' } }))
+    db.close()
+
+    const updated = open(dir)
+    const left = (
+      connectionOf(updated)
+        .sql.prepare('SELECT delivery_id FROM reports ORDER BY delivery_id')
+        .all() as { delivery_id: string }[]
+    ).map((row) => row.delivery_id)
+    expect(left).toEqual(['item', 'other', 'turn'])
+  })
+})

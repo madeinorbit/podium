@@ -524,11 +524,10 @@ describe('the fine activity time (POD-8054, 4)', () => {
     expect(d.keeper.current(AGENT)?.activityAt).toBe('2026-12-03T10:00:05.000Z')
   })
 
-  it('metadata, transcript resets, frames that are no runtime event and bad times move nothing', () => {
+  it('metadata, frames that are no runtime event and bad times move nothing', () => {
     const d = daemon()
     d.keeper.bound(AGENT, 'claude-code')
     d.keeper.sent(runtimeEvent(AGENT, 'metadata', '2026-12-03T10:00:05.000Z'))
-    d.keeper.sent(runtimeEvent(AGENT, 'transcript-reset', '2026-12-03T10:00:06.000Z'))
     d.keeper.sent({ type: 'agentExit', sessionId: AGENT, code: 0 } as DaemonMessage)
     d.keeper.sent(runtimeEvent(AGENT, 'item', 'not a time'))
     expect(d.keeper.current(AGENT)?.activityAt).toBeNull()

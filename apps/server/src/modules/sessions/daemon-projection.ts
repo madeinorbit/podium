@@ -1,6 +1,6 @@
 import { compareProviderCursor } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
-import type { CredentialId, IssueId, MachineId, SessionId, TranscriptItem } from '@podium/model'
+import type { CredentialId, IssueId, MachineId, SessionId } from '@podium/model'
 import type {
   MachineReportBody,
   RuntimeEvent,
@@ -47,7 +47,6 @@ export interface SessionDaemonProjectionPorts {
   credentialOf?(
     id: CredentialId,
   ): Promise<{ type: string; identity: ChosenCredential['identity'] } | undefined>
-  transcriptDelta(sessionId: SessionId, items: TranscriptItem[], reset?: boolean): void
   /**
    * The issue adopts the worktree its session reported (POD-8004), guarded (only a linked
    * worktree, only into an issue without one, only of the issue's repository). Awaited in the
@@ -386,27 +385,10 @@ export class SessionDaemonProjection {
       case 'sessionResumeRef':
         await this.ports.binding.observeResumeRef(machineId, message)
         break
-      case 'transcriptDelta': {
-        if (
-          session.terminal.applyDelta(message.items, {
-            ...(message.reset !== undefined ? { reset: message.reset } : {}),
-            ...(message.tail !== undefined ? { tail: message.tail } : {}),
-          })
-        ) {
-          // A PLAIN PERSIST, deliberately [POD-3330]: what moved is the LIVE
-          // half — the terminal adopted the delta and, through its own
-          // callback, promoted `transcriptAvailable` and the conversation
-          // binding on the session itself. Nothing in this span assigned a
-          // durable field, so the row restates what the live object already
-          // says rather than carrying a write of its own.
-          const result: Promise<void> = this.ports.persist(session)
-          await result
-          this.ports.broadcastSessions()
-        }
-        this.ports.transcriptDelta(message.sessionId, message.items, message.reset)
-        await this.promptTitle(message.sessionId)
+      // ONE ITEM PATH (POD-9055): a finished item reaches the server only as a runtime event,
+      // through the gate. The tail's delta is the machine's own frame and no daemon sends it.
+      case 'transcriptDelta':
         break
-      }
     }
   }
 }

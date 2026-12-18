@@ -688,19 +688,33 @@ export class SessionInbox {
 
   /** Apply the same cancellation when the operator used the native CLI instead
    *  of Podium's stop control. Transcript parsers normalize every harness's
-   *  wording to `event: interrupt`, so delivery policy stays provider-neutral. */
+   *  wording to `event: interrupt`, so delivery policy stays provider-neutral.
+   *
+   *  ONLY A MARKER AS NEW AS THE DELIVERY (POD-9055). A marker read on after a
+   *  restart, or stored again, can be older than the queued delivery it would
+   *  cancel: such a stop was about an earlier turn. A marker cancels only when its
+   *  time is not older than the start of the delivery; one without a time proves
+   *  nothing and cancels nothing. */
   async onTranscriptDelta(
     sessionId: SessionId,
-    items: readonly { event?: string }[],
+    items: readonly { event?: string; ts?: string }[],
   ): Promise<void> {
-    if (!items.some((item) => item.event === 'interrupt')) return
-    await this.cancelInterruptedDelivery(sessionId)
+    const markedAt = items.reduce<number | undefined>((newest, item) => {
+      if (item.event !== 'interrupt' || item.ts === undefined) return newest
+      const at = Date.parse(item.ts)
+      if (!Number.isFinite(at)) return newest
+      return newest === undefined || at > newest ? at : newest
+    }, undefined)
+    if (markedAt === undefined) return
+    await this.cancelInterruptedDelivery(sessionId, false, undefined, markedAt)
   }
 
   private async cancelInterruptedDelivery(
     sessionId: SessionId,
     includeUnattempted = false,
     sourceMessageId?: string,
+    /** The interrupt marker's time: a delivery queued after it is not the one it stopped. */
+    markedAt?: number,
   ): Promise<boolean> {
     const session = this.deps.getSession(sessionId)
     if (!session) return false
@@ -721,6 +735,7 @@ export class SessionInbox {
       }
       return false
     }
+    if (markedAt !== undefined && markedAt < head.queuedAt) return false
     // The same withdrawal as a message's cancel (`retractTurnOnRows`), so a stop pulls back a
     // queued send only on the daemon's word, or while no daemon has it (POD-4776).
     return (await this.retractRow(session, head)) === 'cancelled'

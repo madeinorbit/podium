@@ -16,7 +16,7 @@
  * observer — and the acceptance criterion is that it works from the existing web
  * UI with NO UI redesign. So the supervisor speaks, on this session's behalf,
  * the same small vocabulary every other session speaks: `bind`,
- * `transcriptDelta`, `agentState`, `agentExit`. This file is that translation
+ * `agentState`, `agentExit`, and its items as runtime events. This file is that translation
  * and deliberately nothing else.
  *
  * IT IS DERIVED FROM `./opencode-driver.ts` ON PURPOSE. The plan says to mirror
@@ -163,15 +163,9 @@ export function createCodexSessionRuntime(deps: CodexSessionDeps): DaemonCodexRu
     }
 
     switch (event.t) {
-      case 'item': {
-        // Only COMPLETE items become transcript deltas. A `delta` fragment is a
-        // fine-watch token stream, and the durable transcript path has never
-        // carried partial items — pushing them there would write a message into
-        // chat one character at a time and then again in full.
-        if (event.item.kind !== 'complete') return
-        deps.send({ type: 'transcriptDelta', sessionId, items: [event.item.item] })
+      // A finished item leaves as the runtime event above, and only so (POD-9055).
+      case 'item':
         return
-      }
       // `state`: the contract event above reaches the daemon's agent state owner (POD-7682).
       case 'interaction': {
         // THE ASK GOES TO THE SERVER AGGREGATE, not to a driver-local list. W2

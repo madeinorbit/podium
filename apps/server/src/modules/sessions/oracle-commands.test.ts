@@ -271,11 +271,23 @@ const confirmUserTurn = (
   sessionId: SessionId,
   text: string,
 ): Promise<void> =>
+  // A finished item reaches the server as a runtime event, the one item path (POD-9055).
   o.reg.gateway.routeDaemonFrame(o.reg.sessionStore.hostMachine!.id, {
-    type: 'transcriptDelta',
+    type: 'runtimeEvent',
     sessionId,
-    items: [{ id: `turn-${text}`, role: 'user' as const, text, cursor: `c-${text}` }],
-    tail: `c-${text}`,
+    deliveryId: `turn-${text}`,
+    event: {
+      t: 'item',
+      item: {
+        kind: 'complete',
+        item: { id: `turn-${text}`, role: 'user' as const, text, cursor: `c-${text}` },
+      },
+      at: '2026-12-18T00:00:00.000Z',
+      provenance: 'live',
+      observerGeneration: 1,
+      turnEpoch: 1,
+      cursor: { segmentId: 'oracle-segment', components: { seq: 1 } },
+    },
   })
 
 const hasSessionDelete = (client: ServerMessage[], sessionId: SessionId) =>

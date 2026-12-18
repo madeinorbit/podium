@@ -62,7 +62,6 @@ import type { Tier } from '../output-scheduler'
 import { decideReopenScreen } from '../reopen-policy'
 import { driverTiming } from '../runtime/driver-timing'
 import { handleFor, runtimeDriverIdFor } from '../runtime/handlers'
-import { seedRuntimeHistory } from '../runtime/history-seed'
 import { reapInstanceSessionProcesses } from '../runtime/instance-process-reaper'
 import {
   availableDriverIds,
@@ -2895,22 +2894,8 @@ export async function recoverTerminalProcess(
         // every viewer — and the nudge is what put ptys back at a stale size. The
         // server asks for a picture when a viewer waits for one (POD-7760). Older
         // servers keep their redraw path, which repaints from the snapshot or ring.
-        // Re-seed the transcript even though we already hold the bridge: a freshly
-        // restarted SERVER (the daemon survived) has an empty per-session buffer, and
-        // this already-held branch otherwise does no transcript work, so chat would
-        // stay blank. The live tail (if any) only re-emits on its NEXT file change, so
-        // read the newest window now and push it as a reset delta. Best-effort; a read
-        // failure just leaves the buffer to refill from live deltas.
-        void ctx.tailSeedGate(async () => {
-          try {
-            // A server reconnect can resend 100+ reattaches at once.
-            // Keep bind/state above immediate, but pace the allocation-heavy
-            // transcript read/parse/reset-send through the existing seed gate.
-            await seedRuntimeHistory(ctx, msg.sessionId)
-          } catch (err) {
-            log.warn('reattach re-seed failed', { err, sessionId: msg.sessionId })
-          }
-        }, ctx.outputScheduler.priorityOf(msg.sessionId))
+        // NO TRANSCRIPT RE-SEED (POD-9055): the server's items are in its store, and what it
+        // has not acknowledged is still in this machine's outbox.
       },
     }
   }

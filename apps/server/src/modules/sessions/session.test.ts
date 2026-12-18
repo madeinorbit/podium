@@ -893,14 +893,14 @@ describe('Session transcript cache (recent-delta window)', () => {
   const item = (id: string, cursor: string, text = id) =>
     ({ id, role: 'user' as const, text, cursor }) as const
 
-  it('applyDelta appends, fans out a transcriptDelta, and flips availability once', () => {
+  it('applyRuntimeDelta appends, fans out a transcriptDelta, and flips availability once', () => {
     const s = makeSession()
     const a = makeClient('a')
     s.terminal.subscribeTranscript(a)
     // Empty subscribe → no replay frame.
     expect(a.sent.filter((m) => m.type === 'transcriptDelta')).toEqual([])
 
-    const became = s.terminal.applyDelta([item('u1', 'c1')], { tail: 'c1' })
+    const became = s.terminal.applyRuntimeDelta([item('u1', 'c1')], { tail: 'c1' })
     expect(became).toBe(true) // first transcript observed → chat capability flips on
     expect(a.sent.at(-1)).toEqual({
       type: 'transcriptDelta',
@@ -910,54 +910,8 @@ describe('Session transcript cache (recent-delta window)', () => {
     })
     expect(s.terminal.transcriptItems()).toEqual([item('u1', 'c1')])
     // A second delta no longer flips availability.
-    expect(s.terminal.applyDelta([item('u2', 'c2')], {})).toBe(false)
+    expect(s.terminal.applyRuntimeDelta([item('u2', 'c2')], {})).toBe(false)
     expect(s.terminal.transcriptItems()).toEqual([item('u1', 'c1'), item('u2', 'c2')])
-  })
-
-  it('delivers Grok daemon items live and replays stable ids once to a reload subscriber', () => {
-    const s = makeSession()
-    const live = makeClient('grok-live')
-    s.terminal.subscribeTranscript(live)
-    const items = [
-      item('grok-user-token', 'grok-user-cursor', 'user token'),
-      item('grok-assistant-token', 'grok-assistant-cursor', 'assistant token'),
-    ]
-
-    s.terminal.applyDelta(items, { reset: true, tail: 'grok-assistant-cursor' })
-    s.terminal.applyDelta(items, { reset: true, tail: 'grok-assistant-cursor' })
-    expect(s.terminal.transcriptItems()).toEqual(items)
-    expect(live.sent.filter((message) => message.type === 'transcriptDelta')).toHaveLength(2)
-
-    const reload = makeClient('grok-reload')
-    s.terminal.subscribeTranscript(reload)
-    expect(reload.sent).toEqual([{ type: 'transcriptDelta', sessionId: asSessionId('s1'), items }])
-  })
-
-  it('keeps each line once when a re-seed follows a delta that was not lost after all (POD-7956)', () => {
-    // After an outage the daemon re-seeds a session it cannot prove the server read: the whole
-    // history as a reset. When the delta did arrive, the re-seed repeats it, and must not double it.
-    const s = makeSession()
-    const live = makeClient('live')
-    s.terminal.subscribeTranscript(live)
-    const before = [item('u1', 'c1'), item('a1', 'c2')]
-    const written = [item('u2', 'c3'), item('a2', 'c4')]
-    s.terminal.applyDelta(before, { tail: 'c2' })
-    s.terminal.applyDelta(written, { tail: 'c4' })
-
-    const history = [...before, ...written, item('u3', 'c5')]
-    s.terminal.applyDelta(history, { reset: true, tail: 'c5' })
-    s.terminal.applyDelta(history, { reset: true, tail: 'c5' })
-
-    expect(s.terminal.transcriptItems()).toEqual(history)
-    const frames = live.sent.filter((message) => message.type === 'transcriptDelta')
-    // A client replaces its buffer on a reset frame, so it holds each line once too.
-    expect(frames.at(-1)).toEqual({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: history,
-      tail: 'c5',
-      reset: true,
-    })
   })
 
   it('replaces a re-emitted cursor in the cache instead of recording it twice', () => {
@@ -965,8 +919,8 @@ describe('Session transcript cache (recent-delta window)', () => {
     const partial = item('provider-v1', 'stable-cursor', 'Hel')
     const complete = item('provider-v2', 'stable-cursor', 'Hello')
 
-    s.terminal.applyDelta([partial], {})
-    s.terminal.applyDelta([complete], {})
+    s.terminal.applyRuntimeDelta([partial], {})
+    s.terminal.applyRuntimeDelta([complete], {})
 
     expect(s.terminal.transcriptItems()).toEqual([complete])
     const late = makeClient('late')
@@ -980,12 +934,12 @@ describe('Session transcript cache (recent-delta window)', () => {
     ])
   })
 
-  it('applyDelta({reset}) clears the cache and fans out reset:true', () => {
+  it('applyRuntimeDelta({reset}) clears the cache and fans out reset:true', () => {
     const s = makeSession()
     const a = makeClient('a')
     s.terminal.subscribeTranscript(a)
-    s.terminal.applyDelta([item('u1', 'c1')], {})
-    s.terminal.applyDelta([item('u2', 'c2')], { reset: true, tail: 'c2' })
+    s.terminal.applyRuntimeDelta([item('u1', 'c1')], {})
+    s.terminal.applyRuntimeDelta([item('u2', 'c2')], { reset: true, tail: 'c2' })
     expect(s.terminal.transcriptItems()).toEqual([item('u2', 'c2')])
     expect(a.sent.at(-1)).toEqual({
       type: 'transcriptDelta',
@@ -998,7 +952,9 @@ describe('Session transcript cache (recent-delta window)', () => {
 
   it('subscribeTranscript(since) replays only items after since; whole cache when unknown; nothing when caught up', () => {
     const s = makeSession()
-    s.terminal.applyDelta([item('a', 'c1'), item('b', 'c2'), item('c', 'c3')], { tail: 'c3' })
+    s.terminal.applyRuntimeDelta([item('a', 'c1'), item('b', 'c2'), item('c', 'c3')], {
+      tail: 'c3',
+    })
 
     const known = makeClient('k')
     s.terminal.subscribeTranscript(known, 'c1')
@@ -1329,7 +1285,7 @@ describe('Session turn preview', () => {
 
   it('replays the preview AFTER the durable items it follows', () => {
     const s = makeSession(vi.fn(), { turnPreviewEnabled: true })
-    s.terminal.applyDelta([{ id: 'u1', role: 'user' as const, text: 'hi', cursor: 'c1' }], {
+    s.terminal.applyRuntimeDelta([{ id: 'u1', role: 'user' as const, text: 'hi', cursor: 'c1' }], {
       tail: 'c1',
     })
     s.terminal.applyTurnPreview(frame(1, 'repl'))

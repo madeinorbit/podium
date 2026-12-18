@@ -99,7 +99,7 @@ describe('file query access and server fields', () => {
     expect(f.service.inFlight).toBe(0)
   })
 
-  it('uses the stored transcript exception; a reset removes an old path', async () => {
+  it('uses the stored transcript exception; an event that does not carry the path grants nothing', async () => {
     const f = harness()
     f.facts.events = [
       {
@@ -112,10 +112,9 @@ describe('file query access and server fields', () => {
     ] as never[]
     await f.answer(f.ask({ sessionId: SESSION, path: '/private/a', knownPath: false }))
     expect(f.sent[0]?.request).toMatchObject({ cwd: '/repo', knownPath: true })
-    f.facts.events.push({ t: 'transcript-reset', items: [] } as never)
     f.sent.length = 0
     await expect(
-      f.ask({ sessionId: SESSION, path: '/private/a', knownPath: true }),
+      f.ask({ sessionId: SESSION, path: '/private/b', knownPath: true }),
     ).rejects.toMatchObject({ reason: 'forbidden' })
     expect(f.sent).toEqual([])
   })

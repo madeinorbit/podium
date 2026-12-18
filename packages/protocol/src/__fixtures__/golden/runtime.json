@@ -3723,91 +3723,17 @@
         },
         "observerGeneration": 5,
         "turnEpoch": 5,
-        "t": "transcript-reset",
-        "items": [
-          {
-            "id": "items[0].id",
-            "streamId": "items[0].streamId",
-            "cursor": "items[0].cursor",
-            "role": "thinking",
-            "promptEntry": true,
-            "harnessRef": [
-              {
-                "kind": "items[0].harnessRef[0].kind",
-                "id": "items[0].harnessRef[0].id"
-              }
-            ],
-            "queued": true,
-            "dropped": true,
-            "ts": "items[0].ts",
-            "text": "items[0].text",
-            "toolName": "items[0].toolName",
-            "toolInput": "items[0].toolInput",
-            "toolTitle": "items[0].toolTitle",
-            "toolInputJson": "items[0].toolInputJson",
-            "toolResult": "items[0].toolResult",
-            "toolEffects": [
-              {
-                "kind": "unknown",
-                "key": "items[0].toolEffects[0].key"
-              }
-            ],
-            "toolUseId": "items[0].toolUseId",
-            "toolExecution": {
-              "kind": "continuation",
-              "inputs": [
-                {
-                  "kind": "continuation",
-                  "toolName": "items[0].toolExecution.inputs[0].toolName",
-                  "text": "items[0].toolExecution.inputs[0].text",
-                  "description": "items[0].toolExecution.inputs[0].description",
-                  "capture": "unknown"
-                }
-              ],
-              "omittedInputs": 5,
-              "status": "interrupted",
-              "exitCode": 5,
-              "durationMs": 5,
-              "output": {
-                "capture": "unknown",
-                "note": "items[0].toolExecution.output.note"
-              }
-            },
-            "toolBatch": {
-              "id": "items[0].toolBatch.id",
-              "kind": "step"
-            },
-            "tags": [
-              {
-                "kind": "file",
-                "label": "items[0].tags[0].label"
-              }
-            ],
-            "toolPaths": ["items[0].toolPaths[0]"],
-            "event": "interrupt",
-            "answer": true,
-            "systemKind": "tool-summary",
-            "summarizes": ["items[0].summarizes[0]"],
-            "compaction": {
-              "trigger": "items[0].compaction.trigger",
-              "preTokens": 5,
-              "postTokens": 5,
-              "idle": true,
-              "notice": "items[0].compaction.notice"
-            },
-            "durationMs": 5,
-            "thinking": {
-              "visibility": "redacted",
-              "endTs": "items[0].thinking.endTs"
-            }
-          }
-        ],
-        "tail": "tail"
+        "t": "interaction",
+        "ev": {
+          "ev": "expired",
+          "id": "ev.id",
+          "at": "2026-01-02T03:04:05.000Z"
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":5}},\"observerGeneration\":5,\"turnEpoch\":5,\"t\":\"transcript-reset\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].toolEffects[0].key\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\"}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":5}},\"observerGeneration\":5,\"turnEpoch\":5,\"t\":\"interaction\",\"ev\":{\"ev\":\"expired\",\"id\":\"ev.id\",\"at\":\"2026-01-02T03:04:05.000Z\"}}"
     },
     {
       "schema": "RuntimeEvent",
@@ -3828,17 +3754,19 @@
         },
         "observerGeneration": 6,
         "turnEpoch": 6,
-        "t": "interaction",
+        "t": "turn",
         "ev": {
-          "ev": "expired",
-          "id": "ev.id",
-          "at": "2026-01-02T03:04:05.000Z"
+          "ev": "failed",
+          "turnEpoch": 6,
+          "reason": "interrupted",
+          "disposition": "fatal",
+          "detail": "ev.detail"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":6}},\"observerGeneration\":6,\"turnEpoch\":6,\"t\":\"interaction\",\"ev\":{\"ev\":\"expired\",\"id\":\"ev.id\",\"at\":\"2026-01-02T03:04:05.000Z\"}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":6}},\"observerGeneration\":6,\"turnEpoch\":6,\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":6,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"ev.detail\"}}"
     },
     {
       "schema": "RuntimeEvent",
@@ -3859,19 +3787,16 @@
         },
         "observerGeneration": 7,
         "turnEpoch": 7,
-        "t": "turn",
+        "t": "process",
         "ev": {
-          "ev": "failed",
-          "turnEpoch": 7,
-          "reason": "interrupted",
-          "disposition": "fatal",
-          "detail": "ev.detail"
+          "ev": "adopted",
+          "bindingVersion": 7
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":7}},\"observerGeneration\":7,\"turnEpoch\":7,\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":7,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"ev.detail\"}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":7}},\"observerGeneration\":7,\"turnEpoch\":7,\"t\":\"process\",\"ev\":{\"ev\":\"adopted\",\"bindingVersion\":7}}"
     },
     {
       "schema": "RuntimeEvent",
@@ -3892,16 +3817,17 @@
         },
         "observerGeneration": 8,
         "turnEpoch": 8,
-        "t": "process",
+        "t": "workspace",
         "ev": {
-          "ev": "adopted",
-          "bindingVersion": 8
+          "ev": "git-activity",
+          "commits": ["ev.commits[0]"],
+          "touchedFiles": ["ev.touchedFiles[0]"]
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"process\",\"ev\":{\"ev\":\"adopted\",\"bindingVersion\":8}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"workspace\",\"ev\":{\"ev\":\"git-activity\",\"commits\":[\"ev.commits[0]\"],\"touchedFiles\":[\"ev.touchedFiles[0]\"]}}"
     },
     {
       "schema": "RuntimeEventAckMessage",
@@ -4110,96 +4036,6 @@
       "schema": "RuntimeEventBody",
       "variant": "full/arm4",
       "wire": {
-        "t": "transcript-reset",
-        "items": [
-          {
-            "id": "items[0].id",
-            "streamId": "items[0].streamId",
-            "cursor": "items[0].cursor",
-            "role": "thinking",
-            "promptEntry": true,
-            "harnessRef": [
-              {
-                "kind": "items[0].harnessRef[0].kind",
-                "id": "items[0].harnessRef[0].id"
-              }
-            ],
-            "queued": true,
-            "dropped": true,
-            "ts": "items[0].ts",
-            "text": "items[0].text",
-            "toolName": "items[0].toolName",
-            "toolInput": "items[0].toolInput",
-            "toolTitle": "items[0].toolTitle",
-            "toolInputJson": "items[0].toolInputJson",
-            "toolResult": "items[0].toolResult",
-            "toolEffects": [
-              {
-                "kind": "unknown",
-                "key": "items[0].toolEffects[0].key"
-              }
-            ],
-            "toolUseId": "items[0].toolUseId",
-            "toolExecution": {
-              "kind": "continuation",
-              "inputs": [
-                {
-                  "kind": "continuation",
-                  "toolName": "items[0].toolExecution.inputs[0].toolName",
-                  "text": "items[0].toolExecution.inputs[0].text",
-                  "description": "items[0].toolExecution.inputs[0].description",
-                  "capture": "unknown"
-                }
-              ],
-              "omittedInputs": 5,
-              "status": "interrupted",
-              "exitCode": 5,
-              "durationMs": 5,
-              "output": {
-                "capture": "unknown",
-                "note": "items[0].toolExecution.output.note"
-              }
-            },
-            "toolBatch": {
-              "id": "items[0].toolBatch.id",
-              "kind": "step"
-            },
-            "tags": [
-              {
-                "kind": "file",
-                "label": "items[0].tags[0].label"
-              }
-            ],
-            "toolPaths": ["items[0].toolPaths[0]"],
-            "event": "interrupt",
-            "answer": true,
-            "systemKind": "tool-summary",
-            "summarizes": ["items[0].summarizes[0]"],
-            "compaction": {
-              "trigger": "items[0].compaction.trigger",
-              "preTokens": 5,
-              "postTokens": 5,
-              "idle": true,
-              "notice": "items[0].compaction.notice"
-            },
-            "durationMs": 5,
-            "thinking": {
-              "visibility": "redacted",
-              "endTs": "items[0].thinking.endTs"
-            }
-          }
-        ],
-        "tail": "tail"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"t\":\"transcript-reset\",\"items\":[{\"id\":\"items[0].id\",\"streamId\":\"items[0].streamId\",\"cursor\":\"items[0].cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"items[0].harnessRef[0].kind\",\"id\":\"items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"items[0].ts\",\"text\":\"items[0].text\",\"toolName\":\"items[0].toolName\",\"toolInput\":\"items[0].toolInput\",\"toolTitle\":\"items[0].toolTitle\",\"toolInputJson\":\"items[0].toolInputJson\",\"toolResult\":\"items[0].toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"items[0].toolEffects[0].key\"}],\"toolUseId\":\"items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"items[0].toolExecution.inputs[0].toolName\",\"text\":\"items[0].toolExecution.inputs[0].text\",\"description\":\"items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"items[0].tags[0].label\"}],\"toolPaths\":[\"items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"items[0].compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"items[0].compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"items[0].thinking.endTs\"}}],\"tail\":\"tail\"}"
-    },
-    {
-      "schema": "RuntimeEventBody",
-      "variant": "full/arm5",
-      "wire": {
         "t": "interaction",
         "ev": {
           "ev": "expired",
@@ -4214,12 +4050,12 @@
     },
     {
       "schema": "RuntimeEventBody",
-      "variant": "full/arm6",
+      "variant": "full/arm5",
       "wire": {
         "t": "turn",
         "ev": {
           "ev": "failed",
-          "turnEpoch": 7,
+          "turnEpoch": 6,
           "reason": "interrupted",
           "disposition": "fatal",
           "detail": "ev.detail"
@@ -4228,22 +4064,38 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":7,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"ev.detail\"}}"
+      "encoded": "{\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":6,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"ev.detail\"}}"
     },
     {
       "schema": "RuntimeEventBody",
-      "variant": "full/arm7",
+      "variant": "full/arm6",
       "wire": {
         "t": "process",
         "ev": {
           "ev": "adopted",
-          "bindingVersion": 8
+          "bindingVersion": 7
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"t\":\"process\",\"ev\":{\"ev\":\"adopted\",\"bindingVersion\":8}}"
+      "encoded": "{\"t\":\"process\",\"ev\":{\"ev\":\"adopted\",\"bindingVersion\":7}}"
+    },
+    {
+      "schema": "RuntimeEventBody",
+      "variant": "full/arm7",
+      "wire": {
+        "t": "workspace",
+        "ev": {
+          "ev": "git-activity",
+          "commits": ["ev.commits[0]"],
+          "touchedFiles": ["ev.touchedFiles[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"t\":\"workspace\",\"ev\":{\"ev\":\"git-activity\",\"commits\":[\"ev.commits[0]\"],\"touchedFiles\":[\"ev.touchedFiles[0]\"]}}"
     },
     {
       "schema": "RuntimeEventMessage",
@@ -4536,92 +4388,18 @@
           },
           "observerGeneration": 5,
           "turnEpoch": 5,
-          "t": "transcript-reset",
-          "items": [
-            {
-              "id": "event.items[0].id",
-              "streamId": "event.items[0].streamId",
-              "cursor": "event.items[0].cursor",
-              "role": "thinking",
-              "promptEntry": true,
-              "harnessRef": [
-                {
-                  "kind": "event.items[0].harnessRef[0].kind",
-                  "id": "event.items[0].harnessRef[0].id"
-                }
-              ],
-              "queued": true,
-              "dropped": true,
-              "ts": "event.items[0].ts",
-              "text": "event.items[0].text",
-              "toolName": "event.items[0].toolName",
-              "toolInput": "event.items[0].toolInput",
-              "toolTitle": "event.items[0].toolTitle",
-              "toolInputJson": "event.items[0].toolInputJson",
-              "toolResult": "event.items[0].toolResult",
-              "toolEffects": [
-                {
-                  "kind": "unknown",
-                  "key": "event.items[0].toolEffects[0].key"
-                }
-              ],
-              "toolUseId": "event.items[0].toolUseId",
-              "toolExecution": {
-                "kind": "continuation",
-                "inputs": [
-                  {
-                    "kind": "continuation",
-                    "toolName": "event.items[0].toolExecution.inputs[0].toolName",
-                    "text": "event.items[0].toolExecution.inputs[0].text",
-                    "description": "event.items[0].toolExecution.inputs[0].description",
-                    "capture": "unknown"
-                  }
-                ],
-                "omittedInputs": 5,
-                "status": "interrupted",
-                "exitCode": 5,
-                "durationMs": 5,
-                "output": {
-                  "capture": "unknown",
-                  "note": "event.items[0].toolExecution.output.note"
-                }
-              },
-              "toolBatch": {
-                "id": "event.items[0].toolBatch.id",
-                "kind": "step"
-              },
-              "tags": [
-                {
-                  "kind": "file",
-                  "label": "event.items[0].tags[0].label"
-                }
-              ],
-              "toolPaths": ["event.items[0].toolPaths[0]"],
-              "event": "interrupt",
-              "answer": true,
-              "systemKind": "tool-summary",
-              "summarizes": ["event.items[0].summarizes[0]"],
-              "compaction": {
-                "trigger": "event.items[0].compaction.trigger",
-                "preTokens": 5,
-                "postTokens": 5,
-                "idle": true,
-                "notice": "event.items[0].compaction.notice"
-              },
-              "durationMs": 5,
-              "thinking": {
-                "visibility": "redacted",
-                "endTs": "event.items[0].thinking.endTs"
-              }
-            }
-          ],
-          "tail": "event.tail"
+          "t": "interaction",
+          "ev": {
+            "ev": "expired",
+            "id": "event.ev.id",
+            "at": "2026-01-02T03:04:05.000Z"
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":5}},\"observerGeneration\":5,\"turnEpoch\":5,\"t\":\"transcript-reset\",\"items\":[{\"id\":\"event.items[0].id\",\"streamId\":\"event.items[0].streamId\",\"cursor\":\"event.items[0].cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"event.items[0].harnessRef[0].kind\",\"id\":\"event.items[0].harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"event.items[0].ts\",\"text\":\"event.items[0].text\",\"toolName\":\"event.items[0].toolName\",\"toolInput\":\"event.items[0].toolInput\",\"toolTitle\":\"event.items[0].toolTitle\",\"toolInputJson\":\"event.items[0].toolInputJson\",\"toolResult\":\"event.items[0].toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"event.items[0].toolEffects[0].key\"}],\"toolUseId\":\"event.items[0].toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"event.items[0].toolExecution.inputs[0].toolName\",\"text\":\"event.items[0].toolExecution.inputs[0].text\",\"description\":\"event.items[0].toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"event.items[0].toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"event.items[0].toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"event.items[0].tags[0].label\"}],\"toolPaths\":[\"event.items[0].toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"event.items[0].summarizes[0]\"],\"compaction\":{\"trigger\":\"event.items[0].compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"event.items[0].compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"event.items[0].thinking.endTs\"}}],\"tail\":\"event.tail\"}}"
+      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":5}},\"observerGeneration\":5,\"turnEpoch\":5,\"t\":\"interaction\",\"ev\":{\"ev\":\"expired\",\"id\":\"event.ev.id\",\"at\":\"2026-01-02T03:04:05.000Z\"}}}"
     },
     {
       "schema": "RuntimeEventMessage",
@@ -4646,18 +4424,20 @@
           },
           "observerGeneration": 6,
           "turnEpoch": 6,
-          "t": "interaction",
+          "t": "turn",
           "ev": {
-            "ev": "expired",
-            "id": "event.ev.id",
-            "at": "2026-01-02T03:04:05.000Z"
+            "ev": "failed",
+            "turnEpoch": 6,
+            "reason": "interrupted",
+            "disposition": "fatal",
+            "detail": "event.ev.detail"
           }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":6}},\"observerGeneration\":6,\"turnEpoch\":6,\"t\":\"interaction\",\"ev\":{\"ev\":\"expired\",\"id\":\"event.ev.id\",\"at\":\"2026-01-02T03:04:05.000Z\"}}}"
+      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":6}},\"observerGeneration\":6,\"turnEpoch\":6,\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":6,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"event.ev.detail\"}}}"
     },
     {
       "schema": "RuntimeEventMessage",
@@ -4682,20 +4462,17 @@
           },
           "observerGeneration": 7,
           "turnEpoch": 7,
-          "t": "turn",
+          "t": "process",
           "ev": {
-            "ev": "failed",
-            "turnEpoch": 7,
-            "reason": "interrupted",
-            "disposition": "fatal",
-            "detail": "event.ev.detail"
+            "ev": "adopted",
+            "bindingVersion": 7
           }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":7}},\"observerGeneration\":7,\"turnEpoch\":7,\"t\":\"turn\",\"ev\":{\"ev\":\"failed\",\"turnEpoch\":7,\"reason\":\"interrupted\",\"disposition\":\"fatal\",\"detail\":\"event.ev.detail\"}}}"
+      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":7}},\"observerGeneration\":7,\"turnEpoch\":7,\"t\":\"process\",\"ev\":{\"ev\":\"adopted\",\"bindingVersion\":7}}}"
     },
     {
       "schema": "RuntimeEventMessage",
@@ -4720,17 +4497,18 @@
           },
           "observerGeneration": 8,
           "turnEpoch": 8,
-          "t": "process",
+          "t": "workspace",
           "ev": {
-            "ev": "adopted",
-            "bindingVersion": 8
+            "ev": "git-activity",
+            "commits": ["event.ev.commits[0]"],
+            "touchedFiles": ["event.ev.touchedFiles[0]"]
           }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"process\",\"ev\":{\"ev\":\"adopted\",\"bindingVersion\":8}}}"
+      "encoded": "{\"type\":\"runtimeEvent\",\"deliveryId\":\"deliveryId\",\"sessionId\":\"sessionId\",\"event\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"event.cursor.segmentId\",\"predecessorSegmentId\":\"event.cursor.predecessorSegmentId\",\"pathHint\":\"event.cursor.pathHint\",\"device\":\"event.cursor.device\",\"inode\":\"event.cursor.inode\",\"integrity\":\"event.cursor.integrity\",\"components\":{\"event.cursor.components.key\":8}},\"observerGeneration\":8,\"turnEpoch\":8,\"t\":\"workspace\",\"ev\":{\"ev\":\"git-activity\",\"commits\":[\"event.ev.commits[0]\"],\"touchedFiles\":[\"event.ev.touchedFiles[0]\"]}}}"
     },
     {
       "schema": "RuntimeFineEvent",

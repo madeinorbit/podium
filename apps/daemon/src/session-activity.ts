@@ -13,7 +13,7 @@
  * - ACTIVE: input or output within the last {@link SESSION_ACTIVE_WINDOW_MS}.
  *
  * THE FINE ACTIVITY TIME (POD-8054, POD-8055): the newest of the last runtime event the daemon sent
- * ({@link SessionActivityKeeper.sent}: every event but `metadata` and `transcript-reset`, at the
+ * ({@link SessionActivityKeeper.sent}: every event but `metadata`, at the
  * event's time) and the last observation of its agent working ({@link SessionActivityKeeper.observed}:
  * a live `working` or `compacting` state, at its observation time, so an agent that works silently
  * stays confirmed working), both cut to whole seconds, and for a shell its last output while
@@ -409,7 +409,7 @@ export function createSessionActivityKeeper(
     sent(message) {
       if (message.type !== 'runtimeEvent') return
       const event = message.event
-      if (event.t === 'metadata' || event.t === 'transcript-reset') return
+      if (event.t === 'metadata') return
       const at = activitySecond(event.at)
       if (at !== undefined) keeper.activity(message.sessionId, at)
     },

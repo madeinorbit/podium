@@ -212,6 +212,18 @@ function foldedStates(sent: readonly DaemonMessage[]): AgentRuntimeState[] {
   return out
 }
 
+/** The finished items the session sent: runtime events, the one item path (POD-9055). */
+function finishedItems(sent: readonly DaemonMessage[], sessionId?: string) {
+  return sent.flatMap((message) =>
+    message.type === 'runtimeEvent' &&
+    (sessionId === undefined || message.sessionId === sessionId) &&
+    message.event.t === 'item' &&
+    message.event.item.kind === 'complete'
+      ? [message.event.item.item]
+      : [],
+  )
+}
+
 describe('Claude SDK daemon host adapter', () => {
   it('resumes under the exact Podium id and reads the same conversation witness', async () => {
     const sent: DaemonMessage[] = []
@@ -360,12 +372,7 @@ describe('Claude SDK daemon host adapter', () => {
       ).toBe(true)
     })
 
-    const items = sent
-      .filter(
-        (message): message is Extract<DaemonMessage, { type: 'transcriptDelta' }> =>
-          message.type === 'transcriptDelta',
-      )
-      .flatMap((message) => message.items)
+    const items = finishedItems(sent)
     expect(items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ role: 'user', text: 'hello' }),
@@ -428,12 +435,8 @@ describe('Claude SDK daemon host adapter', () => {
       ).toBe(true)
     })
     expect(
-      sent.some(
-        (message) =>
-          message.type === 'transcriptDelta' &&
-          message.items.some(
-            (item) => item.role === 'system' && /Model host process died/i.test(item.text),
-          ),
+      finishedItems(sent).some(
+        (item) => item.role === 'system' && /Model host process died/i.test(item.text),
       ),
     ).toBe(true)
 
@@ -806,27 +809,17 @@ describe('Claude SDK daemon host adapter', () => {
     // answer mark, once (POD-6280). Never a second copy built from the stream.
     await vi.waitFor(
       () =>
-        expect(sent).toContainEqual(
+        expect(finishedItems(sent, SESSION_ID)).toContainEqual(
           expect.objectContaining({
-            type: 'transcriptDelta',
-            sessionId: SESSION_ID,
-            items: [
-              expect.objectContaining({
-                id: 'reply-record',
-                role: 'assistant',
-                text: 'fifty-six MANGO',
-                answer: true,
-              }),
-            ],
+            id: 'reply-record',
+            role: 'assistant',
+            text: 'fifty-six MANGO',
+            answer: true,
           }),
         ),
       { timeout: 3000 },
     )
-    const replies = sent.flatMap((message) =>
-      message.type === 'transcriptDelta'
-        ? message.items.filter((item) => item.role === 'assistant')
-        : [],
-    )
+    const replies = finishedItems(sent).filter((item) => item.role === 'assistant')
     expect(replies.map((item) => item.id)).toEqual(['reply-record'])
     // The mode the CLI's init names is the session's observed mode (POD-6858
     // §4.8): the chat view's chip shows it, not only the mode Podium asked for.

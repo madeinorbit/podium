@@ -16,7 +16,7 @@
  * the same small vocabulary of frames every other session speaks:
  *
  *   `bind`            — the session is live (what flips its status)
- *   `transcriptDelta` — chat
+ *   `runtimeEvent`    — chat, one finished item at a time (POD-9055)
  *   `agentState`      — the state badge
  *   `agentExit`       — the process went away
  *
@@ -205,19 +205,9 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
     }
 
     switch (event.t) {
-      case 'item': {
-        // Only COMPLETE items become transcript deltas. A `delta` fragment is a
-        // fine-watch token stream, and the durable transcript path has never
-        // carried partial items — pushing them there would write a message into
-        // chat one character at a time and then again in full.
-        if (event.item.kind !== 'complete') return
-        deps.send({
-          type: 'transcriptDelta',
-          sessionId,
-          items: [event.item.item],
-        })
+      // A finished item leaves as the runtime event above, and only so (POD-9055).
+      case 'item':
         return
-      }
       case 'turn': {
         // `deliver` folds the accepted prompt into `working` before emitting
         // this edge. The server's later `session.status` event is not the

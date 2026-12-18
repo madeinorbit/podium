@@ -301,7 +301,7 @@ function measurement(
 /**
  * A new observer generation, opened by its first event. Since POD-7682 a state snapshot no
  * longer reaches the server (the daemon owns the agent state); the first event of the next
- * generation opens it, here an empty transcript bootstrap.
+ * generation opens it, here the adoption the driver announces (POD-9055: no transcript reset).
  */
 async function admitGeneration(f: Fixture, generation: number): Promise<void> {
   await settledOperation(() =>
@@ -310,10 +310,10 @@ async function admitGeneration(f: Fixture, generation: number): Promise<void> {
       sessionId: f.frame.sessionId,
       deliveryId: `invented-lifecycle-${generation}`,
       event: {
-        t: 'transcript-reset',
-        items: [],
+        t: 'process',
+        ev: { ev: 'adopted', bindingVersion: generation },
         at: f.snapshot.at,
-        provenance: 'bootstrap',
+        provenance: 'live',
         observerGeneration: generation,
         turnEpoch: 0,
         cursor: { segmentId: 'invented-current-runtime', components: { seq: 1 } },

@@ -376,8 +376,13 @@ interface HeadlessDriverSession {
   /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
   readOnGate: ReadOnGate
   readingOn?: Promise<ReadOnOutcome>
-  /** Set once a read-on took over this session's catch-up (POD-9055). */
-  readOnFrom?: true
+  /**
+   * The session came back (a resume or an adopt): its tail's first re-read window is history the
+   * read-on covers, taken as seen and not sent (POD-9055).
+   */
+  seedsSeen: boolean
+  /** The tail's re-read windows so far. */
+  rereads: number
 }
 
 // ---------------------------------------------------------------------------
@@ -598,10 +603,15 @@ export function createHeadlessRuntime(
   }
 
   /** One finished item on the stream, unless this driver already emitted it as it is. */
-  function emitTranscriptItem(session: HeadlessDriverSession, item: TranscriptItem): void {
+  function emitTranscriptItem(
+    session: HeadlessDriverSession,
+    item: TranscriptItem,
+    /** The read-on's items were never sent, whatever a re-read window marked as seen. */
+    force = false,
+  ): void {
     const key = itemKey(item)
     const version = JSON.stringify(item)
-    if (session.transcriptVersions.get(key) === version) return
+    if (!force && session.transcriptVersions.get(key) === version) return
     session.transcriptVersions.set(key, version)
     emit(session, { t: 'item', item: { kind: 'complete', item } }, 'live', item.ts)
   }
@@ -1655,7 +1665,6 @@ export function createHeadlessRuntime(
           ),
       },
       readOn(start) {
-        session.readOnFrom = true
         return readOnOnce(session, {
           start,
           history: (range) =>
@@ -1668,7 +1677,7 @@ export function createHeadlessRuntime(
               },
               range,
             ),
-          emit: (item) => emitTranscriptItem(session, item),
+          emit: (item) => emitTranscriptItem(session, item, true),
           current: () => sessions.get(session.sessionId) === session && !session.disposed,
         })
       },
@@ -1780,6 +1789,8 @@ export function createHeadlessRuntime(
       disposed: false,
       transcriptVersions: new Map(),
       readOnGate: new ReadOnGate(),
+      seedsSeen: resume !== null,
+      rereads: 0,
     }
   }
 
@@ -1915,6 +1926,8 @@ export function createHeadlessRuntime(
       disposed: false,
       transcriptVersions: new Map(),
       readOnGate: new ReadOnGate(),
+      seedsSeen: true,
+      rereads: 0,
     }
     const handle = register(session)
     session.adoptedTurnDeadline = rearmHostedTurnDeadline(
@@ -1995,12 +2008,14 @@ export function createHeadlessRuntime(
       const session = sessions.get(sessionId)
       if (!session) return false
       if (session.disposed) return true
+      // The first re-read window of a session that came back holds what the read-on covers: it
+      // is taken as seen, not sent again (POD-9055).
+      const seed = reread && session.seedsSeen && session.rereads === 0
+      if (reread) session.rereads += 1
       for (const item of items) {
         // The conversation only: proof-only queue records are not chat items (POD-4905).
         if (isProofOnlyItem(item)) continue
-        // A re-read window of a session that read on from its stored item holds what the read-on
-        // already covered: it is taken as seen, not sent again (POD-9055).
-        if (reread && session.readOnFrom) {
+        if (seed) {
           session.transcriptVersions.set(itemKey(item), JSON.stringify(item))
           continue
         }

@@ -381,11 +381,6 @@ export const RuntimeEventBody = z.discriminatedUnion('t', [
     change: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
   }),
   z.object({ t: z.literal('item'), item: TranscriptItemDelta }),
-  z.object({
-    t: z.literal('transcript-reset'),
-    items: boundedArray(TranscriptItem, WIRE_FRAME_LIST_MAX).readonly(),
-    tail: z.string().optional(),
-  }),
   z.object({ t: z.literal('interaction'), ev: InteractionEvent }),
   z.object({ t: z.literal('turn'), ev: TurnEvent }),
   z.object({ t: z.literal('process'), ev: ProcessEvent }),
@@ -439,8 +434,9 @@ export type RuntimeEvent = z.infer<typeof RuntimeEvent>
  * Bootstrap overrides the coarse kind: the server needs it to admit a replacement
  * observer generation, so losing it can strand later durable events as well.
  *
- * Complete items remain durable: transcriptDelta is also lossy while offline,
- * and native history cannot reconstruct Podium-generated SDK interruption notes.
+ * Complete items remain durable: they are the one way a finished item leaves the
+ * machine (POD-9055), and native history cannot reconstruct Podium-generated SDK
+ * interruption notes.
  * Turn starts admit the next epoch; turn failures drive attention. Neither is
  * replaced by a transcript mirror. Receipts, process boundaries, interactions
  * and open-url requests are likewise one-shot effects, not replaceable snapshots.
@@ -466,7 +462,6 @@ export function isDurableRuntimeEvent(event: RuntimeEvent): boolean {
     case 'interaction':
     case 'open-url':
     case 'item':
-    case 'transcript-reset':
     case 'turn':
       return true
     default: {

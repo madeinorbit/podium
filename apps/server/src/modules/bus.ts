@@ -102,7 +102,8 @@ export interface EventMap {
   /** A remote session asked its host to open a browser URL. */
   'session.openUrl': SessionOpenUrlMessage
   /** New transcript items were applied to a session's live delta buffer. */
-  'transcript.delta': { sessionId: SessionId; items: TranscriptItem[]; reset?: boolean }
+  /** Finished items the session's item store took as new, in order (POD-9055). */
+  'transcript.delta': { sessionId: SessionId; items: TranscriptItem[] }
   /** A machine's daemon socket attached. */
   'machine.connected': { machineId: MachineId }
   /** A live condition changed; the topic router publishes to its current holders. */

@@ -1450,12 +1450,42 @@ describe('shell rows held past the typing loop', () => {
     })
     expect(h.rows).toHaveLength(1)
 
-    await h.inbox.onTranscriptDelta(SID, [{ event: 'interrupt' }])
+    await h.inbox.onTranscriptDelta(SID, [{ event: 'interrupt', ts: new Date(5).toISOString() }])
     expect(h.rows).toEqual([])
     expect(h.interrupted).toHaveBeenCalledWith({
       sourceMessageId: 'message-interrupted',
       sessionId: SID,
     })
+  })
+
+  it('leaves a queued delivery to an interrupt marker older than it, or one without a time (POD-9055)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    const h = harness({ agentKind: 'shell', transcriptAvailable: true, phase: 'idle' })
+    h.rows.push({
+      delivery: 'when-ready',
+      id: 'shell-later',
+      sessionId: SID,
+      queuedAt: 10_000,
+      text: 'a prompt queued after the stop',
+      attempts: 1,
+      deliveryOwner: null,
+      inputOrigin: 'controller',
+      principal: agentPrincipal(),
+      sourceMessageId: 'message-later',
+    })
+    // A marker of an earlier turn, read on after a restart.
+    await h.inbox.onTranscriptDelta(SID, [
+      { event: 'interrupt', ts: new Date(9_999).toISOString() },
+    ])
+    await h.inbox.onTranscriptDelta(SID, [{ event: 'interrupt' }])
+    expect(h.rows).toHaveLength(1)
+    expect(h.interrupted).not.toHaveBeenCalled()
+    // The same marker, at the delivery's start, cancels it.
+    await h.inbox.onTranscriptDelta(SID, [
+      { event: 'interrupt', ts: new Date(10_000).toISOString() },
+    ])
+    expect(h.rows).toEqual([])
   })
 })
 

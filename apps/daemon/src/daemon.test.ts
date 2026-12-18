@@ -8,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +30,12 @@ import {
   testEngineTerms,
   testHarnessContext,
 } from '@podium/harness/driver/testing'
-import type { ConversationDiagnosticWire, ConversationSummaryWire, Inventory } from '@podium/model'
+import type {
+  ConversationDiagnosticWire,
+  ConversationSummaryWire,
+  Inventory,
+  TranscriptItem,
+} from '@podium/model'
 import {
   asAgentIdentityId,
   asMachineId,
@@ -2408,11 +2413,12 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     }
   }, 20000)
 
-  it('a fresh daemon re-tails the resume transcript on reattach so chat history survives', async () => {
-    // Regression: chat (structured transcript) showed empty for a survivor session
-    // whose native PTY view was full of history. The reattach handler never
-    // registered a transcript tail, and a fresh daemon's tails map is empty; an idle
-    // agent fires no hook to lazily add one. Reattach must re-tail the live JSONL.
+  it('a fresh daemon re-tails the resume transcript on reattach: what is new arrives, the history is not sent again', async () => {
+    // Regression: a survivor session's new lines never reached chat. The reattach handler never
+    // registered a transcript tail, and a fresh daemon's tails map is empty; an idle agent fires
+    // no hook to lazily add one. Reattach must re-tail the live JSONL. And with no stored
+    // position the session starts at the end of its source (POD-9055): the history the server
+    // already holds is not sent again.
     const sessionId = asSessionId(`ab-retail-${process.pid}`)
     const label = `podium-${sessionId}`
     const settingsDir = trackTmp('podium-hooks-')
@@ -2504,11 +2510,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         launch,
       })
       await b.ready
-      const deltas = () =>
-        b.received.filter(
-          (m): m is Extract<DaemonMessage, { type: 'transcriptDelta' }> =>
-            m.type === 'transcriptDelta' && m.sessionId === sessionId,
-        )
+      const items = () => receivedItems(b.received, sessionId)
       try {
         b.send({
           type: 'reattach',
@@ -2523,14 +2525,21 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
           observationProviderSessionId: resumeValue,
         })
         await waitFor(() => b.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
-        // The fix: the reattaching daemon tails the seeded transcript and streams it
-        // as a transcriptDelta (the unified cursor-based protocol).
-        await waitFor(() => deltas().some((m) => m.items.length > 0))
-        const items = deltas().flatMap((m) => m.items)
-        expect(
-          items.some((i) => i.role === 'user' && i.text.includes('fix mobile ui issues')),
-        ).toBe(true)
-        expect(items.some((i) => i.role === 'assistant')).toBe(true)
+        // The fix: the reattaching daemon tails the transcript, so a line written now arrives as
+        // a finished item; the two lines before it are not sent again.
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+        await appendFile(
+          join(projDir, `${resumeValue}.jsonl`),
+          `${JSON.stringify({
+            type: 'user',
+            uuid: 'u2',
+            timestamp: '2026-06-14T00:00:02.000Z',
+            message: { role: 'user', content: 'and the header too' },
+          })}\n`,
+        )
+        await waitFor(() => items().some((i) => i.text.includes('and the header too')))
+        expect(items().some((i) => i.text.includes('fix mobile ui issues'))).toBe(false)
+        expect(items().some((i) => i.role === 'assistant')).toBe(false)
       } finally {
         await daemonB.close()
         await killHostSession(label)
@@ -4068,7 +4077,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     expect(older.hasMore).toBe(false)
   })
 
-  it('a live claude file tail emits transcriptDelta (with a tail cursor), not transcriptAppend', async () => {
+  it('a live claude file tail sends its items as runtime events, never a transcript delta (POD-9055)', async () => {
     const home = trackTmp('podium-trx-tail-home-')
     const cwd = home // real cwd so the spawn stays alive while the tail polls
     const resumeValue = 'conv-tail-1'
@@ -4078,11 +4087,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     await startTestDaemon(srv, home)
     await srv.ready
 
-    const deltas = () =>
-      srv.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'transcriptDelta' }> =>
-          m.type === 'transcriptDelta' && m.sessionId === 's-tail',
-      )
+    const items = () => receivedItems(srv.received, 's-tail')
 
     srv.send({
       type: 'spawn',
@@ -4092,63 +4097,19 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
       resume: { kind: 'claude-session', value: resumeValue },
       geometry: G,
     })
-    await waitFor(() => deltas().some((m) => m.items.length > 0))
-    const d = deltas().find((m) => m.items.length > 0)
-    expect(d?.items.some((i) => i.text.includes('hello tail'))).toBe(true)
-    // The first emission is a reset seed, and it carries the tail cursor.
-    expect(deltas().some((m) => m.reset === true)).toBe(true)
-    expect(d?.tail).toBe(d?.items.at(-1)?.cursor)
+    await waitFor(() => srv.received.some((m) => m.type === 'bind' && m.sessionId === 's-tail'))
+    // A resumed conversation with no stored position starts at the end: its history is not
+    // sent; what it writes next is.
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await seedClaudeTranscript(home, cwd, resumeValue, ['hello tail', 'and the next line'])
+    await waitFor(() => items().some((i) => i.text.includes('and the next line')))
+    expect(items().some((i) => i.text.includes('hello tail'))).toBe(false)
+    expect(items().every((i) => typeof i.cursor === 'string')).toBe(true)
+    expect(srv.received.some((m) => m.type === 'transcriptDelta')).toBe(false)
     // No retired transcriptAppend is ever emitted.
     expect(srv.received.some((m) => (m as { type: string }).type === 'transcriptAppend')).toBe(
       false,
     )
-  })
-
-  it('re-seeds the transcript on an already-held-bridge reattach (transcriptDelta reset)', async () => {
-    // A reattach for a session whose bridge the daemon already holds (server
-    // restarted, daemon survived). The early branch must re-seed chat from disk so
-    // the freshly-restarted server's empty buffer repopulates.
-    const home = trackTmp('podium-trx-reseed-home-')
-    // A REAL cwd so the spawned bridge actually starts and stays held in memory.
-    const cwd = home
-    const resumeValue = 'conv-reseed-1'
-    const sessionId = 's-reseed'
-
-    const srv = await startServer()
-    await startTestDaemon(srv, home)
-    await srv.ready
-
-    // Spawn WITHOUT a resume so the live claude tail does a one-shot bucket scan
-    // (empty now) and starts NO polling tail — the only path that can re-seed the
-    // file we add next is the already-held-bridge reattach branch under test.
-    srv.send({ type: 'spawn', sessionId, agentKind: 'claude-code', cwd, geometry: G })
-    await waitFor(() => srv.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
-
-    // Now the transcript exists on disk; a reattach must re-seed it.
-    await seedClaudeTranscript(home, cwd, resumeValue, ['re-seeded line a', 're-seeded line b'])
-
-    srv.send({
-      type: 'reattach',
-      sessionId,
-      durableLabel: `podium-${sessionId}`,
-      agentKind: 'claude-code',
-      cwd,
-      lastKnownGeometry: G,
-      resume: { kind: 'claude-session', value: resumeValue },
-    })
-
-    const resetDeltas = () =>
-      srv.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'transcriptDelta' }> =>
-          m.type === 'transcriptDelta' &&
-          m.sessionId === sessionId &&
-          m.reset === true &&
-          m.items.some((i) => i.text.includes('re-seeded line')),
-      )
-    await waitFor(() => resetDeltas().length > 0)
-    const seed = resetDeltas().at(-1)
-    expect(seed?.items.map((i) => i.text)).toEqual(['re-seeded line a', 're-seeded line b'])
-    expect(seed?.tail).toBe(seed?.items.at(-1)?.cursor)
   })
 
   it('does NOT tail a sibling bucket file for a claude spawn with no resume (waits for the hook)', async () => {
@@ -4163,11 +4124,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     await startTestDaemon(srv, home)
     await srv.ready
 
-    const deltas = () =>
-      srv.received.filter(
-        (m): m is Extract<DaemonMessage, { type: 'transcriptDelta' }> =>
-          m.type === 'transcriptDelta' && m.sessionId === 's-noresume',
-      )
+    const items = () => receivedItems(srv.received, 's-noresume')
 
     srv.send({
       type: 'spawn',
@@ -4178,13 +4135,21 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
     })
     // Wait well past the tail poll interval so a (wrong) sibling tail would have fired.
     await new Promise((resolve) => setTimeout(resolve, 1200))
-    expect(
-      deltas()
-        .flatMap((m) => m.items)
-        .some((i) => i.text.includes('a DIFFERENT conversation')),
-    ).toBe(false)
+    expect(items().some((i) => i.text.includes('a DIFFERENT conversation'))).toBe(false)
   })
 })
+
+/** The finished items a test server received for one session: runtime events, the one item path (POD-9055). */
+function receivedItems(received: readonly { type: string }[], sessionId: string): TranscriptItem[] {
+  return (received as readonly DaemonMessage[]).flatMap((m) =>
+    m.type === 'runtimeEvent' &&
+    m.sessionId === sessionId &&
+    m.event.t === 'item' &&
+    m.event.item.kind === 'complete'
+      ? [m.event.item.item]
+      : [],
+  )
+}
 
 /** Seed a temp opencode store under `home` with one session + N text parts. */
 function seedOpencodeDb(home: string, sessionId: SessionId, texts: string[]): void {

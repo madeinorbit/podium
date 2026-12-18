@@ -328,9 +328,7 @@ export class RuntimeContextRelay {
     if (event.t === 'metadata' && event.change.kind === 'context-observation') return
     this.bind()
     if (this.disposed || event.observerGeneration !== this.revision?.observerGeneration) return
-    if (event.t === 'transcript-reset' && event.provenance !== 'bootstrap')
-      this.invalidate('reset', event)
-    else if (event.t === 'state' && event.change.kind === 'compaction') {
+    if (event.t === 'state' && event.change.kind === 'compaction') {
       if (event.change.phase === 'start') {
         if (this.compactionOpen) return
         this.compactionOpen = true

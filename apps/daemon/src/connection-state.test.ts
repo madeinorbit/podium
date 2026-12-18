@@ -748,7 +748,6 @@ function remoteConnection(
   const onConnected = vi.fn()
   const onTerminal = vi.fn()
   const onLinkLost = vi.fn()
-  const onTranscriptGaps = vi.fn()
   const onRuntimeEventsReplayed = vi.fn()
   const store = testReportStore(extra.reportDir ?? temp())
   const queueDrainOutbox = createQueueDrainOutbox(store)
@@ -771,7 +770,6 @@ function remoteConnection(
     onConnected,
     onTerminal,
     onLinkLost,
-    onTranscriptGaps,
     onRuntimeEventsReplayed,
     random,
     now: extra.now,
@@ -786,7 +784,6 @@ function remoteConnection(
     onConnected,
     onTerminal,
     onLinkLost,
-    onTranscriptGaps,
     onRuntimeEventsReplayed,
     sendApplicationFrame,
     queueDrainOutbox,
@@ -1743,8 +1740,6 @@ it('reports each established link lost once, before the reconnect, and never a f
   expect(onLinkLost).toHaveBeenCalledTimes(2)
 })
 
-const transcriptDelta = (sessionId: string): DaemonMessage =>
-  ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
 const retainedEvent = (deliveryId: string): DurableRuntimeEvent => ({
   type: 'runtimeEvent',
   deliveryId,
@@ -1808,83 +1803,6 @@ it('asks for the text in progress on every new link, right after the outbox repl
     'while-down',
   ])
   for (const replay of replayOrders) expect(replay.order).toBeLessThan(resendOrder)
-  await state.close()
-})
-
-it('names each session whose transcript the server may not have read once the link is back (POD-7956)', async () => {
-  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
-  const harness = timerHarness()
-  const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
-
-  const started = state.start()
-  sockets[0]?.emit('open')
-  sockets[0]?.message(ok)
-  await started
-  // Written, then an event the server acknowledged: it reads one socket in order, so it read the
-  // delta first.
-  state.send(transcriptDelta('proven'))
-  state.send(retainedEvent('after-proven'))
-  state.acknowledgeRuntimeEvent('after-proven')
-  // Written after the last acknowledged event. A frame FROM the server proves nothing about it:
-  // the server may have sent that frame before the delta reached it.
-  state.send(transcriptDelta('written'))
-  sockets[0]?.emit(
-    'message',
-    Buffer.from(JSON.stringify({ type: 'redraw', sessionId: 'any' })) as RawData,
-  )
-  // An event sent after it, never acknowledged, proves nothing either.
-  state.send(retainedEvent('unanswered'))
-
-  sockets[0]?.emit('close')
-  expect(state.state).toBe('backoff')
-  // Dropped while no link is up.
-  state.send(transcriptDelta('cut-a'))
-  state.send(transcriptDelta('cut-b'))
-  state.send(transcriptDelta('cut-a'))
-  expect(onTranscriptGaps).not.toHaveBeenCalled()
-
-  // A dial that never connects carries nothing.
-  harness.runNext(500)
-  sockets[1]?.emit('open')
-  sockets[1]?.emit('close')
-  expect(onTranscriptGaps).not.toHaveBeenCalled()
-
-  harness.runNext(1_000)
-  sockets[2]?.emit('open')
-  sockets[2]?.message(ok)
-  expect(state.state).toBe('connected')
-  expect(onTranscriptGaps).toHaveBeenCalledTimes(1)
-  expect(onTranscriptGaps).toHaveBeenCalledWith(['written', 'cut-a', 'cut-b'])
-  await state.close()
-})
-
-it('owes no re-seed for a reconnect after a quiet period the server acknowledged (POD-7956)', async () => {
-  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
-  const harness = timerHarness()
-  const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
-
-  const started = state.start()
-  sockets[0]?.emit('open')
-  sockets[0]?.message(ok)
-  await started
-  // A busy period: every session wrote, then an event the server acknowledged. Then quiet.
-  for (const id of ['s1', 's2', 's3']) state.send(transcriptDelta(id))
-  state.send(retainedEvent('turn-ended'))
-  state.acknowledgeRuntimeEvent('turn-ended')
-
-  sockets[0]?.emit('close')
-  harness.runNext(500)
-  sockets[1]?.emit('open')
-  sockets[1]?.message(ok)
-  expect(state.state).toBe('connected')
-
-  // A link that carried no delta at all owes nothing either.
-  sockets[1]?.emit('close')
-  harness.runNext(500)
-  sockets[2]?.emit('open')
-  sockets[2]?.message(ok)
-  expect(state.state).toBe('connected')
-  expect(onTranscriptGaps).not.toHaveBeenCalled()
   await state.close()
 })
 

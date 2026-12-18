@@ -86,7 +86,6 @@ const bodies = {
   process: { t: 'process', ev: { ev: 'exited', code: 0, signal: null, classification: 'clean' } },
   workspace: { t: 'workspace', ev: { ev: 'git-activity', commits: ['sha'], touchedFiles: [] } },
   'open-url': { t: 'open-url', ev: { url: 'https://example.com/login', intent: 'login' } },
-  'transcript-reset': { t: 'transcript-reset', items: [] },
 } satisfies Record<RuntimeEventBody['t'], RuntimeEventBody>
 
 function event(
@@ -109,7 +108,6 @@ describe('runtime event retention contract', () => {
     'binding',
     'delivery',
     'item',
-    'transcript-reset',
     'interaction',
     'turn',
     'process',

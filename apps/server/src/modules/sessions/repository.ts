@@ -1367,13 +1367,8 @@ export class SessionRepository {
   private async replayRuntimeTranscript(session: Session): Promise<void> {
     const events =
       (await this.ports.store?.events.listRuntimeTranscriptEvents(session.sessionId)) ?? []
-    const lastReset = events.findLastIndex((event) => event.t === 'transcript-reset')
-    const items = events
-      .slice(Math.max(0, lastReset))
-      .flatMap((event) => runtimeTranscriptDeltaFromEvent(event)?.items ?? [])
-    if (items.length > 0 || lastReset >= 0) {
-      session.terminal.applyRuntimeDelta(items, { reset: lastReset >= 0 })
-    }
+    const items = events.flatMap((event) => runtimeTranscriptDeltaFromEvent(event)?.items ?? [])
+    if (items.length > 0) session.terminal.applyRuntimeDelta(items)
   }
 
   /**

@@ -78,9 +78,9 @@ import { SessionRepository } from './repository'
 import { SessionResidency } from './residency'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { RuntimeEventGate } from './runtime-event-gate'
-import type { RuntimeDurableQueuePort } from './runtime-gateway'
+import type { RuntimeDurableQueuePort, RuntimeEventBatchListener } from './runtime-gateway'
 import { SessionRuntimeGateway } from './runtime-gateway'
-import { runtimeTranscriptDeltaFromEvent } from './runtime-transcript'
+import { acceptedTranscriptItems } from './runtime-transcript'
 import { SessionAuthz } from './session-authz'
 import { SessionBindingReceipts } from './session-binding'
 import { SessionClientPlane } from './session-client-plane'
@@ -297,12 +297,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.repository.persistDraft(bag.deps.writers.daemon, session, draft),
     broadcastSessions: () => bag.broadcastSessions(),
     credentialOf: async (id) => await bag.store.credentials.get(id),
-    transcriptDelta: (sessionId, items, reset) =>
-      bag.bus.emit('transcript.delta', {
-        sessionId,
-        items,
-        ...(reset !== undefined ? { reset } : {}),
-      }),
     // Awaited in the report's transaction (POD-8004): `emitDurable`, never the deferred `emit`.
     adoptWorktree: (issueId, machineId, folder) =>
       bag.bus.emitDurable('issue.sessionDerived', {
@@ -1101,48 +1095,31 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   bag.runtimeEventGate = runtimeEventGate
   bag.runtimeGateway = new SessionRuntimeGateway({ events: runtimeEventGate })
-  // Complete runtime items are the shared terminal-to-transcript bridge. Capture
-  // them at the accepted-event seam so live chat and restart hydration agree.
-  // A parallel legacy transcriptDelta remains safe: SessionTerminal upserts it.
+  // ONE ITEM PATH (POD-9055). A finished item reaches the server only as a runtime event, and
+  // what the gate accepted into the session's item store is what everything else hears: the
+  // session's buffer and its subscribed clients take every item stored new or changed, and the
+  // bus's `transcript.delta` (delivery echoes, interrupt markers, murmur labels) every item
+  // stored new. An item the store already held the same is told to no one.
   //
   // ONE FOLD PER SLICE (POD-7429). The gateway hands the complete items one
-  // ingress transaction committed together; merging them into both buffers at
-  // once replaces one full merge and sort per item. A reset arrives in a slice of
-  // its own.
-  bag.runtimeGateway.onEvents(async (sessionId: SessionId, events: readonly RuntimeEvent[]) => {
-    const deltas = events.flatMap((event) => {
-      const delta = runtimeTranscriptDeltaFromEvent(event)
-      return delta ? [delta] : []
-    })
-    if (deltas.length === 0) return
-    await bag.residency.withSession(sessionId, 'runtime.transcript', async () => {
-      const session = bag.sessions.get(sessionId)
-      if (!session) return
-      let becameAvailable = false
-      // Contiguous plain items fold together; a reset starts a new buffer.
-      for (let start = 0; start < deltas.length; ) {
-        const first = deltas[start]
-        if (first === undefined) throw new Error('runtime transcript fold: missing first delta')
-        let end = start + 1
-        if (!first.reset) {
-          while (end < deltas.length) {
-            const next = deltas[end]
-            if (next === undefined) throw new Error('runtime transcript fold: missing next delta')
-            if (next.reset) break
-            end++
-          }
+  // ingress transaction committed together; merging them into the buffer at
+  // once replaces one full merge and sort per item.
+  bag.runtimeGateway.onEvents(
+    async (...[sessionId, events, positions]: Parameters<RuntimeEventBatchListener>) => {
+      const { shown, added } = acceptedTranscriptItems(events, positions)
+      if (shown.length === 0) return
+      await bag.residency.withSession(sessionId, 'runtime.transcript', async () => {
+        const session = bag.sessions.get(sessionId)
+        if (!session) return
+        if (session.terminal.applyRuntimeDelta(shown)) {
+          await bag.repository.persist(bag.deps.writers.daemon, session)
+          bag.broadcastSessions()
         }
-        const items = deltas.slice(start, end).flatMap((delta) => delta.items)
-        if (session.terminal.applyRuntimeDelta(items, first)) becameAvailable = true
-        start = end
-      }
-      if (becameAvailable) {
-        await bag.repository.persist(bag.deps.writers.daemon, session)
-        bag.broadcastSessions()
-      }
-      await bag.daemonProjection.promptTitle(sessionId)
-    })
-  })
+        if (added.length > 0) bag.bus.emit('transcript.delta', { sessionId, items: added })
+        await bag.daemonProjection.promptTitle(sessionId)
+      })
+    },
+  )
   /**
    * THE PREVIEW PLANE (POD-2293), SUBSCRIBED TO A RECEIVER THAT ALREADY EXISTED.
    *

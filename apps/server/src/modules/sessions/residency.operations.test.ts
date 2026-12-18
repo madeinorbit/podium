@@ -419,13 +419,6 @@ describe('foreign session daemon frames (POD-8727)', () => {
             geometry: { cols: 80, rows: 24 },
           }),
         )
-        await settledOperation(() =>
-          reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
-            type: 'transcriptDelta',
-            sessionId,
-            items: [{ id: 'original', role: 'assistant', text: 'original transcript' }],
-          }),
-        )
         await plantTranscript(store, sessionId)
         if (mode !== 'live') {
           await settledOperation(() =>

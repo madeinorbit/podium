@@ -76,10 +76,8 @@ export function createGrokSessionRuntime(deps: GrokSessionDeps): DaemonGrokRunti
       deps.send({ type: 'runtimeEvent', sessionId, event })
     }
     switch (event.t) {
+      // A finished item leaves as the runtime event above, and only so (POD-9055).
       case 'item':
-        if (event.item.kind === 'complete') {
-          deps.send({ type: 'transcriptDelta', sessionId, items: [event.item.item] })
-        }
         return
       case 'interaction': {
         if (event.ev.ev !== 'asked') return

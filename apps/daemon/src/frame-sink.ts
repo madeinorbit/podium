@@ -30,7 +30,7 @@
  * defect rather than tolerate a missing one.
  */
 
-import { isProofOnlyItem, type SessionId } from '@podium/model'
+import type { SessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import type { AgentStateOwner } from './agent-state'
 import type { DaemonContext } from './control/context'
@@ -131,24 +131,13 @@ export function createFrameSink(ports: FrameSinkPorts): (message: DaemonMessage)
     const held = ports.held?.()
     const kept = held ? held.intercept(message) : message
     if (!kept) return
-    const outbound = withoutProofOnlyItems(kept)
-    if (outbound) ports.upstream(outbound)
+    /**
+     * THE TAIL'S DELTA STAYS ON THE MACHINE (POD-9055). It feeds the taps above (echo waiters,
+     * user turn counts, the interrupt probe) and the drivers turn it into finished items, which
+     * leave as `runtimeEvent`s through the outbox. Proof-only queue records (POD-4905) never
+     * leave either.
+     */
+    if (kept.type === 'transcriptDelta') return
+    ports.upstream(kept)
   }
-}
-
-/**
- * PROOF-ONLY TRANSCRIPT ITEMS STAY ON THE MACHINE (POD-4905). A `queued` item
- * is Claude's queue record, read by the terminal driver as a held receipt
- * through the tap above, and a `dropped` one its record of a drop (POD-4887).
- * Neither is part of the conversation, so no delta the server keeps or shows
- * carries it. A delta that held nothing else is not sent
- * at all, unless it is a reset: a reset says the store was replaced.
- */
-function withoutProofOnlyItems(message: DaemonMessage): DaemonMessage | undefined {
-  if (message.type !== 'transcriptDelta' || !message.items.some(isProofOnlyItem)) return message
-  const items = message.items.filter((item) => !isProofOnlyItem(item))
-  if (items.length === 0 && !message.reset) return undefined
-  const tail = items.at(-1)?.cursor
-  const { tail: _stripped, ...rest } = message
-  return { ...rest, items, ...(tail ? { tail } : {}) }
 }

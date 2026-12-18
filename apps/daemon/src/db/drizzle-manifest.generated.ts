@@ -60,4 +60,8 @@ export const DAEMON_MIGRATIONS: DaemonMigration[] = [
     name: '20261218063229_item-positions',
     sql: 'CREATE TABLE `item_positions` (\n\t`session_id` text PRIMARY KEY,\n\t`item_key` text,\n\t`item_cursor` text,\n\t`item_ts` text,\n\t`updated_at` integer NOT NULL\n);\n',
   },
+  {
+    name: '20261218064227_drop-transcript-reset-events',
+    sql: "-- POD-9055, THE UPDATE PATH: a finished item leaves the machine as one `item` runtime event and\n-- no other way. The `transcript-reset` arm is gone from the wire, so a reset that still waited\n-- for the server's confirmation when this daemon was updated cannot be sent any more (the server\n-- no longer parses it), and it is deleted. Its items reach the server through the read-on from\n-- each session's last finished item.\nDELETE FROM `reports`\nWHERE `type` = 'runtimeEvent'\n  AND json_extract(`body`, '$.event.t') = 'transcript-reset';\n",
+  },
 ]

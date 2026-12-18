@@ -231,7 +231,6 @@ import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-
 import { driverTiming } from './runtime/driver-timing'
 import { sendRuntimeTurn } from './runtime/handlers'
 import { handoffCommandKinds } from './runtime/handoff-commands'
-import { seedRuntimeHistory } from './runtime/history-seed'
 import {
   daemonRuntimeHost,
   dialEngineSocket,
@@ -336,8 +335,6 @@ export interface DaemonHostRuntime {
   ): { convergedVersion?: string }
   /** The server link ended (see `DaemonConnectionDeps.onLinkLost`). */
   linkLost(): void
-  /** Re-seed the transcripts that lost lines while no link was up (`onTranscriptGaps`). */
-  reseedTranscripts(sessionIds: readonly string[]): void
   /** The text still being written, sent again once a new link replayed the outbox
    *  (`onRuntimeEventsReplayed`, POD-9051). */
   resendInProgress(): void
@@ -2784,23 +2781,6 @@ export async function createDaemonHostRuntime(args: {
     desktops.disconnectStreams()
   }
 
-  /**
-   * A TRANSCRIPT THE OUTAGE CUT (POD-7956): its newest window as a reset delta, the re-seed a
-   * server-ordered reattach makes, paced by the same gate. Only the sessions that lost a delta.
-   */
-  const reseedTranscripts = (sessionIds: readonly string[]): void => {
-    for (const id of sessionIds) {
-      const sessionId = asSessionId(id)
-      void ctx.tailSeedGate(async () => {
-        try {
-          await seedRuntimeHistory(ctx, sessionId)
-        } catch (err) {
-          log.warn('transcript re-seed after an outage failed', { err, sessionId })
-        }
-      }, ctx.outputScheduler.priorityOf(sessionId))
-    }
-  }
-
   const startConnectedServices = (): void => {
     if (!kickedOff) {
       kickedOff = true
@@ -2915,7 +2895,6 @@ export async function createDaemonHostRuntime(args: {
     portableState: portableStateFence,
     connected,
     linkLost,
-    reseedTranscripts,
     resendInProgress: () => ctx.agentRuntime?.resendInProgress?.(),
     recoverHeldSessions: async () => {
       await heldSessions?.recoverAll()
