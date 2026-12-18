@@ -4,6 +4,7 @@ import {
   type ActivityDisclosureProps,
   type ChatBlock,
   formatBytes,
+  previewText,
   resolveToolEdit,
   type ToolExecutionView,
   toolVerdict,
@@ -351,7 +352,7 @@ export function CommandExecutionBlock({
               <ExecutionOutputText
                 text={
                   output.tail && (showAll || !longOutput)
-                    ? `${outputText ?? ''}\n…\n${output.tail}`
+                    ? previewText(outputText ?? '', output.tail)
                     : (outputText ?? '')
                 }
                 id={`${id}-output`}

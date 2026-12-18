@@ -1,6 +1,7 @@
 import { useActivityDisclosure } from '@podium/client-core/react'
 import {
   type ActivityDisclosureProps,
+  previewText,
   resolveToolEdit,
   toolCategory,
   toolExecutionView,
@@ -131,7 +132,7 @@ function OtherToolBlock({
         ) : (
           <pre className="tool-result-full">
             {item.toolExecution?.output?.tail
-              ? `${result ?? ''}\n…\n${item.toolExecution.output.tail}`
+              ? previewText(result ?? '', item.toolExecution.output.tail)
               : (result ?? '(no result captured)')}
           </pre>
         ))}

@@ -7,6 +7,7 @@ import {
   LONG_OUTPUT_CHUNK_BYTES,
   longOutputFacts,
   pendingRetryMs,
+  previewText,
   readBody,
 } from './long-output'
 
@@ -88,6 +89,12 @@ describe('long output facts', () => {
         cut: { at: 25_000_000, bytes: 70_000_000 },
       }),
     ).toEqual({ size: '120 MB', lines: '1,200,000 lines', leftOut: '70 MB left out' })
+  })
+
+  it('joins first and last lines with one marked gap', () => {
+    expect(previewText('a\nb\n', 'y\nz')).toBe('a\nb\n…\ny\nz')
+    expect(previewText('aaaa', 'zzzz')).toBe('aaaa\n…\nzzzz')
+    expect(previewText('whole\n', undefined)).toBe('whole\n')
   })
 
   it('waits 1, 2, 4 … 30 s for a body on its way', () => {

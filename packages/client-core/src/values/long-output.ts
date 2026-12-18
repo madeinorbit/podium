@@ -43,6 +43,12 @@ export function longOutputFacts(body: TranscriptOutputBody): {
   }
 }
 
+/** An output's first and last lines as one text, the gap between them marked "…". */
+export function previewText(head: string, tail: string | undefined): string {
+  if (!tail) return head
+  return `${head.endsWith('\n') ? head : `${head}\n`}…\n${tail}`
+}
+
 /** The URL a body is read from. */
 export function longOutputUrl(httpOrigin: string, sessionId: string, sha256: string): string {
   return `${httpOrigin.replace(/\/+$/, '')}${chatBodyReadPath(sessionId, sha256)}`

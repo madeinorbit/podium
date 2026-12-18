@@ -1,5 +1,6 @@
 import {
   type ChatBlock,
+  previewText,
   resolveToolEdit,
   toolEditLines,
   toolVerdict,
@@ -94,7 +95,7 @@ export function ToolCallContent({
           {preview
             ? output.slice(0, PREVIEW_CHARACTERS).split('\n', PREVIEW_LINES).join('\n')
             : tail
-              ? `${output}\n…\n${tail}`
+              ? previewText(output, tail)
               : output}
         </Text>
       )}
