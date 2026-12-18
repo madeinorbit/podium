@@ -6,7 +6,7 @@
  * then runs the real top-level Podium parent from the mounted checkout, restarted whenever it
  * exits, as systemd restarts an installed one.
  *
- *   bun --conditions=@podium/source /workspace/tools/hosted-move-rig/machine-entry.ts source|daemon
+ *   bun --conditions=@podium/source <checkout>/tools/hosted-move-rig/machine-entry.ts source|daemon
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -58,7 +58,7 @@ if (!existsSync(configPath())) {
   }
 }
 
-const cli = '/workspace/scripts/cli.ts'
+const cli = join(process.env.RIG_CHECKOUT ?? '/workspace', 'scripts/cli.ts')
 const env = { ...process.env, PATH: `${join(home, 'bin')}:${process.env.PATH ?? ''}` }
 let stopping = false
 let child: ReturnType<typeof Bun.spawn> | undefined

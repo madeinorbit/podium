@@ -45,19 +45,20 @@ machine_run() {
   # shellcheck disable=SC2046
   docker run -d -q --name "$name" --hostname "$name" --network "$NET" \
     --user "$(id -u):$(id -g)" \
-    -v "$CHECKOUT:/workspace:ro" -v "$BUN:/usr/local/bin/bun:ro" \
+    -v "$CHECKOUT:$CHECKOUT:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
+    -v "$BUN:/usr/local/bin/bun:ro" -e RIG_CHECKOUT="$CHECKOUT" \
     -v "$RIG_DIR/podium-host:/opt/podium-host:ro" \
     -v "$RIG_DIR/$name/state:/state" -v "$RIG_DIR/$name/agent-home:/agent-home" \
     -v "$RIG_DIR/$name/work:/work" \
     $(ca_mount) \
     -e PODIUM_STATE_DIR=/state -e PODIUM_AGENT_HOME=/agent-home -e HOME=/agent-home \
     -e PODIUM_HOOK_PORT=45777 -e PODIUM_AGENT_RELAY_PORT=45778 \
-    -e PODIUM_NO_SCOPE=1 -e PODIUM_NO_RELAY=1 -e PODIUM_HOME=/workspace \
+    -e PODIUM_NO_SCOPE=1 -e PODIUM_NO_RELAY=1 -e PODIUM_HOME="$CHECKOUT" \
     -e PODIUM_HOST_BIN=/opt/podium-host -e PODIUM_DEVELOPMENT=1 -e PODIUM_UPDATE_FEED_POLLING=off \
     -e PODIUM_TEST_DELIVERY_DIR=/agent-home/records -e PODIUM_TEST_DELIVERY_HOOK_PORT=45777 \
     -e PODIUM_TEST_DELIVERY_HOME=/agent-home \
     "$@" \
-    "$IMAGE" bun --conditions=@podium/source /workspace/tools/hosted-move-rig/machine-entry.ts "$role" >/dev/null
+    "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/tools/hosted-move-rig/machine-entry.ts" "$role" >/dev/null
   log "started $name ($role)"
 }
 
@@ -72,7 +73,7 @@ wait_health() {
 # The first administrator's calls, made inside the server's machine (admin.ts).
 admin() {
   docker exec -e RIG_PASSWORD="$(password)" source \
-    bun --conditions=@podium/source /workspace/tools/hosted-move-rig/admin.ts "$@"
+    bun --conditions=@podium/source "$CHECKOUT/tools/hosted-move-rig/admin.ts" "$@"
 }
 pair_code() { admin pair-code | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).code)'; }
 
@@ -80,8 +81,13 @@ case "${1:-}" in
   prepare)
     PATH="$HOME/.cargo/bin:$PATH" bun --conditions=@podium/source tools/hosted-move-rig/host-bin.ts "$RIG_DIR/podium-host" \
       || die "could not build or find podium-host"
-    [ -f apps/web/dist/index.html ] && [ "${RIG_BUILD_WEB:-0}" != 1 ] || bun run --cwd apps/web build >"$RIG_DIR/build-web.log" 2>&1 \
-      || { tail -30 "$RIG_DIR/build-web.log"; die "the web client did not build"; }
+    # The web client of THIS commit (a checkout reused across commits keeps an older dist).
+    head=$(git rev-parse HEAD)
+    if [ "$(cat apps/web/dist/.rig-commit 2>/dev/null)" != "$head" ]; then
+      bun run --cwd apps/web build >"$RIG_DIR/build-web.log" 2>&1 \
+        || { tail -30 "$RIG_DIR/build-web.log"; die "the web client did not build"; }
+      echo "$head" > apps/web/dist/.rig-commit
+    fi
     docker build -q -t "$IMAGE" -f tools/hosted-move-rig/machine.Dockerfile tools/hosted-move-rig >/dev/null
     docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
     log "prepared"
@@ -89,7 +95,7 @@ case "${1:-}" in
   up)
     if ! docker inspect source >/dev/null 2>&1; then
       machine_run source source -p "0.0.0.0:$PORT:$PORT" -e PODIUM_HOST=0.0.0.0 -e PODIUM_PORT=$PORT \
-        -e PODIUM_WEB_DIR=/workspace/apps/web/dist -e PODIUM_PASSWORD="$(password)"
+        -e PODIUM_WEB_DIR="$CHECKOUT/apps/web/dist" -e PODIUM_PASSWORD="$(password)"
     else
       docker start source >/dev/null
     fi
