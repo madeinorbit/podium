@@ -106,7 +106,7 @@ Work through this list on the self-hosted server.
   how far the import got, then either finishes the move or stops it and serves the workspace
   again. The move screen offers this as **Check the new server**. Today a server waiting for
   this recovery serves no screens (its address answers "not found"), so the button cannot be
-  reached. This is a known gap, reported on POD-9044. Until it is fixed, leave the server
+  reached. This is a known gap, POD-9087. Until it is fixed, leave the server
   running and ask for help rather than restoring a backup over it.
 - **Podium Cloud stopped during the import**: the import carries on by itself when Podium
   Cloud is back. The self-hosted server waits for it for up to 6 hours, frozen. A cancel on
