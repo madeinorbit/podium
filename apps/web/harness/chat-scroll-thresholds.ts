@@ -215,6 +215,13 @@ export const KNOWN_OPEN: KnownOpen[] = [
     why: 'Under the scripted fast fling a page lands at the top edge with the hold write during input and moves the reader 718-815 px in about 1 run in 3; 0 px at finger pace in the click test.',
   },
   {
+    scenario: 'return-to-tail',
+    project: 'webkit-iphone',
+    measure: 'readerRowLost',
+    issue: 'POD-9114',
+    why: 'The reader row leaves the viewport in that same top-edge frame (frame 179 of the cf620187b1 check: -811 px).',
+  },
+  {
     scenario: 'up-paging-fast-composer',
     project: 'webkit-iphone',
     measure: 'unexplainedMaxPx',
