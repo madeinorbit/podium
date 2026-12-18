@@ -370,6 +370,16 @@ interface DriverSession {
   /** The newest cursor an observation gave us; null until one arrives. */
   providerCursor: ProviderCursor | null
   publishedCursor: ProviderCursor | null
+  /**
+   * The provider segment that took over from this session's driver-local prefix,
+   * and that prefix (POD-9065). Every event on that segment names the prefix as
+   * its predecessor, not only the first: the daemon keeps some events on the
+   * machine (state changes, POD-7682), and a link carried by one of those alone
+   * never reached the server, which then refused the whole segment as an
+   * unproven rotation. Once the server's checkpoint is on the segment the link
+   * is ignored.
+   */
+  segmentHandover?: { segmentId: string; predecessorSegmentId: string }
   /** Driver-local event counter — the `seq` inside a driver-local cursor, and
    *  the position an `events(after)` consumer resumes from. */
   seq: number
@@ -825,11 +835,22 @@ export function createTerminalRuntime(
     const base = provider ?? session.providerCursor
     if (!base) return driverLocalCursor(session.sessionId, seq)
     const previous = session.lastEmittedCursor ?? session.publishedCursor
-    const predecessor =
+    if (
       previous &&
       previous.segmentId !== base.segmentId &&
       previous.segmentId === driverLocalCursor(session.sessionId, 0).segmentId
-        ? { predecessorSegmentId: previous.segmentId }
+    ) {
+      session.segmentHandover = {
+        segmentId: base.segmentId,
+        predecessorSegmentId: previous.segmentId,
+      }
+    }
+    // STICKY FOR THE WHOLE SUCCESSOR SEGMENT (POD-9065): see `segmentHandover`. A later
+    // provider rotation carries the adapter's own link and is left alone.
+    const handover = session.segmentHandover
+    const predecessor =
+      handover?.segmentId === base.segmentId
+        ? { predecessorSegmentId: handover.predecessorSegmentId }
         : {}
     return { ...base, ...predecessor, components: { ...base.components, seq } }
   }

@@ -525,6 +525,92 @@ describe('durable runtime observation gate', () => {
     await store.close()
   })
 
+  it("admits a provider segment after the session's own driver-local placeholder, unlinked (POD-9065)", async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const sessionId = await bindContract(registry, store)
+    const send = async (deliveryId: string, event: RuntimeEvent): Promise<void> => {
+      const completion: Promise<void> = registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        deliveryId,
+        sessionId,
+        event,
+      })
+      await completion
+    }
+
+    // The driver's placeholder checkpoint, with a sequence far above any provider component.
+    await send(
+      'placeholder',
+      stateEvent({
+        at: '2026-12-17T14:39:14.000Z',
+        seq: 1_797_518_351_866,
+        observerGeneration: 1,
+        segmentId: `driver:${sessionId}`,
+      }),
+    )
+    // The provider segment's linking event stayed on the machine; the next one carries no link.
+    await send(
+      'provider-unlinked',
+      stateEvent({
+        at: '2026-12-17T14:39:15.000Z',
+        seq: 3,
+        observerGeneration: 1,
+        segmentId: 'claude:native:/transcript.jsonl',
+      }),
+    )
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
+    expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
+      cursor: { segmentId: 'claude:native:/transcript.jsonl' },
+    })
+
+    // Provider-to-provider rotations still need their link.
+    await send(
+      'provider-rotation-unlinked',
+      stateEvent({
+        at: '2026-12-17T14:39:16.000Z',
+        seq: 4,
+        observerGeneration: 1,
+        segmentId: 'claude:native:/other.jsonl',
+      }),
+    )
+    expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
+
+    // Another session's placeholder is not this session's to leave.
+    const otherSessionId = await bindContract(registry, store)
+    const otherCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
+      store.hostMachine!.id,
+      {
+        type: 'runtimeEvent',
+        deliveryId: 'foreign-placeholder',
+        sessionId: otherSessionId,
+        event: stateEvent({
+          at: '2026-12-17T14:39:14.000Z',
+          seq: 1,
+          observerGeneration: 1,
+          segmentId: `driver:${sessionId}`,
+        }),
+      },
+    )
+    await otherCompletion
+    const otherProvider: Promise<void> = registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      type: 'runtimeEvent',
+      deliveryId: 'foreign-provider',
+      sessionId: otherSessionId,
+      event: stateEvent({
+        at: '2026-12-17T14:39:15.000Z',
+        seq: 2,
+        observerGeneration: 1,
+        segmentId: 'claude:native:/transcript.jsonl',
+      }),
+    })
+    await otherProvider
+    expect(await store.events.listRuntimeEvents(otherSessionId)).toHaveLength(1)
+
+    await registry.dispose()
+    await store.close()
+  })
+
   it('keeps live-tail and completion-reconcile overlap exact after reload', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })

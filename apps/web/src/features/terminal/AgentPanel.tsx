@@ -80,6 +80,7 @@ import { InterruptNotice } from '@/features/chat/InterruptNotice'
 import { OfferBar } from '@/features/chat/OfferBar'
 import { OfferDismissalContext, useOfferDismissalHost } from '@/features/chat/offer-dismissal'
 import { OfferLiftContext, useOfferLiftHost } from '@/features/chat/offer-lift'
+import { OpenTerminalContext } from '@/features/chat/open-terminal'
 import { SessionModelChip } from '@/features/chat/SessionModelChip'
 import { SessionModeChip } from '@/features/chat/SessionPosture'
 import { useClock, useDeadlineNow } from '@/lib/clock-hooks'
@@ -296,6 +297,7 @@ export const AgentPanel = observer(function AgentPanel({
     }
     pickMode(mode)
   }
+  const openTerminal = gates.modeSwitchOffered ? () => pickModeWithTrace('native') : undefined
   // Chat-first sessions do not need xterm. Native-first sessions begin loading
   // after this paint, and the CLI tab starts the same cached import on intent.
   // Once requested, keep the PTY mounted across later chat/native switches.
@@ -1130,13 +1132,15 @@ export const AgentPanel = observer(function AgentPanel({
             className={cn('flex min-h-0 flex-1 flex-col', effectiveMode !== 'chat' && 'hidden')}
             data-testid="chat-surface"
           >
-            <ChatView
-              sessionId={sessionId}
-              resumeTimedOut={resumeTimedOut}
-              active={active && effectiveMode === 'chat'}
-              initialPendingText={optimisticFirstPrompt}
-              onInitialPendingSettled={settleOptimisticFirstPrompt}
-              /* AND NOT WHILE THE NATIVE PANE IS THE SURFACE. Keeping both
+            {/* A question chat cannot answer yet points here (POD-9065). */}
+            <OpenTerminalContext.Provider value={openTerminal}>
+              <ChatView
+                sessionId={sessionId}
+                resumeTimedOut={resumeTimedOut}
+                active={active && effectiveMode === 'chat'}
+                initialPendingText={optimisticFirstPrompt}
+                onInitialPendingSettled={settleOptimisticFirstPrompt}
+                /* AND NOT WHILE THE NATIVE PANE IS THE SURFACE. Keeping both
                  surfaces mounted is what makes the toggle warm, but a chat view
                  that is merely PARKED behind the terminal must not open a
                  transcript subscription: before this merge neither branch ever
@@ -1149,8 +1153,9 @@ export const AgentPanel = observer(function AgentPanel({
                  the condition is the selected SURFACE, not focus, which is
                  exactly the warm-but-subscribed panel dev/mw kept catching
                  deltas for. */
-              deferInitialTranscript={!spawnConfirmed || effectiveMode !== 'chat'}
-            />
+                deferInitialTranscript={!spawnConfirmed || effectiveMode !== 'chat'}
+              />
+            </OpenTerminalContext.Provider>
           </div>
           {/* THE ONE HONEST NATIVE PANE [POD-2290]. Reachable only through the
               switcher's stickiness — a session that once had a terminal and

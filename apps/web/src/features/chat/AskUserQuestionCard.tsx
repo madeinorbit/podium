@@ -12,11 +12,12 @@ import {
   parseAskQuestions,
 } from '@podium/client-core/values'
 import { parseCodexQuestionReplies } from '@podium/harness/browser'
-import { CircleHelp } from 'lucide-react'
+import { CircleHelp, SquareTerminal } from 'lucide-react'
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import type { ChatBlock } from './chat'
+import { useOpenTerminal } from './open-terminal'
 
 /**
  * The agent asking the human (AskUserQuestion) — the transcript's decision
@@ -115,6 +116,11 @@ function OptionPreviewWell({ label, text }: { label: string; text: string }): JS
  * What the card submits: native menu choices or skip, or an async chat reply.
  * Who answered is never on the payload — the authority stamps it.
  */
+/** How long a live question may wait for its menu to reach Podium before the
+ *  card offers the terminal (POD-9065). The menu normally arrives within a
+ *  second of the question; past this it is unlikely to come at all. */
+export const MENU_WAIT_MS = 4_000
+
 export type AskUserQuestionAnswer =
   | (({ skip: true } | { choices: AskAnswerChoice[] }) & {
       interactionId?: string
@@ -129,12 +135,16 @@ export function AskUserQuestionCard({
   livePending,
   onAnswer,
   interactionId,
+  awaitingMenu: menuNotReported = false,
 }: {
   block: ChatBlock
   cls: string
   index: number
   livePending: boolean
   interactionId?: string
+  /** The session's driver has not reported this menu yet, so there is no id
+   *  to answer it by (POD-9065). */
+  awaitingMenu?: boolean
   onAnswer: (answer: AskUserQuestionAnswer) => Promise<void>
 }): JSX.Element {
   const { item } = block
@@ -149,6 +159,20 @@ export function AskUserQuestionCard({
   const isChosen = (label: string, qi: number) =>
     codex ? replyAt(qi) === label : isChosenOption(answer, label)
   const canSkip = !codex
+  const openTerminal = useOpenTerminal()
+  // WAITING FOR THE MENU (POD-9065). A native menu is answered only through the
+  // ask the session's driver reported, by its id; the server refuses an answer
+  // without one rather than type digits at a menu it cannot identify. Until that
+  // id is here the options stay visible but cannot be chosen, so no click can
+  // end in "not delivered". The card re-keys when the id arrives and opens
+  // itself. A Codex interview is answered by a chat reply and never waits.
+  const awaitingMenu = pending && !codex && menuNotReported
+  const [menuLate, setMenuLate] = useState(false)
+  useEffect(() => {
+    if (!awaitingMenu) return
+    const timer = setTimeout(() => setMenuLate(true), MENU_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [awaitingMenu])
 
   // Local answer state for a live question. `picks[qi]` is the set of selected
   // 0-based option indices for question qi. Multi-select toggles; single-select
@@ -167,7 +191,10 @@ export function AskUserQuestionCard({
   // the keyboard route survives the advance — but never on mount, which would
   // steal focus from the composer the moment a question arrives.
   const followFocus = useRef(false)
-  const locked = submitState === 'sending' || !pending
+  const locked = submitState === 'sending' || !pending || awaitingMenu
+  // The terminal's own menu answers what chat cannot: offered once the menu is
+  // late, or after a send that did not land.
+  const offerTerminal = (awaitingMenu && menuLate) || submitState === 'failed'
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `step` is the trigger, not a read
   useEffect(() => {
@@ -479,7 +506,15 @@ export function AskUserQuestionCard({
               not delivered — choose again
             </span>
           )}
-          {submitState === 'idle' && questions.length > 1 && (
+          {submitState === 'idle' && awaitingMenu && (
+            <span
+              data-testid="ask-awaiting-menu"
+              className="ml-auto font-mono shell-type-micro tracking-[0.06em] text-muted-foreground"
+            >
+              waiting for the menu
+            </span>
+          )}
+          {submitState === 'idle' && !awaitingMenu && questions.length > 1 && (
             <span className="ml-auto font-mono shell-type-micro tracking-[0.06em] text-muted-foreground/70 tabular-nums">
               {currentIndex + 1} / {questions.length}
             </span>
@@ -787,6 +822,30 @@ export function AskUserQuestionCard({
             <span className="font-mono shell-type-micro tracking-[0.05em] text-muted-foreground/70">
               digits choose · ↑↓ move · ↵ free text{canSkip && ' · esc skip'}
             </span>
+          </div>
+        )}
+        {pending && offerTerminal && (
+          <div
+            data-testid="ask-terminal-fallback"
+            className="mt-2 flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground"
+          >
+            {openTerminal ? (
+              <>
+                <span>This menu can be answered in the terminal.</span>
+                <button
+                  data-pressable
+                  type="button"
+                  data-testid="ask-open-terminal"
+                  onClick={openTerminal}
+                  className="inline-flex h-[26px] items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.04]"
+                >
+                  <SquareTerminal size={12} aria-hidden="true" />
+                  Answer in terminal
+                </button>
+              </>
+            ) : (
+              <span>This menu can be answered in the session's terminal.</span>
+            )}
           </div>
         )}
       </div>

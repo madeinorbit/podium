@@ -65,6 +65,7 @@ import type {
 import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage, MachineDiagnosticReport } from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { compareProviderCursor } from '../../../observer.js'
 import {
   harnessInterrupt,
   harnessNeedsSubmitVerification,
@@ -7334,4 +7335,84 @@ it.each([
     .resume({ kind: 'claude-session', value: 'native-session' }, SPEC)
   const archive = await session.export()
   expect(archive.files[0]?.path).toBe('sessions/session.jsonl')
+})
+
+describe('the driver-local prefix hands over to the provider segment (POD-9065)', () => {
+  it('links every event of the successor segment, so the handover survives the daemon keeping state events', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    const prefix = `driver:${sessionId}`
+    // The harness names its conversation before any observer binds: that binding is the
+    // session's first event, on the driver-local prefix (as the live server stored it).
+    world.runtime.observe({
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: { kind: 'claude-session', value: `native-${sessionId}` },
+      confidence: 'exact',
+      observerGeneration: 1,
+      bindingVersion: session.binding.bindingVersion,
+    })
+    // SessionStart: the first event on the provider segment is a state change, which the
+    // daemon keeps on the machine (POD-7682) — its link must not be the only one.
+    world.observe(sessionId, {
+      transitionKind: 'activity',
+      priorPhase: 'idle',
+      nextPhase: 'idle',
+      providerCursor: { segmentId: 'seg', components: { transcript: 1 } },
+      state: { phase: 'idle', since: new Date(world.now()).toISOString(), nativeSubagentCount: 0 },
+    })
+    world.observe(sessionId, {
+      transitionKind: 'turn_opened',
+      priorPhase: 'idle',
+      nextPhase: 'working',
+      providerCursor: { segmentId: 'seg', components: { transcript: 2 } },
+    })
+    world.observe(sessionId, {
+      transitionKind: 'activity',
+      priorPhase: 'working',
+      nextPhase: 'needs_user',
+      transitionId: 'ask-color',
+      providerCursor: { segmentId: 'seg', components: { transcript: 3 } },
+      state: {
+        phase: 'needs_user',
+        since: new Date(world.now()).toISOString(),
+        nativeSubagentCount: 0,
+        need: {
+          kind: 'question',
+          summary: 'Pick a color',
+          interview: {
+            questions: [
+              {
+                question: 'Pick a color',
+                header: 'Color',
+                multiSelect: false,
+                options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+              },
+            ],
+          },
+        },
+      },
+    })
+
+    const events = world.frames.flatMap((frame) =>
+      frame.type === 'runtimeEvent' && frame.sessionId === sessionId ? [frame.event] : [],
+    )
+    expect(events[0]?.cursor.segmentId).toBe(prefix)
+    const successor = events.filter((event) => event.cursor.segmentId === 'seg')
+    expect(successor.map((event) => event.t)).toEqual(
+      expect.arrayContaining(['state', 'turn', 'interaction']),
+    )
+    for (const event of successor) expect(event.cursor.predecessorSegmentId).toBe(prefix)
+
+    // What the server sees: everything but the state events, each admitted against the
+    // checkpoint before it, the way its gate orders them.
+    let checkpoint: (typeof events)[number]['cursor'] | null = null
+    for (const event of events.filter((e) => e.t !== 'state')) {
+      expect(compareProviderCursor(checkpoint, event.cursor)).not.toBe('incomparable')
+      if (compareProviderCursor(checkpoint, event.cursor) === 'after') checkpoint = event.cursor
+    }
+    const asked = events.find((event) => event.t === 'interaction')
+    expect(asked).toMatchObject({ ev: { ev: 'asked', interaction: { kind: 'question' } } })
+  })
 })

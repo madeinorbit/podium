@@ -222,6 +222,27 @@ export interface RuntimeEventGatePorts {
   now(): number
 }
 
+/**
+ * THE SESSION'S OWN PLACEHOLDER HANDS OVER TO ITS PROVIDER (POD-9065).
+ *
+ * A terminal driver stamps the events it sends before its observer binds with
+ * `driver:<sessionId>`, a segment that is not a provider position at all: there
+ * is no provider ordering in it for a successor to inherit or to contradict. The
+ * driver links the provider segment that follows it, but a checkpoint left on the
+ * placeholder by an older daemon, or one whose linking event stayed on the
+ * machine, otherwise rejected every later event of the session for its whole
+ * life, its questions among them. Leaving that placeholder for a provider segment
+ * is therefore admitted unproven. Only this session's own placeholder, and only
+ * towards a provider segment: provider-to-provider rotations still need their link.
+ */
+function leavesOwnPlaceholder(
+  sessionId: SessionId,
+  current: { segmentId: string },
+  next: { segmentId: string },
+): boolean {
+  return current.segmentId === `driver:${sessionId}` && !next.segmentId.startsWith('driver:')
+}
+
 function closesTurn(event: RuntimeEvent): boolean {
   return event.t === 'turn' && (event.ev.ev === 'completed' || event.ev.ev === 'failed')
 }
@@ -369,7 +390,7 @@ export class RuntimeEventGate {
         continue
       }
       if (head) {
-        const decision = this.decide(head, event)
+        const decision = this.decide(sessionId, head, event)
         if (decision.kind === 'rejected') {
           results[index] = decision
           continue
@@ -478,7 +499,7 @@ export class RuntimeEventGate {
     const current = await this.ports.events.runtimeEventCheckpoint(sessionId)
     if (current) this.readySessions.add(sessionId)
     if (current) {
-      const decision = this.decide(current, event)
+      const decision = this.decide(sessionId, current, event)
       if (decision.kind === 'rejected') return decision
       if (decision.kind === 'duplicate') {
         if (decision.rebaseGeneration) {
@@ -760,6 +781,7 @@ export class RuntimeEventGate {
   }
 
   private decide(
+    sessionId: SessionId,
     current: RuntimeEventCheckpoint,
     event: RuntimeEvent,
   ):
@@ -787,7 +809,8 @@ export class RuntimeEventGate {
         compareProviderCursor(
           { ...current.cursor, components: before },
           { ...event.cursor, components: after },
-        ) === 'incomparable'
+        ) === 'incomparable' &&
+        !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)
       )
         return { kind: 'rejected', reason: 'unproven-segment-rotation' }
       // Only the driver's sequence restarts. Provider evidence cannot go backwards
@@ -804,7 +827,10 @@ export class RuntimeEventGate {
     }
 
     const order = compareProviderCursor(current.cursor, event.cursor)
-    if (order === 'incomparable') {
+    if (
+      order === 'incomparable' &&
+      !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)
+    ) {
       return { kind: 'rejected', reason: 'unproven-segment-rotation' }
     }
     if (order === 'same_or_before') {
