@@ -41,21 +41,27 @@ export async function savedPhoneMove(
   const drafts = Object.values<{ text: string }>(JSON.parse(state['podium.drafts.v1'] ?? '{}')).map(
     (row) => row.text,
   )
-  const store = await openMobileEntityStore(MOBILE_REPLICA_DB, () => {})
+  return {
+    profileId: profile.id,
+    notice,
+    text: keepMoveText(
+      profile.memberId,
+      notice.workspaceId,
+      drafts,
+      await readSavedPhoneOutbox(principal),
+    ),
+  }
+}
+
+// The replica port addresses one principal's pending writes directly. No
+// workspace entities, sessions or transcripts need to be hydrated or scanned.
+async function readSavedPhoneOutbox(principal: string) {
+  const replica = await openMobileEntityStore(MOBILE_REPLICA_DB, () => {})
   try {
-    if (store.durability() !== 'durable') throw new Error('Cannot read the saved workspace')
-    return {
-      profileId: profile.id,
-      notice,
-      text: keepMoveText(
-        profile.memberId,
-        notice.workspaceId,
-        drafts,
-        await store.viewFor(principal).outbox.read(),
-      ),
-    }
+    if (replica.durability() !== 'durable') throw new Error('Cannot read the saved workspace')
+    return await replica.viewFor(principal).outbox.read()
   } finally {
-    store.close()
+    replica.close()
   }
 }
 
