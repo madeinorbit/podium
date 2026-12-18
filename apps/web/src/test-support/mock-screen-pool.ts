@@ -951,6 +951,7 @@ function useFixturePool(): MobxPool {
           panelMode: Reflect.get(current(), 'panelMode') ?? {},
           dockShells: Reflect.get(current(), 'dockShells') ?? {},
         }),
+        windowLoading: () => false,
         pane: (session: { id: string }) => ({
           present: sessions().some((row) => row.sessionId === session.id),
         }),

@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { runAgentCli } from './agent-cli'
 import { authCliMain } from './auth-cli'
 import { resolvePlan, unknownLaunchToken } from './cli'
+import { runCommandCli } from './command-cli'
+import { runConcertmasterCli } from './concertmaster-cli'
+import { runDesktopCli } from './desktop-cli'
 import { parseExportCrashArgs, parseLogsArgs } from './cli-lifecycle'
 import { parseInstallFinishArgs } from './install-finish'
 import { instanceCliMain } from './instance-cli'
@@ -12,6 +15,7 @@ import { parseLogsDaemonArgs } from './logs-daemon-cli'
 import { parseLogsLevelArgs } from './logs-level-cli'
 import { runMachineCli } from './machine-cli'
 import { runMailCli } from './mail-cli'
+import { runMemoryCli } from './memory-cli'
 import { runOfferCli } from './offer-cli'
 import { runPerfCli } from './perf-cli'
 import { runProfileCli } from './profile-cli'
@@ -19,6 +23,7 @@ import { runQuotaCli } from './quota-cli'
 import { runSessionCli } from './session-cli'
 import { telemetryCliMain } from './telemetry-cli'
 import { tunnelCliMain } from './tunnel-cli'
+import { parseUninstallArgs } from './uninstall-cli'
 import { updateKeyCliMain } from './update-key-cli'
 import { runVaultCli } from './vault-cli'
 import { runWorkflowCli } from './workflow-cli'
@@ -219,6 +224,32 @@ const EVERY_SUBCOMMAND: ReadonlyArray<readonly [string, () => Promise<string>]> 
     'install-finish',
     async () => {
       const out = parseInstallFinishArgs(['--dest', '/d', '--bin', '/b', BOGUS], {})
+      return 'error' in out ? out.error : ''
+    },
+  ],
+  ['command', () => failureOf(() => runCommandCli(['list', '--issue', '1', BOGUS], noopClient))],
+  [
+    'concertmaster',
+    () =>
+      failureOf(() =>
+        runConcertmasterCli(['list', BOGUS], noopClient, { readStdin: async () => '' }),
+      ),
+  ],
+  [
+    'desktop',
+    () =>
+      failureOf(() =>
+        runDesktopCli(['status', BOGUS], noopClient, {
+          readStdin: async () => '',
+          sleep: async () => {},
+        }),
+      ),
+  ],
+  ['memory', () => failureOf(() => runMemoryCli(['recall', 'query', BOGUS], noopClient))],
+  [
+    'uninstall',
+    async () => {
+      const out = parseUninstallArgs([BOGUS])
       return 'error' in out ? out.error : ''
     },
   ],
