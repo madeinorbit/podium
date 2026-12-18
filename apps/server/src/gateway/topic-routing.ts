@@ -369,8 +369,9 @@ export class TopicRouting {
 
   /**
    * The machine reattached: re-send demand for every key of it still held (D21,
-   * the generic form of a followed session's `runtimeWatch` sent again on bind). The old process's demand is forgotten with
-   * it; this is the only state the new one needs.
+   * the generic form of a followed session's `runtimeWatch` sent again on bind).
+   * The old process's demand is forgotten with it; this is the only state the new
+   * one needs.
    */
   machineAttached(machineId: MachineId): void {
     for (const key of this.deps.subscriptions.keys()) {
