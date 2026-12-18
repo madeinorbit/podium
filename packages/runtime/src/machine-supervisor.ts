@@ -221,6 +221,20 @@ export function fallbackAssignment(
   }
 }
 
+/**
+ * The assignment a server move leaves a machine with. The new server keeps its own agent
+ * assignment: a machine that ran agents before the move still runs them, as the new server's
+ * own daemon. A machine that hands the server role away becomes its mode's daemon.
+ */
+export function transferredAssignment(
+  previous: MachineServiceAssignment | undefined,
+  mode: 'all-in-one' | 'server' | 'daemon' | 'client' | 'supervisor',
+): MachineServiceAssignment {
+  const fallback = fallbackAssignment(mode)
+  if (mode !== 'server') return fallback
+  return { server: true, agentExecution: previous?.agentExecution ?? fallback.agentExecution }
+}
+
 /** A write-ahead record owns only the unfinished config/assignment transaction.
  * Backups and completed promotion metadata never override later role policy. */
 export const TRANSFER_ASSIGNMENT_FILE = 'supervisor-transfer-pending.json'
@@ -444,7 +458,7 @@ export function reconcileSupervisorAssignment(
     isDeepStrictEqual(pending.config, config)
   ) {
     // A transfer keeps this machine's credential: the new server imported its row.
-    state.assignment = fallbackAssignment(config.mode ?? 'all-in-one')
+    state.assignment = transferredAssignment(state.assignment, config.mode ?? 'all-in-one')
     saveSupervisorRole(dir, state, configuredRoleOrigin(config))
     syncFile(join(dir, STATE_FILE))
     syncFile(dir)
@@ -462,7 +476,7 @@ export function reconcileSupervisorAssignment(
   if (!state.assignment?.server && targetTransferRecovery(state, config, dir)) {
     // Upgrade recovery for the previous target writer: active, unacknowledged
     // promotion evidence owns the temporary server role, not historical backups.
-    state.assignment = fallbackAssignment('server')
+    state.assignment = transferredAssignment(state.assignment, 'server')
     saveSupervisorState(dir, state)
   }
   return state.assignment ?? fallbackAssignment(config.mode ?? 'all-in-one')

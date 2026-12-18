@@ -38,6 +38,7 @@ import {
   saveSupervisorState,
   TRANSFER_ASSIGNMENT_FILE,
   targetTransferRecovery,
+  transferredAssignment,
 } from './machine-supervisor'
 import { applyLocalSetupDefault, applyMode } from './setup'
 import { confirmSetupEnrollment, prepareSetupEnrollment } from './setup-enrollment'
@@ -299,72 +300,100 @@ describe('supervisor service assignment', () => {
     ).toEqual(intentional)
   })
 
-  it('does not let old backups or a superseded config transaction override later policy', () => {
-    const dir = stateDir()
-    const state = loadSupervisorState(dir)
-    const intentional = { server: false, agentExecution: false }
-    state.assignment = intentional
-    for (const role of ['cutover', 'server-promotion']) {
-      writeFileSync(
-        join(dir, `config.json.backup-${role}-11111111-1111-4111-8111-111111111111`),
-        '{}',
-      )
-    }
-    const prepared = join(dir, 'prepared.json')
-    saveConfig({ mode: 'server' }, prepared)
-    const config = loadConfig(prepared)
-    prepareTransferAssignment(config, prepared, dir)
-    // Same bytes in a later setup are not the transfer's atomic config write.
-    saveConfig(config, join(dir, 'config.json'))
-    expect(reconcileSupervisorAssignment(state, config, dir)).toEqual(intentional)
-    // A later setup's own mode is its topology; no backup adds the server to it.
-    expect(reconcileSupervisorAssignment(state, { mode: 'daemon' }, dir)).toEqual(
-      fallbackAssignment('daemon'),
-    )
+  it('keeps a target's agents when the move makes it the server', () => {
+  const dir = stateDir()
+  const state = loadSupervisorState(dir)
+  state.assignment = { server: false, agentExecution: true }
+  saveSupervisorState(dir, state)
+  const prepared = join(dir, 'prepared.json')
+  saveConfig({ mode: 'server', publicUrl: 'https://new.example' }, prepared)
+  const config = loadConfig(prepared)
+  prepareTransferAssignment(config, prepared, dir)
+  renameSync(prepared, join(dir, 'config.json'))
+  expect(reconcileSupervisorAssignment(state, config, dir)).toEqual({
+    server: true,
+    agentExecution: true,
   })
-
-  it('retains target recovery only until acknowledgement or endpoint finalization', () => {
-    const dir = stateDir()
-    const state = loadSupervisorState(dir)
-    const root = join(dir, '.server-transfer', '11111111-1111-4111-8111-111111111111')
-    mkdirSync(root, { recursive: true })
-    const meta = {
-      targetMachineId: state.machineId,
-      publicUrl: 'https://new.example',
-      state: 'promoted',
-    }
-    writeFileSync(join(root, 'state.json'), JSON.stringify(meta))
-    const config = {
-      mode: 'server' as const,
-      serverUrl: 'wss://old.example',
-      publicUrl: meta.publicUrl,
-    }
-    expect(targetTransferRecovery(state, config, dir)).toBe(true)
-    expect(targetTransferRecovery(state, { ...config, serverUrl: undefined }, dir)).toBe(false)
-    expect(
-      targetTransferRecovery(state, { ...config, publicUrl: 'https://later.example' }, dir),
-    ).toBe(false)
-    writeFileSync(join(root, 'state.json'), JSON.stringify({ ...meta, acknowledged: true }))
-    expect(targetTransferRecovery(state, config, dir)).toBe(false)
+  expect(loadSupervisorState(dir).assignment).toEqual({ server: true, agentExecution: true })
+  // A target that ran no agents runs none as the server either.
+  expect(transferredAssignment({ server: false, agentExecution: false }, 'server')).toEqual({
+    server: true,
+    agentExecution: false,
   })
-
-  it('lets the local lockout subtract agents but never add or remove the server', () => {
-    expect(
-      effectiveAssignment({
-        configured: { server: true, agentExecution: true },
-        agentExecutionLockout: true,
-      }),
-    ).toEqual({ server: true, agentExecution: false })
-    expect(
-      effectiveAssignment({
-        configured: { server: false, agentExecution: false },
-        agentExecutionLockout: false,
-      }),
-    ).toEqual({ server: false, agentExecution: false })
+  // The machine that hands the server away becomes its mode's daemon.
+  expect(transferredAssignment({ server: true, agentExecution: false }, 'daemon')).toEqual({
+    server: false,
+    agentExecution: true,
   })
 })
 
-describe('a setup that changes the role outside a transfer (POD-5983)', () => {
+it('does not let old backups or a superseded config transaction override later policy', () => {
+  const dir = stateDir()
+  const state = loadSupervisorState(dir)
+  const intentional = { server: false, agentExecution: false }
+  state.assignment = intentional
+  for (const role of ['cutover', 'server-promotion']) {
+    writeFileSync(
+      join(dir, `config.json.backup-${role}-11111111-1111-4111-8111-111111111111`),
+      '{}',
+    )
+  }
+  const prepared = join(dir, 'prepared.json')
+  saveConfig({ mode: 'server' }, prepared)
+  const config = loadConfig(prepared)
+  prepareTransferAssignment(config, prepared, dir)
+  // Same bytes in a later setup are not the transfer's atomic config write.
+  saveConfig(config, join(dir, 'config.json'))
+  expect(reconcileSupervisorAssignment(state, config, dir)).toEqual(intentional)
+  // A later setup's own mode is its topology; no backup adds the server to it.
+  expect(reconcileSupervisorAssignment(state, { mode: 'daemon' }, dir)).toEqual(
+    fallbackAssignment('daemon'),
+  )
+})
+
+it('retains target recovery only until acknowledgement or endpoint finalization', () => {
+  const dir = stateDir()
+  const state = loadSupervisorState(dir)
+  const root = join(dir, '.server-transfer', '11111111-1111-4111-8111-111111111111')
+  mkdirSync(root, { recursive: true })
+  const meta = {
+    targetMachineId: state.machineId,
+    publicUrl: 'https://new.example',
+    state: 'promoted',
+  }
+  writeFileSync(join(root, 'state.json'), JSON.stringify(meta))
+  const config = {
+    mode: 'server' as const,
+    serverUrl: 'wss://old.example',
+    publicUrl: meta.publicUrl,
+  }
+  expect(targetTransferRecovery(state, config, dir)).toBe(true)
+  expect(targetTransferRecovery(state, { ...config, serverUrl: undefined }, dir)).toBe(false)
+  expect(
+    targetTransferRecovery(state, { ...config, publicUrl: 'https://later.example' }, dir),
+  ).toBe(false)
+  writeFileSync(join(root, 'state.json'), JSON.stringify({ ...meta, acknowledged: true }))
+  expect(targetTransferRecovery(state, config, dir)).toBe(false)
+})
+
+it('lets the local lockout subtract agents but never add or remove the server', () => {
+  expect(
+    effectiveAssignment({
+      configured: { server: true, agentExecution: true },
+      agentExecutionLockout: true,
+    }),
+  ).toEqual({ server: true, agentExecution: false })
+  expect(
+    effectiveAssignment({
+      configured: { server: false, agentExecution: false },
+      agentExecutionLockout: false,
+    }),
+  ).toEqual({ server: false, agentExecution: false })
+})
+})
+
+describe('a setup that changes the role outside a transfer (POD-5983)', () =>
+{
   const VPS = 'pdm_' + 'v'.repeat(43)
   const OTHER = 'pdm_' + 'o'.repeat(43)
   const joined = { mode: 'daemon' as const, serverUrl: 'wss://vps.example', installationId: VPS }
@@ -576,9 +605,11 @@ describe('a setup that changes the role outside a transfer (POD-5983)', () => {
     })
     expect(loadSupervisorState(dir).token).toBe('transferred-row-token')
   })
-})
+}
+)
 
-describe('supervisor incarnation number', () => {
+describe('supervisor incarnation number', () =>
+{
   it('counts up from the persisted number on every plain boot', () => {
     const dir = stateDir()
     const state = loadSupervisorState(dir)
@@ -627,9 +658,11 @@ describe('supervisor incarnation number', () => {
     saveSupervisorState(dir, { ...loadSupervisorState(dir), token: 'issued-later' })
     expect(loadSupervisorState(dir).generation).toBe(1)
   })
-})
+}
+)
 
-describe('informational supervisor space channel', () => {
+describe('informational supervisor space channel', () =>
+{
   it('never checks on connect or grants, and a hanging preview cannot delay a later grant', async () => {
     class Socket extends EventTarget {
       static OPEN = 1
@@ -739,9 +772,11 @@ describe('informational supervisor space channel', () => {
       connection.close()
     }
   })
-})
+}
+)
 
-describe('supervisor refused as superseded', () => {
+describe('supervisor refused as superseded', () =>
+{
   /**
    * POD-3752. A server that has a NEWER parent incarnation attached closes this
    * socket without answering the handshake. That refusal is temporary — the
@@ -813,7 +848,8 @@ describe('supervisor refused as superseded', () => {
       connection.close()
     }
   })
-})
+}
+)
 
 /**
  * POD-3765. The parent cedes this socket for the length of an outgoing handover
@@ -823,7 +859,8 @@ describe('supervisor refused as superseded', () => {
  * transport has not torn down yet, must not dial again on its own, and must
  * come all the way back when the handover is abandoned.
  */
-describe('supervisor socket ceded and taken back', () => {
+describe('supervisor socket ceded and taken back', () =>
+{
   class Socket extends EventTarget {
     static OPEN = 1
     static all: Socket[] = []
@@ -1042,9 +1079,11 @@ describe('supervisor socket ceded and taken back', () => {
       connection.close()
     }
   })
-})
+}
+)
 
-describe('supervisor endpoint reconfiguration', () => {
+describe('supervisor endpoint reconfiguration', () =>
+{
   it('renews same-endpoint credentials and rejects stale socket events after endpoint changes', () => {
     vi.useFakeTimers()
     class Socket extends EventTarget {
@@ -1138,9 +1177,11 @@ describe('supervisor endpoint reconfiguration', () => {
       connection.close()
     }
   })
-})
+}
+)
 
-describe('supervisor keypair enrollment and hello', () => {
+describe('supervisor keypair enrollment and hello', () =>
+{
   it('enrolls only its public key and signs a fresh connection challenge on reconnect', () => {
     vi.useFakeTimers()
     class Socket extends EventTarget {
@@ -1242,9 +1283,11 @@ describe('supervisor keypair enrollment and hello', () => {
       connection.close()
     }
   })
-})
+}
+)
 
-describe('supervisor credential rotation', () => {
+describe('supervisor credential rotation', () =>
+{
   it.each([
     'keypair',
     'bearer',
@@ -1352,9 +1395,11 @@ describe('supervisor credential rotation', () => {
       connection.close()
     }
   })
-})
+}
+)
 
-describe('retained credential recovery', () => {
+describe('retained credential recovery', () =>
+{
   class Socket extends EventTarget {
     static OPEN = 1
     static all: Socket[] = []
@@ -1664,4 +1709,5 @@ describe('retained credential recovery', () => {
       connection.close()
     }
   })
-})
+}
+)
