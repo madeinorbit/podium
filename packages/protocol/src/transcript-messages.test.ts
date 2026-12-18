@@ -179,7 +179,7 @@ describe('retired transcript message literals no longer parse', () => {
 
   it('rejects the old transcriptReadRequest literal in the control union', () => {
     // The old request shape carried agentKind/cwd/resume under type
-    // 'transcriptReadRequest'; the read is now the `transcript.read` machine query.
+    // 'transcriptReadRequest'; the server now reads its own item store (POD-9056).
     const raw = JSON.stringify({
       type: 'transcriptReadRequest',
       requestId: 'r1',
