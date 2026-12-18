@@ -839,6 +839,9 @@ export function TranscriptWindowRow({
       ref={ref}
       data-transcript-row={rowKey}
       data-transcript-placeholder={!mounted ? '' : undefined}
+      // An operator prompt row, also while it is a shell: the seam after it in
+      // styles.css must not depend on the prompt's markup being mounted.
+      data-transcript-operator={(entry.current?.operator ?? shell?.operator) ? '' : undefined}
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}
       style={{

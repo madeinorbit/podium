@@ -3675,10 +3675,14 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
 }
 
 /* Keep the existing seam after the operator's bubble. Other process starts
-   share prose's ordinary beat, including a stretch after an answer. */
+   share prose's ordinary beat, including a stretch after an answer. The
+   window marks a prompt row itself, so the seam holds while the prompt above
+   is an unmounted shell; otherwise the start row is 4 px shorter until the
+   prompt mounts, and the change moves everything below it. */
 :where(
     [data-transcript-row]:has(> .transcript-row[data-operator-prompt="true"])
-      + [data-transcript-row]
+      + [data-transcript-row],
+    [data-transcript-row][data-transcript-operator] + [data-transcript-row]
   )
   > .transcript-process-start {
   padding-top: 10px;
