@@ -62,8 +62,8 @@ function expectPreview(item: TranscriptItem, whole: string): void {
   expect(Buffer.byteLength(head) + Buffer.byteLength(tail)).toBeGreaterThan(3000)
   expect(whole.startsWith(head)).toBe(true)
   expect(whole.endsWith(tail)).toBe(true)
-  // Whole lines: the head ends at a line break, the tail starts after one.
-  expect(whole[head.length]).toBe('\n')
+  // Whole lines: the head ends with a line break, the tail starts after one.
+  expect(head.endsWith('\n')).toBe(true)
   expect(whole[whole.length - tail.length - 1]).toBe('\n')
   expect('fullOutput' in item).toBe(false)
   // What leaves the machine is a valid item.

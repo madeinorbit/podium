@@ -13,7 +13,6 @@ import {
   asSessionId,
   asUserId,
   asWorkspaceId,
-  firstAdminMemberId,
   type MachineId,
   OUTPUT_BODY_PART_BYTES,
   type SessionId,
@@ -61,7 +60,7 @@ async function workspace(blobs = new MemoryBlobStorage(), id?: WorkspaceId) {
       name: id,
       hostname: id,
       tokenHash: `hash-${id}`,
-      ownerUserId: firstAdminMemberId(),
+      ownerUserId: OWNER,
       assignment: { server: false, agentExecution: true },
     })
   const files = blobs.forWorkspace(store.workspaceId as never)
@@ -221,9 +220,9 @@ describe('chat body upload', () => {
       headers: { authorization: `Bearer ${w.token()}`, [CHAT_BODY_LOST_REASON_HEADER]: 'dropped' },
     })
     expect(await lost.json()).toEqual({ ok: true, state: 'lost' })
-    const { response } = await w.get(id, hash)
+    const { response, bytes } = await w.get(id, hash)
     expect(response.status).toBe(410)
-    expect(await response.json()).toEqual({ state: 'lost', reason: 'dropped' })
+    expect(JSON.parse(Buffer.from(bytes).toString())).toEqual({ state: 'lost', reason: 'dropped' })
   })
 })
 

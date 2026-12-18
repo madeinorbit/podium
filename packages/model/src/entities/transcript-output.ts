@@ -68,8 +68,15 @@ export interface FullOutputCarrier {
   fullOutput?: FullOutputSource
 }
 
-const encoder = new TextEncoder()
-const decoder = new TextDecoder()
+// The platform codecs, typed here: packages that compile this file without DOM or Node types
+// (the protocol) still check it.
+type Utf8Codecs = {
+  TextEncoder: new () => { encode(input: string): Uint8Array }
+  TextDecoder: new () => { decode(input?: Uint8Array): string }
+}
+const codecs = globalThis as unknown as Utf8Codecs
+const encoder = new codecs.TextEncoder()
+const decoder = new codecs.TextDecoder()
 
 /** UTF-8 size of `text`, without encoding it when the length alone decides. */
 export function utf8Bytes(text: string): number {

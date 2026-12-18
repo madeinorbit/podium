@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { codexToolOutput } from './tool-output.js'
 
 describe('Codex native result framing', () => {
-  it('separates the measured chunk metadata from command output before applying the display cap', () => {
+  it('separates the measured chunk metadata from command output, and marks what Codex shortened', () => {
     const output = codexToolOutput(
       'Chunk ID: abc123\nWall time: 0.125 seconds\nProcess exited with code 0\nOriginal token count: 420\nFinal output:\n' +
         'x'.repeat(2100),
     )
-    expect(output.toolResult).toBe('x'.repeat(2000))
+    // Up to 4 kB is kept whole (POD-9059); `Original token count` says Codex cut it.
+    expect(output.toolResult).toBe('x'.repeat(2100))
     expect(output.toolExecution).toMatchObject({
       status: 'completed',
       exitCode: 0,

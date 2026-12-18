@@ -798,6 +798,8 @@ describe('the orphan audit statement count', () => {
           await f.put(`machine-command-files/c${n}`)
           await f.put(`chat/s${n}/1-${HASH}`)
           await chatPackRow(f.store, `s${n}`, 1, `chat/s${n}/1-${HASH}`)
+          await f.put(`chat-bodies/s${n}/${'a'.repeat(64)}/0`)
+          await chatBodyRow(f.store, `s${n}`, 'a'.repeat(64), 1)
           await f.store.machineCommandFiles.insert(
             `cmd-${n}`,
             [
