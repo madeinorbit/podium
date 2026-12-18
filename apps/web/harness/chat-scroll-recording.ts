@@ -42,6 +42,9 @@ const runs = Number(option('runs', '5'))
 const seed = Number(option('seed', '9015'))
 const pageDelay = Number(option('page-delay', '300'))
 const trace = option('trace', '1') !== '0'
+// POD-9023: on | off | detect (default). Off runs the controller's no-anchoring
+// fallback on an engine that anchors (Safari before 27 has none).
+const anchoring = option('anchoring', 'detect')
 const out = resolve(repoRoot, option('out', '.artifacts/chat-scroll-recording/run'))
 // --profile records a CPU profile per Chromium run, from an unminified build of its own.
 const profile = flag('profile')
@@ -826,6 +829,7 @@ async function runOnce(
       seed: String(seed),
       pageDelay: String(pageDelay),
       trace: trace ? '1' : '0',
+      ...(anchoring !== 'detect' ? { anchoring } : {}),
       ...(scenario.selfCheck ? { selfcheck: '1' } : {}),
     })
     await page.goto(`${origin}/test/chat-scroll-recording.browser.html?${query}`)

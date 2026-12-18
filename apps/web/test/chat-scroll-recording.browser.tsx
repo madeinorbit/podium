@@ -10,6 +10,7 @@
  */
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
+import { setTranscriptAnchoringForTests } from '@podium/client-core/react/transcript-scroll'
 import { addSink, type LogRecord, setNamespaceLevel } from '@podium/logger'
 import type { TranscriptItem } from '@podium/model/browser'
 import { asSessionId, asUserId } from '@podium/model/browser'
@@ -30,6 +31,11 @@ const seed = Number(params.get('seed') ?? 9015)
 let pageDelay = Number(params.get('pageDelay') ?? 300)
 const trace = params.get('trace') !== '0'
 const selfCheck = params.get('selfcheck') === '1'
+// POD-9023: 'off' runs the controller's fallback (no browser anchoring) on an
+// engine that anchors, as on Safari before 27; 'on' forces it. Default: detect.
+const anchoringParam = params.get('anchoring')
+if (anchoringParam === 'off' || anchoringParam === 'on')
+  setTranscriptAnchoringForTests(anchoringParam === 'on')
 
 const nextFrame = () => new Promise<number>((done) => requestAnimationFrame(done))
 const frames = async (count: number) => {
@@ -58,6 +64,15 @@ function usePane() {
 }
 
 const feedScroller = () => document.querySelector<HTMLElement>('[data-feed-scroller]')
+/** A scripted reader scroll, with the distance it actually moved. The read before
+ *  it settles any pending layout (and the browser's anchoring adjustment), so the
+ *  difference is the reader's scroll alone: the metrics use it in place of the
+ *  browser-applied scroll, which also holds anchoring adjustments. */
+function scriptedScroll(scroller: HTMLElement, step: number): void {
+  const before = scroller.scrollTop
+  scroller.scrollBy(0, step)
+  recorder.mark('scripted scroll', { applied: scroller.scrollTop - before })
+}
 const selfScroller = () => document.querySelector<HTMLElement>('[data-selfcheck-scroller]')
 const recorder: Recorder = createRecorder({
   scroller: () => (selfCheck ? selfScroller() : feedScroller()),
@@ -281,6 +296,10 @@ const common = {
         kind = 'Event'
       }
     }
+    // iOS fires scrollend once, when the finger is up and momentum has ended;
+    // each scripted step would fire its own. Hold those back for the gesture.
+    const swallow = (event: Event) => event.stopImmediatePropagation()
+    window.addEventListener('scrollend', swallow, true)
     touch('touchstart')
     const started = performance.now()
     let moved = 0
@@ -292,10 +311,10 @@ const common = {
       const step = target - moved
       velocity = step / Math.max(1, now - last)
       last = now
-      // A finger moves opposite to the content: scrolling up drags down.
-      y -= step / 4
+      // A finger moves with the content: scrolling up drags down by as much.
+      y -= step
       touch('touchmove')
-      scroller.scrollBy(0, step)
+      scriptedScroll(scroller, step)
       moved = target
     }
     touch('touchend')
@@ -305,10 +324,13 @@ const common = {
         const now = await nextFrame()
         const elapsed = Math.max(1, now - last)
         last = now
-        scroller.scrollBy(0, velocity * elapsed)
+        scriptedScroll(scroller, velocity * elapsed)
         velocity *= 0.95 ** (elapsed / 16.7)
       }
     }
+    await nextFrame()
+    window.removeEventListener('scrollend', swallow, true)
+    scroller.dispatchEvent(new Event('scrollend'))
     return { touchEvent: kind, moved }
   },
   /** POD-9023: does this engine implement CSS overflow-anchor? Feature check and

@@ -16,10 +16,18 @@
  * that no write repairs gives u = the shift; a repair that lands a frame late
  * gives the shift once and its undo once.
  *
- * Limit: during input, B also contains any browser anchoring adjustment, which
- * the observables cannot separate from input. With overflow-anchor off on the
- * feed (today's code) that part is 0. A run with anchoring on records
- * `anchoring: true`, and its input-frame numbers are then an upper bound.
+ * During input, B also contains any browser anchoring adjustment. Two cases
+ * separate it from the reader's scroll:
+ * - Scripted input (WebKit touch and fling): the page records the distance each
+ *   scripted scroll moved (`scripted scroll` marks), and u = dy + that distance.
+ * - Otherwise, in a frame where the reader row moved in the document by
+ *   shift = dy + ds, the browser either held it (B = reader + shift) or did not
+ *   (B = reader, u = shift). It held it if B - shift fits the reader's input:
+ *   wheel deltas and finger travel add to a budget that the reader's scroll
+ *   spends (with INPUT_LAG_PX for input the page has not seen yet); keys and the
+ *   fling after a lifted finger allow any distance in their direction.
+ * Scrollbar drags have no budget: there u = dy + B, an upper bound when
+ * anchoring is on (`anchoring: true`).
  */
 import type { RecordedFrame, Timeline } from '../test/chat-scroll-recorder'
 
@@ -30,6 +38,8 @@ export const INTENDED_PHASES = new Set(['jump', 'follow', 'hidden', 'setup'])
 export const SCROLL_PHASES = new Set(['input'])
 /** An input event this recent still drives scrolling (smooth wheel, key animation). */
 export const INPUT_WINDOW_MS = 500
+/** Input the page has not seen yet when the compositor already scrolled by it. */
+export const INPUT_LAG_PX = 40
 
 export interface FrameDerivation {
   i: number
@@ -100,6 +110,16 @@ const percentile = (values: number[], p: number) => {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]!
 }
 
+const KEY_DIRECTION: Record<string, number> = {
+  ArrowUp: -1,
+  PageUp: -1,
+  Home: -1,
+  ArrowDown: 1,
+  PageDown: 1,
+  End: 1,
+  ' ': 1,
+}
+
 export function isWrite(event: { event: string }) {
   return event.event === 'write'
 }
@@ -110,7 +130,19 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
   let w = 0
   const frames = timeline.frames
   const inputTimes = timeline.inputs.map((entry) => entry.t)
+  const scripted = timeline.marks
+    .filter((mark) => mark.name === 'scripted scroll')
+    .map((mark) => ({
+      t: mark.t,
+      applied: Number((mark.data as { applied?: number })?.applied ?? 0),
+    }))
+  const inputs = timeline.inputs
+  let m = 0
   let k = 0
+  // The reader's unspent scroll (px, scrollTop direction); null: not bounded.
+  let budget: number | null = null
+  let fingerY: number | null = null
+  let direction = 0
   let lastInput = Number.NEGATIVE_INFINITY
   let previousInput = false
   for (let i = 1; i < frames.length; i += 1) {
@@ -124,10 +156,41 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     }
     const ds = b.scrollTop - a.scrollTop
     const browser = ds - written
+    let scriptedScroll: number | null = null
+    while (m < scripted.length && scripted[m]!.t <= b.t) {
+      if (scripted[m]!.t > a.t) scriptedScroll = (scriptedScroll ?? 0) + scripted[m]!.applied
+      m += 1
+    }
     const measurable =
       a.top !== null && b.prevTop !== null && a.clientHeight > 0 && b.clientHeight > 0
     const dy = measurable ? b.prevTop! - a.top! : null
-    while (k < inputTimes.length && inputTimes[k]! <= b.t) lastInput = inputTimes[k++]!
+    while (k < inputTimes.length && inputTimes[k]! <= b.t) {
+      const entry = inputs[k]!
+      const fresh = entry.t - lastInput > INPUT_WINDOW_MS
+      if (entry.type === 'wheel' && typeof entry.dy === 'number')
+        budget = (fresh || budget === null || !Number.isFinite(budget) ? 0 : budget) + entry.dy
+      else if (entry.type === 'touchstart') {
+        budget = 0
+        fingerY = entry.y ?? null
+      } else if (entry.type === 'touchmove' && typeof entry.y === 'number') {
+        if (fingerY !== null && budget !== null && Number.isFinite(budget))
+          budget += fingerY - entry.y
+        if (fingerY !== null && entry.y !== fingerY) direction = Math.sign(fingerY - entry.y)
+        fingerY = entry.y
+      } else if (entry.type === 'touchend' || entry.type === 'touchcancel') {
+        // A lifted finger may fling on, in the stroke's direction only.
+        budget = direction === 0 ? 0 : direction * Number.POSITIVE_INFINITY
+        fingerY = null
+      } else if (entry.type === 'keydown' && entry.key && KEY_DIRECTION[entry.key] !== undefined) {
+        // Key scrolls animate by amounts not recorded, in the key's direction.
+        direction = KEY_DIRECTION[entry.key]!
+        budget = direction * Number.POSITIVE_INFINITY
+      } else if (entry.type !== 'touchmove' && entry.type !== 'keyup') {
+        budget = null
+        fingerY = null
+      }
+      lastInput = inputTimes[k++]!
+    }
     // Browser scroll that continues an input-driven scroll (smooth scrolling of a
     // key or wheel notch, fling momentum) is input too, however slow the frames.
     const input =
@@ -135,7 +198,39 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
       b.t - lastInput <= INPUT_WINDOW_MS ||
       (previousInput && Math.abs(browser) >= DEADBAND_PX)
     previousInput = input
-    let unexplained = dy === null ? null : input ? dy + browser : dy
+    // A scripted scroll is the reader's exact movement; any other browser scroll
+    // in that frame (an anchoring adjustment) is not the reader's.
+    let reader = scriptedScroll ?? browser
+    // A frame in which the reader row moved in the document: the browser may have
+    // anchored. It held the row if what remains of its scroll is the reader's input.
+    const shift = dy === null ? 0 : dy + ds
+    if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
+      const rest = browser - shift
+      // Input the page records after this sample (a long frame delays its
+      // dispatch) may already have scrolled the compositor.
+      const next = frames[i + 1]?.t ?? b.t
+      let ahead = 0
+      let y = fingerY
+      for (let n = k; n < inputs.length && inputs[n]!.t <= next; n += 1) {
+        const entry = inputs[n]!
+        if (entry.type === 'wheel' && typeof entry.dy === 'number') ahead += entry.dy
+        if (entry.type === 'touchmove' && typeof entry.y === 'number') {
+          if (y !== null) ahead += y - entry.y
+          y = entry.y
+        }
+      }
+      const room = Math.abs(budget + ahead) + INPUT_LAG_PX
+      const within =
+        Math.sign(rest) === Math.sign(budget + ahead) || Math.abs(rest) < DEADBAND_PX
+          ? Math.abs(rest) <= room
+          : Math.abs(rest) <= INPUT_LAG_PX
+      if (within) reader = rest
+    }
+    if (scriptedScroll === null && budget !== null && Number.isFinite(budget) && input) {
+      budget = Math.sign(budget) === Math.sign(reader) ? budget - reader : budget
+      if (Math.sign(budget) !== Math.sign(budget + reader) && reader !== 0) budget = 0
+    }
+    let unexplained = dy === null ? null : input ? dy + reader : dy
     if (unexplained !== null && Math.abs(unexplained) < DEADBAND_PX) unexplained = 0
     out.push({
       i: b.i,
