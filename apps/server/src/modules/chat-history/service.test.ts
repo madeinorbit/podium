@@ -1,0 +1,197 @@
+/**
+ * THE MACHINE ROLE'S HISTORY ANSWERS (POD-9060): a list page of a machine's sessions whose
+ * history is not handled, each with its source and join; the wait while the store copy runs; an
+ * upload token; and the result it records.
+ */
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import {
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type MachineId,
+  type SessionId,
+  type TranscriptItem,
+} from '@podium/model'
+import { type ChatPackRow, encodeChatPack } from '@podium/runtime/chat-pack'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { SessionStore } from '../../store'
+import { chatPackKey } from '../../store/chat-pack-file'
+import { openTestStore } from '../../test-support/open-test-store'
+import { seedSessionRow } from '../../test-support/session-row-seed'
+import { storeSql } from '../../test-support/store-sql'
+import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
+import { CHAT_HISTORY_COPY_WAIT_MS, ChatHistoryService } from './service'
+import { verifyMachineUploadToken } from './upload-token'
+
+const MACHINE = asMachineId('history-machine')
+const NOW = Date.UTC(2026, 11, 18, 12)
+const at = (n: number) => new Date(Date.UTC(2026, 10, 1, 0, 0, n)).toISOString()
+
+const stores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of stores.splice(0).reverse()) await store.close()
+})
+
+async function fixture() {
+  const store = await openTestStore(':memory:')
+  stores.push(store)
+  const files = new MemoryBlobStorage().forWorkspace(store.workspaceId as never)
+  const service = new ChatHistoryService({ store, files, now: () => NOW })
+  return { store, files, service }
+}
+
+async function session(
+  store: SessionStore,
+  id: string,
+  n: number,
+  fields: { status?: 'live' | 'hibernated'; machineId?: MachineId; agentKind?: string } = {},
+): Promise<SessionId> {
+  await seedSessionRow(store, fixtureWriteScope(), {
+    id: asSessionId(id),
+    ownerUserId: asUserId('user-test-owner'),
+    agentKind: (fields.agentKind ?? 'claude-code') as never,
+    cwd: '/w',
+    title: id,
+    name: null,
+    originKind: 'spawn',
+    conversationId: null,
+    resumeKind: 'claude-session',
+    resumeValue: `native-${id}`,
+    status: fields.status ?? 'hibernated',
+    exitCode: null,
+    durableLabel: `podium-${id}`,
+    createdAt: at(n),
+    lastActiveAt: at(n),
+    lastResumedAt: null,
+    archived: false,
+    workState: null,
+    machineId: fields.machineId ?? MACHINE,
+  })
+  return asSessionId(id)
+}
+
+const item = (key: string): TranscriptItem => ({ id: key, role: 'assistant', text: key })
+
+describe('chat history service', () => {
+  it('lists sessions newest first with their join, leaving out a running one with no item', async () => {
+    const { store, files, service } = await fixture()
+    const rows = await session(store, 'rows', 1)
+    const packed = await session(store, 'packed', 2)
+    await session(store, 'running', 3, { status: 'live' })
+    const runningWithItem = await session(store, 'running-item', 4, { status: 'live' })
+    await session(store, 'empty', 5)
+    await storeSql(store).transaction(async () => {
+      await store.chatItems.append(rows, [item('r1'), item('r2')])
+      await store.chatItems.append(runningWithItem, [item('x')])
+    })
+    // A session packed by the pack job: its lowest item is the first of its lowest file.
+    const packRows: ChatPackRow[] = [-3, -2].map((seq) => ({
+      seq,
+      rev: seq + 10,
+      key: `p${seq}`,
+      body: JSON.stringify(item(`p${seq}`)),
+    }))
+    const encoded = await encodeChatPack(packRows)
+    const fileKey = chatPackKey(packed, -3, encoded.sha256)
+    await files.put(fileKey, encoded.bytes)
+    await storeSql(store).run(
+      sql`INSERT INTO chat_packs (workspace_id, session_id, first_seq, last_seq, max_rev, file_key, bytes, items, sha256)
+          VALUES (${store.workspaceId}, ${packed}, -3, -2, 8, ${fileKey}, ${encoded.bytes.byteLength}, 2, ${encoded.sha256})`,
+    )
+
+    const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+    expect(page.ok).toBe(true)
+    expect(page.next).toBeUndefined()
+    expect(page.sessions).toEqual([
+      {
+        sessionId: 'empty',
+        agentKind: 'claude-code',
+        cwd: '/w',
+        resume: { kind: 'claude-session', value: 'native-empty' },
+      },
+      expect.objectContaining({ sessionId: 'running-item', join: { key: 'x', seq: 1 } }),
+      expect.objectContaining({ sessionId: 'packed', join: { key: 'p-3', seq: -3 } }),
+      expect.objectContaining({ sessionId: 'rows', join: { key: 'r1', seq: 1 } }),
+    ])
+  })
+
+  it('a packed session whose file cannot be read waits', async () => {
+    const { store, service } = await fixture()
+    const packed = await session(store, 'packed', 1)
+    await storeSql(store).run(
+      sql`INSERT INTO chat_packs (workspace_id, session_id, first_seq, last_seq, max_rev, file_key, bytes, items, sha256)
+          VALUES (${store.workspaceId}, ${packed}, 1, 2, 2, ${`chat/${packed}/1-missing`}, 10, 2, 'x')`,
+    )
+    const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+    expect(page.sessions).toEqual([])
+  })
+
+  it('pages 50 at a time with a cursor, and refuses a cursor it did not make', async () => {
+    const { store, service } = await fixture()
+    for (let n = 0; n < 51; n++) await session(store, `s-${String(n).padStart(2, '0')}`, n)
+    const first = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+    expect(first.sessions).toHaveLength(50)
+    expect(first.next).toBeDefined()
+    const second = await service.list(MACHINE, {
+      type: 'chatHistoryListRequest',
+      requestId: 'q',
+      ...(first.next ? { after: first.next } : {}),
+    })
+    expect(second.sessions.map((s) => s.sessionId)).toEqual(['s-00'])
+    expect(second.next).toBeUndefined()
+    const bad = await service.list(MACHINE, {
+      type: 'chatHistoryListRequest',
+      requestId: 'q',
+      after: 'not-a-cursor',
+    })
+    expect(bad.ok).toBe(false)
+  })
+
+  it('while the store copy runs, answers a wait and no session', async () => {
+    const { store, service } = await fixture()
+    await session(store, 's', 1)
+    await store.database.jobs.schedule({
+      workspace: store.workspaceId,
+      kind: CHAT_COPY_RUNTIME_ITEMS.kind,
+      key: '',
+      lane: CHAT_COPY_RUNTIME_ITEMS.lane,
+      dueAt: 0,
+      payloadJson: '{}',
+    })
+    const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+    expect(page).toMatchObject({ ok: true, sessions: [], waitMs: CHAT_HISTORY_COPY_WAIT_MS })
+  })
+
+  it('mints a token for the machine of the link, good for 15 minutes', async () => {
+    const { store, service } = await fixture()
+    const answer = await service.uploadToken(MACHINE, {
+      type: 'machineUploadTokenRequest',
+      requestId: 't',
+    })
+    expect(answer).toMatchObject({ ok: true, requestId: 't', expiresAt: NOW + 15 * 60_000 })
+    const verified = verifyMachineUploadToken(
+      await store.secrets.machineUploadTokenKey(),
+      answer.token ?? '',
+      store.workspaceId,
+      NOW + 1,
+    )
+    expect(verified).toMatchObject({ ok: true, claims: { machineId: MACHINE } })
+  })
+
+  it('records the result, and the session leaves the list', async () => {
+    const { store, service } = await fixture()
+    const s = await session(store, 's', 1)
+    const saved = await service.result(MACHINE, {
+      type: 'chatHistoryResult',
+      requestId: 'r',
+      sessionId: s,
+      state: 'cannot-join',
+    })
+    expect(saved).toEqual({ type: 'chatHistoryResultSaved', requestId: 'r', ok: true })
+    expect((await store.sessions.getSession(s))?.historyState).toBe('cannot-join')
+    const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+    expect(page.sessions).toEqual([])
+  })
+})

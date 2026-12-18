@@ -44,7 +44,7 @@ const RUNNING = new Set(['starting', 'live'])
 export interface ChatHistoryServiceDeps {
   readonly store: Pick<
     SessionStore,
-    'chatHistory' | 'conversations' | 'jobs' | 'secrets' | 'transact' | 'workspaceId'
+    'chatHistory' | 'conversations' | 'database' | 'secrets' | 'transact' | 'workspaceId'
   >
   /** The workspace's file storage: a packed session's lowest item is read from its file. */
   readonly files: Pick<BlobStore, 'get'>
@@ -98,7 +98,11 @@ export class ChatHistoryService {
     const after = decodeCursor(msg.after)
     if (after === 'bad') return answer({ ok: false, sessions: [], reason: 'bad cursor' })
     const store = this.deps.store
-    const copying = await store.jobs.get(store.workspaceId, CHAT_COPY_RUNTIME_ITEMS.kind, '')
+    const copying = await store.database.jobs.get(
+      store.workspaceId,
+      CHAT_COPY_RUNTIME_ITEMS.kind,
+      '',
+    )
     if (copying)
       return answer({
         ok: true,
