@@ -1007,6 +1007,7 @@ async function traceCell(
   const session = sessionsOf(rig.fixture, c.size)[c.flow === 'F1-seen' ? 1 : 0]!
   const client = await newClient(rig, c.surface)
   const path = join(outDir, `${c.id.replace(/\//g, '_')}.trace.json.gz`)
+  mkdirSync(outDir, { recursive: true })
   try {
     rig.link.profile = c.link === 'poor' ? POOR : GOOD
     if (c.flow === 'F1-seen') {
