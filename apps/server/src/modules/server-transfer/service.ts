@@ -1,64 +1,61 @@
+/**
+ * THE SERVER MOVE DRIVER (POD-9041). One move for two kinds of target: one of the workspace's
+ * own machines (`machine-target.ts`) or the hosted service (`hosted-target.ts`). The driver
+ * keeps what both share: the lock, the journal and its steps (`SERVER_MOVE_STEPS`), the fence,
+ * recovery, the endpoint handoff that tells every machine the new address, and the retirement
+ * of the source. Everything about the target is behind `MoveTarget` (`target.ts`).
+ *
+ * Every step is recorded in the journal before it is taken, so `recover()` can finish or abort
+ * the move after a crash at any of them. Before `promote` the move aborts: the target drops what
+ * it staged, the machines resume, the fence lifts and the source serves again. From `promote`
+ * on it can only finish: a lost answer is `commit-uncertain` until the target is asked.
+ */
+
 import { randomUUID } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createLogger, describeError } from '@podium/logger'
 import { asMachineId, type MachineId } from '@podium/model'
 import { validatePublicUrl } from '@podium/runtime/setup'
-import { vaultCheckValue } from '@podium/runtime/vault-key'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { HostMachine } from '../../host-machine'
 import { afterCommit } from '../../store/executor/executor'
+import { transferFailure as fail, ServerTransferError } from './errors'
 import { isActiveTransfer, TransferJournal } from './journal'
 import { TransferLock } from './lock'
+import { type MachineTargetState, machineTarget } from './machine-target'
+import type { MoveRun, MoveTarget, SourceRetirement } from './target'
 import {
-  assertSnapshotCapacity,
-  createPortableSnapshot,
-  estimatePortableBytes,
-  MAX_TRANSFER_BYTES,
-  manifestWithDigest,
-  TRANSFER_SPACE_MARGIN_BYTES,
-} from './snapshot'
-import {
+  HOSTED_TRANSFER_CONFIRMATION,
   type PromotedTargetMetadata,
   SERVER_TRANSFER_CONFIRMATION,
   type ServerEndpointHandoff,
+  type ServerMoveStep,
+  type ServerTransferApplyPhase,
   type ServerTransferAuthorization,
   type ServerTransferInput,
-  type ServerTransferManifest,
   type ServerTransferOutcome,
   type ServerTransferRpc,
-  type TargetHealthProof,
   TRANSFER_FAILURE_CODES,
   type TransferFailureCode,
-  type TransferProof,
   type TransferRecord,
   type TransferVault,
 } from './types'
 
+export { ServerTransferError }
+
 const log = createLogger('server:server-transfer')
 
-const CHUNK_BYTES = 512 * 1024
 const TARGET_ACKNOWLEDGEMENT_TIMEOUT_MS = 5_000
 
-export interface ServerTransferTargetState {
-  exists: boolean
-  online: boolean
-  capable: boolean
-  /**
-   * The target durably runs a Podium daemon (POD-2700). A transfer drives the
-   * promotion THROUGH the target's daemon, so a row without one can never
-   * become the server — and reporting that as `offline` would offer "wait for
-   * it" as the fix. Supplied by the composition root from the machine's
-   * recorded components.
-   */
-  linkedHere: boolean
-  /**
-   * The target's daemon advertises `SERVER_MOVE_VAULT_KEY_CAPABILITY`: it can take
-   * the vault's data key in promotion (epic Task 22). Absent reads as no.
-   */
-  vaultKeyHandover?: boolean
-}
+export type ServerTransferTargetState = MachineTargetState
+
+/** What the driver needs to build a hosted target (`hosted-target.ts`); absent: none. */
+export type HostedTargetFactory = (target: {
+  origin: string
+  grantSha256: string
+  moverMemberId: string
+}) => MoveTarget
 
 export interface ServerTransferDeps {
   stateRoot: string
@@ -96,13 +93,15 @@ export interface ServerTransferDeps {
   /** Persist daemon mode/config without exiting the source process. */
   demoteSource(input: {
     transferId: string
-    targetMachineId: MachineId
+    targetMachineId?: MachineId
     publicUrl: string
+    workspaceId?: string
+    movedNotice?: boolean
   }): void | Promise<void>
   /** Called immediately after the committed journal has been fsync'd. */
   afterJournalCommitted?(): void
   /** Called only after the committed journal has been fsync'd. */
-  afterCommitted?(input: { serverUrl: string }): void
+  afterCommitted?(input: { serverUrl: string; workspaceId?: string; movedNotice?: boolean }): void
   /** Bounds target cleanup before the committed source retires. */
   acknowledgementTimeoutMs?: number
   /** Restarts a recovery-only source after a proven pre-promotion abort. */
@@ -118,22 +117,11 @@ export interface ServerTransferDeps {
   targetLinkKind?(machineId: MachineId): Promise<DaemonLinkKind | undefined>
   /** Deletes the source's key file at finalize. Default: remove it; absent is fine. */
   removeVaultKeyFile?(path: string): Promise<void>
+  /** Builds the hosted target; a server without it refuses a hosted move. */
+  hostedTarget?: HostedTargetFactory
   now?: () => Date
   uuid?: () => string
 }
-
-export class ServerTransferError extends Error {
-  constructor(
-    readonly code: TransferFailureCode,
-    message: string,
-  ) {
-    super(message)
-    this.name = 'ServerTransferError'
-  }
-}
-
-const fail = (code: TransferFailureCode, message: string): ServerTransferError =>
-  new ServerTransferError(code, message)
 
 function classified(
   error: unknown,
@@ -143,46 +131,6 @@ function classified(
   return { code: fallback, message: describeError(error) }
 }
 
-function proofMatches(
-  proof: TransferProof | undefined,
-  manifest: ServerTransferManifest,
-  targetMachineId: MachineId,
-): proof is TransferProof {
-  return (
-    proof !== undefined &&
-    proof.operationId === manifest.operationId &&
-    proof.transferId === manifest.transferId &&
-    proof.manifestDigest === manifest.digest &&
-    proof.targetMachineId === targetMachineId &&
-    proof.feedId === manifest.sourceFeedId &&
-    proof.feedEpoch === manifest.sourceFeedEpoch &&
-    proof.schemaVersion === manifest.schemaVersion &&
-    proof.buildVersion.length > 0
-  )
-}
-
-function healthProofMatches(
-  proof: TargetHealthProof | undefined,
-  manifest: ServerTransferManifest,
-  targetMachineId: MachineId,
-  publicUrl: string,
-  bindHost: '127.0.0.1' | '0.0.0.0',
-  port: number,
-): proof is TargetHealthProof {
-  return (
-    proofMatches(proof, manifest, targetMachineId) &&
-    proof.health === 'serving' &&
-    proof.publicUrl === publicUrl &&
-    proof.bindHost === bindHost &&
-    proof.port === port
-  )
-}
-
-/** A key that was sent must come back proven; none sent, nothing to prove. */
-function vaultCheckHolds(expected: string | undefined, observed: string | undefined): boolean {
-  return expected === undefined || observed === expected
-}
-
 function pendingCleanup(
   ...parts: Array<{ result: 'pending'; detail: string } | undefined>
 ): { result: 'pending'; detail: string } | undefined {
@@ -190,7 +138,8 @@ function pendingCleanup(
   return details.length > 0 ? { result: 'pending', detail: details.join('; ') } : undefined
 }
 
-export function normalizedPublicUrl(input: ServerTransferInput): string {
+/** A machine move's address, checked. */
+export function normalizedPublicUrl(input: { publicUrl: string; confirmation: string }): string {
   if (input.confirmation !== SERVER_TRANSFER_CONFIRMATION) {
     throw fail(
       TRANSFER_FAILURE_CODES.INVALID_CONFIRMATION,
@@ -202,69 +151,34 @@ export function normalizedPublicUrl(input: ServerTransferInput): string {
   return checked.normalized
 }
 
-export function resolvedTransferPort(input: ServerTransferInput, publicUrl: string): number {
+export function resolvedTransferPort(input: { port?: number }, publicUrl: string): number {
   if (input.port !== undefined) return input.port
   const parsed = new URL(publicUrl)
   return Number(parsed.port || (parsed.protocol === 'https:' ? 443 : 80))
 }
 
-async function uploadSnapshot(
-  packageDir: string,
-  manifest: ServerTransferManifest,
-  targetMachineId: MachineId,
-  rpc: ServerTransferRpc,
-  onProgress: (bytesCopied: number, totalBytes: number) => void,
-  resumeBytes = 0,
-): Promise<void> {
-  if (resumeBytes > manifest.packageBytes) {
-    throw fail(TRANSFER_FAILURE_CODES.TARGET_REJECTED, 'target resume offset exceeds the snapshot')
+/** A hosted origin, checked: https, no path, no credentials. */
+export function normalizedHostedOrigin(input: { origin: string; confirmation: string }): string {
+  if (input.confirmation !== HOSTED_TRANSFER_CONFIRMATION) {
+    throw fail(
+      TRANSFER_FAILURE_CODES.INVALID_CONFIRMATION,
+      'server transfer confirmation is invalid',
+    )
   }
-  let copied = 0
-  let remainingResume = resumeBytes
-  for (let fileIndex = 0; fileIndex < manifest.files.length; fileIndex += 1) {
-    const entry = manifest.files[fileIndex]
-    if (!entry) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'manifest file index is missing')
-    let offset = Math.min(remainingResume, entry.size)
-    remainingResume -= offset
-    copied += offset
-    if (offset === entry.size) continue
-    for await (const part of createReadStream(join(packageDir, ...entry.path.split('/')), {
-      highWaterMark: CHUNK_BYTES,
-      start: offset,
-    })) {
-      const data = Buffer.isBuffer(part) ? part : Buffer.from(part)
-      const result = await rpc.serverTransferChunk(
-        {
-          transferId: manifest.transferId,
-          manifestDigest: manifest.digest,
-          fileIndex,
-          offset,
-          expectedLength: data.length,
-          data,
-        },
-        targetMachineId,
-      )
-      if (
-        !result.ok ||
-        result.state !== 'staging' ||
-        result.manifestDigest !== manifest.digest ||
-        result.path !== entry.path ||
-        result.offset !== offset ||
-        result.receivedBytes !== data.length
-      ) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.TARGET_REJECTED,
-          result.ok ? 'target returned an invalid chunk acknowledgement' : result.error.detail,
-        )
-      }
-      offset += data.length
-      copied += data.length
-      onProgress(copied, manifest.packageBytes)
-    }
-    if (offset !== entry.size) {
-      throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'snapshot size changed during upload')
-    }
+  let url: URL
+  try {
+    url = new URL(input.origin.trim())
+  } catch {
+    throw fail(TRANSFER_FAILURE_CODES.INVALID_URL, 'the Podium Cloud address is not a URL')
   }
+  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw fail(TRANSFER_FAILURE_CODES.INVALID_URL, 'the Podium Cloud address must use https')
+  }
+  if (url.username || url.password || (url.pathname !== '/' && url.pathname !== '')) {
+    throw fail(TRANSFER_FAILURE_CODES.INVALID_URL, 'the Podium Cloud address is an origin only')
+  }
+  return url.origin
 }
 
 export type ServerTransferCrashPoint =
@@ -277,6 +191,8 @@ export type ServerTransferCrashPoint =
   | 'after-promote'
   | 'after-demote'
   | 'after-commit'
+  /** The journal recorded this step and the step was not taken yet. */
+  | `step:${ServerMoveStep}`
 
 export interface ServerTransferHooks {
   operationId?: string
@@ -299,6 +215,9 @@ export interface ServerTransferHooks {
   canceled?: () => boolean
   crash?: (point: ServerTransferCrashPoint) => void | Promise<void>
 }
+
+/** Raised by a refused promote: the commit never began, so the move aborts. */
+class PromoteNotBegun extends ServerTransferError {}
 
 export class ServerTransferService {
   private readonly journal: TransferJournal
@@ -329,21 +248,164 @@ export class ServerTransferService {
     return this.journal.read()
   }
 
+  /** The machine target for a move to `machineId`. */
+  private machine(input: {
+    machineId: MachineId
+    publicUrl: string
+    bindHost: TransferRecord['bindHost']
+    port: number
+  }): MoveTarget {
+    return machineTarget(
+      {
+        stateRoot: this.deps.stateRoot,
+        sourceMachineId: () => this.sourceMachineId(),
+        sourceInstanceId: this.deps.sourceInstanceId,
+        sourceFeedIdentity: this.deps.sourceFeedIdentity,
+        sourceApplicationVersion: this.deps.sourceApplicationVersion,
+        sourceSchemaVersion: this.deps.sourceSchemaVersion,
+        sourceWireSchemaDigest: this.deps.sourceWireSchemaDigest,
+        ...(this.deps.sourceCapable ? { sourceCapable: this.deps.sourceCapable } : {}),
+        sourceHealthy: this.deps.sourceHealthy,
+        rpc: this.deps.rpc,
+        targetState: this.deps.targetState,
+        checkpoint: this.deps.checkpoint,
+        ...(this.deps.snapshotAvailableBytes
+          ? { snapshotAvailableBytes: this.deps.snapshotAvailableBytes }
+          : {}),
+        ...(this.deps.vault ? { vault: this.deps.vault } : {}),
+        ...(this.deps.targetLinkKind ? { targetLinkKind: this.deps.targetLinkKind } : {}),
+        uuid: this.uuid,
+      },
+      input,
+    )
+  }
+
+  private hosted(target: Parameters<HostedTargetFactory>[0]): MoveTarget {
+    if (!this.deps.hostedTarget) {
+      throw fail(
+        TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
+        'moving to Podium Cloud is not available on this server',
+      )
+    }
+    return this.deps.hostedTarget(target)
+  }
+
+  /** The target an input names. Checks its confirmation and address first. */
+  private targetFor(input: ServerTransferInput): MoveTarget {
+    if (input.target.kind === 'hosted') {
+      const origin = normalizedHostedOrigin({
+        origin: input.target.origin,
+        confirmation: input.confirmation,
+      })
+      return this.hosted({
+        origin,
+        grantSha256: input.target.grantSha256,
+        moverMemberId: input.target.moverMemberId,
+      })
+    }
+    const machineInput = input as Extract<ServerTransferInput, { target: { kind: 'machine' } }>
+    const publicUrl = normalizedPublicUrl(machineInput)
+    return this.machine({
+      machineId: machineInput.target.machineId,
+      publicUrl,
+      bindHost: machineInput.bindHost,
+      port: resolvedTransferPort(machineInput, publicUrl),
+    })
+  }
+
+  /** The target a journal record names. */
+  private targetOf(record: TransferRecord): MoveTarget {
+    if (record.hosted) return this.hosted(record.hosted)
+    if (!record.targetMachineId)
+      throw fail(TRANSFER_FAILURE_CODES.HANDOFF_ORPHANED, 'the move names no target')
+    return this.machine({
+      machineId: record.targetMachineId,
+      publicUrl: record.publicUrl,
+      bindHost: record.bindHost,
+      port: record.port,
+    })
+  }
+
+  /** A run over the journal, for a target to work on. */
+  private moveRun(
+    authorization: ServerTransferAuthorization,
+    hooks: ServerTransferHooks,
+    emitRecord: (record: TransferRecord) => void = () => {},
+  ): MoveRun {
+    const current = (): TransferRecord => {
+      const entry = this.journal.read()
+      if (!entry) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the move journal is gone')
+      return entry.record
+    }
+    const update = (patch: Partial<TransferRecord>): TransferRecord => {
+      const next = { ...current(), ...patch }
+      this.journal.updateRecord(next)
+      emitRecord(next)
+      return next
+    }
+    return {
+      record: current,
+      update,
+      step: async (step) => {
+        update({ step })
+        await hooks.crash?.(`step:${step}`)
+      },
+      progress: (bytesCopied, totalBytes) => {
+        if (hooks.canceled?.()) {
+          throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+        }
+        update({ phase: 'copying', bytesCopied, totalBytes })
+      },
+      reauthorize: async (phase: ServerTransferApplyPhase) => {
+        await authorization.reauthorize(phase)
+      },
+      canceled: () => hooks.canceled?.() === true,
+    }
+  }
+
   async recover(): Promise<{
     outcome: 'resolved-committed' | 'resolved-aborted' | 'still-uncertain'
   }> {
     const entry = this.journal.read()
     if (!entry) return { outcome: 'still-uncertain' }
     if (entry.state === 'committed') return { outcome: 'resolved-committed' }
-    if (entry.state === 'source-fenced') {
-      const manifest = entry.record.manifest
-      if (manifest) {
-        await this.abortPrepared(
-          { transferId: entry.record.transferId, manifestDigest: manifest.digest },
-          entry.record.targetMachineId,
-          'operator-recovery',
-        )
+    if (entry.state === 'aborted') {
+      // An abort whose target cleanup was left pending (a crash, a boot that aborted a stale
+      // pre-fence move): ask the target again, and resume any machine still holding.
+      if (entry.cleanup?.result !== 'pending') return { outcome: 'resolved-aborted' }
+      await this.resumeEndpointHandoff(entry.record)
+      try {
+        await this.targetOf(entry.record).abort(entry.record, 'operator-recovery')
+        this.journal.recordAbortCleanup({ result: 'cleaned' })
+      } catch (error) {
+        this.journal.recordAbortCleanup({ result: 'pending', detail: classified(error).message })
       }
+      return { outcome: 'resolved-aborted' }
+    }
+    if (
+      entry.state === 'preparing' ||
+      entry.state === 'staged' ||
+      entry.state === 'validated' ||
+      entry.state === 'fence-pending'
+    ) {
+      // Nothing was fenced for good: the target drops what it staged, the machines resume.
+      await this.resumeEndpointHandoff(entry.record)
+      await this.deps.endpointHandoff?.cancelClientRelocations(entry.record.operationId)
+      let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
+      try {
+        await this.targetOf(entry.record).abort(entry.record, 'operator-recovery')
+      } catch (error) {
+        cleanup = { result: 'pending', detail: classified(error).message }
+      }
+      this.journal.abort(
+        { code: 'boot-recovery', message: `the move was aborted in ${entry.state}` },
+        cleanup,
+      )
+      return { outcome: 'resolved-aborted' }
+    }
+    if (entry.state === 'source-fenced') {
+      await this.targetOf(entry.record).abort(entry.record, 'operator-recovery')
+      await this.resumeEndpointHandoff(entry.record)
       await this.deps.releaseFence()
       this.journal.abort(
         { code: 'boot-recovery', message: 'the fenced move was safely aborted before promotion' },
@@ -352,11 +414,17 @@ export class ServerTransferService {
       this.deps.afterRecoveredAbort?.()
       return { outcome: 'resolved-aborted' }
     }
-    if (entry.state !== 'committing' && entry.state !== 'commit-uncertain') {
-      return { outcome: 'still-uncertain' }
+    // A process that stopped while committing: the answer of the target is unknown here.
+    if (entry.state === 'committing') {
+      this.journal.commitUncertain({
+        code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+        message: 'the server stopped while the move was committing',
+      })
     }
     const result = await this.inspectUncertain(entry.record, { reauthorize: async () => {} })
-    return { outcome: result.state === 'committed' ? 'resolved-committed' : 'still-uncertain' }
+    if (result.state === 'committed') return { outcome: 'resolved-committed' }
+    if (result.state === 'aborted') return { outcome: 'resolved-aborted' }
+    return { outcome: 'still-uncertain' }
   }
 
   async publicStatus(machines: ReadonlyArray<{ id: string }>) {
@@ -372,6 +440,8 @@ export class ServerTransferService {
     const targetOf = await this.deps.targetStateResolver()
     return {
       sourceMachineId: promoted?.sourceMachineId ?? this.deps.hostMachine?.id ?? null,
+      /** A hosted move can be offered here (POD-9041). */
+      hostedAvailable: this.deps.hostedTarget !== undefined && this.deps.hostMachine !== null,
       targetEligibility: await Promise.all(
         machines.map(async ({ id }) => {
           if (!this.deps.hostMachine)
@@ -396,7 +466,19 @@ export class ServerTransferService {
       transfer: entry
         ? {
             transferId: entry.record.transferId,
-            targetMachineId: entry.record.targetMachineId,
+            ...(entry.record.targetMachineId
+              ? { targetMachineId: entry.record.targetMachineId }
+              : {}),
+            ...(entry.record.hosted
+              ? {
+                  hosted: {
+                    origin: entry.record.hosted.origin,
+                    ...(entry.record.hosted.workspaceId
+                      ? { workspaceId: entry.record.hosted.workspaceId }
+                      : {}),
+                  },
+                }
+              : {}),
             publicUrl: entry.record.publicUrl,
             state: entry.state,
             sourceFenced:
@@ -426,24 +508,18 @@ export class ServerTransferService {
           : null,
     }
   }
+
   async transfer(
     input: ServerTransferInput,
     authorization: ServerTransferAuthorization,
     hooks: ServerTransferHooks = {},
   ): Promise<ServerTransferOutcome> {
-    const publicUrl = normalizedPublicUrl(input)
-    const bindHost = input.bindHost
-    const port = resolvedTransferPort(input, publicUrl)
+    const target = this.targetFor(input)
     await this.lock.acquire()
     try {
       const existing = this.journal.read()
       if (existing?.state === 'committed') {
-        if (
-          existing.record.targetMachineId === input.targetMachineId &&
-          existing.record.publicUrl === publicUrl &&
-          existing.record.bindHost === bindHost &&
-          existing.record.port === port
-        ) {
+        if (target.sameAs(existing.record)) {
           return this.outcome(existing.record, true, 'committed')
         }
         throw fail(
@@ -458,10 +534,7 @@ export class ServerTransferService {
         existing !== undefined &&
         ['preparing', 'staged', 'validated', 'fence-pending'].includes(existing.state) &&
         existing.record.operationId === hooks.operationId &&
-        existing.record.targetMachineId === input.targetMachineId &&
-        existing.record.publicUrl === publicUrl &&
-        existing.record.bindHost === bindHost &&
-        existing.record.port === port
+        target.sameAs(existing.record)
           ? existing
           : undefined
       if (existing && isActiveTransfer(existing.state) && !resumable) {
@@ -472,7 +545,7 @@ export class ServerTransferService {
       }
 
       await authorization.reauthorize('prepare')
-      await this.preflight(input)
+      await target.preflight()
       if (hooks.canceled?.()) {
         throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
       }
@@ -488,10 +561,7 @@ export class ServerTransferService {
         bytesCopied: 0,
         totalBytes: 0,
         transferId: probeTransferId,
-        targetMachineId: input.targetMachineId,
-        publicUrl,
-        bindHost,
-        port,
+        ...target.initialRecord(),
         sourceMachineId: this.sourceMachineId(),
         sourceInstanceId: this.deps.sourceInstanceId,
         packageDir: initialPackageDir,
@@ -538,80 +608,44 @@ export class ServerTransferService {
           }
         }, 'server-transfer-record')
       }
-      let prepared: { transferId: string; manifestDigest: string } | undefined
-      let fenceHeld = false
-      let promoteNotSent = false
-      const persistProgress = (bytesCopied: number, totalBytes: number) => {
-        if (hooks.canceled?.()) {
-          throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-        }
-        record = { ...record, phase: 'copying', bytesCopied, totalBytes }
-        this.journal.updateRecord(record)
-        emitRecord(record)
+      const run = this.moveRun(authorization, hooks, emitRecord)
+      const canceledCheck = () => {
+        if (hooks.canceled?.()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
       }
+      let fenceHeld = false
       try {
-        let initialManifest = record.manifest
-        if (!initialManifest) {
-          initialManifest = await this.snapshot(record, initialPackageDir)
-          record = {
-            ...record,
-            manifest: initialManifest,
-            phase: 'copying',
-            bytesCopied: 0,
-            totalBytes: initialManifest.packageBytes,
-          }
-          this.journal.updateRecord(record)
-          emitRecord(record)
-        }
-        prepared = {
-          transferId: initialManifest.transferId,
-          manifestDigest: initialManifest.digest,
-        }
-
         if (this.journal.read()?.state === 'preparing') {
-          await authorization.reauthorize('stage')
-          await this.assertTarget(input.targetMachineId)
-          await this.stage(
-            initialManifest,
-            initialPackageDir,
-            input.targetMachineId,
-            publicUrl,
-            bindHost,
-            port,
-            record.reachabilityToken ?? probeTransferId + probeTransferId,
-            persistProgress,
-          )
-          if (hooks.canceled?.()) {
-            throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-          }
+          await run.step('open')
+          await target.open(run)
+          await run.step('stage')
+          await target.stage(run)
+          canceledCheck()
           this.journal.transition('staged')
+          record = run.record()
           hooks.onPhase?.('stage', 'done', record)
         }
 
         if (this.journal.read()?.state === 'staged') {
-          record = { ...record, phase: 'validating' }
-          this.journal.updateRecord(record)
+          record = run.update({ phase: 'validating' })
           hooks.onPhase?.('validate', 'running', record)
-          await authorization.reauthorize('validate')
-          await this.assertTarget(input.targetMachineId)
-          await this.validate(initialManifest, input.targetMachineId)
+          await run.step('validate')
+          await target.validate(run)
           this.journal.transition('validated')
           hooks.onPhase?.('validate', 'done', record)
         }
 
-        if (hooks.canceled?.()) {
-          throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-        }
-        record = await this.prepareEndpointHandoff(record, initialManifest)
+        canceledCheck()
+        await run.step('probe')
+        record = await this.prepareEndpointHandoff(run.record(), target)
         // The final snapshot must carry a claim hash for every browser connected
         // to the old origin. Mint while the source store is still writable.
         await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
         await authorization.reauthorize('fence')
-        await hooks.beforeFence?.(record)
+        await hooks.beforeFence?.(run.record())
         await hooks.crash?.('after-seal')
-        await this.assertTarget(input.targetMachineId)
-        record = { ...record, phase: 'switching' }
-        this.journal.updateRecord(record)
+        await target.assertReady()
+        await run.step('fence')
+        record = run.update({ phase: 'switching' })
         // The journal first records intent without claiming the physical fence
         // exists. Only the completed fence may advance to source-fenced.
         this.journal.transition('fence-pending')
@@ -622,137 +656,30 @@ export class ServerTransferService {
         this.journal.transition('source-fenced')
         await hooks.crash?.('after-source-fenced')
 
-        const finalPackageDir = join(
-          this.deps.stateRoot,
-          '.server-transfer',
-          'snapshots',
-          operationId,
-          'final',
-        )
-        let finalManifest = await this.snapshot(record, finalPackageDir)
+        await run.step('final-stage')
+        await target.finalStage(run)
         await hooks.crash?.('after-final-snapshot')
-        if (finalManifest.digest !== initialManifest.digest) {
-          await this.abortPrepared(prepared, input.targetMachineId, 'final-snapshot-changed')
-          prepared = undefined
+        await run.step('final-validate')
+        await target.finalValidate(run)
 
-          const finalTransferId = this.uuid()
-          finalManifest = manifestWithDigest({
-            ...finalManifest,
-            transferId: finalTransferId,
-          })
-          record = {
-            ...record,
-            phase: 'copying',
-            bytesCopied: 0,
-            totalBytes: finalManifest.packageBytes,
-            transferId: finalTransferId,
-            idempotencyKey: finalTransferId,
-            packageDir: finalPackageDir,
-            manifest: finalManifest,
-            probe: {
-              transferId: initialManifest.transferId,
-              manifestDigest: initialManifest.digest,
-            },
-            targetProof: false,
-          }
-          this.journal.updateRecord(record)
-
-          await authorization.reauthorize('stage')
-          await this.assertTarget(input.targetMachineId)
-          prepared = {
-            transferId: finalManifest.transferId,
-            manifestDigest: finalManifest.digest,
-          }
-          await this.stage(
-            finalManifest,
-            finalPackageDir,
-            input.targetMachineId,
-            publicUrl,
-            bindHost,
-            port,
-            record.reachabilityToken ?? finalTransferId + finalTransferId,
-            persistProgress,
-          )
-          record = { ...record, phase: 'validating' }
-          this.journal.updateRecord(record)
-          await authorization.reauthorize('validate')
-          await this.assertTarget(input.targetMachineId)
-          await this.validate(finalManifest, input.targetMachineId)
-        }
-
-        record = { ...record, manifest: finalManifest, phase: 'switching', targetProof: true }
-        this.journal.updateRecord(record)
-
-        record = await this.prepareEndpointHandoff(record, finalManifest)
+        record = await this.prepareEndpointHandoff(run.record(), target)
 
         await authorization.reauthorize('commit')
-        await this.assertTarget(input.targetMachineId)
+        await target.assertReady()
+        await run.step('promote')
         this.journal.transition('committing')
         await hooks.crash?.('after-committing')
-        const vault = this.vaultFields(finalManifest.transferId)
-        const promoted = await this.deps.rpc.serverTransferPromote(
-          {
-            transferId: finalManifest.transferId,
-            manifestDigest: finalManifest.digest,
-            publicUrl,
-            bindHost,
-            port,
-            targetMode: 'server',
-            idempotencyKey: record.idempotencyKey,
-            ...vault,
-          },
-          input.targetMachineId,
-        )
-        if (!promoted.ok && promoted.notSent === true) {
-          // Refused at the send, never queued: the target saw no promote and no key,
-          // so the commit never began and the transfer aborts.
-          promoteNotSent = true
-          throw fail(TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE, promoted.error.detail)
-        }
-        if (
-          !promoted.ok &&
-          vault.vaultCheck !== undefined &&
-          promoted.state === 'validated' &&
-          promoted.vaultCheck !== undefined &&
-          promoted.vaultCheck !== vault.vaultCheck
-        ) {
-          // The target refused before changing anything: the commit never began.
-          throw fail(
-            TRANSFER_FAILURE_CODES.VAULT_CHECK_FAILED,
-            'the target could not open the vault key it was given, so the server stays here',
-          )
-        }
-        if (
-          !promoted.ok ||
-          promoted.state !== 'promoted' ||
-          !healthProofMatches(
-            promoted.proof,
-            finalManifest,
-            input.targetMachineId,
-            publicUrl,
-            bindHost,
-            port,
-          )
-        ) {
-          throw fail(
-            TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-            promoted.ok ? 'target promotion proof is missing' : promoted.error.detail,
-          )
-        }
-        if (!vaultCheckHolds(vault.vaultCheck, promoted.vaultCheck)) {
-          throw fail(
-            TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-            'the promoted target did not prove it holds the vault key',
-          )
+        const promoted = await target.promote(run)
+        if (promoted.kind === 'not-begun') {
+          throw new PromoteNotBegun(promoted.code as TransferFailureCode, promoted.message)
         }
 
         await hooks.crash?.('after-promote')
-        record = await this.commitEndpointHandoff(record)
-        await this.deps.demoteSource({
-          transferId: finalManifest.transferId,
-          targetMachineId: input.targetMachineId,
-          publicUrl,
-        })
+        await run.step('endpoint-commit')
+        record = await this.commitEndpointHandoff(run.record(), target)
+        await run.step('retire')
+        record = run.record()
+        await this.demote(record, target.retirement(record))
         await hooks.crash?.('after-demote')
         record = { ...record, targetProof: true, sourceConnected: false }
         this.journal.commit(record)
@@ -761,21 +688,15 @@ export class ServerTransferService {
         await hooks.crash?.('after-commit')
         fenceHeld = false
         const acknowledgementCleanup = this.persistAcknowledgementCleanup(
-          pendingCleanup(
-            await this.acknowledgePromotedWithinDeadline(finalManifest, input.targetMachineId),
-            keyFileCleanup,
-          ),
+          pendingCleanup(await this.acknowledgeWithinDeadline(target, record), keyFileCleanup),
         )
-        this.deps.afterCommitted?.({ serverUrl: publicUrl })
+        this.afterCommitted(target.retirement(record))
         return this.outcome(record, true, 'committed', undefined, acknowledgementCleanup)
       } catch (error) {
         const current = this.journal.read()
+        record = current?.record ?? record
         const detail = classified(error)
-        const refusedPromotion =
-          current?.state === 'committing' &&
-          (promoteNotSent ||
-            (error instanceof ServerTransferError &&
-              error.code === TRANSFER_FAILURE_CODES.VAULT_CHECK_FAILED))
+        const refusedPromotion = current?.state === 'committing' && error instanceof PromoteNotBegun
         if (current?.state === 'committing' && !refusedPromotion) {
           this.journal.commitUncertain({
             code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
@@ -790,12 +711,10 @@ export class ServerTransferService {
         await this.resumeEndpointHandoff(record)
         await this.deps.endpointHandoff?.cancelClientRelocations(record.operationId)
         let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
-        if (prepared) {
-          try {
-            await this.abortPrepared(prepared, input.targetMachineId, detail.code)
-          } catch (abortError) {
-            cleanup = { result: 'pending', detail: classified(abortError).message }
-          }
+        try {
+          await target.abort(record, detail.code)
+        } catch (abortError) {
+          cleanup = { result: 'pending', detail: classified(abortError).message }
         }
         if (fenceHeld) {
           try {
@@ -814,128 +733,27 @@ export class ServerTransferService {
     }
   }
 
-  private async snapshot(record: TransferRecord, packageDir: string) {
-    const identity = await this.deps.sourceFeedIdentity()
-    return await createPortableSnapshot({
-      stateRoot: this.deps.stateRoot,
-      packageDir,
-      operationId: record.operationId,
+  private async demote(record: TransferRecord, retirement: SourceRetirement): Promise<void> {
+    await this.deps.demoteSource({
       transferId: record.transferId,
-      sourceInstanceId: this.deps.sourceInstanceId,
-      sourceMachineId: this.sourceMachineId(),
-      targetMachineId: record.targetMachineId,
-      sourceFeedId: identity.feedId,
-      sourceFeedEpoch: identity.feedEpoch,
-      sourceApplicationVersion: this.deps.sourceApplicationVersion,
-      sourceSchemaVersion: await this.deps.sourceSchemaVersion(),
-      checkpoint: this.deps.checkpoint,
+      ...(record.targetMachineId ? { targetMachineId: record.targetMachineId } : {}),
+      publicUrl: retirement.serverUrl,
+      ...(retirement.workspaceId ? { workspaceId: retirement.workspaceId } : {}),
+      ...(retirement.movedNotice ? { movedNotice: true } : {}),
     })
   }
 
-  private async stage(
-    manifest: ServerTransferManifest,
-    packageDir: string,
-    targetMachineId: MachineId,
-    publicUrl: string,
-    bindHost: '127.0.0.1' | '0.0.0.0',
-    port: number,
-    reachabilityToken: string,
-    onProgress: (bytesCopied: number, totalBytes: number) => void,
-  ): Promise<void> {
-    const result = await this.deps.rpc.serverTransferPrepare(
-      {
-        transferId: manifest.transferId,
-        sourceMachineId: this.sourceMachineId(),
-        manifest,
-        publicUrl,
-        bindHost,
-        port,
-        reachabilityToken,
-        packageLimits: { totalBytes: manifest.packageBytes, maxChunkBytes: CHUNK_BYTES },
-      },
-      targetMachineId,
-    )
-    if (
-      !result.ok ||
-      result.state !== 'prepared' ||
-      result.manifestDigest !== manifest.digest ||
-      result.targetMachineId !== targetMachineId ||
-      result.targetCapability !== 'server-only' ||
-      result.wireSchemaDigest !== this.deps.sourceWireSchemaDigest ||
-      result.buildVersion.length === 0
-    ) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
-        result.ok ? 'target prepare proof is incomplete' : result.error.detail,
-      )
-    }
-    if (
-      !result.space.sufficient ||
-      result.space.availableBytes < manifest.packageBytes * 2 + TRANSFER_SPACE_MARGIN_BYTES
-    ) {
-      throw fail(TRANSFER_FAILURE_CODES.DISK_FULL, 'target has insufficient transfer space')
-    }
-    await uploadSnapshot(
-      packageDir,
-      manifest,
-      targetMachineId,
-      this.deps.rpc,
-      onProgress,
-      result.receivedBytes,
-    )
+  private afterCommitted(retirement: SourceRetirement): void {
+    this.deps.afterCommitted?.({
+      serverUrl: retirement.serverUrl,
+      ...(retirement.workspaceId ? { workspaceId: retirement.workspaceId } : {}),
+      ...(retirement.movedNotice ? { movedNotice: true } : {}),
+    })
   }
 
-  private async validate(
-    manifest: ServerTransferManifest,
-    targetMachineId: MachineId,
-  ): Promise<TransferProof> {
-    const result = await this.deps.rpc.serverTransferValidate(
-      { transferId: manifest.transferId, manifestDigest: manifest.digest },
-      targetMachineId,
-    )
-    if (
-      !result.ok ||
-      result.state !== 'validated' ||
-      !proofMatches(result.proof, manifest, targetMachineId)
-    ) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_PROOF_MISSING,
-        result.ok ? 'target candidate proof is invalid' : result.error.detail,
-      )
-    }
-    return result.proof
-  }
-
-  private async acknowledgePromoted(
-    manifest: ServerTransferManifest,
-    targetMachineId: MachineId,
-  ): Promise<{ result: 'pending'; detail: string } | undefined> {
-    try {
-      const result = await this.deps.rpc.serverTransferAcknowledge(
-        { transferId: manifest.transferId, manifestDigest: manifest.digest },
-        targetMachineId,
-      )
-      if (
-        result.ok &&
-        result.state === 'promoted' &&
-        result.transferId === manifest.transferId &&
-        result.manifestDigest === manifest.digest &&
-        result.acknowledged === true
-      ) {
-        return undefined
-      }
-      return {
-        result: 'pending',
-        detail: result.ok ? 'target acknowledgement was not confirmed' : result.error.detail,
-      }
-    } catch (error) {
-      return { result: 'pending', detail: classified(error).message }
-    }
-  }
-
-  private async acknowledgePromotedWithinDeadline(
-    manifest: ServerTransferManifest,
-    targetMachineId: MachineId,
+  private async acknowledgeWithinDeadline(
+    target: MoveTarget,
+    record: TransferRecord,
   ): Promise<{ result: 'pending'; detail: string } | undefined> {
     const timeoutMs = Math.max(
       0,
@@ -952,10 +770,7 @@ export class ServerTransferService {
         timeoutMs,
       )
     })
-    const cleanup = await Promise.race([
-      this.acknowledgePromoted(manifest, targetMachineId),
-      timeout,
-    ])
+    const cleanup = await Promise.race([target.acknowledge(record), timeout])
     if (timer) clearTimeout(timer)
     return cleanup
   }
@@ -975,49 +790,16 @@ export class ServerTransferService {
     }
   }
 
-  private async abortPrepared(
-    prepared: { transferId: string; manifestDigest: string },
-    targetMachineId: MachineId,
-    reason: string,
-  ): Promise<void> {
-    const result = await this.deps.rpc.serverTransferAbort(
-      {
-        transferId: prepared.transferId,
-        manifestDigest: prepared.manifestDigest,
-        reason,
-      },
-      targetMachineId,
-    )
-    if (
-      !result.ok ||
-      result.state !== 'aborted' ||
-      result.transferId !== prepared.transferId ||
-      result.manifestDigest !== prepared.manifestDigest ||
-      result.cleanup !== 'cleaned'
-    ) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_REJECTED,
-        result.ok ? 'target cleanup was not confirmed' : result.error.detail,
-      )
-    }
-  }
-
   private async prepareEndpointHandoff(
     record: TransferRecord,
-    manifest: ServerTransferManifest,
+    target: MoveTarget,
   ): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
     const reachabilityToken = record.reachabilityToken
     if (!reachabilityToken)
       throw fail(TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE, 'target reachability token is missing')
-    const request = {
-      transferId: manifest.transferId,
-      manifestDigest: manifest.digest,
-      publicUrl: record.publicUrl,
-      reachabilityToken,
-      targetMachineId: record.targetMachineId,
-    }
+    const request = { ...target.endpoint(record), transferId: record.transferId, reachabilityToken }
     try {
       await endpoint.probeCandidate(request)
     } catch (error) {
@@ -1027,7 +809,7 @@ export class ServerTransferService {
       )
     }
     const registered = (await endpoint.registeredMachineIds()).filter(
-      (id) => id !== record.sourceMachineId && id !== record.targetMachineId,
+      (id) => id !== record.sourceMachineId && id !== target.handoffExcludes,
     )
     const online = new Set(endpoint.linkedHereIds())
     const offlineMachineIds = registered.filter((id) => !online.has(id))
@@ -1081,9 +863,12 @@ export class ServerTransferService {
    * it left (recorded, nothing sent). A link still here is asked to resume: a daemon that did
    * commit and has not yet closed the link answers "already committed" to this move's URL and
    * stays committed, so it left too; one that did not switch resumes, and is probed before a
-   * fresh commit.
+   * fresh commit. A hosted move's commit also names the hosted workspace (POD-9041).
    */
-  private async commitEndpointHandoff(record: TransferRecord): Promise<TransferRecord> {
+  private async commitEndpointHandoff(
+    record: TransferRecord,
+    target: MoveTarget,
+  ): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
     const committed = new Set(record.endpointCommittedMachineIds ?? [])
@@ -1103,6 +888,7 @@ export class ServerTransferService {
         TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
         `machine ${machineId} did not confirm the endpoint switch (${leg}): ${error}`,
       )
+    const { manifestDigest, minDaemonWireVersion, ...where } = target.endpoint(record)
     for (const machineId of record.quiescedMachineIds ?? []) {
       if (committed.has(machineId) || left.has(machineId)) continue
       if (sent.has(machineId)) {
@@ -1124,17 +910,16 @@ export class ServerTransferService {
           continue
         }
         if (!resumed.ok) throw uncertain(machineId, 'resume', resumed.error)
-        const manifest = record.manifest
         const reachabilityToken = record.reachabilityToken
-        if (!manifest || !reachabilityToken)
-          throw uncertain(machineId, 'probe', 'the move has no manifest or reachability token')
+        if (!reachabilityToken)
+          throw uncertain(machineId, 'probe', 'the move has no reachability token')
         const probed = await endpoint.probeMachine(
           {
+            ...where,
             transferId: record.transferId,
-            manifestDigest: manifest.digest,
-            publicUrl: record.publicUrl,
+            manifestDigest,
             reachabilityToken,
-            targetMachineId: record.targetMachineId,
+            ...(minDaemonWireVersion !== undefined ? { minDaemonWireVersion } : {}),
           },
           machineId,
         )
@@ -1144,11 +929,7 @@ export class ServerTransferService {
         save()
       }
       const result = await endpoint.commitMachine(
-        {
-          transferId: record.transferId,
-          publicUrl: record.publicUrl,
-          targetMachineId: record.targetMachineId,
-        },
+        { ...where, transferId: record.transferId },
         machineId,
       )
       if (!result.ok) {
@@ -1170,99 +951,6 @@ export class ServerTransferService {
       operationId: record.operationId,
     })
     return record
-  }
-
-  private async preflight(input: ServerTransferInput): Promise<void> {
-    this.sourceMachineId()
-    // AWAITED. With a bare call this reads a Promise, which is never `=== false`,
-    // so the refusal could never fire and an incapable source would proceed.
-    if ((await this.deps.sourceCapable?.()) === false) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
-        'update this machine to the same Podium version as the target first',
-      )
-    }
-    await this.assertTarget(input.targetMachineId)
-    await this.deps.sourceHealthy()
-    const portableBytes = await estimatePortableBytes(this.deps.stateRoot)
-    if (portableBytes > MAX_TRANSFER_BYTES) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED,
-        'portable state exceeds the transfer limit',
-      )
-    }
-    const available = await this.deps.snapshotAvailableBytes?.()
-    await assertSnapshotCapacity(this.deps.stateRoot, portableBytes, available)
-  }
-
-  private async assertTarget(targetMachineId: MachineId): Promise<void> {
-    if (targetMachineId === this.sourceMachineId()) {
-      throw fail(TRANSFER_FAILURE_CODES.TARGET_IS_SOURCE, 'target machine is the current server')
-    }
-    const target = await this.deps.targetState(targetMachineId)
-    if (!target.exists)
-      throw fail(TRANSFER_FAILURE_CODES.TARGET_NOT_FOUND, 'target machine is unavailable')
-    if (!target.linkedHere) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_NO_DAEMON,
-        'target machine runs no Podium daemon and cannot become the server',
-      )
-    }
-    if (!target.online)
-      throw fail(TRANSFER_FAILURE_CODES.TARGET_OFFLINE, 'target machine is offline')
-    if (!target.capable) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
-        'target does not support server transfer',
-      )
-    }
-    // The server judged this link itself; nothing the daemon says about it counts.
-    if ((await this.deps.targetLinkKind?.(targetMachineId)) === 'plain') {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_LINK_NOT_ENCRYPTED,
-        "the target machine's connection to this server is not encrypted, so the server and its stored credentials do not move to it. Connect it over wss, or declare its network trusted.",
-      )
-    }
-    if (this.deps.vault?.state() === 'ready' && target.vaultKeyHandover !== true) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
-        'the target cannot take over the key to the stored credentials; update Podium on it first',
-      )
-    }
-  }
-
-  /**
-   * The vault fields of one promote request (credential management design §7).
-   * The data key is read for this request only and wiped here; the base64 copy
-   * lives in the request alone, never in the record or the journal.
-   */
-  private vaultFields(transferId: string): {
-    vaultDataKey?: string | null
-    vaultCheck?: string
-    installVaultDataKey?: string | null
-    installVaultCheck?: string
-  } {
-    const vault = this.deps.vault
-    if (!vault) return {}
-    const handed = (key: Buffer | null) => {
-      if (!key) return null
-      try {
-        return { key: key.toString('base64'), check: vaultCheckValue(key, transferId) }
-      } finally {
-        key.fill(0)
-      }
-    }
-    // The install's secrets are sealed under their own data key (POD-8454): it moves too.
-    const workspace = handed(vault.exportDataKey())
-    const install = handed(vault.exportInstallDataKey())
-    return {
-      ...(workspace
-        ? { vaultDataKey: workspace.key, vaultCheck: workspace.check }
-        : { vaultDataKey: null }),
-      ...(install
-        ? { installVaultDataKey: install.key, installVaultCheck: install.check }
-        : { installVaultDataKey: null }),
-    }
   }
 
   /**
@@ -1300,74 +988,54 @@ export class ServerTransferService {
     authorization: ServerTransferAuthorization,
   ): Promise<ServerTransferOutcome> {
     await authorization.reauthorize('commit')
-    if (record.manifest) {
-      const vault = this.vaultFields(record.transferId)
-      try {
-        const status = await this.deps.rpc.inspectServerTransfer(
-          { transferId: record.transferId, manifestDigest: record.manifest.digest },
-          record.targetMachineId,
-        )
-        if (
-          status.ok &&
-          (status.state === 'prepared' ||
-            status.state === 'staging' ||
-            status.state === 'validated') &&
-          status.transferId === record.transferId &&
-          status.manifestDigest === record.manifest.digest &&
-          status.publicUrl === record.publicUrl &&
-          status.port === record.port
-        ) {
-          const replay = await this.deps.rpc.serverTransferPromote(
-            {
-              transferId: record.transferId,
-              manifestDigest: record.manifest.digest,
-              publicUrl: record.publicUrl,
-              bindHost: record.bindHost,
-              port: record.port,
-              targetMode: 'server',
-              idempotencyKey: record.idempotencyKey,
-              ...vault,
-            },
-            record.targetMachineId,
+    let target: MoveTarget
+    try {
+      target = this.targetOf(record)
+    } catch (error) {
+      return this.outcome(record, false, 'commit-uncertain', {
+        code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+        message: classified(error).message,
+      })
+    }
+    try {
+      let seen = await target.inspect(record)
+      if (seen.kind === 'replayable') {
+        const replay = await target.promote(this.moveRun(authorization, {}))
+        if (replay.kind === 'promoted') {
+          const committed = await this.finishRecoveredCommit(
+            this.journal.read()?.record ?? record,
+            target,
           )
-          if (
-            replay.ok &&
-            replay.state === 'promoted' &&
-            vaultCheckHolds(vault.vaultCheck, replay.vaultCheck) &&
-            healthProofMatches(
-              replay.proof,
-              record.manifest,
-              record.targetMachineId,
-              record.publicUrl,
-              record.bindHost,
-              record.port,
-            )
-          ) {
-            await this.finishRecoveredCommit(record)
-            return this.outcome(record, true, 'committed')
-          }
-        }
-        if (
-          status.ok &&
-          status.state === 'promoted' &&
-          status.transferId === record.transferId &&
-          status.manifestDigest === record.manifest.digest &&
-          vaultCheckHolds(vault.vaultCheck, status.vaultCheck) &&
-          healthProofMatches(
-            status.proof,
-            record.manifest,
-            record.targetMachineId,
-            record.publicUrl,
-            record.bindHost,
-            record.port,
-          )
-        ) {
-          const committed = await this.finishRecoveredCommit(record)
           return this.outcome(committed, true, 'committed')
         }
-      } catch {
-        // A missing/mismatched proof or failed source cutover stays uncertain.
+        // Refused: what the target holds now decides (a hosted finish that failed keeps nothing).
+        seen = await target.inspect(record)
       }
+      if (seen.kind === 'promoted') {
+        const committed = await this.finishRecoveredCommit(record, target)
+        return this.outcome(committed, true, 'committed')
+      }
+      if (seen.kind === 'absent') {
+        // The target proved it holds nothing of the move: the commit did not happen, so the
+        // source serves again (a hosted import that failed its finish: its leftovers go).
+        let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
+        try {
+          await target.abort(record, TRANSFER_FAILURE_CODES.TARGET_REJECTED)
+        } catch (abortError) {
+          cleanup = { result: 'pending', detail: classified(abortError).message }
+        }
+        await this.resumeEndpointHandoff(record)
+        await this.deps.releaseFence()
+        const error = {
+          code: TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+          message: 'the target holds nothing of the move; this server serves again',
+        }
+        this.journal.abortUncertainAbsent(error, cleanup)
+        this.deps.afterRecoveredAbort?.()
+        return this.outcome(record, false, 'aborted', error, cleanup)
+      }
+    } catch {
+      // A missing/mismatched proof or failed source cutover stays uncertain.
     }
     return this.outcome(record, false, 'commit-uncertain', {
       code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
@@ -1375,16 +1043,12 @@ export class ServerTransferService {
     })
   }
 
-  private async finishRecoveredCommit(record: TransferRecord): Promise<TransferRecord> {
-    if (!record.manifest) {
-      throw fail(TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN, 'manifest proof is missing')
-    }
-    const endpointRecord = await this.commitEndpointHandoff(record)
-    await this.deps.demoteSource({
-      transferId: record.transferId,
-      targetMachineId: record.targetMachineId,
-      publicUrl: record.publicUrl,
-    })
+  private async finishRecoveredCommit(
+    record: TransferRecord,
+    target: MoveTarget,
+  ): Promise<TransferRecord> {
+    const endpointRecord = await this.commitEndpointHandoff(record, target)
+    await this.demote(endpointRecord, target.retirement(endpointRecord))
     const committed = {
       ...endpointRecord,
       phase: 'switching' as const,
@@ -1395,12 +1059,9 @@ export class ServerTransferService {
     this.deps.afterJournalCommitted?.()
     const keyFileCleanup = await this.retireVaultKeyFile()
     this.persistAcknowledgementCleanup(
-      pendingCleanup(
-        await this.acknowledgePromotedWithinDeadline(record.manifest, record.targetMachineId),
-        keyFileCleanup,
-      ),
+      pendingCleanup(await this.acknowledgeWithinDeadline(target, committed), keyFileCleanup),
     )
-    this.deps.afterCommitted?.({ serverUrl: record.publicUrl })
+    this.afterCommitted(target.retirement(committed))
     return committed
   }
 
@@ -1415,7 +1076,8 @@ export class ServerTransferService {
       ok,
       transferId: record.transferId,
       state,
-      targetMachineId: record.targetMachineId,
+      ...(record.targetMachineId ? { targetMachineId: record.targetMachineId } : {}),
+      ...(record.hosted?.workspaceId ? { workspaceId: record.hosted.workspaceId } : {}),
       publicUrl: record.publicUrl,
       ...(error ? { error } : {}),
       ...(cleanup ? { cleanup } : {}),

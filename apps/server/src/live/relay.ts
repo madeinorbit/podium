@@ -3154,6 +3154,7 @@ export class SessionRegistry {
      */
     const installation = buildInstallation?.({
       store: this.store,
+      files: workspaceFiles,
       instanceId: options.instanceId,
       targetVersion: options.targetVersion,
       feedIdentity: async () => await feedPosition.identity(),

@@ -263,8 +263,9 @@ function makeService(
   })
 }
 
+const TARGET = asMachineId('target-1')
 const input = {
-  targetMachineId: asMachineId('target-1'),
+  target: { kind: 'machine' as const, machineId: TARGET },
   publicUrl: 'https://podium.example.com',
   bindHost: '0.0.0.0' as const,
   confirmation: SERVER_TRANSFER_CONFIRMATION,
@@ -759,7 +760,7 @@ describe('ServerTransferService vault key hand-over', () => {
     expect(demoteSource).not.toHaveBeenCalled()
     expect(fake.rpc.serverTransferAbort).toHaveBeenCalledWith(
       expect.objectContaining({ transferId: result.transferId }),
-      input.targetMachineId,
+      input.target.machineId,
     )
     expect(service.status()?.state).toBe('aborted')
     expect(() => assertWritableServerBoot(root)).not.toThrow()
@@ -806,7 +807,7 @@ describe('ServerTransferService vault key hand-over', () => {
     // The key was really in the request: the refusal, not an empty vault, kept it home.
     expect(fake.rpc.serverTransferPromote).toHaveBeenCalledWith(
       expect.objectContaining({ vaultDataKey: dataKey.toString('base64') }),
-      input.targetMachineId,
+      input.target.machineId,
     )
     expect(result).toMatchObject({
       ok: false,
@@ -818,7 +819,7 @@ describe('ServerTransferService vault key hand-over', () => {
     expect(demoteSource).not.toHaveBeenCalled()
     expect(fake.rpc.serverTransferAbort).toHaveBeenCalledWith(
       expect.objectContaining({ transferId: result.transferId }),
-      input.targetMachineId,
+      input.target.machineId,
     )
     expect(service.status()?.state).toBe('aborted')
     expect(() => assertWritableServerBoot(root)).not.toThrow()
@@ -826,8 +827,8 @@ describe('ServerTransferService vault key hand-over', () => {
 
     // The target's daemon comes back: nothing was parked for it.
     const got: ControlMessage[] = []
-    await machines.attach(input.targetMachineId, (m) => got.push(m), [])
-    await machines.flushQueued(input.targetMachineId)
+    await machines.attach(input.target.machineId, (m) => got.push(m), [])
+    await machines.flushQueued(input.target.machineId)
     expect(got.map((m) => m.type)).not.toContain('serverTransferPromoteRequest')
     expect(JSON.stringify(got)).not.toContain(dataKey.toString('base64'))
   })
@@ -899,7 +900,7 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
     const linked = new Set<MachineId>([M1, M2])
     let lost = false
     const handoff: ServerEndpointHandoff = {
-      registeredMachineIds: async () => [asMachineId('source-1'), input.targetMachineId, M1, M2],
+      registeredMachineIds: async () => [asMachineId('source-1'), input.target.machineId, M1, M2],
       linkedHereIds: () => [...linked],
       linkedHere: (machineId) => linked.has(machineId),
       probeCandidate: async () => {},
@@ -967,7 +968,7 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
           operationId: manifest.operationId,
           transferId: record.transferId,
           manifestDigest: manifest.digest,
-          targetMachineId: record.targetMachineId,
+          targetMachineId: TARGET,
           feedId: manifest.sourceFeedId,
           feedEpoch: manifest.sourceFeedEpoch,
           schemaVersion: manifest.schemaVersion,

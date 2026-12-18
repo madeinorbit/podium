@@ -230,6 +230,45 @@ export class TransferJournal {
     return next
   }
 
+  /** The outcome of a later attempt at an aborted move's target cleanup (`recover()`). */
+  recordAbortCleanup(cleanup: {
+    result: 'cleaned' | 'pending'
+    detail?: string
+  }): TransferJournalEntry {
+    const current = this.required()
+    if (current.state !== 'aborted') {
+      throw new Error(`cannot record abort cleanup from ${current.state}`)
+    }
+    const next = { ...current, cleanup, updatedAt: this.now().toISOString() }
+    writeAtomic(this.dir, next)
+    return next
+  }
+
+  /**
+   * Abort from `commit-uncertain`, which no other path may do. Only when the target PROVED it
+   * holds nothing of the move (a hosted import whose finish failed and was removed, POD-9041):
+   * the commit did not happen, so the source may serve again.
+   */
+  abortUncertainAbsent(
+    error: { code: string; message: string },
+    cleanup: { result: 'cleaned' | 'pending'; detail?: string },
+  ): TransferJournalEntry {
+    const current = this.required()
+    if (current.state !== 'commit-uncertain' && current.state !== 'committing') {
+      throw new Error(`cannot abort an absent commit from ${current.state}`)
+    }
+    const next = {
+      ...current,
+      state: 'aborted' as const,
+      error,
+      record: { ...current.record, phase: 'aborted' as const },
+      cleanup,
+      updatedAt: this.now().toISOString(),
+    }
+    writeAtomic(this.dir, next)
+    return next
+  }
+
   recordCleanup(cleanup: { result: 'pending'; detail: string }): TransferJournalEntry {
     const current = this.required()
     if (current.state !== 'committed') {
@@ -326,7 +365,7 @@ export function reconcileSafeServerTransferBoot(
     activeOperation.state !== 'canceled' &&
     activeOperation.id === entry.record.operationId &&
     details.transferId === entry.record.transferId &&
-    details.targetMachineId === entry.record.targetMachineId &&
+    (details.targetMachineId ?? undefined) === entry.record.targetMachineId &&
     details.publicUrl === entry.record.publicUrl &&
     details.port === entry.record.port &&
     details.manifestDigest === manifestDigest

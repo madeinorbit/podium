@@ -115,8 +115,12 @@ export const FLEET_TARGETS = {
   'machines.adopt': (input: unknown) => named((input as { id: MachineId }).id),
   'machines.revoke': (input: unknown) => named((input as { id: MachineId }).id),
   'machines.uninstall': (input: unknown) => named((input as { id: MachineId }).id),
+  // A move to a machine is that machine's to manage; a move to Podium Cloud names no machine,
+  // so the `admin` floor is its gate (POD-9041), and the effect checks `manage` on the host.
   'machines.moveServer': (input: unknown) =>
-    named((input as { targetMachineId: MachineId }).targetMachineId),
+    (input as { hosted?: unknown }).hosted !== undefined
+      ? ({ kind: 'none' } as FleetTarget)
+      : named((input as { targetMachineId: MachineId }).targetMachineId),
   // No machine exists yet, so there is no owner column that could admit anyone —
   // the `admin` floor is the only gate, exactly as POD-384's rationale says.
   'machines.pairingCode': () => ({ kind: 'none' }) as FleetTarget,

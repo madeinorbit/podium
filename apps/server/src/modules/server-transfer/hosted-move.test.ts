@@ -1,0 +1,686 @@
+/**
+ * A SERVER MOVE TO PODIUM CLOUD (POD-9041), against a fake hosted service that implements the
+ * import routes (POD-9040's contract: begin, parts, status, vault-key, finish, abort) and runs
+ * the real package import into a second database when the import is finished.
+ *
+ *   - FULL MOVE: the source's workspace arrives (every table's rows and digests equal), every
+ *     machine is told the hosted address and the hosted workspace, the source is retired with the
+ *     moved notice.
+ *   - A CRASH AT EVERY STEP of the journal's own step list (`SERVER_MOVE_STEPS`), then
+ *     `recover()`: before `finish` the move aborts (the source serves, the fake holds nothing);
+ *     after it the move ends moved.
+ *   - PREFLIGHT REFUSALS, each with a plain reason and no fence: the hosted address does not
+ *     answer, another schema level, a bad grant, a machine that cannot reach the hosted address,
+ *     a machine below the hosted wire version.
+ *   - SECRETS: neither the grant nor the vault key is in any file of the state directory after
+ *     the move and after each crash, nor in an outcome's error text.
+ */
+
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { blobKey } from '@podium/blob-store'
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { vaultCheckValue } from '@podium/runtime/vault-key'
+import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-handover'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SessionStore } from '../../store'
+import { exportWorkspace } from '../workspace-package/exporter'
+import {
+  buildSchemaLevel,
+  type PackageManifest,
+  vaultCheckContext,
+} from '../workspace-package/format'
+import { importPackage } from '../workspace-package/importer'
+import { MemoryPackage } from '../workspace-package/package-io'
+import { AUTOINC_REFERENCES, AUTOINC_TABLES, RESET_COLUMNS } from '../workspace-package/tables'
+import { type FetchLike, hostedImportClient } from './hosted-client'
+import { HostedMoveCredentials, type MoveSecretSealer } from './hosted-credentials'
+import { hostedTarget } from './hosted-target'
+import { TransferJournal } from './journal'
+import { ServerTransferService } from './service'
+import {
+  HOSTED_TRANSFER_CONFIRMATION,
+  SERVER_MOVE_STEPS,
+  type ServerEndpointHandoff,
+  type ServerEndpointLegResult,
+  type ServerEndpointProbe,
+  type ServerMoveStep,
+  type ServerTransferInput,
+} from './types'
+
+const ORIGIN = 'https://cloud.example.test'
+const GRANT = `pwi_${'g'.repeat(20)}${'0123456789abcdefghijklm'}`
+const WS = asWorkspaceId('ws_src')
+const SOURCE = asMachineId('source-1')
+const M1 = asMachineId('machine-1')
+const M2 = asMachineId('machine-2')
+const MOVER = 'user:mover'
+const PART = 4096
+
+let root: string
+const opened: SessionStore[] = []
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'podium-hosted-move-'))
+})
+
+afterEach(async () => {
+  for (const store of opened.splice(0).reverse()) await store.close().catch(() => undefined)
+  await rm(root, { recursive: true, force: true })
+})
+
+async function openStore(workspace: string): Promise<SessionStore> {
+  const store = await SessionStore.open(':memory:', undefined, {
+    changeCapture: 'whenLogAttaches',
+    workspace: asWorkspaceId(workspace),
+  })
+  opened.push(store)
+  return store
+}
+
+/** A source workspace with a sealed secret (so it has a vault key) and files over many parts. */
+async function source() {
+  const store = await openStore(WS)
+  await store.secrets.set('integrations.linearApiKey', 'lin_api_secret', '2026-12-01T00:00:00.000Z')
+  const files = new MemoryBlobStorage()
+  await files.forWorkspace(WS).put(
+    blobKey('transcripts/m1/s1.jsonl'),
+    new Uint8Array(PART * 4 + 9).map((_, i) => i % 251),
+  )
+  await files
+    .forWorkspace(WS)
+    .put(blobKey('artifacts/i1/a1/index.html'), new TextEncoder().encode('<p>a</p>'))
+  return { store, files }
+}
+
+const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
+
+/** A test install vault: AES-GCM under a key of its own, bound to the binding. */
+function testSealer(): MoveSecretSealer {
+  const key = randomBytes(32)
+  return {
+    state: () => 'ready',
+    seal: async (binding, plaintext) => {
+      const nonce = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', key, nonce)
+      cipher.setAAD(Buffer.from(JSON.stringify(binding)))
+      const ciphertext = Buffer.concat([
+        cipher.update(plaintext),
+        cipher.final(),
+        cipher.getAuthTag(),
+      ])
+      return { ciphertext, nonce, keyId: 'test-install-key' }
+    },
+    open: (binding, sealed) => {
+      const decipher = createDecipheriv('aes-256-gcm', key, sealed.nonce)
+      decipher.setAAD(Buffer.from(JSON.stringify(binding)))
+      decipher.setAuthTag(sealed.ciphertext.subarray(sealed.ciphertext.length - 16))
+      return Buffer.concat([
+        decipher.update(sealed.ciphertext.subarray(0, sealed.ciphertext.length - 16)),
+        decipher.final(),
+      ])
+    },
+  }
+}
+
+const ranges = (indexes: Iterable<number>): [number, number][] => {
+  const sorted = [...indexes].sort((a, b) => a - b)
+  const out: [number, number][] = []
+  for (const i of sorted) {
+    const last = out[out.length - 1]
+    if (last && last[1] === i - 1) last[1] = i
+    else out.push([i, i])
+  }
+  return out
+}
+
+/** THE FAKE HOSTED SERVICE: POD-9040's routes over memory, the real import at `finish`. */
+class FakeCloud {
+  state: 'waiting' | 'receiving' | 'importing' | 'finished' | 'failed' | 'aborting' = 'waiting'
+  grantKnown = true
+  manifestText: string | undefined
+  manifest: PackageManifest | undefined
+  readonly parts = new Map<number, Uint8Array>()
+  readonly handover = newHandoverKey()
+  vaultKey: Buffer | null = null
+  imported = false
+  mover: string | undefined
+  readonly calls: string[] = []
+
+  constructor(
+    private readonly target: { store: SessionStore; files: MemoryBlobStorage },
+    readonly options: {
+      down?: boolean
+      schemaLevel?: string
+      maxPackageBytes?: number
+      minDaemonWireVersion?: number
+      grant?: string
+    } = {},
+  ) {}
+
+  /** Nothing of the move is here: no part, no key, no imported workspace. */
+  get empty(): boolean {
+    return this.parts.size === 0 && this.vaultKey === null && !this.imported
+  }
+
+  private refuse(status: number, error: string, message: string, extra: object = {}) {
+    return Response.json({ error, message, ...extra }, { status })
+  }
+
+  private async runImport(): Promise<void> {
+    const pkg = new MemoryPackage()
+    pkg.manifest = new TextEncoder().encode(this.manifestText ?? '')
+    for (const [index, bytes] of this.parts) pkg.parts.set(index, bytes)
+    await importPackage({
+      database: this.target.store.database,
+      reader: pkg,
+      files: this.target.files.forWorkspace(WS),
+      vaultKey: this.vaultKey,
+    })
+    this.imported = true
+    this.state = 'finished'
+  }
+
+  readonly fetch: FetchLike = async (url, init) => {
+    if (this.options.down) throw new TypeError('fetch failed')
+    const { pathname } = new URL(url)
+    const method = init.method ?? 'GET'
+    if (pathname === '/version') return Response.json({ version: 'test' })
+    const route = pathname.replace('/import/v1', '')
+    this.calls.push(`${method} ${route}`)
+    const bearer = new Headers(init.headers).get('authorization')
+    if (bearer !== `Bearer ${this.options.grant ?? GRANT}` || !this.grantKnown) {
+      return this.refuse(401, 'grant-invalid', 'The import grant is not known here.')
+    }
+    if (this.state === 'importing') await this.runImport()
+    if (route === '/status') {
+      const held =
+        this.state === 'finished'
+          ? (this.manifest?.parts.map((p) => p.index) ?? [])
+          : [...this.parts.keys()]
+      return Response.json({
+        state: this.state,
+        held: ranges(held),
+        missing:
+          this.manifest && this.state !== 'finished'
+            ? this.manifest.parts.length - this.parts.size
+            : 0,
+        vaultKeyHeld: this.state === 'finished' || this.vaultKey !== null,
+        schemaLevel: this.options.schemaLevel ?? buildSchemaLevel(),
+        maxPackageBytes: this.options.maxPackageBytes ?? 1024 ** 3,
+        minDaemonWireVersion: this.options.minDaemonWireVersion ?? DAEMON_WIRE_VERSION,
+      })
+    }
+    if (this.state === 'finished') {
+      return this.refuse(409, 'grant-used', 'The workspace has been imported.', {
+        state: 'finished',
+      })
+    }
+    const body = init.body
+    if (route === '/begin') {
+      const parsed = JSON.parse(String(body)) as { manifest: string; figures: object }
+      if (this.manifestText !== undefined && this.manifestText !== parsed.manifest) {
+        return this.refuse(409, 'another-package', 'Another package was begun with this grant.')
+      }
+      const manifest = JSON.parse(parsed.manifest) as PackageManifest
+      if (manifest.schemaLevel !== (this.options.schemaLevel ?? buildSchemaLevel())) {
+        return this.refuse(422, 'schema-level', 'Another schema level.')
+      }
+      this.manifestText = parsed.manifest
+      this.manifest = manifest
+      this.state = 'receiving'
+      return Response.json({
+        workspaceId: WS,
+        slug: 'acme',
+        packageDigest: sha256(parsed.manifest),
+        parts: { count: manifest.parts.length, maxBytes: 16 * 1024 * 1024 },
+        held: ranges(this.parts.keys()),
+        vaultKeyHeld: this.vaultKey !== null,
+        handoverKey: {
+          algorithm: 'X25519-HKDF-SHA256-A256GCM',
+          publicKey: this.handover.publicKey,
+        },
+        rate: { partsPerMinute: 600 },
+      })
+    }
+    if (route.startsWith('/parts/')) {
+      const index = Number(route.slice('/parts/'.length))
+      const entry = this.manifest?.parts.find((p) => p.index === index)
+      if (!entry) return this.refuse(404, 'no-part', 'No such part.')
+      const bytes = new Uint8Array(await new Response(body as BodyInit).arrayBuffer())
+      if (bytes.byteLength !== entry.bytes || sha256(bytes) !== entry.sha256) {
+        return this.refuse(422, 'part-digest', 'The part does not match the manifest.')
+      }
+      this.parts.set(index, bytes)
+      return Response.json({ index, held: true })
+    }
+    if (route === '/vault-key') {
+      const sealed = JSON.parse(String(body))
+      const manifest = this.manifest
+      if (!manifest?.vaultCheck || this.manifestText === undefined) {
+        return this.refuse(409, 'no-vault', 'No vault.')
+      }
+      const key = openVaultKeyHandover(this.handover.privateKey, sealed, {
+        workspaceId: WS,
+        packageDigest: sha256(this.manifestText),
+      })
+      if (vaultCheckValue(key, vaultCheckContext(manifest.packageId)) !== manifest.vaultCheck) {
+        return this.refuse(422, 'vault-key', 'Not the workspace key.')
+      }
+      this.vaultKey = key
+      return Response.json({ held: true })
+    }
+    if (route === '/finish') {
+      const missing = (this.manifest?.parts.length ?? 1) - this.parts.size
+      if (missing > 0 || (this.manifest?.vaultCheck && !this.vaultKey)) {
+        return this.refuse(409, 'incomplete', 'Parts or the vault key are missing.')
+      }
+      this.mover = (JSON.parse(String(body)) as { moverMemberId: string }).moverMemberId
+      this.state = 'importing'
+      return Response.json({ state: 'importing' }, { status: 202 })
+    }
+    if (route === '/abort') {
+      this.state = 'aborting'
+      this.grantKnown = false
+      this.parts.clear()
+      this.vaultKey = null
+      return Response.json({ state: 'aborting' }, { status: 202 })
+    }
+    return this.refuse(404, 'not-found', 'No such route.')
+  }
+}
+
+/** Two machines besides the source; each records what it was told. */
+function fleet(options: { unreachable?: MachineId; wireVersion?: number } = {}) {
+  const probes: ServerEndpointProbe[] = []
+  const commits: { machineId: MachineId; publicUrl: string; workspaceId?: string }[] = []
+  const linked = new Set<MachineId>([M1, M2])
+  const handoff: ServerEndpointHandoff = {
+    registeredMachineIds: async () => [SOURCE, M1, M2],
+    linkedHereIds: () => [...linked],
+    linkedHere: (machineId) => linked.has(machineId),
+    probeCandidate: async () => {},
+    probeMachine: vi.fn(
+      async (
+        request: ServerEndpointProbe,
+        machineId: MachineId,
+      ): Promise<ServerEndpointLegResult> => {
+        probes.push(request)
+        if (machineId === options.unreachable) {
+          return {
+            ok: false as const,
+            answer: 'refused' as const,
+            error: 'Podium Cloud did not answer from here',
+          }
+        }
+        const version = options.wireVersion ?? DAEMON_WIRE_VERSION
+        if (request.minDaemonWireVersion !== undefined && version < request.minDaemonWireVersion) {
+          return {
+            ok: false as const,
+            answer: 'refused' as const,
+            error: `this machine's Podium speaks daemon wire version ${version}; the new server needs ${request.minDaemonWireVersion} or later. Update this machine first.`,
+          }
+        }
+        return { ok: true as const }
+      },
+    ),
+    commitMachine: vi.fn(async (request, machineId: MachineId) => {
+      commits.push({
+        machineId,
+        publicUrl: request.publicUrl,
+        ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
+      })
+      linked.delete(machineId)
+      return { ok: true as const }
+    }),
+    resumeMachine: vi.fn(async () => ({ ok: true as const })),
+    prepareClientRelocations: async () => {},
+    cancelClientRelocations: async () => {},
+    relocateClients: vi.fn(),
+  }
+  return { handoff, probes, commits }
+}
+
+interface Rig {
+  cloud: FakeCloud
+  source: Awaited<ReturnType<typeof source>>
+  target: { store: SessionStore; files: MemoryBlobStorage }
+  fleet: ReturnType<typeof fleet>
+  credentials: HostedMoveCredentials
+  grantSha256: string
+  service(): ServerTransferService
+  demoteSource: ReturnType<typeof vi.fn>
+  fence: ReturnType<typeof vi.fn>
+  releaseFence: ReturnType<typeof vi.fn>
+  input: ServerTransferInput
+}
+
+async function rig(
+  cloudOptions: ConstructorParameters<typeof FakeCloud>[1] = {},
+  fleetOptions: Parameters<typeof fleet>[0] = {},
+): Promise<Rig> {
+  const src = await source()
+  const target = { store: await openStore('ws_boot'), files: new MemoryBlobStorage() }
+  const cloud = new FakeCloud(target, cloudOptions)
+  const machines = fleet(fleetOptions)
+  const credentials = new HostedMoveCredentials(join(root, '.server-transfer'), testSealer())
+  const grantSha256 = await credentials.holdGrant(GRANT)
+  const demoteSource = vi.fn()
+  const fence = vi.fn(async () => await src.store.beginTransferFence())
+  const releaseFence = vi.fn(async () => await src.store.endTransferFence())
+  let counter = 0
+  const service = () =>
+    new ServerTransferService({
+      stateRoot: root,
+      sourceInstanceId: 'instance-1',
+      hostMachine: { id: SOURCE },
+      sourceFeedIdentity: () => ({ feedId: 'feed-1', feedEpoch: 'epoch-1' }),
+      sourceApplicationVersion: 'test',
+      sourceSchemaVersion: async () => 'schema-1',
+      sourceWireSchemaDigest: 'wire-1',
+      rpc: {} as never,
+      targetState: () => ({ exists: false, online: false, capable: false, linkedHere: false }),
+      targetStateResolver: async () => () => ({
+        exists: false,
+        online: false,
+        capable: false,
+        linkedHere: false,
+      }),
+      localPromotedTransfer: () => undefined,
+      sourceHealthy: async () => {},
+      checkpoint: async () => {},
+      fence,
+      releaseFence,
+      demoteSource,
+      endpointHandoff: machines.handoff,
+      acknowledgementTimeoutMs: 1_000,
+      uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
+      hostedTarget: (input) =>
+        hostedTarget(
+          {
+            stateRoot: root,
+            credentials,
+            client: (origin) => hostedImportClient(origin, cloud.fetch),
+            sourceHealthy: async () => {},
+            schemaLevel: () => buildSchemaLevel(),
+            estimateBytes: async () => 64 * 1024,
+            figures: async () => ({ members: 1, machines: 3 }),
+            exportPackage: async (writer) =>
+              await exportWorkspace({
+                database: src.store.database,
+                workspaceId: WS,
+                files: src.files.forWorkspace(WS),
+                vault: src.store.vault,
+                writer,
+                partBytes: PART,
+              }),
+            vaultDataKey: () => src.store.vault.exportDataKey(),
+            sleep: async () => {},
+            finishPollMs: 0,
+          },
+          input,
+        ),
+    })
+  return {
+    cloud,
+    source: src,
+    target,
+    fleet: machines,
+    credentials,
+    grantSha256,
+    service,
+    demoteSource,
+    fence,
+    releaseFence,
+    input: {
+      target: { kind: 'hosted', origin: ORIGIN, grantSha256, moverMemberId: MOVER },
+      confirmation: HOSTED_TRANSFER_CONFIRMATION,
+    },
+  }
+}
+
+const allow = { reauthorize: vi.fn(async () => {}) }
+
+/** Every file under the state directory, as text and bytes. */
+async function stateFiles(dir: string): Promise<{ path: string; bytes: Buffer }[]> {
+  const out: { path: string; bytes: Buffer }[] = []
+  for (const entry of await readdir(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath ?? (entry as { path?: string }).path ?? dir, entry.name)
+    out.push({ path, bytes: await readFile(path) })
+  }
+  return out
+}
+
+/** Neither the grant nor the vault key, in any spelling, in any state file. */
+async function expectNoSecretsIn(dir: string, vaultKey: Buffer | null): Promise<void> {
+  const needles: Buffer[] = [Buffer.from(GRANT)]
+  if (vaultKey) {
+    needles.push(vaultKey)
+    for (const encoding of ['hex', 'base64', 'base64url'] as const) {
+      needles.push(Buffer.from(vaultKey.toString(encoding)))
+    }
+  }
+  const found: string[] = []
+  for (const file of await stateFiles(dir)) {
+    for (const needle of needles) if (file.bytes.includes(needle)) found.push(file.path)
+  }
+  expect(found).toEqual([])
+}
+
+const CHANGED = new Set<string>([
+  ...AUTOINC_TABLES,
+  ...AUTOINC_REFERENCES.map((ref) => ref.table),
+  ...Object.keys(RESET_COLUMNS),
+])
+
+/** The hosted copy holds what the source held: every table's rows, and digests where unchanged. */
+async function expectArrived(r: Rig): Promise<void> {
+  expect(r.cloud.imported).toBe(true)
+  // The imported workspace opens (its vault with the handed-over key), then is held still to
+  // be read again, as the package's own round trip does.
+  const workspace = await r.target.store.database.workspace(WS)
+  expect(await workspace.secrets.get('integrations.linearApiKey')).toBe('lin_api_secret')
+  await r.target.store.database.workspaceLifecycle.suspend(WS, {
+    kind: 'billing',
+    level: 'suspended',
+    reason: 'compare',
+    by: 'test',
+  })
+  const again = await exportWorkspace({
+    database: r.target.store.database,
+    workspaceId: WS,
+    vault: workspace.vault,
+    files: r.target.files.forWorkspace(WS),
+    writer: new MemoryPackage(),
+    partBytes: PART,
+  })
+  const sent = JSON.parse(r.cloud.manifestText ?? '{}') as PackageManifest
+  const byName = new Map(again.manifest.tables.map((table) => [table.name, table]))
+  const differing = sent.tables.flatMap((table) => {
+    const got = byName.get(table.name)
+    if (got?.rows !== table.rows) return [`${table.name}: ${got?.rows} of ${table.rows}`]
+    if (!CHANGED.has(table.name) && got.digest !== table.digest) return [`${table.name}: digest`]
+    return []
+  })
+  expect(differing).toEqual([])
+  expect(again.manifest.files).toEqual(sent.files)
+}
+
+function expectMoved(r: Rig): void {
+  const entry = new TransferJournal(join(root, '.server-transfer')).read()
+  expect(entry?.state).toBe('committed')
+  // Every machine but the source was told the hosted address and the hosted workspace.
+  expect(r.fleet.commits.map((c) => c.machineId).sort()).toEqual([M1, M2])
+  for (const commit of r.fleet.commits) {
+    expect(commit).toMatchObject({ publicUrl: ORIGIN, workspaceId: WS })
+  }
+  // The source's own daemon goes to the hosted workspace, and its old address says so.
+  expect(r.demoteSource).toHaveBeenCalledWith(
+    expect.objectContaining({ publicUrl: ORIGIN, workspaceId: WS, movedNotice: true }),
+  )
+  expect(r.cloud.mover).toBe(MOVER)
+  // The move ended: the grant is no longer held.
+  expect(r.credentials.holdsGrant(r.grantSha256)).toBe(false)
+}
+
+function expectAborted(r: Rig, options: { grantKept: boolean }): void {
+  const entry = new TransferJournal(join(root, '.server-transfer')).read()
+  expect(entry?.state).toBe('aborted')
+  // The source serves: its fence is down, it was never demoted.
+  expect(r.source.store.database.transferFenceActive).toBe(false)
+  expect(r.demoteSource).not.toHaveBeenCalled()
+  // The hosted side holds nothing of the move.
+  expect(r.cloud.empty).toBe(true)
+  expect(r.credentials.holdsGrant(r.grantSha256)).toBe(options.grantKept)
+}
+
+describe('server move to Podium Cloud', () => {
+  it('moves the workspace, every machine and the source to the hosted workspace', async () => {
+    const r = await rig()
+    const vaultKey = r.source.store.vault.exportDataKey()
+    expect(vaultKey).not.toBeNull()
+
+    const outcome = await r.service().transfer(r.input, allow, { operationId: 'op-1' })
+
+    expect(outcome).toMatchObject({ ok: true, state: 'committed', workspaceId: WS })
+    expectMoved(r)
+    await expectArrived(r)
+    // The package went up in parts; the vault key was handed over sealed and opened there.
+    expect(r.cloud.calls.filter((call) => call.startsWith('PUT /parts/')).length).toBeGreaterThan(2)
+    expect(r.cloud.calls).toContain('POST /vault-key')
+    // Machines were probed before the fence without a workspace, at the commit with it.
+    expect(r.fleet.probes[0]?.workspaceId).toBeUndefined()
+    expect(r.fleet.probes.at(-1)?.workspaceId).toBe(WS)
+    expect(r.fleet.probes.every((p) => p.minDaemonWireVersion === DAEMON_WIRE_VERSION)).toBe(true)
+    await expectNoSecretsIn(root, vaultKey)
+    expect(JSON.stringify(outcome)).not.toContain(GRANT)
+  })
+
+  const before: readonly ServerMoveStep[] = [
+    'open',
+    'stage',
+    'validate',
+    'probe',
+    'fence',
+    'final-stage',
+    'final-validate',
+    'promote',
+  ]
+  // The step list is the journal's own: a step added there and not here fails this line.
+  expect([...before, 'endpoint-commit', 'retire']).toEqual([...SERVER_MOVE_STEPS])
+
+  for (const step of SERVER_MOVE_STEPS) {
+    it(`a crash at step ${step}, then recovery, ends ${before.includes(step) ? 'aborted' : 'moved'}`, async () => {
+      const r = await rig()
+      const vaultKey = r.source.store.vault.exportDataKey()
+      // The process dies at the step: nothing after it runs, nothing is cleaned. Its open
+      // files close, as the system closes a dead process's files; the lock file stays.
+      const dying = r.service()
+      void dying.transfer(r.input, allow, {
+        operationId: 'op-1',
+        crash: async (point) => {
+          if (point !== `step:${step}`) return
+          const lock = (dying as unknown as { lock: { handle?: { close(): Promise<void> } } }).lock
+          await lock.handle?.close()
+          lock.handle = undefined
+          await new Promise<void>(() => {})
+        },
+      })
+      await vi.waitFor(
+        () =>
+          expect(new TransferJournal(join(root, '.server-transfer')).read()?.record.step).toBe(
+            step,
+          ),
+        { timeout: 20_000 },
+      )
+      await expectNoSecretsIn(root, vaultKey)
+
+      // A new process over the same state directory.
+      const recovered = await r.service().recover()
+
+      if (before.includes(step)) {
+        expect(recovered).toEqual({ outcome: 'resolved-aborted' })
+        // Before `begin` nothing was at the hosted side, and the grant stays for another try.
+        const begun = ['final-stage', 'final-validate', 'promote'].includes(step)
+        expectAborted(r, { grantKept: !begun })
+      } else {
+        expect(recovered).toEqual({ outcome: 'resolved-committed' })
+        expectMoved(r)
+        await expectArrived(r)
+      }
+      await expectNoSecretsIn(root, vaultKey)
+    }, 60_000)
+  }
+
+  describe('preflight refuses with a plain reason, and nothing is fenced', () => {
+    it('when Podium Cloud does not answer', async () => {
+      const r = await rig({ down: true })
+      await expect(r.service().transfer(r.input, allow)).rejects.toMatchObject({
+        code: 'target-unreachable',
+        message: expect.stringContaining('did not answer'),
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      expect(r.cloud.empty).toBe(true)
+    })
+
+    it('when Podium Cloud reads another schema level', async () => {
+      const r = await rig({ schemaLevel: 'another-level' })
+      await expect(r.service().transfer(r.input, allow)).rejects.toMatchObject({
+        code: 'schema-level',
+        message: expect.stringContaining('update this server first'),
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+    })
+
+    it('when the grant is not good', async () => {
+      const r = await rig({ grant: 'pwi_another_grant_entirely_000000000000000' })
+      const refused = r.service().transfer(r.input, allow)
+      await expect(refused).rejects.toMatchObject({ code: 'grant-refused' })
+      await expect(refused).rejects.not.toMatchObject({ message: expect.stringContaining(GRANT) })
+      expect(r.fence).not.toHaveBeenCalled()
+    })
+
+    it('when a machine cannot reach Podium Cloud', async () => {
+      const r = await rig({}, { unreachable: M2 })
+      const outcome = await r.service().transfer(r.input, allow)
+      expect(outcome).toMatchObject({
+        ok: false,
+        state: 'aborted',
+        error: { code: 'target-unreachable', message: expect.stringContaining(M2) },
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      expectAborted(r, { grantKept: true })
+    })
+
+    it('when a machine is below the hosted daemon wire version', async () => {
+      const r = await rig({ minDaemonWireVersion: DAEMON_WIRE_VERSION + 1 })
+      const outcome = await r.service().transfer(r.input, allow)
+      expect(outcome).toMatchObject({
+        ok: false,
+        state: 'aborted',
+        error: { message: expect.stringContaining('Update this machine first') },
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      expectAborted(r, { grantKept: true })
+    })
+  })
+
+  it('aborts at the hosted side when the import fails after finish, and the source serves', async () => {
+    const r = await rig()
+    // The hosted import job fails (another mover would be needed): the move is refused.
+    const runImport = vi
+      .spyOn(r.cloud as unknown as { runImport(): Promise<void> }, 'runImport')
+      .mockImplementation(async () => {
+        r.cloud.state = 'failed'
+      })
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(runImport).toHaveBeenCalled()
+    expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
+    expectAborted(r, { grantKept: false })
+  })
+})

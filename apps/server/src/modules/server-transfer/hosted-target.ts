@@ -1,0 +1,468 @@
+/**
+ * THE HOSTED TARGET (POD-9041): a server move to Podium Cloud, through the hosted import routes
+ * (POD-9040; `@podium/protocol` workspace-import.ts). The import grant is the bearer of every
+ * route; this server holds it sealed (`hosted-credentials.ts`) until the move ends.
+ *
+ *   preflight/open  before the fence: the hosted address answers, the grant is good and unused,
+ *                   and, where the hosted `status` names them, its schema level, its largest
+ *                   package and its oldest daemon. A refusal leaves the source serving.
+ *   (probe)         the driver has every machine reach the hosted address and check its own
+ *                   wire version.
+ *   final-stage     under the fence: the workspace package is exported to the state directory,
+ *                   `begin` sends its manifest and answers the hosted workspace and its handover
+ *                   key, and every part the hosted side does not hold goes up, resumable from
+ *                   what it answers it holds.
+ *   final-validate  the vault's data key, sealed to the handover key, goes up; `status` must
+ *                   show every part and the key held.
+ *   promote         `finish` with the mover; `status` is polled until `finished` (the commit) or
+ *                   `failed` (refused: the hosted side keeps nothing once aborted).
+ *   retire          the source's daemon dials the hosted address with the hosted workspace, and
+ *                   the old web address answers "This workspace moved to …".
+ *
+ * Abort before `finish`: the hosted `abort`, after which the grant is spent. After `finish`
+ * there is no abort. Before `begin` nothing is at the hosted side and the grant is kept, so the
+ * move can be tried again with it.
+ */
+
+import { join } from 'node:path'
+import { WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
+import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
+import { DirectoryPackage } from '../workspace-package/directory'
+import type { PackageManifest } from '../workspace-package/format'
+import type { PackageWriter } from '../workspace-package/package-io'
+import { transferFailure as fail, ServerTransferError } from './errors'
+import { type HostedImportClient, HostedRefusal, type HostedStatus } from './hosted-client'
+import type { HostedMoveCredentials } from './hosted-credentials'
+import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
+import {
+  type HostedTargetRecord,
+  type ServerMoveStep,
+  TRANSFER_FAILURE_CODES,
+  type TransferRecord,
+} from './types'
+
+const FINISH_POLL_MS = 2_000
+/** The import job of the largest workspace measured runs well inside this (POD-9039). */
+const FINISH_TIMEOUT_MS = 6 * 60 * 60_000
+const PART_ATTEMPTS = 5
+
+/** The steps from which the hosted side may hold something of the move: `begin` and after. */
+const BEGUN_STEPS: ReadonlySet<ServerMoveStep> = new Set([
+  'final-stage',
+  'final-validate',
+  'promote',
+  'endpoint-commit',
+  'retire',
+])
+
+/** What the hosted target needs from the source server. */
+export interface HostedTargetDeps {
+  stateRoot: string
+  credentials: HostedMoveCredentials
+  client(origin: string): HostedImportClient
+  sourceHealthy(): Promise<void>
+  /** This build's package schema level (`buildSchemaLevel`). */
+  schemaLevel(): string
+  /** The workspace's size in bytes, before the export. */
+  estimateBytes(): Promise<number>
+  /** The workspace's active members and unrevoked machines: the plan's figures. */
+  figures(): Promise<{ members: number; machines: number }>
+  /** Export the fenced workspace into `writer` (`exportWorkspace`). */
+  exportPackage(writer: PackageWriter): Promise<{ manifest: PackageManifest; digest: string }>
+  /** The workspace vault's data key, or null when it has none. The caller wipes it. */
+  vaultDataKey(): Buffer | null
+  sleep?: (ms: number) => Promise<void>
+  finishPollMs?: number
+  finishTimeoutMs?: number
+}
+
+export interface HostedTargetInput {
+  origin: string
+  grantSha256: string
+  /** The member who moves the workspace: they become its owner there. */
+  moverMemberId: string
+}
+
+export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): MoveTarget {
+  const { origin, grantSha256, moverMemberId } = input
+  const client = deps.client(origin)
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const grant = () => deps.credentials.grant(grantSha256)
+
+  const hostedOf = (record: TransferRecord): HostedTargetRecord => {
+    if (!record.hosted) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the move is not hosted')
+    return record.hosted
+  }
+  const updateHosted = (run: MoveRun, patch: Partial<HostedTargetRecord>): TransferRecord =>
+    run.update({ hosted: { ...hostedOf(run.record()), ...patch } })
+
+  /** The hosted facts a move needs before the fence, or the plain reason it cannot go. */
+  const checkStatus = async (status: HostedStatus): Promise<void> => {
+    if (status.state !== 'waiting' && status.state !== 'receiving') {
+      throw fail(
+        TRANSFER_FAILURE_CODES.GRANT_REFUSED,
+        `the import grant is ${status.state} at Podium Cloud; ask the owner for a new grant`,
+      )
+    }
+    const level = deps.schemaLevel()
+    if (status.schemaLevel !== undefined && status.schemaLevel !== level) {
+      throw fail(
+        TRANSFER_FAILURE_CODES.SCHEMA_LEVEL,
+        `Podium Cloud reads workspace packages of schema level ${status.schemaLevel} and this server writes ${level}; update this server first`,
+      )
+    }
+    if (status.maxPackageBytes !== undefined) {
+      const bytes = await deps.estimateBytes()
+      if (bytes > status.maxPackageBytes) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.TARGET_TOO_SMALL,
+          `the workspace is about ${bytes} bytes; Podium Cloud takes at most ${status.maxPackageBytes}`,
+        )
+      }
+    }
+  }
+
+  /** The grant's state at the hosted side, with a used grant refused in plain words. */
+  const statusOrRefusal = async (): Promise<HostedStatus> => {
+    try {
+      return await client.status(grant())
+    } catch (error) {
+      if (error instanceof HostedRefusal && error.finished) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.GRANT_REFUSED,
+          'this import grant was already used: Podium Cloud imported a workspace with it',
+        )
+      }
+      throw error
+    }
+  }
+
+  const sendParts = async (run: MoveRun, held: ReadonlySet<number>): Promise<void> => {
+    const pkg = hostedOf(run.record()).package
+    if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
+    const reader = new DirectoryPackage(pkg.dir)
+    const manifest = await readManifestOf(reader)
+    let sent = manifest.parts
+      .filter((part) => held.has(part.index))
+      .reduce((sum, part) => sum + part.bytes, 0)
+    run.progress(sent, pkg.bytes)
+    for (const part of manifest.parts) {
+      if (held.has(part.index)) continue
+      const bytes = await reader.readPart(part.index)
+      if (!bytes) {
+        throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, `package part ${part.index} is missing`)
+      }
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await client.putPart(grant(), part.index, bytes)
+          break
+        } catch (error) {
+          if (error instanceof HostedRefusal && error.refusal === 'rate-limited') {
+            await sleep(Math.max(1, error.retryAfterSeconds ?? 5) * 1_000)
+            continue
+          }
+          // A refusal is an answer. Only a lost request is tried again, after asking what the
+          // hosted side holds.
+          if (error instanceof HostedRefusal || attempt >= PART_ATTEMPTS) throw error
+          const status = await client.status(grant()).catch(() => undefined)
+          if (status && heldSet(status.held).has(part.index)) break
+          await sleep(Math.min(30_000, 1_000 * 2 ** attempt))
+        }
+      }
+      sent += part.bytes
+      run.progress(sent, pkg.bytes)
+    }
+  }
+
+  const finishUntilDone = async (): Promise<PromoteOutcome> => {
+    const deadline = Date.now() + (deps.finishTimeoutMs ?? FINISH_TIMEOUT_MS)
+    try {
+      await client.finish(grant(), moverMemberId)
+    } catch (error) {
+      if (error instanceof HostedRefusal && error.finished) return { kind: 'promoted' }
+      if (error instanceof HostedRefusal) {
+        // Refused before the import job began: nothing of it is the workspace yet.
+        return { kind: 'not-begun', code: error.code, message: error.message }
+      }
+      throw error
+    }
+    for (;;) {
+      let status: HostedStatus
+      try {
+        status = await client.status(grant())
+      } catch (error) {
+        if (error instanceof HostedRefusal && error.finished) return { kind: 'promoted' }
+        throw error
+      }
+      if (status.state === 'finished') return { kind: 'promoted' }
+      if (status.state === 'failed') {
+        return {
+          kind: 'not-begun',
+          code: TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+          message: `Podium Cloud could not import the workspace: ${
+            status.failure?.message ?? 'no reason given'
+          }`,
+        }
+      }
+      if (status.state === 'aborting' || status.state === 'aborted') {
+        return {
+          kind: 'not-begun',
+          code: TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+          message: 'Podium Cloud aborted the import',
+        }
+      }
+      if (Date.now() > deadline) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+          'Podium Cloud is still importing the workspace; check the move again later',
+        )
+      }
+      await sleep(deps.finishPollMs ?? FINISH_POLL_MS)
+    }
+  }
+
+  return {
+    handoffExcludes: undefined,
+
+    sameAs: (record) =>
+      record.hosted?.origin === origin && record.hosted.grantSha256 === grantSha256,
+
+    async preflight() {
+      await deps.sourceHealthy()
+      if (!deps.credentials.holdsGrant(grantSha256)) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.GRANT_REFUSED,
+          'the import grant for this move is not held here; paste it again',
+        )
+      }
+      await client.reachable()
+      await checkStatus(await statusOrRefusal())
+    },
+
+    initialRecord: () => {
+      const url = new URL(origin)
+      return {
+        hosted: { kind: 'hosted', origin, grantSha256, moverMemberId },
+        publicUrl: origin,
+        // A hosted target binds nothing here; the journal's shape keeps the fields.
+        bindHost: '127.0.0.1',
+        port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+      }
+    },
+
+    async assertReady() {},
+
+    async open(run) {
+      const status = await statusOrRefusal()
+      await checkStatus(status)
+      updateHosted(run, {
+        ...(status.schemaLevel !== undefined ? { schemaLevel: status.schemaLevel } : {}),
+        ...(status.maxPackageBytes !== undefined
+          ? { maxPackageBytes: status.maxPackageBytes }
+          : {}),
+        ...(status.minDaemonWireVersion !== undefined
+          ? { minDaemonWireVersion: status.minDaemonWireVersion }
+          : {}),
+      })
+    },
+
+    async stage() {},
+    async validate() {},
+
+    endpoint: (record) => {
+      const hosted = hostedOf(record)
+      return {
+        publicUrl: origin,
+        ...(hosted.workspaceId ? { workspaceId: hosted.workspaceId } : {}),
+        ...(hosted.minDaemonWireVersion !== undefined
+          ? { minDaemonWireVersion: hosted.minDaemonWireVersion }
+          : {}),
+      }
+    },
+
+    async finalStage(run) {
+      if (!hostedOf(run.record()).package) {
+        const dir = join(
+          deps.stateRoot,
+          '.server-transfer',
+          'snapshots',
+          run.record().operationId,
+          'package',
+        )
+        const exported = await deps.exportPackage(new DirectoryPackage(dir))
+        const bytes = exported.manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
+        const rows = exported.manifest.tables.reduce((sum, table) => sum + table.rows, 0)
+        const max = hostedOf(run.record()).maxPackageBytes
+        if (max !== undefined && bytes > max) {
+          throw fail(
+            TRANSFER_FAILURE_CODES.TARGET_TOO_SMALL,
+            `the workspace is ${bytes} bytes; Podium Cloud takes at most ${max}`,
+          )
+        }
+        updateHosted(run, {
+          package: {
+            dir,
+            manifestSha256: exported.digest,
+            packageId: exported.manifest.packageId,
+            parts: exported.manifest.parts.length,
+            bytes,
+            rows,
+            vault: exported.manifest.vaultCheck !== null,
+          },
+        })
+        run.update({ totalBytes: bytes, bytesCopied: 0 })
+      }
+      const pkg = hostedOf(run.record()).package
+      if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
+      const manifestBytes = await new DirectoryPackage(pkg.dir).readManifest()
+      if (!manifestBytes) {
+        throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'the package has no manifest')
+      }
+      const begun = await client.begin(grant(), {
+        manifest: Buffer.from(manifestBytes).toString('utf8'),
+        figures: await deps.figures(),
+      })
+      if (begun.packageDigest !== pkg.manifestSha256) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+          'Podium Cloud began another package than the one this server exported',
+        )
+      }
+      if (begun.handoverKey.algorithm !== WORKSPACE_IMPORT_HANDOVER_ALGORITHM) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+          `Podium Cloud asks for a vault key sealed with ${begun.handoverKey.algorithm}, which this server does not write`,
+        )
+      }
+      updateHosted(run, {
+        workspaceId: begun.workspaceId,
+        slug: begun.slug,
+        handoverKey: begun.handoverKey.publicKey,
+      })
+      await sendParts(run, heldSet(begun.held))
+    },
+
+    async finalValidate(run) {
+      const hosted = hostedOf(run.record())
+      const pkg = hosted.package
+      if (!pkg || !hosted.workspaceId || !hosted.handoverKey) {
+        throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the hosted import was not begun')
+      }
+      if (pkg.vault) {
+        const key = deps.vaultDataKey()
+        if (!key) {
+          throw fail(
+            TRANSFER_FAILURE_CODES.VAULT_CHECK_FAILED,
+            "this server's workspace vault is not open, so its key cannot be handed over",
+          )
+        }
+        try {
+          const sealed = sealVaultKeyHandover(hosted.handoverKey, key, {
+            workspaceId: hosted.workspaceId,
+            packageDigest: pkg.manifestSha256,
+          })
+          await client.vaultKey(grant(), sealed)
+        } finally {
+          key.fill(0)
+        }
+      }
+      const status = await client.status(grant())
+      if (status.missing > 0) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.TARGET_PROOF_MISSING,
+          `Podium Cloud is missing ${status.missing} of ${pkg.parts} parts of this package`,
+        )
+      }
+      if (pkg.vault && !status.vaultKeyHeld) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.TARGET_PROOF_MISSING,
+          'Podium Cloud does not show the vault key held',
+        )
+      }
+      run.update({ targetProof: true, phase: 'switching' })
+    },
+
+    promote: () => finishUntilDone(),
+
+    async inspect(): Promise<InspectOutcome> {
+      if (!deps.credentials.holdsGrant(grantSha256)) return { kind: 'uncertain' }
+      try {
+        const status = await client.status(grant())
+        if (status.state === 'finished') return { kind: 'promoted' }
+        if (
+          status.state === 'failed' ||
+          status.state === 'aborting' ||
+          status.state === 'aborted'
+        ) {
+          return { kind: 'absent' }
+        }
+        if (status.state === 'importing') return { kind: 'replayable' }
+        if (status.state === 'receiving' && status.missing === 0) return { kind: 'replayable' }
+        return { kind: 'uncertain' }
+      } catch (error) {
+        if (error instanceof HostedRefusal && error.finished) return { kind: 'promoted' }
+        if (error instanceof HostedRefusal && error.grantGone) return { kind: 'absent' }
+        return { kind: 'uncertain' }
+      }
+    },
+
+    async acknowledge() {
+      deps.credentials.dropGrant(grantSha256)
+      return undefined
+    },
+
+    async abort(record) {
+      const hosted = hostedOf(record)
+      const begun =
+        hosted.workspaceId !== undefined ||
+        (record.step !== undefined && BEGUN_STEPS.has(record.step))
+      // Not begun: nothing is at the hosted side, and the grant stays for another attempt.
+      if (!begun) return
+      if (!deps.credentials.holdsGrant(grantSha256)) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.GRANT_REFUSED,
+          'the import grant is no longer held here, so the hosted import cannot be aborted from this server',
+        )
+      }
+      try {
+        await client.abort(grant())
+      } catch (error) {
+        if (error instanceof HostedRefusal && error.finished) {
+          throw fail(
+            TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+            'Podium Cloud already finished the import; it cannot be aborted',
+          )
+        }
+        // The grant is gone: the import was aborted before.
+        if (!(error instanceof HostedRefusal && error.grantGone)) {
+          throw error instanceof ServerTransferError
+            ? error
+            : fail(TRANSFER_FAILURE_CODES.TARGET_REJECTED, 'Podium Cloud did not confirm the abort')
+        }
+      }
+      // An aborted import's grant is spent.
+      deps.credentials.dropGrant(grantSha256)
+    },
+
+    retirement: (record) => {
+      const hosted = hostedOf(record)
+      if (!hosted.workspaceId) {
+        throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the hosted import names no workspace')
+      }
+      return { serverUrl: origin, workspaceId: hosted.workspaceId, movedNotice: true }
+    },
+  }
+}
+
+/** The part indexes in `[[from, to], …]`. */
+function heldSet(ranges: ReadonlyArray<readonly [number, number]>): Set<number> {
+  const out = new Set<number>()
+  for (const [from, to] of ranges) for (let i = from; i <= to; i += 1) out.add(i)
+  return out
+}
+
+async function readManifestOf(reader: DirectoryPackage): Promise<PackageManifest> {
+  const bytes = await reader.readManifest()
+  if (!bytes) throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'the package has no manifest')
+  return JSON.parse(Buffer.from(bytes).toString('utf8')) as PackageManifest
+}

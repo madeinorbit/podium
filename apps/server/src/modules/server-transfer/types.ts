@@ -10,6 +10,73 @@ import { SERVER_TRANSFER_FORMAT_VERSION } from '@podium/protocol'
 
 export { SERVER_TRANSFER_FORMAT_VERSION }
 export const SERVER_TRANSFER_CONFIRMATION = 'TRANSFER SERVER' as const
+/**
+ * The confirmation of a move to the hosted service. Its own words: once the hosted side
+ * finished the import the move cannot be undone, and the screen says so before it is typed.
+ */
+export const HOSTED_TRANSFER_CONFIRMATION = 'MOVE TO PODIUM CLOUD' as const
+
+/**
+ * THE STEPS OF A MOVE, in the order the driver takes them (POD-9041). The journal records each
+ * step BEFORE it is taken (`TransferRecord.step`), so a crash at any of them leaves a journal
+ * `recover()` can finish or abort from. A target may skip a step it has nothing for; it never
+ * takes one that is not here. The crash test walks this list.
+ */
+export const SERVER_MOVE_STEPS = [
+  /** The target's own checks that change something there (hosted: the grant is spent). */
+  'open',
+  /** The first copy, while the source still serves (machine: the initial snapshot). */
+  'stage',
+  'validate',
+  /** Every connected machine proves it reaches the target, then holds its frames. */
+  'probe',
+  'fence',
+  /** The copy made under the fence (machine: the final snapshot; hosted: the package). */
+  'final-stage',
+  'final-validate',
+  /** The commit: from here the move cannot be aborted. */
+  'promote',
+  /** Every probed machine is told the new address. */
+  'endpoint-commit',
+  /** The source becomes a machine of the target. */
+  'retire',
+] as const
+export type ServerMoveStep = (typeof SERVER_MOVE_STEPS)[number]
+
+/**
+ * What a hosted move keeps in its journal: never the grant, the move token or a key (those are
+ * sealed under the install vault, `hosted-credentials.ts`).
+ */
+export interface HostedTargetRecord {
+  kind: 'hosted'
+  /** The hosted origin the person pasted, normalized. */
+  origin: string
+  /** SHA-256 of the grant: names which held grant this move spends, reveals nothing. */
+  grantSha256: string
+  /** The member who moves the workspace; the grant's account is bound to them there. */
+  moverMemberId: string
+  /** From the hosted `status` before the fence (POD-9040's preflight fields, when answered). */
+  schemaLevel?: string
+  maxPackageBytes?: number
+  minDaemonWireVersion?: number
+  /** From `begin` under the fence: the hosted workspace and the key the vault key is sealed to. */
+  workspaceId?: string
+  slug?: string
+  handoverKey?: string
+  /** The package exported under the fence. */
+  package?: {
+    dir: string
+    manifestSha256: string
+    packageId: string
+    parts: number
+    bytes: number
+    rows: number
+    /** Whether the package names a vault check: the vault key must be handed over. */
+    vault: boolean
+  }
+  partsSent?: number
+  vaultKeyHeld?: boolean
+}
 
 export type TransferJournalState =
   | 'preparing'
@@ -42,7 +109,13 @@ export interface TransferRecord {
   bytesCopied: number
   totalBytes: number
   transferId: string
-  targetMachineId: MachineId
+  /** The machine the server moves to; absent for a move to the hosted service. */
+  targetMachineId?: MachineId
+  /** A move to the hosted service; absent for a move to a machine. */
+  hosted?: HostedTargetRecord
+  /** The step being taken: recorded before it is (SERVER_MOVE_STEPS). */
+  step?: ServerMoveStep
+  /** The address machines and client apps go to: the target machine's URL, or the hosted origin. */
   publicUrl: string
   bindHost: ServerBindHost
   port: number
@@ -80,13 +153,25 @@ export interface TransferJournalEntry {
   updatedAt: string
 }
 
-export interface ServerTransferInput {
-  targetMachineId: MachineId
-  publicUrl: string
-  bindHost: ServerBindHost
-  port?: number
-  confirmation: typeof SERVER_TRANSFER_CONFIRMATION
-}
+/** Where the server moves: one of the workspace's machines, or the hosted service. */
+export type ServerTransferTarget =
+  | { kind: 'machine'; machineId: MachineId }
+  /** `grantSha256` names the grant held sealed for this move (`holdHostedGrant`); the grant
+   *  itself never travels in an input, an effect row or an operation. */
+  | { kind: 'hosted'; origin: string; grantSha256: string; moverMemberId: string }
+
+export type ServerTransferInput =
+  | {
+      target: { kind: 'machine'; machineId: MachineId }
+      publicUrl: string
+      bindHost: ServerBindHost
+      port?: number
+      confirmation: typeof SERVER_TRANSFER_CONFIRMATION
+    }
+  | {
+      target: { kind: 'hosted'; origin: string; grantSha256: string; moverMemberId: string }
+      confirmation: typeof HOSTED_TRANSFER_CONFIRMATION
+    }
 
 export type ServerTransferApplyPhase = 'prepare' | 'stage' | 'validate' | 'fence' | 'commit'
 
@@ -98,7 +183,9 @@ export interface ServerTransferOutcome {
   ok: boolean
   transferId: string
   state: ServerTransferOutcomeState
-  targetMachineId: MachineId
+  targetMachineId?: MachineId
+  /** The hosted workspace a hosted move went to. */
+  workspaceId?: string
   publicUrl: string
   error?: { code: string; message: string }
   cleanup?: { result: 'cleaned' | 'pending'; detail?: string }
@@ -303,26 +390,38 @@ export type ServerEndpointLegResult =
   /** A resume the daemon refused because it already committed to `publicUrl`: it left. */
   | { ok: false; answer: 'committed'; publicUrl: string; error: string }
 
+/**
+ * Where a machine is sent: the target machine's address, or the hosted origin and the hosted
+ * workspace the machine must name from then on (POD-9041). A hosted target names no machine;
+ * its `workspaceId` is known once the hosted `begin` answered, so the probe before the fence
+ * carries none and the commit always does.
+ */
+export interface ServerEndpointTarget {
+  publicUrl: string
+  targetMachineId?: MachineId
+  workspaceId?: string
+}
+
+/** A probe: the machine proves it reaches the target's candidate, then holds its frames. */
+export interface ServerEndpointProbe extends ServerEndpointTarget {
+  transferId: string
+  /** What a machine target's candidate answers. A hosted target has no candidate route: a
+   *  machine proves it reaches the hosted address at its `/version` (POD-9041). */
+  manifestDigest?: string
+  reachabilityToken: string
+  /** The lowest daemon wire version the target admits; a machine below it refuses. */
+  minDaemonWireVersion?: number
+}
+
+/** A commit: the machine authenticates at the target and durably switches to it. */
+export interface ServerEndpointCommit extends ServerEndpointTarget {
+  transferId: string
+}
+
 /** The three legs to every other machine, on the server move's transport (legs.ts). */
 export interface ServerEndpointLegs {
-  probeMachine(
-    input: {
-      transferId: string
-      manifestDigest: string
-      publicUrl: string
-      reachabilityToken: string
-      targetMachineId: MachineId
-    },
-    machineId: MachineId,
-  ): Promise<ServerEndpointLegResult>
-  commitMachine(
-    input: {
-      transferId: string
-      publicUrl: string
-      targetMachineId: MachineId
-    },
-    machineId: MachineId,
-  ): Promise<ServerEndpointLegResult>
+  probeMachine(input: ServerEndpointProbe, machineId: MachineId): Promise<ServerEndpointLegResult>
+  commitMachine(input: ServerEndpointCommit, machineId: MachineId): Promise<ServerEndpointLegResult>
   resumeMachine(transferId: string, machineId: MachineId): Promise<ServerEndpointLegResult>
   /** Whether this process holds the machine's link now: what a lost commit is read by. */
   linkedHere(machineId: MachineId): boolean
@@ -331,13 +430,7 @@ export interface ServerEndpointLegs {
 export interface ServerEndpointHandoff extends ServerEndpointLegs {
   registeredMachineIds(): Promise<MachineId[]>
   linkedHereIds(): MachineId[]
-  probeCandidate(input: {
-    transferId: string
-    manifestDigest: string
-    publicUrl: string
-    reachabilityToken: string
-    targetMachineId: MachineId
-  }): Promise<void>
+  probeCandidate(input: ServerEndpointProbe): Promise<void>
   /** Mint short-lived browser claims while their hashes can still enter the final snapshot. */
   prepareClientRelocations(operationId: string): Promise<void>
   cancelClientRelocations(operationId: string): Promise<void>
@@ -378,6 +471,13 @@ export const TRANSFER_FAILURE_CODES = {
   BOOT_RECOVERY: 'boot-recovery',
   RECOVERY_REFUSED: 'recovery-refused',
   LEGACY_TRANSFER_IN_PROGRESS: 'legacy-transfer-in-progress',
+  /** Podium Cloud refused the import grant or the move token: unknown, spent, expired or
+   *  revoked (POD-9041). A new grant from the account page starts again. */
+  GRANT_REFUSED: 'grant-refused',
+  /** The target runs another schema level than this server (POD-9041). */
+  SCHEMA_LEVEL: 'schema-level',
+  /** The workspace is larger than the target accepts, or over a plan limit (POD-9041). */
+  TARGET_TOO_SMALL: 'target-too-small',
   INTERNAL: 'internal',
 } as const
 

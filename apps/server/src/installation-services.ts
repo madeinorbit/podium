@@ -15,6 +15,7 @@
  * `not_available_on_this_server` (`NOT_AVAILABLE_ON_THIS_SERVER`, instance-effect-kinds.ts), so
  * the effect kinds a registry serves are always `SERVED_EFFECT_KINDS`.
  */
+import type { BlobStore } from '@podium/blob-store'
 import type { OneTimeCodeOperations } from '@podium/identity'
 import type { MachineId } from '@podium/model'
 import {
@@ -31,6 +32,9 @@ import type { MachinesService } from './modules/machines/service'
 import type { TranscriptLake } from './modules/memory/lake'
 import type { OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
+import { hostedImportClient } from './modules/server-transfer/hosted-client'
+import { hostedMoveCredentials } from './modules/server-transfer/hosted-grant'
+import { hostedTarget } from './modules/server-transfer/hosted-target'
 import type { ServerMoveLegs } from './modules/server-transfer/legs'
 import {
   restartSourceAfterRecovery,
@@ -42,16 +46,21 @@ import {
   ServerTransferService,
   type ServerTransferTargetState,
 } from './modules/server-transfer/service'
+import { estimatePortableBytes } from './modules/server-transfer/snapshot'
 import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { updateOperationKind } from './modules/updates/operation'
 import { UpdateReconciler } from './modules/updates/reconciler'
 import type { UpdatesService } from './modules/updates/service'
+import { exportWorkspace } from './modules/workspace-package/exporter'
+import { buildSchemaLevel } from './modules/workspace-package/format'
 import type { SessionStore } from './store'
 
 /** What a workspace's registry gives the installation's services to run on. */
 export interface InstallationServiceParts {
   readonly store: SessionStore
+  /** The workspace's user files: a move to Podium Cloud carries them in its package. */
+  readonly files: BlobStore
   readonly instanceId: string
   /** This binary's version label, the move's source version. */
   readonly targetVersion: (() => string | undefined) | undefined
@@ -186,6 +195,14 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           .map((machine) => machine.id),
       linkedHereIds: () => machines.linkedHereIds(),
       probeCandidate: async (input) => {
+        // A move to Podium Cloud: the hosted address answers its `/version` (POD-9041).
+        if (input.targetMachineId === undefined) {
+          const response = await fetch(new URL('/version', input.publicUrl), {
+            signal: AbortSignal.timeout(10_000),
+          })
+          if (!response.ok) throw new Error(`Podium Cloud answered HTTP ${response.status}`)
+          return
+        }
         const endpoint = new URL(`/server-transfer/candidate/${input.transferId}`, input.publicUrl)
         const response = await fetch(endpoint, {
           headers: { authorization: `Bearer ${input.reachabilityToken}` },
@@ -224,13 +241,46 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       await sourceFence.releaseFence()
       await machines.resumeAfterTransferFence()
     },
-    demoteSource: ({ transferId, publicUrl }) => {
-      prepareSourceDaemonCutover({ transferId, serverUrl: publicUrl })
+    demoteSource: ({ transferId, publicUrl, workspaceId, movedNotice }) => {
+      prepareSourceDaemonCutover({
+        transferId,
+        serverUrl: publicUrl,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(movedNotice ? { movedTo: publicUrl } : {}),
+      })
     },
     // The service fsyncs committed before this callback. Desktop continuity
     // therefore sees matching daemon config + committed journal before exit.
     afterJournalCommitted: parts.afterServerMoveJournalCommitted,
     afterCommitted: ({ serverUrl }) => retireSourceAfterTransfer(serverUrl),
+    // A move to Podium Cloud (POD-9041): the workspace package, exported from the fenced
+    // source, goes up from this process to the hosted import routes.
+    hostedTarget: (target) =>
+      hostedTarget(
+        {
+          stateRoot: stateDir(),
+          credentials: hostedMoveCredentials(store),
+          client: (origin) => hostedImportClient(origin),
+          sourceHealthy: () => store.checkpointForTransfer(),
+          schemaLevel: () => buildSchemaLevel(),
+          estimateBytes: () => estimatePortableBytes(stateDir()),
+          figures: async () => ({
+            members: (await store.users.list()).length,
+            machines: (await machines.listMachines()).filter((machine) => !machine.revokedAt)
+              .length,
+          }),
+          exportPackage: async (writer) =>
+            await exportWorkspace({
+              database: store.database,
+              workspaceId: store.workspaceId,
+              files: parts.files,
+              vault: { exportDataKey: () => store.vault.exportDataKey() },
+              writer,
+            }),
+          vaultDataKey: () => store.vault.exportDataKey(),
+        },
+        target,
+      ),
     afterRecoveredAbort: () => restartSourceAfterRecovery(),
   })
   /**

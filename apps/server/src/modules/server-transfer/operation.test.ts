@@ -171,7 +171,7 @@ describe('server-move operation', () => {
       service: service as ServerTransferService,
       engine,
       input: {
-        targetMachineId: record.targetMachineId,
+        target: { kind: 'machine', machineId: asMachineId(record.targetMachineId ?? 'target') },
         publicUrl: record.publicUrl,
         bindHost: record.bindHost,
         port: record.port,
@@ -240,7 +240,7 @@ describe('server-move operation', () => {
       transferId: 'transfer-1',
       sourceMachineId: asMachineId('source-1'),
       input: {
-        targetMachineId: asMachineId('target-1'),
+        target: { kind: 'machine' as const, machineId: asMachineId('target-1') },
         publicUrl: 'https://podium.example.com',
         bindHost: '0.0.0.0' as const,
         port: 443,

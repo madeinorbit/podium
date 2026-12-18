@@ -19,6 +19,7 @@ import type { SyncWriteContext } from '../sync-write/registry'
  * dependency does not drag the whole fleet module into the hub role.
  */
 
+import type { machineMoveServerInput } from '@podium/commands'
 import { createLogger } from '@podium/logger'
 import {
   asMachineId,
@@ -31,6 +32,7 @@ import {
   type UserId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import type { z } from 'zod'
 import type { ApiMachines } from '../../api-services'
 import { failureTextLogged, typedRefusal } from '../../client-error-diagnostics'
 import type { CommandPrincipal } from '../../command-principal'
@@ -46,7 +48,12 @@ import { awaitEffect } from '../effects/await'
 import { linkedOperationId, operationIdForEffect } from '../operations/effects'
 import { SELF_HOSTED_ONLY_MESSAGE } from '../operations/instance-effect-kinds'
 import { cloneThroughCommand } from '../repos/clone-route'
-import { normalizedPublicUrl, resolvedTransferPort } from '../server-transfer/service'
+import { holdHostedGrant } from '../server-transfer/hosted-grant'
+import {
+  normalizedHostedOrigin,
+  normalizedPublicUrl,
+  resolvedTransferPort,
+} from '../server-transfer/service'
 import { machinesForPrincipal } from '../sessions/command-ctx'
 import { refusalAsTrpcError, submitFromRoute } from '../sync-write/route-adapter'
 import type { MachineApplyOutcome } from '../updates/service'
@@ -68,6 +75,7 @@ import {
   type FolderEffectResult,
   REPO_CREATE_KIND,
 } from './folder-effects'
+import type { ServerMoveEffectInput } from './server-move-effect'
 import { SERVER_MOVE_EFFECT_KIND } from './server-move-effect'
 import { uninstallThroughCommand } from './uninstall-route'
 import { MACHINE_UPDATE_KIND, MACHINE_UPDATE_WAIT_MS } from './update-effect'
@@ -358,28 +366,37 @@ export const SERVER_MOVE_START_WAIT_MS = 60_000
 export const machineMoveServerHandler = async ({
   ctx,
   input,
-}: FleetArgs<{
-  targetMachineId: MachineId
-  publicUrl: string
-  bindHost: '127.0.0.1' | '0.0.0.0'
-  port?: number
-  confirmation: 'TRANSFER SERVER'
-}>) => {
+}: FleetArgs<z.infer<typeof machineMoveServerInput>>) => {
   // From the data composition's store, in any process (POD-8127); a server without a machine of
   // its own is not the single-process self-hosted server a move runs on (POD-8160).
   const store = familyState(ctx).store
   if (store.hostMachine === null)
     throw new TRPCError({ code: 'PRECONDITION_FAILED', message: SELF_HOSTED_ONLY_MESSAGE })
-  // The input's own checks answer as before, before any record exists.
-  resolvedTransferPort(input, normalizedPublicUrl(input))
+  // A move to Podium Cloud (POD-9041): the grant is held sealed here and the record names it by
+  // its SHA-256 only. A move to a machine: the input's own checks answer as before.
+  let effectInput: ServerMoveEffectInput
+  let effectTarget: { kind: 'machine'; id: string }
+  if ('hosted' in input) {
+    const origin = normalizedHostedOrigin({
+      origin: input.hosted.origin,
+      confirmation: input.confirmation,
+    })
+    const grantSha256 = await holdHostedGrant(store, input.hosted.grant)
+    effectInput = { hosted: { origin, grantSha256 }, confirmation: input.confirmation }
+    effectTarget = { kind: 'machine', id: store.hostMachine.id }
+  } else {
+    resolvedTransferPort(input, normalizedPublicUrl(input))
+    effectInput = input
+    effectTarget = { kind: 'machine', id: input.targetMachineId }
+  }
   const id = mintDeviceId('eff_')
   const { reply, cause } = await submitFromRoute(ctx, {
     command: 'effects.create',
     input: {
       id,
       kind: SERVER_MOVE_EFFECT_KIND,
-      target: { kind: 'machine', id: input.targetMachineId },
-      input,
+      target: effectTarget,
+      input: effectInput,
     },
   })
   if (reply.outcome !== 'applied') {

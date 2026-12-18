@@ -1,17 +1,17 @@
-import { asMachineId } from '@podium/model'
-import type { Operation } from '@podium/protocol'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asMachineId } from '@podium/model'
+import type { Operation } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  TransferJournal,
   assertWritableServerBoot,
   blocksWritableServer,
   canTransition,
   legacyTransferInProgress,
   reconcileSafeServerTransferBoot,
   serverTransferBootMode,
+  TransferJournal,
 } from './journal'
 import { TransferLock } from './lock'
 import { PortableStateFence } from './portable-fence'
@@ -154,7 +154,7 @@ describe('TransferJournal', () => {
       transferId: record.transferId,
       sourceInstanceId: record.sourceInstanceId,
       sourceMachineId: record.sourceMachineId,
-      targetMachineId: record.targetMachineId,
+      targetMachineId: record.targetMachineId ?? asMachineId('target'),
       sourceFeedId: 'feed-1',
       sourceFeedEpoch: 'epoch-1',
       appVersion: 'test',

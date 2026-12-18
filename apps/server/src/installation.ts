@@ -1489,7 +1489,10 @@ export async function startLiveInstallation(
         stopDeferredSourceMovePoll()
         return
       }
-      const targetOnline = registry.live.machines.linkedHere(deferredSourceMove.targetMachineId)
+      // A move to Podium Cloud waits on no machine of this workspace (POD-9041).
+      const targetOnline =
+        deferredSourceMove.targetMachineId === undefined ||
+        registry.live.machines.linkedHere(deferredSourceMove.targetMachineId)
       if (!targetOnline) return
       settling = true
       try {

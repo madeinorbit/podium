@@ -127,14 +127,18 @@ function deferred<T>(): Deferred<T> {
 type MoveDetails = {
   transferId: string
   sourceMachineId: string
-  targetMachineId: string
+  /** A move to a machine; absent for a move to Podium Cloud. */
+  targetMachineId?: string
+  /** A move to Podium Cloud (POD-9041): the origin; never the grant. */
+  hosted?: { origin: string; workspaceId?: string }
   publicUrl: string
   bindHost: ServerBindHost
   port: number
   manifestDigest?: string
   authorizedBy: string
   intent: {
-    targetMachineId: string
+    targetMachineId?: string
+    hostedOrigin?: string
     publicUrl: string
     bindHost: ServerBindHost
     port: number
@@ -150,7 +154,8 @@ function detailsOf(operation: ProtocolOperation): MoveDetails | undefined {
     !details ||
     typeof details.transferId !== 'string' ||
     typeof details.sourceMachineId !== 'string' ||
-    typeof details.targetMachineId !== 'string' ||
+    (typeof details.targetMachineId !== 'string' &&
+      (typeof details.hosted !== 'object' || typeof details.hosted?.origin !== 'string')) ||
     typeof details.publicUrl !== 'string' ||
     (details.bindHost !== '127.0.0.1' && details.bindHost !== '0.0.0.0') ||
     typeof details.port !== 'number' ||
@@ -158,6 +163,7 @@ function detailsOf(operation: ProtocolOperation): MoveDetails | undefined {
     !details.intent ||
     typeof details.intent !== 'object' ||
     details.intent.targetMachineId !== details.targetMachineId ||
+    details.intent.hostedOrigin !== details.hosted?.origin ||
     details.intent.publicUrl !== details.publicUrl ||
     details.intent.bindHost !== details.bindHost ||
     details.intent.port !== details.port ||
@@ -239,6 +245,7 @@ export function reconcileServerMoveOperation(
     journal.record.transferId === details.transferId &&
     journal.record.sourceMachineId === details.sourceMachineId &&
     journal.record.targetMachineId === details.targetMachineId &&
+    journal.record.hosted?.origin === details.hosted?.origin &&
     journal.record.publicUrl === details.publicUrl &&
     journal.record.bindHost === details.bindHost &&
     journal.record.port === details.port &&
@@ -322,10 +329,38 @@ export function reconcileServerMoveOperation(
 function transferDetails(record: TransferRecord): Record<string, unknown> {
   return {
     transferId: record.transferId,
-    manifestDigest: record.manifest?.digest,
+    manifestDigest: record.manifest?.digest ?? record.hosted?.package?.manifestSha256,
     bytesCopied: record.bytesCopied,
     totalBytes: record.totalBytes,
     offlineMachineIds: record.offlineMachineIds ?? [],
+    // The machines that proved they reach the new address and hold their reports for the move.
+    reachedMachineIds: record.quiescedMachineIds ?? [],
+    ...(record.hosted?.package ? { rows: record.hosted.package.rows } : {}),
+    ...(record.hosted
+      ? {
+          hosted: {
+            origin: record.hosted.origin,
+            ...(record.hosted.workspaceId ? { workspaceId: record.hosted.workspaceId } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
+/** The target half of a move's plan details: a machine, or Podium Cloud's origin. */
+function targetDetails(input: ServerTransferInput): {
+  details: { targetMachineId: string } | { hosted: { origin: string } }
+  intent: { targetMachineId: string } | { hostedOrigin: string }
+} {
+  if (input.target.kind === 'hosted') {
+    return {
+      details: { hosted: { origin: input.target.origin } },
+      intent: { hostedOrigin: input.target.origin },
+    }
+  }
+  return {
+    details: { targetMachineId: input.target.machineId },
+    intent: { targetMachineId: input.target.machineId },
   }
 }
 
@@ -440,7 +475,11 @@ export function serverMoveOperationKind(
     plan: (context) => ({
       steps: [
         { id: 'preflight', title: 'Checking the move' },
-        { id: 'stage', title: 'Copying server state' },
+        {
+          id: 'stage',
+          title:
+            context.input.target.kind === 'hosted' ? 'Opening the import' : 'Copying server state',
+        },
         { id: 'validate', title: 'Verifying the copy' },
         { id: 'fence', title: 'Pausing this server' },
         { id: 'cutover', title: 'Switching servers' },
@@ -448,7 +487,7 @@ export function serverMoveOperationKind(
       details: {
         transferId: context.transferId,
         sourceMachineId: context.sourceMachineId,
-        targetMachineId: context.input.targetMachineId,
+        ...targetDetails(context.input).details,
         publicUrl: context.publicUrl,
         bindHost: context.bindHost,
         port: context.port,
@@ -456,7 +495,7 @@ export function serverMoveOperationKind(
         totalBytes: 0,
         authorizedBy: context.authorizedBy,
         intent: {
-          targetMachineId: context.input.targetMachineId,
+          ...targetDetails(context.input).intent,
           publicUrl: context.publicUrl,
           bindHost: context.bindHost,
           port: context.port,
@@ -512,7 +551,8 @@ export function serverMoveOperationKind(
               handoff: {
                 role: 'source',
                 transferId: record.transferId,
-                targetMachineId: record.targetMachineId,
+                ...(record.targetMachineId ? { targetMachineId: record.targetMachineId } : {}),
+                ...(record.hosted ? { hostedOrigin: record.hosted.origin } : {}),
                 publicUrl: record.publicUrl,
                 bindHost: record.bindHost,
                 port: record.port,
