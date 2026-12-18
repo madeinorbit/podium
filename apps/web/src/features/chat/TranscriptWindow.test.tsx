@@ -403,6 +403,22 @@ it('holds the column height across a switch without browser anchoring, then lets
   expect(scroller.style.minHeight).toBe('')
 })
 
+it('holds the column only in a frame that switches rows, and lets go at the next that switches none', () => {
+  act(() => root.render(<Fixture />))
+  paint()
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  scroller.style.overflowAnchor = 'none'
+  // No row switches: nothing to hold, so no read or style write either.
+  scroll(0)
+  expect(scroller.style.minHeight).toBe('')
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('400px')
+  // A real shrink must not stay held below the tail: the next frame that
+  // switches no row lets go at once, not two frames later.
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('')
+})
+
 it('leaves the column alone while the browser anchors', () => {
   act(() => root.render(<Fixture />))
   paint()

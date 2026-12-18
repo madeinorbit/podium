@@ -305,105 +305,127 @@ export function useTranscriptWindow(
     }
     return changed
   }, [measure])
-  const refresh = useCallback(() => {
-    const scroll = scrollRef.current
-    if (!scroll || scroll.clientHeight <= 0) return
-    const viewport = scroll.getBoundingClientRect()
-    const buffer = scroll.clientHeight * BUFFER
-    const list = ordered.current
-    // Shells stay in normal flow. Read only the logarithmic boundary probes and
-    // the mounted buffer; a scroll never walks the loaded transcript's DOM.
-    const first = boundary(list, entries.current, viewport.top - buffer, true)
-    const last = boundary(list, entries.current, viewport.bottom + buffer, false)
-    const next = new Set(list.slice(first, last))
-    const selection = scroll.ownerDocument.getSelection()
-    const range =
-      selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
-    // Some native Find paths scroll before beforematch. Capture a committed
-    // range in the inert text before replacing that exact browser-owned node.
-    const proxy = selection?.anchorNode?.parentElement?.closest<HTMLElement>(
-      '[data-transcript-find-proxy]',
-    )
-    const foundKey = proxy?.parentElement?.dataset.transcriptRow
-    const found = foundKey ? entries.current.get(foundKey) : undefined
-    if (range && found && !found.mounted) {
-      found.finding = true
-      found.mounted = true
-      mounted.current.add(foundKey!)
-      found.publish(true, true)
-    }
-    if (!range && !armingSelectAll.current) selectingAll.current = false
-    if (selectingAll.current || nativeFinding.current) for (const key of list) next.add(key)
-    // The shelf needs the preceding prompt even across a scrollbar jump into
-    // a long turn. Prompt shells are ordered and measured like every other row.
-    let low = 0,
-      high = operators.current.length
-    while (low < high) {
-      const mid = (low + high) >>> 1
-      const node = entries.current.get(operators.current[mid]!)?.node
-      if (node && node.getBoundingClientRect().bottom < viewport.top + 6) low = mid + 1
-      else high = mid
-    }
-    const prompt = operators.current[low - 1]
-    if (prompt) next.add(prompt)
-    for (const key of mounted.current) {
-      const entry = entries.current.get(key)
-      if (!entry) continue
-      const node = entry.node
-      // Preserve both selection endpoints and the entire selected interval,
-      // focused controls, and user-opened tool/detail state across scrolling.
-      if (
-        range?.intersectsNode(node) ||
-        node.contains(scroll.ownerDocument.activeElement) ||
-        node.querySelector(
-          '[data-transcript-retain], [aria-expanded="true"]:not([data-transcript-run-toggle]), [data-open="true"]:not([data-transcript-run-view]), dialog[open], details[open]',
-        ) ||
-        [...node.querySelectorAll('img')].some((image) => !image.complete && !sizedImage(image))
+  /** Mounts the rows near the viewport and shells the rest. `beforeSwitch`
+   *  runs once, after every read and before the first row switches; the
+   *  result is the number of rows that switched. */
+  const refresh = useCallback(
+    (beforeSwitch?: () => void): number => {
+      const scroll = scrollRef.current
+      if (!scroll || scroll.clientHeight <= 0) return 0
+      const viewport = scroll.getBoundingClientRect()
+      const buffer = scroll.clientHeight * BUFFER
+      const list = ordered.current
+      // Shells stay in normal flow. Read only the logarithmic boundary probes and
+      // the mounted buffer; a scroll never walks the loaded transcript's DOM.
+      const first = boundary(list, entries.current, viewport.top - buffer, true)
+      const last = boundary(list, entries.current, viewport.bottom + buffer, false)
+      const next = new Set(list.slice(first, last))
+      const selection = scroll.ownerDocument.getSelection()
+      const range =
+        selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
+      // Some native Find paths scroll before beforematch. Capture a committed
+      // range in the inert text before replacing that exact browser-owned node.
+      const proxy = selection?.anchorNode?.parentElement?.closest<HTMLElement>(
+        '[data-transcript-find-proxy]',
       )
-        next.add(key)
-    }
-    // A selection may span shells, including a Select All from the browser's
-    // menu. Materialise the complete selected interval before native Copy.
-    if (range?.intersectsNode(scroll)) {
-      const endpoint = (node: Node) =>
-        (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-          '[data-transcript-row]',
-        )?.dataset.transcriptRow
-      const a = endpoint(range.startContainer),
-        b = endpoint(range.endContainer)
-      const start = a ? list.indexOf(a) : 0
-      const end = b ? list.indexOf(b) : list.length - 1
-      for (let i = Math.max(0, start); i <= end; i++) if (list[i]) next.add(list[i]!)
-    }
-    for (const key of new Set([...mounted.current, ...next])) {
-      const entry = entries.current.get(key)
-      if (!entry) continue
-      if (
-        entry.mounted &&
-        entry.height <= 0 &&
-        !entry.node.hasAttribute('data-transcript-placeholder')
-      )
-        measure(entry)
-      if (next.has(key)) entry.revealing = false
-      const show = next.has(key) || entry.revealing || entry.height <= 0
-      if (show === entry.mounted) continue
-      if (!show) {
-        measure(entry)
-        if (!entry.finding) entry.text = entry.node.innerText ?? entry.node.textContent ?? ''
+      const foundKey = proxy?.parentElement?.dataset.transcriptRow
+      const found = foundKey ? entries.current.get(foundKey) : undefined
+      if (range && found && !found.mounted) {
+        found.finding = true
+        found.mounted = true
+        mounted.current.add(foundKey!)
+        found.publish(true, true)
       }
-      entry.mounted = show
-      if (show) mounted.current.add(key)
-      else mounted.current.delete(key)
-      entry.publish(show)
-    }
-  }, [scrollRef, measure])
+      if (!range && !armingSelectAll.current) selectingAll.current = false
+      if (selectingAll.current || nativeFinding.current) for (const key of list) next.add(key)
+      // The shelf needs the preceding prompt even across a scrollbar jump into
+      // a long turn. Prompt shells are ordered and measured like every other row.
+      let low = 0,
+        high = operators.current.length
+      while (low < high) {
+        const mid = (low + high) >>> 1
+        const node = entries.current.get(operators.current[mid]!)?.node
+        if (node && node.getBoundingClientRect().bottom < viewport.top + 6) low = mid + 1
+        else high = mid
+      }
+      const prompt = operators.current[low - 1]
+      if (prompt) next.add(prompt)
+      for (const key of mounted.current) {
+        const entry = entries.current.get(key)
+        if (!entry) continue
+        const node = entry.node
+        // Preserve both selection endpoints and the entire selected interval,
+        // focused controls, and user-opened tool/detail state across scrolling.
+        if (
+          range?.intersectsNode(node) ||
+          node.contains(scroll.ownerDocument.activeElement) ||
+          node.querySelector(
+            '[data-transcript-retain], [aria-expanded="true"]:not([data-transcript-run-toggle]), [data-open="true"]:not([data-transcript-run-view]), dialog[open], details[open]',
+          ) ||
+          [...node.querySelectorAll('img')].some((image) => !image.complete && !sizedImage(image))
+        )
+          next.add(key)
+      }
+      // A selection may span shells, including a Select All from the browser's
+      // menu. Materialise the complete selected interval before native Copy.
+      if (range?.intersectsNode(scroll)) {
+        const endpoint = (node: Node) =>
+          (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+            '[data-transcript-row]',
+          )?.dataset.transcriptRow
+        const a = endpoint(range.startContainer),
+          b = endpoint(range.endContainer)
+        const start = a ? list.indexOf(a) : 0
+        const end = b ? list.indexOf(b) : list.length - 1
+        for (let i = Math.max(0, start); i <= end; i++) if (list[i]) next.add(list[i]!)
+      }
+      // Measure every row first and switch after, so no read follows a write.
+      const switches: [string, Entry, boolean][] = []
+      for (const key of new Set([...mounted.current, ...next])) {
+        const entry = entries.current.get(key)
+        if (!entry) continue
+        if (
+          entry.mounted &&
+          entry.height <= 0 &&
+          !entry.node.hasAttribute('data-transcript-placeholder')
+        )
+          measure(entry)
+        if (next.has(key)) entry.revealing = false
+        const show = next.has(key) || entry.revealing || entry.height <= 0
+        if (show === entry.mounted) continue
+        if (!show) {
+          measure(entry)
+          if (!entry.finding) entry.text = entry.node.innerText ?? entry.node.textContent ?? ''
+        }
+        switches.push([key, entry, show])
+      }
+      if (switches.length > 0) beforeSwitch?.()
+      for (const [key, entry, show] of switches) {
+        entry.mounted = show
+        if (show) mounted.current.add(key)
+        else mounted.current.delete(key)
+        entry.publish(show)
+      }
+      return switches.length
+    },
+    [scrollRef, measure],
+  )
   // Without scroll anchoring (WebKit), the scroll range can come out short for
   // a layout after rows switch between shell and rich at their measured
   // height, and WebKit clamps the offset to it, as if a switched row had no
   // height: a jump of tens to hundreds of pixels while reading (POD-9097).
-  // Hold the column at its height across the switch and let go two frames
-  // later, when a real change lands and the controller holds it.
+  // Hold the column at its height across the switch, only in a frame that
+  // switches rows, and let go at the next refresh that switches none, or two
+  // frames later. A real change then lands and the controller holds it. The
+  // hold reads the column after refresh's own reads, so it forces no layout.
   const held = useRef<{ column: HTMLElement; frame: number } | null>(null)
+  const releaseColumn = useCallback(() => {
+    const current = held.current
+    if (!current) return
+    held.current = null
+    cancelAnimationFrame(current.frame)
+    current.column.style.minHeight = ''
+  }, [])
   const holdColumn = useCallback(() => {
     const scroll = scrollRef.current
     if (!scroll || scroll.style.overflowAnchor !== 'none' || scroll.clientHeight <= 0) return
@@ -417,34 +439,23 @@ export function useTranscriptWindow(
     // While held, the column measures at least the held height: a run of
     // switches keeps it until two frames after the last one.
     column.style.minHeight = `${column.getBoundingClientRect().height}px`
-    const release = () => {
-      held.current = null
-      column.style.minHeight = ''
-    }
     held.current = {
       column,
       frame: requestAnimationFrame(() => {
-        if (held.current) held.current.frame = requestAnimationFrame(release)
+        if (held.current) held.current.frame = requestAnimationFrame(releaseColumn)
       }),
     }
-  }, [scrollRef])
-  useEffect(
-    () => () => {
-      const current = held.current
-      if (!current) return
-      cancelAnimationFrame(current.frame)
-      current.column.style.minHeight = ''
-    },
-    [],
-  )
+  }, [scrollRef, releaseColumn])
+  useEffect(() => releaseColumn, [releaseColumn])
   const schedule = useCallback(() => {
     if (frame.current !== null) return
     frame.current = requestAnimationFrame(() => {
       frame.current = null
-      holdColumn()
-      flushSync(refresh)
+      // Content that really gets shorter must not stay held: a frame that
+      // switches no row lets go at once.
+      if (flushSync(() => refresh(holdColumn)) === 0) releaseColumn()
     })
-  }, [refresh, holdColumn])
+  }, [refresh, holdColumn, releaseColumn])
   const remeasure = useCallback(
     (key: string) => {
       const entry = entries.current.get(key)
@@ -474,7 +485,6 @@ export function useTranscriptWindow(
       previousLayoutKey.current = layoutKey
       generation.current += 1
     }
-    holdColumn()
     // New page rows are measured once before paint, then immediately reduced
     // to the viewport buffer. Existing shell/row identities survive prepends.
     // A hidden scroller has no layout: keep the last heights.
@@ -483,7 +493,7 @@ export function useTranscriptWindow(
     // new buffer. Otherwise a large prepend folds the retained viewport away
     // using the old scrollTop, then paints shells at the corrected position.
     scrollRef.current?.dispatchEvent(new Event('podium-transcript-layout'))
-    refresh()
+    refresh(holdColumn)
   }, [keys, refresh, layoutKey, scrollRef, remeasureMounted, holdColumn])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
