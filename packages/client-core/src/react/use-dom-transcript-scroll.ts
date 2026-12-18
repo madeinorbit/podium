@@ -356,6 +356,8 @@ export function useDomTranscriptScroll(
   const dragActive = useRef(false)
   const inputUntil = useRef(0)
   const settlePending = useRef(false)
+  // The offset before an at-rest repair, until the frame that paints it.
+  const unpaintedRepair = useRef<number | null>(null)
   // The browser did not hold a large change during input (an engine that drops
   // anchoring while script or the reader scrolls). Until rest, this anchor is
   // held the way an engine without anchoring is: corrections carried, applied
@@ -910,8 +912,34 @@ export function useDomTranscriptScroll(
     settlePending.current = false
     if (following.current) return
     traceScroll('reader at rest, repairing', sessionRef.current, scrollerRef.current)
+    const before = scrollerRef.current?.scrollTop
     reconcileRef.current({ settled: true })
+    // Input can still arrive before this frame paints (a touch that the timer
+    // beat by one task). Until then the repair can be taken back unseen.
+    if (before !== undefined && scrollerRef.current?.scrollTop !== before) {
+      unpaintedRepair.current = before
+      requestAnimationFrame(() => {
+        unpaintedRepair.current = null
+      })
+    }
   }, [readerInput, scrollerRef])
+  /**
+   * New reader input (a touch, a scrollbar drag, or a wheel notch or scroll key
+   * after rest). A repair still waiting for rest is dropped: the reader starts
+   * from what they see. A repair written in this frame, before it was painted,
+   * is taken back for the same reason. Either way the anchor is captured anew.
+   */
+  const inputStarts = useCallback(() => {
+    const unpainted = unpaintedRepair.current
+    if (unpainted === null && !settlePending.current) return
+    unpaintedRepair.current = null
+    settlePending.current = false
+    scriptHeld.current = false
+    if (following.current) return
+    if (unpainted !== null) writeOffset(unpainted, 'reconcile: take back an unpainted repair')
+    trace('new input drops the pending repair')
+    captureReadingAnchor()
+  }, [captureReadingAnchor, writeOffset, trace])
   /** Reader input (or its momentum) continues for at least REST_QUIET_MS. */
   const noteInput = useCallback(() => {
     inputUntil.current = performance.now() + REST_QUIET_MS
@@ -1241,6 +1269,7 @@ export function useDomTranscriptScroll(
       priorityRow.current = null
       userScrolling.current = true
       restoring.current = false
+      if (performance.now() >= inputUntil.current) inputStarts()
       noteInput()
       if (event.deltaY < 0) onUpwardInput('wheel up')
       // After the release, whose capture starts the count from this notch.
@@ -1251,6 +1280,7 @@ export function useDomTranscriptScroll(
     const onTouchStart = (event: TouchEvent): void => {
       touchY.current = event.touches[0]?.clientY
       touchActive.current = true
+      inputStarts()
     }
     const onTouchEnd = (event: TouchEvent): void => {
       if (event.touches.length > 0) return
@@ -1299,6 +1329,7 @@ export function useDomTranscriptScroll(
         priorityRow.current = null
         userScrolling.current = true
         restoring.current = false
+        if (performance.now() >= inputUntil.current) inputStarts()
         noteInput()
         inputTravel.current = Number.NaN
         if (
@@ -1323,6 +1354,7 @@ export function useDomTranscriptScroll(
           right: rect.right,
         })
         dragActive.current = true
+        inputStarts()
         inputTravel.current = Number.NaN
         releaseFollow('pointer down at scroller edge')
       } else prioritize(event.target)
@@ -1368,6 +1400,7 @@ export function useDomTranscriptScroll(
     releaseFollow,
     loadOlderAnchored,
     noteInput,
+    inputStarts,
     settle,
     setFollowing,
     reconcileLayout,

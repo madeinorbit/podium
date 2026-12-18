@@ -1338,6 +1338,52 @@ describe('with browser scroll anchoring', () => {
     expect(top('row-4')).toBe(80)
   })
 
+  it('takes back a rest repair when input starts in the frame the rest timer fires', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    heights.set('row-0', 175)
+    resize()
+    expect(top('row-4')).toBe(155)
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    // The rest timer repairs; a touch lands before that frame is painted.
+    rest()
+    expect(scroller().scrollTop).toBe(395)
+    touch('touchstart', 100)
+    // The reader starts from what they saw, and the repair is not carried on.
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(155)
+    touch('touchend')
+    rest()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(155)
+  })
+
+  it('drops a pending rest repair when new input starts before rest', () => {
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    heights.set('row-0', 175)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    // A key press after the wheel's quiet period, before the timer: new input.
+    now += 400
+    act(() => {
+      scroller().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    })
+    now += 1000
+    rest()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(155)
+  })
+
   it('puts a write back when the browser answers it with a stale offset', () => {
     renderHarness(<Harness />)
     scrollTo(320, { rest: false })
