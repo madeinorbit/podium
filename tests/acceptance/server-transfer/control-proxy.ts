@@ -5,6 +5,10 @@ type WireData = string | Buffer | ArrayBuffer | Uint8Array
 interface ProxyPeer {
   upstream?: WebSocket
   queued: string[]
+  /** The path the machine asked for (`/daemon`, `/machine`), kept upstream. */
+  path: string
+  /** The machine's address, forwarded as a proxy does: the servers trust one hop (compose.yml). */
+  peer: string | undefined
 }
 
 const scenario = process.env.PODIUM_TRANSFER_SCENARIO
@@ -46,12 +50,21 @@ const server = Bun.serve<ProxyPeer>({
   hostname: '0.0.0.0',
   port: 18789,
   fetch(request, server) {
-    if (server.upgrade(request, { data: { queued: [] } })) return undefined
+    const url = new URL(request.url)
+    const data: ProxyPeer = {
+      queued: [],
+      path: `${url.pathname}${url.search}`,
+      peer: server.requestIP(request)?.address,
+    }
+    if (server.upgrade(request, { data })) return undefined
     return new Response('server-transfer control proxy\n')
   },
   websocket: {
     open(downstream) {
-      const upstream = new WebSocket('ws://source:18787/daemon')
+      const { path, peer } = downstream.data
+      const upstream = new WebSocket(`ws://source:18787${path}`, {
+        headers: peer ? { 'x-forwarded-for': peer } : {},
+      } as never)
       const restartDownstream = (): void => {
         if (downstream.readyState !== WebSocket.OPEN) return
         downstream.close(1012, 'upstream source restarting')
