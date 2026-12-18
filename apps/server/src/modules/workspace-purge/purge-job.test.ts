@@ -433,7 +433,8 @@ describe('workspace.purge', () => {
 
   it.each([5, 200])('a refused blob purge reads once with %i retained objects', async (size) => {
     const { b, database, files } = await openSeeded(undefined)
-    for (let i = 3; i < size; i++) {
+    // Four seeded objects (openSeeded), then more up to `size`.
+    for (let i = 4; i < size; i++) {
       await files.forWorkspace(A).put(blobKey(`artifacts/kept-${i}`), new Uint8Array([1]))
     }
     const unexpected = async () => {

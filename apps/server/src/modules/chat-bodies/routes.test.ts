@@ -182,8 +182,8 @@ describe('chat body upload', () => {
       bytes: body.byteLength,
       parts: 3,
       mediaType: TEXT,
-      lostReason: null,
     })
+    expect((await w.store.chatBodies.get(id, sha(body)))?.lostReason).toBeUndefined()
     const again = await w.upload(id, body)
     expect(await again?.json()).toEqual({ ok: true, state: 'stored' })
   })

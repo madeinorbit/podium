@@ -50,7 +50,7 @@ export function longOutputUrl(httpOrigin: string, sessionId: string, sha256: str
 
 /** What one read answered. */
 export type BodyRead =
-  | { readonly state: 'bytes'; readonly bytes: Uint8Array; readonly total: number }
+  | { readonly state: 'bytes'; readonly bytes: Uint8Array<ArrayBuffer>; readonly total: number }
   | { readonly state: 'pending' }
   | { readonly state: 'lost' }
   | { readonly state: 'failed'; readonly status: number }

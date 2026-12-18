@@ -98,7 +98,7 @@ export class ChatBodySpool {
   }
 
   /** `length` bytes of a waiting body from `offset`; undefined when its file is gone. */
-  read(entry: ChatBodyEntry, offset: number, length: number): Uint8Array | undefined {
+  read(entry: ChatBodyEntry, offset: number, length: number): Uint8Array<ArrayBuffer> | undefined {
     const path = join(this.root, `${nameOf(entry.sessionId, entry.sha256)}.body`)
     let fd: number
     try {
