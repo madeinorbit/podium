@@ -11,8 +11,8 @@
  *     members   each member opens the invitation from their mail, makes their account, accepts,
  *               and finds their own issues as theirs (RIG_INVITES: JSON {email: link})
  *
- * RIG_ENDED_CWD, RIG_ENDED_ISSUE: the worktree and the task of the session that ended (the
- * manifest's `queuedMailTo`).
+ * RIG_ENDED_CWD, RIG_ENDED_ISSUE, RIG_ENDED_TITLE: the worktree, the task and the title of the
+ * session that ended (the manifest's `queuedMailTo`).
  * Reads the setup manifest (RIG_MANIFEST) and the scripted agents' records under RIG_SOURCE_DIR
  * (the source rig's directory on this machine). Writes RIG_OUT/<step>.json and screenshots.
  *     RIG_APP, RIG_API, RIG_SLUG, RIG_OWNER_EMAIL, RIG_OWNER_PASSWORD, RIG_MEMBER_PASSWORD
@@ -190,7 +190,7 @@ if (step === 'owner') {
   const before = Object.fromEntries(manifest.sessions.map((s: Loose) => [s.id, prompts(s).length]))
   await attempt('a prompt works', async () => {
     const session = manifest.sessions[0]
-    const text = `after the move: a prompt to ${session.title}`
+    const text = `after the move: a prompt to ${session.title} at ${new Date().toISOString()}`
     await api.sessions.sendText.mutate({ sessionId: session.id, text })
     await until('the agent to get the prompt', 120_000, async () =>
       prompts(session).includes(text) ? true : undefined,
@@ -289,6 +289,15 @@ if (step === 'owner') {
       await page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(issue)}`)
       await page.waitForTimeout(8000)
       const taskShot = await shot(page, 'web-ended-session-task')
+      // The task's sessions list names it by its title; a person clicks it there.
+      const title = process.env.RIG_ENDED_TITLE ?? ''
+      let fromTask = false
+      if (title) {
+        await page.getByText(title, { exact: true }).first().click({ timeout: 30_000 })
+        await page.waitForTimeout(6000)
+        fromTask = !(await composer.isVisible().catch(() => false))
+      }
+      const openedShot = await shot(page, 'web-ended-session-opened')
       const shown = (
         await page
           .locator('main')
@@ -296,12 +305,13 @@ if (step === 'owner') {
           .innerText()
           .catch(() => '')
       ).slice(0, 800)
-      if (!byAddress) {
+      const evidence = { byAddress, fromTask, url: page.url(), shown }
+      if (!byAddress && !fromTask) {
         throw new Error(
-          `by its address the screen shows no session, only the new-task composer (${addressShot}); its task page: ${taskShot}`,
+          `the ended session opened neither by its address nor from its task: ${JSON.stringify(evidence)} (${addressShot}, ${taskShot}, ${openedShot})`,
         )
       }
-      return { session: ended, url: page.url(), shown, screenshots: [addressShot, taskShot] }
+      return { session: ended, ...evidence, screenshots: [addressShot, taskShot, openedShot] }
     })
     await attempt('web: a running session opens', async () => {
       const running = manifest.sessions[0]
@@ -317,7 +327,7 @@ if (step === 'owner') {
       }
       const cli = await shot(page, 'web-running-session')
       // The chat view: the turns before the move and after it, in one history.
-      await page.getByRole('button', { name: 'Chat', exact: true }).click()
+      await page.getByTestId('mode-chat').click()
       await page.waitForTimeout(4000)
       return { url: page.url(), screenshots: [cli, await shot(page, 'web-running-session-chat')] }
     })
