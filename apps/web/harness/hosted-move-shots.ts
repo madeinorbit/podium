@@ -11,6 +11,7 @@ const server = await createServer({
   server: { host: '127.0.0.1', port: 55642, strictPort: true },
   optimizeDeps: { entries: ['harness/hosted-move.html'] },
   resolve: {
+    conditions: ['@podium/source', 'browser', 'module', 'development'],
     alias: [
       { find: '@/', replacement: resolve('src') + '/' },
       {
