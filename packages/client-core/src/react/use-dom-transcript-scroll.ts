@@ -63,8 +63,6 @@ const REST_QUIET_MS = 150
 // How long after input a movement without its scroll event still counts as the
 // reader's (a long frame delays the event).
 const PENDING_SCROLL_MS = 1000
-// How long after a write WebKit's scrolling thread may answer with a stale offset.
-const STALE_ANSWER_MS = 500
 // How long after a visual viewport resize (an on-screen keyboard opening or
 // closing) the keyboard transition counts as running.
 const KEYBOARD_TRANSITION_MS = 500
@@ -114,10 +112,6 @@ function engineAnchors(doc: Document): boolean {
     box.remove()
   }
   return anchoringProbe
-}
-/** A change the reader cannot be left with until rest: a viewport or more. */
-function largeChange(scroller: HTMLElement): number {
-  return Math.max(400, scroller.clientHeight)
 }
 
 /**
@@ -355,7 +349,6 @@ export function useDomTranscriptScroll(
   // The reader's input since the anchor's capture (px, scrollTop direction): wheel
   // deltas and finger travel. NaN after keys, whose distance is not known.
   const inputTravel = useRef(0)
-  const writtenAt = useRef(0)
   // Touch state outlives the listener effect, which re-runs on renders (a
   // history page mounting) in the middle of a touch.
   const touchY = useRef<number | undefined>(undefined)
@@ -519,7 +512,6 @@ export function useDomTranscriptScroll(
         })
         scroller.scrollTop = target
         writtenTop.current = scroller.scrollTop
-        writtenAt.current = performance.now()
         lastTop.current = scroller.scrollTop
       }
     },
@@ -1091,34 +1083,9 @@ export function useDomTranscriptScroll(
       !restoring.current &&
       !userScrolling.current &&
       top < previous - SCROLL_ROUNDING_EPSILON
-    // The same answer while reading: far from the write, with no layout change,
-    // and more than the reader's input since explains. Put the write back.
-    const travel = inputTravel.current
-    const answerMoved = answered === null ? 0 : top - answered
-    const staleAnswer =
-      duringInput &&
-      !following.current &&
-      answered !== null &&
-      !ownWrite &&
-      !layoutChanged &&
-      !restoring.current &&
-      // A scrollbar drag places the view by the thumb, by any amount.
-      !dragActive.current &&
-      !Number.isNaN(travel) &&
-      performance.now() - writtenAt.current < STALE_ANSWER_MS &&
-      Math.abs(answerMoved) >= largeChange(element) &&
-      !(
-        Math.sign(answerMoved) === Math.sign(travel) &&
-        Math.abs(answerMoved) <= Math.abs(travel) + 1
-      )
     if (strayed) {
       trace('browser moved off the tail while following', { previous })
       reconcileLayout({ immediate: true })
-    } else if (staleAnswer) {
-      trace('browser answered a write with a stale offset', { answerMoved, travel })
-      writeOffset(answered, 'reconcile: restore a stale answer')
-      onPositionChange?.()
-      return
     }
     // A revealed panel's scroll comes from the browser, not the reader: put the
     // anchor back rather than adopting the restored offset as a new position.
@@ -1168,7 +1135,6 @@ export function useDomTranscriptScroll(
     setFollowing,
     onPositionChange,
     trace,
-    writeOffset,
   ])
 
   // A pane hidden during a touch or a drag never sees its end.

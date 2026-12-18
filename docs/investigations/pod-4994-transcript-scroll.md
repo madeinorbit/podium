@@ -210,9 +210,12 @@ Which parts of the controller belong to which path:
   the only anchor candidate, the wait for rest during input, the top-edge
   exception, and the reading of a scroll that came with a layout change
   (`readerScroll`, `browserHeld`, `fitsInput`).
-- **Controller hold only:** the immediate exact write during input, and putting
-  a hold back when WebKit answers it with a stale offset (`reconcile: restore a
-  stale answer`; never during a scrollbar drag).
+- **Controller hold only:** the immediate exact write during input, as on
+  integrate before POD-9023. An earlier rule here put a write back when a scroll
+  event landed far from it with no layout change and no input to explain it
+  ("a stale answer"). It was removed: in WebKit return-to-tail it undid a
+  1500 px scripted stroke, and on a phone it would undo a fling's momentum,
+  which travels farther than the finger.
 
 ### Special cases kept (POD-9023 census)
 

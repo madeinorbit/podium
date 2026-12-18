@@ -1115,22 +1115,6 @@ it('centers the selected member when two commands share a row address', () => {
   expect(top('row-3') + first.getBoundingClientRect().height / 2).toBe(viewport / 2)
 })
 
-it('puts a hold back when the browser answers it with a stale offset', () => {
-  renderHarness(<Harness />)
-  scrollTo(320, { rest: false })
-  heights.set('row-0', 700)
-  resize()
-  expect(scroller().scrollTop).toBe(920)
-  // WebKit's scrolling thread answers the write with an older offset; no
-  // layout changed and the reader's input does not explain the distance.
-  act(() => {
-    scroller().scrollTop = 400
-    scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
-  })
-  expect(scroller().scrollTop).toBe(920)
-  expect(top('row-4')).toBe(80)
-})
-
 it('keeps a scrollbar drag where the thumb puts it, right after a hold', () => {
   renderHarness(<Harness />)
   scrollTo(320)
@@ -1142,7 +1126,7 @@ it('keeps a scrollbar drag where the thumb puts it, right after a hold', () => {
   heights.set('row-0', 700)
   resize()
   expect(scroller().scrollTop).toBe(920)
-  // The thumb moves the view far at once: the reader's drag, not a stale answer.
+  // The thumb moves the view far at once: that is the reader's drag.
   act(() => {
     scroller().scrollTop = 20
     scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
