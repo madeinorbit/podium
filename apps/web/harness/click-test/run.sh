@@ -50,4 +50,10 @@ for _ in $(seq 1 300); do
   sleep 1
 done
 curl -fsS "http://localhost:18797/health" >/dev/null || { tail -50 "$root/host.log"; exit 2; }
-bun "$here/click-test.ts" --origin http://localhost:18797 --cwd "$root/work" --out .artifacts/chat-scroll-click-test "$@"
+# The browsers need the VM's cached system libraries, never the lane toolchain's
+# (a newer libasound stops them); see scripts/chat-scroll-check.ts.
+browser_libs="$HOME/.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu"
+webkit_launcher="$HOME/.cache/podium-webkit-deps/run-webkit.sh"
+[ -x "$webkit_launcher" ] && export PODIUM_WEBKIT_EXECUTABLE="${PODIUM_WEBKIT_EXECUTABLE:-$webkit_launcher}"
+if [ -d "$browser_libs" ]; then browser_env=(env LD_LIBRARY_PATH="$browser_libs"); else browser_env=(env -u LD_LIBRARY_PATH); fi
+"${browser_env[@]}" bun "$here/click-test.ts" --origin http://localhost:18797 --cwd "$root/work" --out .artifacts/chat-scroll-click-test "$@"
