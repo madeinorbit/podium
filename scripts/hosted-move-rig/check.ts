@@ -4,7 +4,7 @@
  *
  *   bun scripts/hosted-move-rig/check.ts <step> ...
  *     owner     the owner signs in: web and phone web screens; machines online under their old
- *               ids; the three sessions still live with the same agent processes; a prompt, a
+ *               ids; the three sessions still live (their processes: `rig.sh agents`); a prompt, a
  *               mail, an automation, an artifact upload and a search each work; an ended
  *               session's history opens
  *     keys      a keystroke typed into a running session's terminal on the hosted web screen
@@ -122,23 +122,6 @@ function prompts(session: { id: string; machine: string }): string[] {
     .filter((entry) => entry.t === 'submit')
     .map((entry) => String(entry.prompt))
 }
-/** The agent processes on a machine, when this runs beside Docker; `rig.sh` records them too. */
-const agentPids = (machine: string): string => {
-  try {
-    const out = Bun.spawnSync([
-      'docker',
-      'exec',
-      machine,
-      'sh',
-      '-c',
-      'ps -eo pid,lstart,args | grep "[f]ake-claude"',
-    ])
-    return out.stdout.toString().trim()
-  } catch {
-    return 'not visible from here'
-  }
-}
-
 async function browserContext(
   mobile = false,
 ): Promise<{ close(): Promise<void>; context: BrowserContext }> {
@@ -177,14 +160,16 @@ if (step === 'owner') {
     })
     return machines.map((m) => ({ id: m.id, name: m.name, online: m.online }))
   })
-  await attempt('the three sessions are still live, same agent processes', async () => {
+  // The agent processes themselves (the same ones, started before the move) are read on the
+  // machines' host: `rig.sh agents`.
+  await attempt('the three sessions are still live', async () => {
     const states: Record<string, string> = {}
     for (const session of manifest.sessions) {
       const status = await api.sessions.status.query({ ref: session.id })
       states[session.title] = status.status
       if (status.status !== 'live') throw new Error(`${session.title} is ${status.status}`)
     }
-    return { states, laptop: agentPids('laptop'), buildbox: agentPids('buildbox') }
+    return { states }
   })
   const before = Object.fromEntries(manifest.sessions.map((s: Loose) => [s.id, prompts(s).length]))
   await attempt('a prompt works', async () => {
@@ -276,8 +261,13 @@ if (step === 'owner') {
     })
     await attempt('web: an ended session of the history opens', async () => {
       const ended = manifest.queuedMailTo
-      await page.goto(`${APP}/w/${SLUG}/sessions/${ended}`)
+      await page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(ended)}`)
       await page.waitForTimeout(5000)
+      // The screen keeps the pane in its address only while the session is open in it.
+      if (!page.url().includes(`pane=${ended}`)) {
+        await shot(page, 'web-ended-session-not-open')
+        throw new Error(`the session did not open: ${page.url()}`)
+      }
       return {
         session: ended,
         url: page.url(),
@@ -292,8 +282,13 @@ if (step === 'owner') {
       }
     })
     await attempt('web: a running session opens', async () => {
-      await page.goto(`${APP}/w/${SLUG}/sessions/${manifest.sessions[0].id}`)
+      const running = manifest.sessions[0].id
+      await page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(running)}`)
       await page.waitForTimeout(5000)
+      if (!page.url().includes(`pane=${running}`)) {
+        await shot(page, 'web-running-session-not-open')
+        throw new Error(`the session did not open: ${page.url()}`)
+      }
       return { url: page.url(), screenshot: await shot(page, 'web-running-session') }
     })
   } finally {
@@ -372,7 +367,7 @@ if (step === 'owner') {
     await accountSignIn(page, ownerEmail, ownerPassword)
     const session = manifest.sessions[0]
     await attempt('a terminal keystroke works', async () => {
-      await page.goto(`${APP}/w/${SLUG}/sessions/${session.id}`)
+      await page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(session.id)}`)
       await page.waitForTimeout(6000)
       const terminal = page.locator('.xterm').first()
       await terminal.click()

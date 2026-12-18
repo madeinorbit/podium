@@ -166,6 +166,14 @@ case "${1:-}" in
       -w "$CHECKOUT" "$IMAGE-browser" bun --conditions=@podium/source "$@"
     ;;
   admin) shift; admin "$@" ;;
+  agents)
+    # The scripted agents' processes on each machine, with their start times: the same processes
+    # before and after a move are the sessions that kept running.
+    for m in laptop buildbox; do
+      docker exec "$m" sh -c 'ps -eo pid,lstart,args | grep "[f]ake-claude" | cut -c1-80' |
+        sed "s/^/$m /"
+    done
+    ;;
   setup)
     # The live workspace (setup.ts): `setup members` before the history, `setup live` after it.
     docker exec -e RIG_PASSWORD="$(password)" source \
