@@ -31,11 +31,6 @@ export interface WatchSpec {
   readonly timeoutMs: number
   /** Scroll the marker's container up one page first, and wait for the page above. */
   readonly pageUp?: boolean
-  /**
-   * Selectors of the transcript containers the marker is looked for in (the whole page when
-   * none is there): keeps the frame check cheap while the item is not drawn yet.
-   */
-  readonly roots?: string
 }
 
 export interface WatchResult {
@@ -87,40 +82,82 @@ export function installLatencyProbe(): void {
     const r = el.getBoundingClientRect()
     return r.width > 0 && r.height > 0 ? r : undefined
   }
+  /** The scroller of an element, kept per element: the walk reads styles and boxes. */
+  const scrollers = new WeakMap<Element, HTMLElement | null>()
   const scrollerOf = (el: Element): HTMLElement | undefined => {
+    const kept = scrollers.get(el)
+    if (kept !== undefined && (kept === null || kept.isConnected)) return kept ?? undefined
+    let found: HTMLElement | null = null
     for (let node = el.parentElement; node; node = node.parentElement) {
       if (node.scrollHeight > node.clientHeight + 1) {
         const overflow = getComputedStyle(node).overflowY
-        if (overflow === 'auto' || overflow === 'scroll') return node
-      }
-    }
-    return undefined
-  }
-  /** The element last found per marker: re-checked first, so a found row costs no search. */
-  const lastFound = new Map<string, Element>()
-  const findMarker = (marker: string, roots?: string): Element | undefined => {
-    const cached = lastFound.get(marker)
-    if (cached?.isConnected && visibleRect(cached) && cached.textContent?.includes(marker))
-      return cached
-    const scopes: Node[] = roots ? Array.from(document.querySelectorAll(roots)) : []
-    if (scopes.length === 0) scopes.push(document.body)
-    // No geometry here: reading a box each frame would force a layout while nothing is found.
-    for (const scope of scopes) {
-      const found = document.evaluate(
-        `.//text()[contains(., ${JSON.stringify(marker)})]`,
-        scope,
-        null,
-        XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-        null,
-      )
-      // A kept-mounted hidden panel can hold the same text: the first one on screen counts.
-      for (let i = 0; i < found.snapshotLength; i++) {
-        const el = found.snapshotItem(i)?.parentElement
-        if (el && visibleRect(el)) {
-          lastFound.set(marker, el)
-          return el
+        if (overflow === 'auto' || overflow === 'scroll') {
+          found = node
+          break
         }
       }
+    }
+    scrollers.set(el, found)
+    return found ?? undefined
+  }
+
+  /**
+   * The elements holding the watched marker, kept by a MutationObserver: a frame looks only at
+   * them instead of searching the page. Observer time is charged to the next frame's cost.
+   */
+  let tracked: { marker: string; holders: Set<Element>; observer: MutationObserver } | undefined
+  let pendingCost = 0
+  const holdersIn = (root: Node, marker: string, into: Set<Element>): void => {
+    if (root.nodeType === Node.TEXT_NODE) {
+      if ((root as Text).data.includes(marker) && root.parentElement) into.add(root.parentElement)
+      return
+    }
+    if (root.nodeType !== Node.ELEMENT_NODE) return
+    if (!(root.textContent ?? '').includes(marker)) return
+    const found = document.evaluate(
+      `.//text()[contains(., ${JSON.stringify(marker)})]`,
+      root,
+      null,
+      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+      null,
+    )
+    for (let i = 0; i < found.snapshotLength; i++) {
+      const parent = found.snapshotItem(i)?.parentElement
+      if (parent) into.add(parent)
+    }
+  }
+  const track = (marker: string) => {
+    if (tracked?.marker === marker) return tracked
+    untrack()
+    const t0 = performance.now()
+    const holders = new Set<Element>()
+    holdersIn(document.body, marker, holders)
+    const observer = new MutationObserver((records) => {
+      const t = performance.now()
+      for (const record of records) {
+        if (record.type === 'characterData') holdersIn(record.target, marker, holders)
+        else for (const node of record.addedNodes) holdersIn(node, marker, holders)
+      }
+      pendingCost += performance.now() - t
+    })
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    pendingCost += performance.now() - t0
+    tracked = { marker, holders, observer }
+    return tracked
+  }
+  const untrack = () => {
+    tracked?.observer.disconnect()
+    tracked = undefined
+  }
+  /** The first holder of the marker on screen (a kept-mounted hidden panel can hold it too). */
+  const findMarker = (marker: string): Element | undefined => {
+    const { holders } = track(marker)
+    for (const el of holders) {
+      if (!el.isConnected || !(el.textContent ?? '').includes(marker)) {
+        holders.delete(el)
+        continue
+      }
+      if (visibleRect(el)) return el
     }
     return undefined
   }
@@ -166,13 +203,14 @@ export function installLatencyProbe(): void {
       const channel = new MessageChannel()
       const finish = (result: WatchResult) => {
         done = true
+        untrack()
         channel.port1.close()
         resolve({ ...result, steps })
       }
       if (spec.pageUp) {
         const kept =
           lastScroller?.isConnected && visibleRect(lastScroller) ? lastScroller : undefined
-        const el = kept ? undefined : findMarker(spec.marker, spec.roots)
+        const el = kept ? undefined : findMarker(spec.marker)
         const scroller = kept ?? (el ? scrollerOf(el) : undefined)
         if (!scroller) {
           finish({ ok: false, reason: 'pageUp: no marker or scroller', startedAt, frames })
@@ -226,7 +264,7 @@ export function installLatencyProbe(): void {
             else
               sig = `${anchor.scroller.scrollTop}|${anchor.scroller.scrollHeight}|${Math.round(moved)}`
           } else {
-            const el = findMarker(spec.marker, spec.roots)
+            const el = findMarker(spec.marker)
             const scroller = el && scrollerOf(el)
             if (scroller) lastScroller = scroller
             const r = el && visibleRect(el)
@@ -243,7 +281,10 @@ export function installLatencyProbe(): void {
             } else step(el ? 'off-screen' : 'no-marker')
           }
         }
-        costs.push(performance.now() - t0)
+        // Charged: this check, and the observer's work since the last one.
+        if (!Number.isNaN(startedAt) || pendingCost > 0)
+          costs.push(performance.now() - t0 + pendingCost)
+        pendingCost = 0
         if (sig === undefined) candidate = undefined
         else if (candidate && candidate.sig === sig) candidate.same++
         else {
@@ -270,6 +311,8 @@ export function installLatencyProbe(): void {
       const tick = () => {
         if (!done) channel.port2.postMessage(0)
       }
+      // Track the marker from now on: the tap's first frames then look at no page-wide search.
+      if (!spec.pageUp) track(spec.marker)
       const armedAt = performance.now()
       requestAnimationFrame(tick)
       // A tap that never comes must not wait forever.

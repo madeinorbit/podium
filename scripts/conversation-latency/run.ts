@@ -495,9 +495,6 @@ async function template(root: string, engine: Engine, chats: string): Promise<Te
 // ---------------------------------------------------------------------------------------------
 
 /** Placeholders: rows not drawn yet, cold-start shapes, empty states (web and phone). */
-/** Where a transcript is drawn: the web chat surface, the phone's transcript scroller. */
-const TRANSCRIPT_ROOTS = '[data-testid="chat-surface"], [data-testid="transcript-scroller"]'
-
 const PLACEHOLDERS = [
   '[data-transcript-placeholder]',
   '.transcript-cold',
@@ -692,7 +689,7 @@ async function watch(
   spec: WatchSpec,
   afterArm?: () => Promise<void>,
 ): Promise<WatchResult> {
-  await page.evaluate((s) => (window as any).__lb.watch(s), { roots: TRANSCRIPT_ROOTS, ...spec })
+  await page.evaluate((s) => (window as any).__lb.watch(s), spec)
   if (afterArm) await afterArm()
   return (await page.evaluate(() => (window as any).__lb.result())) as WatchResult
 }
