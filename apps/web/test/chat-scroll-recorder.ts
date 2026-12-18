@@ -163,6 +163,44 @@ function pointIn(row: HTMLElement, top: number): HTMLElement {
   return at
 }
 
+/** What the metric follows inside a reader row: an element, or one character
+ *  of text where the visible part of a tall leaf block starts. */
+type Point = HTMLElement | Range
+
+const connected = (point: Point) =>
+  point instanceof Range ? point.startContainer.isConnected : point.isConnected
+
+const caretAt = (x: number, y: number): Range | null => {
+  if ('caretRangeFromPoint' in document) return document.caretRangeFromPoint(x, y)
+  const position = (document as Document).caretPositionFromPoint?.(x, y)
+  if (!position) return null
+  const range = document.createRange()
+  range.setStart(position.offsetNode, position.offset)
+  return range
+}
+
+/** For a row that starts above the viewport `box`: the point the browser keeps
+ *  still, the first element visible below the top edge, or inside a leaf block
+ *  across that edge the character at it. The previous frame's point is kept
+ *  while it is still in the row and in view, so the caret hit test (as costly
+ *  as elementFromPoint on a long feed) runs only when the point changes. */
+function pointFor(row: HTMLElement, box: DOMRect, previous: Point | null | undefined): Point {
+  if (previous instanceof Range && connected(previous) && row.contains(previous.startContainer)) {
+    const at = previous.getBoundingClientRect()
+    if (at.height > 0 && at.top >= box.top && at.bottom <= box.bottom) return previous
+  }
+  const element = pointIn(row, box.top)
+  const rect = element.getBoundingClientRect()
+  if (rect.top >= box.top) return element
+  const caret = caretAt(Math.min(rect.left + 8, box.right - 1), box.top + 4)
+  const node = caret?.startContainer
+  if (!caret || !(node instanceof Text) || !row.contains(node)) return element
+  const range = document.createRange()
+  range.setStart(node, caret.startOffset)
+  range.setEnd(node, Math.min(caret.startOffset + 1, node.length))
+  return range.getBoundingClientRect().height > 0 ? range : element
+}
+
 export function createRecorder(options: RecorderOptions) {
   const probe = options.probe ?? 0.4
   let frames: RecordedFrame[] = []
@@ -175,7 +213,7 @@ export function createRecorder(options: RecorderOptions) {
   let anchoring = false
   let running = false
   let rafHandle = 0
-  let previous: { key: string | null; anchor: HTMLElement | null; point?: HTMLElement | null } = {
+  let previous: { key: string | null; anchor: HTMLElement | null; point?: Point | null } = {
     key: null,
     anchor: null,
   }
@@ -274,7 +312,7 @@ export function createRecorder(options: RecorderOptions) {
       phase,
       cost: 0,
     }
-    let point: HTMLElement | null = null
+    let point: Point | null = null
     if (scroller?.isConnected && scroller.clientHeight > 0) {
       const box = scroller.getBoundingClientRect()
       frame.scrollTop = scroller.scrollTop
@@ -283,20 +321,21 @@ export function createRecorder(options: RecorderOptions) {
       const line = box.top + scroller.clientHeight * probe
       const row = rowAt(scroller, line)
       // What the reader looks at: the row, or for a row that starts above the
-      // viewport the element inside it at the probe line. Content that grows in
+      // viewport the point inside it the browser keeps still. Content that grows in
       // the hidden part of a tall row moves the row's top while the browser
       // keeps the visible text still (POD-9025, finding B).
       if (row) {
         const rect = row.getBoundingClientRect()
-        point = rect.top < box.top ? pointIn(row, box.top) : row
+        point = rect.top < box.top ? pointFor(row, box, previous.point) : row
         frame.key = row.getAttribute(attribute)
         frame.top = point.getBoundingClientRect().top - box.top
         frame.height = rect.height
       }
       if (previous.key !== null) {
-        const before = previous.point?.isConnected
-          ? previous.point
-          : scroller.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(previous.key)}"]`)
+        const before =
+          previous.point && connected(previous.point)
+            ? previous.point
+            : scroller.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(previous.key)}"]`)
         if (before) frame.prevTop = before.getBoundingClientRect().top - box.top
       }
       const inline = scroller.style.overflowAnchor
