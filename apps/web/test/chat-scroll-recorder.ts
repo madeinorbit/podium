@@ -140,23 +140,25 @@ const INPUT_TYPES = [
   'pointerup',
 ] as const
 
-/** The deepest element of `row` whose box spans viewport line `y`: a few
+/** For a row that starts above the viewport: the element in it that the
+ *  browser would anchor, the first one visible below the top edge `top`. A few
  *  getBoundingClientRect calls per level, no elementFromPoint (which costs tens
  *  of ms per frame on a long feed). */
-function pointIn(row: HTMLElement, y: number): HTMLElement {
+function pointIn(row: HTMLElement, top: number): HTMLElement {
   let at = row
   for (let depth = 0; depth < 12; depth += 1) {
     let next: HTMLElement | null = null
     for (const child of at.children) {
       if (!(child instanceof HTMLElement)) continue
       const box = child.getBoundingClientRect()
-      if (box.height > 0 && box.top <= y && box.bottom > y) {
+      if (box.height > 0 && box.bottom > top) {
         next = child
         break
       }
     }
     if (!next) break
     at = next
+    if (at.getBoundingClientRect().top >= top) break
   }
   return at
 }
@@ -286,7 +288,7 @@ export function createRecorder(options: RecorderOptions) {
       // keeps the visible text still (POD-9025, finding B).
       if (row) {
         const rect = row.getBoundingClientRect()
-        point = rect.top < box.top ? pointIn(row, line) : row
+        point = rect.top < box.top ? pointIn(row, box.top) : row
         frame.key = row.getAttribute(attribute)
         frame.top = point.getBoundingClientRect().top - box.top
         frame.height = rect.height
