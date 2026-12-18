@@ -16,8 +16,10 @@ import { assertWritableServerBoot, TransferJournal } from './journal'
 import { serverMoveLegs } from './legs'
 import { ServerTransferService } from './service'
 import {
+  SERVER_MOVE_STEPS,
   SERVER_TRANSFER_CONFIRMATION,
   type ServerEndpointHandoff,
+  type ServerMoveStep,
   type ServerTransferManifest,
   type ServerTransferRpc,
 } from './types'
@@ -1228,4 +1230,63 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
     await expect(service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
     expect(fleet.calls.slice(before)).toEqual([`commit:${M1}`, `commit:${M2}`])
   })
+})
+
+describe('a machine move survives a crash at every journal step', () => {
+  // Before the target is promoted the move aborts and the source serves; after it, it ends moved.
+  const before: readonly ServerMoveStep[] = [
+    'open',
+    'stage',
+    'validate',
+    'probe',
+    'fence',
+    'final-stage',
+    'final-validate',
+    'promote',
+  ]
+  // The step list is the journal's own: a step added there and not here fails this line.
+  expect([...before, 'endpoint-commit', 'retire']).toEqual([...SERVER_MOVE_STEPS])
+
+  for (const step of SERVER_MOVE_STEPS) {
+    it(`a crash at step ${step}, then recovery, ends ${before.includes(step) ? 'aborted' : 'moved'}`, async () => {
+      // One target machine for both processes: what it staged survives the source's crash.
+      const target = fakeRpc()
+      // The process dies at the step: nothing after it runs, nothing is cleaned. Its open
+      // files close, as the system closes a dead process's files; the lock file stays.
+      const dying = makeService(target.rpc)
+      void dying.transfer(input, allow, {
+        operationId: 'op-1',
+        crash: async (point) => {
+          if (point !== `step:${step}`) return
+          const lock = (dying as unknown as { lock: { handle?: { close(): Promise<void> } } }).lock
+          await lock.handle?.close()
+          lock.handle = undefined
+          await new Promise<void>(() => {})
+        },
+      })
+      await vi.waitFor(
+        () =>
+          expect(new TransferJournal(join(root, '.server-transfer')).read()?.record.step).toBe(
+            step,
+          ),
+        { timeout: 20_000 },
+      )
+
+      // A new process over the same state directory, the same target.
+      const releaseFence = vi.fn()
+      const demoteSource = vi.fn()
+      const recovered = await makeService(target.rpc, { releaseFence, demoteSource }).recover()
+
+      if (before.includes(step)) {
+        expect(recovered).toEqual({ outcome: 'resolved-aborted' })
+        // The source serves again, and the target holds nothing of the move.
+        expect(() => assertWritableServerBoot(root)).not.toThrow()
+        expect(demoteSource).not.toHaveBeenCalled()
+        expect(target.operations.some((op) => op.startsWith('promote:'))).toBe(false)
+      } else {
+        expect(recovered).toEqual({ outcome: 'resolved-committed' })
+        expect(new TransferJournal(join(root, '.server-transfer')).read()?.state).toBe('committed')
+      }
+    }, 60_000)
+  }
 })
