@@ -425,8 +425,9 @@ async function sessionTakesInput(store: SessionStore, session: SessionRow): Prom
   if (await store.machineCommands.openOfKindInPartition(partition, SESSION_RUN_KIND)) return true
   if (session.status !== 'starting') return false
   // A starting session WITH transcript history is rebinding after a restart (POD-4360): it takes
-  // input once live. A new session (no transcript) takes it from admission.
-  return !(await store.events.runtimeTranscriptAvailableOf([session.id])).has(session.id)
+  // input once live. A new session (no transcript) takes it from admission. The history is the
+  // row's flag (POD-9054), which no retention clears.
+  return !session.hasTranscript
 }
 
 /**

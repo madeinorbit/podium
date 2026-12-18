@@ -37,17 +37,24 @@ function setup(opts?: { predecessors?: boolean; online?: boolean }) {
     resumeValue: 'thread-1',
     deletedAt: null as string | null,
   }
-  const runtimeEvents: unknown[] = []
+  // The session's stored items (`chat_items`, POD-9054), in seq order.
+  const storedItems: TranscriptItem[] = []
+  const newest = vi.fn(async (_sessionId: unknown, limit: number) => ({
+    head: storedItems.length,
+    items: storedItems
+      .slice(-limit)
+      .map((item, index) => ({ seq: index + 1, rev: index + 1, key: item.id, item })),
+  }))
   const getSession = vi.fn(async () => row)
   const store = {
     sessions: { getSession },
-    events: { listRuntimeTranscriptEvents: async () => runtimeEvents },
+    chatItems: { newest },
     // The machine's link, as its row says: one process holds it, or none.
     machineLinks: {
       of: async () =>
         (opts?.online ?? true) ? { holder: 'machine-process', address: 'local' } : undefined,
     },
-  } as unknown as Pick<SessionStore, 'sessions' | 'events' | 'machineLinks'>
+  } as unknown as Pick<SessionStore, 'sessions' | 'chatItems' | 'machineLinks'>
   const lake = {
     pathHint: vi.fn(async () => undefined),
     hasPredecessors: vi.fn(async () => opts?.predecessors ?? false),
@@ -74,7 +81,17 @@ function setup(opts?: { predecessors?: boolean; online?: boolean }) {
   const answerMachine = (items: TranscriptItem[]) => {
     ask.mockResolvedValue({ items, hasMore: false })
   }
-  return { transcripts, lake, row, ask, canReadSession, getSession, runtimeEvents, answerMachine }
+  return {
+    transcripts,
+    lake,
+    row,
+    ask,
+    canReadSession,
+    getSession,
+    storedItems,
+    newest,
+    answerMachine,
+  }
 }
 
 describe('a session transcript read from its row', () => {
@@ -181,15 +198,14 @@ describe('a session transcript read from its row', () => {
     expect(ask).not.toHaveBeenCalled()
   })
 
-  it('merges the stored runtime items onto the unanchored latest page only', async () => {
-    const { transcripts, runtimeEvents, answerMachine } = setup()
+  it('merges the stored items onto the unanchored latest page only', async () => {
+    const { transcripts, storedItems, newest, answerMachine } = setup()
     answerMachine([machineRow])
-    runtimeEvents.push({
-      t: 'item',
-      item: { kind: 'complete', item: { ...machineRow, text: 'completed' } },
-    })
+    storedItems.push({ ...machineRow, text: 'completed' })
     const latest = await transcripts.read(input, reader)
     expect(latest.items).toEqual([{ ...machineRow, text: 'completed' }])
+    // The page's `limit` items and one more, which tells whether there are more.
+    expect(newest).toHaveBeenCalledWith(sessionId, input.limit + 1)
     const anchored = await transcripts.read({ ...input, anchor: 'native-anchor' }, reader)
     expect(anchored.items).toEqual([machineRow])
   })

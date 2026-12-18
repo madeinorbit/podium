@@ -49,7 +49,7 @@ export interface SessionProjectionEvent {
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createLogger } from '@podium/logger'
 import type { SessionRecordReads } from './records'
-import { runtimeTranscriptDeltaFromEvent } from './runtime-transcript'
+import { storedRuntimeTranscript } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
 import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import { type BothColumn, SESSION_COLUMN_OWNER, type SessionsColumn } from './session-columns'
@@ -1363,11 +1363,16 @@ export class SessionRepository {
     return session
   }
 
-  /** Apply a session's stored runtime transcript items to its terminal. */
+  /**
+   * Apply a session's stored items (`chat_items`, its newest window, in seq order) to its
+   * terminal (POD-9054). A merge, never a reset: the buffer may already hold items a live
+   * delta brought since the session was built, and the store holds those too. The buffer
+   * orders what it holds itself, as it does for a live delta.
+   */
   private async replayRuntimeTranscript(session: Session): Promise<void> {
-    const events =
-      (await this.ports.store?.events.listRuntimeTranscriptEvents(session.sessionId)) ?? []
-    const items = events.flatMap((event) => runtimeTranscriptDeltaFromEvent(event)?.items ?? [])
+    const store = this.ports.store
+    if (!store) return
+    const items = await storedRuntimeTranscript(store.chatItems, session.sessionId)
     if (items.length > 0) session.terminal.applyRuntimeDelta(items)
   }
 
@@ -1375,11 +1380,11 @@ export class SessionRepository {
    * THE TRANSCRIPT OF A RESTORED PARKED SESSION, REPLAYED ON FIRST USE (POD-6160).
    * A lease restores a parked session for whatever it does (a rename, a read
    * marker, a kill), and most of that never looks at its transcript, which can
-   * be thousands of stored events. So the restore records only whether there is
-   * a transcript (one indexed read, the availability its record carries), and
+   * be thousands of stored items. So the restore records only whether there is
+   * a transcript (the row's `has_transcript`, the availability its record carries), and
    * the items are replayed here the first time a reader needs them: a viewer
    * attaching or subscribing, a daemon RPC read, the prompt-title fallback.
-   * Items that arrived since are in the stored log too, so the replay is the
+   * Items that arrived since are in `chat_items` too, so the replay is the
    * whole transcript. Concurrent readers share one replay.
    */
   async ensureTranscript(session: Session): Promise<void> {
@@ -1461,9 +1466,9 @@ export class SessionRepository {
     const ids = rows.map((r) => r.id)
     const offers = await this.store.sessions.offersOf(ids)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
-    const transcripts = await this.store.events.runtimeTranscriptAvailableOf(ids)
     for (const r of rows) {
-      const hasTranscript = transcripts.has(r.id)
+      // The row's own flag (POD-9054): set by the session's first stored item, never cleared.
+      const hasTranscript = r.hasTranscript
       // The transcript items wait for their first reader (ensureTranscript); its
       // availability is what the boot replay would have set.
       const session = await this.sessionFromStoredRow(r, false)

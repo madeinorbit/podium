@@ -477,13 +477,14 @@ export class SessionRecords {
     if (records.length === 0) return records
     const ids = records.map((record) => record.sessionId)
     const store = this.ports.store
-    const [offers, bound, transcripts, conversations] = await Promise.all([
+    const [offers, bound, conversations] = await Promise.all([
       store.sessions.offersOf(ids),
       // Whether the observer lease names a provider session (POD-7757).
       store.observationCheckpoints.boundOf(ids),
-      store.events.runtimeTranscriptAvailableOf(ids),
       this.conversationIds(records),
     ])
+    // Whether the session has stored items: the row's own flag (POD-9054).
+    const transcripts = new Set(rows.filter((row) => row.hasTranscript).map((row) => row.id))
     for (const record of records) {
       // The order of the boot load (`SessionRepository.loadFromStore`): the row
       // and its runtime transcript, then the install (offer, conversation id),

@@ -296,8 +296,9 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   // The set fence of a daemon attach's probes (POD-7574).
   ['apps/server/src/store/observation-checkpoints.ts:leaseIdentitiesOfIds', SIZES],
   ['apps/server/src/store/observation-checkpoints.ts:advanceLeaseGenerationsOfIds', SIZES],
-  ['apps/server/src/store/events.ts:runtimeTranscriptSubjectsOfIds', SIZES],
   ['apps/server/src/store/conversations/registry.ts:podiumIdsOfSegments', SIZES],
+  // The page reads of chat_items (POD-9054).
+  ['apps/server/src/store/chat-items.ts:pageRows', ['newest', 'before', 'after', 'since']],
   ['apps/server/src/store/conversations/index.ts:curatedConversationsOf', SIZES],
   ['apps/server/src/store/conversations/index.ts:recordRows', SIZES],
   ['apps/server/src/store/conversations/index.ts:recordPage', ['start', 'after']],

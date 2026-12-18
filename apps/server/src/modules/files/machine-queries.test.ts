@@ -1,4 +1,4 @@
-import { asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, type TranscriptItem } from '@podium/model'
 import { MACHINE_QUERY_KINDS, type MachineQueryMessage } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { MachineQueryService } from '../machine-queries/service'
@@ -18,18 +18,24 @@ function harness() {
     use: true,
     connected: true,
     rejection: undefined as string | undefined,
-    events: [] as never[],
+    // The session's stored items (`chat_items`, POD-9054), in seq order.
+    items: [] as TranscriptItem[],
   }
   const sent: MachineQueryMessage[] = []
   const link = {}
   const loadSession = vi.fn(async () => facts.row)
   const listRepoPaths = vi.fn(async () => facts.roots)
-  const listRuntimeTranscriptEvents = vi.fn(async () => facts.events)
+  const newest = vi.fn(async (_sessionId: unknown, limit: number) => ({
+    head: facts.items.length,
+    items: facts.items
+      .slice(-limit)
+      .map((item, index) => ({ seq: index + 1, rev: index + 1, key: item.id, item })),
+  }))
   const service = new MachineQueryService({
     store: {
       sessions: { loadSession },
       repos: { listRepoPaths },
-      events: { listRuntimeTranscriptEvents },
+      chatItems: { newest },
     } as never,
     access: {
       machines: {
@@ -72,7 +78,7 @@ function harness() {
     answer,
     loadSession,
     listRepoPaths,
-    listRuntimeTranscriptEvents,
+    newest,
   }
 }
 
@@ -99,24 +105,32 @@ describe('file query access and server fields', () => {
     expect(f.service.inFlight).toBe(0)
   })
 
-  it('uses the stored transcript exception; an event that does not carry the path grants nothing', async () => {
+  it('uses the stored transcript exception: a path a stored tool item names is known', async () => {
     const f = harness()
-    f.facts.events = [
-      {
-        t: 'item',
-        item: {
-          kind: 'complete',
-          item: { id: 'tool', role: 'tool', text: '', toolPaths: ['/private/a'] },
-        },
-      },
-    ] as never[]
+    f.facts.items = [{ id: 'tool', role: 'tool', text: '', toolPaths: ['/private/a'] }]
     await f.answer(f.ask({ sessionId: SESSION, path: '/private/a', knownPath: false }))
     expect(f.sent[0]?.request).toMatchObject({ cwd: '/repo', knownPath: true })
+    // The same window the event-log reader had: the newest 12,000 items.
+    expect(f.newest).toHaveBeenCalledWith(SESSION, 12_000)
+    // A path no stored item names stays outside.
     f.sent.length = 0
     await expect(
       f.ask({ sessionId: SESSION, path: '/private/b', knownPath: true }),
     ).rejects.toMatchObject({ reason: 'forbidden' })
     expect(f.sent).toEqual([])
+  })
+
+  it('keeps a path known after a transcript reset: the store keeps every finished item (POD-9054)', async () => {
+    // The event-log reader cut at the newest reset, so a reset without the tool item made its
+    // path unknown. The store keeps the item (a reset adds keys and removes none), and readers no
+    // longer cut at a reset: the path the session referenced stays readable.
+    const f = harness()
+    f.facts.items = [
+      { id: 'tool', role: 'tool', text: '', toolPaths: ['/private/a'] },
+      { id: 'after-reset', role: 'assistant', text: 'later' },
+    ]
+    await f.answer(f.ask({ sessionId: SESSION, path: '/private/a', knownPath: false }))
+    expect(f.sent[0]?.request).toMatchObject({ cwd: '/repo', knownPath: true })
   })
 
   it.each([
@@ -132,7 +146,7 @@ describe('file query access and server fields', () => {
       reason: 'forbidden',
       message: 'session not found',
     })
-    expect(f.listRuntimeTranscriptEvents).not.toHaveBeenCalled()
+    expect(f.newest).not.toHaveBeenCalled()
     expect(f.sent).toEqual([])
   })
 

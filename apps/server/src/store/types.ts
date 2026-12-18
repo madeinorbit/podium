@@ -195,6 +195,10 @@ export interface SessionRow {
   /** The Concertmaster mark (POD-7211). Optional so existing row literals stay
    *  valid; absent = an ordinary session. */
   concertmaster?: boolean
+  /** The session has a stored conversation item (`has_transcript`, POD-9053): the record's
+   *  `transcriptAvailable` and the input gate read it (POD-9054). Optional so existing row
+   *  literals stay valid; a row read from the store always carries it. */
+  hasTranscript?: boolean
   /** The title is locked against the prompt-title fallback (POD-7671). Absent = unlocked. */
   titleLocked?: boolean
   /** The open access stop that will end the session's process (POD-7880), from

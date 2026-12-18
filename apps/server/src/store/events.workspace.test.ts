@@ -108,11 +108,19 @@ describe('the events repository reads only its own workspace', () => {
       const runtime = await ev.listRuntimeEvents(sid(1))
       expect(runtime).toHaveLength(3)
       onlyOwn(runtime, tag)
-      expect([...(await ev.runtimeTranscriptSessionIds())]).toEqual([sid(1)])
-      expect([...(await ev.runtimeTranscriptAvailableOf([sid(1), only(other)]))]).toEqual([sid(1)])
-      const transcript = await ev.listRuntimeTranscriptEvents(sid(1))
+      // The copy into chat_items (POD-9054) reads the item-carrying events: its own only.
+      expect(await ev.nextRuntimeSubject('')).toBe(sid(1))
+      expect(await ev.nextRuntimeSubject(sid(1))).toBeUndefined()
+      expect(await ev.highestRuntimeEventId()).toBeGreaterThan(0)
+      expect(await ev.runtimeItemCount(sid(1), Number.MAX_SAFE_INTEGER)).toBe(1)
+      expect(await ev.runtimeItemCount(only(other), Number.MAX_SAFE_INTEGER)).toBe(0)
+      const transcript = await ev.runtimeItemEvents(sid(1), 0, Number.MAX_SAFE_INTEGER, 100)
       expect(transcript).toHaveLength(1)
-      onlyOwn(transcript, tag)
+      expect(transcript[0]?.items).toHaveLength(1)
+      onlyOwn(
+        transcript.map((row) => row.items),
+        tag,
+      )
       // The same session, each workspace's own failure: A's in turn 1, B's in turn 2.
       expect(await ev.hasCausalTurnFailure(sid(1), 1)).toBe(true)
       expect(await ev.hasCausalTurnFailure(sid(1), 2)).toBe(tag === 'b')

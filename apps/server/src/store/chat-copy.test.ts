@@ -1,0 +1,293 @@
+/**
+ * THE COPY OF OLDER ITEMS INTO `chat_items` (POD-9054, `chat.copy-runtime-items`), on the run's
+ * engine: SQLite on the store lane, Postgres on `server-store-pg`.
+ *
+ * A database whose event log holds 50,000 rows is copied in bounded runs. Each session's items
+ * take the seqs up to 0, in event order, below the rows the gate wrote (seq 1 on); by key, the
+ * place of the first occurrence and the body of the last that is not a reset's; a key the gate
+ * stored is left as the gate wrote it. A second copy changes nothing, and a session whose row is
+ * gone gets no row.
+ */
+
+import {
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type SessionId,
+  type TranscriptItem,
+} from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createJobKinds } from '../modules/jobs/kinds'
+import { CHAT_COPY_RUNTIME_ITEMS } from '../modules/sessions/chat-copy'
+import { defineChatCopyJob, planChatCopy } from '../modules/sessions/chat-copy-job'
+import type { SessionStore } from '../store'
+import { runJobNow } from '../test-support/jobs'
+import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
+import { storeSql } from '../test-support/store-sql'
+import { CHAT_COPY_PROGRESS_KEY } from './chat-items'
+import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
+
+const stores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of stores.splice(0).reverse()) await store.close()
+})
+
+const at = (n: number) => new Date(Date.UTC(2026, 10, 1, 0, 0, 0, n)).toISOString()
+
+async function sessionRow(store: SessionStore, id: string): Promise<SessionId> {
+  await seedSessionRow(store, fixtureWriteScope(), {
+    id: asSessionId(id),
+    ownerUserId: asUserId('user-test-owner'),
+    agentKind: 'claude-code',
+    cwd: '/w',
+    title: id,
+    name: null,
+    originKind: 'spawn',
+    conversationId: null,
+    resumeKind: null,
+    resumeValue: null,
+    status: 'live',
+    exitCode: null,
+    durableLabel: `podium-${id}`,
+    createdAt: at(0),
+    lastActiveAt: at(0),
+    lastResumedAt: null,
+    archived: false,
+    workState: null,
+    machineId: asMachineId('chat-copy-machine'),
+  })
+  return asSessionId(id)
+}
+
+const item = (key: string, text: string): TranscriptItem => ({
+  id: key,
+  cursor: `native:${key}`,
+  role: 'assistant',
+  text,
+  ts: at(1),
+})
+
+/** A runtime event's payload, as the gate stored it. */
+type Payload =
+  | { t: 'item'; item: { kind: 'complete'; item: TranscriptItem } }
+  | { t: 'transcript-reset'; items: TranscriptItem[] }
+  | { t: 'state'; change: { kind: 'activity' } }
+
+const complete = (entry: TranscriptItem): Payload => ({
+  t: 'item',
+  item: { kind: 'complete', item: entry },
+})
+
+/** Event rows, written 500 to a statement, in order: their ids follow the list. */
+async function writeEvents(
+  store: SessionStore,
+  events: readonly { subject: string; payload: Payload }[],
+): Promise<void> {
+  const db = storeSql(store)
+  for (let start = 0; start < events.length; start += 500) {
+    const rows = events.slice(start, start + 500).map(
+      (event, index) =>
+        sql`(${store.workspaceId}, ${at(start + index)}, ${RUNTIME_EVENT_LOG_KIND}, ${event.subject}, ${JSON.stringify(
+          {
+            ...event.payload,
+            at: at(start + index),
+            provenance: 'live',
+            cursor: { segmentId: 'copy-segment', components: { seq: start + index + 1 } },
+            observerGeneration: 1,
+            turnEpoch: 1,
+          },
+        )})`,
+    )
+    await db.run(
+      sql`INSERT INTO podium_events (workspace_id, ts, kind, subject, payload) VALUES ${sql.join(rows, sql`, `)}`,
+    )
+  }
+}
+
+interface Row {
+  item_key: string
+  seq: number
+  rev: number
+  body: string
+}
+
+async function rowsOf(store: SessionStore, sessionId: SessionId): Promise<Row[]> {
+  const found = await storeSql(store).all<Row>(
+    sql`SELECT item_key, seq, rev, CAST(body AS TEXT) AS body FROM chat_items
+        WHERE workspace_id = ${store.workspaceId} AND session_id = ${sessionId} ORDER BY seq`,
+  )
+  return found.map((row) => ({ ...row, seq: Number(row.seq), rev: Number(row.rev) }))
+}
+
+/** What the copy must leave: keys in first-occurrence order, each with its last ordinary body. */
+function expected(events: readonly { subject: string; payload: Payload }[], subject: string) {
+  const order: string[] = []
+  const body = new Map<string, TranscriptItem>()
+  for (const { subject: of, payload } of events) {
+    if (of !== subject) continue
+    const found =
+      payload.t === 'item'
+        ? [{ entry: payload.item.item, insertOnly: false }]
+        : payload.t === 'transcript-reset'
+          ? payload.items.map((entry) => ({ entry, insertOnly: true }))
+          : []
+    for (const { entry, insertOnly } of found) {
+      if (!body.has(entry.id)) order.push(entry.id)
+      if (!insertOnly || !body.has(entry.id)) body.set(entry.id, entry)
+    }
+  }
+  return { order, body }
+}
+
+/** Run the job until it is done; the number of runs it took. */
+async function copyAll(store: SessionStore, maxItems: number): Promise<number> {
+  const kinds = createJobKinds()
+  defineChatCopyJob(kinds, maxItems)
+  for (let runs = 1; runs <= 60; runs++) {
+    const result = await runJobNow(store.database, kinds, {
+      kind: CHAT_COPY_RUNTIME_ITEMS.kind,
+      workspace: store.workspaceId,
+    })
+    expect(result?.outcome).toMatch(/^(done|again)$/)
+    if (result?.outcome === 'done') return runs
+  }
+  throw new Error('the copy did not finish in 60 runs')
+}
+
+describe('chat.copy-runtime-items', () => {
+  it('copies 50,000 event rows in bounded runs, below the gate rows, and a second copy changes nothing', async () => {
+    const store = await openTestStore(':memory:')
+    stores.push(store)
+    const big = await sessionRow(store, 'copy-big')
+    const mixed = await sessionRow(store, 'copy-mixed')
+    const quiet = await sessionRow(store, 'copy-quiet')
+
+    // copy-big: 40,000 events. Every tenth changes the item before it; every 5,000th is a reset
+    // that re-sends two stored keys with other text and brings one new key.
+    const events: { subject: string; payload: Payload }[] = []
+    let last = ''
+    for (let i = 0; i < 40_000; i++) {
+      if (i > 0 && i % 5_000 === 0) {
+        events.push({
+          subject: big,
+          payload: {
+            t: 'transcript-reset',
+            items: [
+              item('b-1', 'reset copy'),
+              item(last, 'reset copy'),
+              item(`r-${i}`, 'reset new'),
+            ],
+          },
+        })
+      } else if (i % 10 === 9) {
+        events.push({ subject: big, payload: complete(item(last, `changed ${i}`)) })
+      } else {
+        last = `b-${i}`
+        events.push({ subject: big, payload: complete(item(last, `text ${i}`)) })
+      }
+    }
+    // copy-mixed: 3,000 older events (the keys m-0 .. m-2999), and 6,996 events of other kinds.
+    for (let i = 0; i < 3_000; i++)
+      events.push({ subject: mixed, payload: complete(item(`m-${i}`, `older ${i}`)) })
+    for (let i = 0; i < 6_996; i++)
+      events.push({ subject: quiet, payload: { t: 'state', change: { kind: 'activity' } } })
+    // A session whose row is gone (purged): its events stay in the log.
+    events.push({ subject: 'copy-gone', payload: complete(item('g-1', 'gone')) })
+    await writeEvents(store, events)
+
+    // The gate's era for copy-mixed: each item written to the log and to chat_items in one
+    // commit. `m-0` is an older key that changed after the store began: the gate stored it new.
+    const gate = async (entry: TranscriptItem) =>
+      await storeSql(store).transaction(async () => {
+        await store.events.appendEvent({
+          ts: at(60_000),
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: mixed,
+          payload: { ...complete(entry), at: at(60_000), provenance: 'live' },
+        })
+        await store.chatItems.append(mixed, [entry])
+      })
+    for (const entry of [
+      item('n-1', 'new 1'),
+      item('m-0', 'changed in the store'),
+      item('n-2', 'new 2'),
+    ])
+      await gate(entry)
+    const total = (
+      await storeSql(store).get<{ n: number | string }>(
+        sql`SELECT count(*) AS n FROM podium_events WHERE workspace_id = ${store.workspaceId}`,
+      )
+    )?.n
+    expect(Number(total)).toBe(50_000)
+
+    const runs = await copyAll(store, 2_000)
+    // Bounded: a run reads 2,000 events at most, so 50,000 take many runs.
+    expect(runs).toBeGreaterThanOrEqual(20)
+
+    // copy-big: first-occurrence order, last ordinary body, seqs up to 0, every rev distinct.
+    const want = expected(events, big)
+    const bigRows = await rowsOf(store, big)
+    expect(bigRows.map((row) => row.item_key)).toEqual(want.order)
+    expect(bigRows.at(-1)?.seq).toBeLessThanOrEqual(0)
+    for (const row of bigRows) expect(JSON.parse(row.body)).toEqual(want.body.get(row.item_key))
+    expect(new Set(bigRows.map((row) => row.rev)).size).toBe(bigRows.length)
+    expect((await store.sessions.getSession(big))?.hasTranscript).toBe(true)
+
+    // copy-mixed: the older items below the gate's rows, in event order; the gate's untouched.
+    const mixedRows = await rowsOf(store, mixed)
+    expect(mixedRows.map((row) => row.item_key)).toEqual([
+      ...Array.from({ length: 2_999 }, (_, i) => `m-${i + 1}`),
+      'n-1',
+      'm-0',
+      'n-2',
+    ])
+    expect(mixedRows.slice(0, 2_999).every((row) => row.seq <= 0)).toBe(true)
+    expect(mixedRows.slice(-3).map((row) => [row.seq, row.rev])).toEqual([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ])
+    expect(JSON.parse(mixedRows.at(-2)!.body)).toEqual(item('m-0', 'changed in the store'))
+    // The older items took new revs, above the gate's.
+    expect(Math.min(...mixedRows.slice(0, 2_999).map((row) => row.rev))).toBe(4)
+    // The gate's next item still lands on top.
+    await gate(item('n-3', 'after the copy'))
+    expect((await rowsOf(store, mixed)).at(-1)).toMatchObject({ item_key: 'n-3', seq: 3_003 })
+
+    // No rows for a session without items, nor for one whose row is gone.
+    expect(await rowsOf(store, quiet)).toEqual([])
+    expect(await rowsOf(store, asSessionId('copy-gone'))).toEqual([])
+
+    // SAFE TO RUN TWICE: again when done, and again from the start; nothing changes.
+    const before = [...(await rowsOf(store, big)), ...(await rowsOf(store, mixed))]
+    expect(await copyAll(store, 2_000)).toBe(1)
+    await storeSql(store).run(
+      sql`DELETE FROM workspace_meta WHERE workspace_id = ${store.workspaceId} AND key = ${CHAT_COPY_PROGRESS_KEY}`,
+    )
+    await copyAll(store, 2_000)
+    expect([...(await rowsOf(store, big)), ...(await rowsOf(store, mixed))]).toEqual(before)
+  }, 300_000)
+
+  it('plans the same batch again when the last one did not commit', async () => {
+    const store = await openTestStore(':memory:')
+    stores.push(store)
+    const id = await sessionRow(store, 'copy-replan')
+    await writeEvents(
+      store,
+      Array.from({ length: 30 }, (_, i) => ({
+        subject: id,
+        payload: complete(item(`k-${i}`, `t ${i}`)),
+      })),
+    )
+    const first = await planChatCopy(store, 10)
+    const again = await planChatCopy(store, 10)
+    expect(again).toEqual(first)
+    expect(first.copies[0]?.items.map((older) => older.seq)).toEqual(
+      Array.from({ length: 10 }, (_, i) => i - 29),
+    )
+    expect(first.next).toMatchObject({ session: id, slot: 10, total: 30 })
+  })
+})

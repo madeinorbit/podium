@@ -399,7 +399,8 @@ export const sessions = sqliteTable(
     concertmaster: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     /**
      * THE SESSION HAS STORED CONVERSATION ITEMS (POD-9053): set once, by the append that writes
-     * the session's first `chat_items` row, in that commit. Never cleared. No record reads it.
+     * the session's first `chat_items` row, in that commit. Never cleared. The session record's
+     * `transcriptAvailable` is this flag (POD-9054).
      */
     hasTranscript: integer('has_transcript', { mode: 'boolean' }).default(sql`0`).notNull(),
     /**

@@ -437,10 +437,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the full-text matches by rank, which the FTS index found.',
   ],
   [
-    'apps/server/src/store/events.ts:runtimeTranscriptPayloads',
-    "Puts one subject's newest `limit` transcript events, read newest first by id, back oldest first.",
-  ],
-  [
     'apps/server/src/store/events.ts:eventsSince',
     "Reads events after the caller's cursor through the kind index and sorts that page.",
   ],
@@ -1475,22 +1471,24 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
     expect(unexplained()).toEqual([])
   })
 
-  it("reads a session's newest runtime events in id order from an index, sorting none of them", () => {
-    // The transcript read is listed for its OUTER sort, which puts the newest
-    // `limit` rows back oldest first; that listing must not hide a sort of the
-    // session's whole history before the limit.
+  it("reads a session's runtime events in id order from an index, sorting none of them", () => {
+    // The copy into chat_items (POD-9054) pages a session's item-carrying events oldest first
+    // and reads ahead newest first: both are ranges of the session's index entries.
     const runtimePlans = () => {
       const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
       const plans = new Map(
         auditDefinitions(keyed)
           .audited.filter((entry) =>
-            /events\.ts:(recentRuntimeEventPayloads|runtimeTranscriptPayloads)$/.test(entry.key),
+            /events\.ts:(recentRuntimeEventPayloads|runtimeItemEventsPage|laterOccurrences)$/.test(
+              entry.key,
+            ),
           )
           .map((entry) => [entry.key.split(':')[1], entry.plan.join(' | ')]),
       )
       expect([...plans.keys()].sort()).toEqual([
+        'laterOccurrences',
         'recentRuntimeEventPayloads',
-        'runtimeTranscriptPayloads',
+        'runtimeItemEventsPage',
       ])
       return plans
     }
@@ -1501,13 +1499,8 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
     ]
     for (const [picture, apply] of pictures) {
       apply()
-      const plans = runtimePlans()
-      expect(`${picture}: ${plans.get('recentRuntimeEventPayloads')}`).not.toMatch(
-        /TEMP B-TREE|SCAN/,
-      )
-      const [inner, outer] = plans.get('runtimeTranscriptPayloads')!.split('SCAN recent')
-      expect(`${picture}: ${inner}`).not.toMatch(/TEMP B-TREE|SCAN/)
-      expect(`${picture}: ${outer}`).toMatch(/TEMP B-TREE FOR ORDER BY/)
+      for (const [name, plan] of runtimePlans())
+        expect(`${picture} ${name}: ${plan}`).not.toMatch(/TEMP B-TREE|SCAN podium_events/)
     }
   })
 

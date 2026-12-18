@@ -1,4 +1,4 @@
-import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import { asSessionId, firstAdminMemberId, type SessionId, type TranscriptItem } from '@podium/model'
 import {
   CAP_MACHINE_QUERIES_V1,
   CAP_SESSION_ACCESS,
@@ -10,8 +10,10 @@ import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { sql as drizzleSql } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
+import { knownPathsFor } from '../file-relay-policy'
 import { SessionRegistry } from '../live/relay'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
+import { prepareFileRead } from '../modules/files/machine-queries'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { InteractionService } from '../modules/interactions/service'
@@ -27,6 +29,7 @@ import {
   type RuntimeEventGatePorts,
   type RuntimeEventGateResult,
 } from '../modules/sessions/runtime-event-gate'
+import { storedRuntimeTranscript } from '../modules/sessions/runtime-transcript'
 import { mergeLatestTranscriptPage, mergeTranscriptItems } from '../modules/sessions/terminal'
 import { SESSION_TRANSCRIPT_BYTES } from '../modules/sessions/transcript-buffer'
 import type { SessionStore } from '../store'
@@ -36,7 +39,7 @@ import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { deliveredTurns } from '../test-support/session-deliver'
 import { started } from '../test-support/session-run'
-import { countStatements } from '../test-support/statement-count'
+import { countStatements, settledOperation } from '../test-support/statement-count'
 import { storeSql } from '../test-support/store-sql'
 import { RUNTIME_EVENT_LOG_KIND, type RuntimeEventLogRecord } from './events'
 import { afterCommit } from './executor/executor'
@@ -687,14 +690,11 @@ describe('durable runtime observation gate', () => {
         (s) => s.sessionId === sessionId,
       ),
     ).toMatchObject({ transcriptAvailable: true })
-    expect(await store.events.runtimeTranscriptSessionIds()).toContain(sessionId)
-    expect(await store.events.listRuntimeTranscriptEvents(sessionId)).toHaveLength(2)
-    const newest = await store.events.listRuntimeTranscriptEvents(sessionId, 1)
-    expect(newest).toHaveLength(1)
-    expect(newest[0]).toMatchObject({
-      t: 'item',
-      item: { kind: 'complete', item: assistantItem },
-    })
+    // The items are in chat_items (POD-9054), the store every reader reads.
+    expect((await store.chatItems.newest(sessionId, 100)).items).toHaveLength(2)
+    const newest = await store.chatItems.newest(sessionId, 1)
+    expect(newest.items.map((row) => row.item)).toEqual([assistantItem])
+    expect(newest.head).toBe(2)
 
     await registry.dispose()
     const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -737,7 +737,7 @@ describe('durable runtime observation gate', () => {
       },
     )
     await rejectedCompleteItemCompletion
-    expect(await store.events.listRuntimeTranscriptEvents(sessionId)).toEqual([])
+    expect((await store.chatItems.newest(sessionId, 100)).items).toEqual([])
     expect(registry.live.sessions.transcriptFor(sessionId)).toEqual([])
 
     // POD-7682: no bootstrap state event opens generation 1; the interrupt is its first event.
@@ -816,7 +816,8 @@ describe('durable runtime observation gate', () => {
         event.t === 'item' && event.item.kind === 'complete' ? [event.item.item.id] : [],
       )
     expect(ids(await store.events.listRuntimeEvents(sessionId))).toEqual(['before', 'after'])
-    expect(ids(await store.events.listRuntimeTranscriptEvents(sessionId))).toEqual([
+    // The items themselves are in `chat_items` (POD-9054); the retired row never reached it.
+    expect((await store.chatItems.newest(sessionId, 10)).items.map((row) => row.key)).toEqual([
       'before',
       'after',
     ])
@@ -3152,6 +3153,247 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       })
     } finally {
       await f.close()
+    }
+  })
+})
+
+// THE ITEM READERS READ `chat_items` (POD-9054). The gate writes each finished item to the event
+// log and to `chat_items` in one commit (POD-9053), so a session fed through the real gate holds
+// both. The event-log reader as it was (`fromEventLog`, its newest 12,000 events cut at the last
+// reset and merged by timestamp) is the oracle each reader is compared with, on the run's engine.
+describe('the item readers read chat_items (POD-9054)', () => {
+  const at = (second: number) => `2026-12-18T10:00:${String(second).padStart(2, '0')}.000Z`
+  /**
+   * A session's native transcript file, in its own order, with the items' final bodies. Two
+   * timestamps disagree with the order: the tool call `t1` is dated at its start, before the
+   * message written ahead of it, and `a2` has no timestamp at all.
+   */
+  const NATIVE: TranscriptItem[] = [
+    { id: 'u1', cursor: 'native:1', role: 'user', text: 'Fix the parser', ts: at(0) },
+    { id: 'a1', cursor: 'native:2', role: 'assistant', text: 'Reading the notes.', ts: at(5) },
+    {
+      id: 't1',
+      cursor: 'native:3',
+      role: 'tool',
+      text: '',
+      toolName: 'Read',
+      toolPaths: ['/outside/notes.md'],
+      toolResult: 'the notes',
+      ts: at(3),
+    },
+    { id: 'a2', cursor: 'native:4', role: 'assistant', text: 'No timestamp here.' },
+    {
+      id: 't2',
+      cursor: 'native:5',
+      role: 'tool',
+      text: '',
+      toolName: 'Edit',
+      toolPaths: ['/project/src/parser.ts'],
+      ts: at(20),
+    },
+    { id: 'a3', cursor: 'native:6', role: 'assistant', text: 'Done.', ts: at(30) },
+  ]
+  const byId = (id: string) => NATIVE.find((item) => item.id === id)!
+  /** The order the items arrive in: `t1`'s call first, its result after `a2`. */
+  const ARRIVALS: TranscriptItem[] = [
+    byId('u1'),
+    byId('a1'),
+    { ...byId('t1'), toolResult: undefined },
+    byId('a2'),
+    byId('t1'),
+    byId('t2'),
+    byId('a3'),
+  ].map((item) => JSON.parse(JSON.stringify(item)) as TranscriptItem)
+
+  const itemEvent = (seq: number, item: TranscriptItem): RuntimeEvent => ({
+    t: 'item',
+    item: { kind: 'complete', item },
+    at: at(40 + seq),
+    provenance: 'live',
+    cursor: { segmentId: 'runtime-segment', components: { seq } },
+    observerGeneration: 1,
+    turnEpoch: 1,
+  })
+
+  /** The event-log reader before this task, kept here as the oracle. */
+  async function fromEventLog(store: SessionStore, sessionId: SessionId) {
+    const rows = await store.events.runtimeItemEvents(sessionId, 0, Number.MAX_SAFE_INTEGER, 12_000)
+    const reset = rows.findLastIndex((row) => row.reset)
+    return mergeTranscriptItems(
+      [],
+      rows.slice(Math.max(0, reset)).flatMap((row) => row.items),
+    )
+  }
+
+  const ids = (items: readonly TranscriptItem[]) => items.map((item) => item.id)
+  const sorted = (items: readonly TranscriptItem[]) =>
+    [...items].sort((a, b) => a.id.localeCompare(b.id))
+
+  async function fed() {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const sessionId = await bindContract(registry, store)
+    for (const [index, item] of ARRIVALS.entries()) {
+      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        deliveryId: `reader-${index}`,
+        sessionId,
+        event: itemEvent(index + 1, item),
+      })
+    }
+    const before = await fromEventLog(store, sessionId)
+    return { store, registry, sessionId, before }
+  }
+
+  it('the store read: the same items as the event log, in the native file order, not by timestamp', async () => {
+    const { store, registry, sessionId, before } = await fed()
+    try {
+      const after = await storedRuntimeTranscript(store.chatItems, sessionId)
+      expect(sorted(after)).toEqual(sorted(before))
+      expect(ids(after)).toEqual(ids(NATIVE))
+      // The event-log reader sorted by timestamp, an item without one first.
+      expect(ids(before)).toEqual(['a2', 'u1', 't1', 'a1', 't2', 'a3'])
+      // The changed tool call holds its result, at the place of its call.
+      expect(after[2]).toEqual(byId('t1'))
+      const page = await store.chatItems.newest(sessionId, 2)
+      expect(page.head).toBe(ARRIVALS.length)
+      expect(page.items.map((row) => [row.key, row.seq])).toEqual([
+        ['t2', 6],
+        ['a3', 7],
+      ])
+      const earlier = await store.chatItems.before(sessionId, 6, 10)
+      expect(earlier.items.map((row) => row.key)).toEqual(['u1', 'a1', 't1', 'a2'])
+      expect((await store.chatItems.after(sessionId, 4, 10)).items.map((row) => row.key)).toEqual([
+        't2',
+        'a3',
+      ])
+      // Since rev 4: the result of `t1` (rev 5, seq 3), then the two new items.
+      const since = await store.chatItems.since(sessionId, 4, 10)
+      expect(since.items.map((row) => [row.key, row.seq, row.rev])).toEqual([
+        ['t1', 3, 5],
+        ['t2', 6, 6],
+        ['a3', 7, 7],
+      ])
+      expect(since.head).toBe(7)
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
+
+  it('the buffer refill, the newest-page overlay and the availability after a restart', async () => {
+    const { store, registry, sessionId, before } = await fed()
+    await registry.dispose()
+    const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      // The buffer folds what it is given by timestamp, as it folds a live delta: as before.
+      expect(restarted.live.sessions.transcriptFor(sessionId)).toEqual(before)
+      expect((await restarted.live.sessions.sessionById(sessionId))?.transcriptAvailable).toBe(true)
+      expect(
+        (await restarted.live.sessions.listSessions(undefined, 'rpc')).find(
+          (s) => s.sessionId === sessionId,
+        ),
+      ).toMatchObject({ transcriptAvailable: true })
+      const reader = { kind: 'user' as const, id: firstAdminMemberId() }
+      const page = await restarted.services.transcripts.read(
+        { sessionId, direction: 'before', limit: 50 },
+        reader,
+      )
+      expect(page.items).toEqual(mergeLatestTranscriptPage([], before, 50).items)
+      // A short page reads the newest `limit + 1` items by arrival, then merges by timestamp.
+      const short = await restarted.services.transcripts.read(
+        { sessionId, direction: 'before', limit: 3 },
+        reader,
+      )
+      const arrived = await storedRuntimeTranscript(store.chatItems, sessionId, 4)
+      expect(short.items).toEqual(mergeLatestTranscriptPage([], arrived, 3).items)
+      expect(short.hasMore).toBe(true)
+    } finally {
+      await restarted.dispose()
+      await store.close()
+    }
+  })
+
+  it('the file-read sandbox knows exactly the paths it knew from the event log', async () => {
+    const { store, registry, sessionId, before } = await fed()
+    try {
+      const known = knownPathsFor(before)
+      expect([...known].sort()).toEqual(['/outside/notes.md', '/project/src/parser.ts'])
+      const ctx = { store, machineId: store.hostMachine!.id } as never
+      const verdict = async (path: string) => {
+        try {
+          const prepared = await prepareFileRead({ sessionId, path } as never, ctx)
+          return prepared.knownPath ? 'known' : 'inside'
+        } catch {
+          return 'refused'
+        }
+      }
+      for (const path of [
+        '/outside/notes.md',
+        '/outside/other.md',
+        '/project/src/parser.ts',
+        '/project/README.md',
+        '/etc/passwd',
+      ]) {
+        const expected = known.has(path)
+          ? 'known'
+          : path.startsWith('/project/')
+            ? 'inside'
+            : 'refused'
+        expect({ path, verdict: await verdict(path) }).toEqual({ path, verdict: expected })
+      }
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
+})
+
+// THE GATE'S COMMIT OF ONE FINISHED ITEM (POD-9054): its statements, pinned. The commit writes
+// the item to `chat_items` and moves the session's checkpoint; until the stop it also appends
+// the item's row to the event log.
+describe("the gate's commit of a finished item", () => {
+  it("pins the commit's writes, one of them the event-log row", async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      const sessionId = await bindContract(registry, store)
+      const route = async (seq: number) =>
+        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+          type: 'runtimeEvent',
+          deliveryId: `count-${seq}`,
+          sessionId,
+          event: {
+            t: 'item',
+            item: {
+              kind: 'complete',
+              item: { id: `count-${seq}`, role: 'assistant', text: `item ${seq}` },
+            },
+            at: `2026-12-18T10:00:0${seq}.000Z`,
+            provenance: 'live',
+            cursor: { segmentId: 'runtime-segment', components: { seq } },
+            observerGeneration: 1,
+            turnEpoch: 1,
+          },
+        })
+      // The first item stores the session's first row (and its flag); the second is the steady case.
+      await settledOperation(async () => await route(1))
+      const tally = await countStatements(store, async () => await settledOperation(() => route(2)))
+      const queries = [...tally.byQuery].map(([query, n]) => `${n}× ${query.slice(0, 120)}`)
+      const logRows = [...tally.byQuery.keys()].filter((query) =>
+        /insert into "?podium_events"?/i.test(query),
+      )
+      expect(logRows, queries.join('\n')).toHaveLength(1)
+      // The commit's writes, the gate's own on both engines: the event-log row, the item, the
+      // checkpoint and the capture drain. (The frame's reads around it vary with what the
+      // operation has loaded already.)
+      const writes = [...tally.byQuery]
+        .filter(([query]) => /^\s*(insert|update|delete)\b/i.test(query))
+        .reduce((sum, [, n]) => sum + n, 0)
+      expect(writes, queries.join('\n')).toBe(4)
+    } finally {
+      await registry.dispose()
+      await store.close()
     }
   })
 })

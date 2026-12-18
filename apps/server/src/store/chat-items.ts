@@ -4,7 +4,13 @@
  *
  * Every finished conversation item of a session is one `chat_items` row, written by the machine
  * role in the same commit that confirms the item to the daemon (`RuntimeEventGate`). Text still
- * being written is never stored. Nothing reads the table yet.
+ * being written is never stored.
+ *
+ * READS (POD-9054): every server reader of a session's finished items reads here, through one
+ * page read ({@link ChatItemsRepository.newest}, `before`, `after`, `since`), each returning the
+ * session's head rev from the same statement. Order is by seq, the order the items arrived in.
+ * Items from before this store are copied in by the job `chat.copy-runtime-items`, below the
+ * gate's rows ({@link ChatItemsRepository.copyOlder}).
  *
  * POSITIONS. One counter per session, `rev`. A new item takes the next rev, which is also its
  * `seq`, its place on screen, never changed. A changed item (a tool call that got its result)
@@ -25,13 +31,14 @@
 
 import { createLogger } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
   param,
   prepared,
+  preparedFamily,
   type StoreDrizzle,
   type StoreTables,
   WORKSPACE,
@@ -111,6 +118,23 @@ function jsonRows(db: StoreDrizzle, columns: string) {
 }
 
 /**
+ * THE SESSION'S HEAD REV, as the first branch of a page read's `UNION ALL`: one row, no key, the
+ * highest rev in `rev` (NULL for a session with no row), as the position read below takes it.
+ */
+function headBranch(db: StoreDrizzle, t: StoreTables) {
+  const c = items(t)
+  return db
+    .select({
+      key: sql<string | null>`CAST(NULL AS text)`.as('item_key'),
+      seq: sql<number | null>`CAST(NULL AS bigint)`.as('seq'),
+      rev: sql<number | null>`max(${c.rev})`.as('rev'),
+      body: sql<string | null>`CAST(NULL AS text)`.as('body'),
+    })
+    .from(c)
+    .where(inWorkspace(c, eq(c.sessionId, param(c.sessionId, 'sessionId'))))
+}
+
+/**
  * THE ONE READ: the session's head rev, and the stored seq and rev of each listed key with
  * whether its body equals the listed body. One row for the head (always: no key, the highest
  * rev in `rev`), then one per stored key. The head
@@ -157,9 +181,11 @@ const readPositions = prepared((db, t) => {
       rev: sql<number | null>`${c.rev}`.as('rev'),
       same: sql<number | null>`CASE WHEN ${c.body} = ${field('b')} THEN 1 ELSE 0 END`.as('same'),
     })
-    .from(rows)
-    .innerJoin(c, sql`${c.itemKey} = ${field('k')}`)
-    .where(inWorkspace(c, session))
+    // CROSS JOIN fixes SQLite's join order: each listed key probes `chat_items_key`. An inner
+    // join let the planner walk the session's rows outside and the keys inside, every key
+    // against every row: 7 ms an append at 20,000 rows, 15 s for a 2,000-key copy (POD-9054).
+    .from(sql`${rows} CROSS JOIN ${c}`)
+    .where(inWorkspace(c, session, sql`${c.itemKey} = ${field('k')}`))
   return head.unionAll(stored).prepare()
 })
 
@@ -203,7 +229,43 @@ const upsertItems = prepared((db, t) => {
     .prepare()
 })
 
-/** The session's first stored item: the flag, set once. Captures nothing (no record reads it). */
+/**
+ * THE COPY'S WRITE (POD-9054, `copyOlder`): the same rows as {@link upsertItems}, insert only. A
+ * row that conflicts on its key OR its seq inserts nothing: a stored key keeps its row, and a
+ * seq already taken (a copy started over after retention pruned events it counted) skips the
+ * item rather than failing the job on every run.
+ */
+const insertOlderItems = prepared((db, t) => {
+  const c = items(t)
+  const { pg, rows, field } = jsonRows(
+    db,
+    'seq bigint, k text, rev bigint, role text, ts timestamptz, b text, n bigint',
+  )
+  const selected = db
+    .select({
+      workspaceId: sql`${WORKSPACE}`.as('workspace_id'),
+      sessionId: sql`${P('sessionId')}`.as('session_id'),
+      seq: sql`${field('seq')}`.as('seq'),
+      itemKey: sql`${field('k')}`.as('item_key'),
+      rev: sql`${field('rev')}`.as('rev'),
+      role: sql`${field('role')}`.as('role'),
+      ts: sql`${field('ts')}`.as('ts'),
+      body: (pg ? sql`CAST(${field('b')} AS json)` : sql`${field('b')}`).as('body'),
+      bodyBytes: sql`${field('n')}`.as('body_bytes'),
+    })
+    .from(rows)
+    .where(sql`true`)
+  return db
+    .insert(c)
+    .select(selected as never)
+    .onConflictDoNothing()
+    .prepare()
+})
+
+/**
+ * The session's first stored item: the flag, set once. The session record's `transcriptAvailable`
+ * (POD-9054, `SESSION_TRANSCRIPT_FLAG`) reads it, so the update is captured.
+ */
 const markHasTranscript = prepared((db, t) =>
   captureWrite(
     db
@@ -235,6 +297,142 @@ export async function deleteChatItemsOfSession(
   await deleteOfSession(db).run({ id: sessionId })
 }
 
+/**
+ * WHICH ROWS A PAGE READ TAKES (POD-9054): the newest; those before or after a seq; those whose
+ * rev is above a rev, in rev order ("everything new or changed since"). Four statements.
+ */
+export type ChatItemsPageShape = 'newest' | 'before' | 'after' | 'since'
+
+/**
+ * THE PAGE READ: the head row of {@link headBranch}, then the page, in ONE statement, so the head
+ * a reader gets is the one its rows were read at. The page is a seek on the primary key (seq) or
+ * on `idx_chat_items_rev`, `limit` rows long.
+ */
+const pageRows = preparedFamily((db, t, shape: ChatItemsPageShape) => {
+  const c = items(t)
+  const pg = dialectOf(db) === 'pg'
+  const bound =
+    shape === 'before'
+      ? lt(c.seq, param(c.seq, 'at'))
+      : shape === 'after'
+        ? gt(c.seq, param(c.seq, 'at'))
+        : shape === 'since'
+          ? gt(c.rev, param(c.rev, 'at'))
+          : undefined
+  const order = shape === 'since' ? asc(c.rev) : shape === 'after' ? asc(c.seq) : desc(c.seq)
+  const page = db
+    .select({
+      key: sql<string | null>`${c.itemKey}`.as('item_key'),
+      seq: sql<number | null>`${c.seq}`.as('seq'),
+      rev: sql<number | null>`${c.rev}`.as('rev'),
+      body: (pg ? sql<string | null>`CAST(${c.body} AS text)` : sql<string | null>`${c.body}`).as(
+        'body',
+      ),
+    })
+    .from(c)
+    .where(inWorkspace(c, eq(c.sessionId, param(c.sessionId, 'sessionId')), bound))
+    .orderBy(order)
+    .limit(sql.placeholder('limit'))
+    .as('page')
+  const head = headBranch(db, t)
+  return head
+    .unionAll(
+      db.select({ key: page.key, seq: page.seq, rev: page.rev, body: page.body }).from(page),
+    )
+    .prepare()
+})
+
+/** A stored conversation item and where it stands. */
+export interface StoredChatItem {
+  readonly seq: number
+  readonly rev: number
+  readonly key: string
+  readonly item: TranscriptItem
+}
+
+/**
+ * A page of a session's items with the session's head rev read in the same statement. The items
+ * are in seq order (on screen, oldest first), or in rev order for `since`.
+ */
+export interface ChatItemsPage {
+  readonly head: number
+  readonly items: readonly StoredChatItem[]
+}
+
+/** The most rows one page read returns: the bound the event-log readers had. */
+export const CHAT_ITEMS_PAGE_MAX = 12_000
+
+interface PageRow {
+  readonly key: string | null
+  readonly seq: number | string | null
+  readonly rev: number | string | null
+  readonly body: string | Record<string, unknown> | null
+}
+
+/**
+ * AN OLDER ITEM COPIED BELOW THE SESSION'S ROWS (POD-9054, `chat.copy-runtime-items`): an item
+ * from before this store, with its final body and the seq it takes if its key is not stored
+ * yet. The caller gives each key the seq of its first occurrence, below every seq the gate
+ * writes (`<=` {@link COPIED_SEQ_CEILING}), rising in event order.
+ */
+export interface OlderChatItem {
+  readonly item: TranscriptItem
+  readonly seq: number
+}
+
+/**
+ * The highest seq a copied item takes. The gate's first item of a session takes seq 1 (the head
+ * rev plus one), so every seq at or below this one is a copy's, and every seq above it the
+ * gate's.
+ */
+export const COPIED_SEQ_CEILING = 0
+
+/**
+ * WHERE THE COPY OF OLDER ITEMS STANDS (`chat.copy-runtime-items`, POD-9054): one
+ * `workspace_meta` row. The job's payload cannot carry a cursor, so its cursor is here, written
+ * in the commit of the batch it follows. Left out of a workspace package: its event ids are the
+ * source's, and the job runs again on the new home (`IMPLIED_JOB_CASES`).
+ */
+export const CHAT_COPY_PROGRESS_KEY = 'chat.copy-runtime-items.v1'
+
+/** The copy's cursor. `session` null: the copy is done. */
+export interface ChatCopyProgress {
+  /** The highest runtime event id when the copy began: newer events are the gate's own. */
+  readonly through: number
+  /** The session being copied, or null when every session is done. */
+  readonly session: SessionId | null
+  /** The last event id of `session` copied. */
+  readonly after: number
+  /** The items of `session` given a seq so far. */
+  readonly slot: number
+  /** The items `session`'s events up to `through` carry: its seqs end at {@link COPIED_SEQ_CEILING}. */
+  readonly total: number
+}
+
+const progressRow = prepared((db, t) =>
+  db
+    .select({ value: t.workspaceMeta.value })
+    .from(t.workspaceMeta)
+    .where(inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, CHAT_COPY_PROGRESS_KEY)))
+    .prepare(),
+)
+
+const saveProgressRow = prepared((db, t) =>
+  captureWrite(
+    db
+      .insert(t.workspaceMeta)
+      .values({
+        workspaceId: WORKSPACE,
+        key: CHAT_COPY_PROGRESS_KEY,
+        value: sql.placeholder('value'),
+      })
+      .onConflictDoUpdate({
+        target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+        set: { value: sql`excluded.value` },
+      }),
+  ).prepare(),
+)
+
 interface PositionRow {
   readonly key: string | null
   readonly seq: number | string | null
@@ -264,6 +462,140 @@ export class ChatItemsRepository {
   async head(sessionId: SessionId): Promise<number> {
     const rows = (await readPositions(this.db).all({ sessionId, rows: '[]' })) as PositionRow[]
     return Number(rows.find((row) => row.key === null)?.rev ?? 0)
+  }
+
+  /** The session's newest `limit` items, in seq order, with the head rev. */
+  async newest(sessionId: SessionId, limit: number): Promise<ChatItemsPage> {
+    return await this.page('newest', sessionId, 0, limit)
+  }
+
+  /** Up to `limit` items just before `seq` (the nearest ones), in seq order, with the head rev. */
+  async before(sessionId: SessionId, seq: number, limit: number): Promise<ChatItemsPage> {
+    return await this.page('before', sessionId, seq, limit)
+  }
+
+  /** Up to `limit` items just after `seq`, in seq order, with the head rev. */
+  async after(sessionId: SessionId, seq: number, limit: number): Promise<ChatItemsPage> {
+    return await this.page('after', sessionId, seq, limit)
+  }
+
+  /**
+   * Up to `limit` items new or changed since `rev` (their rev above it), in rev order, with the
+   * head rev: a reader that got fewer than `limit` is at the head.
+   */
+  async since(sessionId: SessionId, rev: number, limit: number): Promise<ChatItemsPage> {
+    return await this.page('since', sessionId, rev, limit)
+  }
+
+  private async page(
+    shape: ChatItemsPageShape,
+    sessionId: SessionId,
+    at: number,
+    limit: number,
+  ): Promise<ChatItemsPage> {
+    const bounded = Math.max(0, Math.min(CHAT_ITEMS_PAGE_MAX, Math.floor(limit)))
+    const rows = (await pageRows(this.db, shape).all({
+      sessionId,
+      at,
+      limit: bounded,
+    })) as unknown as PageRow[]
+    let head = 0
+    const out: StoredChatItem[] = []
+    for (const row of rows) {
+      if (row.key === null) {
+        head = Number(row.rev ?? 0)
+        continue
+      }
+      const item = (
+        typeof row.body === 'string' ? JSON.parse(row.body) : row.body
+      ) as TranscriptItem
+      out.push({ seq: Number(row.seq), rev: Number(row.rev), key: row.key, item })
+    }
+    out.sort(shape === 'since' ? (a, b) => a.rev - b.rev : (a, b) => a.seq - b.seq)
+    return { head, items: out }
+  }
+
+  /** Where the copy of older items stands; undefined before it began. */
+  async copyProgress(): Promise<ChatCopyProgress | undefined> {
+    const row = await progressRow(this.db).get()
+    if (!row) return undefined
+    try {
+      const value = JSON.parse(row.value) as ChatCopyProgress
+      if (typeof value.through !== 'number') return undefined
+      return value
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Save where the copy stands, in the caller's transaction (the batch's commit). */
+  async saveCopyProgress(progress: ChatCopyProgress): Promise<void> {
+    await saveProgressRow(this.db).run({ value: JSON.stringify(progress) })
+  }
+
+  /**
+   * COPY OLDER ITEMS BELOW THE SESSION'S ROWS (POD-9054), in the caller's transaction (the
+   * job's commit, which holds the workspace write lock). INSERT ONLY: a key not stored takes its
+   * given seq and the next rev; a stored key is left as it is, whoever wrote it (the gate's body
+   * is newer, and the copy wrote its own with its final body); a taken seq skips the item
+   * ({@link insertOlderItems}). Two statements, and the flag with the session's first row, for
+   * any batch size.
+   */
+  async copyOlder(sessionId: SessionId, batch: readonly OlderChatItem[]): Promise<number> {
+    const pending = new Map<string, { item: TranscriptItem; seq: number }>()
+    for (const older of batch) {
+      if (older.seq > COPIED_SEQ_CEILING) throw new Error('a copied item takes a seq below 1')
+      const keyed = chatItemKey(older.item)
+      if ('refused' in keyed) {
+        log.warn('older conversation item refused', {
+          sessionId,
+          reason: keyed.refused,
+          role: older.item.role,
+        })
+        continue
+      }
+      if (!pending.has(keyed.key)) pending.set(keyed.key, { item: older.item, seq: older.seq })
+    }
+    if (pending.size === 0) return 0
+    const rows = (await readPositions(this.db).all({
+      sessionId,
+      rows: JSON.stringify([...pending.keys()].map((k) => ({ k }))),
+    })) as PositionRow[]
+    let head = 0
+    const stored = new Set<string>()
+    for (const row of rows) {
+      if (row.key === null) head = Number(row.rev ?? 0)
+      else stored.add(row.key)
+    }
+    const hadRows = head > 0
+    const writes: {
+      seq: number
+      k: string
+      rev: number
+      role: string
+      ts: string | null
+      b: string
+      n: number
+    }[] = []
+    for (const [key, entry] of pending) {
+      if (stored.has(key)) continue
+      head += 1
+      const body = JSON.stringify(entry.item)
+      writes.push({
+        seq: entry.seq,
+        k: key,
+        rev: head,
+        role: entry.item.role,
+        ts: storedTime(entry.item.ts),
+        b: body,
+        n: Buffer.byteLength(body, 'utf8'),
+      })
+    }
+    if (writes.length > 0) {
+      await insertOlderItems(this.db).run({ sessionId, rows: JSON.stringify(writes) })
+      if (!hadRows) await markHasTranscript(this.db).run({ sessionId })
+    }
+    return writes.length
   }
 
   /**

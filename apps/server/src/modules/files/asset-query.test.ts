@@ -31,7 +31,7 @@ function harness(options: { linked?: boolean } = {}) {
   const store = {
     sessions: { loadSession: vi.fn(async () => facts.row) },
     repos: { listRepoPaths: vi.fn(async () => facts.roots) },
-    events: { listRuntimeTranscriptEvents: vi.fn(async () => []) },
+    chatItems: { newest: vi.fn(async () => ({ head: 0, items: [] })) },
     machines: { getMachine: vi.fn(async () => ({ name: 'Laptop' })) },
   }
   const service = new MachineQueryService({

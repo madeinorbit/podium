@@ -77,7 +77,6 @@ import {
   meta,
   offers,
   pendingInteractions,
-  podiumEvents,
   queuedMessages,
   repoPrefixes,
   repos,
@@ -96,7 +95,6 @@ import {
 } from '../migrations/schema'
 
 import { CONFIRMED_PER_SESSION } from '../modules/message-feed/feed'
-import { RUNTIME_EVENT_LOG_KIND } from '../store/runtime-event-kind'
 import type { RecordReads } from './record-builders'
 import { ROW_RECORDS } from './row-records'
 import { source, WORKSPACE_COLUMN } from './workspace-capture'
@@ -560,63 +558,29 @@ const ofLiveSession = (sessionId: Column): string =>
   `EXISTS (SELECT 1 FROM ${getTableName(sessions)} WHERE ${sessions.workspaceId.name} = {row}.${WORKSPACE_COLUMN} AND ${sessions.id.name} = {row}.${sessionId.name} AND ${sessions.deletedAt.name} IS NULL)`
 
 /**
- * THE RUNTIME TRANSCRIPT FLAG'S ROW FILTERS (POD-7890), per engine, over a
- * `podium_events` row. The session record's `transcriptAvailable` is decided by
- * the session's newest reset or complete item (`runtimeTranscriptAvailableOf`):
- * a complete item says yes, a reset says yes when it carries items.
+ * WHERE THE SESSION RECORD'S TRANSCRIPT FLAG COMES FROM (POD-9054): the row's `has_transcript`,
+ * set once by the session's first stored item (`chat_items`), read through a source of its own
+ * so the main `sessions` source keeps the column out. Two sources over `podium_events` decided
+ * it before (POD-7890); their two places in the session kind's list are kept, so the sources
+ * after them keep their numbers (the capture triggers are named by them): one is the flag's
+ * source, the other {@link SESSION_TRANSCRIPT_FLAG_GONE}.
  */
-type Engine = 'sqlite' | 'pg'
-const EVENTS = getTableName(podiumEvents)
-const payloadType = (engine: Engine, payload: string): string =>
-  engine === 'pg' ? `(${payload} ->> 't') COLLATE "C"` : `json_extract(${payload}, '$.t')`
-const payloadItemKind = (engine: Engine, payload: string): string =>
-  engine === 'pg'
-    ? `(${payload} #>> '{item,kind}') COLLATE "C"`
-    : `json_extract(${payload}, '$.item.kind')`
-const payloadHasItems = (engine: Engine, payload: string): string =>
-  engine === 'pg'
-    ? `(${payload} -> 'items' -> 0) IS NOT NULL`
-    : `coalesce(json_array_length(${payload}, '$.items'), 0) > 0`
-/** Whether `payload` is a reset or a complete item, the rows that decide. */
-const decides = (engine: Engine, payload: string): string =>
-  `(${payloadType(engine, payload)} = 'transcript-reset' OR (${payloadType(engine, payload)} = 'item' AND ${payloadItemKind(engine, payload)} = 'complete'))`
-
-const runtimeTranscriptType = (engine: Engine): string =>
-  payloadType(engine, `{row}.${podiumEvents.payload.name}`)
-
-/** A runtime event of a session that decides its transcript flag. */
-const runtimeTranscriptDecider = (engine: Engine): string =>
-  `{row}.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND ${decides(engine, `{row}.${podiumEvents.payload.name}`)}`
+const SESSION_TRANSCRIPT_FLAG: RecordSource = own(sessions, [sessions.id], (key) => str(key[0]), {
+  ops: ['u'],
+  reads: [sessions.hasTranscript],
+  rows: notTombstoned(sessions.deletedAt),
+})
 
 /**
- * The session's decider before this row said no, or there is none: only then
- * can a new complete item turn the flag on. One backward range search on
- * `idx_podium_events_kind_subject_id` that stops at the first decider. Rows
- * before the row's own id only, so the statement's own row is not read: a
- * trigger sees it, a capture form's snapshot does not. Used on inserts only,
- * which write one row each: a capture form reads the table as it was before
- * the statement and a row trigger after it, and they agree only when the
- * statement wrote no other row of the session.
+ * The flag leaves with its session's row (a hard delete), which the main `sessions` source
+ * already turns into the record's removal. Declared for its place in the list (see
+ * {@link SESSION_TRANSCRIPT_FLAG}).
  */
-const runtimeTranscriptPriorSaysNo = (engine: Engine): string => {
-  const prior = `prior.${podiumEvents.payload.name}`
-  return `(SELECT ${payloadType(engine, prior)} = 'item' OR ${payloadHasItems(engine, prior)} FROM ${EVENTS} AS prior WHERE {row}.${WORKSPACE_COLUMN} = prior.${WORKSPACE_COLUMN} AND prior.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND prior.${podiumEvents.subject.name} = {row}.${podiumEvents.subject.name} AND prior.${podiumEvents.id.name} < {row}.${podiumEvents.id.name} AND ${decides(engine, prior)} ORDER BY prior.${podiumEvents.id.name} DESC LIMIT 1) IS NOT TRUE`
-}
-
-/**
- * The runtime transcript flag's deletes (retention) and updates (none today):
- * any reset or complete item that leaves may change it. A retention batch
- * deletes many rows in one statement, so no filter here reads the table.
- */
-const RUNTIME_TRANSCRIPT_REMOVALS: RecordSource = own(
-  podiumEvents,
-  [podiumEvents.subject],
+const SESSION_TRANSCRIPT_FLAG_GONE: RecordSource = own(
+  sessions,
+  [sessions.id],
   (key) => str(key[0]),
-  {
-    ops: ['u', 'd'],
-    rows: `${runtimeTranscriptDecider('sqlite')} AND ${ofLiveSession(podiumEvents.subject)}`,
-    pg: { rows: `${runtimeTranscriptDecider('pg')} AND ${ofLiveSession(podiumEvents.subject)}` },
-  },
+  { ops: ['d'], reads: [sessions.hasTranscript] },
 )
 
 /**
@@ -987,8 +951,8 @@ export const RECORD_SOURCES: RecordSources = {
     // `title_locked`, the server's own lock against the prompt-title fallback
     // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
     // stored agent state was reported live, which only the server's boot reads (POD-7757).
-    // Nor `has_transcript`, set once by the first stored conversation item (POD-9053), which
-    // no published value carries: the chat item append writes it without a record change.
+    // Nor `has_transcript`, set once by the first stored conversation item (POD-9053): its own
+    // source, `SESSION_TRANSCRIPT_FLAG`, reads it (POD-9054).
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
@@ -1038,19 +1002,9 @@ export const RECORD_SOURCES: RecordSources = {
         rows: `{row}.${sessionObservationCheckpoints.providerSessionId.name} IS NOT NULL AND ${ofLiveSession(sessionObservationCheckpoints.sessionId)}`,
       },
     ),
-    // Whether the session has a runtime transcript (POD-7890): the newest reset
-    // or complete item decides it (`runtimeTranscriptAvailableOf`). A new reset
-    // can change it either way; a new complete item only when the decider before
-    // it said no, the first item after an empty reset or the session's first.
-    // Every later item leaves the record as it was, so its insert is not a
-    // change. Deletes and updates are {@link RUNTIME_TRANSCRIPT_REMOVALS}.
-    own(podiumEvents, [podiumEvents.subject], (key) => str(key[0]), {
-      ops: ['i'],
-      rows: `${runtimeTranscriptDecider('sqlite')} AND (${runtimeTranscriptType('sqlite')} = 'transcript-reset' OR ${runtimeTranscriptPriorSaysNo('sqlite')}) AND ${ofLiveSession(podiumEvents.subject)}`,
-      pg: {
-        rows: `${runtimeTranscriptDecider('pg')} AND (${runtimeTranscriptType('pg')} = 'transcript-reset' OR ${runtimeTranscriptPriorSaysNo('pg')}) AND ${ofLiveSession(podiumEvents.subject)}`,
-      },
-    }),
+    // Whether the session has stored items (POD-9054): the row's flag. In the place of the
+    // runtime transcript source over `podium_events` this replaces (POD-7890).
+    SESSION_TRANSCRIPT_FLAG,
     // The queued message count.
     own(queuedMessages, [queuedMessages.sessionId], (key) => str(key[0]), {
       reads: [queuedMessages.sessionId],
@@ -1095,7 +1049,7 @@ export const RECORD_SOURCES: RecordSources = {
         for (const row of await reads.store.sessions.sessionsUnderPath(path)) out.push(row.id)
       return out
     }),
-    RUNTIME_TRANSCRIPT_REMOVALS,
+    SESSION_TRANSCRIPT_FLAG_GONE,
     // When a Concertmaster's oldest open ask was opened (POD-7536): an ask
     // opened or settled. Rewording one, a say and a person's message change
     // nothing the record carries. Last, so the sources above keep their numbers.

@@ -173,24 +173,6 @@ describe('session source writes compare before they write', () => {
     )
   })
 
-  it('logs the loss of transcript evidence in the retention write', async () => {
-    const f = await fixture()
-    const eventId = await f.store.events.appendEvent({
-      ts: '2026-01-01T00:00:00.000Z',
-      kind: RUNTIME_EVENT_LOG_KIND,
-      subject: f.session.sessionId,
-      payload: { t: 'item', item: { kind: 'complete' } },
-    })
-    await f.store.events.saveRuntimeEventProjectionCursor(
-      'runtime.board.v1',
-      eventId,
-      '2026-11-11T00:00:00.000Z',
-    )
-    const cursor = await f.ledger.cursor()
-    await f.store.events.pruneEventBatch({ cutoff: '2026-02-01T00:00:00.000Z', capThroughId: 0 })
-    expect(await f.changes(cursor)).toHaveLength(1)
-  })
-
   it('builds the record for an observer lease only when it becomes bound (POD-6970, POD-7757)', async () => {
     const f = await fixture()
     const sessionId = f.session.sessionId
@@ -236,8 +218,20 @@ describe('session source writes compare before they write', () => {
   })
 })
 
-describe('runtime transcript availability (the newest reset or complete item decides)', () => {
-  it('follows resets and complete items, and ignores every other runtime event', async () => {
+// THE TRANSCRIPT FLAG IS THE ROW'S (POD-9054). The session record's `transcriptAvailable` is
+// `sessions.has_transcript`, set once by the session's first stored item (`chat_items`). The
+// runtime events no longer decide it, and no retention of them clears it.
+describe("the session record's transcript flag is the row's has_transcript", () => {
+  const item = (id: string) => ({
+    id,
+    role: 'assistant' as const,
+    text: id,
+    ts: '2026-11-11T00:00:00.000Z',
+  })
+  const transcriptOf = (change: { value?: unknown } | undefined) =>
+    (change?.value as { transcriptAvailable?: boolean } | undefined)?.transcriptAvailable
+
+  it('builds the record once, at the first stored item; runtime events never build it', async () => {
     const f = await fixture()
     const id = f.session.sessionId
     let at = 0
@@ -248,82 +242,38 @@ describe('runtime transcript availability (the newest reset or complete item dec
         subject: id,
         payload,
       })
-    const available = async () => (await f.store.events.runtimeTranscriptAvailableOf([id])).has(id)
-
-    expect(await available()).toBe(false)
-    await append({ t: 'state', change: { kind: 'activity' } })
-    expect(await available()).toBe(false)
-    await append({ t: 'item', item: { kind: 'complete' } })
-    expect(await available()).toBe(true)
-    // Events that are neither a reset nor a complete item change nothing.
-    await append({ t: 'state', change: { kind: 'activity' } })
-    await append({ t: 'item', item: { kind: 'delta' } })
-    expect(await available()).toBe(true)
-    // An empty reset clears it; a later complete item restores it.
-    await append({ t: 'transcript-reset', items: [] })
-    expect(await available()).toBe(false)
-    await append({ t: 'state', change: { kind: 'activity' } })
-    expect(await available()).toBe(false)
-    await append({ t: 'item', item: { kind: 'complete' } })
-    expect(await available()).toBe(true)
-    // A reset that carries items is a transcript by itself.
-    await append({ t: 'transcript-reset', items: [{ kind: 'complete' }] })
-    expect(await available()).toBe(true)
-    await append({ t: 'transcript-reset' })
-    expect(await available()).toBe(false)
-    // A session with no runtime events, and an unknown id, have none.
-    const unknown = asSessionId('unknown')
-    expect(await f.store.events.runtimeTranscriptAvailableOf([unknown])).toEqual(new Set())
-  })
-
-  it('builds the record only for an event that can change the flag (POD-7890)', async () => {
-    const f = await fixture()
-    const id = f.session.sessionId
-    let at = 0
-    const append = async (payload: unknown) =>
-      await f.store.events.appendEvent({
-        ts: new Date(Date.parse('2026-11-11T00:00:00Z') + at++ * 1000).toISOString(),
-        kind: RUNTIME_EVENT_LOG_KIND,
-        subject: id,
-        payload,
+    const store = async (...ids: string[]) =>
+      await f.writer.commit({
+        write: async () => void (await f.store.chatItems.append(id, ids.map(item))),
       })
     // One read of the session's offers per record build.
     const builds = vi.spyOn(f.store.sessions, 'offersOf')
-    const built = async (payload: unknown): Promise<number> => {
+    const built = async (write: () => Promise<unknown>): Promise<number> => {
       builds.mockClear()
-      await append(payload)
+      await write()
       return builds.mock.calls.length
     }
-    const available = async () => (await f.store.events.runtimeTranscriptAvailableOf([id])).has(id)
+    for (const payload of [
+      { t: 'state', change: { kind: 'activity' } },
+      { t: 'item', item: { kind: 'complete' } },
+      { t: 'transcript-reset', items: [] },
+      { t: 'transcript-reset', items: [{ kind: 'complete' }] },
+    ])
+      expect(await built(() => append(payload))).toBe(0)
+    expect((await f.store.sessions.getSession(id))?.hasTranscript).toBe(false)
 
-    // The session's first complete item turns the flag on; no later item is a change.
-    expect(await built({ t: 'state', change: { kind: 'activity' } })).toBe(0)
-    expect(await built({ t: 'item', item: { kind: 'delta' } })).toBe(0)
-    expect(await built({ t: 'item', item: { kind: 'complete' } })).toBe(1)
-    expect(await available()).toBe(true)
-    for (let i = 0; i < 5; i++) {
-      expect(await built({ t: 'item', item: { kind: 'complete' } })).toBe(0)
-      expect(await built({ t: 'item', item: { kind: 'delta' } })).toBe(0)
-      expect(await built({ t: 'state', change: { kind: 'activity' } })).toBe(0)
-    }
-    // Every reset is a change; after an empty one the next complete item is again.
-    expect(await built({ t: 'transcript-reset', items: [] })).toBe(1)
-    expect(await available()).toBe(false)
-    expect(await built({ t: 'state', change: { kind: 'activity' } })).toBe(0)
-    expect(await built({ t: 'item', item: { kind: 'complete' } })).toBe(1)
-    expect(await built({ t: 'item', item: { kind: 'complete' } })).toBe(0)
-    // A reset that carries items says yes by itself: the item after it changes nothing.
-    expect(await built({ t: 'transcript-reset', items: [{ kind: 'complete' }] })).toBe(1)
-    expect(await built({ t: 'item', item: { kind: 'complete' } })).toBe(0)
-    expect(await available()).toBe(true)
-    // A reset without items, then the session's first item after it.
-    expect(await built({ t: 'transcript-reset' })).toBe(1)
-    expect(await available()).toBe(false)
-    expect(await built({ t: 'item', item: { kind: 'complete' } })).toBe(1)
-    expect(await available()).toBe(true)
+    const cursor = await f.ledger.cursor()
+    expect(await built(() => store('first'))).toBe(1)
+    expect((await f.store.sessions.getSession(id))?.hasTranscript).toBe(true)
+    const changes = await f.changes(cursor)
+    expect(changes).toHaveLength(1)
+    expect(transcriptOf(changes[0])).toBe(true)
+    // A later item, new or changed, leaves the flag and the record as they were.
+    expect(await built(() => store('second'))).toBe(0)
+    expect(await built(() => store('first', 'third'))).toBe(0)
   })
 
-  it('logs the flag turning off when retention deletes every item in one batch (POD-7890)', async () => {
+  it('keeps the flag when retention deletes every runtime event of the session', async () => {
     const f = await fixture()
     const id = f.session.sessionId
     let last = 0
@@ -332,8 +282,11 @@ describe('runtime transcript availability (the newest reset or complete item dec
         ts: `2026-01-01T00:00:0${i}.000Z`,
         kind: RUNTIME_EVENT_LOG_KIND,
         subject: id,
-        payload: { t: 'item', item: { kind: 'complete' } },
+        payload: { t: 'item', item: { kind: 'complete', item: item(`i${i}`) } },
       })
+    await f.writer.commit({
+      write: async () => void (await f.store.chatItems.append(id, [item('i0')])),
+    })
     await f.store.events.saveRuntimeEventProjectionCursor(
       'runtime.board.v1',
       last,
@@ -341,8 +294,8 @@ describe('runtime transcript availability (the newest reset or complete item dec
     )
     const cursor = await f.ledger.cursor()
     await f.store.events.pruneEventBatch({ cutoff: '2026-02-01T00:00:00.000Z', capThroughId: 0 })
-    expect((await f.store.events.runtimeTranscriptAvailableOf([id])).has(id)).toBe(false)
-    expect(await f.changes(cursor)).toHaveLength(1)
+    expect((await f.store.sessions.getSession(id))?.hasTranscript).toBe(true)
+    expect(await f.changes(cursor)).toEqual([])
   })
 })
 

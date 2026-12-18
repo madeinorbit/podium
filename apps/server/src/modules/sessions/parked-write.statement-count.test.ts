@@ -10,7 +10,7 @@
  * through the real tRPC procedure, one operation (`trpc.ts` `oneOperation`), at
  * 5 and 200 parked sessions.
  *
- * 18 statements, by what they are for:
+ * 17 statements, by what they are for (18 until POD-9054 read transcript presence from the row):
  * - access: the machines and their grants for the caller's machine-use
  *   snapshot (2), the session's row (1) through the operation's session
  *   loader;
@@ -173,7 +173,8 @@ describe('a write to a parked session: constant statements', () => {
       // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 27 -> 25.
       // POD-8045: the session record reads no draft time: 25 -> 24.
       // POD-8186: a rename is one statement on the row; nothing loads the parked session: 24 -> 18.
-      18,
+      // POD-9054: transcript presence is the row's has_transcript, no read of its own: 18 -> 17.
+      17,
     )
   })
 })

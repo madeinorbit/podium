@@ -4,8 +4,8 @@
  *
  * Each selection reads its candidate rows with one indexed query (two for a
  * Windows-style path), then the satellites of all of them with one query per
- * table (offers, draft times, observation checkpoints, runtime transcript
- * presence). The runtime turn states D2h added are read no more: the session's agent state is
+ * table (offers, draft times, observation checkpoints; transcript presence is
+ * the row's `has_transcript`, POD-9054). The runtime turn states D2h added are read no more: the session's agent state is
  * on its row (POD-7682). The fixture's sessions are not resident (an empty map), so every
  * answer comes from the database: the shape the map has once it holds running
  * sessions only.
@@ -142,7 +142,8 @@ describe('durable session records: constant statements', () => {
         (size) => size,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -154,7 +155,8 @@ describe('durable session records: constant statements', () => {
         (size) => size,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -166,7 +168,8 @@ describe('durable session records: constant statements', () => {
         () => 2,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 7 -> 6.
-      6,
+      // POD-9054: transcript presence is the row's has_transcript: 6 -> 5.
+      5,
     )
   })
 
@@ -178,7 +181,8 @@ describe('durable session records: constant statements', () => {
         () => 2,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -190,7 +194,8 @@ describe('durable session records: constant statements', () => {
         (size) => size,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -202,7 +207,8 @@ describe('durable session records: constant statements', () => {
         () => 2,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -228,7 +234,8 @@ describe('durable session records: constant statements', () => {
         () => 1,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -240,7 +247,8 @@ describe('durable session records: constant statements', () => {
         () => 1,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -252,7 +260,8 @@ describe('durable session records: constant statements', () => {
         (size) => Math.min(size, 100),
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 
@@ -264,7 +273,8 @@ describe('durable session records: constant statements', () => {
         (size) => size - 1,
       ),
       // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
-      5,
+      // POD-9054: transcript presence is the row's has_transcript: 5 -> 4.
+      4,
     )
   })
 })

@@ -13,6 +13,7 @@
  */
 
 import { ENVELOPE_PREFIX } from '@podium/runtime/vault-envelope'
+import { CHAT_COPY_PROGRESS_KEY } from '../../store/chat-items'
 import {
   type ManifestEntry,
   TABLE_MANIFEST,
@@ -301,9 +302,15 @@ export const PLAINTEXT_CHECKS: Readonly<
       : `the account ${String(row.id)} still holds a key in plain text; the server moves it into the vault on its next start`,
 }
 
-/** Rows of an exported table the package leaves out: the importer's own progress row. */
+/**
+ * Rows of an exported table the package leaves out: the importer's own progress row, and the
+ * cursor of the copy into `chat_items` (POD-9054), whose event ids are the source's.
+ */
 export function leftOut(table: string, row: Readonly<Record<string, unknown>>): boolean {
-  return table === 'workspace_meta' && row.key === IMPORT_STATE_KEY
+  return (
+    table === 'workspace_meta' &&
+    (row.key === IMPORT_STATE_KEY || row.key === CHAT_COPY_PROGRESS_KEY)
+  )
 }
 
 /** A manifest entry the exporter must never meet (planned, or without its workspace column). */

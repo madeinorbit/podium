@@ -412,8 +412,17 @@ describe('workspace package: a stored transcript-reset row (POD-9055)', () => {
         event.t === 'item' && event.item.kind === 'complete' ? [event.item.item.id] : [],
       )
     expect(ids(await imported.events.listRuntimeEvents(asSessionId(subject)))).toEqual(['after'])
-    expect(ids(await imported.events.listRuntimeTranscriptEvents(asSessionId(subject)))).toEqual([
-      'after',
+    // The copy into `chat_items` (POD-9054) reads both rows by their stored shape: the retired
+    // reset's items as a reset's, the item as an item.
+    const copied = await imported.events.runtimeItemEvents(
+      asSessionId(subject),
+      0,
+      Number.MAX_SAFE_INTEGER,
+      10,
+    )
+    expect(copied.map((row) => [row.reset, row.items.map((item) => item.id)])).toEqual([
+      [true, ['history']],
+      [false, ['after']],
     ])
   })
 })

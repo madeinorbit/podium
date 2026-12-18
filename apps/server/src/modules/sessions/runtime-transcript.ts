@@ -1,8 +1,10 @@
 import type { SessionId, TranscriptItem } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
-import type { ChatItemPosition } from '../../store/chat-items'
-import type { EventsRepository } from '../../store/events'
-import { mergeTranscriptItems } from './transcript-merge'
+import {
+  CHAT_ITEMS_PAGE_MAX,
+  type ChatItemPosition,
+  type ChatItemsRepository,
+} from '../../store/chat-items'
 
 /**
  * The runtime event log is the durable source for complete driver transcript
@@ -40,17 +42,22 @@ export function acceptedTranscriptItems(
 }
 
 /**
- * A session's complete driver transcript items from its stored runtime events: the projection a
- * resident session holds in memory, read without one (POD-8024, POD-8163). Bounded by the event
- * read's own limit. A stored event of a retired arm does not parse and is skipped by the read.
+ * A SESSION'S FINISHED ITEMS FROM THE CONVERSATION ITEM STORE (`chat_items`, POD-9054): its
+ * newest `limit` items, in seq order, the order they arrived in. No session object is needed
+ * (POD-8024, POD-8163), and nothing is cut at a `transcript-reset`: the store keeps every item a
+ * session ever finished.
+ *
+ * ORDER. The event-log reader this replaces merged its items through `mergeTranscriptItems`,
+ * which sorts by each item's own timestamp (an item without one first). Seq order is the order
+ * of the native transcript file; it differs where an item's timestamp disagrees with its place
+ * (a tool call's row dated at its start but written after a later message, an item without a
+ * timestamp). Readers that merge these items with another source still sort by timestamp.
  */
 export async function storedRuntimeTranscript(
-  events: Pick<EventsRepository, 'listRuntimeTranscriptEvents'>,
+  chatItems: Pick<ChatItemsRepository, 'newest'>,
   sessionId: SessionId,
+  limit = CHAT_ITEMS_PAGE_MAX,
 ): Promise<TranscriptItem[]> {
-  const stored = await events.listRuntimeTranscriptEvents(sessionId)
-  return mergeTranscriptItems(
-    [],
-    stored.flatMap((event) => runtimeTranscriptDeltaFromEvent(event)?.items ?? []),
-  )
+  const page = await chatItems.newest(sessionId, limit)
+  return page.items.map((stored) => stored.item)
 }

@@ -551,10 +551,15 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'none',
     'an empty map, never filled',
   ),
-  nothing(`${S}sync/record-sources.ts`, 'EVENTS', 'none', 'a table name'),
   nothing(
     `${S}sync/record-sources.ts`,
-    'RUNTIME_TRANSCRIPT_REMOVALS',
+    'SESSION_TRANSCRIPT_FLAG',
+    CODE,
+    'a record source declaration',
+  ),
+  nothing(
+    `${S}sync/record-sources.ts`,
+    'SESSION_TRANSCRIPT_FLAG_GONE',
     CODE,
     'a record source declaration',
   ),

@@ -42,6 +42,8 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
 
   // Queued input retry (POD-7916).
   await import('../sessions/queued-input-job')
+  // The copy of finished items still only in the event log into `chat_items` (POD-9054).
+  await import('../sessions/chat-copy-job')
 
   // A merged issue's close (POD-8067).
   await import('../issues/finish-landing-job')

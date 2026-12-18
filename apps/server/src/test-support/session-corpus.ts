@@ -1,9 +1,16 @@
 import { fileURLToPath } from 'node:url'
-import { asIssueId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import {
+  asIssueId,
+  asSessionId,
+  asUserId,
+  firstAdminMemberId,
+  type TranscriptItem,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionStore } from '../store'
 import { RUNTIME_EVENT_LOG_KIND } from '../store/events'
 import { seedSessionRow } from './session-row-seed'
+import { storeSql } from './store-sql'
 
 /**
  * THE BENCHMARK CORPUS'S SESSIONS, SEEDED INTO A STORE (POD-6160). Shared by the
@@ -73,20 +80,33 @@ export async function plantSatellites(
       drafts += 1
     }
     // The causal envelope every stored runtime event carries (the boot replay
-    // parses it; an event without it is skipped there).
+    // parses it; an event without it is skipped there). An event's finished items
+    // go to `chat_items` in the same commit, as the gate writes them (POD-9053):
+    // a reset's items insert-only.
     const event = (body: Record<string, unknown>) =>
-      store.events.appendEvent({
-        ts: at(index),
-        kind: RUNTIME_EVENT_LOG_KIND,
-        subject: id,
-        payload: {
-          ...body,
-          at: at(index),
-          provenance: 'live',
-          observerGeneration: 1,
-          turnEpoch: 1,
-          cursor: { segmentId: 'segment', components: { seq: index } },
-        },
+      storeSql(store).transaction(async () => {
+        await store.events.appendEvent({
+          ts: at(index),
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: id,
+          payload: {
+            ...body,
+            at: at(index),
+            provenance: 'live',
+            observerGeneration: 1,
+            turnEpoch: 1,
+            cursor: { segmentId: 'segment', components: { seq: index } },
+          },
+        })
+        const carried = body as {
+          t: string
+          item?: { item?: TranscriptItem }
+          items?: TranscriptItem[]
+        }
+        if (carried.t === 'item' && carried.item?.item)
+          await store.chatItems.append(id, [carried.item.item])
+        if (carried.t === 'transcript-reset' && carried.items?.length)
+          await store.chatItems.append(id, carried.items, { insertOnly: true })
       })
     const complete = (n: number) => ({
       t: 'item',

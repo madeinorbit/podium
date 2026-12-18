@@ -14,6 +14,7 @@
 import { asMachineId, asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { type ControlMessage, parseDaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { composedLedgerOf } from '../../composed-ledger'
 import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import { DaemonMux } from '../../live/gateway/daemon-mux'
 import { SessionRegistry } from '../../live/relay'
@@ -166,24 +167,33 @@ function foreignFrames(sessionId: SessionId, durableLabel: string, requestId: st
   } satisfies { [K in SessionsDaemonFrame['type']]: Extract<SessionsDaemonFrame, { type: K }> }
 }
 
+/**
+ * A finished item as the gate stores it: the event row and the item, in one change-log commit
+ * (the item can turn the session's synced `has_transcript` on).
+ */
 async function plantTranscript(store: SessionStore, sessionId: SessionId) {
-  await store.events.appendEvent({
-    ts: at,
-    kind: RUNTIME_EVENT_LOG_KIND,
-    subject: sessionId,
-    payload: {
-      t: 'item',
-      item: {
-        kind: 'complete',
-        item: { id: `item-${sessionId}`, role: 'assistant', text: 'parked words', ts: at },
+  const item = { id: `item-${sessionId}`, role: 'assistant' as const, text: 'parked words', ts: at }
+  await composedLedgerOf(store)!
+    .writes.system('sessions.lifecycle')
+    .commit({
+      write: async () => {
+        await store.events.appendEvent({
+          ts: at,
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: sessionId,
+          payload: {
+            t: 'item',
+            item: { kind: 'complete', item },
+            at,
+            provenance: 'live',
+            observerGeneration: 1,
+            turnEpoch: 1,
+            cursor: { segmentId: 'segment', components: { seq: 1 } },
+          },
+        })
+        await store.chatItems.append(sessionId, [item])
       },
-      at,
-      provenance: 'live',
-      observerGeneration: 1,
-      turnEpoch: 1,
-      cursor: { segmentId: 'segment', components: { seq: 1 } },
-    },
-  })
+    })
 }
 
 async function scenario(evict: boolean) {

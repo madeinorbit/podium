@@ -414,10 +414,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Sorts the full-text matches by rank, which the FTS index found.',
   ],
   [
-    'apps/server/src/store/events.ts:runtimeTranscriptPayloads',
-    "Puts one subject's newest `limit` transcript events, read newest first by id, back oldest first.",
-  ],
-  [
     'apps/server/src/store/events.ts:eventsSince',
     "Reads events after the caller's cursor through the kind index and sorts that page.",
   ],

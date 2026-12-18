@@ -111,7 +111,7 @@ defineQueryKind({
 })
 
 export interface SessionTranscriptsDeps {
-  readonly store: Pick<SessionStore, 'sessions' | 'events' | 'machineLinks'>
+  readonly store: Pick<SessionStore, 'sessions' | 'chatItems' | 'machineLinks'>
   readonly queries: Pick<MachineQueryService, 'ask'>
   readonly lake: MemoryLake
   /** Whether the reader may read the session's transcript. */
@@ -233,15 +233,21 @@ export class SessionTranscripts {
   }
 
   /**
-   * The driver's own items on the unanchored latest page: the stored runtime transcript is an
-   * overlay there only. Anchored paging stays the provider source's and its cursor's.
+   * The driver's own items on the unanchored latest page: the stored items (`chat_items`) are an
+   * overlay there only. Anchored paging stays the provider source's and its cursor's. The page
+   * holds `limit` items, so the store's newest `limit + 1` decide it: the one more tells
+   * whether there are more. The merge with the provider page orders by timestamp, as before.
    */
   private async withRuntimeItems(
     slice: TranscriptSlice,
     input: TranscriptReadInput,
   ): Promise<TranscriptSlice> {
     if (input.anchor || input.direction !== 'before') return slice
-    const runtimeItems = await storedRuntimeTranscript(this.deps.store.events, input.sessionId)
+    const runtimeItems = await storedRuntimeTranscript(
+      this.deps.store.chatItems,
+      input.sessionId,
+      Math.max(0, input.limit) + 1,
+    )
     if (runtimeItems.length === 0) return slice
     const merged = mergeLatestTranscriptPage(slice.items, runtimeItems, input.limit)
     return { ...slice, items: merged.items, hasMore: slice.hasMore || merged.hasMore }

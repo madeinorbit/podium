@@ -68,8 +68,9 @@ export async function prepareFileRead(
   if ('sessionId' in request) {
     const row = await ctx.store.sessions.loadSession(request.sessionId)
     if (!row || row.machineId !== ctx.machineId) forbidden('session not found')
-    // The same durable transcript projection used to restore a parked session, without a Session.
-    const items = await storedRuntimeTranscript(ctx.store.events, request.sessionId)
+    // The session's stored items (`chat_items`), the newest window the buffer refill reads too,
+    // without a Session. Not cut at a reset: a path the session referenced stays known.
+    const items = await storedRuntimeTranscript(ctx.store.chatItems, request.sessionId)
     const knownPath = knownPathsFor(items).has(request.path)
     return {
       sessionId: request.sessionId,

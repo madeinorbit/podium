@@ -7,7 +7,7 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { SessionId } from '@podium/model'
+import { type SessionId, TranscriptItem } from '@podium/model'
 import { ISSUE_EVENTS_DEFAULT_LIMIT, ProviderCursor } from '@podium/protocol'
 import { RuntimeEvent } from '@podium/protocol/daemon'
 import {
@@ -23,11 +23,13 @@ import {
   lt,
   lte,
   max,
+  min,
   not,
   or,
   type SQL,
   sql,
 } from 'drizzle-orm'
+import { z } from 'zod'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
 import { runAtRoot } from './executor/context'
@@ -227,14 +229,6 @@ const recentRuntimeEventPayloads = prepared((db, t) =>
     .prepare(),
 )
 
-const runtimeEventSubjects = prepared((db, t) =>
-  db
-    .selectDistinct({ subject: t.podiumEvents.subject })
-    .from(t.podiumEvents)
-    .where(inWorkspace(t.podiumEvents, eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND)))
-    .prepare(),
-)
-
 /**
  * THE PAYLOAD FIELDS THESE READS FILTER ON, per engine. SQLite stores the payload as
  * text and reads it with `json_extract`; Postgres stores `json` and reads it with
@@ -250,16 +244,12 @@ interface PayloadFields {
   readonly text: (payload: SQL, path: readonly string[]) => SQL
   /** A numeric field, NULL when it is not a number. */
   readonly number: (payload: SQL, field: string) => SQL
-  /** Whether a field holds an array with at least one element. */
-  readonly nonEmptyArray: (payload: SQL, field: string) => SQL
 }
 
 const SQLITE_PAYLOAD: PayloadFields = {
   type: (payload) => sql`json_extract(${payload}, '$.t')`,
   text: (payload, path) => sql`json_extract(${payload}, ${sql.raw(`'$.${path.join('.')}'`)})`,
   number: (payload, field) => sql`json_extract(${payload}, ${sql.raw(`'$.${field}'`)})`,
-  nonEmptyArray: (payload, field) =>
-    sql`coalesce(json_array_length(${payload}, ${sql.raw(`'$.${field}'`)}), 0) > 0`,
 }
 
 const PG_PAYLOAD: PayloadFields = {
@@ -267,23 +257,168 @@ const PG_PAYLOAD: PayloadFields = {
   text: (payload, path) => sql`(${payload} #>> ${sql.raw(`'{${path.join(',')}}'`)}) COLLATE "C"`,
   number: (payload, field) =>
     sql`(CASE WHEN json_typeof(${payload} -> ${sql.raw(`'${field}'`)}) = 'number' THEN (${payload} ->> ${sql.raw(`'${field}'`)})::numeric END)`,
-  // `-> 0` is an array's first element, and NULL for an empty array or anything else.
-  nonEmptyArray: (payload, field) => sql`(${payload} -> ${sql.raw(`'${field}'`)} -> 0) IS NOT NULL`,
 }
 
 const payloadFieldsOf = (db: StoreDrizzle): PayloadFields =>
   dialectOf(db) === 'pg' ? PG_PAYLOAD : SQLITE_PAYLOAD
 
 /**
- * The inner query takes the NEWEST `limit` matching rows and the outer one puts
- * them back in ascending order. Both orderings are load-bearing: taking the
- * newest is what bounds the read, and returning them oldest-first is what the
- * transcript reader expects.
+ * A RUNTIME EVENT THAT CARRIES FINISHED ITEMS: a `transcript-reset`, or a complete `item`.
+ * Only the copy into `chat_items` (`chat.copy-runtime-items`, POD-9054) still reads them: every
+ * other reader of a session's finished items reads `chat_items`.
  */
-const runtimeTranscriptPayloads = prepared((db, t) => {
+function carriesItems(f: PayloadFields, payload: SQL): SQL {
+  return sql`(${f.type(payload)} = 'transcript-reset'
+    OR (${f.type(payload)} = 'item' AND ${f.text(payload, ['item', 'kind'])} = 'complete'))`
+}
+
+/**
+ * THE FINISHED ITEMS A STORED RUNTIME EVENT ROW CARRIES (POD-9054), read from the row's JSON by
+ * its own shape, not through the protocol's runtime event union: the copy into `chat_items`
+ * reads rows written by older builds, whatever arms the protocol has now. A complete `item`
+ * carries one; a `transcript-reset` (`reset`) its whole list; any other row, or an item that
+ * does not parse, none.
+ */
+export interface StoredItemEvent {
+  readonly id: number
+  readonly reset: boolean
+  readonly items: readonly TranscriptItem[]
+}
+
+const StoredItemPayload = z.union([
+  z.object({
+    t: z.literal('item'),
+    item: z.object({ kind: z.literal('complete'), item: TranscriptItem }),
+  }),
+  z.object({ t: z.literal('transcript-reset'), items: z.array(z.unknown()) }),
+])
+
+function storedItemsOf(payload: unknown): Omit<StoredItemEvent, 'id'> {
+  let value = payload
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value)
+    } catch {
+      return { reset: false, items: [] }
+    }
+  }
+  const parsed = StoredItemPayload.safeParse(value)
+  if (!parsed.success) return { reset: false, items: [] }
+  if (parsed.data.t === 'item') return { reset: false, items: [parsed.data.item.item] }
+  // A reset's items one by one: one that does not parse is skipped, not the whole list.
+  const items = parsed.data.items.flatMap((entry) => {
+    const item = TranscriptItem.safeParse(entry)
+    return item.success ? [item.data] : []
+  })
+  return { reset: true, items }
+}
+
+/**
+ * THE LATER BODIES OF THESE KEYS (the copy's look-ahead): the session's complete items after
+ * `after` up to `through` whose key (the item's id, else its cursor) is one of `keys`, in no
+ * order (the reader keeps each key's newest). The copy writes each key once, at its first place
+ * with its last body, so it reads the bodies a later batch would bring before it writes.
+ */
+const laterOccurrences = prepared((db, t) => {
+  const f = payloadFieldsOf(db)
+  const pg = dialectOf(db) === 'pg'
+  const payload = sql`${t.podiumEvents.payload}`
+  const key = sql`coalesce(nullif(${f.text(payload, ['item', 'item', 'id'])}, ''), ${f.text(payload, ['item', 'item', 'cursor'])})`
+  const keys = pg
+    ? sql`(SELECT k COLLATE "C" FROM json_array_elements_text(CAST(${sql.placeholder('keys')} AS json)) AS k)`
+    : sql`(SELECT value FROM json_each(${sql.placeholder('keys')}))`
+  // The key once per row, in a subquery `OFFSET 0` keeps from being pulled up: on Postgres a
+  // `json` payload is parsed again at every access, and a key tested against each listed key
+  // parsed it once a key (233 s for one batch of 2,000 keys over 38,000 events, POD-9054).
+  const later = db
+    .select({
+      id: t.podiumEvents.id,
+      payload: t.podiumEvents.payload,
+      k: sql<string | null>`${key}`.as('k'),
+    })
+    .from(t.podiumEvents)
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
+        eq(t.podiumEvents.subject, param(t.podiumEvents.subject, 'sessionId')),
+        gt(t.podiumEvents.id, sql.placeholder('after')),
+        lte(t.podiumEvents.id, sql.placeholder('through')),
+        sql`${f.type(payload)} = 'item'`,
+        sql`${f.text(payload, ['item', 'kind'])} = 'complete'`,
+      ),
+    )
+    .offset(0)
+    .as('later')
+  return db
+    .select({ id: later.id, payload: later.payload })
+    .from(later)
+    .where(sql`${later.k} IN ${keys}`)
+    .prepare()
+})
+
+/** The highest runtime event id of the workspace: where the copy into `chat_items` stops. */
+const highestRuntimeEventId = prepared((db, t) =>
+  db
+    .select({ id: max(t.podiumEvents.id) })
+    .from(t.podiumEvents)
+    .where(inWorkspace(t.podiumEvents, eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND)))
+    .prepare(),
+)
+
+/** The next session after `after` (in subject order) with a runtime event: a seek on the index. */
+const nextRuntimeSubject = prepared((db, t) =>
+  db
+    .select({ subject: min(t.podiumEvents.subject) })
+    .from(t.podiumEvents)
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
+        gt(t.podiumEvents.subject, param(t.podiumEvents.subject, 'after')),
+      ),
+    )
+    .prepare(),
+)
+
+/**
+ * HOW MANY ITEMS a session's runtime events up to `through` carry: one per complete item, a
+ * reset's item count. The copy gives each its own seq below the gate's, so it counts them once,
+ * when it starts the session.
+ */
+const runtimeItemCount = prepared((db, t) => {
   const f = payloadFieldsOf(db)
   const payload = sql`${t.podiumEvents.payload}`
-  const recent = db
+  const items =
+    dialectOf(db) === 'pg'
+      ? sql`coalesce(jsonb_array_length(CASE WHEN json_typeof(${payload} -> 'items') = 'array' THEN CAST(${payload} -> 'items' AS jsonb) END), 0)`
+      : sql`coalesce(json_array_length(${payload}, '$.items'), 0)`
+  return db
+    .select({
+      count: sql<
+        number | string | null
+      >`coalesce(sum(CASE WHEN ${f.type(payload)} = 'item' THEN 1 ELSE ${items} END), 0)`,
+    })
+    .from(t.podiumEvents)
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
+        eq(t.podiumEvents.subject, param(t.podiumEvents.subject, 'sessionId')),
+        lte(t.podiumEvents.id, sql.placeholder('through')),
+        carriesItems(f, payload),
+      ),
+    )
+    .prepare()
+})
+
+/**
+ * A session's item-carrying runtime events after `after` up to `through`, oldest first, `limit`
+ * of them: a range of `idx_podium_events_kind_subject_id`.
+ */
+const runtimeItemEventsPage = prepared((db, t) => {
+  const f = payloadFieldsOf(db)
+  return db
     .select({ id: t.podiumEvents.id, payload: t.podiumEvents.payload })
     .from(t.podiumEvents)
     .where(
@@ -291,52 +426,13 @@ const runtimeTranscriptPayloads = prepared((db, t) => {
         t.podiumEvents,
         eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
         eq(t.podiumEvents.subject, param(t.podiumEvents.subject, 'sessionId')),
-        sql`(${f.type(payload)} = 'transcript-reset'
-          OR (${f.type(payload)} = 'item'
-            AND ${f.text(payload, ['item', 'kind'])} = 'complete'))`,
+        gt(t.podiumEvents.id, sql.placeholder('after')),
+        lte(t.podiumEvents.id, sql.placeholder('through')),
+        carriesItems(f, sql`${t.podiumEvents.payload}`),
       ),
     )
-    .orderBy(desc(t.podiumEvents.id))
+    .orderBy(asc(t.podiumEvents.id))
     .limit(sql.placeholder('limit'))
-    .as('recent')
-  return db.select({ payload: recent.payload }).from(recent).orderBy(asc(recent.id)).prepare()
-})
-
-/**
- * WHICH OF THESE SESSIONS HAS A RUNTIME TRANSCRIPT (POD-6160): items since the
- * session's last `transcript-reset`, counting the reset's own items. It is the
- * one fact the boot replay of {@link runtimeTranscriptPayloads} sets on a
- * restored session (`transcriptAvailable`), asked for a set of durable records
- * without replaying their items. One statement per 500 ids.
- *
- * The NEWEST reset-or-complete-item decides it: a complete item is newer than
- * every reset, so there are items; a reset is available exactly when it carried
- * items. Each session reads that one row newest-first through
- * `idx_podium_events_kind_subject_id` and stops. It used to aggregate EVERY
- * runtime event of the session, parsing each payload, and the session record
- * build runs this on every transcript item the capture sees: a busy session
- * paid for its whole history (11 MB, about 70 ms) on each new item.
- */
-const runtimeTranscriptSubjectsOfIds = preparedFamily((db, t, size: number) => {
-  const f = payloadFieldsOf(db)
-  const payload = sql`${t.podiumEvents.payload}`
-  const type = f.type(payload)
-  const newestDecides = sql`(SELECT CASE
-      WHEN ${type} = 'item' THEN 1
-      WHEN ${f.nonEmptyArray(payload, 'items')} THEN 1
-      ELSE 0 END
-    FROM ${t.podiumEvents}
-    WHERE ${t.podiumEvents.workspaceId} = ${WORKSPACE}
-      AND ${t.podiumEvents.kind} = ${RUNTIME_EVENT_LOG_KIND}
-      AND ${t.podiumEvents.subject} = ${t.sessions.id}
-      AND (${type} = 'transcript-reset'
-        OR (${type} = 'item' AND ${f.text(payload, ['item', 'kind'])} = 'complete'))
-    ORDER BY ${t.podiumEvents.id} DESC
-    LIMIT 1)`
-  return db
-    .select({ subject: t.sessions.id })
-    .from(t.sessions)
-    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), sql`${newestDecides} = 1`))
     .prepare()
 })
 
@@ -1115,40 +1211,72 @@ export class EventsRepository {
     return events
   }
 
-  /** Boot census: legacy sessions with no runtime stream need no transcript query. */
-  async runtimeTranscriptSessionIds(): Promise<Set<string>> {
-    const rows = await runtimeEventSubjects(this.db).all()
-    return new Set(rows.map((row) => row.subject))
+  /** The highest runtime event id of the workspace, 0 when it has none. */
+  async highestRuntimeEventId(): Promise<number> {
+    const row = await highestRuntimeEventId(this.db).get()
+    return Number(row?.id ?? 0)
   }
 
-  /** The sessions among these whose runtime transcript has items since its last
-   *  reset — see {@link runtimeTranscriptSubjectsOfIds}. */
-  async runtimeTranscriptAvailableOf(sessionIds: readonly SessionId[]): Promise<Set<SessionId>> {
-    const out = new Set<SessionId>()
-    for (let at = 0; at < sessionIds.length; at += 500) {
-      const chunk = sessionIds.slice(at, at + 500)
-      const size = inListSize(chunk.length)
-      for (const row of await runtimeTranscriptSubjectsOfIds(this.db, size).all(
-        inListValues(chunk, size),
-      )) {
-        if (row.subject) out.add(row.subject as SessionId)
+  /**
+   * The newest complete item of each of `keys` among the session's events after `after` up to
+   * `through`: what the copy into `chat_items` stores as each key's body.
+   */
+  async laterItemsOf(
+    sessionId: SessionId,
+    after: number,
+    through: number,
+    keys: readonly string[],
+  ): Promise<Map<string, TranscriptItem>> {
+    const out = new Map<string, TranscriptItem>()
+    if (keys.length === 0) return out
+    const rows = await laterOccurrences(this.db).all({
+      sessionId,
+      after,
+      through,
+      keys: JSON.stringify(keys),
+    })
+    // Unordered (no sort): each key keeps its newest row, by id.
+    const newest = new Map<string, number>()
+    for (const row of rows) {
+      const stored = storedItemsOf(row.payload)
+      if (stored.reset) continue
+      for (const item of stored.items) {
+        const key = item.id !== '' ? item.id : (item.cursor ?? '')
+        if ((newest.get(key) ?? -1) > row.id) continue
+        newest.set(key, row.id)
+        out.set(key, item)
       }
     }
     return out
   }
 
-  /** Read complete transcript items committed by a runtime driver. */
-  async listRuntimeTranscriptEvents(sessionId: SessionId, limit = 12_000): Promise<RuntimeEvent[]> {
-    // Newest `limit` rows, returned oldest-first (see runtimeTranscriptPayloads).
-    const rows = await runtimeTranscriptPayloads(this.db).all({ sessionId, limit })
-    const events: RuntimeEvent[] = []
-    for (const row of rows) {
-      try {
-        events.push(RuntimeEvent.parse(JSON.parse(row.payload)))
-      } catch {}
-    }
-    return events
+  /** The first session after `after`, in subject order, with any runtime event. */
+  async nextRuntimeSubject(after: string): Promise<SessionId | undefined> {
+    const row = await nextRuntimeSubject(this.db).get({ after })
+    // POLYMORPHIC BRAND DECODE: the runtime kind's subjects are session ids.
+    return (row?.subject ?? undefined) as SessionId | undefined
   }
+
+  /** How many finished items the session's runtime events up to `through` carry. */
+  async runtimeItemCount(sessionId: SessionId, through: number): Promise<number> {
+    const row = await runtimeItemCount(this.db).get({ sessionId, through })
+    return Number(row?.count ?? 0)
+  }
+
+  /**
+   * The session's item-carrying runtime events after `after` up to `through`, oldest first, at
+   * most `limit`. A row that no longer parses comes with no event, so the reader moves past it.
+   */
+  async runtimeItemEvents(
+    sessionId: SessionId,
+    after: number,
+    through: number,
+    limit: number,
+  ): Promise<StoredItemEvent[]> {
+    const rows = await runtimeItemEventsPage(this.db).all({ sessionId, after, through, limit })
+    return rows.map((row) => ({ id: row.id, ...storedItemsOf(row.payload) }))
+  }
+
   /**
    * Has this session's causal stream actually REPORTED A FAILURE in the turn
    * the checkpoint is sitting on (POD-2414 third pass)?

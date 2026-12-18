@@ -46,6 +46,7 @@ import {
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { runStarted } from '../../test-support/session-run'
 import { countStatements } from '../../test-support/statement-count'
+import { storeSql } from '../../test-support/store-sql'
 import { cancelMachineCommand, createMachineCommand } from '../machine-commands/commands'
 import { machineCommandKinds } from '../machine-commands/kinds'
 import {
@@ -150,6 +151,27 @@ describe('ensureDeliverCommands, on the store', () => {
       expect(await ensureDeliverCommands(store, sessionId, { retry: true })).toBeUndefined()
     expect(await deliveries(sessionId)).toEqual([])
     expect(await store.sync.listQueuedMessages(sessionId)).toHaveLength(1)
+  })
+
+  it('a STARTING session with stored items is rebinding: input waits for live, then goes at once, however old (POD-9054)', async () => {
+    // Older than 14 days: its runtime events are long pruned, its items are in chat_items.
+    const old = await seed('old-starting', 'starting', 1)
+    await storeSql(store).transaction(
+      async () =>
+        await store.chatItems.append(old, [
+          { id: 'old-1', role: 'assistant', text: 'old', ts: '2026-10-01T00:00:00.000Z' },
+        ]),
+    )
+    expect(await store.events.runtimeItemCount(old, Number.MAX_SAFE_INTEGER)).toBe(0)
+    expect((await store.sessions.getSession(old))?.hasTranscript).toBe(true)
+    expect(await ensureDeliverCommands(store, old)).toBeUndefined()
+    // Live again: its input goes at once.
+    const row = (await store.sessions.getSession(old))!
+    await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'live' })
+    expect((await ensureDeliverCommands(store, old))?.id).toBe('deliver:row-1:1')
+    // A new session (no stored item) takes input from admission.
+    const fresh = await seed('new-starting', 'starting', 1)
+    expect((await ensureDeliverCommands(store, fresh))?.id).toBe('deliver:row-2:1')
   })
 
   it('the counter is the highest try plus one: with :1 purged and :2 ended, the next is :3', async () => {

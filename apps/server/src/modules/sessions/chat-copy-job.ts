@@ -1,0 +1,162 @@
+/**
+ * THE `chat.copy-runtime-items` JOB (POD-9054): see `chat-copy.ts` for what it copies and where.
+ *
+ * ONE RUN, ONE BOUNDED BATCH. The run reads before it writes: the cursor, then each session's
+ * item-carrying events after it, oldest first, at most `maxItems` events and
+ * {@link CHAT_COPY_ITEM_BUDGET} items (a reset is never split), across as many sessions as that
+ * reaches (`maxItems` at most). Then ONE short transaction copies them (`copyOlder`, two or
+ * three statements per session) and saves the cursor, and finishes the row: `more` while a session is
+ * left, `done` after the last. The reads run outside it, so the transaction holds only the
+ * writes; the head rev and the stored keys are read inside it, under the workspace write lock.
+ *
+ * EACH KEY ONCE. A key is written at its first occurrence with its final body: the batch reads
+ * ahead for the newer complete items of its keys (`laterItemsOf`) before it writes, and never
+ * rewrites a stored row. So a key split over two batches is never stored with an older body
+ * first, a body the gate changed meanwhile is never overwritten, and a second copy writes
+ * nothing.
+ *
+ * THE END. The copy stops at the highest runtime event id it saw when it began: the gate has
+ * written every newer event's items to `chat_items` itself, in the event's own commit.
+ */
+import type { SessionId, TranscriptItem } from '@podium/model'
+import type { SessionStore } from '../../store'
+import {
+  type ChatCopyProgress,
+  COPIED_SEQ_CEILING,
+  type OlderChatItem,
+} from '../../store/chat-items'
+import { type JobKinds, jobKinds } from '../jobs/kinds'
+import { CHAT_COPY_RUNTIME_ITEMS } from './chat-copy'
+
+/** Items one run copies at most, besides the one reset that may pass it. */
+export const CHAT_COPY_ITEM_BUDGET = 4_000
+
+/** The cursor at a session's start: its item count decides its seqs. */
+async function startSession(
+  store: SessionStore,
+  through: number,
+  session: SessionId | undefined,
+): Promise<ChatCopyProgress> {
+  if (session === undefined) return { through, session: null, after: 0, slot: 0, total: 0 }
+  const total = await store.events.runtimeItemCount(session, through)
+  return { through, session, after: 0, slot: 0, total }
+}
+
+/** The seq of the `slot`th item of a session that carries `total`: the last one takes 0. */
+function seqOf(slot: number, total: number): number {
+  return COPIED_SEQ_CEILING - (total - 1 - slot)
+}
+
+export interface ChatCopyPlan {
+  readonly copies: readonly { readonly sessionId: SessionId; readonly items: OlderChatItem[] }[]
+  readonly next: ChatCopyProgress
+}
+
+/**
+ * Plan one batch: what to copy, and the cursor after it. Reads only. `eventBudget` bounds the
+ * events read and the sessions visited, {@link CHAT_COPY_ITEM_BUDGET} the items.
+ */
+export async function planChatCopy(
+  store: SessionStore,
+  eventBudget: number,
+  itemBudget = CHAT_COPY_ITEM_BUDGET,
+): Promise<ChatCopyPlan> {
+  let progress = await store.chatItems.copyProgress()
+  if (!progress) {
+    const through = await store.events.highestRuntimeEventId()
+    progress = await startSession(
+      store,
+      through,
+      through > 0 ? await store.events.nextRuntimeSubject('') : undefined,
+    )
+  }
+  const copies: { sessionId: SessionId; items: OlderChatItem[] }[] = []
+  let events = 0
+  let items = 0
+  let visited = 0
+  while (progress.session !== null && events < eventBudget && items < itemBudget) {
+    const session: SessionId = progress.session
+    visited += 1
+    // A session whose row is gone (purged) gets no rows: nothing would ever delete them.
+    const live = progress.total > 0 && (await store.sessions.getSession(session)) !== undefined
+    let { after, slot } = progress
+    let finished = !live
+    if (live) {
+      const limit = eventBudget - events
+      const page = await store.events.runtimeItemEvents(session, after, progress.through, limit)
+      // By key: the place (seq) of its first occurrence, the body of its last complete item (a
+      // reset's copy only when the key has no other).
+      const keyed = new Map<string, { seq: number; item: TranscriptItem; ordinary: boolean }>()
+      let read = 0
+      let found = 0
+      for (const row of page) {
+        read += 1
+        after = row.id
+        const occurrences = row.items.map((item) => ({ item, ordinary: !row.reset }))
+        for (const { item, ordinary } of occurrences) {
+          // Never past the count: a seq above the ceiling is the gate's.
+          const seq = slot < progress.total ? seqOf(slot, progress.total) : undefined
+          slot += 1
+          found += 1
+          const key = item.id !== '' ? item.id : (item.cursor ?? '')
+          const seen = keyed.get(key)
+          if (!seen) {
+            if (seq !== undefined) keyed.set(key, { seq, item, ordinary })
+          } else if (ordinary) {
+            seen.item = item
+            seen.ordinary = true
+          }
+        }
+        if (items + found >= itemBudget) break
+      }
+      // A later batch's body of these keys is their body now: each key is written once.
+      const later = await store.events.laterItemsOf(session, after, progress.through, [
+        ...keyed.keys(),
+      ])
+      const batch: OlderChatItem[] = []
+      for (const [key, entry] of keyed) {
+        batch.push({ seq: entry.seq, item: later.get(key) ?? entry.item })
+      }
+      events += read
+      items += found
+      if (batch.length > 0) copies.push({ sessionId: session, items: batch })
+      // Done with the session when the page was read to its end and was not full.
+      finished = read === page.length && page.length < limit
+    }
+    if (!finished) {
+      progress = { ...progress, after, slot }
+      break
+    }
+    progress = await startSession(
+      store,
+      progress.through,
+      await store.events.nextRuntimeSubject(session),
+    )
+    if (visited >= eventBudget) break
+  }
+  return { copies, next: progress }
+}
+
+/** Declare the kind with `registry`; tests pass their own registry and a smaller batch. */
+export function defineChatCopyJob(registry: JobKinds = jobKinds, maxItems = 500) {
+  return registry.define({
+    ...CHAT_COPY_RUNTIME_ITEMS,
+    maxItems,
+    run: async (ctx) => {
+      const store = ctx.store
+      if (!store) throw new Error('the copy of older conversation items requires a workspace')
+      const plan = await planChatCopy(store, ctx.maxItems)
+      return await ctx.commit(
+        async () => {
+          for (const { sessionId, items } of plan.copies) {
+            await store.chatItems.copyOlder(sessionId, items)
+          }
+          await store.chatItems.saveCopyProgress(plan.next)
+        },
+        plan.next.session === null ? 'done' : 'more',
+      )
+    },
+  })
+}
+
+export const CHAT_COPY_JOB = defineChatCopyJob()

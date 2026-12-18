@@ -492,6 +492,13 @@ export const IMPLIED_JOB_CASES = {
     key: 'id',
   },
   'housekeeping.steward-poll': { from: 'podium_events', where: 'true', key: `''` },
+  // Items still only in the event log (POD-9054): the copy runs again on the new home, where
+  // the event ids are new; the items the package's `chat_items` already holds are skipped.
+  'chat.copy-runtime-items': {
+    from: 'podium_events',
+    where: `kind = 'session.runtime'`,
+    key: `''`,
+  },
   'issues.finish-landing': {
     from: 'issues',
     where: 'landed_at IS NOT NULL AND deleted_at IS NULL AND closed_at IS NULL',
