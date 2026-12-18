@@ -38,6 +38,7 @@ import {
   type TranscriptItem,
   type TranscriptOutputBody,
 } from '@podium/model'
+import { createImageCapture, withoutImageSources } from './image-capture'
 import type { ChatBodySpool } from './spool'
 
 const log = createLogger('daemon:chat-bodies')
@@ -51,6 +52,8 @@ export interface ChatBodyCaptureDeps {
   readonly spool: ChatBodySpool
   /** The session's harness transcript, whose side files lie beside it; undefined when unknown. */
   transcriptPathOf(sessionId: SessionId): string | undefined
+  /** The folders the session's images may be read from (POD-9064, `image-capture.ts`). */
+  allowedFoldersOf(sessionId: SessionId): readonly (string | undefined)[]
 }
 
 /** The `tool-results` folder that belongs to a transcript: `<dir>/<name>/tool-results`. */
@@ -61,14 +64,25 @@ export function toolResultsDirOf(transcriptPath: string): string {
 
 export type ChatBodyCapture = (sessionId: SessionId, item: TranscriptItem) => TranscriptItem
 
-/** Strip what must not leave the machine, without storing a body (fine-plane items). */
-export function withoutFullOutput(item: TranscriptItem): TranscriptItem {
+/** Strip what must not leave the machine, without storing a body (fine-plane items, history
+ * packs, page reads): the whole output's source and the images' sources (POD-9064). */
+export function withoutLocalSources(item: TranscriptItem): TranscriptItem {
+  return withoutImageSources(withoutFullOutput(item))
+}
+
+function withoutFullOutput(item: TranscriptItem): TranscriptItem {
   if (!('fullOutput' in item)) return item
   const { fullOutput: _source, ...rest } = item as TranscriptItem & FullOutputCarrier
   return rest
 }
 
 export function createChatBodyCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
+  const images = createImageCapture(deps)
+  const output = createOutputCapture(deps)
+  return (sessionId, item) => images(sessionId, output(sessionId, item))
+}
+
+function createOutputCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
   return (sessionId, item) => {
     const source = (item as TranscriptItem & FullOutputCarrier).fullOutput
     if (!source) return item

@@ -5,7 +5,7 @@
  * which must not leave the machine. Every other frame passes unchanged.
  */
 import type { DaemonMessage } from '@podium/protocol/daemon'
-import { type ChatBodyCapture, withoutFullOutput } from './capture'
+import { type ChatBodyCapture, withoutLocalSources } from './capture'
 
 export function captureFrameBodies(
   message: DaemonMessage,
@@ -16,14 +16,14 @@ export function captureFrameBodies(
     if (event.t !== 'item' || event.item.kind !== 'complete') return message
     const item = capture
       ? capture(message.sessionId, event.item.item)
-      : withoutFullOutput(event.item.item)
+      : withoutLocalSources(event.item.item)
     if (item === event.item.item) return message
     return { ...message, event: { ...event, item: { ...event.item, item } } }
   }
   if (message.type === 'runtimeFineEvent') {
     const event = message.event
     if (event.t !== 'item' || event.item.kind !== 'partial') return message
-    const item = withoutFullOutput(event.item.item)
+    const item = withoutLocalSources(event.item.item)
     if (item === event.item.item) return message
     return { ...message, event: { ...event, item: { ...event.item, item } } }
   }

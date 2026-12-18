@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import {
   type AgentManifest,
   agentLaunchCommand,
@@ -294,7 +294,7 @@ import { launchFoldersFor, podiumGrantsFor } from './session-posture'
 import { storedSessionPosture, useSessionPostureRecords } from './session-posture-store'
 import { sessionModelSize, terminalScreenFor } from './session-screens'
 import { createSessionTitles, type SessionTitlesDeps } from './session-titles'
-import { sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
+import { sessionUploadsDir, sweepUploads, UPLOADS_GC_INTERVAL_MS } from './session-uploads'
 import { writeHeadedInput } from './terminal/headed-input.js'
 import { registerCheckoutWatch } from './topics/checkout-watch'
 import { createHostMetricsSampling, hostMetricsFrame } from './topics/host-metrics-sampling'
@@ -2389,6 +2389,17 @@ export async function createDaemonHostRuntime(args: {
   chatBodyCapture = createChatBodyCapture({
     spool: chatBodySpool,
     transcriptPathOf: (sessionId) => observers.transcriptPathOf(sessionId),
+    // Images (POD-9064) are read only from the session's own folders: where it works, where its
+    // chat attachments are staged, and its harness's session folder (Grok keeps copies there).
+    allowedFoldersOf: (sessionId) => {
+      const transcript = observers.transcriptPathOf(sessionId)
+      return [
+        heldSessions?.holding(sessionId)?.cwd,
+        sessionCwdTracker.rawCwd(sessionId),
+        sessionUploadsDir(sessionId),
+        transcript ? dirname(transcript) : undefined,
+      ]
+    },
   })
   const chatBodies =
     args.runtimeEventsPending && args.machineUploadUrl

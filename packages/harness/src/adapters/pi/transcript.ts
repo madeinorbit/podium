@@ -5,6 +5,7 @@ import type { HarnessRuntimeObservation } from '../../transcript-types.js'
 import { SYNTHESIZED_ITEM_ID_PREFIX } from '../../transcript-types.js'
 import { toolInputPreview } from '../claude-code/transcript.js'
 import { commandExecution, executionOutput, executionText } from '../shared/execution.js'
+import { ImageTags } from '../shared/images.js'
 import { contentToText, isRecord, stringField } from '../shared/json-util.js'
 import { safeToolEditJsonFromInput } from '../shared/tool-edit.js'
 
@@ -237,6 +238,7 @@ function toolResultItem(
         ? { status: isError ? ('failed' as const) : ('completed' as const) }
         : {}),
     }),
+    ...imageTags(message.content).carrier(),
     ...(toolUseId ? { toolUseId } : {}),
     ...(ts ? { ts } : {}),
   }
@@ -249,16 +251,19 @@ function textItem(
   ts: string | undefined,
 ): TranscriptItem[] {
   const text = contentToText(content).trim()
-  const tags = imageTags(content)
-  if (!text && tags.length === 0) return []
-  return [{ id, role, text, ...(tags.length > 0 ? { tags } : {}), ...(ts ? { ts } : {}) }]
+  const images = imageTags(content)
+  if (!text && images.tags.length === 0) return []
+  return [{ id, role, text, ...images.carrier(), ...(ts ? { ts } : {}) }]
 }
 
-function imageTags(content: unknown): NonNullable<TranscriptItem['tags']> {
-  if (!Array.isArray(content)) return []
-  return content
-    .filter((part) => isRecord(part) && stringField(part, 'type') === 'image')
-    .map(() => ({ kind: 'image' as const }))
+/** Pi's image parts hold the bytes (`{ type: 'image', data, mimeType }`): the daemon stores
+ * them (POD-9064). */
+function imageTags(content: unknown): ImageTags {
+  const images = new ImageTags()
+  if (!Array.isArray(content)) return images
+  for (const part of content)
+    if (isRecord(part) && stringField(part, 'type') === 'image') images.image(part)
+  return images
 }
 
 function epochIso(value: unknown): string | undefined {

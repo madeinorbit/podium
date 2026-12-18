@@ -8,6 +8,12 @@
  * server checks the whole body when its last part is in and answers `stored`; then the spool
  * lets the body go. A body the spool had to drop is reported lost instead.
  *
+ * AN IMAGE (POD-9064) gets its preview made here (`image-preview.ts`), from the spooled bytes,
+ * and sent first as a body of its own; then the image's parts name it
+ * (`x-podium-body-preview`). An image larger than the server keeps sends only its preview and
+ * a `preview-only` report with its true size. A pass that stops makes the preview again: the
+ * same bytes give the same preview, which the server answers as stored.
+ *
  * IT KEEPS NOTHING OF ITS OWN: the spool is on disk. A link break stops the pass; the next link
  * starts another, which asks again and sends what is missing, so a body ends stored once. A new
  * body starts a pass while the link is up.
@@ -15,16 +21,18 @@
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
-import { OUTPUT_BODY_PART_BYTES } from '@podium/model'
+import { IMAGE_PREVIEW_MEDIA_TYPE, OUTPUT_BODY_PART_BYTES } from '@podium/model'
 import {
   CHAT_BODY_BYTES_HEADER,
   CHAT_BODY_LOST_REASON_HEADER,
   CHAT_BODY_MEDIA_TYPE_HEADER,
+  CHAT_BODY_PREVIEW_HEADER,
   ChatBodyUploadAnswer,
   chatBodyUploadPath,
 } from '@podium/protocol'
 import { MACHINE_UPLOAD_SHA256_HEADER } from '@podium/protocol/daemon'
 import type { ChatHistoryCalls } from '../chat-history/calls'
+import { type MakeImagePreview, makeImagePreview } from './image-preview'
 import type { ChatBodyEntry, ChatBodySpool } from './spool'
 
 const log = createLogger('daemon:chat-bodies')
@@ -43,6 +51,8 @@ export interface ChatBodyUploaderDeps {
   /** Whether the link is up. */
   linked(): boolean
   fetch?: typeof fetch
+  /** Makes an image's preview from the file holding its bytes (tests stand in for it). */
+  makePreview?: MakeImagePreview
   now?: () => number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
@@ -117,15 +127,7 @@ export class ChatBodyUploader {
   /** One body (or its lost report). True when the server holds what it should. */
   private async send(entry: ChatBodyEntry, signal: AbortSignal): Promise<boolean> {
     const base = { sessionId: entry.sessionId, sha256: entry.sha256 }
-    if (entry.lost) {
-      const answer = await this.call(
-        chatBodyUploadPath(entry.sessionId, entry.sha256, 'lost'),
-        { method: 'PUT', headers: { [CHAT_BODY_LOST_REASON_HEADER]: entry.lost } },
-        signal,
-        base,
-      )
-      return answer !== undefined
-    }
+    if (entry.lost) return await this.reportLost(entry, entry.lost, signal)
     const state = await this.call(
       chatBodyUploadPath(entry.sessionId, entry.sha256),
       { method: 'GET' },
@@ -134,31 +136,118 @@ export class ChatBodyUploader {
     )
     if (!state) return true
     if (state.state === 'stored' || state.state === 'lost') return true
-    const parts = Math.max(1, Math.ceil(entry.bytes / OUTPUT_BODY_PART_BYTES))
-    const have = new Set(state.have ?? [])
+    let preview: string | undefined
+    if (entry.image) {
+      const made = await this.sendPreview(entry, signal)
+      if (made === 'refused') return true
+      preview = made
+      if (entry.image.previewOnly) {
+        // The image is larger than the server keeps: its preview and its true size only.
+        if (!preview) return await this.reportLost(entry, 'too-large', signal)
+        const answer = await this.call(
+          chatBodyUploadPath(entry.sessionId, entry.sha256, 'preview-only'),
+          {
+            method: 'PUT',
+            headers: {
+              [CHAT_BODY_BYTES_HEADER]: String(entry.bytes),
+              [CHAT_BODY_MEDIA_TYPE_HEADER]: entry.mediaType,
+              [CHAT_BODY_PREVIEW_HEADER]: preview,
+            },
+          },
+          signal,
+          base,
+        )
+        return answer !== undefined
+      }
+    }
+    return await this.sendParts(
+      { sessionId: entry.sessionId, sha256: entry.sha256, bytes: entry.bytes },
+      entry.mediaType,
+      (offset, length) => this.deps.spool.read(entry, offset, length),
+      new Set(state.have ?? []),
+      preview,
+      signal,
+    )
+  }
+
+  private async reportLost(
+    entry: ChatBodyEntry,
+    reason: NonNullable<ChatBodyEntry['lost']>,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const answer = await this.call(
+      chatBodyUploadPath(entry.sessionId, entry.sha256, 'lost'),
+      { method: 'PUT', headers: { [CHAT_BODY_LOST_REASON_HEADER]: reason } },
+      signal,
+      { sessionId: entry.sessionId, sha256: entry.sha256 },
+    )
+    return answer !== undefined
+  }
+
+  /**
+   * An image's preview, made from its spooled bytes and sent as a body of its own. Answers its
+   * SHA-256 once the server holds it; undefined when none could be made; `refused` when the
+   * server refused it for good (the session is gone or not this machine's).
+   */
+  private async sendPreview(
+    entry: ChatBodyEntry,
+    signal: AbortSignal,
+  ): Promise<string | 'refused' | undefined> {
+    const bytes = await (this.deps.makePreview ?? makeImagePreview)(this.deps.spool.bodyPath(entry))
+    signal.throwIfAborted()
+    if (!bytes) return undefined
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const target = { sessionId: entry.sessionId, sha256, bytes: bytes.byteLength }
+    const state = await this.call(
+      chatBodyUploadPath(entry.sessionId, sha256),
+      { method: 'GET' },
+      signal,
+      { sessionId: entry.sessionId, sha256 },
+    )
+    if (!state) return 'refused'
+    if (state.state === 'stored') return sha256
+    const stored = await this.sendParts(
+      target,
+      IMAGE_PREVIEW_MEDIA_TYPE,
+      (offset, length) => bytes.slice(offset, offset + length),
+      new Set(state.have ?? []),
+      undefined,
+      signal,
+    )
+    return stored ? sha256 : 'refused'
+  }
+
+  /** The parts of one body the server lacks. True when it is stored (or refused for good). */
+  private async sendParts(
+    body: { sessionId: ChatBodyEntry['sessionId']; sha256: string; bytes: number },
+    mediaType: string,
+    read: (offset: number, length: number) => Uint8Array<ArrayBuffer> | undefined,
+    have: ReadonlySet<number>,
+    preview: string | undefined,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const base = { sessionId: body.sessionId, sha256: body.sha256 }
+    const parts = Math.max(1, Math.ceil(body.bytes / OUTPUT_BODY_PART_BYTES))
     let last: ChatBodyUploadAnswer | undefined
     for (let part = 0; part < parts; part++) {
       if (have.has(part) && part < parts - 1) continue
       await this.outboxEmpty(signal)
       const offset = part * OUTPUT_BODY_PART_BYTES
-      const bytes = this.deps.spool.read(
-        entry,
-        offset,
-        Math.min(OUTPUT_BODY_PART_BYTES, entry.bytes - offset),
-      )
+      const bytes = read(offset, Math.min(OUTPUT_BODY_PART_BYTES, body.bytes - offset))
       if (!bytes) {
-        log.warn('a waiting tool output body is gone from the spool', base)
+        log.warn('a waiting body is gone from the spool', base)
         return true
       }
       last = await this.call(
-        chatBodyUploadPath(entry.sessionId, entry.sha256, part),
+        chatBodyUploadPath(body.sessionId, body.sha256, part),
         {
           method: 'PUT',
           headers: {
             'content-type': 'application/octet-stream',
             [MACHINE_UPLOAD_SHA256_HEADER]: createHash('sha256').update(bytes).digest('hex'),
-            [CHAT_BODY_BYTES_HEADER]: String(entry.bytes),
-            [CHAT_BODY_MEDIA_TYPE_HEADER]: entry.mediaType,
+            [CHAT_BODY_BYTES_HEADER]: String(body.bytes),
+            [CHAT_BODY_MEDIA_TYPE_HEADER]: mediaType,
+            ...(preview ? { [CHAT_BODY_PREVIEW_HEADER]: preview } : {}),
           },
           body: bytes,
         },
@@ -168,7 +257,7 @@ export class ChatBodyUploader {
       if (!last) return true
       if (last.ok && last.state === 'stored') return true
     }
-    log.warn('tool output body not stored after its last part', { ...base, answer: last })
+    log.warn('body not stored after its last part', { ...base, answer: last })
     throw new Stopped()
   }
 

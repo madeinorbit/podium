@@ -842,7 +842,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
           sessionId={sessionId}
           attachments={attachments}
           paths={item.toolPaths}
-          tags={(item.toolPaths?.length ?? 0) === 0 ? (item.tags ?? []) : []}
+          tags={item.tags ?? []}
           cwd={cwd}
           httpOrigin={httpOrigin}
           onOpenImage={onOpenImage}

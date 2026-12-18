@@ -112,6 +112,7 @@ export * from './entities/settings-records'
 // Automation trigger subscriptions and workflows as synced records (POD-6676).
 export * from './entities/subscription'
 export * from './entities/transcript'
+export * from './entities/transcript-image'
 export * from './entities/transcript-output'
 // The wire-INPUT aliases: the unbranded side of the branded-id boundary, so a
 // producer of plain strings has a name for where it stands (POD-361; POD-362 /

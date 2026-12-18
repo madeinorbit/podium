@@ -1,12 +1,68 @@
+import { chatImageFacts, IMAGE_NOT_AVAILABLE } from '@podium/client-core/values'
+import type { TranscriptImage } from '@podium/model/browser'
 import { ChevronRight, Expand, ImageOff, Images } from 'lucide-react'
-import { type JSX, useState } from 'react'
-import type { MediaLightboxItem } from '@/components/MediaLightbox'
-import type { OpenChatImage } from './ImageLightbox'
+import { type CSSProperties, type JSX, useState } from 'react'
+import { loadedChatBodyImage, loadFullChatImage, useChatBodyImage } from './chat-body-image'
+import type { ChatLightboxItem, OpenChatImage } from './ImageLightbox'
 import './chat-image-gallery.css'
 
-export interface ChatGalleryImage extends MediaLightboxItem {
+export interface ChatGalleryImage extends ChatLightboxItem {
   kind: 'image'
   path?: string
+  /** A stored image (POD-9064): its upright size, its preview's URL and the image's URL. The
+   * tile reserves the image's box from its size, shows the preview, and the lightbox alone
+   * loads the image. `src` is unused until the preview is in. */
+  stored?: { image: TranscriptImage; previewUrl: string; fullUrl: string }
+}
+
+/** An empty image, for a viewer opened before a preview is in. */
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
+
+/** The item as the viewer gets it: a stored image shows its preview while the image loads. */
+function forViewer(item: ChatGalleryImage): ChatGalleryImage {
+  const stored = item.stored
+  if (!stored) return item
+  const fullUrl = stored.fullUrl
+  return {
+    ...item,
+    src: loadedChatBodyImage(stored.previewUrl) ?? BLANK,
+    ...(stored.image.kept === 'whole' ? { load: () => loadFullChatImage(fullUrl) } : {}),
+  }
+}
+
+/**
+ * A STORED IMAGE'S FRAME CONTENT (POD-9064). The box takes the image's aspect from its width and
+ * height before any byte loads, inside the tile's fixed frame, so neither the row nor the box
+ * moves when the preview arrives or the image is opened.
+ */
+function StoredImage({
+  stored,
+  label,
+}: {
+  stored: NonNullable<ChatGalleryImage['stored']>
+  label: string
+}): JSX.Element {
+  const preview = useChatBodyImage(stored.previewUrl)
+  const { width, height } = stored.image
+  const box = { '--chat-image-aspect': `${width / height}` } as CSSProperties
+  return (
+    <span
+      className="chat-image-stored"
+      data-state={preview.state}
+      style={box}
+      data-width={width}
+      data-height={height}
+    >
+      {preview.state === 'ready' ? (
+        <img src={preview.url} alt={label} width={width} height={height} />
+      ) : preview.state === 'lost' ? (
+        <span className="chat-image-unavailable">
+          <ImageOff size={22} aria-hidden="true" />
+          <span>{IMAGE_NOT_AVAILABLE}</span>
+        </span>
+      ) : null}
+    </span>
+  )
 }
 
 function ImageTile({
@@ -23,7 +79,8 @@ function ImageTile({
   onOpenFile?: (path: string) => void
 }): JSX.Element {
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  const failed = failedSrc === item.src
+  const failed = !item.stored && failedSrc === item.src
+  const previewOnly = item.stored ? chatImageFacts(item.stored.image).previewOnly : undefined
   const wideExtra = index === 2 ? count - 3 : 0
   const narrowExtra = index === 1 ? count - 2 : 0
   return (
@@ -41,7 +98,9 @@ function ImageTile({
       }}
     >
       <span className="chat-image-frame">
-        {failed ? (
+        {item.stored ? (
+          <StoredImage stored={item.stored} label={item.label} />
+        ) : failed ? (
           <span className="chat-image-unavailable">
             <ImageOff size={22} aria-hidden="true" />
             <span>Preview unavailable</span>
@@ -68,8 +127,11 @@ function ImageTile({
           </span>
         )}
       </span>
-      <span className="chat-image-caption">
+      <span className="chat-image-caption" title={previewOnly}>
         <span>{item.label}</span>
+        {item.stored?.image.kept === 'preview' && (
+          <span className="chat-image-size">{chatImageFacts(item.stored.image).size}</span>
+        )}
         <Expand size={12} aria-hidden="true" />
       </span>
     </button>
@@ -89,8 +151,9 @@ export function ChatImageGallery({
 }): JSX.Element | null {
   if (!items.length) return null
   const open = (index: number): void => {
-    const item = items[index]
-    if (item) onOpenImage(item.src, items, index)
+    const viewed = items.map(forViewer)
+    const item = viewed[index]
+    if (item) onOpenImage(item.src, viewed, index)
   }
   return (
     <section

@@ -412,6 +412,7 @@ export const chatBodies = pgTable(
     parts: int8('parts').notNull().$type<SqliteRow<'chatBodies'>['parts']>(),
     storedAt: int8('stored_at').notNull().$type<SqliteRow<'chatBodies'>['storedAt']>(),
     lostReason: textC('lost_reason').$type<SqliteRow<'chatBodies'>['lostReason']>(),
+    previewSha256: textC('preview_sha256').$type<SqliteRow<'chatBodies'>['previewSha256']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'chatBodies'>['workspaceId']>(),
   },
   (table) => [

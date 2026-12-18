@@ -16,18 +16,30 @@
  * - `PUT …/<sha256>/lost`: the daemon dropped the body (`x-podium-lost-reason`); a row with the
  *   reason and no files tells readers it will not come.
  *
+ * - IMAGES (POD-9064): an image's preview is uploaded first as a body of its own; each part of
+ *   the image names it in `x-podium-body-preview`, and the last part's commit links it, after
+ *   checking it is a stored WebP body of the same session. `PUT …/<sha256>/preview-only`: an
+ *   image larger than the server keeps; its true size, media type and preview make its row.
+ *
  * Parts without a row are orphans the file audit removes a day later.
  */
 import { createHash } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { BlobConditionFailed } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
-import { type MachineId, OUTPUT_BODY_PART_BYTES, type SessionId } from '@podium/model'
+import {
+  IMAGE_PREVIEW_MEDIA_TYPE,
+  IMAGE_WHOLE_MAX_BYTES,
+  type MachineId,
+  OUTPUT_BODY_PART_BYTES,
+  type SessionId,
+} from '@podium/model'
 import {
   CHAT_BODY_BYTES_HEADER,
   CHAT_BODY_LOST_REASON_HEADER,
   CHAT_BODY_LOST_REASONS,
   CHAT_BODY_MEDIA_TYPE_HEADER,
+  CHAT_BODY_PREVIEW_HEADER,
   type ChatBodyUploadAnswer,
   isChatBodySha256,
 } from '@podium/protocol'
@@ -135,6 +147,30 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
       return answer({ ok: true, state: 'lost' })
     }
 
+    if (partText === 'preview-only') {
+      const bytesText = c.req.header(CHAT_BODY_BYTES_HEADER) ?? ''
+      if (!/^[0-9]{1,12}$/.test(bytesText)) return refuse(400, 'bad size')
+      const total = Number(bytesText)
+      if (total <= IMAGE_WHOLE_MAX_BYTES) return refuse(400, 'kept whole')
+      const mediaType = c.req.header(CHAT_BODY_MEDIA_TYPE_HEADER) ?? ''
+      if (!/^image\/[a-z0-9.+-]+$/i.test(mediaType)) return refuse(400, 'bad media type')
+      const preview = await previewOf(c, store, sessionId)
+      if (preview instanceof Response) return preview
+      if (!preview) return refuse(400, 'no preview')
+      await store.transact(
+        async () =>
+          await store.chatBodies.storePreviewOnly(sessionId, {
+            sha256,
+            bytes: total,
+            mediaType,
+            previewSha256: preview,
+            storedAt: now(),
+          }),
+      )
+      log.info('image kept as its preview', { sessionId, bytes: total })
+      return answer({ ok: true, state: 'stored' })
+    }
+
     if (!PART.test(partText)) return refuse(400, 'bad part')
     const part = Number(partText)
     const bytesText = c.req.header(CHAT_BODY_BYTES_HEADER) ?? ''
@@ -146,6 +182,9 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
     if (mediaType.length > 128 || !MEDIA_TYPE.test(mediaType)) return refuse(400, 'bad media type')
     const partSha = c.req.header(MACHINE_UPLOAD_SHA256_HEADER)?.toLowerCase() ?? ''
     if (!isChatBodySha256(partSha)) return refuse(400, 'bad sha256')
+    const previewSha = c.req.header(CHAT_BODY_PREVIEW_HEADER)?.toLowerCase()
+    if (previewSha !== undefined && (!isChatBodySha256(previewSha) || previewSha === sha256))
+      return refuse(400, 'bad preview')
 
     // Stored already: nothing to read.
     const before = await store.chatBodies.get(sessionId, sha256)
@@ -174,6 +213,8 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
       whole.update(found.bytes)
     }
     if (whole.digest('hex') !== sha256) return refuse(400, 'body sha256 differs')
+    const preview = await previewOf(c, store, sessionId)
+    if (preview instanceof Response) return preview
     await store.transact(
       async () =>
         await store.chatBodies.store(sessionId, {
@@ -182,11 +223,32 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
           mediaType,
           parts,
           storedAt: now(),
+          ...(preview ? { previewSha256: preview } : {}),
         }),
     )
     log.info('tool output body stored', { sessionId, bytes: total, parts })
     return answer({ ok: true, state: 'stored' })
   })
+}
+
+/**
+ * The preview an image's upload names (`x-podium-body-preview`), checked: a stored WebP body of
+ * the same session. Undefined when none is named; a 409 while it is not in (the daemon sends it
+ * first, so this is a retry's race), a 400 when it is not a preview.
+ */
+async function previewOf(
+  c: Context,
+  store: ChatBodyUploadWorkspace['store'],
+  sessionId: SessionId,
+): Promise<string | undefined | Response> {
+  const sha = c.req.header(CHAT_BODY_PREVIEW_HEADER)?.toLowerCase()
+  if (sha === undefined) return undefined
+  if (!isChatBodySha256(sha)) return c.json({ ok: false, reason: 'bad preview' }, 400)
+  const row = await store.chatBodies.get(sessionId, sha)
+  if (!row || row.lostReason) return c.json({ ok: false, reason: 'preview missing' }, 409)
+  if (row.mediaType !== IMAGE_PREVIEW_MEDIA_TYPE)
+    return c.json({ ok: false, reason: 'not a preview' }, 400)
+  return sha
 }
 
 function sha256Hex(bytes: Uint8Array): string {

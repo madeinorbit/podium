@@ -8,6 +8,7 @@ import type {
 import { SYNTHESIZED_ITEM_ID_PREFIX } from '../../transcript-types.js'
 import { toolInputPreview } from '../claude-code/transcript.js'
 import { commandExecution, executionOutput, executionText } from '../shared/execution.js'
+import { ImageTags } from '../shared/images.js'
 import { safeToolEditJsonFromInput } from '../shared/tool-edit.js'
 import { locateGrokTranscript } from './state-locate.js'
 
@@ -84,7 +85,7 @@ function mapGrokRecord(record: unknown, previousRecord?: unknown): TranscriptIte
   switch (stringField(update, 'sessionUpdate')) {
     case 'user_message_chunk': {
       if (recordField(update, '_meta')?.hideFromScrollback === true) return []
-      const { text, tags } = contentBlock(update.content)
+      const { text, tags, images } = contentBlock(update.content)
       // Measured 35/35: the prompt's submit hook_execution is immediately
       // before its chunk. Reader-local context only; a clipped read has no id.
       const preceding = recordField(recordField(previousRecord, 'params'), 'update')
@@ -112,7 +113,7 @@ function mapGrokRecord(record: unknown, previousRecord?: unknown): TranscriptIte
           ...(ts ? { ts } : {}),
           text,
           ...(promptId ? { harnessRef: [{ kind: 'grok-prompt', id: promptId }] } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
+          ...images.carrier(),
         },
       ]
     }
@@ -185,20 +186,29 @@ function eventTime(meta: Record<string, unknown> | undefined): string | undefine
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
 }
 
-/** One ACP content block: its text, or a tag for an attachment. */
-function contentBlock(content: unknown): { text: string; tags: TranscriptTag[] } {
-  if (typeof content === 'string') return { text: content.trim(), tags: [] }
-  if (!isRecord(content)) return { text: '', tags: [] }
+/** One ACP content block: its text, or a tag for an attachment. An image chunk holds the
+ * image's bytes (`data`) beside Grok's own copy (`uri`): the daemon stores them (POD-9064). */
+function contentBlock(content: unknown): {
+  text: string
+  tags: readonly TranscriptTag[]
+  images: ImageTags
+} {
+  const images = new ImageTags()
+  const of = (text: string) => ({ text, tags: images.tags, images })
+  if (typeof content === 'string') return of(content.trim())
+  if (!isRecord(content)) return of('')
   switch (normalizeName(stringField(content, 'type'))) {
     case 'image':
-      return { text: '', tags: [{ kind: 'image' }] }
+      images.image(content)
+      return of('')
     case 'resource':
     case 'resource_link':
     case 'document':
     case 'file':
-      return { text: '', tags: [{ kind: 'file', ...tagLabel(content) }] }
+      images.push({ kind: 'file', ...tagLabel(content) })
+      return of('')
     default:
-      return { text: (stringField(content, 'text') ?? '').trim(), tags: [] }
+      return of((stringField(content, 'text') ?? '').trim())
   }
 }
 

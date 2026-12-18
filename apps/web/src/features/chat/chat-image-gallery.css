@@ -98,6 +98,40 @@
 .chat-image-gallery[data-count="1"] .chat-image-frame {
   height: 155px;
 }
+/* The frame's inner height (its height less the padding): a stored image's box fits in it. */
+.chat-image-frame {
+  --chat-image-frame-inner: 102px;
+}
+.chat-image-gallery[data-count="1"] .chat-image-frame {
+  --chat-image-frame-inner: 139px;
+}
+/* A stored image (POD-9064): its box takes the image's aspect before any byte loads, contained
+ * in the frame, so neither the row nor the box moves when the preview or the image arrives. */
+.chat-image-stored {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  aspect-ratio: var(--chat-image-aspect);
+  width: min(100%, calc(var(--chat-image-frame-inner) * var(--chat-image-aspect)));
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--muted);
+}
+.chat-image-stored[data-state="ready"] {
+  background: transparent;
+}
+.chat-image-stored > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.chat-image-caption > .chat-image-size {
+  flex: none;
+  color: var(--text-dim);
+}
 .chat-image-frame > img {
   display: block;
   min-width: 0;

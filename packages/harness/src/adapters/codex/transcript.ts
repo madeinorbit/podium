@@ -11,6 +11,7 @@ import {
   toolInputPreview,
 } from '../claude-code/transcript.js'
 import { commandExecution, executionInputs } from '../shared/execution.js'
+import { ImageTags, isImageBlock } from '../shared/images.js'
 import { contentToText, isRecord, stringField } from '../shared/json-util.js'
 import { safeToolEditJsonFromInput } from '../shared/tool-edit.js'
 import {
@@ -79,7 +80,8 @@ export function codexRecordToItems(record: unknown): TranscriptItem[] {
         : currentUserMessage
           ? contentToText(currentUserMessage.content).trim()
           : ''
-    return text
+    const images = codexUserImages(ptype === 'user_message' ? payload : currentUserMessage)
+    return text || images.tags.length > 0
       ? [
           ...questionReplyResults(
             text,
@@ -103,6 +105,7 @@ export function codexRecordToItems(record: unknown): TranscriptItem[] {
               : {}),
             ...(ts ? { ts } : {}),
             text,
+            ...images.carrier(),
           },
         ]
       : []
@@ -121,6 +124,7 @@ export function codexRecordToItems(record: unknown): TranscriptItem[] {
             promptEntry: false,
             ...(ts ? { ts } : {}),
             text,
+            ...images.carrier(),
           },
         ]
       : []
@@ -367,6 +371,25 @@ function codexToolDisplay(wireName: string, rawInput: unknown): CodexToolDisplay
     toolName: wireName,
     ...(toolInputPreview(input) ? { toolInput: toolInputPreview(input) } : {}),
   }
+}
+
+/**
+ * THE IMAGES OF A PROMPT (POD-9064). A `UserMessage` lists each as `{ type: 'local_image', path }`
+ * (the file the person attached) or `{ type: 'image', url }`; the older `user_message` event
+ * carries `local_images` (paths) and `images` (data URLs). The daemon reads the files.
+ */
+function codexUserImages(message: Record<string, unknown> | undefined): ImageTags {
+  const images = new ImageTags()
+  if (!message) return images
+  if (Array.isArray(message.content))
+    for (const block of message.content) if (isImageBlock(block)) images.image(block)
+  if (Array.isArray(message.local_images))
+    for (const path of message.local_images)
+      if (typeof path === 'string' && path) images.image({ type: 'local_image', path })
+  if (Array.isArray(message.images))
+    for (const url of message.images)
+      if (typeof url === 'string' && url) images.image({ type: 'image', url })
+  return images
 }
 
 function recordString(input: unknown, key: string): string | undefined {

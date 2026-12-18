@@ -12,6 +12,11 @@
  * Parts without a row (an upload that never finished, a crash) are orphans the file audit
  * removes. The hard delete of a session removes its rows and hands their files to deferred blob
  * deletion ({@link deleteChatBodiesOfSession}).
+ *
+ * IMAGES (POD-9064) are bodies too. An image's row names its preview (`preview_sha256`), a body
+ * of the same session stored first. An image larger than the server keeps has a row with its true
+ * size, its preview and `lost_reason` `too-large`, and no files ({@link
+ * ChatBodiesRepository.storePreviewOnly}).
  */
 
 import { type BlobKey, blobKey, decodeKeySegment, keySegment } from '@podium/blob-store'
@@ -67,7 +72,12 @@ export interface ChatBody {
   readonly parts: number
   readonly storedAt: number
   readonly lostReason?: string
+  /** An image's preview, a body of the same session (POD-9064). */
+  readonly previewSha256?: string
 }
+
+/** Why an image row holds only its preview: the image was larger than the server keeps. */
+export const IMAGE_TOO_LARGE = 'too-large'
 
 interface BodyRow {
   readonly sha256: string
@@ -76,6 +86,7 @@ interface BodyRow {
   readonly parts: number | string
   readonly storedAt: number | string
   readonly lostReason: string | null
+  readonly previewSha256: string | null
 }
 
 function bodyOf(row: BodyRow): ChatBody {
@@ -86,6 +97,7 @@ function bodyOf(row: BodyRow): ChatBody {
     parts: Number(row.parts),
     storedAt: Number(row.storedAt),
     ...(row.lostReason ? { lostReason: row.lostReason } : {}),
+    ...(row.previewSha256 ? { previewSha256: row.previewSha256 } : {}),
   }
 }
 
@@ -100,6 +112,7 @@ const bodyOne = prepared((db, t) => {
       parts: b.parts,
       storedAt: b.storedAt,
       lostReason: b.lostReason,
+      previewSha256: b.previewSha256,
     })
     .from(b)
     .where(
@@ -125,12 +138,13 @@ const insertBody = prepared((db, t) =>
       parts: sql.placeholder('parts'),
       storedAt: sql.placeholder('storedAt'),
       lostReason: sql.placeholder('lostReason'),
+      previewSha256: sql.placeholder('previewSha256'),
     })
     .onConflictDoNothing()
     .prepare(),
 )
 
-/** A lost row becomes the stored body. */
+/** A lost row becomes the stored body (or an image's preview-only row). */
 const replaceLost = prepared((db, t) => {
   const b = t.chatBodies
   return db
@@ -140,7 +154,8 @@ const replaceLost = prepared((db, t) => {
       mediaType: sql.placeholder('mediaType'),
       parts: sql.placeholder('parts'),
       storedAt: sql.placeholder('storedAt'),
-      lostReason: null,
+      lostReason: sql.placeholder('lostReason'),
+      previewSha256: sql.placeholder('previewSha256'),
     })
     .where(
       inWorkspace(
@@ -183,11 +198,38 @@ export class ChatBodiesRepository {
     sessionId: SessionId,
     body: Omit<ChatBody, 'lostReason'>,
   ): Promise<'stored' | 'already'> {
+    return await this.put(sessionId, { ...body, lostReason: null })
+  }
+
+  /**
+   * AN IMAGE LARGER THAN THE SERVER KEEPS IS IN (POD-9064), in the caller's transaction: a row with
+   * its true size, its media type and its preview, `too-large` and no files. A row already there
+   * that is not lost stays as it is.
+   */
+  async storePreviewOnly(
+    sessionId: SessionId,
+    image: {
+      sha256: string
+      bytes: number
+      mediaType: string
+      previewSha256: string
+      storedAt: number
+    },
+  ): Promise<'stored' | 'already'> {
+    return await this.put(sessionId, { ...image, parts: 0, lostReason: IMAGE_TOO_LARGE })
+  }
+
+  private async put(
+    sessionId: SessionId,
+    body: Omit<ChatBody, 'lostReason'> & { lostReason: string | null },
+  ): Promise<'stored' | 'already'> {
     const now = await this.get(sessionId, body.sha256)
     if (now && !now.lostReason) return 'already'
-    const values = { sessionId, ...body }
+    // A preview-only row is final too: the image will not come whole.
+    if (now?.lostReason === IMAGE_TOO_LARGE && now.previewSha256) return 'already'
+    const values = { sessionId, ...body, previewSha256: body.previewSha256 ?? null }
     if (now) await replaceLost(this.db).run(values)
-    else await insertBody(this.db).run({ ...values, lostReason: null })
+    else await insertBody(this.db).run(values)
     return 'stored'
   }
 
@@ -201,6 +243,7 @@ export class ChatBodiesRepository {
       parts: 0,
       storedAt: at,
       lostReason: reason,
+      previewSha256: null,
     })
   }
 }

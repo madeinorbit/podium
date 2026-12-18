@@ -1,6 +1,14 @@
-import { isImagePath, stagedAttachmentId } from '@podium/client-core/values'
+import {
+  chatImageBox,
+  chatImageFacts,
+  chatImageUrls,
+  IMAGE_NOT_AVAILABLE,
+  isImagePath,
+  planItemImages,
+  stagedAttachmentId,
+} from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph/loading'
-import type { TranscriptItem } from '@podium/model'
+import type { TranscriptImage, TranscriptItem } from '@podium/model'
 import { machinePathBasename, resolveMachinePath } from '@podium/model'
 import { useEffect, useState } from 'react'
 import { Image, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
@@ -18,7 +26,7 @@ import { ActivityModal as Modal } from './ActivityModal'
 import { ChatUploadPending } from './ChatUploadPending'
 import { Icon } from './Icon'
 import { ImageLightbox } from './ImageLightbox'
-import { FileText, X } from './icons'
+import { FileText, ImageOff, X } from './icons'
 import { PressableScale } from './PressableScale'
 
 function FileChip({ label, onPress }: { label: string; onPress?: () => void }) {
@@ -36,6 +44,81 @@ function FileChip({ label, onPress }: { label: string; onPress?: () => void }) {
         {label}
       </Text>
     </PressableScale>
+  )
+}
+
+/** The thumbnail's largest box: a stored image's box keeps its aspect inside it. */
+export const STORED_THUMB_MAX = { width: 220, height: 140 } as const
+
+/**
+ * A STORED IMAGE (POD-9064): its box is sized from the image's width and height before any byte
+ * loads, so the row's height never changes. The thumbnail is the preview; the lightbox loads the
+ * image itself, or the preview when only that was kept. Served by the api role: it shows with
+ * the machine off.
+ */
+export function StoredImageThumb({
+  image,
+  label,
+  context,
+}: {
+  image: TranscriptImage
+  label: string
+  context: TranscriptAssetContext
+}) {
+  const { bearer } = useServerProfile()
+  const [open, setOpen] = useState(false)
+  const [noPreview, setNoPreview] = useState(false)
+  const urls = chatImageUrls(context.httpOrigin, context.sessionId, image)
+  const box = chatImageBox(image, STORED_THUMB_MAX.width, STORED_THUMB_MAX.height)
+  const facts = chatImageFacts(image)
+  const full = image.kept === 'whole' ? urls.full : urls.preview
+  return (
+    <>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={`Open image ${label}`}
+        accessibilityHint={facts.previewOnly}
+        onPress={() => setOpen(true)}
+        style={({ pressed }) => [styles.thumbButton, pressed && styles.chipPressed]}
+        testID="stored-image"
+      >
+        <View style={[styles.storedBox, box]} testID="stored-image-box">
+          {noPreview ? (
+            <Icon as={ImageOff} size={20} color={color.textDim} />
+          ) : (
+            <Image
+              source={authenticatedImageSource(urls.preview, bearer)}
+              accessibilityLabel={label}
+              resizeMode="contain"
+              style={box}
+              onError={() => setNoPreview(true)}
+            />
+          )}
+        </View>
+        {image.kept === 'preview' ? (
+          <Text style={styles.storedSize} numberOfLines={1}>
+            {facts.size}
+          </Text>
+        ) : null}
+      </PressableScale>
+      <ImageLightbox
+        visible={open}
+        source={authenticatedImageSource(full, bearer)}
+        label={label}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  )
+}
+
+function UnavailableImage({ label }: { label: string }) {
+  return (
+    <View style={styles.chip} accessibilityLabel={`${label}: ${IMAGE_NOT_AVAILABLE}`}>
+      <Icon as={ImageOff} size={13} color={color.textDim} />
+      <Text style={styles.chipText} numberOfLines={1}>
+        {label === IMAGE_NOT_AVAILABLE ? label : `${label}: ${IMAGE_NOT_AVAILABLE}`}
+      </Text>
+    </View>
   )
 }
 
@@ -193,19 +276,35 @@ export function SharedFiles({
   context?: TranscriptAssetContext
   showHeader?: boolean
 }) {
-  const paths = item.toolPaths ?? []
-  const allTags = paths.length === 0 ? (item.tags ?? []) : []
   // An entry that names no path can still be a chat upload: the message the
   // server matched to it names the files by id (POD-2148). Its images stand for
-  // the entry's image tags; any other tag keeps its chip.
+  // the entry's image tags; any other tag keeps its chip. Stored images
+  // (POD-9064) come first, each once.
   const matched = useChatItemAttachments(context?.sessionId, item.id)
-  const uploads = paths.length === 0 ? matched.filter((a) => a.kind === 'image' && a.id) : []
-  const imageTags = allTags.filter((tag) => tag.kind === 'image')
+  const plan = planItemImages({
+    tags: item.tags ?? [],
+    paths: item.toolPaths ?? [],
+    attachments: matched,
+  })
+  const paths = plan.paths
+  const stored = context ? plan.stored : []
+  const uploads =
+    (item.toolPaths ?? []).length === 0
+      ? plan.attachments.filter((a) => a.kind === 'image' && a.id)
+      : []
+  const imageTags = plan.tags.filter((tag) => tag.kind === 'image')
   const tags = [
     ...imageTags.slice(uploads.length),
-    ...allTags.filter((tag) => tag.kind !== 'image'),
+    ...plan.tags.filter((tag) => tag.kind !== 'image'),
   ]
-  if (paths.length === 0 && uploads.length === 0 && tags.length === 0) return null
+  if (
+    paths.length === 0 &&
+    uploads.length === 0 &&
+    tags.length === 0 &&
+    stored.length === 0 &&
+    plan.unavailable.length === 0
+  )
+    return null
 
   return (
     <View style={styles.root}>
@@ -214,6 +313,19 @@ export function SharedFiles({
       ) : null}
       {showHeader && item.toolTitle ? <Text style={styles.caption}>{item.toolTitle}</Text> : null}
       <View style={styles.files}>
+        {context
+          ? stored.map((entry) => (
+              <StoredImageThumb
+                key={entry.key}
+                image={entry.image}
+                label={entry.label}
+                context={context}
+              />
+            ))
+          : null}
+        {plan.unavailable.map((entry) => (
+          <UnavailableImage key={entry.key} label={entry.label} />
+        ))}
         {paths.map((path) => (
           <SharedPath key={path} path={path} context={context} />
         ))}
@@ -266,6 +378,18 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   thumb: { width: 220, height: 140, backgroundColor: color.surface },
+  storedBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.surface,
+  },
+  storedSize: {
+    ...sans(500),
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    color: color.textDim,
+    fontSize: font.micro,
+  },
   lightboxClose: {
     position: 'absolute',
     top: 48,

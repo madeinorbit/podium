@@ -1,4 +1,10 @@
-import { isImagePath, stagedAttachmentId } from '@podium/client-core/values'
+import {
+  chatImageUrls,
+  IMAGE_NOT_AVAILABLE,
+  isImagePath,
+  planItemImages,
+  stagedAttachmentId,
+} from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph/loading'
 import {
   type MessageRecordAttachment,
@@ -6,7 +12,7 @@ import {
   resolveMachinePath,
 } from '@podium/model'
 import type { SessionId, TranscriptTag } from '@podium/model/browser'
-import { FileText, Image as ImageIcon } from 'lucide-react'
+import { FileText, Image as ImageIcon, ImageOff } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { JSX } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
@@ -31,9 +37,10 @@ function TagChip({ kind, label }: { kind: string; label: string }): JSX.Element 
   )
 }
 
-/** One gallery for all image sources in a message. Saved copies win over
- * staged paths, including after a history remount. Unresolved tags and files
- * keep their labels and file-opening behavior outside the image row. */
+/** One gallery for all image sources in a message. Stored images (POD-9064) come first, each
+ * once (`planItemImages`); then saved copies, which win over staged paths, including after a
+ * history remount. Unresolved tags and files keep their labels and file-opening behavior outside
+ * the image row. */
 export const ItemAttachments = observer(function ItemAttachments({
   sessionId,
   attachments,
@@ -54,11 +61,26 @@ export const ItemAttachments = observer(function ItemAttachments({
   openFile?: (sessionId: SessionId, path: string) => void
 }): JSX.Element | null {
   const pool = useWorklistPool()
-  const images: ChatGalleryImage[] = []
-  const chips: JSX.Element[] = []
+  const plan = planItemImages({ tags, paths, attachments })
+  const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
+  const images: ChatGalleryImage[] = plan.stored.map(({ image, label }) => {
+    const urls = chatImageUrls(origin, sessionId, image)
+    return {
+      kind: 'image',
+      src: '',
+      label,
+      stored: { image, previewUrl: urls.preview, fullUrl: urls.full },
+    }
+  })
+  const chips: JSX.Element[] = plan.unavailable.map(({ key, label }) => (
+    <span key={`unavailable:${key}`} className="chat-attachment-file" title={IMAGE_NOT_AVAILABLE}>
+      <ImageOff size={13} aria-hidden="true" />
+      <span>{label === IMAGE_NOT_AVAILABLE ? label : `${label}: ${IMAGE_NOT_AVAILABLE}`}</span>
+    </span>
+  ))
   let uploadsLoading = false
   const pathIds = new Set<string>()
-  for (const path of paths) {
+  for (const path of plan.paths) {
     const absolute = resolveMachinePath(cwd, path)
     const id = stagedAttachmentId(absolute)
     if (id) pathIds.add(id)
@@ -92,7 +114,7 @@ export const ItemAttachments = observer(function ItemAttachments({
       )
   }
   const remaining = { image: 0, file: 0 }
-  for (const [attachmentIndex, attachment] of attachments.entries()) {
+  for (const [attachmentIndex, attachment] of plan.attachments.entries()) {
     remaining[attachment.kind]++
     if (attachment.id && pathIds.has(attachment.id)) continue
     const src =
@@ -113,7 +135,7 @@ export const ItemAttachments = observer(function ItemAttachments({
   }
   // Providers may repeat saved attachments as anonymous tags. Consume those
   // occurrences once, but retain additional unresolved references.
-  for (const [i, tag] of tags.entries()) {
+  for (const [i, tag] of plan.tags.entries()) {
     if (remaining[tag.kind] > 0) {
       remaining[tag.kind]--
       continue

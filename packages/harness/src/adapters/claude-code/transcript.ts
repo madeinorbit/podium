@@ -1,5 +1,5 @@
 import { isMailNudge } from '@podium/commands/mail-stop-nudge'
-import type { TranscriptItem, TranscriptTag, TranscriptThinking } from '@podium/model'
+import type { TranscriptItem, TranscriptThinking } from '@podium/model'
 import { machinePathBasename } from '@podium/model'
 import { fileTranscript, supported, type TranscriptSourceInput } from '../../manifest.js'
 import type { HarnessRuntimeObservation } from '../../transcript-types.js'
@@ -9,6 +9,7 @@ import type { HarnessRuntimeObservation } from '../../transcript-types.js'
 // importing the Store. No reader behaviour is imported.
 import { SYNTHESIZED_ITEM_ID_PREFIX } from '../../transcript-types.js'
 import { commandExecution, executionOutput, executionText } from '../shared/execution.js'
+import { ImageTags, isImageBlock } from '../shared/images.js'
 import { safeToolCommandJson } from '../shared/tool-command.js'
 import { safeToolEditJsonFromInput } from '../shared/tool-edit.js'
 import { claudeToolEffects } from '../shared/tool-effects.js'
@@ -527,17 +528,22 @@ function userItems(
 
   const items: TranscriptItem[] = []
   const textParts: string[] = []
-  const tags: TranscriptTag[] = []
+  // Inline images keep their bytes in the record (POD-9064): the daemon stores them.
+  const collected = new ImageTags()
+  const tags = collected.tags
   for (const block of content) {
     if (typeof block !== 'object' || block === null) continue
     const b = block as Record<string, unknown>
     if (b.type === 'text' && typeof b.text === 'string') {
       textParts.push(b.text)
     } else if (b.type === 'image') {
-      tags.push({ kind: 'image' })
+      collected.image(b)
     } else if (b.type === 'document') {
       const src = b.source as Record<string, unknown> | undefined
-      tags.push({ kind: 'file', ...(typeof src?.title === 'string' ? { label: src.title } : {}) })
+      collected.push({
+        kind: 'file',
+        ...(typeof src?.title === 'string' ? { label: src.title } : {}),
+      })
     } else if (b.type === 'tool_result') {
       const toolUseId = typeof b.tool_use_id === 'string' ? b.tool_use_id : undefined
       items.push(
@@ -569,7 +575,7 @@ function userItems(
       role: 'user',
       ts,
       text,
-      ...(tags.length > 0 ? { tags } : {}),
+      ...collected.carrier(),
       ...(imagePaths.length > 0 ? { toolPaths: imagePaths } : {}),
       ...(isClaudeInterruptMarker(text) ? { event: 'interrupt' as const } : {}),
     })
@@ -818,11 +824,17 @@ export function claudeToolResultItem(input: {
 }): TranscriptItem {
   const text = executionText(input.output)
   const persisted = text === undefined ? undefined : claudePersistedOutput(text)
+  // An image a tool returned (a Read of a picture, a screenshot tool): its bytes are in the
+  // record, and the daemon stores them (POD-9064).
+  const images = new ImageTags()
+  if (Array.isArray(input.output))
+    for (const block of input.output) if (isImageBlock(block)) images.image(block)
   return {
     id: input.id,
     role: 'tool',
     ...(input.ts ? { ts: input.ts } : {}),
     text: '',
+    ...images.carrier(),
     ...executionOutput(persisted ? persisted.preview : text, {
       ...(input.isError !== undefined ? { status: input.isError ? 'failed' : 'completed' } : {}),
       ...(persisted

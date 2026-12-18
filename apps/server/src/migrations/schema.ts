@@ -1537,7 +1537,10 @@ export const chatPacks = sqliteTable(
  *   shorter). `media_type` as the daemon named it.
  * - `stored_at`: when the row was written, epoch ms.
  * - `lost_reason`: set when the daemon reported the body will not come (`dropped`); such a row
- *   has no files (`parts` 0). A later upload of the same body replaces it.
+ *   has no files (`parts` 0). A later upload of the same body replaces it. `too-large`: an image
+ *   larger than the server keeps (POD-9064); `bytes` is then its true size.
+ * - `preview_sha256` (POD-9064): an image's preview, a body of the same session stored before
+ *   the image's row; set with the row and never changed.
  * Outside the change log. The hard delete of a session removes its rows and hands the files to
  * deferred blob deletion in the same commit (`purgeSession`); the workspace purge removes both.
  */
@@ -1551,6 +1554,7 @@ export const chatBodies = sqliteTable(
     parts: integer().notNull(),
     storedAt: integer('stored_at').notNull(),
     lostReason: text('lost_reason'),
+    previewSha256: text('preview_sha256'),
     ...workspaceColumn(),
   },
   (table) => [

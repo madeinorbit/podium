@@ -974,6 +974,7 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:GET /files/artifact/:issueId/:artifactId/*', '/files/', A),
   // A long tool output's body (POD-9059): rows and files of the bound workspace.
   route('http:GET /files/chat-body/:sessionId/:sha256', '/files/', A),
+  route('http:GET /files/chat-body/:sessionId/:sha256/preview', '/files/', A),
   route('http:GET /files/artifact/workspace/:workspace/:issueId/:artifactId/*', '/files/', A),
   // A session's tool token, a row of the request's workspace (`workspaceOf`); no tool is mounted.
   route('http:POST /mcp', '/mcp', A),

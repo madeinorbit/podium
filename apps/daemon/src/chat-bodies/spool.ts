@@ -1,5 +1,6 @@
 /**
- * THE BODIES WAITING FOR UPLOAD (POD-9059): files in the daemon's state folder.
+ * THE BODIES WAITING FOR UPLOAD (POD-9059): files in the daemon's state folder. Long tool
+ * outputs and images (POD-9064) alike.
  *
  * One body is two files in one folder: `<name>.body`, the stored bytes, and `<name>.json`, what
  * the upload needs (session, SHA-256, size, media type, when it came). `<name>` is the session's
@@ -43,6 +44,9 @@ export interface ChatBodyEntry {
   readonly addedAt: number
   /** The body will not come: its bytes are gone, the report waits. */
   readonly lost?: ChatBodyLostReason
+  /** An image (POD-9064): the uploader makes and sends its preview first. `previewOnly`: the
+   *  image is larger than the server keeps; its bytes wait only until the preview is made. */
+  readonly image?: { readonly previewOnly?: boolean }
 }
 
 export class ChatBodySpool {
@@ -118,6 +122,11 @@ export class ChatBodySpool {
     } finally {
       closeSync(fd)
     }
+  }
+
+  /** The file holding a waiting body's bytes (it may be gone). */
+  bodyPath(entry: Pick<ChatBodyEntry, 'sessionId' | 'sha256'>): string {
+    return join(this.root, `${nameOf(entry.sessionId, entry.sha256)}.body`)
   }
 
   /** The entry is done with: its files go. */

@@ -19,6 +19,7 @@
 
 import { z } from 'zod'
 import { boundedArray, WIRE_FRAME_LIST_MAX, WIRE_SHORT_LIST_MAX } from '../wire-bounds'
+import { TranscriptImage } from './transcript-image'
 import { TranscriptOutputBody } from './transcript-output'
 
 /** `thinking` is the agent's FINISHED reasoning, as its harness recorded it
@@ -56,6 +57,13 @@ export type TranscriptThinking = z.infer<typeof TranscriptThinking>
 export const TranscriptTag = z.object({
   kind: z.enum(['image', 'file']),
   label: transcriptPathOrCursor.optional(),
+  /** The file the record names as this image, as recorded (POD-9064): how a client matches it to
+   *  the attachment a person sent through Podium (its upload path), so it is shown once. */
+  path: transcriptPathOrCursor.optional(),
+  /** An image whose bytes the daemon stored (POD-9064): its body, true size and upright size. */
+  image: TranscriptImage.optional(),
+  /** The record named this image's file, but it was gone or not an image (POD-9064). */
+  unavailable: z.literal(true).optional(),
 })
 export type TranscriptTag = z.infer<typeof TranscriptTag>
 

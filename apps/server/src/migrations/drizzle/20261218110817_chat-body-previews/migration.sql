@@ -1,0 +1,1 @@
+ALTER TABLE `chat_bodies` ADD `preview_sha256` text;

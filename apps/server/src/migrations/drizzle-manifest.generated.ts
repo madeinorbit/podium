@@ -309,6 +309,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261218083802_chat-packs", sql: "CREATE TABLE `chat_packs` (\n\t`session_id` text NOT NULL,\n\t`first_seq` integer NOT NULL,\n\t`last_seq` integer NOT NULL,\n\t`max_rev` integer NOT NULL,\n\t`file_key` text NOT NULL,\n\t`bytes` integer NOT NULL,\n\t`items` integer NOT NULL,\n\t`sha256` text NOT NULL,\n\t`workspace_id` text NOT NULL,\n\tCONSTRAINT `chat_packs_pk` PRIMARY KEY(`workspace_id`, `session_id`, `first_seq`)\n);\n--> statement-breakpoint\nALTER TABLE `chat_items` ADD `stored_at` integer DEFAULT 0 NOT NULL;" },
   { name: "20261218084957_chat-history-state", sql: "ALTER TABLE `sessions` ADD `history_state` text;--> statement-breakpoint\nCREATE INDEX `idx_sessions_history_pending` ON `sessions` (`workspace_id`,`machine_id`,`created_at`,`id`) WHERE \"sessions\".\"history_state\" IS NULL AND \"sessions\".\"deleted_at\" IS NULL;" },
   { name: "20261218095245_chat-bodies", sql: "CREATE TABLE `chat_bodies` (\n\t`session_id` text NOT NULL,\n\t`sha256` text NOT NULL,\n\t`bytes` integer NOT NULL,\n\t`media_type` text NOT NULL,\n\t`parts` integer NOT NULL,\n\t`stored_at` integer NOT NULL,\n\t`lost_reason` text,\n\t`workspace_id` text NOT NULL,\n\tCONSTRAINT `chat_bodies_pk` PRIMARY KEY(`workspace_id`, `session_id`, `sha256`)\n);\n" },
+  { name: "20261218110817_chat-body-previews", sql: "ALTER TABLE `chat_bodies` ADD `preview_sha256` text;" },
 ]
 
 /**
