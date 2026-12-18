@@ -738,7 +738,8 @@ function record(result: CellResult, outcome: WatchResult, value?: number): void 
   else {
     result.failed++
     if (result.failures.length < 10) result.failures.push(outcome.reason ?? 'not measured')
-    if (outcome.detail && (result.failureDetails ??= []).length < 5)
+    result.failureDetails ??= []
+    if (outcome.detail && result.failureDetails.length < 5)
       result.failureDetails.push(outcome.detail)
   }
 }
