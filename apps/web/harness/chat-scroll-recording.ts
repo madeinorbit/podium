@@ -23,7 +23,15 @@ import {
   webkit,
 } from '@playwright/test'
 import type { AtRest, Timeline } from '../test/chat-scroll-recorder'
-import { deriveFrames, type RunMetrics, round, runMetrics, summarize } from './chat-scroll-metrics'
+import {
+  deriveFrames,
+  INTENDED_PHASES,
+  plainGestures,
+  type RunMetrics,
+  round,
+  runMetrics,
+  summarize,
+} from './chat-scroll-metrics'
 
 const webRoot = resolve(import.meta.dirname, '..')
 const repoRoot = resolve(webRoot, '../..')
@@ -204,6 +212,34 @@ const SCENARIOS: Record<string, Scenario> = {
       await ctx.mark('inject-anchored')
       await ctx.call('__chatScroll.inject(arg, true)', 37)
       await sleep(500)
+      // POD-9025: the same 37 px DURING reader input, with browser anchoring off
+      // and on, for the project's scroll input and for a page key. Right before
+      // the reader row it is a jump on either setting (no engine anchors below
+      // its anchor row). Above the viewport it is a jump with anchoring off and
+      // held (0) with it on.
+      for (const anchored of [false, true]) {
+        await ctx.call('__chatScroll.setAnchoring(arg)', anchored)
+        for (const kind of ['scroll', 'key'] as const)
+          for (const where of ['reader', 'above'] as const) {
+            await ctx.phase('jump')
+            await ctx.call('__chatScroll.place(arg)', 3000)
+            await ctx.phase('rest')
+            await sleep(300)
+            await ctx.mark(`during:${anchored ? 'on' : 'off'}:${kind}:${where}`)
+            await ctx.call('__chatScroll.injectLater(arg)', {
+              px: 37,
+              delayMs: kind === 'key' ? 60 : 250,
+              where: where === 'reader' ? 'reader' : true,
+            })
+            await ctx.phase('input')
+            if (kind === 'key') await ctx.page.keyboard.press('PageUp')
+            else await ctx.scroll(-400, 500)
+            await sleep(300)
+            await ctx.phase('rest')
+            await sleep(500)
+          }
+      }
+      await ctx.mark('during-end')
     },
   },
   'up-loaded': {
@@ -230,6 +266,28 @@ const SCENARIOS: Record<string, Scenario> = {
     record: async (ctx) => {
       await ctx.page.focus('textarea')
       return upPaging(ctx, -1500, 100)
+    },
+  },
+  // POD-9018 acceptance: normal speed against a log that answers in 150 ms.
+  'up-paging-log150': {
+    group: 'up-paging',
+    setup: async (ctx) => {
+      await ctx.call('__chatScroll.setPageDelay(arg)', 150)
+    },
+    record: (ctx) => upPaging(ctx, -400, 200),
+  },
+  // POD-9018: back to the tail with Newest after paging 4 pages up.
+  'return-to-tail': {
+    group: 'return-to-tail',
+    record: async (ctx) => {
+      const paged = await upPaging(ctx, -1500, 100)
+      await ctx.phase('jump')
+      await ctx.mark('newest')
+      await ctx.page.getByRole('button', { name: 'Jump to bottom' }).click()
+      await sleep(1500)
+      await ctx.phase('rest')
+      await sleep(1000)
+      return paged
     },
   },
   fling: {
@@ -604,11 +662,42 @@ function tailOutcome(timeline: Timeline, markName: string) {
   const leftAfter = reached
     ? after.slice(reachedIndex).filter((frame) => gap(frame) > 10).length
     : null
+  // The jump's own cost: frames from the jump until the tail is reached and
+  // held for a second (POD-9018: returning to the tail after deep paging).
+  const end = reached ? reached.t + 1000 : Number.POSITIVE_INFINITY
+  const durations: number[] = []
+  for (let n = 1; n < after.length; n += 1)
+    if (!after[n]!.final && after[n]!.t <= end) durations.push(after[n]!.raf - after[n - 1]!.raf)
   return {
     msToTail: reached ? round(reached.t - mark.t) : null,
     framesOffTailAfterReaching: leftAfter,
     finalGapPx: after.length ? round(gap(after.at(-1)!)) : null,
+    jumpFramesOver50: durations.filter((ms) => ms > 50).length,
+    jumpLongestFrameMs: round(Math.max(0, ...durations)),
   }
+}
+
+/** POD-9018: time the reader spends at the top wall (scrollTop 0) while
+ *  scrolling up with history still to load: episodes and total ms. */
+function wallOutcome(timeline: Timeline) {
+  let episodes = 0
+  let ms = 0
+  let longest = 0
+  let current = 0
+  let at = false
+  for (let n = 1; n < timeline.frames.length; n += 1) {
+    const frame = timeline.frames[n]!
+    const wall = frame.phase === 'input' && frame.clientHeight > 0 && frame.scrollTop <= 0.5
+    if (wall) {
+      const dt = frame.final ? 0 : frame.raf - timeline.frames[n - 1]!.raf
+      if (!at) episodes += 1
+      ms += dt
+      current += dt
+      longest = Math.max(longest, current)
+    } else current = 0
+    at = wall
+  }
+  return { wallEpisodes: episodes, wallMs: round(ms), wallLongestMs: round(longest) }
 }
 
 /** Self-check: plain scroll must read 0, the 37 px injection must read 37. */
@@ -630,14 +719,54 @@ function selfCheckOutcome(timeline: Timeline) {
   const plain = sum(0, inject)
   const injected = sum(inject, above)
   const injectedAbove = sum(above, anchored)
-  const withAnchoring = sum(anchored, Number.POSITIVE_INFINITY)
+  const during = timeline.marks.filter((mark) => mark.name.startsWith('during'))
+  const withAnchoring = sum(anchored, during[0]?.t ?? Number.POSITIVE_INFINITY)
+  // POD-9025: injections during input. Expected 37, except above the viewport
+  // with browser anchoring on, which the browser holds (0).
+  const gestures = plainGestures(timeline, derived)
+  const injectedAt = timeline.marks.filter((mark) => mark.name === 'injected')
+  const duringInput = during.slice(0, -1).map((mark, n) => {
+    const end = during[n + 1]!.t
+    const [, anchoring, kind, where] = mark.name.split(':')
+    const expected = anchoring === 'on' && where === 'above' ? 0 : 37
+    const metric = round(
+      derived
+        .filter(
+          (frame) =>
+            frame.t > mark.t &&
+            frame.t <= end &&
+            frame.unexplained !== null &&
+            !INTENDED_PHASES.has(frame.phase),
+        )
+        .reduce((total, frame) => total + Math.abs(frame.unexplained!), 0),
+    )
+    const at = injectedAt.find((entry) => entry.t > mark.t && entry.t <= end)
+    const frame = at && derived.find((entry) => entry.t > at.t)
+    const plainValues = gestures
+      .filter((gesture) => {
+        const t = timeline.frames.find((entry) => entry.i === gesture.from)?.t ?? 0
+        return t > mark.t && t <= end
+      })
+      .map((gesture) => gesture.plain ?? gesture.why ?? 'n/a')
+    return {
+      case: `${kind}, anchoring ${anchoring}, ${where === 'reader' ? 'right above the reader' : 'above the viewport'}`,
+      expected,
+      metric,
+      plain: plainValues.join(' / '),
+      inInputFrame: frame?.input ?? null,
+      pass: Math.abs(metric - expected) < 1 && frame?.input === true,
+    }
+  })
   return {
     scrolledPx: scrolled,
     plainScrollUnexplainedPx: plain,
     injected37Px: injected,
     injected37AboveViewportPx: injectedAbove,
     injected37AboveViewportWithBrowserAnchoringPx: withAnchoring,
+    duringInput,
+    duringInputPass: duringInput.every((entry) => entry.pass),
     pass:
+      duringInput.every((entry) => entry.pass) &&
       plain === 0 &&
       Math.abs(injected - 37) < 1 &&
       Math.abs(injectedAbove - 37) < 1 &&
@@ -937,7 +1066,10 @@ async function runOnce(
     }
     const pageErrors = await call<string[]>('__chatScroll.errors?.() ?? []')
     if (name === 'send-while-up') Object.assign(outcome, tailOutcome(timeline, 'send'))
-    if (name === 'newest-while-up') Object.assign(outcome, tailOutcome(timeline, 'newest'))
+    if (name === 'newest-while-up' || name === 'return-to-tail')
+      Object.assign(outcome, tailOutcome(timeline, 'newest'))
+    if (scenario.group === 'up-paging' || name === 'return-to-tail')
+      Object.assign(outcome, wallOutcome(timeline))
     if (scenario.selfCheck) Object.assign(outcome, selfCheckOutcome(timeline))
     const generated = scenario.selfCheck ? null : await call('__chatScroll.generated')
     return {
@@ -993,6 +1125,11 @@ const NUMBERS: (keyof RunMetrics)[] = [
   'massResizes',
   'deferredReconciles',
   'jitterFlips',
+  'plainSumPx',
+  'plainMaxPx',
+  'plainGestures',
+  'plainUnmeasured',
+  'plainVsMetricMaxPx',
 ]
 
 function aggregate(records: RunRecord[]) {
@@ -1089,6 +1226,22 @@ function markdown(summary: Summary): string {
     const n = entry.aggregate.numbers
     lines.push(
       `| ${entry.scenario} | ${entry.project} | ${cell(n.maxMountedStep)} | ${cell(n.longestFrameMs)} | ${cell(n.blankFrames)} | ${cell(n.blankFramesDuringInput)} | ${cell(n.unmountedInViewAtRest)} | ${cell(n.observerRebuilds)} | ${cell(n.massResizes)} | ${cell(n.deferredReconciles)} | ${cell(n.jitterFlips)} |`,
+    )
+  }
+  lines.push(
+    '',
+    '## Plain measure next to the metric (POD-9025, median [min–max])',
+    '',
+    'Plain: per gesture, the reader row’s movement on screen plus the reader’s own input (wheel deltas, finger travel, scripted scroll), no anchoring model; frames without input as is. Gestures with keys, drags, flings, an edge clamp or a lost row are not measurable. Gap: the largest difference between a gesture’s plain value and the metric’s signed sum over the same frames.',
+    '',
+    '| scenario | project | metric sum px | plain sum px | metric max px | plain max px | gestures measured | not measurable | gap px |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  )
+  for (const entry of summary.results) {
+    if (!entry.aggregate) continue
+    const n = entry.aggregate.numbers
+    lines.push(
+      `| ${entry.scenario} | ${entry.project} | ${cell(n.unexplainedSumPx)} | ${cell(n.plainSumPx)} | ${cell(n.unexplainedMaxPx)} | ${cell(n.plainMaxPx)} | ${cell(n.plainGestures)} | ${cell(n.plainUnmeasured)} | ${cell(n.plainVsMetricMaxPx)} |`,
     )
   }
   lines.push('', '## Controller writes during reader input, by reason (median [min–max])', '')

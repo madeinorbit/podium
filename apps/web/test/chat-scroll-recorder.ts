@@ -44,6 +44,15 @@ export interface RecordedFrame {
   height: number | null
   /** Where the PREVIOUS frame's reader row is in this frame; null when gone. */
   prevTop: number | null
+  /** POD-9025: the scroller's own overflow-anchor allowed browser anchoring in
+   *  this frame (inline style; the controller switches it with follow). */
+  anchoring?: boolean
+  /** The row the browser would anchor: the controller's `[data-reading-anchor]`
+   *  row, else the row across the viewport's top edge. Its viewport offset, and
+   *  where the previous frame's anchor row is now (null when gone). */
+  anchorKey?: string | null
+  anchorTop?: number | null
+  prevAnchorTop?: number | null
   mounted: number
   total: number
   phase: string
@@ -117,6 +126,8 @@ export interface RecorderOptions {
   /** Attribute present on a row that holds only its measured shell. */
   shellAttribute?: string
   probe?: number
+  /** The attribute of the row the page asks the browser to anchor (POD-9025). */
+  anchorAttribute?: string
 }
 
 const INPUT_TYPES = [
@@ -141,7 +152,8 @@ export function createRecorder(options: RecorderOptions) {
   let anchoring = false
   let running = false
   let rafHandle = 0
-  let previous: { key: string | null } = { key: null }
+  let previous: { key: string | null; anchor: HTMLElement | null } = { key: null, anchor: null }
+  let anchorCache: HTMLElement | null = null
   let observer: PerformanceObserver | undefined
   const channel = new MessageChannel()
   let pendingRaf = 0
@@ -255,6 +267,23 @@ export function createRecorder(options: RecorderOptions) {
             : scroller.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(previous.key)}"]`)
         if (before) frame.prevTop = before.getBoundingClientRect().top - box.top
       }
+      const inline = scroller.style.overflowAnchor
+      frame.anchoring = inline ? inline !== 'none' : anchoring
+      // The browser's anchor: the page's marked row (cached: the controller moves
+      // the mark rarely), else the row across the top edge, as an engine picks.
+      const mark = options.anchorAttribute
+      if (mark && !(anchorCache?.isConnected && anchorCache.hasAttribute(mark)))
+        anchorCache = column?.querySelector<HTMLElement>(`:scope > [${mark}]`) ?? null
+      const anchorRow = (mark && anchorCache) || rowAt(scroller, box.top + 1)
+      if (anchorRow) {
+        frame.anchorKey = anchorRow.getAttribute(attribute)
+        frame.anchorTop = anchorRow.getBoundingClientRect().top - box.top
+      }
+      if (previous.anchor)
+        frame.prevAnchorTop = previous.anchor.isConnected
+          ? previous.anchor.getBoundingClientRect().top - box.top
+          : null
+      previous.anchor = anchorRow ?? null
       if (shell)
         for (const at of BLANK_PROBES) {
           const hit = rowAt(scroller, box.top + scroller.clientHeight * at)
@@ -263,7 +292,7 @@ export function createRecorder(options: RecorderOptions) {
     } else {
       frame.scrollTop = scroller?.scrollTop ?? 0
     }
-    previous = { key: frame.key }
+    previous = { key: frame.key, anchor: frame.clientHeight > 0 ? previous.anchor : null }
     frame.cost = performance.now() - started
     frames.push(frame)
     uncounted.push(frame)
@@ -360,7 +389,8 @@ export function createRecorder(options: RecorderOptions) {
       events = []
       marks = []
       fontLoads = []
-      previous = { key: null }
+      previous = { key: null, anchor: null }
+      anchorCache = null
       phase = 'idle'
       const scroller = options.scroller()
       anchoring = scroller ? getComputedStyle(scroller).overflowAnchor !== 'none' : false

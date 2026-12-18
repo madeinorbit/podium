@@ -100,6 +100,18 @@ export interface RunMetrics {
   fontLoads: number
   recorderCostMeanMs: number
   recorderCostMaxMs: number
+  /** POD-9025, the plain measure: per reader gesture, how far the reader row moved
+   *  on screen minus the reader's own input (wheel deltas, finger travel, scripted
+   *  scroll), with no judgement about anchoring; frames without input count their
+   *  movement as is. Sum and largest single value (a gesture or a frame), gestures
+   *  measured and not measurable (keys, drags, flings, an edge clamp, a lost row),
+   *  and the largest gap between a gesture's plain value and the metric's signed
+   *  sum over the same frames. */
+  plainSumPx: number
+  plainMaxPx: number
+  plainGestures: number
+  plainUnmeasured: number
+  plainVsMetricMaxPx: number
   /** Largest unexplained frames, for evidence. */
   worst: { i: number; t: number; u: number; phase: string; reasons: string[] }[]
 }
@@ -201,17 +213,20 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     // A scripted scroll is the reader's exact movement; any other browser scroll
     // in that frame (an anchoring adjustment) is not the reader's.
     let reader = scriptedScroll ?? browser
-    // A frame in which the reader row moved in the document: the browser may have
-    // anchored. It held the row if what remains of its scroll is the reader's input.
-    // Without anchoring every non-write scroll is the reader's.
-    const shift = dy === null ? 0 : dy + ds
-    if (
-      timeline.anchoring &&
-      scriptedScroll === null &&
-      input &&
-      budget !== null &&
-      Math.abs(shift) >= DEADBAND_PX
-    ) {
+    // A frame in which the browser's anchor row moved in the document: the browser
+    // may have held it, adding that shift to its scroll. It held it if what remains
+    // of its scroll is the reader's input. Only the anchor row can be held: a shift
+    // between the anchor and the reader row moves the reader (POD-9025), and with
+    // overflow-anchor none (in the frame before or after) nothing is held.
+    const anchoringOn = a.anchoring ?? b.anchoring ?? timeline.anchoring
+    const anchorDy =
+      a.anchorTop !== undefined
+        ? a.anchorTop !== null && b.prevAnchorTop !== null && b.prevAnchorTop !== undefined
+          ? b.prevAnchorTop - a.anchorTop
+          : null
+        : dy
+    const shift = !(anchoringOn || b.anchoring) || anchorDy === null ? 0 : anchorDy + ds
+    if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
       const rest = browser - shift
       // Input the page records after this sample may already have scrolled
       // the compositor: input up to the next frame, and a finger's next
@@ -403,9 +418,137 @@ export function runMetrics(recorded: Timeline): RunMetrics {
       ? round(timeline.longTasks.reduce((total, task) => total + task.duration, 0))
       : null,
     fontLoads: timeline.fontLoads.length,
+    ...plainMeasure(timeline, derived),
     recorderCostMeanMs: round(costs.reduce((a, b) => a + b, 0) / Math.max(1, costs.length)),
     recorderCostMaxMs: round(Math.max(0, ...costs)),
     worst: top,
+  }
+}
+
+const SCROLL_KEYS = new Set(Object.keys(KEY_DIRECTION))
+
+export interface PlainGesture {
+  /** First and last frame index of the gesture. */
+  from: number
+  to: number
+  /** Reader row movement on screen plus the reader's input; null: not measurable. */
+  plain: number | null
+  /** The metric's signed unexplained sum over the same frames. */
+  metric: number
+  why?: string
+}
+
+/**
+ * The plain measure (POD-9025): over each run of input frames (one gesture), the
+ * reader row's movement on screen plus the reader's input. That needs no model of
+ * the browser, so it cannot mistake a jump for an anchoring hold; it is exact only
+ * where the input's scroll distance is known and fully applied: wheel deltas,
+ * finger travel of a stroke without a fling, scripted scroll. Gestures with keys,
+ * pointer drags, a fling, a lost reader row or an edge clamp are not measurable.
+ */
+export function plainGestures(timeline: Timeline, derived = deriveFrames(timeline)) {
+  const gestures: PlainGesture[] = []
+  const frames = new Map(timeline.frames.map((frame) => [frame.i, frame]))
+  let run: FrameDerivation[] = []
+  const close = () => {
+    if (!run.length) return
+    const first = run[0]!
+    const last = run.at(-1)!
+    const before = frames.get(first.i - 1)
+    const from = before?.t ?? first.t
+    const inside = (t: number) => t > from && t <= last.t
+    const metric = round(run.reduce((total, frame) => total + (frame.unexplained ?? 0), 0))
+    const gesture: PlainGesture = { from: first.i, to: last.i, plain: null, metric }
+    gestures.push(gesture)
+    run = []
+    const span = [...frames.values()].filter((frame) => frame.i >= first.i - 1 && frame.i <= last.i)
+    if (
+      span.some(
+        (frame) =>
+          frame.clientHeight > 0 &&
+          (frame.scrollTop <= DEADBAND_PX ||
+            frame.scrollTop >= frame.scrollHeight - frame.clientHeight - DEADBAND_PX),
+      )
+    ) {
+      gesture.why = 'edge clamp'
+      return
+    }
+    const dys = derived.filter((frame) => frame.i >= first.i && frame.i <= last.i)
+    if (dys.some((frame) => frame.dy === null)) {
+      gesture.why = 'reader row lost'
+      return
+    }
+    const scripted = timeline.marks.filter(
+      (mark) => mark.name === 'scripted scroll' && inside(mark.t),
+    )
+    const inputs = timeline.inputs.filter((entry) => inside(entry.t))
+    let reader = 0
+    if (scripted.length) {
+      for (const mark of scripted)
+        reader += Number((mark.data as { applied?: number })?.applied ?? 0)
+    } else {
+      if (inputs.some((entry) => entry.type === 'keydown' && SCROLL_KEYS.has(entry.key ?? ''))) {
+        gesture.why = 'keys'
+        return
+      }
+      const touch = inputs.some((entry) => entry.type.startsWith('touch'))
+      if (!touch && inputs.some((entry) => entry.type === 'pointerdown')) {
+        gesture.why = 'pointer drag'
+        return
+      }
+      let finger: number | null = null
+      let lifted: number | null = null
+      for (const entry of inputs) {
+        if (entry.type === 'wheel') reader += entry.dy ?? 0
+        else if (entry.type === 'touchstart') finger = entry.y ?? null
+        else if (entry.type === 'touchmove' && typeof entry.y === 'number') {
+          if (finger !== null) reader += finger - entry.y
+          finger = entry.y
+        } else if (entry.type === 'touchend' || entry.type === 'touchcancel') lifted = entry.t
+      }
+      // Scroll after the finger lifted is a fling, of no recorded distance.
+      if (
+        lifted !== null &&
+        dys.some((frame) => frame.t > lifted! + 50 && Math.abs(frame.browser) >= DEADBAND_PX)
+      ) {
+        gesture.why = 'fling'
+        return
+      }
+    }
+    gesture.plain = round(dys.reduce((total, frame) => total + frame.dy!, 0) + reader)
+  }
+  for (const frame of derived) {
+    if (frame.input && !INTENDED_PHASES.has(frame.phase)) run.push(frame)
+    else close()
+  }
+  close()
+  return gestures
+}
+
+function plainMeasure(timeline: Timeline, derived: FrameDerivation[]) {
+  const gestures = plainGestures(timeline, derived)
+  let sum = 0
+  let max = 0
+  for (const frame of derived) {
+    if (frame.input || INTENDED_PHASES.has(frame.phase) || !frame.unexplained) continue
+    sum += Math.abs(frame.unexplained)
+    max = Math.max(max, Math.abs(frame.unexplained))
+  }
+  let gap = 0
+  for (const gesture of gestures) {
+    if (gesture.plain === null) continue
+    const size = Math.abs(gesture.plain) < DEADBAND_PX ? 0 : Math.abs(gesture.plain)
+    sum += size
+    max = Math.max(max, size)
+    gap = Math.max(gap, Math.abs(gesture.plain - gesture.metric))
+  }
+  const measured = gestures.filter((gesture) => gesture.plain !== null).length
+  return {
+    plainSumPx: round(sum),
+    plainMaxPx: round(max),
+    plainGestures: measured,
+    plainUnmeasured: gestures.length - measured,
+    plainVsMetricMaxPx: round(gap),
   }
 }
 

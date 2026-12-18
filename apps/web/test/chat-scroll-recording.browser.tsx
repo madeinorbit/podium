@@ -78,6 +78,7 @@ const recorder: Recorder = createRecorder({
   scroller: () => (selfCheck ? selfScroller() : feedScroller()),
   rowAttribute: 'data-transcript-row',
   shellAttribute: 'data-transcript-placeholder',
+  anchorAttribute: 'data-reading-anchor',
 })
 
 if (trace) {
@@ -414,7 +415,9 @@ function SelfCheckPage(): JSX.Element {
   return (
     <div
       data-selfcheck-scroller=""
-      style={{ height: '100dvh', overflowY: 'auto', overflowAnchor: 'none' }}
+      // Focusable, so page keys scroll it (POD-9025 key injections).
+      tabIndex={-1}
+      style={{ height: '100dvh', overflowY: 'auto', overflowAnchor: 'none', outline: 'none' }}
     >
       {heights.map((height, n) => (
         <div
@@ -438,26 +441,45 @@ function installSelfCheck() {
       ...common,
       ready: () => Boolean(selfScroller()?.querySelector('[data-transcript-row="s-299"]')),
       scroller: selfScroller,
-      /** Insert `px` of height above the reader row, between two rows. */
       /** Insert `px` of height above the reader row: two rows above it (inside the
        *  viewport), or, with `aboveViewport`, before the last row wholly above the
-       *  viewport top, where browser anchoring can compensate. */
-      inject(px: number, aboveViewport = false) {
+       *  viewport top, where browser anchoring can compensate, or (`'reader'`)
+       *  right before the reader row, below any row the browser anchors. */
+      inject(px: number, aboveViewport: boolean | 'reader' = false) {
         const scroller = selfScroller()!
         const box = scroller.getBoundingClientRect()
         const hit = document
           .elementFromPoint(box.left + box.width / 2, box.top + scroller.clientHeight * 0.4)
           ?.closest<HTMLElement>('[data-transcript-row]')
-        const above = aboveViewport
-          ? [...scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')]
-              .filter((row) => row.getBoundingClientRect().bottom < box.top)
-              .at(-1)
-          : hit?.previousElementSibling?.previousElementSibling
+        const above =
+          aboveViewport === 'reader'
+            ? hit
+            : aboveViewport
+              ? [...scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')]
+                  .filter((row) => row.getBoundingClientRect().bottom < box.top)
+                  .at(-1)
+              : hit?.previousElementSibling?.previousElementSibling
         if (!above) throw new Error('No row above the reader')
         const spacer = document.createElement('div')
         spacer.style.height = `${px}px`
         spacer.dataset.injected = ''
         above.before(spacer)
+      },
+      /** POD-9025: inject `px` after `delayMs`, while the runner's input is under
+       *  way, and mark the moment. */
+      injectLater(options: { px: number; delayMs: number; where: boolean | 'reader' }) {
+        setTimeout(() => {
+          ;(window as any).__chatScroll.inject(options.px, options.where)
+          recorder.mark('injected', { where: String(options.where) })
+        }, options.delayMs)
+      },
+      /** Put the plain scroller at `top` and give it keyboard focus. */
+      async place(top: number) {
+        const scroller = selfScroller()!
+        scroller.focus({ preventScroll: true })
+        scroller.scrollTop = top
+        await frames(3)
+        return scroller.scrollTop
       },
       setAnchoring(on: boolean) {
         selfScroller()!.style.overflowAnchor = on ? 'auto' : 'none'
@@ -664,20 +686,34 @@ function installChat() {
         watches.push(watch(next.id))
         return next
       }
-      const streamText = async (itemId: string, words: number) => {
+      // POD-9025: the preview streams real markdown, as an agent's answer does
+      // (paragraphs, a list, inline code), so the preview row has a real
+      // answer's height (about 150 px) when the finished row replaces it.
+      const streamText = async (itemId: string, full: string) => {
+        const words = full.split(' ')
         let text = ''
-        for (let n = 0; n < words; n += 1) {
-          text += `${n ? ' ' : ''}word${n}${n % 9 === 8 ? '.' : ''}`
+        for (let n = 0; n < words.length; n += 3) {
+          text = words.slice(0, n + 3).join(' ')
           preview([{ kind: 'text', itemId, text }])
           await sleep(wordMs)
         }
-        return `${text}.`
+        return full
       }
+      const narrationMarkdown = `Checking the scroll controller for live turn ${epoch}: the reader stays on the row they read while \`loadOlder\` reveals a page above it, and the tail keeps following.`
+      const answerMarkdown = [
+        `Live turn ${epoch} is done. The transcript keeps the reader's row in place while older pages arrive, and following the tail resumes when the reader returns to it.`,
+        '',
+        '- The anchor row stays the row on the reading line.',
+        '- A width change repairs the offset once the reader rests.',
+        `- Paging reveals about one viewport per commit (\`PAGE_LIMIT\` ${160 + epoch}).`,
+        '',
+        'Nothing else changed; the tests for the window and the controller pass.',
+      ].join('\n')
       recorder.mark('turn prompt', { epoch })
       land({ role: 'user', promptEntry: true, text: `Synthetic prompt for live turn ${epoch}.` })
       await sleep(400)
       const narration = nextId()
-      const narrationText = await streamText(narration, 16)
+      const narrationText = await streamText(narration, narrationMarkdown)
       recorder.mark('turn narration lands', { id: narration })
       watches.push(handover(narration))
       land({ role: 'assistant', text: narrationText })
@@ -708,7 +744,7 @@ function installChat() {
         await sleep(retireMs)
       }
       const answer = nextId()
-      const answerText = await streamText(answer, 40)
+      const answerText = await streamText(answer, answerMarkdown)
       recorder.mark('turn answer lands', { id: answer })
       watches.push(handover(answer))
       land({ role: 'assistant', answer: true, text: answerText })
