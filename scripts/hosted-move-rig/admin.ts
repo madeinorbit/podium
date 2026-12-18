@@ -2,7 +2,7 @@
  * The rig's administrator calls against the self-hosted server, through its public routes and
  * the signed-in first administrator (RIG_PASSWORD), as a person at the settings screens would.
  *
- *   bun --conditions=@podium/source tools/hosted-move-rig/admin.ts <command> [args]
+ *   bun --conditions=@podium/source scripts/hosted-move-rig/admin.ts <command> [args]
  *     pair-code                               a machine pairing code
  *     invite <email> <name> <password>        invite a member and accept the invitation as them
  *     login [<email> <password>]              print a sign-in cookie (the first admin without args)

@@ -2,13 +2,13 @@
 # The SELF-HOSTED side of the hosted-move rig: a Podium server on SQLite and the machines of its
 # workspace, each in a container of its own on one Docker test host. See README.md.
 #
-#   tools/hosted-move-rig/rig.sh prepare      build podium-host, the web client and the machine image
-#   tools/hosted-move-rig/rig.sh up           start the server machine and both other machines
-#   tools/hosted-move-rig/rig.sh stop <name>  stop one machine (source, laptop, buildbox)
-#   tools/hosted-move-rig/rig.sh start <name> start it again
-#   tools/hosted-move-rig/rig.sh down         stop every machine (state kept)
-#   tools/hosted-move-rig/rig.sh fresh        remove every machine and its state
-#   tools/hosted-move-rig/rig.sh status       what runs, and the server's health
+#   scripts/hosted-move-rig/rig.sh prepare      build podium-host, the web client and the machine image
+#   scripts/hosted-move-rig/rig.sh up           start the server machine and both other machines
+#   scripts/hosted-move-rig/rig.sh stop <name>  stop one machine (source, laptop, buildbox)
+#   scripts/hosted-move-rig/rig.sh start <name> start it again
+#   scripts/hosted-move-rig/rig.sh down         stop every machine (state kept)
+#   scripts/hosted-move-rig/rig.sh fresh        remove every machine and its state
+#   scripts/hosted-move-rig/rig.sh status       what runs, and the server's health
 #
 # Environment: RIG_DIR (default ~/move-rig/source); RIG_HOSTED_CA, the hosted side's certificate
 # authority file (the machines trust it for the move); RIG_PASSWORD, the first administrator's
@@ -58,7 +58,7 @@ machine_run() {
     -e PODIUM_TEST_DELIVERY_DIR=/agent-home/records -e PODIUM_TEST_DELIVERY_HOOK_PORT=45777 \
     -e PODIUM_TEST_DELIVERY_HOME=/agent-home \
     "$@" \
-    "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/tools/hosted-move-rig/machine-entry.ts" "$role" >/dev/null
+    "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/machine-entry.ts" "$role" >/dev/null
   log "started $name ($role)"
 }
 
@@ -73,13 +73,13 @@ wait_health() {
 # The first administrator's calls, made inside the server's machine (admin.ts).
 admin() {
   docker exec -e RIG_PASSWORD="$(password)" source \
-    bun --conditions=@podium/source "$CHECKOUT/tools/hosted-move-rig/admin.ts" "$@"
+    bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/admin.ts" "$@"
 }
 pair_code() { admin pair-code | bun -e 'console.log(JSON.parse(await Bun.stdin.text()).code)'; }
 
 case "${1:-}" in
   prepare)
-    PATH="$HOME/.cargo/bin:$PATH" bun --conditions=@podium/source tools/hosted-move-rig/host-bin.ts "$RIG_DIR/podium-host" \
+    PATH="$HOME/.cargo/bin:$PATH" bun --conditions=@podium/source scripts/hosted-move-rig/host-bin.ts "$RIG_DIR/podium-host" \
       || die "could not build or find podium-host"
     # The web client of THIS commit (a checkout reused across commits keeps an older dist).
     head=$(git rev-parse HEAD)
@@ -88,7 +88,7 @@ case "${1:-}" in
         || { tail -30 "$RIG_DIR/build-web.log"; die "the web client did not build"; }
       echo "$head" > apps/web/dist/.rig-commit
     fi
-    docker build -q -t "$IMAGE" -f tools/hosted-move-rig/machine.Dockerfile tools/hosted-move-rig >/dev/null
+    docker build -q -t "$IMAGE" -f scripts/hosted-move-rig/machine.Dockerfile scripts/hosted-move-rig >/dev/null
     docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
     log "prepared"
     ;;

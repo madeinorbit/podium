@@ -16,7 +16,7 @@
  * bumped at the end, as a data migration does (`sync/capture-triggers.ts`): the next boot makes
  * the triggers again and every client app reloads. Nothing reads or writes outside RIG state.
  *
- *   bun --conditions=@podium/source tools/hosted-move-rig/seed.ts /state/podium.db
+ *   bun --conditions=@podium/source scripts/hosted-move-rig/seed.ts /state/podium.db
  *     RIG_SEED_MESSAGES (default 700000), RIG_SEED_BODY_BYTES (average, default 2300)
  */
 import { Database } from 'bun:sqlite'

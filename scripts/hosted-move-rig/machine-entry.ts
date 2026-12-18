@@ -6,7 +6,7 @@
  * then runs the real top-level Podium parent from the mounted checkout, restarted whenever it
  * exits, as systemd restarts an installed one.
  *
- *   bun --conditions=@podium/source <checkout>/tools/hosted-move-rig/machine-entry.ts source|daemon
+ *   bun --conditions=@podium/source <checkout>/scripts/hosted-move-rig/machine-entry.ts source|daemon
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
