@@ -1,0 +1,167 @@
+# Moving a self-hosted workspace to Podium Cloud
+
+This runbook moves one self-hosted Podium workspace to Podium Cloud. It is for the person who
+runs the self-hosted server. You need:
+
+- an administrator account on the self-hosted server;
+- a Podium Cloud account with room for one more workspace;
+- shell access to the server's computer.
+
+The move copies the whole workspace: issues, sessions and their history, files, members,
+automations, mail, artifacts and stored secrets. Machines keep their ids and their sessions
+keep running. Afterwards the workspace is served by Podium Cloud, and the computer that was the
+server becomes an ordinary machine of the hosted workspace.
+
+How the move works inside is in [data-and-upgrades.md](../data-and-upgrades.md) under
+"Moving the server to Podium Cloud". You do not need it to follow these steps.
+
+## Times to expect
+
+Measured on a test rig with a workspace the size of a large real one:
+
+- about 4,900 issues and 4,300 ended sessions;
+- a delivery ledger of 700,000 messages;
+- 2.0 GB of data, 714,603 rows.
+
+The two computers were on one local network.
+
+| Phase (as the screen names it) | Time | What happens |
+|---|---|---|
+| Getting the import grant (account page) | a few seconds | |
+| Checking the move | under 2 s | Podium Cloud, the grant and every online machine are checked. Nothing is frozen yet. |
+| Pausing this server, Opening the import | 1 min 45 s | The workspace is frozen and the workspace package is written. |
+| Verifying the copy | 2 min | The package goes up part by part (250 parts). |
+| Switching servers | 12 min 50 s | Podium Cloud imports the package, then the old server hands over. |
+| **From start to done** | **16 min 30 s** | |
+
+The workspace is frozen from "Pausing this server" to the end: people can still open it, but
+every change is refused until the move ends. Sessions keep running. The machines hold their
+sessions' output and send it to Podium Cloud afterwards, so nothing is lost. Plan the move for
+a quiet time. A smaller workspace is faster; the import time grows with the number of rows.
+
+## Before the move
+
+Work through this list on the self-hosted server.
+
+1. **Versions.** Update the server and every machine to the current release. Podium Cloud
+   refuses a move from a server whose schema level it does not know, or from a machine whose
+   daemon is too old. The check names the server or the machine that is too old.
+2. **Schema level.** Restart the server once after the update and wait until the screens are
+   back. Every migration then runs before the move, not during it.
+3. **Machines online.** Open Settings → Machines. Every machine you still use should be
+   online. A machine that is offline during the move must be pointed at Podium Cloud by hand
+   afterwards; see [A machine that was offline](#a-machine-that-was-offline).
+4. **Free space.** The move writes the workspace package into the server's state directory
+   (`.server-transfer/` inside it). It needs about as much free space as the database file
+   (`podium.db`). Keep twice that free to be safe.
+5. **Backups.** Take your own backup of the state directory and the key file before you
+   start: stop the server, copy both, start the server again. The move does not need the
+   backup and never reads it. It is your way back if anything outside the move goes wrong.
+6. **Who you are on Podium Cloud.** Sign in to Podium Cloud with the e-mail address you want
+   as the hosted workspace's owner. The other members of the workspace get an invitation by
+   e-mail. Make sure their addresses in the self-hosted workspace are ones they can read.
+7. **Tell the people.** Everyone can keep the old address open: when the move is done, an
+   open Podium tab shows "This workspace moved to Podium Cloud" with a link to the new address.
+
+## The move
+
+1. **Get an import grant.** On the Podium Cloud account page, open your organization and find
+   **Move a self-hosted workspace here**. Issue a grant and copy it. The grant is a secret, so
+   treat it as a password: it lets anyone who has it move a workspace into your account. It
+   is used once.
+2. **Start the move.** On the self-hosted server, sign in as an administrator and open
+   Settings → Machines → **Move server** → **Podium Cloud**. Enter Podium Cloud's **API
+   address** (the address the account page names for machines and imports, not the account
+   page's own address) and paste the grant.
+3. **Confirm.** Type `MOVE TO PODIUM CLOUD` and press **Move to Podium Cloud**.
+4. **Watch the steps.** The screen shows the phases from the table above, each with its state.
+   The move does not need the tab: you can close it and come back.
+5. **When it is done**, the screen says the workspace is on Podium Cloud and links to it. A tab
+   that was open on the old address shows "This workspace moved to Podium Cloud". The desktop
+   app asks once whether to switch to the new address, then opens it.
+6. **Sign in on Podium Cloud** with your account. The workspace is there, with you as its
+   owner. The other members accept their invitation from the e-mail, create or sign in to
+   their account, and find their own work as theirs.
+
+### Check that it worked
+
+- Settings → Machines on Podium Cloud lists every machine under the same name as before. All
+  of them are online except any that were offline during the move.
+- The running sessions are still running. Their output from before, during and after the move
+  is in one history.
+- Send a prompt to a session, send a mail, upload an artifact and search for an issue.
+
+## Stopping a move
+
+- **Before "Switching servers" has finished**, a move can still stop. Sign in to the Podium
+  Cloud account page and press **Cancel the move** under **Moves**, then confirm. Podium Cloud
+  drops everything it received. Within seconds the self-hosted server lifts the freeze and
+  serves the workspace as before. Nothing in the workspace is lost. The self-hosted move screen
+  has no cancel button.
+- **A grant that was used is spent.** If the move had started sending, get a new grant from
+  the account page before you try again. A move that stopped during "Checking the move" can use
+  the same grant again.
+- **A server that stopped during the move** (a crash, a power cut, a restart) does not serve
+  the workspace when it starts again. It waits for the move's recovery: it asks Podium Cloud
+  how far the import got, then either finishes the move or stops it and serves the workspace
+  again. The move screen offers this as **Check the new server**. Today a server waiting for
+  this recovery serves no screens (its address answers "not found"), so the button cannot be
+  reached. This is a known gap, reported on POD-9044. Until it is fixed, leave the server
+  running and ask for help rather than restoring a backup over it.
+- **Podium Cloud stopped during the import**: the import carries on by itself when Podium
+  Cloud is back. The self-hosted server waits for it for up to 6 hours, frozen. A cancel on
+  the account page ends the wait at once.
+
+## After the move: there is no way back
+
+When "Switching servers" finishes, Podium Cloud has accepted the workspace. From then on the
+move cannot be undone from either side. The workspace lives on Podium Cloud, and changes made
+there exist only there. Moving back to a self-hosted server is a new move in the other
+direction, not an undo.
+
+On the old computer, these stay:
+
+- **The old database, frozen.** It holds the workspace as it was at the start of the move.
+  Nothing writes to it again.
+- **The workspace package** that was sent, under `.server-transfer/` in the state directory.
+- **Your own backup** from before the move.
+- **The daemon.** The computer is now a machine of the hosted workspace and runs sessions as
+  any machine does.
+- **The old address.** It answers every request with "This workspace moved to …". Browsers get
+  a short page with a link, and apps and machines get the same answer as data.
+
+These are gone from the old computer: server updates, the installation's signing key and
+every self-hosted-only service.
+
+## A machine that was offline
+
+A machine that was offline during the move still has the old server's address. When it comes
+back online, the old address tells it that the workspace moved. Check Settings → Machines on
+Podium Cloud: if the machine is listed as online within a minute or two, nothing else is
+needed.
+
+If it stays offline, point it at Podium Cloud by hand on that machine:
+
+1. Run `podium set-server <Podium Cloud API address>`, then restart its daemon
+   (`podium stop && podium`). This changes only the address the machine dials. It keeps the
+   machine's id and its credentials, which Podium Cloud already knows from the move.
+2. If Podium Cloud still does not list it as online, join it again: on Podium Cloud, open
+   Settings → Machines → **Add machine**, create a one-use join code, and run
+   `podium join-config <join code>` on the machine. If the machine then appears as a second
+   entry, remove the old entry. The history of the sessions that ran on it stays in the
+   workspace.
+
+## Removing the old installation
+
+Wait until the move has been done for a while and the people are working on Podium Cloud.
+
+- **To keep the computer as a machine**, leave Podium installed. To free the space, stop it
+  (`podium stop`), move the frozen database (`podium.db` and its `-wal` and `-shm` files) and
+  the `.server-transfer/` folder out of the state directory, and start it again (`podium`).
+  Once Podium Cloud lists the machine as online, delete what you moved. The old address keeps
+  answering "moved" until you remove the install.
+- **To retire the computer completely**, remove the machine from Settings → Machines on
+  Podium Cloud. Then stop Podium on the computer (`podium stop`), remove its service and
+  delete its state directory and key file.
+- Keep your own backup from before the move for as long as your own rules say. It is the only
+  copy of the workspace as it was on the old server.
