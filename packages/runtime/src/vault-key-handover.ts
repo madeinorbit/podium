@@ -9,7 +9,10 @@
  *   info as additional data and the tag appended to the ciphertext.
  *
  * A seal opens only for this package and this workspace. Keys and seals are base64url without
- * padding; a raw X25519 key is 32 bytes. Nothing here logs, and no error names key material.
+ * padding; a raw X25519 key is 32 bytes. Nothing here logs, and no error names key material: a
+ * seal that does not open throws {@link HandoverRefusal}, whose text the hosted side may answer.
+ * The hosted side (apps/server/src/modules/workspace-import) keeps the handover private key only
+ * wrapped by its vault key provider; docs/design/hosted-workspace-import.md.
  */
 import {
   createCipheriv,
@@ -35,6 +38,14 @@ export interface SealedVaultKey {
   readonly ciphertext: string
 }
 
+/** Why a seal does not open or cannot be made; never names a key or a value. */
+export class HandoverRefusal extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'HandoverRefusal'
+  }
+}
+
 /** What a seal is bound to. */
 export interface HandoverContext {
   /** The hosted workspace id the grant names. */
@@ -45,10 +56,10 @@ export interface HandoverContext {
 
 const b64 = (bytes: Buffer): string => bytes.toString('base64url')
 const raw = (text: string, length: number | undefined, what: string): Buffer => {
-  if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new Error(`the ${what} is not base64url`)
+  if (!/^[A-Za-z0-9_-]*$/.test(text)) throw new HandoverRefusal(`the ${what} is not base64url`)
   const bytes = Buffer.from(text, 'base64url')
   if (length !== undefined && bytes.byteLength !== length) {
-    throw new Error(`the ${what} has the wrong length`)
+    throw new HandoverRefusal(`the ${what} has the wrong length`)
   }
   return bytes
 }
@@ -73,6 +84,11 @@ function contentKey(shared: Buffer, context: HandoverContext): { key: Buffer; in
 export function newHandoverKey(): { privateKey: Buffer; publicKey: string } {
   const { privateKey, publicKey } = generateKeyPairSync('x25519')
   return { privateKey: rawPrivate(privateKey), publicKey: b64(rawPublic(publicKey)) }
+}
+
+/** The public half of a handover private key, base64url. */
+export function handoverPublicKey(privateKey: Buffer): string {
+  return b64(rawPublic(createPublicKey(privateKeyOf(privateKey))))
 }
 
 /** THE SOURCE'S SIDE: seal `dataKey` to the published handover key. */
@@ -109,12 +125,17 @@ export function openVaultKeyHandover(
   const nonce = raw(sealed.nonce, 12, 'nonce')
   const ciphertext = raw(sealed.ciphertext, undefined, 'ciphertext')
   if (ciphertext.byteLength < 17 || ciphertext.byteLength > 1024) {
-    throw new Error('the sealed vault key has the wrong length')
+    throw new HandoverRefusal('the sealed vault key has the wrong length')
   }
-  const shared = diffieHellman({
-    privateKey: privateKeyOf(handoverPrivate),
-    publicKey: publicKeyOf(ephemeral),
-  })
+  let shared: Buffer
+  try {
+    shared = diffieHellman({
+      privateKey: privateKeyOf(handoverPrivate),
+      publicKey: publicKeyOf(ephemeral),
+    })
+  } catch {
+    throw new HandoverRefusal('the ephemeral public key is not an X25519 key')
+  }
   const { key, info } = contentKey(shared, context)
   try {
     const decipher = createDecipheriv('aes-256-gcm', key, nonce)
@@ -125,7 +146,9 @@ export function openVaultKeyHandover(
       decipher.final(),
     ])
   } catch {
-    throw new Error('the sealed vault key does not open with this handover key')
+    throw new HandoverRefusal(
+      'the sealed vault key does not open with this handover key (another package, workspace or key)',
+    )
   } finally {
     key.fill(0)
   }

@@ -29,8 +29,15 @@ import { createHash } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import { MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { MIN_DAEMON_WIRE_VERSION, WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
+import {
+  HandoverRefusal,
+  handoverPublicKey,
+  newHandoverKey,
+  openVaultKeyHandover,
+  type SealedVaultKey,
+} from '@podium/runtime/vault-key-handover'
 import { z } from 'zod'
 import type { WorkspaceLimits } from '../../plugins'
 import type { StoreDatabase } from '../../store'
@@ -52,14 +59,6 @@ import {
   type ImportGrantState,
   type WorkspaceImportGrants,
 } from './grants'
-import {
-  HANDOVER_ALGORITHM,
-  HandoverRefusal,
-  handoverPublicKey,
-  newHandoverKey,
-  openVaultKeyHandover,
-  type SealedVaultKey,
-} from './handover'
 import { ImportSpool, rangesOf } from './spool'
 
 const log = createLogger('server:workspace-import')
@@ -347,7 +346,7 @@ export class WorkspaceImportService {
       parts: { count: manifest.parts.length, maxBytes: MAX_PART_BYTES },
       held: rangesOf(held),
       vaultKeyHeld: await spool.hasSealedVaultKey(),
-      handoverKey: { algorithm: HANDOVER_ALGORITHM, publicKey },
+      handoverKey: { algorithm: WORKSPACE_IMPORT_HANDOVER_ALGORITHM, publicKey },
       rate: { partsPerMinute: this.partsPerMinute },
     }
   }

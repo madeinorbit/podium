@@ -84,7 +84,7 @@ The source's vault data key must arrive without passing through a log, a job row
    wrapped by the server's vault key provider.
 2. The source seals its data key to that key: an ephemeral X25519 key, HKDF-SHA-256 with the
    workspace id and the package digest in the context, AES-256-GCM
-   (`sealVaultKeyHandover`, `handover.ts`).
+   (`sealVaultKeyHandover`, `@podium/runtime/vault-key-handover`, the one copy both sides import).
 3. The route opens the seal, compares the key with the manifest's vault check value, and keeps
    the seal (not the key) in the spool.
 

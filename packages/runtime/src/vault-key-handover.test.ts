@@ -5,7 +5,13 @@
  */
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { newHandoverKey, openVaultKeyHandover, sealVaultKeyHandover } from './vault-key-handover'
+import {
+  HandoverRefusal,
+  handoverPublicKey,
+  newHandoverKey,
+  openVaultKeyHandover,
+  sealVaultKeyHandover,
+} from './vault-key-handover'
 
 const context = { workspaceId: 'ws_moved', packageDigest: 'ab'.repeat(32) }
 
@@ -23,7 +29,9 @@ describe('vault key handover', () => {
   it('does not open with another key, for another workspace or another package', () => {
     const handover = newHandoverKey()
     const sealed = sealVaultKeyHandover(handover.publicKey, randomBytes(32), context)
-    expect(() => openVaultKeyHandover(newHandoverKey().privateKey, sealed, context)).toThrow()
+    expect(() => openVaultKeyHandover(newHandoverKey().privateKey, sealed, context)).toThrow(
+      HandoverRefusal,
+    )
     expect(() =>
       openVaultKeyHandover(handover.privateKey, sealed, { ...context, workspaceId: 'ws_other' }),
     ).toThrow()
@@ -42,5 +50,22 @@ describe('vault key handover', () => {
     const b = sealVaultKeyHandover(handover.publicKey, key, context)
     expect(a.ciphertext).not.toBe(b.ciphertext)
     expect(a.ephemeralPublicKey).not.toBe(b.ephemeralPublicKey)
+  })
+
+  it('refuses a malformed seal as a refusal the hosted side may answer, naming no value', () => {
+    const handover = newHandoverKey()
+    const sealed = sealVaultKeyHandover(handover.publicKey, randomBytes(32), context)
+    for (const bad of [
+      { ...sealed, ephemeralPublicKey: 'not base64url!' },
+      { ...sealed, nonce: 'AAAA' },
+      { ...sealed, ciphertext: 'AA' },
+    ]) {
+      expect(() => openVaultKeyHandover(handover.privateKey, bad, context)).toThrow(HandoverRefusal)
+    }
+  })
+
+  it('gives the public half of a kept private half', () => {
+    const handover = newHandoverKey()
+    expect(handoverPublicKey(handover.privateKey)).toBe(handover.publicKey)
   })
 })
