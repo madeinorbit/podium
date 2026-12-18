@@ -22,7 +22,9 @@ import {
   CHAT_BODY_BYTES_HEADER,
   CHAT_BODY_LOST_REASON_HEADER,
   CHAT_BODY_MEDIA_TYPE_HEADER,
+  CHAT_BODY_PREVIEW_HEADER,
   CHAT_BODY_TOTAL_HEADER,
+  chatBodyPreviewReadPath,
   chatBodyReadPath,
   chatBodyUploadPath,
 } from '@podium/protocol'
@@ -118,7 +120,14 @@ async function workspace(blobs = new MemoryBlobStorage(), id?: WorkspaceId) {
     sessionId: SessionId,
     body: Uint8Array,
     part: number,
-    options: { token?: string; total?: number; partSha?: string; hash?: string } = {},
+    options: {
+      token?: string
+      total?: number
+      partSha?: string
+      hash?: string
+      mediaType?: string
+      preview?: string
+    } = {},
   ) => {
     const offset = part * OUTPUT_BODY_PART_BYTES
     const bytes = body.subarray(offset, Math.min(body.byteLength, offset + OUTPUT_BODY_PART_BYTES))
@@ -130,17 +139,29 @@ async function workspace(blobs = new MemoryBlobStorage(), id?: WorkspaceId) {
           authorization: `Bearer ${options.token ?? token()}`,
           [MACHINE_UPLOAD_SHA256_HEADER]: options.partSha ?? sha(bytes),
           [CHAT_BODY_BYTES_HEADER]: String(options.total ?? body.byteLength),
-          [CHAT_BODY_MEDIA_TYPE_HEADER]: TEXT,
+          [CHAT_BODY_MEDIA_TYPE_HEADER]: options.mediaType ?? TEXT,
+          ...(options.preview ? { [CHAT_BODY_PREVIEW_HEADER]: options.preview } : {}),
         },
         body: new Uint8Array(bytes),
       },
     )
   }
-  const upload = async (sessionId: SessionId, body: Uint8Array) => {
+  const upload = async (
+    sessionId: SessionId,
+    body: Uint8Array,
+    options: { mediaType?: string; preview?: string } = {},
+  ) => {
     const parts = Math.max(1, Math.ceil(body.byteLength / OUTPUT_BODY_PART_BYTES))
     let last: Response | undefined
-    for (let part = 0; part < parts; part++) last = await putPart(sessionId, body, part)
+    for (let part = 0; part < parts; part++) last = await putPart(sessionId, body, part, options)
     return last
+  }
+  const getPreview = async (sessionId: SessionId, hash: string) => {
+    const response = await app.request(
+      `http://server.test${chatBodyPreviewReadPath(sessionId, hash)}`,
+      { headers: { 'x-test-person': OWNER } },
+    )
+    return { response, bytes: new Uint8Array(await response.arrayBuffer()) }
   }
   const get = async (
     sessionId: SessionId,
@@ -155,7 +176,7 @@ async function workspace(blobs = new MemoryBlobStorage(), id?: WorkspaceId) {
     if (response.ok) read.bytes += bytes.byteLength
     return { response, bytes }
   }
-  return { store, files, app, token, session, putPart, upload, get, read }
+  return { store, files, app, token, session, putPart, upload, get, getPreview, read }
 }
 
 function output(bytes: number): Uint8Array {
@@ -315,5 +336,104 @@ describe('chat bodies and session deletion', () => {
     )
     expect((await listed()).filter((k) => k.startsWith('chat-bodies/s2/'))).toHaveLength(1)
     expect(await w.store.chatBodies.get(keep, sha(output(5000)))).toBeDefined()
+  })
+})
+
+describe('images (POD-9064)', () => {
+  const WEBP = 'image/webp'
+  /** Stand-ins: the route checks hashes, sizes and media types, never pixels. */
+  const preview = new Uint8Array(Buffer.from('RIFF....WEBPVP8 preview bytes'))
+  const image = new Uint8Array(Buffer.alloc(300_000, 7))
+
+  it('links the preview, and serves preview and image with the machine revoked', async () => {
+    const w = await workspace()
+    const id = await w.session('s1')
+    expect((await w.upload(id, preview, { mediaType: WEBP }))?.status).toBe(200)
+    const last = await w.upload(id, image, { mediaType: 'image/png', preview: sha(preview) })
+    expect(await last?.json()).toEqual({ ok: true, state: 'stored' })
+    expect(await w.store.chatBodies.get(id, sha(image))).toMatchObject({
+      mediaType: 'image/png',
+      previewSha256: sha(preview),
+    })
+    // The machine is gone: the reads have the database and the file store only.
+    await w.store.machines.revokeMachine(MACHINE)
+    const shown = await w.getPreview(id, sha(image))
+    expect(shown.response.status).toBe(200)
+    expect(shown.response.headers.get('content-type')).toBe(WEBP)
+    expect(Buffer.from(shown.bytes).equals(Buffer.from(preview))).toBe(true)
+    const opened = await w.get(id, sha(image))
+    expect(opened.response.status).toBe(200)
+    expect(opened.response.headers.get('content-type')).toBe('image/png')
+    expect(Buffer.from(opened.bytes).equals(Buffer.from(image))).toBe(true)
+  })
+
+  it('waits for a preview the image names but that is not in yet', async () => {
+    const w = await workspace()
+    const id = await w.session('s1')
+    const refused = await w.upload(id, image, { mediaType: 'image/png', preview: sha(preview) })
+    expect(refused?.status).toBe(409)
+    expect(await w.store.chatBodies.get(id, sha(image))).toBeUndefined()
+    // A body that is not a preview is never linked as one.
+    await w.upload(id, output(5000))
+    const notPreview = await w.upload(id, image, {
+      mediaType: 'image/png',
+      preview: sha(output(5000)),
+    })
+    expect(notPreview?.status).toBe(400)
+  })
+
+  it('an image without a preview: the preview read says none', async () => {
+    const w = await workspace()
+    const id = await w.session('s1')
+    await w.upload(id, image, { mediaType: 'image/png' })
+    const none = await w.getPreview(id, sha(image))
+    expect(none.response.status).toBe(404)
+    expect(JSON.parse(Buffer.from(none.bytes).toString())).toEqual({ state: 'none' })
+    const pending = await w.getPreview(id, 'b'.repeat(64))
+    expect(JSON.parse(Buffer.from(pending.bytes).toString())).toEqual({ state: 'pending' })
+  })
+
+  it('an image over 20 MB keeps its preview and its true size', async () => {
+    const w = await workspace()
+    const id = await w.session('s1')
+    await w.upload(id, preview, { mediaType: WEBP })
+    const hash = 'c'.repeat(64)
+    const trueSize = 23_456_789
+    const put = (headers: Record<string, string>) =>
+      w.app.request(`http://server.test${chatBodyUploadPath(id, hash, 'preview-only')}`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${w.token()}`, ...headers },
+      })
+    // An image the server would keep whole is not taken as preview-only.
+    expect(
+      (
+        await put({
+          [CHAT_BODY_BYTES_HEADER]: '1000',
+          [CHAT_BODY_MEDIA_TYPE_HEADER]: 'image/png',
+          [CHAT_BODY_PREVIEW_HEADER]: sha(preview),
+        })
+      ).status,
+    ).toBe(400)
+    const stored = await put({
+      [CHAT_BODY_BYTES_HEADER]: String(trueSize),
+      [CHAT_BODY_MEDIA_TYPE_HEADER]: 'image/png',
+      [CHAT_BODY_PREVIEW_HEADER]: sha(preview),
+    })
+    expect(await stored.json()).toEqual({ ok: true, state: 'stored' })
+    expect(await w.store.chatBodies.get(id, hash)).toMatchObject({
+      bytes: trueSize,
+      parts: 0,
+      lostReason: 'too-large',
+      previewSha256: sha(preview),
+    })
+    const full = await w.get(id, hash)
+    expect(full.response.status).toBe(410)
+    expect(JSON.parse(Buffer.from(full.bytes).toString())).toEqual({
+      state: 'lost',
+      reason: 'too-large',
+    })
+    const shown = await w.getPreview(id, hash)
+    expect(shown.response.status).toBe(200)
+    expect(Buffer.from(shown.bytes).equals(Buffer.from(preview))).toBe(true)
   })
 })

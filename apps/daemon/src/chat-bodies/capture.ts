@@ -52,8 +52,9 @@ export interface ChatBodyCaptureDeps {
   readonly spool: ChatBodySpool
   /** The session's harness transcript, whose side files lie beside it; undefined when unknown. */
   transcriptPathOf(sessionId: SessionId): string | undefined
-  /** The folders the session's images may be read from (POD-9064, `image-capture.ts`). */
-  allowedFoldersOf(sessionId: SessionId): readonly (string | undefined)[]
+  /** The folders the session's images may be read from (POD-9064, `image-capture.ts`); none
+   *  when absent, so only images held in the record are stored. */
+  allowedFoldersOf?(sessionId: SessionId): readonly (string | undefined)[]
 }
 
 /** The `tool-results` folder that belongs to a transcript: `<dir>/<name>/tool-results`. */
@@ -77,7 +78,10 @@ function withoutFullOutput(item: TranscriptItem): TranscriptItem {
 }
 
 export function createChatBodyCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
-  const images = createImageCapture(deps)
+  const images = createImageCapture({
+    spool: deps.spool,
+    allowedFoldersOf: (sessionId) => deps.allowedFoldersOf?.(sessionId) ?? [],
+  })
   const output = createOutputCapture(deps)
   return (sessionId, item) => images(sessionId, output(sessionId, item))
 }
