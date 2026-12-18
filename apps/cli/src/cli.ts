@@ -25,6 +25,7 @@ import {
   wireSchemaDigest,
 } from '@podium/protocol'
 import {
+  forgetConfig,
   LOOP_PROFILE_ENV,
   loadConfig,
   localServerUrl,
@@ -2058,6 +2059,10 @@ export async function main(
           if (confirmed) supervisorConnection?.reconfigure()
         },
         onTopology: (desired) => {
+          // A topology request follows another process's config write (a server move's
+          // promotion), which a cached read can miss for up to a quarter second: reconciling
+          // against the old mode would take the move for a new setup and drop its credential.
+          forgetConfig()
           topologyConfig = loadConfig()
           const reconciled = loadSupervisorState(stateDir())
           configuredAssignment = reconcileSupervisorAssignment(reconciled, topologyConfig)
@@ -2282,6 +2287,7 @@ export async function main(
         acceptAssignment: () => {
           // The transfer writer can commit before its topology request arrives.
           // Do not let the old coordinator overwrite that durable assignment.
+          forgetConfig()
           const current = loadConfig()
           return (
             current.mode === topologyConfig.mode && current.serverUrl === topologyConfig.serverUrl
