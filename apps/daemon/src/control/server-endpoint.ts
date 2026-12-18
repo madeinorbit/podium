@@ -1,4 +1,5 @@
 import { asMachineId } from '@podium/model'
+import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import type { ControlHandlers, DaemonContext } from './context'
 
 async function probe(
@@ -6,9 +7,20 @@ async function probe(
   msg: Parameters<ControlHandlers['serverEndpointProbeRequest']>[1],
 ): Promise<void> {
   try {
+    // A move to Podium Cloud names the oldest daemon it serves (POD-9041): one below it
+    // refuses here, before anything is held, with a plain reason.
+    if (msg.minDaemonWireVersion !== undefined && DAEMON_WIRE_VERSION < msg.minDaemonWireVersion) {
+      throw new Error(
+        `this machine's Podium speaks daemon wire version ${DAEMON_WIRE_VERSION}; the new server needs ${msg.minDaemonWireVersion} or later. Update this machine first.`,
+      )
+    }
     await ctx.probeServerTransferCandidate({
-      ...msg,
-      targetMachineId: asMachineId(msg.targetMachineId),
+      transferId: msg.transferId,
+      ...(msg.manifestDigest ? { manifestDigest: msg.manifestDigest } : {}),
+      publicUrl: msg.publicUrl,
+      reachabilityToken: msg.reachabilityToken,
+      ...(msg.targetMachineId ? { targetMachineId: asMachineId(msg.targetMachineId) } : {}),
+      ...(msg.workspaceId ? { workspaceId: msg.workspaceId } : {}),
     })
     ctx.send({
       type: 'serverEndpointResult',
@@ -40,7 +52,7 @@ async function commit(
   msg: Parameters<ControlHandlers['serverEndpointCommitRequest']>[1],
 ): Promise<void> {
   try {
-    await ctx.prepareServerEndpointCommit(msg.transferId, msg.publicUrl)
+    await ctx.prepareServerEndpointCommit(msg.transferId, msg.publicUrl, msg.workspaceId)
     ctx.send({
       type: 'serverEndpointResult',
       requestId: msg.requestId,

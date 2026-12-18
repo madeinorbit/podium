@@ -185,13 +185,48 @@ export const machineUninstallInput = z.object({
   id: z.string().max(4096),
   force: z.boolean().optional(),
 })
-export const machineMoveServerInput = z.object({
+/** Move the server to one of the workspace's machines. */
+export const machineMoveServerToMachineInput = z.object({
   targetMachineId: z.string().min(1).max(4096).pipe(MachineIdField),
   publicUrl: z.string().min(1).max(2048),
   bindHost: z.enum(['127.0.0.1', '0.0.0.0']),
   port: z.number().int().min(1).max(65535).optional(),
   confirmation: z.literal('TRANSFER SERVER'),
 })
+
+/**
+ * Move the workspace to Podium Cloud (POD-9041): the hosted origin and the one-time import grant
+ * the account page showed. The grant is a SECRET: the route holds it sealed and replaces it by
+ * its SHA-256 before any record is written ({@link serverMoveEffectInput}).
+ */
+export const machineMoveServerToCloudInput = z.object({
+  hosted: z
+    .object({
+      origin: z.string().min(1).max(2048),
+      grant: z.string().min(16).max(4096),
+    })
+    .strict(),
+  confirmation: z.literal('MOVE TO PODIUM CLOUD'),
+})
+
+export const machineMoveServerInput = z.union([
+  machineMoveServerToMachineInput,
+  machineMoveServerToCloudInput,
+])
+
+/** The `server.move` effect's input: the route's, with a hosted grant named by its SHA-256. */
+export const serverMoveEffectInput = z.union([
+  machineMoveServerToMachineInput,
+  z.object({
+    hosted: z
+      .object({
+        origin: z.string().min(1).max(2048),
+        grantSha256: z.string().regex(/^[a-f0-9]{64}$/),
+      })
+      .strict(),
+    confirmation: z.literal('MOVE TO PODIUM CLOUD'),
+  }),
+])
 
 /** WHO the machine goes to is a payload field; WHO IS ASKING is not, and never
  *  appears here — that identity comes from the authenticated transport (ADR 3

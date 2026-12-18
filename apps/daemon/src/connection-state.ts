@@ -58,7 +58,13 @@ import { readMachineState } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { requestParentHelloSignature } from '@podium/runtime/parent-control'
 import { locateDelayMs, locateServer, proveServer } from '@podium/runtime/server-follow'
-import { applyServerUrl, consumePairCode, fetchTargetAppUrl, wssFrom } from '@podium/runtime/setup'
+import {
+  applyServerMoveToWorkspace,
+  applyServerUrl,
+  consumePairCode,
+  fetchTargetAppUrl,
+  wssFrom,
+} from '@podium/runtime/setup'
 import {
   acceptsUpdateKeyRotation,
   type UpdateKeyRotation,
@@ -280,7 +286,11 @@ export interface DaemonConnection {
   resumeEndpoint(transferId: string): void
   /** The URL committed to and not yet connected to; a resume then must not undo it. */
   committedEndpoint(): string | undefined
-  prepareEndpointCommit(transferId: string, publicUrl: string): Promise<string>
+  prepareEndpointCommit(
+    transferId: string,
+    publicUrl: string,
+    workspaceId?: string,
+  ): Promise<string>
   activateEndpoint(transferId: string): void
   acknowledgeQueueDrainReport(reportId: string): void
   acknowledgeRuntimeEvent(deliveryId: string): void
@@ -356,6 +366,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     ),
     now: deps.now,
   })
+  // The workspace this daemon names: a server move to Podium Cloud switches it at its commit
+  // (POD-9041). Everything that dials reads it here.
+  let activeWorkspaceId = options.workspaceId
   let state: DaemonConnectionState = 'idle'
   let socket: SocketLike | undefined
   let reconnectTimer: unknown | undefined
@@ -1329,7 +1342,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     acceptedCaps.clear()
     state = 'connecting'
     report({ state: 'connecting' })
-    const active = openSocket(workspaceEndpoint(activeServerUrl, '/daemon', options.workspaceId))
+    const active = openSocket(workspaceEndpoint(activeServerUrl, '/daemon', activeWorkspaceId))
     const generation = ++socketGeneration
     socket = active
     const isCurrent = (): boolean =>
@@ -1455,12 +1468,12 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         !opened &&
         !deps.openSocket &&
         process.versions.bun &&
-        options.workspaceId &&
+        activeWorkspaceId &&
         code !== WORKSPACE_DELETED_CLOSE.code &&
         code !== WORKSPACE_SUSPENDED_CLOSE.code
       ) {
         const refusal = await probeWorkspaceRefusal(
-          workspaceEndpoint(activeServerUrl, '/daemon', options.workspaceId),
+          workspaceEndpoint(activeServerUrl, '/daemon', activeWorkspaceId),
         )
         if (closing || socketGeneration !== generation) return
         notFound = refusal === 'not-found'
@@ -1477,10 +1490,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     })
   }
 
-  const probeAuthenticatedEndpointOnce = (publicUrl: string): Promise<void> =>
+  const probeAuthenticatedEndpointOnce = (publicUrl: string, workspaceId?: string): Promise<void> =>
     new Promise((resolve, reject) => {
       const candidate = openSocket(
-        workspaceEndpoint(wssFrom(publicUrl), '/daemon', options.workspaceId),
+        workspaceEndpoint(wssFrom(publicUrl), '/daemon', workspaceId ?? activeWorkspaceId),
       )
       let settled = false
       let dialer: ReturnType<typeof createHandshakeDialer> | undefined
@@ -1551,12 +1564,15 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       })
     })
 
-  const probeAuthenticatedEndpoint = async (publicUrl: string): Promise<void> => {
+  const probeAuthenticatedEndpoint = async (
+    publicUrl: string,
+    workspaceId?: string,
+  ): Promise<void> => {
     const deadline = Date.now() + 15_000
     let lastError = new Error('promoted server was not ready')
     while (Date.now() < deadline) {
       try {
-        await probeAuthenticatedEndpointOnce(publicUrl)
+        await probeAuthenticatedEndpointOnce(publicUrl, workspaceId)
         return
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error))
@@ -1747,14 +1763,18 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     committedEndpoint() {
       return endpointTargetUrl ? endpointCommittedPublicUrl : undefined
     },
-    async prepareEndpointCommit(transferId, publicUrl) {
+    async prepareEndpointCommit(transferId, publicUrl, workspaceId) {
       if (quiescedTransferId !== transferId)
         throw new Error('endpoint commit does not own this daemon quiesce')
-      await probeAuthenticatedEndpoint(publicUrl)
+      await probeAuthenticatedEndpoint(publicUrl, workspaceId)
       // A resume that came while the new server was probed wins: nothing is written.
       if (quiescedTransferId !== transferId)
         throw new Error('endpoint commit was resumed before it was written')
-      const applied = applyServerUrl(publicUrl)
+      // A move to Podium Cloud names the hosted workspace; a move to a machine keeps it.
+      const applied = workspaceId
+        ? applyServerMoveToWorkspace(publicUrl, workspaceId)
+        : applyServerUrl(publicUrl)
+      if (workspaceId) activeWorkspaceId = workspaceId
       activeServerUrl = applied.serverUrl
       endpointTargetUrl = applied.serverUrl
       endpointCommittedPublicUrl = publicUrl

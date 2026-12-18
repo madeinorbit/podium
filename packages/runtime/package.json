@@ -47,6 +47,8 @@
     "./machine-credential": "./src/machine-credential.ts",
     "./installation-identity": "./src/installation-identity.ts",
     "./vault-key": "./src/vault-key.ts",
+    "./vault-key-handover": "./src/vault-key-handover.ts",
+    "./moved-notice": "./src/moved-notice.ts",
     "./vault-envelope": "./src/vault-envelope.ts",
     "./install-vault": "./src/install-vault.ts",
     "./connect-check": "./src/connect-check.ts",

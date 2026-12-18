@@ -267,10 +267,13 @@ export interface DaemonContext {
   /** Server-move endpoint handoff is owned by the reconnecting transport. */
   probeServerTransferCandidate(input: {
     transferId: string
-    manifestDigest: string
+    manifestDigest?: string
     publicUrl: string
     reachabilityToken: string
-    targetMachineId: MachineId
+    /** A move to a machine: the machine the candidate must be. */
+    targetMachineId?: MachineId
+    /** A move to Podium Cloud (POD-9041), once known: the hosted workspace. */
+    workspaceId?: string
   }): Promise<void>
   quiesceServerEndpoint(transferId: string): void
   resumeServerEndpoint(transferId: string): void
@@ -280,7 +283,11 @@ export interface DaemonContext {
    * committed", and the old server reads that as "this machine left".
    */
   committedServerEndpoint(): string | undefined
-  prepareServerEndpointCommit(transferId: string, publicUrl: string): Promise<string>
+  prepareServerEndpointCommit(
+    transferId: string,
+    publicUrl: string,
+    workspaceId?: string,
+  ): Promise<string>
   activateServerEndpoint(transferId: string): void
 
   /** Server-granted convergence is wired by the production composition root. */

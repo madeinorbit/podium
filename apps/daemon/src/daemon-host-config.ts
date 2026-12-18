@@ -128,6 +128,14 @@ export function createDaemonHostConfig(input: {
     },
     endpointHandoff: {
       probeServerTransferCandidate: async (probe) => {
+        // A move to Podium Cloud (POD-9041): its address answers `/version` from here.
+        if (probe.targetMachineId === undefined) {
+          const response = await fetch(new URL('/version', probe.publicUrl), {
+            signal: AbortSignal.timeout(10_000),
+          })
+          if (!response.ok) throw new Error(`Podium Cloud answered HTTP ${response.status}`)
+          return
+        }
         const endpoint = workspaceRequestUrl(
           new URL(`/server-transfer/candidate/${probe.transferId}`, probe.publicUrl).toString(),
           options.workspaceId,
@@ -148,10 +156,10 @@ export function createDaemonHostConfig(input: {
       quiesceServerEndpoint: (transferId) => connection()?.quiesceEndpoint(transferId),
       resumeServerEndpoint: (transferId) => connection()?.resumeEndpoint(transferId),
       committedServerEndpoint: () => connection()?.committedEndpoint(),
-      prepareServerEndpointCommit: (transferId, publicUrl) => {
+      prepareServerEndpointCommit: (transferId, publicUrl, workspaceId) => {
         const link = connection()
         if (!link) throw new Error('daemon connection is unavailable')
-        return link.prepareEndpointCommit(transferId, publicUrl)
+        return link.prepareEndpointCommit(transferId, publicUrl, workspaceId)
       },
       activateServerEndpoint: (transferId) => connection()?.activateEndpoint(transferId),
     },

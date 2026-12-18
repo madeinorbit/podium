@@ -499,6 +499,35 @@ export function applyServerUrl(
 }
 
 /**
+ * A SERVER MOVE TO PODIUM CLOUD, ON A PAIRED MACHINE (POD-9041): the daemon dials the hosted
+ * address and names the hosted workspace from now on. The machine keeps its id and its
+ * credential; the old server's installation identity goes with the old server.
+ */
+export function applyServerMoveToWorkspace(
+  publicUrl: string,
+  workspaceId: string,
+): { serverUrl: string; workspaceId: string } {
+  assertConfigWritable()
+  const prev = loadConfig()
+  if (prev.mode !== 'daemon') {
+    throw new Error(
+      `a server move only re-points a joined (daemon) box; this box is ${
+        prev.mode ? `mode=${prev.mode}` : 'not configured'
+      }`,
+    )
+  }
+  const { serverUrl } = serverTargetOf(publicUrl)
+  const {
+    installationId: _oldInstallationId,
+    installationPublicKey: _oldInstallationKey,
+    uiUrl: _oldUiUrl,
+    ...kept
+  } = prev
+  saveConfig({ ...kept, serverUrl, workspaceId })
+  return { serverUrl, workspaceId }
+}
+
+/**
  * Drop a consumed one-shot pair code from config.json after a successful pair (issue #19).
  * Guarded on the exact code so a NEWER code written by a concurrent re-join is never lost.
  * A stale code was previously harmless-but-confusing: it made the config look "unpaired".

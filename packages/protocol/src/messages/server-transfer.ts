@@ -219,10 +219,16 @@ export const ServerEndpointProbeRequestMessage = z.object({
   type: z.literal('serverEndpointProbeRequest'),
   requestId,
   transferId,
-  manifestDigest: digest,
+  /** A move to a machine: the digest its candidate answers. A hosted move has none. */
+  manifestDigest: digest.optional(),
   publicUrl: z.string().min(1).max(2048),
   reachabilityToken: z.string().min(32).max(512),
-  targetMachineId: machineId,
+  /** A move to one of the workspace's machines names it; a hosted move names none. */
+  targetMachineId: machineId.optional(),
+  /** A hosted move (POD-9041), once `begin` answered: the hosted workspace. */
+  workspaceId: z.string().min(1).max(200).optional(),
+  /** The lowest daemon wire version the target admits; a daemon below it refuses the probe. */
+  minDaemonWireVersion: z.number().int().positive().optional(),
 })
 export type ServerEndpointProbeRequestMessage = z.infer<typeof ServerEndpointProbeRequestMessage>
 
@@ -232,7 +238,9 @@ export const ServerEndpointCommitRequestMessage = z.object({
   requestId,
   transferId,
   publicUrl: z.string().min(1).max(2048),
-  targetMachineId: machineId,
+  targetMachineId: machineId.optional(),
+  /** A hosted move: the workspace the daemon names at the new address from now on. */
+  workspaceId: z.string().min(1).max(200).optional(),
 })
 export type ServerEndpointCommitRequestMessage = z.infer<typeof ServerEndpointCommitRequestMessage>
 

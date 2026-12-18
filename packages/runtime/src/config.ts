@@ -254,6 +254,20 @@ export const PodiumConfig = z.object({
     .optional(),
   /** Immutable hosted workspace registry id carried by joined machines. */
   workspaceId: z.string().min(1).optional(),
+  /**
+   * THIS BOX SERVED A WORKSPACE THAT MOVED TO PODIUM CLOUD (POD-9041). Written with the daemon
+   * config of the move's hand-over; while present, the daemon-mode run answers the old web
+   * address with "This workspace moved to <url>" and serves nothing else there. Removing the
+   * install removes it.
+   */
+  movedTo: z
+    .object({
+      url: z.string().min(1),
+      bindHost: z.enum(['127.0.0.1', '0.0.0.0']),
+      port: z.number().int().positive(),
+      at: z.string().min(1),
+    })
+    .optional(),
   port: z.number().int().positive().optional(),
   /** Durable server listen contract. Set by promotion; absent preserves legacy env/default. */
   bindHost: z.enum(['127.0.0.1', '0.0.0.0']).optional(),

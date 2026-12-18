@@ -86,6 +86,13 @@ export interface SourceDemotionInput {
   transferId: string
   /** The new server URL the old host must dial: http(s):// or ws(s)://, ws-ified after. */
   serverUrl: string
+  /** A move to the hosted service (POD-9041): the workspace the daemon names there. */
+  workspaceId?: string
+  /**
+   * A move to the hosted service: the address the old web address points people to. The old
+   * listen port keeps answering with it ({@link PodiumConfig.movedTo}).
+   */
+  movedTo?: string
 }
 export interface SourceDemotionResult {
   /** False when the box is already a daemon dialing exactly this URL (idempotent retry). */
@@ -259,7 +266,10 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
   assertConfigWritable()
   const serverUrl = normalizeServerUrl(input.serverUrl)
   const prev = loadConfig()
-  if (prev.mode === 'daemon' && prev.serverUrl !== serverUrl) {
+  if (
+    prev.mode === 'daemon' &&
+    (prev.serverUrl !== serverUrl || (prev.workspaceId ?? undefined) !== input.workspaceId)
+  ) {
     throw new Error(
       `this box is already a daemon for ${prev.serverUrl}; refusing to replay a server transfer for ${serverUrl}`,
     )
@@ -283,12 +293,42 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
     pairCode: _consumedPairCode,
     mode: _oldMode,
     serverUrl: _oldServerUrl,
+    workspaceId: _oldWorkspaceId,
+    movedTo: _oldMovedTo,
     ...rest
   } = prev
-  const cfg: PodiumConfig = { ...rest, mode: 'daemon', serverUrl }
+  // A move to Podium Cloud: this box is no installation any more. Its installation identity
+  // names the server that stopped, so it goes; the old address answers with the new one.
+  const hostedMove = input.movedTo !== undefined
+  const {
+    installationId: _oldInstallationId,
+    installationPublicKey: _oldInstallationKey,
+    ...kept
+  } = rest
+  // A hosted target names its workspace; the daemon sends it on every link from now on.
+  const cfg: PodiumConfig = {
+    ...(hostedMove ? kept : rest),
+    mode: 'daemon',
+    serverUrl,
+    ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+    ...(input.movedTo !== undefined
+      ? {
+          movedTo:
+            prev.mode === 'daemon' && prev.movedTo
+              ? prev.movedTo
+              : {
+                  url: input.movedTo,
+                  bindHost: prev.bindHost ?? '127.0.0.1',
+                  port: resolvePort(prev),
+                  at: new Date().toISOString(),
+                },
+        }
+      : {}),
+  }
   if (
     prev.mode === 'daemon' &&
     prev.serverUrl === serverUrl &&
+    (prev.workspaceId ?? undefined) === input.workspaceId &&
     prev.publicUrl === undefined &&
     prev.pairCode === undefined
   ) {

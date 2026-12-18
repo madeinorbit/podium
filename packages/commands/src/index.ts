@@ -190,6 +190,8 @@ export {
   machineApplyUpdateInput,
   machineMoveServerContract,
   machineMoveServerInput,
+  machineMoveServerToCloudInput,
+  machineMoveServerToMachineInput,
   machinePairingCodeContract,
   machinePairingCodeInput,
   machineRevokeContract,
@@ -213,6 +215,7 @@ export {
   repoSetDefaultParentBranchInput,
   repoSetPrefixContract,
   repoSetPrefixInput,
+  serverMoveEffectInput,
 } from './fleet/contracts'
 export {
   type CommandDef,
