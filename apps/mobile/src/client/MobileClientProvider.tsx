@@ -446,14 +446,6 @@ function DemoProvider({ children }: { children: ReactNode }) {
       <MobileShellSurface value={{ ...DEMO_SHELL, error }}>
         <MobileSyncBoundary store={syncProgress}>{children}</MobileSyncBoundary>
       </MobileShellSurface>
-      {bearer && boundBoundary && boundMember && config.workspaceId === boundBoundary && (
-        <PhoneMoveText
-          key={openedReplica.principal}
-          origin={config.httpOrigin}
-          workspaceId={boundBoundary}
-          memberId={boundMember}
-        />
-      )}
     </StoreProvider>
   )
 }
@@ -1141,6 +1133,14 @@ function LiveProvider({ children }: { children: ReactNode }) {
           {children}
         </MobileSyncBoundary>
       </MobileShellSurface>
+      {bearer && boundBoundary && boundMember && config.workspaceId === boundBoundary && (
+        <PhoneMoveText
+          key={openedReplica.principal}
+          origin={config.httpOrigin}
+          workspaceId={boundBoundary}
+          memberId={boundMember}
+        />
+      )}
     </StoreProvider>
   )
 }

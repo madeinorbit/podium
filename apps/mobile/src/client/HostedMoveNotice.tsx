@@ -49,12 +49,12 @@ export function HostedMoveNotice({
         {MOVE_COPY.title}
       </Text>
       <View style={{ gap: 8 }}>
-        <Text style={{ ...sans(400), color: color.dim, fontSize: 16 }}>{notice.source}</Text>
+        <Text style={{ ...sans(400), color: color.textDim, fontSize: 16 }}>{notice.source}</Text>
         <Text selectable style={{ ...sans(600), color: color.text, fontSize: 18 }}>
           {notice.movedTo}
         </Text>
       </View>
-      <Text style={{ ...sans(400), color: color.dim, fontSize: 16, lineHeight: 23 }}>
+      <Text style={{ ...sans(400), color: color.textDim, fontSize: 16, lineHeight: 23 }}>
         {MOVE_COPY.text}
       </Text>
       <Pressable
@@ -112,13 +112,13 @@ export function PhoneMoveText({
       contentContainerStyle={{ padding: 24, gap: 16 }}
     >
       <Text style={{ color: color.text, ...sans(700), fontSize: 22 }}>Saved composer text</Text>
-      <Text style={{ color: color.dim }}>
+      <Text style={{ color: color.textDim }}>
         Copy anything you still need. Check the conversation before sending again.
       </Text>
       {[...text.drafts, ...text.queued].map((value, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: immutable snapshot, repeated identical messages allowed
         <View key={index}>
-          <Text style={{ color: color.dim }}>
+          <Text style={{ color: color.textDim }}>
             {index < text.drafts.length ? 'Draft' : 'Queued message'}
           </Text>
           <Text selectable style={{ color: color.text }}>
