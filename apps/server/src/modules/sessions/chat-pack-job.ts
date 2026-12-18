@@ -57,7 +57,7 @@ export const CHAT_PACK: JobKindRef<undefined> = {
   payload: NO_PAYLOAD,
 }
 
-/** The items one file takes, by their stored size: about 1 MiB compressed. */
+/** The items one file takes, by their stored size: aimed at about 1 MiB compressed (decision 2). */
 export const CHAT_PACK_RAW_BYTES = 8 * 1024 * 1024
 /** The most items one file takes, whatever their size. */
 export const CHAT_PACK_MAX_ITEMS = 20_000

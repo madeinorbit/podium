@@ -29,7 +29,7 @@ const decompress = promisify(zstdDecompress)
 export const CHAT_PACK_ROOT = 'chat'
 export const CHAT_PACK_FORMAT = 'podium-chat-pack'
 export const CHAT_PACK_VERSION = 1
-/** zstd level: about 9x on conversation JSON, some 30 ms a MiB of input. */
+/** zstd level 9: the ratio and cost on real conversations are measured by `chat-pack.measure.test.ts`. */
 const ZSTD_LEVEL = 9
 /** A decompressed file is refused past this: the writer stops near 8 MiB of rows a file. */
 const MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024
