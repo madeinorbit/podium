@@ -32,6 +32,7 @@ function pagedRead(items: readonly TranscriptItem[]) {
       items: page,
       ...(page.length > 0 ? { head: String(from), tail: String(to - 1) } : {}),
       hasMore: input.direction === 'before' ? from > 0 : to < items.length,
+      rev: items.length,
     }
   }
   return { read, reads }

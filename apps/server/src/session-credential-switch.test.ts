@@ -65,7 +65,7 @@ interface DaemonScript {
   exitOnSpawn?: (frame: Frame<'spawn'>) => boolean
   /** Spawns that never bind (a daemon that never finishes). */
   noBind?: (frame: Frame<'spawn'>) => boolean
-  /** Transcript reads held until the test answers them (`answerTranscripts`). */
+  /** The store's transcript reads, held until the test lets them go. */
   holdTranscripts?: (() => void)[]
 }
 
@@ -151,6 +151,15 @@ async function fixture(
   const script: DaemonScript = {}
   const route = (frame: Parameters<typeof reg.gateway.routeDaemonFrame>[1]) =>
     void reg.gateway.routeDaemonFrame(machineId, frame)
+  // The transcript a hand-off reads is the store's newest items (POD-9056): held while the
+  // script holds transcripts.
+  const chatItems = reg.sessionStore.chatItems
+  const newest = chatItems.newest.bind(chatItems)
+  chatItems.newest = async (...args) => {
+    const held = script.holdTranscripts
+    if (held) await new Promise<void>((resolve) => held.push(resolve))
+    return await newest(...args)
+  }
   await attachHostDaemon(
     reg,
     (message) => {
@@ -165,18 +174,6 @@ async function fixture(
             output: (message.request as { op: string }).op === 'revParseVerify' ? 'deadbeef' : '',
           },
         })
-      }
-      // The transcript a hand-off reads: one message, answered at once.
-      if (message.type === 'machineQuery' && message.kind === 'transcript.read') {
-        const answer = () =>
-          route({
-            type: 'machineQueryAnswer',
-            id: message.id,
-            ok: true,
-            answer: { items: [{ role: 'user', text: 'the last thing asked' }], hasMore: false },
-          } as never)
-        if (script.holdTranscripts) script.holdTranscripts.push(answer)
-        else answer()
       }
       // The park ends at once, as a daemon's does for a session it runs (POD-7756).
       if (message.type === 'machineCommand' && message.kind === 'session.park') {

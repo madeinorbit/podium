@@ -678,8 +678,7 @@ describe('durable runtime observation gate', () => {
       await terminalItemReplayIndexCompletion
     }
 
-    // The single Store read path serves the runtime overlay from the daemon
-    // transcriptRead leg or the lake; no live runtimeHistory send remains.
+    // The conversation read is the store's items (POD-9056).
     const liveTranscript = await registry.services.transcripts.read(
       { sessionId, direction: 'before', limit: 50 },
       { kind: 'user', id: firstAdminMemberId() },
@@ -3281,7 +3280,7 @@ describe('the item readers read chat_items (POD-9054)', () => {
     }
   })
 
-  it('the buffer refill, the newest-page overlay and the availability after a restart', async () => {
+  it('the buffer refill, the stored newest page and the availability after a restart', async () => {
     const { store, registry, sessionId, before } = await fed()
     await registry.dispose()
     const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -3299,14 +3298,14 @@ describe('the item readers read chat_items (POD-9054)', () => {
         { sessionId, direction: 'before', limit: 50 },
         reader,
       )
-      expect(page.items).toEqual(mergeLatestTranscriptPage([], before, 50).items)
-      // A short page reads the newest `limit + 1` items by arrival, then merges by timestamp.
+      // The page is the stored items in arrival order (POD-9056).
+      const arrived = (await store.chatItems.newest(sessionId, 50)).items.map((row) => row.item)
+      expect(page.items).toEqual(arrived)
       const short = await restarted.services.transcripts.read(
         { sessionId, direction: 'before', limit: 3 },
         reader,
       )
-      const arrived = await storedRuntimeTranscript(store.chatItems, sessionId, 4)
-      expect(short.items).toEqual(mergeLatestTranscriptPage([], arrived, 3).items)
+      expect(short.items).toEqual(arrived.slice(-3))
       expect(short.hasMore).toBe(true)
     } finally {
       await restarted.dispose()

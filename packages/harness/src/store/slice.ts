@@ -563,8 +563,8 @@ function findAnchorIndex(
 //
 // IMMUTABILITY: a hit returns the SAME `SliceResult` object (and its `items`
 // array) that was parsed on the miss. Consumers MUST treat items as immutable —
-// both production callers (the daemon `transcriptRead` handler and the server's
-// lake fallback) only serialize the result over the wire, never mutate it. A
+// its production caller (the server's lake read) only serializes the result,
+// never mutates it. A
 // mutating consumer would corrupt every later hit; add a defensive copy at that
 // call site if one is ever introduced, not here.
 //

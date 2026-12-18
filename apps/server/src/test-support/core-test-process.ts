@@ -16,11 +16,13 @@ import {
   asSessionId,
   asUserId,
   type SessionId,
+  type TranscriptItem,
 } from '@podium/model'
 import { loadConfig } from '@podium/runtime/config'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
+import type { CommandPrincipal } from '../command-principal'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../live/relay'
 import { insertCredentialWithSecret, withSecret } from '../modules/credentials/vault'
@@ -40,6 +42,7 @@ import { MESSAGE_DELIVERY_JOB } from '../modules/messages/delivery-job-schedule'
 import { MessageDeliveryService } from '../modules/messages/service'
 import { currentReaction } from '../modules/reactions/depth'
 import { SessionFactsReader } from '../modules/sessions/facts'
+import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
 import { SessionRecords } from '../modules/sessions/records'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
@@ -60,6 +63,7 @@ import { coreTestAttentionPush } from './core-test-attention-push'
 import type {
   CoreMailMoveAttempt,
   CoreMemberConnection,
+  CoreSessionOp,
   CoreSyncChild,
   CoreTestCommand,
   CoreTestReply,
@@ -393,6 +397,35 @@ if (interactionService) {
     await handle(input)
   }
 }
+/**
+ * THE CONVERSATION'S SERVER READERS (POD-9056), each as the server runs it: none asks the
+ * machine, so each answers with the machine off and with it revoked.
+ */
+async function coreConversation(
+  command: Extract<CoreSessionOp, { op: 'conversation' }>,
+): Promise<unknown> {
+  const sessionId = asSessionId(command.sessionId)
+  if (command.action === 'append') {
+    return await store.chatItems.append(sessionId, command.items as TranscriptItem[])
+  }
+  if (command.action === 'questionStored') {
+    if (!interactionService) throw new Error('this process stores no state reports')
+    await interactionService.onQuestionItemStored(sessionId, server.registry.live.answers)
+    return await store.interactions.listOpen(sessionId)
+  }
+  if (command.action === 'tail') {
+    // The switcher's own port: its hand-off reads this tail before it starts the new session.
+    const switcher = server.registry.live.credentialSwitch as unknown as {
+      deps: { sessions: { transcriptTail(id: SessionId, limit: number): Promise<unknown> } }
+    }
+    return await switcher.deps.sessions.transcriptTail(sessionId, command.limit)
+  }
+  return await server.registry.live.answers.deliver({
+    sessionId,
+    answer: command.answer,
+    principal: inboxPrincipalFromCommand({ kind: 'system', job: 'core-test' } as CommandPrincipal),
+  })
+}
 const queuedInput = onLive(coreTestQueuedInput)
 // On the store, so a worker-only core answers too (POD-8471: delivery runs on lane `worker`).
 const delivery = coreTestDelivery(store)
@@ -679,6 +712,7 @@ process.on('message', (command: CoreTestCommand) => {
       }
       if (command.op === 'eligibilityChecked') return [...eligibilityChecked]
       if (command.op === 'localRefreshTold') return [...localRefreshTold]
+      if (command.op === 'conversation') return await coreConversation(command)
       if (command.op === 'toolToken') {
         return await server.registry.live.sessionToolTokens.tokenFor(asSessionId(command.sessionId))
       }

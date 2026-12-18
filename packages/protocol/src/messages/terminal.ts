@@ -632,7 +632,7 @@ export const ReattachMessage = z.object({
   // Lets the daemon classify the live transcript when seeding a survivor's state
   // on reattach, so a session parked on a question keeps its 'needs answer' signal.
   resume: ResumeRef.optional(),
-  // Recorded segment evidence — same contract as transcriptRead.pathHint: the
+  // Recorded segment evidence — the transcript reader's own path hint: the
   // reattach tail re-binds to this file without deriving from the (mutable) cwd.
   pathHint: z.string().optional(),
   // The session's original spawn time (epoch ms). Observer-based harnesses (codex)

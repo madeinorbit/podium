@@ -129,20 +129,20 @@ test('pg: no credential or transcript canary reaches any hosted process log', as
         geometry: { cols: 80, rows: 24 },
       })
 
-      // The API asks the other process's daemon for this exact transcript.
+      // The API reads this exact transcript from the store, as the machine's report stored it.
       const line = { id: 'canary-line', role: 'user', text: TRANSCRIPT }
-      const page = { items: [line], head: line.id, tail: line.id, hasMore: false }
-      const reading = client.sessions.transcriptRead.query({
+      await cluster.session(MACHINE, {
+        op: 'conversation',
+        sessionId,
+        action: 'append',
+        items: [line],
+      })
+      const reading = await client.sessions.transcriptRead.query({
         sessionId,
         direction: 'before',
         limit: 50,
       })
-      const query = await link.waitFor(
-        (frame): frame is Extract<ControlMessage, { type: 'machineQuery' }> =>
-          frame.type === 'machineQuery' && frame.kind === 'transcript.read',
-      )
-      link.send({ type: 'machineQueryAnswer', id: query.id, ok: true, answer: page })
-      expect((await reading).items).toContainEqual(line as never)
+      expect(reading.items).toContainEqual(line as never)
 
       await cluster.effectOnce(MACHINE, {
         op: 'seed',

@@ -1430,8 +1430,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
 
   // Live-tail SEED window (POD-613): the first read only refills the server's
   // gap-bridging per-session buffer (chat-capability flag, first-prompt title
-  // fallback, knownPaths file-read hints) — clients page real history off disk
-  // via the cursor read source (transcriptRead), which is untouched. Sized to
+  // fallback, knownPaths file-read hints) — clients page real history from the
+  // server's item store (POD-9056). Sized to
   // match the 2000-item window the already-held reattach re-seed reads
   // (control/session.ts readSlice limit), so the two boot paths stay in step.
   const TAIL_SEED_WINDOW_BYTES = 2 * 1024 * 1024

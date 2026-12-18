@@ -904,18 +904,6 @@ export const API_ALONE_ASSET_TEXT = 'API process proof asset bytes\n'
 
 function machineAnswer(kind: string, request: unknown): unknown {
   switch (kind) {
-    case 'transcript.read': {
-      const { sessionId } = request as { sessionId: string }
-      return {
-        items: [
-          { id: 'api-alone-item-1', role: 'user', text: `asked in ${sessionId}` },
-          { id: 'api-alone-item-2', role: 'assistant', text: 'answered by the machine' },
-        ],
-        head: 'api-alone-item-1',
-        tail: 'api-alone-item-2',
-        hasMore: false,
-      }
-    }
     case 'session.context-read': {
       const input = request as SessionContextReadInput
       return {

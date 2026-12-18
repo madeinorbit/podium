@@ -283,24 +283,6 @@ function fakeDaemonAnswer(machineId: MachineId, msg: ControlMessage): DaemonMess
   if (msg.type === 'machineQuery' && msg.kind === 'file.search') {
     return { type: 'machineQueryAnswer', id: msg.id, ok: true, answer: { paths: ['fixture.txt'] } }
   }
-  if (msg.type === 'machineQuery' && msg.kind === 'transcript.read') {
-    const request = msg.request as { sessionId: string }
-    return {
-      type: 'machineQueryAnswer',
-      id: msg.id,
-      ok: true,
-      answer: {
-        items: [
-          {
-            id: 'fixture-item',
-            role: 'assistant',
-            text: `fixture transcript of ${request.sessionId}`,
-          },
-        ],
-        hasMore: false,
-      },
-    }
-  }
   return undefined
 }
 
@@ -492,6 +474,12 @@ export async function startTwoMemberInstance(
       bobOnAliceTask: await startSession(bob, machines.bob, tasks.alice, 'bob-on-alice-task'),
     }
     registry.live.sessions.flushBroadcasts()
+    // Each session's conversation, as its machine's report stored it (POD-9056).
+    for (const sessionId of Object.values(sessions)) {
+      await registry.sessionStore.chatItems.append(sessionId, [
+        { id: 'fixture-item', role: 'assistant', text: `fixture transcript of ${sessionId}` },
+      ])
+    }
 
     const machineOfSession = new Map<SessionId, MachineId>([
       [sessions.alice, machines.alice],

@@ -662,8 +662,8 @@ export type RuntimeTurnRequest = z.infer<typeof RuntimeTurnRequest>
  * it a remote caller.
  */
 
-/** Live-handle history only. Offline/lake/predecessor-chain and handle-free
- * archive reads remain transcriptRead responsibilities. These cursors belong to
+/** Live-handle history only. Offline, predecessor-chain and handle-free
+ * reads are the server's item store's (POD-9056). These cursors belong to
  * history, not the runtime event stream, and must not cross those boundaries.
  * Both directions exclude the anchor and return items in chronological order.
  * Without an anchor, before reads the newest window; after reads the oldest.

@@ -1,14 +1,16 @@
 /**
- * THE TRANSCRIPT READ ACROSS SERVER PROCESSES (POD-8163).
- * Two api processes and one machine process on one database. The daemon is linked to the
- * machine process and played by the test on a raw socket: every `transcript.read` an api
- * process asks reaches it through the machine query relay, and its answer is the page.
+ * THE CONVERSATION READ ACROSS SERVER PROCESSES (POD-8163, reversed by POD-9056).
+ * Two api processes and one machine process on one database. The conversation is the store's
+ * (`chat_items`): no reader asks the machine, so every reader answers the same finished items
+ * with the machine linked, with it off and with it revoked.
  *
- * - Two api processes asking at once are both answered.
- * - Killed while a read waits, the machine process costs the asker no more than the query's
- *   timeout: the read ends with the server's fallback page, and once the machine process is
- *   back the next read is the machine's again.
- * - A person who may not read the session is refused before any query reaches the machine.
+ * The readers, one by one: the chat view's page (`sessions.transcriptRead`), the read toolkit's
+ * window and recap (`sessions.read`, `sessions.recap`), the credential switch's hand-off tail,
+ * the question card's options (synthesis once the question item is stored), and a typed
+ * answer's delivery, which matches the answer against those options.
+ *
+ * The test's daemon answers every machine query `unknown-kind` and records it; a transcript
+ * query that reaches it fails the test.
  *
  * SQLite runs the local adapter (Unix sockets in the shared state folder); Postgres runs the
  * network adapter (an internal listener for the `machine` process and a shared secret).
@@ -18,13 +20,12 @@ import { expect, test } from 'bun:test'
 import { type AddressInfo, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mintDeviceId } from '@podium/model'
-import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   type DaemonMessage,
 } from '@podium/protocol/daemon'
-import type WebSocket from 'ws'
 import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { reportInventoryOverSocket } from './test-support/machine-reports'
@@ -34,7 +35,6 @@ const SECRET = 'core-test-internal-secret-0123456789abcdef'
 /** Process 0 and 1 are api processes; process 2 holds the machine's link. */
 const ROLES = { 0: 'api', 1: 'api', 2: 'machine' } as const
 const M = 2
-const TRANSCRIPT_TIMEOUT_MS = MACHINE_QUERY_KINDS.transcriptRead.timeoutMs
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -69,27 +69,42 @@ async function pipeEnv(engine: TestStoreEngine): Promise<Record<number, Record<s
   }
 }
 
-/** The page the test's daemon answers for `sessionId`. */
-const machinePage = (sessionId: string) => ({
-  items: [
-    { id: `${sessionId}-1`, role: 'user', text: `asked in ${sessionId}` },
-    { id: `${sessionId}-2`, role: 'assistant', text: 'answered by the machine' },
+/** The question the session's agent asks, as its AskUserQuestion tool call. */
+const QUESTION = {
+  questions: [
+    {
+      question: 'Which colour?',
+      header: 'Colour',
+      multiSelect: false,
+      options: [
+        { label: 'Red', description: 'warm' },
+        { label: 'Blue', description: 'cool' },
+      ],
+    },
   ],
-  head: `${sessionId}-1`,
-  tail: `${sessionId}-2`,
-  hasMore: false,
-})
+}
 
-/**
- * The test's daemon: it answers `transcript.read` with `machinePage`, unless `holding`, when it
- * answers nothing. Every other kind is `unknown-kind`. It records what it was asked.
- */
+/** The finished conversation the store holds for `sessionId`. */
+const conversation = (sessionId: string) => [
+  { id: `${sessionId}-1`, cursor: 'native-1', role: 'user', text: `asked in ${sessionId}` },
+  { id: `${sessionId}-2`, cursor: 'native-2', role: 'assistant', text: 'answered from the store' },
+  {
+    id: `${sessionId}-3`,
+    cursor: 'native-3',
+    role: 'tool',
+    text: 'AskUserQuestion',
+    toolName: 'AskUserQuestion',
+    toolInputJson: JSON.stringify(QUESTION),
+  },
+]
+
+/** The test's daemon: every machine query is `unknown-kind`, and recorded. */
 async function linkTo(cluster: Cluster, daemon: CoreTestDaemon) {
   const socket = await cluster.connectDaemon(M, daemon, [
     CAP_MACHINE_QUERIES_V1,
     CAP_MACHINE_REPORTS_V1,
   ])
-  const machine = { asked: [] as { kind: string; request: unknown }[], holding: false }
+  const asked: string[] = []
   socket.on('message', (raw, isBinary) => {
     if (isBinary) return
     let frame: ControlMessage
@@ -99,37 +114,84 @@ async function linkTo(cluster: Cluster, daemon: CoreTestDaemon) {
       return
     }
     if (frame.type !== 'machineQuery') return
-    machine.asked.push({ kind: frame.kind, request: frame.request })
-    if (frame.kind === 'transcript.read' && machine.holding) return
-    const reply: DaemonMessage =
-      frame.kind === 'transcript.read'
-        ? {
-            type: 'machineQueryAnswer',
-            id: frame.id,
-            ok: true,
-            answer: machinePage((frame.request as { sessionId: string }).sessionId),
-          }
-        : { type: 'machineQueryAnswer', id: frame.id, ok: false, reason: 'unknown-kind' }
+    asked.push(frame.kind)
+    const reply: DaemonMessage = {
+      type: 'machineQueryAnswer',
+      id: frame.id,
+      ok: false,
+      reason: 'unknown-kind',
+    }
     socket.send(JSON.stringify(reply))
   })
   await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
-  return { socket, machine }
+  return { socket, asked }
 }
 
 const linkRow = async (cluster: Cluster, index: number, machineId: string) =>
   await cluster.machineQueries(index, { op: 'link', machineId })
 
-const transcriptAsks = (asked: { kind: string; request: unknown }[], sessionId: string) =>
-  asked.filter(
-    (query) =>
-      query.kind === 'transcript.read' &&
-      (query.request as { sessionId?: string }).sessionId === sessionId,
-  ).length
+type Page = { items: { id: string; text: string }[]; historyState?: unknown; rev?: number }
+
+/** Every reader, once: each answers the finished items, and none asks the machine. */
+async function everyReaderAnswers(cluster: Cluster, sessionId: string, when: string) {
+  const ids = conversation(sessionId).map((item) => item.id)
+  for (const index of [0, 1]) {
+    const client = cluster.client(index)
+    // The chat view's page.
+    const page = (await client.sessions.transcriptRead.query({
+      sessionId,
+      direction: 'before',
+      limit: 50,
+    })) as Page
+    expect({ when, index, ids: page.items.map((item) => item.id) }).toEqual({ when, index, ids })
+    expect(page).toMatchObject({ rev: 3, historyState: null })
+    // The read toolkit's window, and its recap.
+    const read = (await client.sessions.read.query({ sessionId })) as Page
+    expect(read.items.map((item) => item.text)).toContain('answered from the store')
+    const recap = (await client.sessions.recap.query({ sessionId, since: 's:1' })) as {
+      newItems: number
+      watermark: string
+    }
+    expect({ when, index, recap }).toMatchObject({
+      when,
+      index,
+      recap: { newItems: 2, watermark: 's:3' },
+    })
+  }
+  // The credential switch's hand-off tail.
+  const tail = (await cluster.session(M, {
+    op: 'conversation',
+    sessionId,
+    action: 'tail',
+    limit: 10,
+  })) as { role: string; text: string }[]
+  expect(tail.map((line) => line.text)).toContain('answered from the store')
+  // The question card's options, read from the stored question item.
+  const open = (await cluster.session(M, {
+    op: 'conversation',
+    sessionId,
+    action: 'questionStored',
+  })) as { kind: string; payload: typeof QUESTION }[]
+  const card = open.find((row) => row.kind === 'question')
+  expect(card?.payload.questions[0]?.options?.map((option) => option.label)).toEqual([
+    'Red',
+    'Blue',
+  ])
+  // A typed answer is matched against those options: what fails afterwards is only the
+  // typing, which needs the machine.
+  const answer = (await cluster.session(M, {
+    op: 'conversation',
+    sessionId,
+    action: 'answer',
+    answer: 'Blue',
+  })) as { ok: boolean; message?: string }
+  expect(answer.message ?? '').not.toMatch(/no pending|no parseable|could not match|transcript/)
+}
 
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: transcript reads in two api processes go through the machine process', async (engine) => {
+] as const)('%s: every conversation reader answers from the store, with the machine off and revoked', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 3,
     sqliteProcesses: 3,
@@ -148,25 +210,33 @@ test.each([
       }
       return !settled.linked && settled.pending === 0
     }, 'the pairing link is gone')
-    let { machine } = await linkTo(cluster, daemon)
+    const { socket, asked } = await linkTo(cluster, daemon)
     await until(async () => (await linkRow(cluster, 0, machineId)) !== null, 'the link row')
 
+    // A session waiting on its question: the state came before the question item.
     const sessionId = `sess-transcript-${mintDeviceId('tq_').slice(3, 15)}`
-    await cluster.sessionRow(M, { op: 'seed', row: { sessionId, machineId, status: 'live' } })
-    const read = (index: number, id = sessionId) =>
-      cluster.client(index).sessions.transcriptRead.query({
-        sessionId: id,
-        direction: 'before',
-        limit: 50,
-      })
+    await cluster.sessionRow(M, {
+      op: 'seed',
+      row: {
+        sessionId,
+        machineId,
+        status: 'live',
+        agentState: {
+          phase: 'needs_user',
+          since: '2026-12-01T00:00:00.000Z',
+          nativeSubagentCount: 0,
+          need: { kind: 'question', summary: 'Which colour?' },
+        },
+      },
+    })
+    await cluster.session(M, {
+      op: 'conversation',
+      sessionId,
+      action: 'append',
+      items: conversation(sessionId),
+    })
 
-    // (2) Both api processes ask at once: both are answered, each by its own query.
-    const [fromA, fromB] = await Promise.all([read(0), read(1)])
-    expect(fromA).toEqual(machinePage(sessionId) as never)
-    expect(fromB).toEqual(machinePage(sessionId) as never)
-    expect(transcriptAsks(machine.asked, sessionId)).toBe(2)
-
-    // (6) Another member's session: the admin who asks is refused, and no query is sent.
+    // Another member's session: the admin who asks is refused.
     const other = await cluster.addMember(M, { role: 'member', name: 'other' })
     const privateId = `sess-transcript-${mintDeviceId('tp_').slice(3, 15)}`
     await cluster.sessionRow(M, {
@@ -174,33 +244,27 @@ test.each([
       row: { sessionId: privateId, machineId, status: 'live', ownerUserId: other.memberId },
     })
     for (const index of [0, 1]) {
-      await expect(read(index, privateId)).rejects.toThrow('NOT_FOUND')
+      await expect(
+        cluster.client(index).sessions.transcriptRead.query({
+          sessionId: privateId,
+          direction: 'before',
+          limit: 50,
+        }),
+      ).rejects.toThrow('NOT_FOUND')
     }
-    await delay(100)
-    expect(transcriptAsks(machine.asked, privateId)).toBe(0)
 
-    // (4) M is killed while a read waits on the machine: the asker has its answer within the
-    // query's timeout, the server's fallback page and not the machine's.
-    machine.holding = true
-    const asked = transcriptAsks(machine.asked, sessionId)
-    const started = Date.now()
-    const waiting = read(0)
-    await until(() => transcriptAsks(machine.asked, sessionId) > asked, 'the read reached M')
-    await cluster.kill(M)
-    const ended = await waiting
-    expect(Date.now() - started).toBeLessThan(TRANSCRIPT_TIMEOUT_MS + 2_000)
-    expect(ended.items).not.toEqual(machinePage(sessionId).items as never)
+    // Linked.
+    await everyReaderAnswers(cluster, sessionId, 'linked')
+    // Off: the daemon's link is gone.
+    socket.close()
+    await until(async () => (await linkRow(cluster, 0, machineId)) === null, 'the link is gone')
+    await everyReaderAnswers(cluster, sessionId, 'off')
+    // Revoked.
+    await cluster.client(0).machines.revoke.mutate({ id: machineId })
+    await everyReaderAnswers(cluster, sessionId, 'revoked')
 
-    // M is back and the daemon linked again: the next read is the machine's.
-    await cluster.start(M)
-    ;({ machine } = await linkTo(cluster, daemon))
-    await until(async () => (await linkRow(cluster, 0, machineId)) !== null, 'the link row again')
-    let next: Awaited<ReturnType<typeof read>> | undefined
-    await until(async () => {
-      next = await read(0)
-      return next.items.length > 0
-    }, 'a read after the restart is answered by the machine')
-    expect(next).toEqual(machinePage(sessionId) as never)
+    // No reader asked the machine for any part of a conversation.
+    expect(asked.filter((kind) => kind.startsWith('transcript.'))).toEqual([])
   } finally {
     await cluster.close()
   }

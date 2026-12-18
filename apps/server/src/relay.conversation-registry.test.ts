@@ -8,6 +8,7 @@ import type { ServerMessage } from '@podium/protocol'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './live/relay'
+import { transcriptContext } from './modules/sessions/context-reads'
 import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportFoundConversations } from './test-support/machine-reports'
@@ -114,17 +115,17 @@ describe('SessionRegistry conversation registry', () => {
     expect(again?.podiumId).toBe(parent?.podiumId)
   })
 
-  it('the transcript read carries the recorded segment path as pathHint', async () => {
+  it('the transcript context query carries the recorded segment path as pathHint', async () => {
     const registry = await makeRegistry()
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => {
-      if (m.type !== 'machineQuery' || m.kind !== 'transcript.read') return
+      if (m.type !== 'machineQuery' || m.kind !== 'transcript.context') return
       daemon.push(m.request)
       void registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
         type: 'machineQueryAnswer',
         id: m.id,
-        ok: true,
-        answer: { items: [], hasMore: false },
+        ok: false,
+        reason: 'unknown-kind',
       })
     })
     const { sessionId } = await registry.live.sessions.createSession({
@@ -143,9 +144,10 @@ describe('SessionRegistry conversation registry', () => {
       ],
       diagnostics: [],
     })
-    await registry.services.transcripts.read(
-      { sessionId, direction: 'before', limit: 10 },
-      { kind: 'user', id: firstAdminMemberId() },
+    await transcriptContext(
+      registry.services.machineQueries,
+      sessionId,
+      registry.sessionStore.hostMachine!.id,
     )
     const read = daemon[0] as { pathHint?: string; cwd: string }
     expect(read.cwd).toBe('/moved/to') // restamped cwd still sent (fallback input)

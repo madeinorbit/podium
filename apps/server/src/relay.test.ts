@@ -3262,7 +3262,7 @@ describe('structured transcript channel', () => {
     const client = sink()
     const clientId = attachTestClient(reg.clientGateway, client.send)
     // Empty cache → subscribe sends no replay delta (NOT a snapshot/reset — the
-    // client loads its history off disk via transcriptRead, not the stream).
+    // client loads its history from the store via transcriptRead, not the stream).
     await reg.clientGateway.routeClientFrame(clientId, { type: 'transcriptSubscribe', sessionId })
     expect(client.sent.filter((m) => m.type === 'transcriptDelta')).toEqual([])
 
@@ -3457,104 +3457,6 @@ describe('structured transcript channel', () => {
       source: 'osc',
     })
     expect(client.sent.filter((m) => ['sessionTitleChanged'].includes(m.type))).toEqual([])
-  })
-})
-
-/** The `transcript.read` query the server sent the daemon, once it has. */
-const transcriptQuery = (daemon: ControlMessage[]) =>
-  daemon.find(
-    (m): m is Extract<ControlMessage, { type: 'machineQuery' }> =>
-      m.type === 'machineQuery' && m.kind === 'transcript.read',
-  )
-
-describe('the transcript read (disk read via the daemon — no cache short-circuit)', () => {
-  it('a LIVE session with an EMPTY cache still round-trips to the daemon (the bug fix)', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    // A live, bound session whose recent-delta cache is empty (e.g. right after a
-    // server restart). The OLD code short-circuited and returned [] without ever
-    // asking the daemon — the core bug. The new code MUST round-trip to disk.
-    const { sessionId } = await reg.live.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/w',
-    })
-    await runStarted(reg, sessionId)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-
-    const p = reg.services.transcripts.read(
-      { sessionId, direction: 'before', limit: 50 },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    await expect.poll(() => transcriptQuery(daemon) !== undefined).toBe(true)
-    const query = transcriptQuery(daemon)
-    if (!query) throw new Error('transcript.read not sent — short-circuit regression')
-    expect(query.request).toMatchObject({ direction: 'before', limit: 50, sessionId })
-
-    const items = [{ id: 'd1', role: 'user' as const, text: 'from disk', cursor: 'c1' }]
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'machineQueryAnswer',
-      id: query.id,
-      ok: true,
-      answer: { items, head: 'c1', tail: 'c1', hasMore: true },
-    })
-    await expect(p).resolves.toEqual({ items, head: 'c1', tail: 'c1', hasMore: true })
-  })
-
-  it('passes anchor/direction/limit + agentKind/cwd/resume through to the daemon query', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    const { sessionId } = await reg.live.issueSessionLifecycle.resumeSession({
-      agentKind: 'codex',
-      cwd: '/repo',
-      resume: { kind: 'codex-rollout', value: '/r/rollout.jsonl' },
-      conversationId: 'conv-1',
-    })
-    await runStarted(reg, sessionId)
-
-    const p = reg.services.transcripts.read(
-      {
-        sessionId,
-        anchor: 'c42',
-        direction: 'after',
-        limit: 200,
-      },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    await expect.poll(() => transcriptQuery(daemon) !== undefined).toBe(true)
-    const query = transcriptQuery(daemon)
-    if (!query) throw new Error('transcript.read not sent')
-    // The session's address is the server's, from its row (the kind's server fields).
-    expect(query.request).toMatchObject({
-      agentKind: 'codex',
-      cwd: '/repo',
-      resume: { kind: 'codex-rollout', value: '/r/rollout.jsonl' },
-      anchor: 'c42',
-      direction: 'after',
-      limit: 200,
-    })
-
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'machineQueryAnswer',
-      id: query.id,
-      ok: true,
-      answer: { items: [], hasMore: false },
-    })
-    await expect(p).resolves.toEqual({ items: [], hasMore: false })
-  })
-
-  it('resolves an empty page for an unknown session (no daemon round-trip)', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    await expect(
-      reg.services.transcripts.read(
-        { sessionId: asSessionId('nope'), direction: 'before', limit: 10 },
-        { kind: 'user', id: firstAdminMemberId() },
-      ),
-    ).resolves.toEqual({ items: [], hasMore: false })
-    expect(transcriptQuery(daemon)).toBeUndefined()
   })
 })
 

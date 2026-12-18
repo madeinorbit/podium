@@ -277,7 +277,7 @@ describe('appRouter', () => {
     expect(await call.sessions.list()).toHaveLength(0)
   })
 
-  it('sessions.transcriptRead asks the machine its transcript.read query (round-trip)', async () => {
+  it('sessions.transcriptRead pages the stored items and asks the machine nothing', async () => {
     const daemon: import('@podium/protocol/daemon').ControlMessage[] = []
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const read = vi.spyOn(registry.services.transcripts, 'read')
@@ -291,24 +291,25 @@ describe('appRouter', () => {
       principal: TEST_PRINCIPAL,
     })
     const { sessionId } = await call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
-    const p = call.sessions.transcriptRead({ sessionId, direction: 'before', limit: 100 })
-    const asked = () =>
-      daemon.find(
-        (m): m is Extract<typeof m, { type: 'machineQuery' }> =>
-          m.type === 'machineQuery' && m.kind === 'transcript.read',
-      )
-    await vi.waitFor(() => expect(asked()).toBeDefined())
-    registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-      type: 'machineQueryAnswer',
-      id: asked()!.id,
-      ok: true,
-      answer: { items: [], hasMore: false },
+    const item = { id: 'stored-1', role: 'assistant' as const, text: 'stored' }
+    await registry.sessionStore.chatItems.append(sessionId, [item])
+    await expect(
+      call.sessions.transcriptRead({ sessionId, direction: 'before', limit: 100 }),
+    ).resolves.toEqual({
+      items: [item],
+      head: 's:1',
+      tail: 's:1',
+      hasMore: false,
+      rev: 1,
+      historyState: null,
     })
-    await expect(p).resolves.toEqual({ items: [], hasMore: false })
     expect(read).toHaveBeenCalledWith(
       { sessionId, direction: 'before', limit: 100 },
       { kind: 'user', id: expect.any(String) },
     )
+    expect(
+      daemon.filter((m) => m.type === 'machineQuery' && m.kind.startsWith('transcript.')),
+    ).toEqual([])
   })
 
   it('the old sessions.transcript / transcriptPage procedures are gone', () => {

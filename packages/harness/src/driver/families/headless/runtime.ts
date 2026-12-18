@@ -228,7 +228,7 @@ export interface HeadlessDriverHost {
     invocation?: Pick<HarnessObserveInput, 'harnessContext' | 'startedAtMs'>,
   ): void
   /** A cursor-anchored harness-transcript slice, via the same source layer the
-   *  `transcriptRead` frame uses. Must refuse foreign history cursors with a
+   *  daemon's transcript reads use. Must refuse foreign history cursors with a
    *  `DriverRefusalError` (`invalid_value`), exactly as the terminal host does. */
   readHistory(
     session: HeadlessHistorySession,

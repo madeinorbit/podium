@@ -1,4 +1,4 @@
-import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, firstAdminMemberId } from '@podium/model'
 import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -12,10 +12,9 @@ import { openTestStore } from './test-support/open-test-store'
 // when the search flag is on (PDM-25).
 forceFeature('command-palette', true)
 
-// Lake-fallback transcript reads (docs/spec/search-v1.md §2.2): with the daemon
-// gone, the transcript read serves the window from the server's mirrored copy; with a
-// daemon answering normally, the daemon result wins unless only the lake can
-// provide a preserved predecessor chain. Every case runs on both lake backends
+// The lake's mirror of a session's native file (docs/spec/search-v1.md §2.2), and its search
+// index. The conversation read no longer reads the lake (POD-9056: the item store answers it);
+// POD-8478 retires the lake. Every case runs on both lake backends
 // (local disk and in-memory object-store semantics; POD-6963 design 2.3), and
 // fixtures write their lake bytes through the parted lake, never at a path.
 
@@ -42,14 +41,12 @@ const LAKE_LINES = [
 ].join('\n')
 
 /**
- * The daemon's side of the two transcript queries (POD-8163): `transcript.read` answers
- * `read(request)`, `transcript.mirror-read` answers `mirror(request)`; any other kind, and a
- * kind without an answer here, is `unknown-kind`.
+ * The daemon's side of the mirror query (POD-8163): `transcript.mirror-read` answers
+ * `mirror(request)`; any other kind is `unknown-kind`.
  */
 function answering(
   registry: SessionRegistry,
   answer: {
-    read?: (request: { sessionId: string }) => unknown
     mirror?: (request: { offset: number; maxBytes: number }) => unknown
   },
   asked: ControlMessage[] = [],
@@ -58,11 +55,9 @@ function answering(
     asked.push(message)
     if (message.type !== 'machineQuery') return
     const reply =
-      message.kind === 'transcript.read'
-        ? answer.read?.(message.request as { sessionId: string })
-        : message.kind === 'transcript.mirror-read'
-          ? answer.mirror?.(message.request as { offset: number; maxBytes: number })
-          : undefined
+      message.kind === 'transcript.mirror-read'
+        ? answer.mirror?.(message.request as { offset: number; maxBytes: number })
+        : undefined
     void registry.gateway.routeDaemonFrame(
       'm1',
       reply === undefined
@@ -74,7 +69,7 @@ function answering(
 
 describe.each(
   LAKE_BACKENDS,
-)('SessionRegistry lake-fallback transcript reads on the $name lake', (backendKind) => {
+)('SessionRegistry transcript lake mirror on the $name lake', (backendKind) => {
   const cleanups: (() => Promise<void>)[] = []
   afterEach(async () => {
     for (const fn of cleanups.splice(0)) await fn()
@@ -138,141 +133,6 @@ describe.each(
     )
     return sessionId
   }
-
-  it('serves the window from the lake when the machine is detached', async () => {
-    const { lake, store, registry } = await setup()
-    const sessionId = await seedMirroredSession(registry, store, lake, 'native-lake', LAKE_LINES)
-    registry.gateway.detachDaemon('m1')
-
-    const res = await registry.services.transcripts.read(
-      { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    expect(res.items.map((i) => i.text)).toEqual([
-      'where does the flux capacitor live?',
-      'The flux capacitor lives in engine.ts',
-    ])
-    expect(res.items.map((i) => i.role)).toEqual(['user', 'assistant'])
-  })
-
-  it('serves the lake when the daemon answers empty (native file pruned)', async () => {
-    const { lake, store, registry } = await setup()
-    const sessionId = await seedMirroredSession(registry, store, lake, 'native-pruned', LAKE_LINES)
-    // Re-attach a daemon that answers every transcript.read with zero items — the
-    // native file is gone from its disk.
-    await registry.gateway.attachDaemon(
-      'm1',
-      answering(registry, { read: () => ({ items: [], hasMore: false }) }),
-      [CAP_MACHINE_QUERIES_V1],
-    )
-
-    const res = await registry.services.transcripts.read(
-      { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    expect(res.items.map((i) => i.text)).toEqual([
-      'where does the flux capacitor live?',
-      'The flux capacitor lives in engine.ts',
-    ])
-  })
-
-  it('prefers a normally-answering daemon: the lake is not consulted', async () => {
-    const { lake, store, registry } = await setup()
-    // Lake content DIFFERS from the daemon answer, so serving it would be visible.
-    const lakeOnly = JSON.stringify({
-      type: 'user',
-      uuid: 'u-stale',
-      timestamp: '2026-06-01T10:00:00.000Z',
-      message: { role: 'user', content: 'STALE LAKE COPY — must not be served' },
-    })
-    const sessionId = await seedMirroredSession(registry, store, lake, 'native-live', lakeOnly)
-    registry.gateway.detachDaemon('m1')
-    await registry.gateway.attachDaemon(
-      'm1',
-      answering(registry, {
-        read: () => ({
-          items: [{ id: 'live-1', role: 'user', text: 'fresh from the daemon' }],
-          hasMore: false,
-        }),
-      }),
-      [CAP_MACHINE_QUERIES_V1],
-    )
-
-    const res = await registry.services.transcripts.read(
-      { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    expect(res.items.map((i) => i.text)).toEqual(['fresh from the daemon'])
-  })
-
-  it('reads retired and current file incarnations as one transcript chain', async () => {
-    const { lake, store, registry } = await setup()
-    const nativeId = 'native-reused'
-    const predecessor = `${JSON.stringify({
-      type: 'user',
-      uuid: 'u-predecessor',
-      timestamp: '2026-07-01T09:00:00.000Z',
-      message: { role: 'user', content: 'history from the original inode' },
-    })}\n`
-    const current = `${JSON.stringify({
-      type: 'assistant',
-      uuid: 'a-current',
-      timestamp: '2026-07-01T10:00:00.000Z',
-      message: {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'reply from replacement inode' }],
-      },
-    })}\n`
-    // The predecessor's bytes stay under sequence 1; the replacement file's
-    // bytes start sequence 2 once the rotation has made it active.
-    const sessionId = await seedMirroredSession(registry, store, lake, nativeId, predecessor)
-    await store.conversations.mirror.startIncarnation(
-      asMachineId('m1'),
-      nativeId,
-      { device: '7', inode: '8961297' },
-      '2026-07-01T09:00:00Z',
-    )
-    await store.conversations.mirror.rotateIncarnation(
-      asMachineId('m1'),
-      nativeId,
-      { sequence: 1, device: '7', inode: '8961297' },
-      { device: '7', inode: '7115245' },
-      Buffer.byteLength(predecessor),
-      '2026-07-01T10:00:00Z',
-    )
-    await lake.write(asMachineId('m1'), nativeId, current, 2)
-    await store.conversations.mirror.setMirrorCursor(
-      asMachineId('m1'),
-      nativeId,
-      0,
-      Buffer.byteLength(current),
-      '2026-07-01T10:00:01Z',
-    )
-    registry.gateway.detachDaemon('m1')
-    // Even with an online daemon returning the replacement file, the lake owns
-    // this read because it is the only source that can page across predecessors.
-    await registry.gateway.attachDaemon(
-      'm1',
-      answering(registry, {
-        read: () => ({
-          items: [
-            { id: 'daemon-current', role: 'assistant', text: 'daemon only saw the replacement' },
-          ],
-          hasMore: false,
-        }),
-      }),
-      [CAP_MACHINE_QUERIES_V1],
-    )
-
-    const res = await registry.services.transcripts.read(
-      { sessionId: asSessionId(sessionId), direction: 'before', limit: 10 },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    expect(res.items.map((item) => item.text)).toEqual([
-      'history from the original inode',
-      'reply from replacement inode',
-    ])
-  })
 
   it('carries daemon file identity through the server mirror boundary', async () => {
     const { lake, store, registry } = await setup()
@@ -370,51 +230,5 @@ describe.each(
       ).toEqual(['where does the flux capacitor live?', 'The flux capacitor lives in engine.ts'])
     })
     expect(await store.conversations.transcriptIndex.segmentsToIndex(asMachineId('m1'))).toEqual([])
-  })
-
-  it('resolves empty when detached and nothing was mirrored (cursor at 0)', async () => {
-    const { registry } = await setup()
-    await registry.gateway.attachDaemon('m1', () => {})
-    const { sessionId } = await registry.live.issueSessionLifecycle.resumeSession({
-      agentKind: 'claude-code',
-      cwd: '/w',
-      resume: { kind: 'claude-session', value: 'native-unmirrored' },
-      conversationId: 'native-unmirrored',
-      machineId: asMachineId('m1'),
-    })
-    registry.gateway.detachDaemon('m1')
-
-    const res = await registry.services.transcripts.read(
-      { sessionId, direction: 'before', limit: 10 },
-      { kind: 'user', id: firstAdminMemberId() },
-    )
-    expect(res).toEqual({ items: [], hasMore: false, offline: { machineName: 'Archive fixture' } })
-  })
-
-  it('fails closed before daemon or lake access for another user', async () => {
-    const { registry } = await setup()
-    const sent: ControlMessage[] = []
-    await registry.gateway.attachDaemon('m1', answering(registry, {}, sent), [
-      CAP_MACHINE_QUERIES_V1,
-    ])
-    // The session is the machine custodian's own: a claude-code run for anyone
-    // else on m1 is refused at spawn (design §2.4, §2.5; 26568b8f5f), so the
-    // OTHER person here is the reader.
-    const { sessionId } = await registry.live.sessions.createSession({
-      ownerUserId: firstAdminMemberId(),
-      agentKind: 'claude-code',
-      cwd: '/private',
-    })
-    const result = await registry.services.transcripts.read(
-      { sessionId, direction: 'before', limit: 10 },
-      { kind: 'user', id: asUserId('usr_transcript_reader') },
-    )
-    expect(result).toEqual({ items: [], hasMore: false })
-    // No transcript query went to the machine.
-    expect(
-      sent.filter(
-        (message) => message.type === 'machineQuery' && message.kind.startsWith('transcript'),
-      ),
-    ).toEqual([])
   })
 })

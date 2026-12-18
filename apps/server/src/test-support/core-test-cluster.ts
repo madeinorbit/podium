@@ -288,6 +288,28 @@ export type CoreSessionOp =
    * pass's ids, or `all` when the feed lost track (POD-7944).
    */
   | { op: 'localRefreshTold' }
+  /**
+   * The conversation's server-side readers in this process (POD-9056): `append` stores items
+   * in `chat_items` as a machine's report does; `tail` is the credential switch's hand-off
+   * tail; `questionStored` is the synthesis that runs once a question item is stored; `answer`
+   * is a typed answer's delivery (its options, then the menu).
+   */
+  | {
+      op: 'conversation'
+      sessionId: string
+      action: 'append'
+      items: readonly {
+        id: string
+        cursor?: string
+        role: string
+        text: string
+        toolName?: string
+        toolInputJson?: string
+      }[]
+    }
+  | { op: 'conversation'; sessionId: string; action: 'tail'; limit: number }
+  | { op: 'conversation'; sessionId: string; action: 'questionStored' }
+  | { op: 'conversation'; sessionId: string; action: 'answer'; answer: string }
   /** The session's tool token in clear text, made in this process on first use (POD-7776). */
   | { op: 'toolToken'; sessionId: string }
   /** The session this process resolves a tool token to, as its `/mcp` route does, or null. */

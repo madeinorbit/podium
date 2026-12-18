@@ -131,7 +131,7 @@ export class ChatViewModel {
    */
   @lazy get historyCopying(): boolean {
     const session = this.session
-    if (!session || session.historyState) return false
+    if (!session?.machineId || session.historyState) return false
     const machine = here(this.conversation.pool.model('machine', session.machineId))
     return machine !== undefined && !machine.revokedAt
   }

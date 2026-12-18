@@ -407,8 +407,8 @@ export interface ApiServiceMembers {
   readonly memoryPrompt: MemoryPrompt
   readonly memory: MemoryService
   /**
-   * A session's transcript (POD-8163): from its machine by the `transcript.read` query, else
-   * from the lake. The chat view, the read toolkit, the answers and the credential switch.
+   * A session's conversation for a person (POD-8163, POD-9056): pages of the store's items,
+   * never the machine. The chat view and the read toolkit.
    */
   readonly transcripts: SessionTranscripts
   /** `sessions.read` and `sessions.recap`: another reader's window and recap of a transcript. */

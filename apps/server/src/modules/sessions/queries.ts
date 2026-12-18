@@ -113,8 +113,8 @@ export const SESSION_QUERIES = {
         await filterAsync(input.sessionIds, (sessionId) => s.privateAccess.ownsSession(sessionId)),
       ),
   ),
-  /** Authorized chat window: the session's machine answers the `transcript.read` query,
-   * the lake a predecessor chain or an offline machine (POD-8163). Paging cursors are opaque. */
+  /** Authorized chat window: a page of the session's stored items, whatever state its machine
+   * is in (POD-9056). Paging anchors are opaque. */
   transcriptRead: q(
     z.object({
       sessionId: SessionIdField,
