@@ -44,7 +44,7 @@ import type { ApiServices } from '../../api-services'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { type MessageRow, SessionStore } from '../../store'
 import type { WorkspaceQueries } from '../../store/executor/sync-drizzle'
-import { tablePlan, WorkspacePackageStatements } from '../../store/workspace-package'
+import { PACKAGE_PAGE, tablePlan, WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
 import {
   clonePgTestDatabase,
@@ -290,6 +290,52 @@ describe('workspace package round trip', () => {
     // Different content, so equal digests above are each workspace's own.
     const digests = (m: PackageManifest) => m.tables.map((t) => t.digest).join()
     expect(digests(againOne.manifest)).not.toBe(digests(againTwo.manifest))
+  })
+
+  // POD-9044: the page read an int key as text and ordered by that text (1, 10, 100, …) while it
+  // sought on the number, so a table longer than one page carried rows twice and lost one.
+  it('carries a table of auto-numbered rows longer than a page once each, in number order', async () => {
+    const ws = asWorkspaceId('ws_src')
+    const source = await filledSource(engine, ws)
+    const total = PACKAGE_PAGE * 2 + 37
+    const payload = engine === 'pg' ? sql`CAST('{}' AS json)` : sql`'{}'`
+    const run = storeSql(source.store, engine)
+    await run.transaction(async () => {
+      await run.run(sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${total})
+        INSERT INTO podium_events (workspace_id, ts, kind, subject, payload)
+        SELECT ${ws}, '2026-12-01T00:00:00.000Z', 'test.page', 'subject', ${payload} FROM n`)
+      await run.run(sql`DELETE FROM sync_capture`)
+    })
+    const [held] = await run.all<{ n: number | string }>(countRows('podium_events', ws))
+    expect(Number(held?.n)).toBeGreaterThan(total)
+
+    const exported = await exportOf(source.store, ws, source.files)
+    const entry = exported.manifest.tables.find((t) => t.name === 'podium_events')
+    expect(entry?.rows).toBe(Number(held?.n))
+    const ids: number[] = []
+    for (const part of exported.manifest.parts) {
+      if (part.kind !== 'rows') continue
+      for (const line of new TextDecoder().decode(exported.pkg.parts.get(part.index)).split('\n')) {
+        if (!line.startsWith('["r","podium_events"')) continue
+        ids.push(Number((JSON.parse(line) as [string, string, unknown[]])[2][0]))
+      }
+    }
+    expect(ids).toHaveLength(Number(held?.n))
+    expect(ids).toEqual([...ids].sort((a, b) => a - b))
+    expect(new Set(ids).size).toBe(ids.length)
+
+    const target = await openStore(engine, 'ws_boot')
+    await importPackage({
+      database: target.database,
+      reader: exported.pkg,
+      files: new MemoryBlobStorage().forWorkspace(ws),
+      vaultKey: (await source.store.database.workspace(ws)).vault.exportDataKey(),
+      check: 'sizes',
+    })
+    const [landed] = await storeSql(target, engine).all<{ n: number | string }>(
+      countRows('podium_events', ws),
+    )
+    expect(Number(landed?.n)).toBe(Number(held?.n))
   })
 
   it('gives the import a feed of its own with an empty change log', async () => {
