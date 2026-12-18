@@ -41,11 +41,20 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
   // row that is not the anchor row) were WebKit findings. up-paging-normal: rows
   // that grow above the reader during a touch scroll moved it 31-151 px on the
   // controller hold; return-to-tail: a page landing at the top edge with the hold
-  // write moved it 815 px (POD-9025, POD-9097).
+  // write moved it 815 px (POD-9025, POD-9097). up-paging-log150 and
+  // up-paging-fast-composer are the paging cases POD-9097 fixed the WebKit hold on.
   {
     project: 'webkit-iphone',
     rows: 5000,
-    scenarios: ['send-while-up', 'width-change', 'font-swap', 'up-paging-normal', 'return-to-tail'],
+    scenarios: [
+      'send-while-up',
+      'width-change',
+      'font-swap',
+      'up-paging-normal',
+      'up-paging-log150',
+      'up-paging-fast-composer',
+      'return-to-tail',
+    ],
   },
 ]
 
