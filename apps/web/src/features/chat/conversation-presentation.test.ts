@@ -8,6 +8,7 @@ import type {
   TranscriptGraphSource,
   WebTranscriptGraphResult,
 } from './transcript-compute-client'
+import { rowIdentity } from './use-feed-arrivals'
 
 const worker = vi.hoisted(() => ({
   usesWorker: true,
@@ -421,4 +422,66 @@ it.each([
   expect(presentation.anchorRow(`turn:${moved.key}`)).toBe(moved.start)
   expect(presentation.turnFolds.byMember.get(presentation.search.activeRow!)?.key).toBe(moved.key)
   expect(presentation.openFoldAt(presentation.search.activeRow!)).toBeUndefined()
+})
+
+it('pages older history in above the window, then reveals prepared rows from the head', async () => {
+  worker.usesWorker = false
+  const cursor = (n: number) =>
+    Buffer.from(JSON.stringify(['file', n, `row-${n}`, 0])).toString('base64url')
+  const turn = (n: number): TranscriptItem[] => [
+    { id: `prompt-${n}`, role: 'user', text: `Request ${n}`, cursor: cursor(n * 2) },
+    {
+      id: `answer-${n}`,
+      role: 'assistant',
+      text: `Finished ${n}`,
+      answer: true,
+      cursor: cursor(n * 2 + 1),
+    },
+  ]
+  // The first page opens inside turn 9: its answer, without the prompt.
+  const first = [turn(9)[1]!, ...Array.from({ length: 10 }, (_, n) => turn(10 + n)).flat()]
+  let page = { items: first, head: first[0]!.cursor, hasMore: true }
+  const presentation = new ConversationPresentation()
+  const log = new TranscriptLog({
+    sessionId: asSessionId('prepared-history'),
+    source: { read: async () => page, subscribe: () => () => {} },
+    retainHistory: () => presentation.retainHistory,
+    retainFrom: () => presentation.retainFrom,
+    onChange: (change) => presentation.changed(change),
+  })
+  stops.push(() => {
+    presentation.dispose()
+    log.dispose()
+  })
+  presentation.bind(log)
+  await log.start()
+  presentation.setFollowTail(false)
+  const ids = (rows: readonly { row: Parameters<typeof rowIdentity>[0] }[]) =>
+    rows.map(({ row }) => rowIdentity(row))
+  // While older history exists, the turn cut by the log's edge stays out of
+  // the feed: revealing it would re-key its fold when its prompt arrives.
+  expect(presentation.historyFloor).toBe(1)
+  expect(presentation.renderStart).toBe(1)
+  expect(ids(presentation.renderRows(false, false))[0]).toBe('prompt-10')
+
+  // A fetched page waits above the window; the reader's rows do not move.
+  page = { items: [...turn(8), turn(9)[0]!], head: cursor(16), hasMore: false }
+  expect(await presentation.fetchOlder()).toBe(true)
+  expect(presentation.historyFloor).toBe(0)
+  expect(presentation.renderStart).toBe(4)
+  expect(ids(presentation.renderRows(false, false))[0]).toBe('prompt-10')
+
+  // The preparer works on the rows above the window and reveals from the head.
+  presentation.setPrepareFrom(0)
+  expect(ids(presentation.preparingRows)).toEqual(['prompt-8', 'answer-8', 'prompt-9', 'answer-9'])
+  presentation.revealTo(2)
+  expect(presentation.renderStart).toBe(2)
+  expect(ids(presentation.preparingRows)).toEqual(['prompt-8', 'answer-8'])
+  // A row id, not an index: a later page does not move what is being prepared.
+  expect(presentation.prepareFrom).toBe(0)
+
+  // Returning to the tail drops the preparation and the paged-in window.
+  presentation.setFollowTail(true)
+  expect(presentation.prepareFrom).toBeNull()
+  expect(presentation.preparingRows).toEqual([])
 })

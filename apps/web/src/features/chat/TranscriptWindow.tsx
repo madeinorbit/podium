@@ -50,7 +50,7 @@ function preloadFeedFonts(doc: Document) {
  * its other images load, so its shell gets the loaded height. A sized image
  * does not need that, and a lazy one far from the viewport never loads: it
  * held its row rich for the rest of the session (POD-9017). */
-const sizedImage = (image: HTMLImageElement) =>
+export const sizedImage = (image: HTMLImageElement) =>
   Boolean(image.closest('[data-transcript-sized]')) ||
   (image.hasAttribute('width') && image.hasAttribute('height'))
 /** Natural sizes of images that loaded in a transcript, by URL. An unsized
@@ -60,14 +60,14 @@ const sizedImage = (image: HTMLImageElement) =>
  * box in the frame it mounts. Bounded: the oldest entries go first. */
 const naturalSizes = new Map<string, readonly [number, number]>()
 const NATURAL_SIZES_CAP = 2_000
-function rememberNaturalSize(target: EventTarget | null) {
+export function rememberNaturalSize(target: EventTarget | null) {
   if (!(target instanceof HTMLImageElement) || !target.naturalWidth || !target.naturalHeight) return
   naturalSizes.delete(target.src)
   naturalSizes.set(target.src, [target.naturalWidth, target.naturalHeight])
   if (naturalSizes.size > NATURAL_SIZES_CAP)
     naturalSizes.delete(naturalSizes.keys().next().value as string)
 }
-function reserveImageBoxes(row: HTMLElement) {
+export function reserveImageBoxes(row: HTMLElement) {
   for (const image of row.querySelectorAll('img')) {
     if (image.complete || sizedImage(image)) continue
     const size = naturalSizes.get(image.src)
@@ -151,8 +151,32 @@ const geometries = new WeakMap<Element, TranscriptGeometry>()
 export function transcriptGeometry(scroller: Element | null | undefined) {
   return scroller ? geometries.get(scroller) : undefined
 }
-interface TranscriptWindow {
+/** A row rendered and measured off-screen before it enters the feed (POD-9018). */
+export interface PreparedRow {
+  height: number
+  text: string
+  geometryKey: string | undefined
+  generation: number
+  /** The row holds an operator prompt (the shelf's lookup). */
+  operator: boolean
+}
+const OPERATOR_PROMPT = '[data-operator-prompt="true"]'
+const PREPARED_CAP = 600
+/** The style of a row's own box, shared by the off-screen preparation. */
+export const TRANSCRIPT_ROW_STYLE = {
+  flexShrink: 0,
+  display: 'flow-root',
+  position: 'relative',
+  minWidth: 0,
+} as const
+export interface TranscriptWindow {
   register: (key: string, entry: Entry) => () => void
+  /** Measure a row rendered off-screen under `key`. It then enters the feed
+   *  as a shell of this height, with no rich mount, unless it lands in the
+   *  buffer around the viewport. */
+  prepare: (key: string, node: HTMLElement, geometryKey: string | undefined) => void
+  /** The still valid off-screen measurement of a row, if any. */
+  prepared: (key: string, geometryKey: string | undefined) => PreparedRow | undefined
   measure: (entry: Entry) => void
   refresh: () => void
   schedule: () => void
@@ -189,6 +213,28 @@ export function useTranscriptWindow(
   const positions = useRef(new Map<string, number>())
   const starts = useRef(new Float64Array(1))
   const validTo = useRef(0)
+  const preparedRows = useRef(new Map<string, PreparedRow>())
+  const prepare = useCallback((key: string, node: HTMLElement, geometryKey: string | undefined) => {
+    const rows = preparedRows.current
+    rows.delete(key)
+    rows.set(key, {
+      height: measuredHeight(node as HTMLDivElement),
+      text: node.innerText ?? node.textContent ?? '',
+      geometryKey,
+      generation: generation.current,
+      operator: Boolean(node.querySelector(OPERATOR_PROMPT)),
+    })
+    if (rows.size > PREPARED_CAP) rows.delete(rows.keys().next().value as string)
+  }, [])
+  const prepared = useCallback((key: string, geometryKey: string | undefined) => {
+    const row = preparedRows.current.get(key)
+    if (!row) return undefined
+    if (row.generation !== generation.current) {
+      preparedRows.current.delete(key)
+      return undefined
+    }
+    return row.geometryKey === geometryKey ? row : undefined
+  }, [])
   const changed = useCallback((key: string) => {
     const at = positions.current.get(key)
     if (at !== undefined && at < validTo.current) validTo.current = at
@@ -200,7 +246,9 @@ export function useTranscriptWindow(
       changed(key)
       owners.current.set(key, [...(owners.current.get(key) ?? []), entry])
       entries.current.set(key, entry)
-      mounted.current.add(key)
+      // A prepared row enters as a shell: it is not in the mounted buffer.
+      if (entry.mounted) mounted.current.add(key)
+      preparedRows.current.delete(key)
       return () => {
         changed(key)
         const rest = (owners.current.get(key) ?? []).filter((owner) => owner !== entry)
@@ -613,8 +661,8 @@ export function useTranscriptWindow(
     }
   }, [scrollRef, read])
   return useMemo(
-    () => ({ register, measure, refresh, schedule, remeasure, beginFind }),
-    [register, measure, refresh, schedule, remeasure, beginFind],
+    () => ({ register, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
+    [register, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
   )
 }
 
@@ -635,10 +683,19 @@ export function TranscriptWindowRow({
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
   const proxy = useRef<HTMLDivElement | null>(null)
-  const [mounted, setMounted] = useState(true)
+  // A row measured off-screen enters as a shell of its known height: older
+  // history then costs no rich mount and no measure in its commit (POD-9018).
+  const initial = useRef<PreparedRow | undefined | null>(null)
+  if (initial.current === null) {
+    const prepared = windowing.prepared(rowKey, geometryKey)
+    // A zero-height row (a folded member) renders nothing: mount it as is.
+    initial.current = prepared && prepared.height > 0 ? prepared : undefined
+  }
+  const shell = initial.current
+  const [mounted, setMounted] = useState(shell === undefined)
   const [finding, setFinding] = useState(false)
   const entry = useRef<Entry | null>(null)
-  const wasMounted = useRef(true)
+  const wasMounted = useRef(shell === undefined)
   const remounted = useRef(false)
   const previousGeometryKey = useRef(geometryKey)
   if (mounted && !wasMounted.current) remounted.current = true
@@ -648,19 +705,21 @@ export function TranscriptWindowRow({
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: the effect below keeps the index current; a new index must not re-register the row
   useLayoutEffect(() => {
+    // Only the first registration can be a prepared shell.
+    const first = entry.current === null ? shell : undefined
     const value: Entry = {
       key: rowKey,
       index,
       node: ref.current!,
-      mounted: true,
-      height: 0,
+      mounted: first === undefined,
+      height: first?.height ?? 0,
       generation: 0,
-      text: '',
+      text: first?.text ?? '',
       publish,
       finding: false,
       nativeProxy: false,
       revealing: false,
-      operator: Boolean(ref.current!.querySelector('[data-operator-prompt="true"]')),
+      operator: first?.operator ?? Boolean(ref.current!.querySelector(OPERATOR_PROMPT)),
     }
     entry.current = value
     return windowing.register(rowKey, value)
@@ -783,11 +842,8 @@ export function TranscriptWindowRow({
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}
       style={{
-        flexShrink: 0,
-        display: 'flow-root',
-        position: 'relative',
-        height: mounted ? undefined : entry.current?.height,
-        minWidth: 0,
+        ...TRANSCRIPT_ROW_STYLE,
+        height: mounted ? undefined : (entry.current?.height ?? shell?.height),
       }}
     >
       {mounted && (typeof children === 'function' ? children(remounted.current) : children)}
@@ -806,7 +862,7 @@ export function TranscriptWindowRow({
             whiteSpace: 'pre-wrap',
           }}
         >
-          {entry.current?.text}
+          {entry.current?.text ?? shell?.text}
         </div>
       )}
       {!mounted && (
@@ -814,7 +870,7 @@ export function TranscriptWindowRow({
           data-pressable
           type="button"
           className="sr-only"
-          aria-label={entry.current?.text}
+          aria-label={entry.current?.text ?? shell?.text}
           onFocus={(event) => {
             const reverse =
               event.relatedTarget instanceof Node &&

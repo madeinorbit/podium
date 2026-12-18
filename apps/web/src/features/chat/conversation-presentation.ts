@@ -50,6 +50,13 @@ const EMPTY_SEARCH: TranscriptSearchState = {
 }
 const EMPTY_BLOCKS: ChatBlock[] = []
 const EMPTY_ROWS: ChatRow[] = []
+/** Paging reveals older history through a preparer (the web feed's
+ * HistoryReveal): it measures rows off-screen and enters them as shells.
+ * Without one (tests, other hosts) a page is revealed in one step. */
+export interface HistoryPreparer {
+  /** More history is wanted now: reveal a prepared batch, prepare one, or fetch. */
+  request(): void
+}
 const isUserPrompt = (row: ChatRow) =>
   row.kind === 'block' &&
   row.block.item.role === 'user' &&
@@ -135,6 +142,16 @@ export class ConversationPresentation {
   private disposed = false
   private deepened = false
   @observable accessor heldHead: string | null = null
+  /** Rows from this row to the render start are being prepared off-screen.
+   * A row id, so a prepended page does not move it. */
+  @observable accessor prepareHead: string | null = null
+  /** An explicit jump (search, deep link) widened the window past the floor. */
+  @observable accessor explicitReveal = false
+  /** Source version the latest accepted worker result was computed from. */
+  @observable accessor computedVersion = 0
+  /** Source version once the last older page was applied. */
+  @observable accessor olderVersion = 0
+  preparer: HistoryPreparer | undefined
 
   constructor(
     private readonly client = transcriptComputeClient(),
@@ -195,7 +212,37 @@ export class ConversationPresentation {
     const tail = Math.max(0, this.rowCount - this.renderCount)
     const held =
       !this.followTail && this.heldHead ? this.graph?.rowPosition(this.heldHead) : undefined
-    return held === undefined ? tail : Math.min(tail, held)
+    const start = held === undefined ? tail : Math.min(tail, held)
+    // Paging never shows the turn cut by the loaded edge: its line's key would
+    // change when its prompt arrives. An explicit jump may still reach it.
+    return this.explicitReveal ? start : Math.max(start, this.historyFloor)
+  }
+  /** While older history exists, the first loaded prompt: rows above it belong
+   * to a turn cut by the log's edge. 0 when everything is loaded, or when no
+   * prompt is loaded at all. */
+  @lazy get historyFloor(): number {
+    const log = this.log
+    if (!this.computeReady || !log?.hasMoreOlder || log.head === undefined) return 0
+    const ids = this.graph!.rowIds
+    for (let at = 0; at < ids.length; at++) {
+      const row = this.graph!.structuralRow(ids[at]!)
+      if (row && this.isPrompt(row)) return at
+    }
+    return 0
+  }
+  /** The prompt row at or before `index` (0 when there is none): a reveal
+   * starts there so it never splits a turn. */
+  turnStartAt(index: number): number {
+    const ids = this.graph?.rowIds
+    if (!ids) return 0
+    for (let at = Math.min(index, ids.length - 1); at > 0; at--) {
+      const row = this.graph!.structuralRow(ids[at]!)
+      if (row && this.isPrompt(row)) return at
+    }
+    return 0
+  }
+  isPromptRow(row: ChatRow): boolean {
+    return this.isPrompt(row)
   }
   /** Indexed boundary lookup also works for a search result outside the window. */
   turnBoundaryAt(index: number): number {
@@ -218,6 +265,22 @@ export class ConversationPresentation {
   @lazy({ equals: compareShallow }) get visibleRows(): ChatRow[] {
     if (!this.computeReady) return EMPTY_ROWS
     return this.graph!.rowIds.slice(this.renderStart).map((id) => this.graph!.structuralRow(id)!)
+  }
+  @lazy get prepareFrom(): number | null {
+    const id = this.prepareHead
+    return id === null ? null : (this.graph?.rowPosition(id) ?? null)
+  }
+  /** Rows being prepared above the window, in feed order. */
+  @lazy({ equals: compareShallow }) get preparingRows(): RenderableRow[] {
+    const from = this.prepareFrom
+    if (!this.computeReady || from === null || from >= this.renderStart) return []
+    return this.graph!.rowIds.slice(Math.max(0, from), this.renderStart).map(
+      (id) => this.renderedRow(this.graph!.structuralRow(id)!).value!,
+    )
+  }
+  /** The worker's markdown covers the last older page. */
+  @lazy get olderMarkdownReady(): boolean {
+    return this.computedVersion >= this.olderVersion
   }
   @lazy get retainHistory(): boolean {
     return !this.followTail || this.query.trim() !== ''
@@ -275,7 +338,9 @@ export class ConversationPresentation {
    * window. Retained history before that boundary owns no row companions. */
   @lazy({ equals: compareShallow }) private get foldRows(): RenderableRow[] {
     if (!this.computeReady) return []
-    const start = this.turnBoundaryAt(this.windowStart)
+    const from =
+      this.prepareFrom === null ? this.windowStart : Math.min(this.windowStart, this.prepareFrom)
+    const start = this.turnBoundaryAt(from)
     return this.graph!.rowIds.slice(start).map(
       (id) => this.renderedRow(this.graph!.structuralRow(id)!).value!,
     )
@@ -353,16 +418,38 @@ export class ConversationPresentation {
     this.cursor = (this.cursor + delta + total) % total
     this.refresh()
   }
+  /** An explicit jump: search, a deep link. It may reveal any loaded row. */
   @actionBound setRenderCount(value: number | ((count: number) => number)): void {
     this.renderCount = typeof value === 'function' ? value(this.renderCount) : value
+    this.explicitReveal = true
   }
   @actionBound setFollowTail(follow: boolean): void {
     if (follow === this.followTail) return
     this.heldHead = follow ? null : this.visibleRows[0] ? rowIdentity(this.visibleRows[0]) : null
     this.followTail = follow
-    if (follow) this.renderCount = RENDER_WINDOW
+    if (follow) {
+      this.renderCount = RENDER_WINDOW
+      this.explicitReveal = false
+      this.prepareHead = null
+    }
+  }
+  @actionBound setPrepareFrom(from: number | null): void {
+    this.prepareHead = from === null ? null : (this.graph?.rowIds[from] ?? null)
+  }
+  /** Reveal loaded rows down to `start`, a turn's first row. */
+  @actionBound revealTo(start: number): void {
+    if (start >= this.renderStart) return
+    const id = this.graph?.rowIds[start]
+    if (id === undefined) return
+    this.renderCount = this.rowCount - start
+    if (!this.followTail) this.heldHead = id
+    if (this.prepareFrom !== null && this.prepareFrom >= start) this.prepareHead = null
   }
   async loadOlder(): Promise<void> {
+    if (this.preparer) {
+      this.preparer.request()
+      return
+    }
     if (this.renderStart > 0) {
       this.setRenderCount((count) => count + RENDER_WINDOW)
       return
@@ -372,6 +459,28 @@ export class ConversationPresentation {
     const before = log.ids.length
     if (await log.loadOlder())
       this.setRenderCount((count) => count + Math.max(1, log.ids.length - before))
+  }
+  /** The log can page older items in now. */
+  get olderAvailable(): boolean {
+    const log = this.log
+    return !!log && !log.loadingOlder && log.hasMoreOlder && log.head !== undefined
+  }
+  /** Page older items in from the log without revealing them: the window
+   * keeps its head row, and the new rows wait above it to be prepared. */
+  async fetchOlder(): Promise<boolean> {
+    const log = this.log
+    if (!log || log.loadingOlder || !log.hasMoreOlder || log.head === undefined) return false
+    runInAction(() => {
+      // The count of revealed rows, so a prepend leaves the window where it is.
+      const head = this.graph?.rowIds[this.renderStart]
+      this.renderCount = Math.max(1, this.rowCount - this.renderStart)
+      if (!this.followTail && head !== undefined) this.heldHead = head
+    })
+    const loaded = await log.loadOlder()
+    runInAction(() => {
+      this.olderVersion = this.source?.version ?? 0
+    })
+    return loaded
   }
   private async ensureSearchDepth(): Promise<void> {
     if (this.deepened || !this.log) return
@@ -404,10 +513,12 @@ export class ConversationPresentation {
     const request = new AbortController()
     this.request = request
     const source = this.source
+    const version = source.version
     const accept = (result: WebTranscriptGraphResult) => {
       if (this.disposed || request.signal.aborted || this.request !== request) return
       runInAction(() => {
         this.result = result
+        if (version > this.computedVersion) this.computedVersion = version
         this.log?.markRendered()
       })
     }

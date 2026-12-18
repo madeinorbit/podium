@@ -54,6 +54,8 @@ import {
 } from './ChatBlockView'
 import { ItemAttachments } from './ChatUploadThumb'
 import type { PendingItem } from './chat'
+import { ConversationPresentation } from './conversation-presentation'
+import { HistoryReveal, type PrepItem } from './history-reveal'
 import type { OpenChatImage } from './ImageLightbox'
 import { IssueOutcomeCard } from './IssueOutcomeCard'
 import { MetaGlyph } from './MetaGlyph'
@@ -73,6 +75,7 @@ import {
   isProcessRow,
   NO_FOLDS,
   TurnFoldState,
+  type TurnFolds,
   turnFolds,
 } from './turn-fold'
 import { PresentedTurn } from './turn-line-model'
@@ -723,13 +726,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   // use-feed-arrivals. Identity is per row and index-free, so paging older
   // messages in above does not read as the whole feed arriving at once.
   const windowKeys = useMemo(
-    () =>
-      feedRows.map(({ row }) => {
-        const fold = folds.byStart.get(rowIdentity(row))
-        return fold && !(row.kind === 'tools' && row.blocks[0]?.item.role === 'user')
-          ? `turn:${fold.key}`
-          : rowIdentity(row)
-      }),
+    () => feedRows.map(({ row }) => windowKeyOf(row, folds)),
     [feedRows, folds],
   )
   const sourceKeys = useMemo(() => feedRows.map(({ row }) => rowIdentity(row)), [feedRows])
@@ -760,6 +757,56 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     foldState.prime()
   }, [folds, foldState])
   const narrowActions = useNarrowMessageActions(windowScroller)
+  /** A row's element, from its place in `list`: the feed, or the rows being
+   *  prepared above it (POD-9018). */
+  const feedRow = (
+    list: readonly RenderableRow[],
+    pos: number,
+    marks: ReadonlyMap<number, string>,
+    rowFolds: TurnFolds,
+    shape: ReturnType<typeof foldLayout>,
+    arrived: boolean,
+    revealAnswer: boolean,
+  ) => {
+    const { row, index } = list[pos]!
+    return (
+      <TurnFeedRow
+        props={props}
+        template={row}
+        index={index}
+        pos={pos}
+        previous={list[pos - 1]?.row}
+        arrived={arrived}
+        dayMark={marks.get(pos)}
+        searchMatches={searchMatches}
+        hidden={shape.hidden.has(index)}
+        line={shape.lines.get(index)}
+        foldState={foldState}
+        newest={shape.lines.get(index)?.fold === rowFolds.trailing}
+        standIn={rowFolds.standIns.has(index)}
+        externalAsk={rowFolds.byMember.get(index)?.asks.has(index) === true}
+        revealAnswer={revealAnswer}
+      />
+    )
+  }
+  // Older rows waiting above the window are rendered and measured off-screen
+  // in small slices, then enter the feed as shells of known height.
+  const preparing = presentation?.preparingRows ?? NO_ROWS
+  const prepMarks = useMemo(
+    () => dayMarksByPosition(preparing, new Date(), ({ row }) => rowTimestamp(row)),
+    [preparing],
+  )
+  const prepShape =
+    folds === baseFolds
+      ? foldShape
+      : foldLayout(baseFolds, foldState, [search.activeRow, revealedRow], expandRuns)
+  const prepItems: PrepItem[] = preparing.map(({ row, index }, pos) => ({
+    key: windowKeyOf(row, baseFolds),
+    geometryKey: geometryKeyAt(preparing, pos, prepMarks, prepShape, isOperatorPromptRow),
+    index,
+    prompt: presentation?.isPromptRow(row) ?? false,
+    element: feedRow(preparing, pos, prepMarks, baseFolds, prepShape, false, false),
+  }))
   const feed = (
     <div
       data-feed-container=""
@@ -881,31 +928,21 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               window={windowing}
               rowKey={windowKeys[pos]!}
               index={index}
-              geometryKey={`${dayMarks.get(pos) ?? ''}:${pos > 0 && isOperatorPromptRow(row) ? 'open' : turnPosition(row)}:${processPosition(row, feedRows[pos - 1]?.row)}:${foldShape.hidden.has(index)}:${foldShape.lines.get(index)?.open}:${foldShape.lines.get(index)?.fold.key ?? ''}`}
+              geometryKey={geometryKeyAt(feedRows, pos, dayMarks, foldShape, isOperatorPromptRow)}
             >
-              {(remounted) => (
-                <TurnFeedRow
-                  props={props}
-                  template={row}
-                  index={index}
-                  pos={pos}
-                  previous={feedRows[pos - 1]?.row}
-                  arrived={!remounted && arriving.has(rowIdentity(row))}
-                  dayMark={dayMarks.get(pos)}
-                  searchMatches={searchMatches}
-                  hidden={foldShape.hidden.has(index)}
-                  line={foldShape.lines.get(index)}
-                  foldState={foldState}
-                  newest={foldShape.lines.get(index)?.fold === folds.trailing}
-                  standIn={folds.standIns.has(index)}
-                  externalAsk={folds.byMember.get(index)?.asks.has(index) === true}
-                  revealAnswer={
-                    foldState.primed &&
+              {(remounted) =>
+                feedRow(
+                  feedRows,
+                  pos,
+                  dayMarks,
+                  folds,
+                  foldShape,
+                  !remounted && arriving.has(rowIdentity(row)),
+                  foldState.primed &&
                     folds.endings.has(index) &&
-                    (arriving.has(rowIdentity(row)) || previousFolds.current.byMember.has(index))
-                  }
-                />
-              )}
+                    (arriving.has(rowIdentity(row)) || previousFolds.current.byMember.has(index)),
+                )
+              }
             </TranscriptWindowRow>
           ))}
           <Observer>
@@ -1053,10 +1090,40 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           </Observer>
         </div>
       </div>
+      {presentation instanceof ConversationPresentation && (
+        <HistoryReveal
+          presentation={presentation}
+          windowing={windowing}
+          scroller={windowScroller}
+          items={prepItems}
+        />
+      )}
     </div>
   )
   return <NarrowMessageActions.Provider value={narrowActions}>{feed}</NarrowMessageActions.Provider>
 })
+
+const NO_ROWS: readonly RenderableRow[] = []
+/** The window key of a row: a folded turn's line keeps its fold's key. */
+function windowKeyOf(row: ChatRow, folds: TurnFolds): string {
+  const fold = folds.byStart.get(rowIdentity(row))
+  return fold && !(row.kind === 'tools' && row.blocks[0]?.item.role === 'user')
+    ? `turn:${fold.key}`
+    : rowIdentity(row)
+}
+/** What a row's height depends on beyond its own content: its day mark, its
+ *  seam with the row above, and its fold state. */
+function geometryKeyAt(
+  list: readonly RenderableRow[],
+  pos: number,
+  marks: ReadonlyMap<number, string>,
+  shape: ReturnType<typeof foldLayout>,
+  isPrompt: (row: ChatRow) => boolean,
+): string {
+  const { row, index } = list[pos]!
+  const line = shape.lines.get(index)
+  return `${marks.get(pos) ?? ''}:${pos > 0 && isPrompt(row) ? 'open' : turnPosition(row)}:${processPosition(row, list[pos - 1]?.row)}:${shape.hidden.has(index)}:${line?.open}:${line?.fold.key ?? ''}`
+}
 
 const TurnFeedRow = observer(function TurnFeedRow({
   line,
