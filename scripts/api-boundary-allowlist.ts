@@ -21,6 +21,18 @@ export interface ApiModuleStateEntry {
 /** Rule `api-module-state`. Top-level mutable state in files the api roots reach. */
 export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
   {
+    file: 'store/workspace-package.ts',
+    name: 'pgTables',
+    reason:
+      'the Postgres twins of the tables, read once from the compiled schema; the same for every workspace, never database data (reached by the server move to Podium Cloud, POD-9041)',
+  },
+  {
+    file: 'store/workspace-package.ts',
+    name: 'plans',
+    reason:
+      'the column plan of each table, derived from the compiled schema alone; the same for every workspace, never database data',
+  },
+  {
     file: 'modules/derived-family.ts',
     name: 'SERVED_QUERIES',
     reason:
