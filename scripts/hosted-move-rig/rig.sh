@@ -97,6 +97,7 @@ case "${1:-}" in
       echo "$head" > apps/web/dist/.rig-commit
     fi
     docker build -q -t "$IMAGE" -f scripts/hosted-move-rig/machine.Dockerfile scripts/hosted-move-rig >/dev/null
+    docker build -q -t "$IMAGE-browser" -f scripts/hosted-move-rig/browser.Dockerfile scripts/hosted-move-rig >/dev/null
     docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
     log "prepared"
     ;;
@@ -154,16 +155,14 @@ case "${1:-}" in
     # from any other computer). Runs move.ts or check.ts; RIG_* variables pass through.
     shift
     mkdir -p "$RIG_DIR/runs"
-    deps="$HOME/.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu"
     envs=()
     for v in $(compgen -e | grep '^RIG_'); do envs+=(-e "$v"); done
     docker run --rm --network container:source --user "$(id -u):$(id -g)" \
       -v "$CHECKOUT:$CHECKOUT:ro" -v "$GITDIR:$GITDIR:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
       -v "$BUN:/usr/local/bin/bun:ro" -v "$HOME/.cache/ms-playwright:$HOME/.cache/ms-playwright:ro" \
-      -v "$HOME/.cache/podium-chromium-deps:$HOME/.cache/podium-chromium-deps:ro" \
       -v "$RIG_DIR:$RIG_DIR" -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \
-      -e LD_LIBRARY_PATH="$deps" -e FONTCONFIG_PATH=/etc/fonts -e RIG_PASSWORD="$(password)" "${envs[@]}" \
-      -w "$CHECKOUT" "$IMAGE" bun --conditions=@podium/source "$@"
+      -e RIG_PASSWORD="$(password)" "${envs[@]}" \
+      -w "$CHECKOUT" "$IMAGE-browser" bun --conditions=@podium/source "$@"
     ;;
   admin) shift; admin "$@" ;;
   setup)
