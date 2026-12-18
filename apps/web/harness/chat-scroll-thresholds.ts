@@ -28,7 +28,7 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
       'up-paging-fast',
       'read-while-streaming',
       'send-while-up',
-      'font-late',
+      'font-swap',
       'hide-show',
     ],
   },
@@ -40,7 +40,7 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
   {
     project: 'webkit-iphone',
     rows: 5000,
-    scenarios: ['send-while-up', 'width-change', 'font-late'],
+    scenarios: ['send-while-up', 'width-change', 'font-swap'],
   },
 ]
 
@@ -128,11 +128,11 @@ export const LIMITS: Limit[] = [
     why: 'C4: showing the pane again mounted every loaded row (3 760 in the baseline).',
   },
   {
-    scenario: 'font-late',
-    project: 'chromium-desktop',
+    scenario: 'font-swap',
+    project: '*',
     rows: 5000,
     max: { peakMounted: 60 },
-    why: 'A font load remounted every row rich (3 026 in the baseline).',
+    why: 'A font load remounted every row rich (3 026 in the baseline font-late). font-late itself is not in the check: with 160-item pages its setup no longer reaches the non-Latin rows, so no font loads while it records.',
   },
   {
     scenario: 'send-while-up',

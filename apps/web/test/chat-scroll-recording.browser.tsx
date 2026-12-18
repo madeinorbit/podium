@@ -24,6 +24,8 @@ import { generateTranscript, seededRandom } from './chat-scroll-transcript'
 import { createHeaderFixture } from './header-fixture'
 import '../src/index.css'
 import '../src/styles.css'
+// POD-9025 font-swap: a real late font for the transcript's Latin text.
+import monoLatin from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url'
 
 const params = new URLSearchParams(location.search)
 const rows = Number(params.get('rows') ?? 5000)
@@ -913,6 +915,18 @@ function installChat() {
           .filter((face) => face.status === 'loaded')
           .map((face) => `${face.family} ${face.unicodeRange}`),
       }),
+      /** A late font face for the transcript's Latin text: Geist Mono's file
+       *  under the sans family name. Faces added to the set win over the CSS
+       *  ones, so every mounted row rewraps, wider, when it has loaded. */
+      async swapFont() {
+        const face = new FontFace('Geist Variable', `url(${monoLatin})`, {
+          weight: '100 900',
+          unicodeRange: 'U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2000-206F',
+        })
+        document.fonts.add(face)
+        await face.load()
+        return face.status
+      },
       setPageDelay(ms: number) {
         pageDelay = ms
       },

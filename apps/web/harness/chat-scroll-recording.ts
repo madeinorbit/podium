@@ -514,6 +514,31 @@ const SCENARIOS: Record<string, Scenario> = {
       return { fontsLoadedAfterMs: loadedAt, fontsAfter: stats.fonts }
     },
   },
+  'font-swap': {
+    group: 'font-swap',
+    // POD-9025: a late font that changes the width of every mounted row, while
+    // the reader scrolls in loaded history. font-late depends on reaching the
+    // fixture's non-Latin rows first; this one always loads a font.
+    setup: (ctx) => preloadAndPlace(ctx, 0.6),
+    record: async (ctx) => {
+      await ctx.phase('rest')
+      await sleep(400)
+      await bursts(ctx, 2, -300, 150, 300)
+      await ctx.phase('input')
+      await ctx.mark('font swap')
+      const [status] = await Promise.all([
+        ctx.call<string>('__chatScroll.swapFont()'),
+        ctx.scroll(-300, 400),
+      ])
+      await sleep(250)
+      await ctx.phase('rest')
+      await sleep(300)
+      await bursts(ctx, 3, -300, 150, 300)
+      await ctx.phase('rest')
+      await sleep(1500)
+      return { fontStatus: status }
+    },
+  },
   'scrollbar-drag': {
     group: 'scrollbar-minimap',
     unsupported: { 'chromium-pixel': MOBILE_SCROLLBAR, 'webkit-iphone': MOBILE_SCROLLBAR },

@@ -119,6 +119,7 @@ numbers show layout and controller behaviour, not WebKit's own scrolling or mome
 | hide-show | hide-show | reader mid-history; pane `display:none` + `active=false` for 700 ms, then shown | — |
 | width-change | width-change | pane narrowed by 120 px for 1.5 s, then restored | — |
 | font-late | font-late | history loaded down to 50–450 items short of the first non-Latin row, reader near its top; bursts of 300 px up until the next page brings non-Latin rows and their font subsets load (≤ 30 s), then 4 more bursts. Shell text stays in the DOM for Find, so preloading those rows would load the fonts before the recording | — |
+| font-swap | font-swap | history preloaded, reader at 60 %; two bursts of 300 px up, then during a third a FontFace with Geist Mono's Latin file under the sans family name is added and loaded, so every mounted row rewraps wider while the reader scrolls; 3 more bursts. A real late font in every run, which font-late no longer guarantees (with 160-item pages its setup stops short of the non-Latin rows and the subsets are already loaded) | — |
 | scrollbar-drag | scrollbar-minimap | drag the scrollbar thumb 120 px up, then down | phone projects (overlay scrollbars) |
 | minimap-click | scrollbar-minimap | click the minimap at 20 %, 50 %, 80 % | where the reading rail is not shown |
 
