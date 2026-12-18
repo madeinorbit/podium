@@ -4,6 +4,7 @@
  * F3, F5, F6). Measurement only.
  *
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --dry-run
+ *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=all --runs=1,2
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=all --run=1
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=f1-good --run=2
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --report
@@ -224,7 +225,12 @@ interface BenchServer {
   stop(): Promise<void>
 }
 
-async function startServer(dir: string, engine: Engine, database?: string): Promise<BenchServer> {
+async function startServer(
+  dir: string,
+  engine: Engine,
+  database?: string,
+  extraEnv: NodeJS.ProcessEnv = {},
+): Promise<BenchServer> {
   const logPath = join(dir, 'server.ndjson')
   const child = spawn(
     BUN,
@@ -235,7 +241,7 @@ async function startServer(dir: string, engine: Engine, database?: string): Prom
     ],
     {
       cwd: HARNESS,
-      env: serverEnvironment(dir, engine, database),
+      env: { ...serverEnvironment(dir, engine, database), ...extraEnv },
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     },
@@ -1210,7 +1216,7 @@ async function probe(root: string): Promise<void> {
   const out = join(root, 'probe')
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
-  const server = await startServer(dir, 'sqlite')
+  const server = await startServer(dir, 'sqlite', undefined, { PODIUM_LOG_LEVEL: 'debug' })
   const link = await startShapedLink(server.port)
   const browser = await chromium.launch({
     headless: true,
@@ -1237,11 +1243,16 @@ async function probe(root: string): Promise<void> {
       tpl,
       tpl.fixture.sessions.map((s) => s.id),
     )
-    await daemon.connect()
+    try {
+      await daemon.connect()
+    } catch (error) {
+      info.daemonError = String(error)
+    }
+    info.daemonTrail = daemon.trail
     await pause(2000)
     const live = tpl.fixture.sessions[0]!
     const turns = new LiveTurns(live.tag, live.size)
-    const emitted = turns.emitTurns(daemon, live.id, 5)
+    const emitted = daemon.open ? turns.emitTurns(daemon, live.id, 5) : live.newestMarker
     await pause(3000)
     info.daemonReceived = { ...daemon.received }
     info.afterEmit = await countRows({ dir, engine: 'sqlite' }, [live.id])
@@ -1386,30 +1397,36 @@ async function main(): Promise<void> {
       `${g.name}: ${g.cells.length} cells, about ${Math.round(estimateSeconds(g, samples, { sizes }) / 60)} min at ${samples} samples a cell`,
     )
   if (args['dry-run']) return
-  const runNumber = Number(args.run ?? 1)
+  // `--run=N` runs each group once as run N; `--runs=1,2` runs every group as each run in turn.
+  const runNumbers = (args.runs ?? args.run ?? '1').split(',').map(Number)
   mkdirSync(join(root, 'results'), { recursive: true })
-  for (const group of groups) {
-    const started = Date.now()
-    const result = await runGroup(
-      root,
-      group,
-      runNumber,
-      samples,
-      chats,
-      args['no-trace'] === undefined,
-    )
-    writeFileSync(
-      join(root, 'results', `${group.name}.run${runNumber}.json`),
-      JSON.stringify(result, null, 2),
-    )
-    log(`${group.name} run ${runNumber} done in ${Math.round((Date.now() - started) / 60_000)} min`)
-    for (const r of result.cells) {
-      const s = summarize(r.samples, r.failed)
-      log(
-        `  ${r.cell.id}: n=${s.n} failed=${s.failed} p50=${ms(s.p50)} p75=${ms(s.p75)} p95=${ms(s.p95)}`,
+  for (const runNumber of runNumbers)
+    for (const group of groups) {
+      const started = Date.now()
+      const result = await runGroup(
+        root,
+        group,
+        runNumber,
+        samples,
+        chats,
+        args['no-trace'] === undefined,
       )
+      writeFileSync(
+        join(root, 'results', `${group.name}.run${runNumber}.json`),
+        JSON.stringify(result, null, 2),
+      )
+      log(
+        `${group.name} run ${runNumber} done in ${Math.round((Date.now() - started) / 60_000)} min`,
+      )
+      for (const r of result.cells) {
+        const s = summarize(r.samples, r.failed)
+        log(
+          `  ${r.cell.id}: n=${s.n} failed=${s.failed} p50=${ms(s.p50)} p75=${ms(s.p75)} p95=${ms(s.p95)}`,
+        )
+      }
     }
-  }
+  writeFileSync(join(root, 'report-tables.md'), report(root))
+  log(`tables: ${join(root, 'report-tables.md')}`)
 }
 
 if (import.meta.main) await main()

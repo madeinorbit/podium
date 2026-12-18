@@ -32,6 +32,8 @@ export class FakeDaemon {
   /** Server frames seen, by type: evidence that items were taken. */
   readonly received: Record<string, number> = {}
   readonly errors: string[] = []
+  /** What happened on the socket, in order: open, close codes, the first frames. */
+  readonly trail: string[] = []
 
   constructor(private readonly options: FakeDaemonOptions) {}
 
@@ -48,7 +50,13 @@ export class FakeDaemon {
         () => reject(new Error('fake daemon: no peerHelloOk in 15 s')),
         15_000,
       )
-      socket.onopen = () =>
+      socket.onclose = (event) => {
+        this.trail.push(`close ${event.code} ${event.reason}`)
+        clearTimeout(timer)
+        reject(new Error(`fake daemon: socket closed ${event.code} ${event.reason}`))
+      }
+      socket.onopen = () => {
+        this.trail.push('open')
         socket.send(
           JSON.stringify({
             type: 'peerHello',
@@ -59,6 +67,7 @@ export class FakeDaemon {
             claims: { hostname: machine.name },
           }),
         )
+      }
       socket.onmessage = (event) => {
         if (typeof event.data !== 'string') return
         let message: { type?: string; epoch?: number; through?: number }
@@ -68,6 +77,7 @@ export class FakeDaemon {
           return
         }
         const type = message.type ?? 'unknown'
+        if (this.trail.length < 40) this.trail.push(`frame ${String(event.data).slice(0, 300)}`)
         this.received[type] = (this.received[type] ?? 0) + 1
         if (type === 'peerHelloOk') {
           clearTimeout(timer)
