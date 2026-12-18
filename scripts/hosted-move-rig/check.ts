@@ -11,7 +11,8 @@
  *     members   each member opens the invitation from their mail, makes their account, accepts,
  *               and finds their own issues as theirs (RIG_INVITES: JSON {email: link})
  *
- * RIG_ENDED_CWD: the worktree of the session that ended (the manifest's `queuedMailTo`).
+ * RIG_ENDED_CWD, RIG_ENDED_ISSUE: the worktree and the task of the session that ended (the
+ * manifest's `queuedMailTo`).
  * Reads the setup manifest (RIG_MANIFEST) and the scripted agents' records under RIG_SOURCE_DIR
  * (the source rig's directory on this machine). Writes RIG_OUT/<step>.json and screenshots.
  *     RIG_APP, RIG_API, RIG_SLUG, RIG_OWNER_EMAIL, RIG_OWNER_PASSWORD, RIG_MEMBER_PASSWORD
@@ -275,27 +276,32 @@ if (step === 'owner') {
       return { url: page.url(), screenshot: await shot(page, 'web-workspace') }
     })
     await attempt('web: an ended session of the history opens', async () => {
-      // An exited session of the history: what its pane shows today (the full history of an
-      // ended session depends on POD-8468).
+      // An exited session of the history (the full history of an ended session depends on
+      // POD-8468): by its pane address, then from its task's page, as a person reaches it.
       const ended = manifest.queuedMailTo as string
       const cwd = process.env.RIG_ENDED_CWD
-      if (!cwd) throw new Error('RIG_ENDED_CWD names no worktree of the ended session')
-      await openPane(page, cwd, ended).catch(async (error) => {
-        await shot(page, 'web-ended-session-not-open')
-        throw error
-      })
-      return {
-        session: ended,
-        url: page.url(),
-        shown: (
-          await page
-            .locator('main')
-            .first()
-            .innerText()
-            .catch(() => '')
-        ).slice(0, 600),
-        screenshot: await shot(page, 'web-ended-session'),
+      const issue = process.env.RIG_ENDED_ISSUE
+      if (!cwd || !issue) throw new Error('RIG_ENDED_CWD and RIG_ENDED_ISSUE are required')
+      const composer = page.getByPlaceholder('What should change, and why?')
+      await openPane(page, cwd, ended).catch(() => {})
+      const byAddress = !(await composer.isVisible().catch(() => false))
+      const addressShot = await shot(page, 'web-ended-session-by-address')
+      await page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(issue)}`)
+      await page.waitForTimeout(8000)
+      const taskShot = await shot(page, 'web-ended-session-task')
+      const shown = (
+        await page
+          .locator('main')
+          .first()
+          .innerText()
+          .catch(() => '')
+      ).slice(0, 800)
+      if (!byAddress) {
+        throw new Error(
+          `by its address the screen shows no session, only the new-task composer (${addressShot}); its task page: ${taskShot}`,
+        )
       }
+      return { session: ended, url: page.url(), shown, screenshots: [addressShot, taskShot] }
     })
     await attempt('web: a running session opens', async () => {
       const running = manifest.sessions[0]
@@ -309,7 +315,11 @@ if (step === 'owner') {
         await shot(page, 'web-running-session-no-terminal')
         throw new Error(`no terminal shown for ${running.title}`)
       }
-      return { url: page.url(), screenshot: await shot(page, 'web-running-session') }
+      const cli = await shot(page, 'web-running-session')
+      // The chat view: the turns before the move and after it, in one history.
+      await page.getByRole('button', { name: 'Chat', exact: true }).click()
+      await page.waitForTimeout(4000)
+      return { url: page.url(), screenshots: [cli, await shot(page, 'web-running-session-chat')] }
     })
   } finally {
     await close()
