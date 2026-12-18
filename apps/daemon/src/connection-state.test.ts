@@ -13,6 +13,7 @@ import {
   DaemonPtyOutputMetadata,
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
+  MIN_DAEMON_WIRE_VERSION,
   negotiateVersion,
   type PeerHello,
   type PeerHelloReply,
@@ -190,7 +191,7 @@ function connection(
   })
 }
 
-it('daemon-first self-hosted rollout links a wire-5 daemon to an old wire-3 server', async () => {
+it('daemon-first self-hosted rollout links a current daemon to an old wire-3 server', async () => {
   let offered: PeerHello | undefined
   const options = localOptions(() => {}, { machineToken: 'retained-token' })
   options.testServer = {
@@ -214,7 +215,7 @@ it('daemon-first self-hosted rollout links a wire-5 daemon to an old wire-3 serv
   const state = connection(options, { token: 'retained-token' })
   try {
     await state.start()
-    expect(offered).toMatchObject({ v: 5, vmin: 3 })
+    expect(offered).toMatchObject({ v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION })
     expect(state.state).toBe('connected')
   } finally {
     await state.close()

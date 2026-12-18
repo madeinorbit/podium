@@ -75,6 +75,9 @@ esac
       },
     }),
     onGrant: () => {},
+    // A self-hosted machine process takes no live dial without a connect token (POD-9105):
+    // the machine link pairs through the live directory, as the CLI's supervisor does.
+    liveDirectory: true,
   })
   supervisor.start()
   expect(await supervisor.waitUntilConnected(15_000)).toBe(true)
