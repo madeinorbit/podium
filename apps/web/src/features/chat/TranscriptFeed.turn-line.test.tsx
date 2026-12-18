@@ -495,7 +495,10 @@ it('retains the live line and selected note DOM when a turn crosses the source a
   ]
   const log: TranscriptLog = new TranscriptLog({
     sessionId: asSessionId('long-dom'),
-    source: { read: async () => ({ items: log.items, hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: log.items, hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
     cache: fakeTranscriptCache({ items, savedAt: 1 }),
     retainHistory: () => presentation.retainHistory,
     retainFrom: () => presentation.retainFrom,

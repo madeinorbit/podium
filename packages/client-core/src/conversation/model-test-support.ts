@@ -42,7 +42,7 @@ export function createSendsFixture(options: FixtureOptions) {
       // probe preserves that stream without leaking an unrelated asynchronous
       // full-history read into a later action's bounded-work measurement.
       read: async () => ({ items: [], hasMore: false }),
-      subscribe: () => () => {},
+      follow: () => ({ refollow() {}, close() {} }),
     },
     onChange: (change) => {
       if (graph) {

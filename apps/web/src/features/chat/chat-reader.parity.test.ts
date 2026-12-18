@@ -1,8 +1,8 @@
 import { TranscriptLog } from '@podium/client-core/conversation'
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import { expect, it } from 'vitest'
-import { ConversationPresentation as Before } from './conversation-presentation.before.test.fixture'
 import { ConversationPresentation as After } from './conversation-presentation'
+import { ConversationPresentation as Before } from './conversation-presentation.before.test.fixture'
 
 const client = {
   usesWorker: false,
@@ -22,7 +22,10 @@ const item = (id: string, text = id): TranscriptItem => ({
 function fixture<T extends Before | After>(presentation: T, items: TranscriptItem[]) {
   const log = new TranscriptLog({
     sessionId: asSessionId('reader'),
-    source: { read: async () => ({ items, hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items, hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
     retainHistory: () => presentation.retainHistory,
     onChange: (change) => presentation.changed(change),
   })

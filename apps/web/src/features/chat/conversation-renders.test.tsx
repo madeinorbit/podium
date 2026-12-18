@@ -84,7 +84,10 @@ function fixture() {
       sessionId: id,
       drafts,
       transcript: {
-        source: { read: async () => ({ items, hasMore: false }), subscribe: () => () => {} },
+        source: {
+          read: async () => ({ items, hasMore: false }),
+          follow: () => ({ refollow() {}, close() {} }),
+        },
       },
       sends: { createDeliveryId: () => 'test-send', deliver: async () => ({ state: 'sent' }) },
       onTranscriptChange: (change) => presentation.changed(change),

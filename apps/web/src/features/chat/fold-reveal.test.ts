@@ -1,11 +1,11 @@
 import { TranscriptLog } from '@podium/client-core/conversation'
-import type { ChatRow } from '@podium/client-core/values'
-import { asSessionId, type TranscriptItem } from '@podium/model'
-import { afterEach, expect, it, vi } from 'vitest'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import type { ChatRow } from '@podium/client-core/values'
+import { asSessionId, type TranscriptItem } from '@podium/model'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ConversationPresentation, RENDER_WINDOW } from './conversation-presentation'
 import { revealFoldedRow } from './fold-reveal'
 
@@ -50,7 +50,10 @@ async function fixture(items: TranscriptItem[]) {
   const presentation = new ConversationPresentation(client as never, isPrompt)
   const log: TranscriptLog = new TranscriptLog({
     sessionId: asSessionId('fold-reveal'),
-    source: { read: async () => ({ items: log.items, hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: log.items, hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
     cache: fakeTranscriptCache({ items, savedAt: 1 }),
     retainHistory: () => presentation.retainHistory,
     onChange: (change) => presentation.changed(change),

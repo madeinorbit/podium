@@ -586,6 +586,7 @@ describe('POD-1081 two-principal identity (not "the only connection")', () => {
     )
     const ctl = new SessionClientControl({
       sessions: new Map([[SESSION, session]]),
+      follows: { follow: vi.fn(), unfollow: vi.fn() },
       state: { replayDrafts: vi.fn(), handleDraftEdit: vi.fn() } as never,
       inbox: {
         handleControllerInputBytes,
@@ -682,6 +683,7 @@ describe('POD-1081 agent control drops at next apply (no reaper)', () => {
 
     const ctl = new SessionClientControl({
       sessions: new Map([[SESSION, session]]),
+      follows: { follow: vi.fn(), unfollow: vi.fn() },
       state: { replayDrafts: vi.fn(), handleDraftEdit: vi.fn() } as never,
       inbox,
       browserOpen: { submitCallback: vi.fn(), dismiss: vi.fn() } as never,

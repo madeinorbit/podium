@@ -66,7 +66,7 @@ it.each([
         transcript: {
           source: {
             read: async () => ({ items: history, hasMore: false }),
-            subscribe: () => () => {},
+            follow: () => ({ refollow() {}, close() {} }),
           },
         },
         sends: { createDeliveryId: () => 'unused', deliver: async () => ({ state: 'sent' }) },

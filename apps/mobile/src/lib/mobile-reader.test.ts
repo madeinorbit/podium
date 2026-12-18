@@ -20,7 +20,10 @@ it('retains history for any mounted reader and drops its demand on close', () =>
     sends: { createDeliveryId: () => 'unused', deliver: async () => ({ state: 'sent' }) },
     transcript: {
       initialLimit: 1,
-      source: { read: async () => ({ items, hasMore: false }), subscribe: () => () => {} },
+      source: {
+        read: async () => ({ items, hasMore: false }),
+        follow: () => ({ refollow() {}, close() {} }),
+      },
     },
   })
   const closeFollowing = conversation.addReader(() => false)

@@ -26,7 +26,13 @@ type DeltaCb = (items: TranscriptItem[], meta?: { reset: boolean }) => void
 
 interface ReadCall {
   input: { sessionId: SessionId; anchor?: string; direction: 'before' | 'after'; limit: number }
-  resolve: (r: { items: TranscriptItem[]; head?: string; tail?: string; hasMore: boolean }) => void
+  resolve: (r: {
+    items: TranscriptItem[]
+    head?: string
+    tail?: string
+    hasMore: boolean
+    rev?: number
+  }) => void
 }
 
 const fakeHub = {

@@ -745,7 +745,10 @@ it('a streamed replacement renders exactly the last message row', async () => {
   const { asSessionId } = await import('@podium/model')
   const transcript = new TranscriptLog({
     sessionId: asSessionId('streamed-row'),
-    source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: [], hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
   })
   transcript.merge([
     { id: 'first', role: 'assistant', text: 'Settled first message' },
@@ -777,7 +780,10 @@ it('reveals the first streamed text through the existing row observer', async ()
   const { asSessionId } = await import('@podium/model')
   const transcript = new TranscriptLog({
     sessionId: asSessionId('empty-streamed-row'),
-    source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: [], hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
   })
   transcript.merge([{ id: 'last', role: 'assistant', text: '' }])
   const view = render(
@@ -819,7 +825,7 @@ it('renders retained phone rows through stream, Find, envelope reshaping and pag
     sessionId: asSessionId('retained-phone'),
     drafts,
     transcript: {
-      source: { read: async () => page, subscribe: () => () => {} },
+      source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
       retainHistory: () => true,
     },
     sends: {

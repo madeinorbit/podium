@@ -38,11 +38,14 @@ function fixture(warmLimit = 3) {
         transcript: {
           source: {
             read,
-            subscribe: () => {
+            follow: () => {
               live.add(sessionId)
-              return () => {
-                live.delete(sessionId)
-                unsubscribed(sessionId)
+              return {
+                refollow() {},
+                close() {
+                  live.delete(sessionId)
+                  unsubscribed(sessionId)
+                },
               }
             },
           },

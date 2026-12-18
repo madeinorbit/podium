@@ -145,7 +145,7 @@ export function useModelSend(options: ModelSendOptions): ModelSendResult {
           transcript: {
             source: {
               read: async () => ({ items: latest.get().blocks.map((b) => b.item), hasMore: false }),
-              subscribe: () => () => {},
+              follow: () => ({ refollow() {}, close() {} }),
             },
           },
           readContext: () => {

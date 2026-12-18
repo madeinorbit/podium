@@ -116,7 +116,10 @@ it('uses shared sendOffer dismissal and restores the offer after delivery fails'
   )
   const transcript = new TranscriptLog({
     sessionId,
-    source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: [], hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
   })
   const sends = new Sends({
     sessionId,

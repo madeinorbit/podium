@@ -132,6 +132,7 @@ describe('viewport claims require live drive rights', () => {
     } as never)
     ctl = new SessionClientControl({
       sessions: new Map([[SESSION, session]]),
+      follows: { follow: vi.fn(), unfollow: vi.fn() },
       state: {} as never,
       inbox,
       browserOpen: {} as never,

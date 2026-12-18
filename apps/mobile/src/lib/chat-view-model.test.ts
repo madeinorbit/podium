@@ -36,7 +36,10 @@ it('keeps each phone reader independent while sharing its session draft and stre
     drafts,
     readSession: () => here(pool.model('session', sid)),
     transcript: {
-      source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+      source: {
+        read: async () => ({ items: [], hasMore: false }),
+        follow: () => ({ refollow() {}, close() {} }),
+      },
     },
     sends: { createDeliveryId: () => 'send', deliver: async () => {} },
   })
@@ -127,7 +130,10 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
     drafts,
     readSession: () => here(pool.model('session', sid)),
     transcript: {
-      source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+      source: {
+        read: async () => ({ items: [], hasMore: false }),
+        follow: () => ({ refollow() {}, close() {} }),
+      },
     },
     sends: { createDeliveryId: () => 'send', deliver: async () => {} },
   })

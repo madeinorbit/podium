@@ -65,7 +65,10 @@ function fixture(items: TranscriptItem[] = [item('a')]) {
   const presentation = new ConversationPresentation()
   const log: TranscriptLog = new TranscriptLog({
     sessionId: asSessionId('presentation'),
-    source: { read: async () => ({ items: log.items, hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: log.items, hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
     retainHistory: () => presentation.retainHistory,
     retainFrom: () => presentation.retainFrom,
     onChange: (change) => presentation.changed(change),
@@ -370,7 +373,7 @@ it.each([
   presentation.setFollowTail(false)
   const log = new TranscriptLog({
     sessionId: asSessionId(`fold-window-${scale}`),
-    source: { read: async () => page, subscribe: () => () => {} },
+    source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
     retainHistory: () => presentation.retainHistory,
     retainFrom: () => presentation.retainFrom,
     onChange: (change) => presentation.changed(change),

@@ -217,7 +217,10 @@ it('matches old Sends facts for every status, retract and transcript confirmatio
   const f = fixture([])
   const transcript = new TranscriptLog({
     sessionId: asSessionId('seat'),
-    source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: [], hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
   })
   let current = record()
   const listeners = new Set<() => void>()
@@ -309,7 +312,10 @@ it('a pushed server record updates Sends, notices and a ledger holding the same 
   const f = fixture()
   const transcript = new TranscriptLog({
     sessionId: asSessionId('seat'),
-    source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+    source: {
+      read: async () => ({ items: [], hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
   })
   const sends = new Sends({
     sessionId: asSessionId('seat'),
@@ -485,7 +491,7 @@ it('an authority message update crosses the real replica boundary and reaches ev
     sessionId: asSessionId('seat'),
     source: {
       read: async () => ({ items: [], hasMore: false }),
-      subscribe: () => () => {},
+      follow: () => ({ refollow() {}, close() {} }),
     },
   })
   const sends = new Sends({

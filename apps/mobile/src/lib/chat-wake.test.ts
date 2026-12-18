@@ -59,7 +59,10 @@ describe('phone wake outcome', () => {
       drafts,
       readSession: () => here(pool.model('session', sessionId)),
       transcript: {
-        source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+        source: {
+          read: async () => ({ items: [], hasMore: false }),
+          follow: () => ({ refollow() {}, close() {} }),
+        },
       },
       sends: {
         createDeliveryId: () => 'local',

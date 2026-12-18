@@ -28,7 +28,7 @@ it('bounds the canonical phone producer, observed rows and open Find at 1x/4x hi
       sessionId: asSessionId('phone-probe'),
       drafts,
       transcript: {
-        source: { read: async () => page, subscribe: () => () => {} },
+        source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
         retainHistory: () => true,
       },
       sends: {
@@ -117,7 +117,7 @@ it('bounds collapsed phone tool rows through result streams and prefix rekeys at
       sessionId: asSessionId('phone-tool-probe'),
       drafts,
       transcript: {
-        source: { read: async () => page, subscribe: () => () => {} },
+        source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
         retainHistory: () => true,
       },
       sends: {

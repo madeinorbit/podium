@@ -115,7 +115,10 @@ vi.mock('@podium/client-core/react', async (original) => {
       if (!transcript) {
         transcript = new TranscriptLog({
           sessionId,
-          source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+          source: {
+            read: async () => ({ items: [], hasMore: false }),
+            follow: () => ({ refollow() {}, close() {} }),
+          },
           retainHistory: () => true,
         })
         handoffLogs.set(sessionId, transcript)

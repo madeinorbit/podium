@@ -283,6 +283,7 @@ describe('tabRelease client frame', () => {
     const client = stubClient('c1')
     const ctl = new SessionClientControl({
       sessions,
+      follows: { follow: vi.fn(), unfollow: vi.fn() },
       state: { replayDrafts: vi.fn(), handleDraftEdit: vi.fn() } as never,
       inbox: {} as SessionInbox as never,
       browserOpen: { submitCallback: vi.fn(), dismiss: vi.fn() } as never,
@@ -328,6 +329,7 @@ describe('tabRelease client frame', () => {
     const client = stubClient('c1')
     const ctl = new SessionClientControl({
       sessions,
+      follows: { follow: vi.fn(), unfollow: vi.fn() },
       state: { replayDrafts: vi.fn(), handleDraftEdit: vi.fn() } as never,
       inbox: {} as SessionInbox as never,
       browserOpen: { submitCallback: vi.fn(), dismiss: vi.fn() } as never,

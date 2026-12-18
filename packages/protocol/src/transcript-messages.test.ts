@@ -56,7 +56,7 @@ describe('transcript.mirror-read query', () => {
   })
 })
 
-describe('transcript delta (daemon -> server AND server -> client)', () => {
+describe('transcript delta (daemon -> server)', () => {
   const msg = {
     type: 'transcriptDelta' as const,
     sessionId: asSessionId('s1'),
@@ -71,7 +71,7 @@ describe('transcript delta (daemon -> server AND server -> client)', () => {
 
   it('allows a full replay window and refuses larger deltas', () => {
     const items = Array.from({ length: 12_000 }, (_, i) => ({ ...item, id: String(i) }))
-    expect(ServerMessage.safeParse({ ...msg, items }).success).toBe(true)
+    expect(DaemonMessage.safeParse({ ...msg, items }).success).toBe(true)
     const over = DaemonMessage.safeParse({ ...msg, items: Array(12_001).fill(null) })
     expect(over.error?.issues).toEqual([
       expect.objectContaining({ code: 'too_big', path: ['items'], maximum: 12_000 }),
@@ -98,29 +98,38 @@ describe('transcript delta (daemon -> server AND server -> client)', () => {
     expect(DaemonMessage.safeParse({ ...msg, tail: 'x'.repeat(4097) }).success).toBe(false)
   })
 
-  it('round-trips a transcriptDelta through the server union', () => {
-    expect(parseServerMessage(encode(msg))).toEqual(msg)
+  it('is no server -> client frame any more (POD-9057): a client app follows from a rev', () => {
+    expect(ServerMessage.safeParse(msg).success).toBe(false)
+  })
+})
+
+describe('conversation follow frames (server -> client, POD-9057)', () => {
+  it("round-trips transcriptItems with each item's seq and rev", () => {
+    const frame = {
+      type: 'transcriptItems' as const,
+      sessionId: asSessionId('s1'),
+      items: [{ ...item, seq: 3, rev: 9 }],
+    }
+    expect(parseServerMessage(JSON.stringify(frame))).toEqual(frame)
   })
 
-  it('round-trips a transcriptDelta with tail/reset omitted', () => {
-    const minimal = {
-      type: 'transcriptDelta' as const,
-      sessionId: asSessionId('s1'),
-      items: [item],
-    }
-    expect(parseServerMessage(encode(minimal))).toEqual(minimal)
+  it('round-trips transcriptFollowing and transcriptReread', () => {
+    const following = { type: 'transcriptFollowing' as const, sessionId: asSessionId('s1'), rev: 9 }
+    const reread = { type: 'transcriptReread' as const, sessionId: asSessionId('s1') }
+    expect(parseServerMessage(JSON.stringify(following))).toEqual(following)
+    expect(parseServerMessage(JSON.stringify(reread))).toEqual(reread)
   })
 })
 
 describe('transcript subscribe (client -> server)', () => {
-  it('round-trips a transcriptSubscribe with a since cursor', () => {
-    const msg = { type: 'transcriptSubscribe' as const, sessionId: asSessionId('s1'), since: 'c9' }
-    expect(parseClientMessage(encode(msg))).toEqual(msg)
+  it('round-trips a transcriptSubscribe from a rev (POD-9057)', () => {
+    const msg = { type: 'transcriptSubscribe' as const, sessionId: asSessionId('s1'), fromRev: 9 }
+    expect(parseClientMessage(JSON.stringify(msg))).toEqual(msg)
   })
 
-  it('round-trips a transcriptSubscribe without since (full stream)', () => {
+  it('refuses a transcriptSubscribe without a rev (an old client app is told to update)', () => {
     const msg = { type: 'transcriptSubscribe' as const, sessionId: asSessionId('s1') }
-    expect(parseClientMessage(encode(msg))).toEqual(msg)
+    expect(() => parseClientMessage(JSON.stringify(msg))).toThrow()
   })
 
   it('round-trips a transcriptUnsubscribe', () => {
