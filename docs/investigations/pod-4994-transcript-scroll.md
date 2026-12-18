@@ -155,10 +155,10 @@ scrolling thread can answer such a write with a stale offset in its next
 scroll event, as it does to a follower (below). During input and within 500
 ms of a write, an event far from it (at least a viewport) with no layout
 change, which the reader's input since cannot explain, gets the write back
-(`reconcile: restore a stale answer`). A smaller
-miss found on a scroll event waits: until the next rest the controller handles
-the reader as on an engine without anchoring, and corrections are carried and
-applied at rest.
+(`reconcile: restore a stale answer`). A scrollbar drag is never such an
+answer: the thumb places the view by any amount. A smaller
+miss found on a scroll event waits: until the next rest the controller tracks
+the row in script, carries the correction and applies it at rest.
 
 The controller also holds the reader during input at the top edge, as
 `reconcile: hold at top edge`. Together with a missed page, these are the only

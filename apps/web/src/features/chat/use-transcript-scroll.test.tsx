@@ -1108,6 +1108,25 @@ it('centers the selected member when two commands share a row address', () => {
   expect(top('row-3') + first.getBoundingClientRect().height / 2).toBe(viewport / 2)
 })
 
+it('keeps a scrollbar drag where the thumb puts it, right after a hold', () => {
+  renderHarness(<Harness />)
+  scrollTo(320)
+  const edge = scroller().getBoundingClientRect().right - 2
+  act(() => {
+    scroller().dispatchEvent(new MouseEvent('pointerdown', { clientX: edge, bubbles: true }))
+  })
+  // A page lands above the reader mid-drag; the controller holds it.
+  heights.set('row-0', 700)
+  resize()
+  expect(scroller().scrollTop).toBe(920)
+  // The thumb moves the view far at once: the reader's drag, not a stale answer.
+  act(() => {
+    scroller().scrollTop = 20
+    scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  expect(scroller().scrollTop).toBe(20)
+})
+
 describe('with browser scroll anchoring', () => {
   beforeEach(() => setTranscriptAnchoringForTests(true))
   afterEach(() => setTranscriptAnchoringForTests(undefined))

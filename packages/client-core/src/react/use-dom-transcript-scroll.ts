@@ -1116,6 +1116,8 @@ export function useDomTranscriptScroll(
       !ownWrite &&
       !layoutChanged &&
       !restoring.current &&
+      // A scrollbar drag places the view by the thumb, by any amount.
+      !dragActive.current &&
       !Number.isNaN(travel) &&
       performance.now() - writtenAt.current < STALE_ANSWER_MS &&
       Math.abs(answerMoved) >= largeChange(element) &&
