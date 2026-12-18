@@ -1048,6 +1048,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: 'One loop profile capture of this process at a time.',
   },
   {
+    file: 'packages/runtime/src/machine-supervisor.ts',
+    name: 'createMachineSupervisorConnection:resolving',
+    reason: 'own-links',
+    why: "The in-flight live-directory ask of one machine supervisor connection (the CLI's own server link, POD-9105); it only skips overlapping dials and drops stale answers for this socket, the server imports only loadSupervisorState and builds no connection, and another process's link asks independently.",
+  },
+  {
     file: 'packages/runtime/src/machine-update.ts',
     name: 'MachineUpdateExecutor.active',
     reason: 'owned',
