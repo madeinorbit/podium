@@ -35,6 +35,7 @@ import {
 import type { AgentKind, ResumeRef, SessionId } from '@podium/model'
 import type { DaemonMessage, RuntimeWatchLevel } from '@podium/protocol/daemon'
 import { type DriverResolution, resolveRuntimeDriver, terminalProfileFor } from './registry'
+import type { SessionItemFlow } from './session-item-flow'
 import { createRuntimeWatchLifecycle } from './watch'
 
 export interface JournalledServerProcess {
@@ -146,6 +147,8 @@ export function createDaemonMachineRuntime(input: {
   servers: readonly ServerFamilyRuntime[]
   headless: HeadlessRuntime
   inventory(): ReturnType<MachineAgentRuntime['inventory']>
+  /** Where each session's finished items go on from when it is started or adopted (POD-9055). */
+  itemFlow?: SessionItemFlow
 }): DaemonMachineRuntime {
   const servers = input.servers
 
@@ -271,9 +274,55 @@ export function createDaemonMachineRuntime(input: {
 
   const serverSources: readonly AgentRuntimeDriverSource[] = servers.map(serverSource)
 
+  /**
+   * EVERY START AND ADOPTION PASSES THE ITEM FLOW (POD-9055): a fresh start is marked before any
+   * of its items is sent; an adoption, or a start on an existing conversation, reads on from the
+   * session's stored item. The read-on holds the driver's live items from its first call, which
+   * comes right after the handle is registered.
+   */
+  const withItemFlow = (source: AgentRuntimeDriverSource): AgentRuntimeDriverSource => {
+    const flow = input.itemFlow
+    if (!flow) return source
+    const readOn = (handle: AgentSessionHandle): AgentSessionHandle => {
+      void flow.adopted(handle)
+      return handle
+    }
+    const { createWithId, resumeWithId, adopt } = source
+    return {
+      ...source,
+      ...(createWithId
+        ? {
+            async createWithId(sessionId: SessionId, spec: SessionSpec) {
+              flow.started(sessionId)
+              return await createWithId.call(source, sessionId, spec)
+            },
+          }
+        : {}),
+      ...(resumeWithId
+        ? {
+            async resumeWithId(sessionId: SessionId, ref: ResumeRef, spec: SessionSpec) {
+              return readOn(await resumeWithId.call(source, sessionId, ref, spec))
+            },
+          }
+        : {}),
+      ...(adopt
+        ? {
+            async adopt(binding: SessionBinding) {
+              return readOn(await adopt.call(source, binding))
+            },
+          }
+        : {}),
+    }
+  }
+  const sources: readonly AgentRuntimeDriverSource[] = [
+    terminalSource,
+    ...serverSources,
+    headlessSource,
+  ].map(withItemFlow)
+
   let runtime!: MachineAgentRuntime
   runtime = createAgentRuntime({
-    sources: () => [terminalSource, ...serverSources, headlessSource],
+    sources: () => sources,
     primitiveSupport: {
       import: {
         supported: false,
@@ -329,6 +378,13 @@ export function createDaemonMachineRuntime(input: {
     ...runtime,
     capabilitiesFor,
     observe(message) {
+      // A headless session's finished items come from the daemon's transcript tail and go on its
+      // own driver's event stream (POD-9055).
+      if (
+        message.type === 'transcriptDelta' &&
+        input.headless.observeTranscript(message.sessionId, message.items, message.reset === true)
+      )
+        return false
       const ownsReceipt =
         message.type === 'sessionResumeRef' && input.terminal.has(message.sessionId)
       input.terminal.observe(message)

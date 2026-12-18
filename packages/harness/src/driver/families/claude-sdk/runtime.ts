@@ -56,6 +56,7 @@ import type {
 } from '../../host.js'
 import { InProgressText } from '../../in-progress-text.js'
 import type { OnQueueAbandoned } from '../../queue-abandonment.js'
+import { ReadOnGate, type ReadOnOutcome, readOnOnce } from '../../read-on.js'
 import { type AskUserGate, askUserRefusal, isAskUserTool } from '../ask-user-gate.js'
 import type { SessionDriverSlots } from '../session-slots.js'
 import { claudeSdkCapabilities } from './capabilities.js'
@@ -353,6 +354,9 @@ interface SessionCore {
   /** The text of the open turn's messages still being written, kept at every
    *  watch level so a snapshot can be sent again (POD-9051). */
   inProgress: InProgressText
+  /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
+  readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
   partialItemId: string
   /** Podium-owned item ids already published (tool summaries). See
    *  `notePublishedToolItem`. */
@@ -462,6 +466,9 @@ export function createClaudeSdkRuntime(
     at = host.now(),
     causal?: CausalEnvelope,
   ): void {
+    // A read-on holds the live finished items until its own are out (POD-9055).
+    if (body.t === 'item' && body.item.kind === 'complete' && core.readOnGate.hold(body.item.item))
+      return
     core.seq += 1
     core.log.push({
       seq: core.seq,
@@ -683,12 +690,16 @@ export function createClaudeSdkRuntime(
    * changed. A record the turn-end stamper re-marks as the answer comes back
    * under the same identity with new content, and replaces the row it was.
    */
-  function emitFileItems(core: SessionCore, items: readonly TranscriptItem[]): void {
+  /**
+   * `force`: the read-on after a rebind (POD-9055) sends what follows the stored position even
+   * when this core already sent that version; the server's item store tells no one twice.
+   */
+  function emitFileItems(core: SessionCore, items: readonly TranscriptItem[], force = false): void {
     for (const read of items) {
       const item = withThoughtTimes(core, read)
       const identity = item.cursor ?? item.id
       const version = JSON.stringify(item)
-      if (core.fileItems.get(identity) === version) continue
+      if (!force && core.fileItems.get(identity) === version) continue
       core.fileItems.set(identity, version)
       core.fileIds.add(item.id)
       // Sets and maps iterate in insertion order: drop the oldest.
@@ -1654,6 +1665,15 @@ export function createClaudeSdkRuntime(
           })
         },
       },
+      readOn(start) {
+        return readOnOnce(core, {
+          start,
+          history: (range) => handle.transcript.history(range),
+          // The file's own records, recorded by the tail's identity gate but always sent.
+          emit: (item) => emitFileItems(core, [item], true),
+          current: () => cores.get(core.sessionId) === core && !core.disposed,
+        })
+      },
       async attach() {
         return refuse('unsupported', 'the Claude stream engine has no attach endpoint')
       },
@@ -1796,6 +1816,7 @@ export function createClaudeSdkRuntime(
       interruptsInFlight: 0,
       idleInterruptNotedEpoch: -1,
       inProgress: new InProgressText(),
+      readOnGate: new ReadOnGate(),
       partialItemId: '',
       publishedToolItems: new Set<string>(),
       fileItems: new Map(),

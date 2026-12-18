@@ -345,3 +345,26 @@ export const sessionRecords = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.namespace, table.sessionId] })],
 )
+
+/**
+ * WHERE EACH SESSION'S FINISHED ITEMS STAND ON THIS MACHINE (POD-9055): one row per session, the
+ * last finished conversation item the daemon put in its outbox. It is written in the transaction
+ * that stores the item's outbox row, and only moves forward. After a daemon restart, or when the
+ * daemon adopts the session again, the session's driver reads its native source on from it, so
+ * what the harness wrote meanwhile reaches the server once.
+ *
+ * A row whose `item_key` is NULL is a session this daemon started: everything in its source is
+ * new. No row: a session the daemon adopted without a position, which starts at the end of its
+ * source. A row is kept after its session ends, like the observer checkpoint.
+ */
+export const itemPositions = sqliteTable('item_positions', {
+  sessionId: text('session_id').primaryKey(),
+  /** The item's key, as the server's item store keys it: its id, else its cursor. */
+  itemKey: text('item_key'),
+  /** The item's cursor in its native source, when it has one. */
+  itemCursor: text('item_cursor'),
+  /** The item's own time (ISO), when it has one. */
+  itemTs: text('item_ts'),
+  /** Milliseconds since the epoch of the last write of this row. */
+  updatedAt: integer('updated_at').notNull(),
+})

@@ -50,6 +50,7 @@ import {
   type DriverFamily,
   type DriverId,
   isDriverRefusal,
+  itemKey,
   NO_ATTACH_DRIVERS,
   NO_NATIVE_STEER_DRIVERS,
   PERMITTED_FAILURES,
@@ -1507,6 +1508,97 @@ export function describeDriverConformance(target: ConformanceTarget): void {
     // -----------------------------------------------------------------------
     // Snapshot → adopt round-trip, and causality under restart
     // -----------------------------------------------------------------------
+
+    // -----------------------------------------------------------------------
+    // Read on from where the machine stopped (POD-9055)
+    // -----------------------------------------------------------------------
+
+    describe('read on after a rebind', () => {
+      /**
+       * Two turns, then a restart. Their items are in the source; the stored position names one
+       * of them. What follows it, and only that, comes on the adopted handle's stream as live
+       * finished items, in source order.
+       */
+      const twoTurnsThenAdopt = async () => {
+        const { handle, control, driver } = setup()
+        const declared = driver.capabilities().transcript
+        const session = await handle
+        if (!declared.supported || !declared.value.history || !session.readOn) return undefined
+        for (const text of ['read-on witness one', 'read-on witness two']) {
+          const before = await session.snapshot()
+          const receipt = await session.send({ text }, { origin: 'human', delivery: 'when-ready' })
+          expect(receipt.outcome).toBe('accepted')
+          await control.completeTurn(session.binding.sessionId)
+          await drainUntil(
+            session.events(before.cursor),
+            (event) =>
+              event.t === 'turn' && (event.ev.ev === 'completed' || event.ev.ev === 'failed'),
+          )
+        }
+        const source = (await session.transcript.history({ limit: 100 })).items
+        const checkpoint = await session.snapshot()
+        control.restartSupervisor()
+        const adopted = await driver.adopt(checkpoint.binding)
+        const fence = await adopted.snapshot()
+        const readOn = adopted.readOn?.bind(adopted)
+        if (!readOn) return undefined
+        return { adopted, readOn, source, fence }
+      }
+      const completeIds = (events: readonly RuntimeEvent[]): string[] =>
+        events.flatMap((event) =>
+          event.t === 'item' && event.item.kind === 'complete' ? [event.item.item.id] : [],
+        )
+
+      it('emits the items after the stored one, once and in source order', async () => {
+        const run = await twoTurnsThenAdopt()
+        if (!run) return
+        const { adopted, readOn, source, fence } = run
+        expect(source.length).toBeGreaterThanOrEqual(2)
+        const stored = source[0]!
+        const outcome = await readOn({
+          kind: 'after',
+          key: itemKey(stored),
+          ...(stored.cursor ? { cursor: stored.cursor } : {}),
+        })
+        const expected = source.slice(1).map((item) => item.id)
+        expect(outcome).toMatchObject({ kind: 'read', from: 'item', items: expected.length })
+        const last = expected.at(-1)
+        const events = await drainUntil(
+          adopted.events(fence.cursor),
+          (event) =>
+            event.t === 'item' && event.item.kind === 'complete' && event.item.item.id === last,
+        )
+        expect(completeIds(events)).toEqual(expected)
+        for (const event of events)
+          if (event.t === 'item' && event.item.kind === 'complete')
+            expect(event.provenance).toBe('live')
+      })
+
+      it('sends nothing when nothing came after the stored item', async () => {
+        const run = await twoTurnsThenAdopt()
+        if (!run) return
+        const { adopted, readOn, source, fence } = run
+        const newest = source.at(-1)!
+        const outcome = await readOn({
+          kind: 'after',
+          key: itemKey(newest),
+          ...(newest.cursor ? { cursor: newest.cursor } : {}),
+        })
+        expect(outcome).toMatchObject({ kind: 'read', from: 'item', items: 0 })
+        const events = await drain(adopted.events(fence.cursor), 50, 200)
+        expect(completeIds(events)).toEqual([])
+      })
+
+      it('never re-sends old items for a stored item the source does not hold', async () => {
+        const run = await twoTurnsThenAdopt()
+        if (!run) return
+        const { adopted, readOn, fence } = run
+        const outcome = await readOn({ kind: 'after', key: 'no-such-item' })
+        expect(outcome.kind).toBe('gap')
+        const events = await drain(adopted.events(fence.cursor), 50, 200)
+        expect(completeIds(events)).toEqual([])
+      })
+    })
 
     describe('adopt', () => {
       it('round-trips a snapshot across a supervisor restart', async () => {

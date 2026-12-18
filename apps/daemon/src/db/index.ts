@@ -20,6 +20,7 @@ export {
   SESSION_ENDED,
 } from './held-sessions'
 export { checkDaemonDatabaseIntegrity } from './integrity'
+export { type ItemPositionStore, isAfter, openItemPositionStore } from './item-positions'
 export {
   type HeldCommandState,
   type HeldMachineCommand,

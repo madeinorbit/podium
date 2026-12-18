@@ -18,6 +18,7 @@ import type { EventStreamStart, RuntimeEvent, WatchLevel } from './events.js'
 import type { DriverFamily, DriverId } from './families.js'
 import type { InteractionAnswerOutcome, PendingInteraction } from './interactions.js'
 import type { OneShotOptions, ProcedureOptions } from './procedures.js'
+import type { ReadOnOutcome, ReadOnStart } from './read-on.js'
 import type { SessionSpec } from './session-spec.js'
 import type {
   AnswerOptions,
@@ -122,6 +123,15 @@ export interface AgentSessionHandle {
    * a driver that streams no text.
    */
   resendInProgress?(): void
+  /**
+   * READ ON FROM WHERE THE MACHINE STOPPED (POD-9055): read the native source on from `start`
+   * and put the finished items found there on the event stream as live items, holding the live
+   * finished items that arrive meanwhile until the read is done (`read-on.ts`). The daemon calls
+   * it once when it starts or adopts the session. Its holding starts before the call's first
+   * await. A second call while one runs answers the running one. Absent on a driver that cannot:
+   * items the harness writes while no daemon watches it are then lost ("outbox only").
+   */
+  readOn?(start: ReadOnStart): Promise<ReadOnOutcome>
   /** Poll-free projection. `since` is EVENT-time, never observe-time. */
   state(): Promise<AgentRuntimeState>
 

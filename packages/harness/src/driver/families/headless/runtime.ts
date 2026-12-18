@@ -9,9 +9,11 @@ import {
   asSessionId,
   type HarnessAgent,
   type Inventory,
+  isProofOnlyItem,
   machinePathBasename,
   type ResumeRef,
   type SessionId,
+  type TranscriptItem,
 } from '@podium/model'
 import {
   DEFAULT_SESSION_POSTURE,
@@ -73,6 +75,7 @@ import {
 } from '../../contract.js'
 import type { CausalEnvelope } from '../../events.js'
 import { InProgressText } from '../../in-progress-text.js'
+import { itemKey, ReadOnGate, type ReadOnOutcome, readOnOnce } from '../../read-on.js'
 import { claudeSdkHarnessKind } from '../claude-sdk/session.js'
 import type { EngineProcessOwner } from '../engine-supervision.js'
 import type { SessionDriverSlots } from '../session-slots.js'
@@ -368,6 +371,13 @@ interface HeadlessDriverSession {
   posture: SessionPosture
   ended: boolean
   disposed: boolean
+  /** What this driver put on its stream, by item key: its content (POD-9055). */
+  transcriptVersions: Map<string, string>
+  /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
+  readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
+  /** Set once a read-on took over this session's catch-up (POD-9055). */
+  readOnFrom?: true
 }
 
 // ---------------------------------------------------------------------------
@@ -470,6 +480,20 @@ export interface HeadlessRuntime {
   observeContextPayload(sessionId: SessionId, payload: unknown, causal: CausalEnvelope): void
   invalidateContext(sessionId: SessionId): void
   loseContext(sessionId: SessionId): void
+  /**
+   * THE FINISHED ITEMS OF A HEADLESS SESSION (POD-9055): what the daemon's transcript tail read
+   * for it, put on its event stream as finished items. False when the session is not this
+   * driver's.
+   */
+  /**
+   * The finished items the daemon's tail read for a headless session, `reread` when the tail read
+   * a window again (its first read, a rotation). False when the session is not headless.
+   */
+  observeTranscript(
+    sessionId: SessionId,
+    items: readonly TranscriptItem[],
+    reread?: boolean,
+  ): boolean
   driverFor(harness: string): RuntimeDriver
   handleFor(sessionId: SessionId): AgentSessionHandle | undefined
   bindings(): readonly SessionBinding[]
@@ -571,6 +595,15 @@ export function createHeadlessRuntime(
     }
     for (const wake of [...session.wakers]) wake()
     publish(session.sessionId, event)
+  }
+
+  /** One finished item on the stream, unless this driver already emitted it as it is. */
+  function emitTranscriptItem(session: HeadlessDriverSession, item: TranscriptItem): void {
+    const key = itemKey(item)
+    const version = JSON.stringify(item)
+    if (session.transcriptVersions.get(key) === version) return
+    session.transcriptVersions.set(key, version)
+    emit(session, { t: 'item', item: { kind: 'complete', item } }, 'live', item.ts)
   }
 
   function foldState(
@@ -1621,6 +1654,24 @@ export function createHeadlessRuntime(
             range,
           ),
       },
+      readOn(start) {
+        session.readOnFrom = true
+        return readOnOnce(session, {
+          start,
+          history: (range) =>
+            host.readHistory(
+              {
+                sessionId: session.sessionId,
+                agentKind: session.agentKind,
+                cwd: session.cwd,
+                ...(session.resume ? { resume: session.resume } : {}),
+              },
+              range,
+            ),
+          emit: (item) => emitTranscriptItem(session, item),
+          current: () => sessions.get(session.sessionId) === session && !session.disposed,
+        })
+      },
       async attach(): Promise<AttachEndpoint | Refusal> {
         return refuse('unsupported', 'headless sessions have no terminal to attach')
       },
@@ -1727,6 +1778,8 @@ export function createHeadlessRuntime(
       posture: sessionPostureOf(spec),
       ended: false,
       disposed: false,
+      transcriptVersions: new Map(),
+      readOnGate: new ReadOnGate(),
     }
   }
 
@@ -1860,6 +1913,8 @@ export function createHeadlessRuntime(
       posture: DEFAULT_SESSION_POSTURE,
       ended: false,
       disposed: false,
+      transcriptVersions: new Map(),
+      readOnGate: new ReadOnGate(),
     }
     const handle = register(session)
     session.adoptedTurnDeadline = rearmHostedTurnDeadline(
@@ -1935,6 +1990,24 @@ export function createHeadlessRuntime(
     loseContext(sessionId) {
       const session = sessions.get(sessionId)
       if (session) contextFor(session).lost()
+    },
+    observeTranscript(sessionId, items, reread = false) {
+      const session = sessions.get(sessionId)
+      if (!session) return false
+      if (session.disposed) return true
+      for (const item of items) {
+        // The conversation only: proof-only queue records are not chat items (POD-4905).
+        if (isProofOnlyItem(item)) continue
+        // A re-read window of a session that read on from its stored item holds what the read-on
+        // already covered: it is taken as seen, not sent again (POD-9055).
+        if (reread && session.readOnFrom) {
+          session.transcriptVersions.set(itemKey(item), JSON.stringify(item))
+          continue
+        }
+        if (session.readOnGate.hold(item)) continue
+        emitTranscriptItem(session, item)
+      }
+      return true
     },
     invalidateContext(sessionId) {
       const session = sessions.get(sessionId)

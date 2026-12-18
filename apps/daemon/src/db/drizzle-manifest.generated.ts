@@ -7,17 +7,57 @@ import type { DaemonMigration } from './migrate'
  * the baseline (generated from `./schema.ts` by drizzle-kit), then every later migration.
  */
 export const DAEMON_MIGRATIONS: DaemonMigration[] = [
-  { name: "20261201181034_baseline", sql: "CREATE TABLE `daemon_meta` (\n\t`key` text PRIMARY KEY,\n\t`value` text NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n" },
-  { name: "20261201193931_machine-settings", sql: "CREATE TABLE `settings` (\n\t`scope` text NOT NULL,\n\t`scope_id` text NOT NULL,\n\t`key` text NOT NULL,\n\t`revision` integer NOT NULL,\n\t`value` text NOT NULL,\n\t`acted_on_revision` integer DEFAULT 0 NOT NULL,\n\t`outcome` text,\n\t`reason` text,\n\t`confirmed_revision` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `settings_pk` PRIMARY KEY(`scope`, `scope_id`, `key`)\n);\n" },
-  { name: "20261201202223_reports", sql: "CREATE TABLE `delivery_records` (\n\t`session_id` text NOT NULL,\n\t`row_id` text NOT NULL,\n\t`stored_at` text,\n\t`started_at` text,\n\t`outcome` text,\n\tCONSTRAINT `delivery_records_pk` PRIMARY KEY(`session_id`, `row_id`)\n);\n--> statement-breakpoint\nCREATE TABLE `reports` (\n\t`seq` integer PRIMARY KEY,\n\t`delivery_id` text NOT NULL,\n\t`type` text NOT NULL,\n\t`value_key` text,\n\t`body` text NOT NULL,\n\t`enqueued_at` integer NOT NULL\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_delivery_id` ON `reports` (`delivery_id`);--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_value_key` ON `reports` (`value_key`);--> statement-breakpoint\nCREATE INDEX `reports_type` ON `reports` (`type`);" },
-  { name: "20261201203509_machine-commands", sql: "CREATE TABLE `machine_command_marks` (\n\t`id` integer PRIMARY KEY,\n\t`epoch` integer NOT NULL,\n\t`mark` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n--> statement-breakpoint\nCREATE TABLE `machine_commands` (\n\t`seq` integer PRIMARY KEY,\n\t`id` text NOT NULL,\n\t`epoch` integer NOT NULL,\n\t`kind` text NOT NULL,\n\t`partition_key` text NOT NULL,\n\t`body` text NOT NULL,\n\t`run_if` text,\n\t`state` text NOT NULL,\n\t`reason` text,\n\t`result` text,\n\t`cancel_requested` integer DEFAULT 0 NOT NULL,\n\t`received_at` integer NOT NULL,\n\t`started_at` integer,\n\t`ended_at` integer\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `machine_commands_id` ON `machine_commands` (`id`);--> statement-breakpoint\nCREATE INDEX `machine_commands_state` ON `machine_commands` (`state`);" },
-  { name: "20261202012607_agent-state", sql: "CREATE TABLE `session_agent_state` (\n\t`session_id` text PRIMARY KEY,\n\t`state` text NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n" },
-  { name: "20261202014948_observation-checkpoints", sql: "CREATE TABLE `observation_checkpoints` (\n\t`session_id` text PRIMARY KEY,\n\t`provider` text NOT NULL,\n\t`provider_session_id` text,\n\t`binding_version` integer NOT NULL,\n\t`observer_generation` integer NOT NULL,\n\t`checkpoint` text,\n\t`updated_at` integer NOT NULL\n);\n" },
-  { name: "20261202021220_held-sessions", sql: "CREATE TABLE `held_sessions` (\n\t`session_id` text PRIMARY KEY,\n\t`durable_label` text NOT NULL,\n\t`agent_kind` text NOT NULL,\n\t`cwd` text NOT NULL,\n\t`requested_driver_id` text,\n\t`bound_driver_id` text,\n\t`resume` text,\n\t`path_hint` text,\n\t`created_at_ms` integer,\n\t`geometry` text,\n\t`state` text NOT NULL,\n\t`reason` text,\n\t`bind` text,\n\t`observer_generation` integer,\n\t`last_active_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n--> statement-breakpoint\nCREATE INDEX `held_sessions_last_active` ON `held_sessions` (`last_active_at`);" },
-  { name: "20261202144135_session-records", sql: "CREATE TABLE `session_records` (\n\t`namespace` text NOT NULL,\n\t`session_id` text NOT NULL,\n\t`body` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `session_records_pk` PRIMARY KEY(`namespace`, `session_id`)\n);\n" },
-  { name: "20261202200600_machine-reports", sql: "CREATE TABLE `report_values` (\n\t`kind` text NOT NULL,\n\t`key` text NOT NULL,\n\t`body` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `report_values_pk` PRIMARY KEY(`kind`, `key`)\n);\n--> statement-breakpoint\nPRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_reports` (\n\t`seq` integer PRIMARY KEY AUTOINCREMENT,\n\t`delivery_id` text NOT NULL,\n\t`type` text NOT NULL,\n\t`value_key` text,\n\t`body` text NOT NULL,\n\t`enqueued_at` integer NOT NULL\n);\n--> statement-breakpoint\nINSERT INTO `__new_reports`(`seq`, `delivery_id`, `type`, `value_key`, `body`, `enqueued_at`) SELECT `seq`, `delivery_id`, `type`, `value_key`, `body`, `enqueued_at` FROM `reports`;--> statement-breakpoint\nDROP TABLE `reports`;--> statement-breakpoint\nALTER TABLE `__new_reports` RENAME TO `reports`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_delivery_id` ON `reports` (`delivery_id`);--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_value_key` ON `reports` (`value_key`);--> statement-breakpoint\nCREATE INDEX `reports_type` ON `reports` (`type`);" },
-  { name: "20261203112203_held-session-hibernation", sql: "ALTER TABLE `held_sessions` ADD `purpose` text;--> statement-breakpoint\nALTER TABLE `held_sessions` ADD `ever_typed` integer DEFAULT 1 NOT NULL;--> statement-breakpoint\nALTER TABLE `held_sessions` ADD `parking` text;" },
-  { name: "20261209070943_drop-unsendable-metadata-events", sql: "-- POD-8002, THE UPDATE PATH: a session's title, model and colour are machine report values now,\n-- and the runtime event stream carries no metadata of theirs. A runtime event of those kinds that\n-- still waited for the server's confirmation when this daemon was updated cannot be sent any\n-- more (the server no longer parses it), so it is deleted. The values themselves are reported\n-- again from the next sighting.\nDELETE FROM `reports`\nWHERE `type` = 'runtimeEvent'\n  AND json_extract(`body`, '$.event.t') = 'metadata'\n  AND json_extract(`body`, '$.event.change.kind') IN ('title', 'model', 'color');\n" },
-  { name: "20261209073014_agent-state-reported", sql: "ALTER TABLE `session_agent_state` ADD `reported_state` text;" },
-  { name: "20261209101038_machine-report-marks", sql: "ALTER TABLE `reports` ADD `mark` text;" },
+  {
+    name: '20261201181034_baseline',
+    sql: 'CREATE TABLE `daemon_meta` (\n\t`key` text PRIMARY KEY,\n\t`value` text NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n',
+  },
+  {
+    name: '20261201193931_machine-settings',
+    sql: 'CREATE TABLE `settings` (\n\t`scope` text NOT NULL,\n\t`scope_id` text NOT NULL,\n\t`key` text NOT NULL,\n\t`revision` integer NOT NULL,\n\t`value` text NOT NULL,\n\t`acted_on_revision` integer DEFAULT 0 NOT NULL,\n\t`outcome` text,\n\t`reason` text,\n\t`confirmed_revision` integer DEFAULT 0 NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `settings_pk` PRIMARY KEY(`scope`, `scope_id`, `key`)\n);\n',
+  },
+  {
+    name: '20261201202223_reports',
+    sql: 'CREATE TABLE `delivery_records` (\n\t`session_id` text NOT NULL,\n\t`row_id` text NOT NULL,\n\t`stored_at` text,\n\t`started_at` text,\n\t`outcome` text,\n\tCONSTRAINT `delivery_records_pk` PRIMARY KEY(`session_id`, `row_id`)\n);\n--> statement-breakpoint\nCREATE TABLE `reports` (\n\t`seq` integer PRIMARY KEY,\n\t`delivery_id` text NOT NULL,\n\t`type` text NOT NULL,\n\t`value_key` text,\n\t`body` text NOT NULL,\n\t`enqueued_at` integer NOT NULL\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_delivery_id` ON `reports` (`delivery_id`);--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_value_key` ON `reports` (`value_key`);--> statement-breakpoint\nCREATE INDEX `reports_type` ON `reports` (`type`);',
+  },
+  {
+    name: '20261201203509_machine-commands',
+    sql: 'CREATE TABLE `machine_command_marks` (\n\t`id` integer PRIMARY KEY,\n\t`epoch` integer NOT NULL,\n\t`mark` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n--> statement-breakpoint\nCREATE TABLE `machine_commands` (\n\t`seq` integer PRIMARY KEY,\n\t`id` text NOT NULL,\n\t`epoch` integer NOT NULL,\n\t`kind` text NOT NULL,\n\t`partition_key` text NOT NULL,\n\t`body` text NOT NULL,\n\t`run_if` text,\n\t`state` text NOT NULL,\n\t`reason` text,\n\t`result` text,\n\t`cancel_requested` integer DEFAULT 0 NOT NULL,\n\t`received_at` integer NOT NULL,\n\t`started_at` integer,\n\t`ended_at` integer\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `machine_commands_id` ON `machine_commands` (`id`);--> statement-breakpoint\nCREATE INDEX `machine_commands_state` ON `machine_commands` (`state`);',
+  },
+  {
+    name: '20261202012607_agent-state',
+    sql: 'CREATE TABLE `session_agent_state` (\n\t`session_id` text PRIMARY KEY,\n\t`state` text NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n',
+  },
+  {
+    name: '20261202014948_observation-checkpoints',
+    sql: 'CREATE TABLE `observation_checkpoints` (\n\t`session_id` text PRIMARY KEY,\n\t`provider` text NOT NULL,\n\t`provider_session_id` text,\n\t`binding_version` integer NOT NULL,\n\t`observer_generation` integer NOT NULL,\n\t`checkpoint` text,\n\t`updated_at` integer NOT NULL\n);\n',
+  },
+  {
+    name: '20261202021220_held-sessions',
+    sql: 'CREATE TABLE `held_sessions` (\n\t`session_id` text PRIMARY KEY,\n\t`durable_label` text NOT NULL,\n\t`agent_kind` text NOT NULL,\n\t`cwd` text NOT NULL,\n\t`requested_driver_id` text,\n\t`bound_driver_id` text,\n\t`resume` text,\n\t`path_hint` text,\n\t`created_at_ms` integer,\n\t`geometry` text,\n\t`state` text NOT NULL,\n\t`reason` text,\n\t`bind` text,\n\t`observer_generation` integer,\n\t`last_active_at` integer NOT NULL,\n\t`updated_at` integer NOT NULL\n);\n--> statement-breakpoint\nCREATE INDEX `held_sessions_last_active` ON `held_sessions` (`last_active_at`);',
+  },
+  {
+    name: '20261202144135_session-records',
+    sql: 'CREATE TABLE `session_records` (\n\t`namespace` text NOT NULL,\n\t`session_id` text NOT NULL,\n\t`body` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `session_records_pk` PRIMARY KEY(`namespace`, `session_id`)\n);\n',
+  },
+  {
+    name: '20261202200600_machine-reports',
+    sql: 'CREATE TABLE `report_values` (\n\t`kind` text NOT NULL,\n\t`key` text NOT NULL,\n\t`body` text NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tCONSTRAINT `report_values_pk` PRIMARY KEY(`kind`, `key`)\n);\n--> statement-breakpoint\nPRAGMA foreign_keys=OFF;--> statement-breakpoint\nCREATE TABLE `__new_reports` (\n\t`seq` integer PRIMARY KEY AUTOINCREMENT,\n\t`delivery_id` text NOT NULL,\n\t`type` text NOT NULL,\n\t`value_key` text,\n\t`body` text NOT NULL,\n\t`enqueued_at` integer NOT NULL\n);\n--> statement-breakpoint\nINSERT INTO `__new_reports`(`seq`, `delivery_id`, `type`, `value_key`, `body`, `enqueued_at`) SELECT `seq`, `delivery_id`, `type`, `value_key`, `body`, `enqueued_at` FROM `reports`;--> statement-breakpoint\nDROP TABLE `reports`;--> statement-breakpoint\nALTER TABLE `__new_reports` RENAME TO `reports`;--> statement-breakpoint\nPRAGMA foreign_keys=ON;--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_delivery_id` ON `reports` (`delivery_id`);--> statement-breakpoint\nCREATE UNIQUE INDEX `reports_value_key` ON `reports` (`value_key`);--> statement-breakpoint\nCREATE INDEX `reports_type` ON `reports` (`type`);',
+  },
+  {
+    name: '20261203112203_held-session-hibernation',
+    sql: 'ALTER TABLE `held_sessions` ADD `purpose` text;--> statement-breakpoint\nALTER TABLE `held_sessions` ADD `ever_typed` integer DEFAULT 1 NOT NULL;--> statement-breakpoint\nALTER TABLE `held_sessions` ADD `parking` text;',
+  },
+  {
+    name: '20261209070943_drop-unsendable-metadata-events',
+    sql: "-- POD-8002, THE UPDATE PATH: a session's title, model and colour are machine report values now,\n-- and the runtime event stream carries no metadata of theirs. A runtime event of those kinds that\n-- still waited for the server's confirmation when this daemon was updated cannot be sent any\n-- more (the server no longer parses it), so it is deleted. The values themselves are reported\n-- again from the next sighting.\nDELETE FROM `reports`\nWHERE `type` = 'runtimeEvent'\n  AND json_extract(`body`, '$.event.t') = 'metadata'\n  AND json_extract(`body`, '$.event.change.kind') IN ('title', 'model', 'color');\n",
+  },
+  {
+    name: '20261209073014_agent-state-reported',
+    sql: 'ALTER TABLE `session_agent_state` ADD `reported_state` text;',
+  },
+  { name: '20261209101038_machine-report-marks', sql: 'ALTER TABLE `reports` ADD `mark` text;' },
+  {
+    name: '20261218063229_item-positions',
+    sql: 'CREATE TABLE `item_positions` (\n\t`session_id` text PRIMARY KEY,\n\t`item_key` text,\n\t`item_cursor` text,\n\t`item_ts` text,\n\t`updated_at` integer NOT NULL\n);\n',
+  },
 ]

@@ -8,6 +8,7 @@ import {
   machineReportsOf,
   openAgentStateStore,
   openDaemonDatabaseAtStart,
+  openItemPositionStore,
   openMachineCommandStore,
   openReportStore,
 } from './db'
@@ -71,7 +72,12 @@ export function openDaemonServices(input: {
   const databaseId = daemonDatabaseIdentity(reportStore.db).databaseId
   // The delivery journal names this database: the server records it with each row it hands
   // over, so a row lost on the way can be told from one this database took (POD-7957).
-  const runtimeEventOutbox = createRuntimeEventOutbox(reportStore, { journalId: databaseId })
+  // Each session's last finished item, moved with the item's outbox row (POD-9055).
+  const itemPositions = openItemPositionStore(reportStore.db)
+  const runtimeEventOutbox = createRuntimeEventOutbox(reportStore, {
+    journalId: databaseId,
+    itemPositions,
+  })
   // MACHINE REPORTS (POD-7725): everything this machine reports to the server waits in the
   // daemon database and goes through this one sender, after a handshake on every connect. Sends
   // only on a link whose server accepted machine.reports.v1; without it the reports wait.
@@ -137,6 +143,7 @@ export function openDaemonServices(input: {
     queueDrainOutbox,
     databaseId,
     runtimeEventOutbox,
+    itemPositions,
     machineReports,
     commandKinds,
     machineCommands,

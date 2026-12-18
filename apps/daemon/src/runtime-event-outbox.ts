@@ -6,7 +6,7 @@ import {
   RuntimeEventBody as RuntimeEventBodySchema,
   type RuntimeEventMessage as RuntimeEventFrame,
 } from '@podium/protocol/daemon'
-import type { ReportStore } from './db'
+import type { ItemPositionStore, ReportStore } from './db'
 
 /** The `type` of a runtime event in the report store. */
 export const RUNTIME_EVENT_TYPE = 'runtimeEvent'
@@ -160,6 +160,11 @@ export function createRuntimeEventOutbox(
   options: {
     /** The daemon database's `database_id`, which the delivery journal reports as its id. */
     readonly journalId?: string
+    /**
+     * Each session's last finished item (POD-9055): a live finished item moves it in the
+     * transaction that stores the item's row.
+     */
+    readonly itemPositions?: Pick<ItemPositionStore, 'advance'>
   } = {},
 ): RuntimeEventOutbox {
   let discarded = false
@@ -186,10 +191,18 @@ export function createRuntimeEventOutbox(
     const next = mergeOutcome(load(sessionId, outcome.rowId), sessionId, outcome)
     if (next) save(next)
   }
-  /** A stored delivery event updates its row's record, in the transaction that stores it. */
+  /**
+   * A stored delivery event updates its row's record, and a live finished item its session's
+   * position, in the transaction that stores it.
+   */
   const track = (event: DurableRuntimeEvent): void => {
-    if (event.event.t !== 'delivery') return
-    retainOutcome(event.sessionId, deliveryBody(event.event))
+    const body = event.event
+    if (body.t === 'item' && body.item.kind === 'complete' && body.provenance === 'live') {
+      options.itemPositions?.advance(event.sessionId, body.item.item)
+      return
+    }
+    if (body.t !== 'delivery') return
+    retainOutcome(event.sessionId, deliveryBody(body))
   }
   const storeEvent = (event: DurableRuntimeEvent, valueKey?: string): void => {
     if (discarded) return

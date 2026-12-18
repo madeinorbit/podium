@@ -24,6 +24,7 @@ export function createDaemonHostConfig(input: {
   build: DaemonBuild
   installDir: HostRuntimeOptions['installDir']
   runtimeEventOutbox: DaemonServices['runtimeEventOutbox']
+  itemPositions: DaemonServices['itemPositions']
   queueDrainOutbox: DaemonServices['queueDrainOutbox']
   machineSettings: DaemonServices['machineSettings']
   machineCommands: DaemonServices['machineCommands']
@@ -42,6 +43,7 @@ export function createDaemonHostConfig(input: {
     build,
     installDir,
     runtimeEventOutbox,
+    itemPositions,
     queueDrainOutbox,
     machineSettings,
     machineCommands,
@@ -90,6 +92,7 @@ export function createDaemonHostConfig(input: {
     machineReports,
     discoveryReports: machineReportsOf(reportStore),
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
+    itemPositions,
     quotaReports: {
       db: reportStore.db,
       inventory: machineReportsOf(reportStore).kinds.machineInventory,

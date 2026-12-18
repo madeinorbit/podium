@@ -146,6 +146,7 @@ import {
   terminalCapabilities,
   textWithAttachmentPaths,
 } from '../../host.js'
+import { ReadOnGate, type ReadOnOutcome, type ReadOnStart, readOnOnce } from '../../read-on.js'
 
 const log = createLogger('harness:terminal-driver')
 
@@ -389,6 +390,9 @@ interface DriverSession {
   metadata: Map<SessionMetadataChange['kind'], SessionMetadataObservation>
   observedStatePhase: AgentRuntimeState['phase'] | undefined
   transcriptVersions: Map<string, string>
+  /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
+  readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
   /** Identities observed in this process, retained across transcript rewrites. */
   transcriptIds: Set<string>
   injection: TerminalInjectionMachine
@@ -1180,24 +1184,73 @@ export function createTerminalRuntime(
     }
   }
 
-  /** One identity gate for ordinary tail deltas and lifecycle reconciliation. */
+  /**
+   * One identity gate for ordinary tail deltas and lifecycle reconciliation. While a read-on
+   * runs (POD-9055), the items wait in its gate and follow its items.
+   */
   function emitTranscriptItems(
     session: DriverSession,
     items: readonly TranscriptItem[],
     provenance: ObservationProvenance,
   ): void {
     for (const item of items) {
-      const identity = transcriptIdentity(item)
-      const version = JSON.stringify(item)
-      if (session.transcriptVersions.get(identity) === version) continue
-      session.transcriptVersions.set(identity, version)
-      emit(
-        session,
-        { t: 'item', item: { kind: 'complete', item } },
-        item.ts ?? new Date(host.now()).toISOString(),
-        provenance,
-      )
+      if (session.readOnGate.hold(item)) continue
+      emitTranscriptItem(session, item, provenance)
     }
+  }
+
+  /** One finished item on the stream, unless this driver already emitted it as it is. */
+  function emitTranscriptItem(
+    session: DriverSession,
+    item: TranscriptItem,
+    provenance: ObservationProvenance,
+  ): void {
+    const identity = transcriptIdentity(item)
+    const version = JSON.stringify(item)
+    if (session.transcriptVersions.get(identity) === version) return
+    session.transcriptVersions.set(identity, version)
+    emit(
+      session,
+      { t: 'item', item: { kind: 'complete', item } },
+      item.ts ?? new Date(host.now()).toISOString(),
+      provenance,
+    )
+  }
+
+  /**
+   * READ ON FROM WHERE THE MACHINE STOPPED (POD-9055; `read-on.ts`). Afterwards the stream
+   * carries the source's newest item, so the turn-end reconcile starts there and never re-sends
+   * the history before it as new.
+   */
+  function readOn(session: DriverSession, start: ReadOnStart): Promise<ReadOnOutcome> {
+    if (session.readingOn) return session.readingOn
+    let last: TranscriptItem | undefined
+    return readOnOnce(session, {
+      start,
+      history: (range) => {
+        const registration = registrations.get(session.sessionId)
+        return host.readHistory(
+          {
+            sessionId: session.sessionId,
+            agentKind: session.agentKind,
+            cwd: registration?.cwd ?? session.cwd,
+            ...(session.resume ? { resume: session.resume } : {}),
+          },
+          range,
+        )
+      },
+      emit: (item) => {
+        emitTranscriptItem(session, item, 'live')
+        last = item
+      },
+      current: () => sessions.get(session.sessionId) === session && !session.disposed,
+      yieldTurn: () => new Promise<void>((resolve) => host.setTimer(resolve, 0)),
+    }).then((outcome) => {
+      const newest = last ?? ('newest' in outcome ? outcome.newest : undefined)
+      if (newest && outcome.kind !== 'stale')
+        session.transcriptCoverage = { kind: 'through', identity: transcriptIdentity(newest) }
+      return outcome
+    })
   }
 
   function observeMetadata(
@@ -2563,6 +2616,7 @@ export function createTerminalRuntime(
       metadata: new Map(),
       observedStatePhase: undefined,
       transcriptVersions: new Map(),
+      readOnGate: new ReadOnGate(),
       transcriptIds: new Set(),
       injection: undefined as unknown as TerminalInjectionMachine,
       hookWaiters: new Set(),
@@ -3159,6 +3213,8 @@ export function createTerminalRuntime(
           )
         },
       },
+
+      readOn: (start) => readOn(session, start),
 
       // ---- attach & lease ----
       async attach(req: AttachRequest): Promise<AttachEndpoint | Refusal> {

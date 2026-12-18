@@ -6,6 +6,7 @@ import {
 } from '../../context-relay.js'
 import { withDeliveryQueue } from '../../delivery-queue.js'
 import type { CausalEnvelope } from '../../events.js'
+import { ReadOnGate, type ReadOnOutcome, readOnOnce } from '../../read-on.js'
 
 /**
  * THE codex app-server DRIVER (POD-1761 W6; spec §2, §3, §5, §6).
@@ -659,6 +660,9 @@ interface DriverSession {
   wakers: Set<() => void>
   state: AgentRuntimeState
   disposed: boolean
+  /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
+  readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
   /** Resolvers waiting for the session to go idle. */
   idleWaiters: Set<() => void>
   /** Resolvers waiting for a turn to actually open (the steer window). */
@@ -761,6 +765,14 @@ export function createCodexRuntime(
     causal?: CausalEnvelope,
   ): void {
     if (session.disposed) return
+    // A read-on holds the live finished items until its own are out (POD-9055).
+    if (
+      provenance === 'live' &&
+      body.t === 'item' &&
+      body.item.kind === 'complete' &&
+      session.readOnGate.hold(body.item.item)
+    )
+      return
     session.seq += 1
     streamPositions.set(session.binding.process.key, {
       seq: session.seq,
@@ -2535,6 +2547,19 @@ export function createCodexRuntime(
           )
         },
       },
+      readOn(start) {
+        return readOnOnce(session, {
+          start,
+          history: (range) => handle.transcript.history(range),
+          emit: (item) =>
+            emit(
+              session,
+              { t: 'item', item: { kind: 'complete', item } },
+              item.ts ?? new Date().toISOString(),
+            ),
+          current: () => sessions.get(session.sessionId) === session && !session.disposed,
+        })
+      },
 
       // ---- attach and lease ----
       async attach(req: AttachRequest): Promise<AttachEndpoint | Refusal> {
@@ -2989,6 +3014,7 @@ export function createCodexRuntime(
       wakers: new Set(),
       state: { phase: 'idle', since: iso(), nativeSubagentCount: 0 },
       disposed: false,
+      readOnGate: new ReadOnGate(),
       idleWaiters: new Set(),
       turnOpenWaiters: new Set(),
       userItems: [],

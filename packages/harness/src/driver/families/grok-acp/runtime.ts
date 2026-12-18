@@ -73,6 +73,7 @@ import type {
   PermissionAnswer,
 } from '../../interactions.js'
 import type { OnQueueAbandoned } from '../../queue-abandonment.js'
+import { ReadOnGate, type ReadOnOutcome, readOnOnce } from '../../read-on.js'
 import type { ModelPolicy } from '../../session-spec.js'
 import {
   type EngineSessionSpec,
@@ -387,6 +388,9 @@ interface DriverSession {
   prompt: PromptDelivery | undefined
   usage: UsageSnapshot
   disposed: boolean
+  /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
+  readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
   ingestChain: Promise<void>
   lastTurnFailure?: {
     turnEpoch: number
@@ -499,6 +503,14 @@ export function createGrokAcpRuntime(
     causal?: CausalEnvelope,
   ): void {
     if (session.disposed) return
+    // A read-on holds the live finished items until its own are out (POD-9055).
+    if (
+      provenance === 'live' &&
+      body.t === 'item' &&
+      body.item.kind === 'complete' &&
+      session.readOnGate.hold(body.item.item)
+    )
+      return
     if (native?.replayedBeforeCheckpoint) return
     if (native?.ordinal !== undefined) {
       session.providerEventSeq = Math.max(session.providerEventSeq, native.ordinal)
@@ -1481,6 +1493,7 @@ export function createGrokAcpRuntime(
       prompt: undefined,
       usage: {},
       disposed: false,
+      readOnGate: new ReadOnGate(),
       ingestChain: Promise.resolve(),
     }
     registerSession(input.sessionId, session)
@@ -2558,6 +2571,19 @@ export function createGrokAcpRuntime(
             range,
           )
         },
+      },
+      readOn(start) {
+        return readOnOnce(session, {
+          start,
+          history: (range) => handle.transcript.history(range),
+          emit: (item) =>
+            emit(
+              session,
+              { t: 'item', item: { kind: 'complete', item } },
+              item.ts ?? new Date().toISOString(),
+            ),
+          current: () => sessions.get(session.sessionId) === session && !session.disposed,
+        })
       },
 
       async attach(req: AttachRequest): Promise<AttachEndpoint | Refusal> {

@@ -246,6 +246,7 @@ import { createScopeMonitor } from './runtime/scope-monitor'
 import { beginServerDriverReap, type ServerReapIo } from './runtime/server-reap'
 import { SERVER_GRACEFUL_EXIT_MS } from './runtime/server-teardown-budget'
 import { sessionInterruptCommand } from './runtime/session-interrupt-command'
+import { createSessionItemFlow } from './runtime/session-item-flow'
 import { sessionCompactCommand, sessionConfigureCommand } from './runtime/session-model-commands'
 import { sessionParkCommand } from './runtime/session-park-command'
 import { sessionRemoveCommand } from './runtime/session-remove-command'
@@ -485,6 +486,8 @@ export async function createDaemonHostRuntime(args: {
   discoveryReports?: import('./db').DaemonReports
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
+  /** Each session's last finished item in the outbox (POD-9055). */
+  itemPositions?: import('./db').ItemPositionStore
   /**
    * The `machineInventory` and `machineHarnessDescriptors` report kinds (POD-8005). Absent
    * (tests): a probe reports nothing.
@@ -2341,6 +2344,7 @@ export async function createDaemonHostRuntime(args: {
     // is one of them (POD-4612) — same journal-adopt, reap and bind arms.
     servers: [opencodeRuntime, opencode2Runtime, codexRuntime, grokRuntime, claudeRuntime],
     headless: headlessRuntime,
+    ...(args.itemPositions ? { itemFlow: createSessionItemFlow(args.itemPositions) } : {}),
     inventory: async () =>
       harnessRuntime
         ? (await harnessRuntime.current()).inventory

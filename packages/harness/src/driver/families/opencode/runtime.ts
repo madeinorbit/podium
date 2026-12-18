@@ -4,6 +4,7 @@ import type { ContextReadOptions } from '../../../context-types.js'
 import { RuntimeContextRelay } from '../../context-relay.js'
 import { withDeliveryQueue } from '../../delivery-queue.js'
 import type { CausalEnvelope } from '../../events.js'
+import { ReadOnGate, type ReadOnOutcome, readOnOnce } from '../../read-on.js'
 
 /**
  * THE opencode SERVER DRIVER (POD-1761 W5 — the epic's goal; spec §2, §3, §6).
@@ -566,6 +567,9 @@ interface DriverSession {
   state: AgentRuntimeState
   stream: AbortController
   disposed: boolean
+  /** The live items a read-on holds (POD-9055), and the read-on running, if any. */
+  readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
   /** Resolvers waiting for the session to go idle — `when-ready` sends and the
    *  queue drain both park here rather than polling. */
   idleWaiters: Set<() => void>
@@ -686,6 +690,14 @@ export function createOpencodeRuntime(
     causal?: CausalEnvelope,
   ): void {
     if (session.disposed) return
+    // A read-on holds the live finished items until its own are out (POD-9055).
+    if (
+      provenance === 'live' &&
+      body.t === 'item' &&
+      body.item.kind === 'complete' &&
+      session.readOnGate.hold(body.item.item)
+    )
+      return
     session.seq += 1
     streamPositions.set(session.binding.process.key, {
       seq: session.seq,
@@ -2631,6 +2643,19 @@ export function createOpencodeRuntime(
           )
         },
       },
+      readOn(start) {
+        return readOnOnce(session, {
+          start,
+          history: (range) => handle.transcript.history(range),
+          emit: (item) =>
+            emit(
+              session,
+              { t: 'item', item: { kind: 'complete', item } },
+              item.ts ?? new Date().toISOString(),
+            ),
+          current: () => sessions.get(session.sessionId) === session && !session.disposed,
+        })
+      },
 
       // ---- attach and lease ----
       async attach(req: AttachRequest): Promise<AttachEndpoint | Refusal> {
@@ -2934,6 +2959,7 @@ export function createOpencodeRuntime(
       state: { phase: 'idle', since: iso(), nativeSubagentCount: 0 },
       stream: new AbortController(),
       disposed: false,
+      readOnGate: new ReadOnGate(),
       idleWaiters: new Set(),
     }
     registerSession(input.sessionId, session)

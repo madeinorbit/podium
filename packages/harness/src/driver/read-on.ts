@@ -1,0 +1,303 @@
+/**
+ * READ ON FROM WHERE THE MACHINE STOPPED (POD-9055).
+ *
+ * The daemon keeps, per session, the last finished item it put in its outbox. After a daemon
+ * restart, or when it adopts a session again, the session's driver reads its native source on
+ * from that item and puts what it finds on its event stream as live finished items. Items the
+ * harness wrote while no daemon was watching reach the server that way, once and in source order.
+ *
+ * WHY PAGE BACK FROM THE NEWEST ITEM, NOT FORWARD FROM THE STORED ONE. `transcript.history`
+ * with `direction: 'after'` cannot say that it lost its anchor: a cursor whose record is gone
+ * silently reads from the default window instead (`store/slice.ts`), which would re-send old
+ * items as new. Paging back from the newest item until the stored item's key shows up says
+ * plainly whether it was found, and reads only what was written since (the turn-end reconcile
+ * of the terminal driver reads back the same way, POD-7429).
+ *
+ * WHEN THE STORED ITEM IS NOT FOUND, nothing is guessed. If the source still holds items of the
+ * file the stored item was in (the file was replaced), the read goes on from the next file of
+ * the chain, when there is one. Otherwise the session continues from the end of its source and
+ * the outcome says there is a gap, which the daemon logs with the session id.
+ *
+ * LIVE ITEMS WAIT. While a read-on runs, the driver holds the live finished items it would emit
+ * ({@link ReadOnGate}); they follow the read-on's items, without an item the read-on already
+ * emitted with the same key and content. So the event stream carries the source's order even
+ * though the live items arrived first.
+ */
+import type { TranscriptItem } from '@podium/model'
+import type { RuntimeHistoryPage, RuntimeHistoryRange } from '@podium/protocol/daemon'
+import { decodeCursor } from '../transcript-types'
+
+/** Where a session's read-on starts. */
+export type ReadOnStart =
+  /** A session this daemon started: everything in its source. */
+  | { readonly kind: 'start' }
+  /** A session adopted with no stored position: nothing before now. */
+  | { readonly kind: 'end' }
+  /** The last finished item the daemon put in its outbox: its key, and its cursor when known. */
+  | { readonly kind: 'after'; readonly key: string; readonly cursor?: string }
+
+/** What a read-on did. `newest` is the source's newest item when the read saw it. */
+export type ReadOnOutcome =
+  | {
+      readonly kind: 'read'
+      /** `start`: the whole source; `item`: after the stored item; `next-file`: the stored
+       *  item's file no longer holds it, so from the next file of the chain. */
+      readonly from: 'start' | 'item' | 'next-file'
+      readonly items: number
+      /** From the start only: the source held more than {@link READ_ON_SCAN_LIMIT} items, and
+       *  the oldest of them were not sent. */
+      readonly truncated?: boolean
+      readonly newest?: TranscriptItem
+    }
+  /** Nothing was read: the session continues from the end of its source. */
+  | { readonly kind: 'end'; readonly newest?: TranscriptItem }
+  /**
+   * The stored item was not found and no later file of its chain was: the session continues
+   * from the end of its source, and the items written since the stored one are not sent.
+   * `too-far` when the read stopped at {@link READ_ON_SCAN_LIMIT} items without finding it.
+   */
+  | {
+      readonly kind: 'gap'
+      readonly reason: 'not-found' | 'too-far'
+      readonly scanned: number
+      readonly newest?: TranscriptItem
+    }
+  /** The session was replaced or ended while reading: nothing more was emitted. */
+  | { readonly kind: 'stale' }
+
+/** Items one history page asks for. */
+export const READ_ON_PAGE = 256
+/**
+ * The most items a read-on looks at. A stored item further back than this is treated as not
+ * found: the read-on never holds a whole long conversation in memory.
+ */
+export const READ_ON_SCAN_LIMIT = 20_000
+/** Items emitted between two yields to the event loop. */
+const READ_ON_SLICE = 64
+
+/** The key the server's item store keys an item by: its id, else its cursor (POD-9053). */
+export function itemKey(item: Pick<TranscriptItem, 'id' | 'cursor'>): string {
+  return item.id !== '' ? item.id : (item.cursor ?? '')
+}
+
+/**
+ * THE LIVE ITEMS A READ-ON HOLDS. A driver asks {@link ReadOnGate.hold} before it emits a live
+ * finished item; while a read-on runs, the item is kept here instead, and the read-on emits it
+ * when it is done.
+ */
+export class ReadOnGate {
+  private held: TranscriptItem[] | undefined
+  private passing = false
+
+  /** Whether a read-on is running. */
+  get holding(): boolean {
+    return this.held !== undefined
+  }
+
+  /** Start holding. Opened before the first await of a read-on, so no live item slips past. */
+  open(): void {
+    this.held ??= []
+  }
+
+  /** True when the item was held: the caller emits nothing now. */
+  hold(item: TranscriptItem): boolean {
+    if (!this.held || this.passing) return false
+    this.held.push(item)
+    return true
+  }
+
+  /** Run the read-on's own emit: what it emits passes the open gate. */
+  through(emit: () => void): void {
+    this.passing = true
+    try {
+      emit()
+    } finally {
+      this.passing = false
+    }
+  }
+
+  /** Stop holding; the held items, in the order they arrived. */
+  release(): TranscriptItem[] {
+    const held = this.held ?? []
+    this.held = undefined
+    return held
+  }
+}
+
+export interface ReadOnInput {
+  readonly start: ReadOnStart
+  /** The driver's own `transcript.history`. */
+  history(
+    range: Omit<RuntimeHistoryRange, 'direction'> & {
+      direction?: RuntimeHistoryRange['direction']
+    },
+  ): Promise<RuntimeHistoryPage>
+  /**
+   * Emit one finished item on the driver's event stream as live. It may pass the driver's own
+   * `gate.hold` check: the read-on's emits go through the open gate.
+   */
+  emit(item: TranscriptItem): void
+  /** False once the session was replaced or ended. */
+  current(): boolean
+  /** The driver's gate, OPEN when this is called. Closed when this returns. */
+  readonly gate: ReadOnGate
+  /** Yield to the event loop between slices of emits. */
+  yieldTurn?: () => Promise<void>
+  readonly scanLimit?: number
+  readonly pageLimit?: number
+}
+
+const defaultYield = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+/** The file of a cursor, when it is a file-chain cursor. */
+function fileOf(cursor: string | undefined): string | undefined {
+  return cursor ? (decodeCursor(cursor)?.fileId ?? undefined) : undefined
+}
+
+/** Run one read-on: see the module comment. The gate is released whatever happens. */
+export async function runReadOn(input: ReadOnInput): Promise<ReadOnOutcome> {
+  const { gate } = input
+  const emitted = new Set<string>()
+  const yieldTurn = input.yieldTurn ?? defaultYield
+  const through: ReadOnInput = {
+    ...input,
+    emit: (item) => gate.through(() => input.emit(item)),
+  }
+  try {
+    return await readAndEmit(through, emitted, yieldTurn)
+  } finally {
+    // The held live items follow, without one the read-on emitted with the same content. A
+    // read that failed still lets them go: only a replaced or ended session drops them.
+    const held = gate.release()
+    if (input.current()) {
+      for (const item of held) {
+        if (emitted.has(versionOf(item))) continue
+        input.emit(item)
+      }
+    }
+  }
+}
+
+function versionOf(item: TranscriptItem): string {
+  return `${itemKey(item)}\u0000${JSON.stringify(item)}`
+}
+
+async function readAndEmit(
+  input: ReadOnInput,
+  emitted: Set<string>,
+  yieldTurn: () => Promise<void>,
+): Promise<ReadOnOutcome> {
+  const { start } = input
+  const scanLimit = input.scanLimit ?? READ_ON_SCAN_LIMIT
+  const pageLimit = input.pageLimit ?? READ_ON_PAGE
+  if (start.kind === 'end') {
+    const page = await input.history({ direction: 'before', limit: 1 })
+    if (!input.current()) return { kind: 'stale' }
+    const newest = page.items.at(-1)
+    return { kind: 'end', ...(newest ? { newest } : {}) }
+  }
+  const storedFile = start.kind === 'after' ? fileOf(start.cursor) : undefined
+  // Oldest first, as the source holds them.
+  let read: TranscriptItem[] = []
+  let from: RuntimeHistoryPage['head']
+  let found = -1
+  let exhausted = false
+  for (;;) {
+    const page = await input.history({
+      direction: 'before',
+      limit: pageLimit,
+      ...(from ? { from } : {}),
+    })
+    if (!input.current()) return { kind: 'stale' }
+    read = [...page.items, ...read]
+    if (start.kind === 'after') {
+      for (let at = page.items.length - 1; at >= 0; at--) {
+        if (itemKey(page.items[at]!) === start.key) {
+          found = at
+          break
+        }
+      }
+      if (found >= 0) break
+      // Every item of the stored item's file has been read once an older file shows up.
+      if (
+        storedFile !== undefined &&
+        read.some((item) => fileOf(item.cursor) === storedFile) &&
+        page.items.length > 0 &&
+        fileOf(page.items[0]!.cursor) !== storedFile
+      )
+        break
+    }
+    if (!page.hasMore || !page.head) {
+      exhausted = true
+      break
+    }
+    if (read.length >= scanLimit) break
+    from = page.head
+  }
+  const newest = read.at(-1)
+  const withNewest = newest ? { newest } : {}
+  let pending: TranscriptItem[]
+  let fromWhere: 'start' | 'item' | 'next-file'
+  if (start.kind === 'start') {
+    pending = read
+    fromWhere = 'start'
+  } else if (found >= 0) {
+    pending = read.slice(found + 1)
+    fromWhere = 'item'
+  } else {
+    const lastOfFile =
+      storedFile === undefined
+        ? -1
+        : read.findLastIndex((item) => fileOf(item.cursor) === storedFile)
+    if (lastOfFile < 0 || lastOfFile === read.length - 1) {
+      return {
+        kind: 'gap',
+        reason: exhausted || lastOfFile >= 0 ? 'not-found' : 'too-far',
+        scanned: read.length,
+        ...withNewest,
+      }
+    }
+    pending = read.slice(lastOfFile + 1)
+    fromWhere = 'next-file'
+  }
+  for (let at = 0; at < pending.length; at += READ_ON_SLICE) {
+    if (at > 0) {
+      await yieldTurn()
+      if (!input.current()) return { kind: 'stale' }
+    }
+    for (const item of pending.slice(at, at + READ_ON_SLICE)) {
+      emitted.add(versionOf(item))
+      input.emit(item)
+    }
+  }
+  return {
+    kind: 'read',
+    from: fromWhere,
+    items: pending.length,
+    ...(start.kind === 'start' && !exhausted ? { truncated: true } : {}),
+    ...withNewest,
+  }
+}
+
+/** What a driver keeps per session for its read-on. */
+export interface ReadOnHolder {
+  readonly readOnGate: ReadOnGate
+  readingOn?: Promise<ReadOnOutcome>
+}
+
+/**
+ * A driver's `readOn`: opens the holder's gate at once, runs one read-on, and answers a running
+ * one to a second call.
+ */
+export function readOnOnce(
+  holder: ReadOnHolder,
+  input: Omit<ReadOnInput, 'gate'>,
+): Promise<ReadOnOutcome> {
+  if (holder.readingOn) return holder.readingOn
+  holder.readOnGate.open()
+  const run = runReadOn({ ...input, gate: holder.readOnGate }).finally(() => {
+    holder.readingOn = undefined
+  })
+  holder.readingOn = run
+  return run
+}
