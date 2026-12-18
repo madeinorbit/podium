@@ -124,7 +124,6 @@ export function codexRecordToItems(record: unknown): TranscriptItem[] {
             promptEntry: false,
             ...(ts ? { ts } : {}),
             text,
-            ...images.carrier(),
           },
         ]
       : []

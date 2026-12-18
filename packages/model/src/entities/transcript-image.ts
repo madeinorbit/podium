@@ -73,9 +73,12 @@ export function parseBase64DataUrl(url: string): { mediaType: string; base64: st
 export function filePathOfUri(uri: string): string | undefined {
   if (!/^[a-z][a-z0-9+.-]*:/i.test(uri) || /^[A-Za-z]:[\\/]/.test(uri)) return uri
   if (!uri.toLowerCase().startsWith('file://')) return undefined
+  // file://host/path or file:///path: the path starts at the first slash after the host.
+  const rest = uri.slice('file://'.length).replace(/[?#].*$/, '')
+  const slash = rest.indexOf('/')
+  if (slash < 0) return undefined
   try {
-    const url = new URL(uri)
-    const path = decodeURIComponent(url.pathname)
+    const path = decodeURIComponent(rest.slice(slash))
     // file:///C:/x → C:/x on Windows paths.
     return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path
   } catch {
