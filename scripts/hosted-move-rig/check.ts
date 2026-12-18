@@ -11,7 +11,7 @@
  *     members   each member opens the invitation from their mail, makes their account, accepts,
  *               and finds their own issues as theirs (RIG_INVITES: JSON {email: link})
  *
- * RIG_ENDED_TASK: the title of the task whose session ended (the manifest's `queuedMailTo`).
+ * RIG_ENDED_CWD: the worktree of the session that ended (the manifest's `queuedMailTo`).
  * Reads the setup manifest (RIG_MANIFEST) and the scripted agents' records under RIG_SOURCE_DIR
  * (the source rig's directory on this machine). Writes RIG_OUT/<step>.json and screenshots.
  *     RIG_APP, RIG_API, RIG_SLUG, RIG_OWNER_EMAIL, RIG_OWNER_PASSWORD, RIG_MEMBER_PASSWORD
@@ -143,22 +143,19 @@ async function accountSignIn(page: Page, email: string, password: string) {
 }
 
 /**
- * Opens what the command palette finds for `text`, as a person does: Ctrl+K, type, pick the first
- * option that names it. Answers the option chosen; throws when none names it.
+ * Opens a session's pane by the screen's own address (the worktree and the pane), as a link to it
+ * does. The screen keeps both in its address only while the pane is open.
  */
-async function openFromPalette(page: Page, text: string): Promise<string> {
-  await page.keyboard.press('Control+k')
-  const input = page.getByPlaceholder('Search tasks, agents and commands…')
-  await input.waitFor({ timeout: 30_000 })
-  await input.fill(text)
-  const option = page.getByRole('option').filter({ hasText: text }).first()
-  await option.waitFor({ timeout: 30_000 })
-  const chosen = ((await option.textContent()) ?? '').trim().slice(0, 200)
-  await option.click()
-  await page.waitForTimeout(5000)
-  return chosen
+async function openPane(page: Page, cwd: string, id: string): Promise<void> {
+  const query = `wt=${encodeURIComponent(cwd)}&pane=${encodeURIComponent(id)}`
+  await page.goto(`${APP}/w/${SLUG}/workspace?${query}`)
+  await page.waitForTimeout(8000)
+  if (!page.url().includes(`pane=${encodeURIComponent(id)}`))
+    throw new Error(`the pane did not open: ${page.url()}`)
 }
 
+/** Where the rig's sessions run (`machine-entry.ts`). */
+const RUNNING_CWD = '/work'
 const ownerEmail = need('RIG_OWNER_EMAIL')
 const ownerPassword = need('RIG_OWNER_PASSWORD')
 
@@ -278,14 +275,17 @@ if (step === 'owner') {
       return { url: page.url(), screenshot: await shot(page, 'web-workspace') }
     })
     await attempt('web: an ended session of the history opens', async () => {
-      // An exited session of the history, opened from its task: what its chat shows today
-      // (the full history of an ended session depends on POD-8468).
-      const ended = { id: manifest.queuedMailTo as string, task: process.env.RIG_ENDED_TASK }
-      if (!ended.task) throw new Error('RIG_ENDED_TASK names no task of the ended session')
-      const chosen = await openFromPalette(page, ended.task)
+      // An exited session of the history: what its pane shows today (the full history of an
+      // ended session depends on POD-8468).
+      const ended = manifest.queuedMailTo as string
+      const cwd = process.env.RIG_ENDED_CWD
+      if (!cwd) throw new Error('RIG_ENDED_CWD names no worktree of the ended session')
+      await openPane(page, cwd, ended).catch(async (error) => {
+        await shot(page, 'web-ended-session-not-open')
+        throw error
+      })
       return {
-        session: ended.id,
-        chosen,
+        session: ended,
         url: page.url(),
         shown: (
           await page
@@ -299,7 +299,7 @@ if (step === 'owner') {
     })
     await attempt('web: a running session opens', async () => {
       const running = manifest.sessions[0]
-      const chosen = await openFromPalette(page, running.title)
+      await openPane(page, RUNNING_CWD, running.id)
       const terminal = await page
         .locator('.xterm')
         .first()
@@ -307,9 +307,9 @@ if (step === 'owner') {
         .catch(() => false)
       if (!terminal) {
         await shot(page, 'web-running-session-no-terminal')
-        throw new Error(`no terminal shown for ${running.title} (${chosen})`)
+        throw new Error(`no terminal shown for ${running.title}`)
       }
-      return { chosen, url: page.url(), screenshot: await shot(page, 'web-running-session') }
+      return { url: page.url(), screenshot: await shot(page, 'web-running-session') }
     })
   } finally {
     await close()
@@ -387,8 +387,7 @@ if (step === 'owner') {
     await accountSignIn(page, ownerEmail, ownerPassword)
     const session = manifest.sessions[0]
     await attempt('a terminal keystroke works', async () => {
-      await page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(session.id)}`)
-      await page.waitForTimeout(6000)
+      await openPane(page, RUNNING_CWD, session.id)
       const terminal = page.locator('.xterm').first()
       await terminal.click()
       const text = `keys after the move ${Date.now()}`
