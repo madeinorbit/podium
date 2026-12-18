@@ -28,6 +28,16 @@
  * row of that workspace names. `holder` in the answer is the id of the process that answered,
  * `loaded` whether the workspace is in its live host now (also while it loads or drains).
  *
+ * TWO MORE (POD-9106, the live directory; design POD-9105 sections 3 and 7):
+ *
+ * - `ready` (`POST /ready`, `{}` in, `{ holder, ready, takes }` out): asked by the live directory
+ *   of an api process before it places a workspace on this process: whether it is ready and
+ *   takes new workspaces live.
+ * - `release` (`POST /release`, `{ workspaceId, holder }` in, `{ holder, released }` out): asked
+ *   by the process an operator moves a workspace to, of its holder: drain it here (reason
+ *   `moved`, which clears the lease and closes its sockets with 4503). Answered once the drain
+ *   ended.
+ *
  * TWO ADAPTERS, one interface ({@link LinkHolderPipe}):
  * - LOCAL ({@link socketLinkHolderPipe}): a Unix socket in the server's state folder (folder
  *   0700, socket 0600), the shape of the Sync child's pipe (`gateway/sync-pipe.ts`); the file's
@@ -147,6 +157,33 @@ export type HoldsAnswer = z.infer<typeof HoldsAnswer>
 /** The listener's side of `holds`: answered from memory, at once. */
 export type HoldsHandler = (call: HoldsCall) => HoldsAnswer
 
+/** The path of the `ready` question (POD-9106). */
+export const READY_PIPE_PATH = '/ready'
+/** The path of the `release` request (POD-9106). */
+export const RELEASE_PIPE_PATH = '/release'
+
+/** The `ready` answer: whether the process is ready and takes new workspaces live. */
+export const ReadyAnswer = z
+  .object({ holder: z.string().min(1).max(256), ready: z.boolean(), takes: z.boolean() })
+  .strip()
+export type ReadyAnswer = z.infer<typeof ReadyAnswer>
+
+/** The `release` request: let go of `workspaceId`, which `holder` (the asked process) holds. */
+export const ReleaseCall = HoldsCall
+export type ReleaseCall = HoldsCall
+
+/** The `release` answer: whether the asked process held it and drained it. */
+export const ReleaseAnswer = z
+  .object({ holder: z.string().min(1).max(256), released: z.boolean() })
+  .strip()
+export type ReleaseAnswer = z.infer<typeof ReleaseAnswer>
+
+/** The listener's other handlers (POD-9106); a process without one answers 404 to it. */
+export interface PipeHandlers {
+  readonly ready?: () => ReadyAnswer
+  readonly release?: (call: ReleaseCall) => Promise<ReleaseAnswer>
+}
+
 /**
  * The error codes of a pipe whose other end is not there: nothing listens on the port or the
  * socket file (a killed process closes its port at once), the socket file is gone, or the
@@ -201,8 +238,11 @@ export interface LinkHolderPipe {
   readonly address: string | undefined
   /** Calls this listener is serving now, by workspace. Empty for a caller-only pipe. */
   readonly inFlight: ReadonlyMap<string, number>
-  /** Start listening; `handler` answers every machine query, `holds` every `holds`. Once per pipe. */
-  listen(handler: RelayHandler, holds: HoldsHandler): Promise<void>
+  /**
+   * Start listening; `handler` answers every machine query, `holds` every `holds`, `more` the
+   * `ready` and `release` calls. Once per pipe.
+   */
+  listen(handler: RelayHandler, holds: HoldsHandler, more?: PipeHandlers): Promise<void>
   /**
    * Pass one query to the process at `address`. Throws {@link PipeBroken} when the pipe cannot
    * be opened or breaks, and the signal's reason when `signal` aborts (the call is closed).
@@ -210,6 +250,14 @@ export interface LinkHolderPipe {
   call(address: string, call: RelayCall, options: { signal: AbortSignal }): Promise<RelayResult>
   /** Ask the process at `address` whether it holds a workspace live. Throws as {@link call}. */
   holds(address: string, call: HoldsCall, options: { signal: AbortSignal }): Promise<HoldsAnswer>
+  /** Ask the process at `address` whether it takes new workspaces live. Throws as {@link call}. */
+  ready?(address: string, options: { signal: AbortSignal }): Promise<ReadyAnswer>
+  /** Ask the process at `address` to let go of a workspace. Throws as {@link call}. */
+  release?(
+    address: string,
+    call: ReleaseCall,
+    options: { signal: AbortSignal },
+  ): Promise<ReleaseAnswer>
   /** May a secret cross the pipe to `address`? */
   privateTo(address: string): boolean
   /** Stop listening and remove the socket file. Calls in flight are closed. */
@@ -275,12 +323,19 @@ function badRequest(): Response {
 /** The listener's answer to one request. */
 async function answer(
   request: Request,
-  handlers: { query: RelayHandler; holds: HoldsHandler; load: PipeLoad },
+  handlers: { query: RelayHandler; holds: HoldsHandler; load: PipeLoad; more?: PipeHandlers },
   secret: string | undefined,
   previousSecret?: string,
 ): Promise<Response> {
   const url = new URL(request.url)
-  if (url.pathname !== MACHINE_QUERY_PIPE_PATH && url.pathname !== HOLDS_PIPE_PATH)
+  const ready = url.pathname === READY_PIPE_PATH ? handlers.more?.ready : undefined
+  const release = url.pathname === RELEASE_PIPE_PATH ? handlers.more?.release : undefined
+  if (
+    url.pathname !== MACHINE_QUERY_PIPE_PATH &&
+    url.pathname !== HOLDS_PIPE_PATH &&
+    ready === undefined &&
+    release === undefined
+  )
     return new Response('not found', { status: 404 })
   if (secret !== undefined && !pipeSecretMatches(request, secret, previousSecret)) {
     return new Response('unauthorized', { status: 401 })
@@ -294,6 +349,15 @@ async function answer(
     const parsed = HoldsCall.safeParse(await request.json().catch(() => undefined))
     if (!parsed.success) return badRequest()
     return Response.json(handlers.holds(parsed.data))
+  }
+  // The live directory's readiness question and an operator move's release (POD-9106).
+  if (ready !== undefined) return Response.json(ready())
+  if (release !== undefined) {
+    const length = Number(request.headers.get('content-length'))
+    if (!(length > 0 && length <= HOLDS_MAX_BYTES)) return badRequest()
+    const parsed = ReleaseCall.safeParse(await request.json().catch(() => undefined))
+    if (!parsed.success) return badRequest()
+    return Response.json(await release(parsed.data))
   }
 
   const workspace = PipeWorkspace.safeParse(request.headers.get(PIPE_WORKSPACE_HEADER))
@@ -345,6 +409,25 @@ function holdsAt(
   return postTo(address, HOLDS_PIPE_PATH, body, signal, secret, HoldsAnswer)
 }
 
+/** The asker's side of `ready`. */
+function readyAt(
+  address: string,
+  signal: AbortSignal,
+  secret: string | undefined,
+): Promise<ReadyAnswer> {
+  return postTo(address, READY_PIPE_PATH, {}, signal, secret, ReadyAnswer)
+}
+
+/** The asker's side of `release`. */
+function releaseAt(
+  address: string,
+  body: ReleaseCall,
+  signal: AbortSignal,
+  secret: string | undefined,
+): Promise<ReleaseAnswer> {
+  return postTo(address, RELEASE_PIPE_PATH, body, signal, secret, ReleaseAnswer)
+}
+
 /**
  * The asker's side of every adapter: one request to `address` (`unix:<path>` or an http(s)
  * origin), the secret on a network one.
@@ -352,7 +435,7 @@ function holdsAt(
 async function postTo<T>(
   address: string,
   path: string,
-  body: RelayCall | HoldsCall,
+  body: RelayCall | HoldsCall | Record<string, never>,
   signal: AbortSignal,
   secret: string | undefined,
   // Input `unknown`: a shape may read a value of the next build into one of its own (`.catch`).
@@ -383,7 +466,7 @@ function pipeAnswerReason(value: unknown): unknown {
 async function postRequest<T>(
   address: string,
   path: string,
-  body: RelayCall | HoldsCall,
+  body: RelayCall | HoldsCall | Record<string, never>,
   signal: AbortSignal,
   secret: string | undefined,
   shape: z.ZodType<T, z.ZodTypeDef, unknown>,
@@ -394,7 +477,9 @@ async function postRequest<T>(
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      ...(path === MACHINE_QUERY_PIPE_PATH ? { [PIPE_WORKSPACE_HEADER]: body.workspaceId } : {}),
+      ...(path === MACHINE_QUERY_PIPE_PATH && 'workspaceId' in body
+        ? { [PIPE_WORKSPACE_HEADER]: body.workspaceId }
+        : {}),
     },
     body: JSON.stringify(body),
     signal,
@@ -535,13 +620,14 @@ export function socketLinkHolderPipe(options: {
     get address() {
       return address
     },
-    async listen(query, holds) {
+    async listen(query, holds, more) {
       if (server) throw new Error('the machine query pipe already listens')
       if (unix) {
         const path = await claimSocketPath(localPipeFolder(options.stateDir), options.holder)
         server = serve({
           unix: path,
-          fetch: (request) => answer(request, { query, holds, load }, undefined),
+          fetch: (request) =>
+            answer(request, { query, holds, load, ...(more ? { more } : {}) }, undefined),
         })
         chmodSync(path, 0o600)
         socketPath = path
@@ -550,7 +636,8 @@ export function socketLinkHolderPipe(options: {
         server = serve({
           hostname: '127.0.0.1',
           port: 0,
-          fetch: (request) => answer(request, { query, holds, load }, secret),
+          fetch: (request) =>
+            answer(request, { query, holds, load, ...(more ? { more } : {}) }, secret),
         })
         address = `http://127.0.0.1:${server.port}`
       }
@@ -558,6 +645,8 @@ export function socketLinkHolderPipe(options: {
     },
     call: (target, body, { signal }) => callAddress(target, body, signal, secret),
     holds: (target, body, { signal }) => holdsAt(target, body, signal, secret),
+    ready: (target, { signal }) => readyAt(target, signal, secret),
+    release: (target, body, { signal }) => releaseAt(target, body, signal, secret),
     privateTo: (target) => {
       if (target.startsWith('unix:') || target.startsWith('https://')) return true
       try {
@@ -609,7 +698,7 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
     get address() {
       return address
     },
-    async listen(query, holds) {
+    async listen(query, holds, more) {
       if (server) throw new Error('the machine query pipe already listens')
       if (settings.listen === undefined || settings.advertise === undefined) {
         throw new Error(
@@ -620,7 +709,12 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
         hostname: settings.listen.hostname,
         port: settings.listen.port,
         fetch: (request) =>
-          answer(request, { query, holds, load }, settings.secret, settings.previousSecret),
+          answer(
+            request,
+            { query, holds, load, ...(more ? { more } : {}) },
+            settings.secret,
+            settings.previousSecret,
+          ),
       })
       address = settings.advertise
       log.info('machine query pipe listening', {
@@ -630,6 +724,8 @@ export function networkLinkHolderPipe(settings: NetworkPipeSettings): LinkHolder
     },
     call: (target, body, { signal }) => callAddress(target, body, signal, settings.secret),
     holds: (target, body, { signal }) => holdsAt(target, body, signal, settings.secret),
+    ready: (target, { signal }) => readyAt(target, signal, settings.secret),
+    release: (target, body, { signal }) => releaseAt(target, body, signal, settings.secret),
     privateTo: (target) => {
       if (settings.encrypted || target.startsWith('https://')) return true
       try {

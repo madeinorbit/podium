@@ -124,6 +124,15 @@ describe('secret shapes on every edition', () => {
     expect(scrubLogText('failed -----BEGIN EC PRIVATE KEY-----\nsecret')).toBe('failed [redacted]')
   })
 
+  it("masks a live dial's connect token in a URL's query, plain or encoded (POD-9106)", () => {
+    expect(
+      scrubLogText(
+        'dial wss://host/live/m1/client?workspace=ws_1&t=v1.eyJ3Ijoid3MifQ.abc-_123&v=9',
+      ),
+    ).toBe('dial wss://host/live/m1/client?workspace=ws_1&t=[redacted]&v=9')
+    expect(scrubLogText('/client?t=v1%2Epayload%2Emac')).toBe('/client?t=[redacted]')
+  })
+
   it('keeps digests and ordinary words without a credential marker', () => {
     const safe = `task-start disk-space key=${'a'.repeat(40)} digest=${'b'.repeat(64)}`
     expect(scrubLogText(safe)).toBe(safe)

@@ -1067,6 +1067,19 @@ export class MachinesRepository {
   }
 
   /**
+   * A MACHINE'S PROOF OUTSIDE A SOCKET HELLO (POD-9106, the live directory): its key's signature
+   * over `transcript`, or its bearer token, against its own row, as {@link proveMachineHello}.
+   * Reads one row; writes nothing.
+   */
+  async proveCredential(
+    machineId: MachineId,
+    proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
+  ): Promise<boolean> {
+    const row = await helloFactsOf(this.db).get({ id: machineId })
+    return row !== undefined && row.supersededBy === null && credentialProves(row, proof)
+  }
+
+  /**
    * WHERE A RETIRED MACHINE SENTINEL IS STILL STORED — empty on every database
    * a supported install can be holding.
    *

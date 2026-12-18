@@ -988,6 +988,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // The hosted import of a moved workspace (POD-9040): the source server's calls, behind its
   // one-time import grant, unbound at the edge because the grant names the workspace.
   route('http:ALL /import/v1/*', '/import/', A),
+  // The live directory (POD-9106): the lease row and the slot list; a connect token.
+  route('http:GET /live/where', '/live/where', A),
   // Given only the request, before the edge; `register` offers no registry.
   route('hook:plugin onRequest', 'plugin onRequest', A),
   route('unix:control socket', 'control socket', A),
@@ -995,6 +997,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // operator token; per process by nature.
   route('http:GET /operator/workspaces', '/operator/', A),
   route('http:POST /operator/workspaces/:id/drain', '/operator/', A),
+  // The operator's move of one workspace to this machine process (POD-9106).
+  route('http:POST /operator/workspaces/:id/take', '/operator/', A),
   // The cloud control plane's end reports (POD-8516): rows of the workspace the report names.
   route('http:POST /internal/cloud-machines/operation-ended', '/internal/', A),
   route('http:GET /desktop-stream/*', '/desktop-stream/', spec('e', 'POD-8091')),

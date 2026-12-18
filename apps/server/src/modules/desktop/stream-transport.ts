@@ -1,7 +1,8 @@
 /** Session-authorized finite assets and a dedicated, bounded media relay. */
+
 import { randomBytes } from 'node:crypto'
 import { asSessionId, type MachineId, type SessionId } from '@podium/model'
-import { DesktopStreamPath } from '@podium/protocol'
+import { CONNECT_TOKEN_QUERY, DesktopStreamPath } from '@podium/protocol'
 import type { GatewaySocket } from '../../gateway/ws-send'
 import { DesktopRefusal, type DesktopService } from './service'
 
@@ -61,6 +62,12 @@ export class DesktopStreamTransport {
       service: DesktopService
       access(request: Request): Promise<DesktopStreamAccess | undefined>
       frameAncestors?: readonly string[]
+      /**
+       * The path of this process's own live base (POD-9106, `/live/<slot>` on hosted): a view
+       * URL is minted under it, so the browser's next request reaches this process again.
+       * Absent: the origin's root (a self-hosted server).
+       */
+      liveBasePath?: string
     },
   ) {}
 
@@ -252,7 +259,9 @@ export class DesktopStreamTransport {
         // The redirect is the only cookie-authenticated document request.
         // All decoder requests carry this view-only grant from an opaque origin.
         const url = new URL(request.url)
-        url.pathname = publicPath.replace('/session/', `/view/${token}/session/`)
+        url.pathname = `${this.deps.liveBasePath ?? ''}${publicPath.replace('/session/', `/view/${token}/session/`)}`
+        // The dial's connect token was for this request alone (POD-9106): not in the view URL.
+        url.searchParams.delete(CONNECT_TOKEN_QUERY)
         return new Response(null, {
           status: 307,
           headers: {

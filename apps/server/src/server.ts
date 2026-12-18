@@ -79,7 +79,12 @@ import { TRPCError } from '@trpc/server'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { registerAdminRoutes } from './admin-routes'
-import { AdmissionRefusals, admissionGuard, resolveRouterAddresses } from './admission-refusals'
+import {
+  AdmissionRefusals,
+  admissionGuard,
+  hostedCallerAddress,
+  resolveRouterAddresses,
+} from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
 import { bootStage } from './boot-timing'
 import { captureServerBuildVersion, serverBuildSourceDigest } from './build-version'
@@ -140,6 +145,10 @@ import { type LiveCensus, liveCensus } from './live/live-census'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { OwnershipRecheck } from './live/ownership-recheck'
 import { SessionRegistry } from './live/relay'
+import { bareLiveDialAnswer } from './live-directory/bare-path'
+import { frontRefusal, refusedToFront } from './live-directory/front-guard'
+import { directoryPorts, liveDirectoryParts, operatorTake } from './live-directory/process'
+import { registerLiveDirectoryRoute } from './live-directory/route'
 import { registerLocateProofRoute } from './locate-proof-route'
 import { forwardToSupervisor, machineChildCommand } from './machine-child'
 import { runsInMachineChild } from './machine-child-procedures'
@@ -271,6 +280,7 @@ import { setProcessQueryRole } from './store/executor/query-tags'
 import { probeStatements } from './store/executor/statement-probe'
 import { workspaceQueries } from './store/executor/sync-drizzle'
 import { workspaceWriteMetrics } from './store/executor/workspace-write-metrics'
+import { LiveHolderRepository } from './store/live-holder'
 import { proveMachineHello } from './store/machines'
 import { supportAccessOf, supportStaffOf } from './support-access'
 import { operatorSupportGrants } from './support-break-glass'
@@ -1158,6 +1168,13 @@ async function bootServer(
             holder: holderId,
           }),
         }
+  // THE LIVE DIRECTORY'S PARTS (POD-9106): the connect keys, the slot list, this machine
+  // process's own slot and its token check. A malformed setting fails the boot here.
+  const liveDirectory = liveDirectoryParts({
+    mode: capabilities.mode,
+    env: process.env,
+    runsMachine: runs.machine,
+  })
   const serverProcess: ServerProcess = {
     machineQueryPipe,
     // Inbound daemon pairing is a HUB capability, injected here (a composition root) so core
@@ -1262,6 +1279,9 @@ async function bootServer(
   // THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts): hosted only. The caller's
   // address is the router's `x-forwarded-for` entry, else the socket peer.
   const admissionRefusals = hosted ? new AdmissionRefusals() : undefined
+  // A WORKSPACE SLUG TO ITS ID (POD-9106): the first plugin that resolves one.
+  const slugPlugin = (opts.plugins ?? []).find((plugin) => plugin.resolveWorkspaceSlug)
+  const slugResolver = slugPlugin?.resolveWorkspaceSlug?.bind(slugPlugin)
   const admission = admissionRefusals
     ? admissionGuard(
         admissionRefusals,
@@ -1557,6 +1577,25 @@ async function bootServer(
       // `holds` (POD-8180): this process's id, and whether the workspace is in its live host,
       // also while it loads or drains: until its close ended it may still act on it.
       (call) => ({ holder: holderId, loaded: lookup.present(asWorkspaceId(call.workspaceId)) }),
+      {
+        // The live directory asks before it places a workspace here (POD-9106): ready, and room
+        // for one more live workspace.
+        ready: () => ({
+          holder: holderId,
+          ready: processReadiness.status().ready,
+          takes: lookup.counts().loaded < workspaceLimits.maxLoaded,
+        }),
+        // An operator moves a workspace away from here (POD-9106): the live host first, then
+        // the data host; the live close clears the lease and closes the sockets with 4503.
+        release: async (call) => {
+          const id = asWorkspaceId(call.workspaceId)
+          if (call.holder !== holderId || !lookup.present(id))
+            return { holder: holderId, released: false }
+          await lookup.drain(id, 'moved')
+          await dataHost.drain(id, 'moved')
+          return { holder: holderId, released: true }
+        },
+      },
     )
     started.add('machine.queryPipe')
   }
@@ -1601,6 +1640,16 @@ async function bootServer(
     mode: capabilities.mode,
     ...(runs.api ? { httpRequests: workspaceLimits.httpRequests } : {}),
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
+    // THE SLUG AT THE API EDGE (POD-9106): a hosted api process asks the hosted edition.
+    ...(hosted && runs.api && slugResolver
+      ? {
+          resolveSlug: (slug: string, request: Request) =>
+            slugResolver(
+              slug,
+              hostedCallerAddress(request, requestPeerAddresses.get(request), routerAddresses),
+            ),
+        }
+      : {}),
     host: dataHost,
     statusReadiness: () => ({ ...readiness(), server: publicServerInfo(capabilities) }),
     credentialNotFound: (request, workspaceId) => {
@@ -1750,6 +1799,25 @@ async function bootServer(
   // above is unbound, and so is every route the entry-point table says is.
   app.use('*', async (c, next) => await workspaceEdge.middleware(c, next))
   app.use('*', limitRequestBody)
+  // THE LIVE DIRECTORY (POD-9106): where a workspace is live, with a connect token for one dial.
+  if (runs.api) {
+    registerLiveDirectoryRoute(app, {
+      mode: capabilities.mode,
+      keys: liveDirectory.keys,
+      trustedProxyHops,
+      ...(liveDirectory.slots && machineQueryPipe
+        ? {
+            directory: directoryPorts({
+              slots: liveDirectory.slots,
+              liveLimit: workspaceLimits.maxLoaded,
+              pipe: machineQueryPipe.pipe,
+              heldPerAddress: () => database.readLiveHoldsPerAddress(),
+            }),
+          }
+        : {}),
+    })
+    started.add('api.liveDirectory')
+  }
   app.onError((error, c) => {
     // A write to a suspended workspace (POD-8490) answers in words, not 500.
     const suspended = workspaceSuspendedAnswer(error)
@@ -1928,6 +1996,32 @@ async function bootServer(
       lifecycle: database.workspaceLifecycle,
       // BREAK-GLASS SUPPORT ACCESS (POD-8549): only with its setting; otherwise no such route.
       supportGrants: operatorSupportGrants(process.env, dataHost, supportStaff),
+      // MOVE ONE WORKSPACE HERE (POD-9106): only on a process that holds workspaces live.
+      take:
+        liveHost && machineQueryPipe
+          ? (id) =>
+              operatorTake(
+                {
+                  holderId,
+                  pipe: machineQueryPipe.pipe,
+                  readLease: (workspaceId) =>
+                    database.readWorkspaceConsistently(workspaceId, (queries) =>
+                      new LiveHolderRepository(queries).read(),
+                    ),
+                  holdLive: async (workspaceId) => {
+                    const data = await dataHost.acquire(workspaceId, 'request')
+                    try {
+                      const live = await liveHost.acquire(workspaceId, 'request')
+                      return [data, live]
+                    } catch (error) {
+                      data.release({ linger: false })
+                      throw error
+                    }
+                  },
+                },
+                id,
+              )
+          : undefined,
       lifecycleHealth: {
         figures: () => database.lifecycleHealthFigures(blobDeleteDelayDays() * 86_400_000),
         diagnostics: () => database.lifecycleHealthDiagnostics(),
@@ -2000,6 +2094,8 @@ async function bootServer(
     const transport = service
       ? new DesktopStreamTransport({
           service,
+          // A view URL under this process's own live base (POD-9106): `/live/<slot>` on hosted.
+          ...(liveDirectory.ownBasePath ? { liveBasePath: liveDirectory.ownBasePath } : {}),
           frameAncestors: [
             ...allowedOrigins,
             ...(hosted ? [] : ['tauri://localhost', 'http://tauri.localhost']),
@@ -2780,6 +2876,8 @@ async function bootServer(
             limits: workspaceLimits,
             ...(ownershipRecheck ? { ownershipRecheck } : {}),
             ...(asMachineChild ? { piped: true } : {}),
+            // A live dial's connect token, checked first (POD-9106).
+            ...(liveDirectory.gate ? { connectGate: liveDirectory.gate } : {}),
             // A suspended workspace's machine proves its key on its one row (POD-8491).
             suspendedMachines: (workspaceId) =>
               suspendedMachineAuthenticator({
@@ -2889,6 +2987,12 @@ async function bootServer(
             if (childSecret !== undefined && !relaySecretMatches(request, childSecret)) {
               return new Response('Forbidden', { status: 403 })
             }
+            // THE OPERATOR PATHS ARE NEVER THE FRONT'S (POD-9106): refused in any spelling when
+            // the peer is one of its addresses, before a plugin or a route sees the request.
+            if (
+              refusedToFront(request, nativeServer.requestIP?.(request)?.address, routerAddresses)
+            )
+              return frontRefusal()
             if (request.method === 'GET' && routedPath(request) === '/ready') {
               return processReadinessResponse(processReadiness.status())
             }
@@ -2924,6 +3028,12 @@ async function bootServer(
                     ? null
                     : await ws.handleRequest(request, nativeServer as never)
               if (upgrade !== null) return upgrade
+              // An older build's live dial at the bare origin (POD-9106): a hosted api process
+              // holds nothing live and tells it to update.
+              if (hosted && runs.api && !liveHost) {
+                const bare = bareLiveDialAnswer(routedPath(request), daemonRelease?.installerUrl)
+                if (bare) return bare
+              }
               if (!servesHttpPath(request)) {
                 return new Response('Not found', { status: 404 })
               }
@@ -3141,6 +3251,8 @@ async function bootServer(
           publicPort,
           mode: capabilities.mode,
           supervised: supervisorLineOpen(),
+          // The connect key of this start: the child checks the tokens this process hands out.
+          env: { ...process.env, ...liveDirectory.childEnv },
           ...(machineQueryPipe?.pipe.secret === undefined
             ? {}
             : { pipeSecret: machineQueryPipe.pipe.secret }),

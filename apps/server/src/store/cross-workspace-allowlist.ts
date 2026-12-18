@@ -176,6 +176,23 @@ export const LIVE_HOLDERS_RECHECK: CrossWorkspaceAllowlistEntry = Object.freeze(
   issue: 'POD-8469',
 })
 
+/**
+ * THE LIVE DIRECTORY'S PLACEMENT COUNT (POD-9106, `live-directory/directory.ts`): how many
+ * workspaces each machine process holds live, by its `live_address`, in ONE statement. Read
+ * only when a workspace that no process holds is placed. Addresses and counts only.
+ */
+export const LIVE_HOLDS_PER_ADDRESS: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'read',
+  file: 'apps/server/src/store/live-holder.ts',
+  name: 'countLiveHolds',
+  reason:
+    'The live directory places a workspace no process holds on the machine process holding the ' +
+    'fewest, and skips those at their live limit: one count per live address over the lease ' +
+    'rows. Addresses and counts only; nothing is written through this read.',
+  index: 'none: sync_feed has one row per workspace; read only when a cold workspace is placed',
+  issue: 'POD-9106',
+})
+
 /** The Sync process checks a named workspace before opening its read-only store (POD-7766). */
 export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.freeze({
   use: 'read',
@@ -297,6 +314,7 @@ export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] 
   RESERVE_UPLOAD_BYTES,
   RELEASE_UPLOAD_BYTES,
   LIVE_HOLDERS_RECHECK,
+  LIVE_HOLDS_PER_ADDRESS,
   JOB_LAG_OF_LANE,
   JOB_LAG_OF_SET,
   RUNTIME_COMMAND_AGE,

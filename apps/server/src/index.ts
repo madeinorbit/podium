@@ -14,6 +14,10 @@ export { createMemberOfRequest, refusalAnswer } from './identity/member-of-reque
 // The identity seam of a hosted composition root (docs/design/people-and-sign-in.md, section 3).
 export type { ExistingMember, IdentitySeam, IdentitySeamDeps } from './identity/server-identity'
 export * from './live/relay'
+// What the hosted front and its generated config read of the live directory (POD-9106).
+export { CONNECT_KEY_ENV, CONNECT_KEY_PREVIOUS_ENV } from './live-directory/connect-token'
+export { FRONT_CONTRACT, type FrontBodyLimit } from './live-directory/front-contract'
+export { LIVE_SLOTS_ENV, type LiveSlot } from './live-directory/slots'
 export type { EventBus, EventMap } from './modules/bus'
 export type { JobKindRef, JobOutcome, JobRunContext } from './modules/jobs/kinds'
 export type { NoticeMailPort } from './modules/notify/mail'

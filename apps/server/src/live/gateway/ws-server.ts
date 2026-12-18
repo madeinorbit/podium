@@ -83,6 +83,7 @@ import {
   type SweepTimers,
 } from '../../gateway/plane-liveness'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
+import type { ConnectGate } from '../../live-directory/connect-token'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
@@ -177,6 +178,11 @@ export interface WsTransportDeps {
   /** The installation named by a daemon's challenge, before any live composition is held. */
   installationId?: string
   /** Matching deployment bootstrap advertised to incompatible daemons. */
+  /**
+   * THE CONNECT TOKEN'S CHECK (POD-9106, `live-directory/connect-token.ts`): the first check of
+   * every live dial, before its workspace is bound or loaded. Absent: no token is read.
+   */
+  connectGate?: ConnectGate
   daemonInstallerUrl?: string
   /** The desktop stream of a live composition (registry state: one transport per composition). */
   desktopStreamsOf?: (live: LiveComposition) => DesktopStreamTransport | undefined
@@ -1084,6 +1090,10 @@ export function attachWebSockets(
       // The decoded path, as the workspace edge and Hono read it, so the
       // socket paths and the edge's rows cannot disagree (POD-7309).
       const pathname = routedPath(request)
+      // A LIVE DIAL'S CONNECT TOKEN (POD-9106): checked before anything else, so a dial without
+      // a valid one costs no workspace lookup and no load.
+      const tokenRefusal = deps.connectGate?.check(request, pathname)
+      if (tokenRefusal) return tokenRefusal
       if (
         deps.desktopStreamsOf &&
         request.headers.get('upgrade')?.toLowerCase() === 'websocket' &&

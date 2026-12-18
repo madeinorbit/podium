@@ -16,6 +16,8 @@ const JWT = /\beyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g
 const LONG_SECRET =
   /((?:key|token|secret|password)["']?(?:\s*[:=]\s*|\s+)["']?)[A-Za-z0-9+/_-]{41,}={0,2}/gi
 const SECRET_FIELD = /(?:key|token|secret|password)$/i
+// A live dial's connect token in its URL's query `t` (POD-9106): never kept in a log.
+const CONNECT_TOKEN_QUERY = /([?&]t=)v1(?:\.|%2E)[A-Za-z0-9_%-]+(?:\.|%2E)[A-Za-z0-9_%-]+/gi
 const LONG_VALUE = /[A-Za-z0-9+/_-]{41,}={0,2}/g
 const CONTENT_FIELD = /^(?:prompt|text|body|content|transcript|items|stdout)$/i
 
@@ -29,6 +31,7 @@ export function scrubLogText(text: string): string {
     .replace(API_KEY, REDACTED)
     .replace(JWT, REDACTED)
     .replace(LONG_SECRET, '$1[redacted]')
+    .replace(CONNECT_TOKEN_QUERY, '$1[redacted]')
 }
 
 // Sinks belong to the process. A server may share them with another server in

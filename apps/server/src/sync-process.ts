@@ -110,6 +110,7 @@ import {
   refusalAnswer,
 } from './identity/member-of-request'
 import { openServerIdentity } from './identity/server-identity'
+import { frontRefusal, refusedToFront } from './live-directory/front-guard'
 import { processMetrics } from './metrics'
 import { effectPublication, SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { hasOperatorToken, operatorTokenFor, operatorTokensFor } from './operator-routes'
@@ -957,6 +958,8 @@ async function bootSyncProcess(
         return jsonRefusal(403, { error: 'forbidden' })
       }
       const peer = srv.requestIP?.(request)?.address
+      // The operator paths are never the front's (POD-9106, live-directory/front-guard.ts).
+      if (refusedToFront(request, peer, routerAddresses)) return frontRefusal()
       if (peer) peerAddresses.set(request, peer)
       const url = new URL(request.url)
       const path = routedPath(request)

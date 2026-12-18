@@ -30,7 +30,7 @@
  */
 import type { WorkspaceId } from '@podium/model'
 import { and, eq, sql } from 'drizzle-orm'
-import { LIVE_HOLDERS_RECHECK } from './cross-workspace-allowlist'
+import { LIVE_HOLDERS_RECHECK, LIVE_HOLDS_PER_ADDRESS } from './cross-workspace-allowlist'
 import { dialectOf } from './executor/dialect-prepared'
 import type { FleetDb, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, prepared, preparedAcross } from './executor/sync-drizzle'
@@ -153,5 +153,26 @@ export async function liveHoldersOf(
   const rows = await readLiveHolders(fleet).all({ ids: JSON.stringify(workspaceIds) })
   for (const row of rows)
     out.set(row.workspaceId as WorkspaceId, { holder: row.holder, epoch: Number(row.epoch) })
+  return out
+}
+
+/**
+ * THE LIVE DIRECTORY'S PLACEMENT COUNT (POD-9106): how many workspaces each live address holds,
+ * in one statement over the lease rows.
+ */
+const countLiveHolds = preparedAcross(LIVE_HOLDS_PER_ADDRESS, (db, t) =>
+  db
+    .select({ address: t.syncFeed.liveAddress, held: sql<number>`count(*)` })
+    .from(t.syncFeed)
+    .where(sql`${t.syncFeed.liveHolder} IS NOT NULL`)
+    .groupBy(t.syncFeed.liveAddress)
+    .prepare(),
+)
+
+/** How many workspaces each live address holds; an address holding none is absent. */
+export async function liveHoldsPerAddress(fleet: FleetDb): Promise<ReadonlyMap<string, number>> {
+  const out = new Map<string, number>()
+  for (const row of await countLiveHolds(fleet).all({}))
+    if (row.address !== null) out.set(row.address, Number(row.held))
   return out
 }

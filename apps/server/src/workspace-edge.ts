@@ -8,13 +8,14 @@
  * 1. The entry point is looked up in {@link WORKSPACE_ENTRY_POINTS}. A route
  *    that belongs to no workspace (`/health`, `/version`, `/.well-known/*`,
  *    the web shell, ...) is passed through unbound, and says why.
- * 2. A hosted process takes the workspace BY ID only: `Podium-Workspace-Id`, `?workspace=<id>`,
+ * 2. A hosted process takes the workspace by id: `Podium-Workspace-Id`, `?workspace=<id>`,
  *    the `/files/artifact/workspace/<id>/` and `/desktop-stream/workspace/<id>/` paths. The
- *    client apps send a slug in `Podium-Workspace` when they have no id; the front router in
- *    front of the process resolves it and forwards the id in `Podium-Workspace-Id`
- *    (podium-cloud apps/front-router, cloud-requirements R4), so a request that still carries
- *    `Podium-Workspace` is refused `400 workspace_selector_invalid`. Every selector present must
- *    name the same workspace, else `workspace_selector_conflict`.
+ *    client apps send a slug in `Podium-Workspace` when they have no id: a hosted `api` process
+ *    resolves it, and a `?workspace=` value that is not an id, through the hosted edition
+ *    (`resolveSlug`, POD-9106). A process without that lookup (machine, Sync) refuses a request
+ *    that still carries `Podium-Workspace` with `400 workspace_selector_invalid`: live dials
+ *    and `/feed` carry the id the live directory answered. Every selector present must name
+ *    the same workspace, else `workspace_selector_conflict`.
  * 3. On hosted the edge checks every member and signed-in row, including plugin rows.
  *    For a cold workspace a shared identity core can refuse an outsider before the load.
  *    Unknown and inaccessible workspaces both answer 404 workspace_not_found.
@@ -28,6 +29,7 @@
  * The binding is kept per `Request` object, so it ends with the request.
  */
 import type { IdentityCore } from '@podium/identity'
+import { createLogger } from '@podium/logger'
 import { asWorkspaceId, type ServerReadiness, type WorkspaceId } from '@podium/model'
 import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
 import { TRPC_ERROR_CODES_BY_KEY, type TRPCErrorResponse } from '@trpc/server/rpc'
@@ -55,6 +57,8 @@ import {
   runWithWorkLog,
   type WorkLogFields,
 } from './workspace-log-context'
+
+const log = createLogger('server:workspace-edge')
 
 // ---------------------------------------------------------------------------
 // The entry points
@@ -275,6 +279,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     binding: 'credential',
     why: "a daemon's uploads (POD-9060); the machine upload token is signed with the bound workspace's key and names its machine",
   },
+  {
+    transport: 'http',
+    path: '/live/where',
+    binding: 'credential',
+    why: "the live directory (POD-9106): a daemon proves its machine key against the bound workspace's machine rows, a client app its member sign-in in the bound workspace; a caller that proves neither is answered as for an unknown workspace",
+  },
   // Belongs to no workspace.
   {
     transport: 'http',
@@ -453,6 +463,8 @@ export function routedPath(request: Request): string {
 export const WORKSPACE_ID_HEADER = 'Podium-Workspace-Id'
 export const WORKSPACE_HEADER = 'Podium-Workspace'
 export const WORKSPACE_QUERY = 'workspace'
+/** A hosted workspace id (a registry KSUID); any other `?workspace=` value is a slug (POD-9106). */
+export const WORKSPACE_ID_SHAPE = /^ws_[0-9A-Za-z]{27}$/
 const ARTIFACT_WORKSPACE_PREFIX = '/files/artifact/workspace/'
 
 export interface WorkspaceSelector {
@@ -697,6 +709,13 @@ export interface WorkspaceEdgeOptions<C extends EdgeComposition = EdgeCompositio
    * (`PodiumPlugin.entryPoints`). Matched after the server's own rows.
    */
   readonly pluginEntryPoints?: readonly EntryPoint[]
+  /**
+   * A WORKSPACE SLUG TO ITS ID (POD-9106; design POD-9105 section 8): a hosted `api` process
+   * resolves the slug of `Podium-Workspace`, and a `?workspace=` value that is not an id, through
+   * the hosted edition (its `workspaces` and `workspace_slug_history`). Undefined for an unknown
+   * slug. Absent (a machine or Sync process, a self-hosted server): by id only, as before.
+   */
+  readonly resolveSlug?: (slug: string, request: Request) => Promise<WorkspaceId | undefined>
   /**
    * THE FAILED-ADMISSION COUNTS (POD-8093, admission-refusals.ts), hosted only: a caller over
    * them is refused `429 admission_refused` before its workspace is held (so before any load),
@@ -1006,17 +1025,45 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         ),
       }
     }
-    // By id only: a slug in `Podium-Workspace` is the front router's to resolve.
-    if (read.selectors.some((selector) => selector.source === 'header')) {
+    // A slug is the api process's to resolve (POD-9106): the live directory answers the id, and
+    // live dials and `/feed` carry it, so a machine or Sync process takes the id only.
+    let selectors = read.selectors
+    if (options.resolveSlug) {
+      const resolveSlug = options.resolveSlug
+      const isSlug = (selector: WorkspaceSelector) =>
+        selector.source === 'header' ||
+        (selector.source === 'query' && !WORKSPACE_ID_SHAPE.test(selector.value))
+      const ids = new Map<string, WorkspaceId | undefined>()
+      try {
+        for (const selector of selectors)
+          if (isSlug(selector) && !ids.has(selector.value))
+            ids.set(selector.value, await resolveSlug(selector.value, request))
+      } catch (error) {
+        log.warn('a workspace slug could not be resolved', { err: error })
+        return {
+          refusal: refusal(
+            503,
+            'workspace_unavailable',
+            'The workspace could not be looked up; retry shortly.',
+          ),
+        }
+      }
+      if ([...ids.values()].some((id) => id === undefined)) return { refusal: WORKSPACE_NOT_FOUND }
+      selectors = selectors.map((selector) =>
+        isSlug(selector) ? { ...selector, value: ids.get(selector.value) as string } : selector,
+      )
+    }
+    // By id only: a process without the slug lookup takes no slug in `Podium-Workspace`.
+    if (selectors.some((selector) => selector.source === 'header')) {
       return {
         refusal: refusal(
           400,
           'workspace_selector_invalid',
-          `This server takes the workspace by id: the router in front of it must send the id in ${WORKSPACE_ID_HEADER}, not a slug in ${WORKSPACE_HEADER}.`,
+          `This process takes the workspace by id: send the id the live directory answered in ${WORKSPACE_ID_HEADER} or ?workspace=, not a slug in ${WORKSPACE_HEADER}.`,
         ),
       }
     }
-    const [first, ...rest] = read.selectors
+    const [first, ...rest] = selectors
     if (!first) {
       return {
         refusal: refusal(

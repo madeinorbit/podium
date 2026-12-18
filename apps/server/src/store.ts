@@ -125,7 +125,7 @@ import {
   withProgressHeartbeat,
 } from './store/legacy-plaintext-jobs'
 import { lifecycleHealthDiagnostics, lifecycleHealthFigures } from './store/lifecycle-health-reads'
-import { LiveHolderRepository, liveHoldersOf } from './store/live-holder'
+import { LiveHolderRepository, liveHoldersOf, liveHoldsPerAddress } from './store/live-holder'
 import { LocksRepository } from './store/locks'
 import { MachineCommandFilesRepository } from './store/machine-command-files'
 import { MachineCommandsRepository } from './store/machine-commands'
@@ -956,6 +956,14 @@ export class StoreDatabase {
     workspaceIds: readonly WorkspaceId[],
   ): Promise<ReadonlyMap<WorkspaceId, { holder: string | null; epoch: number }>> {
     return await liveHoldersOf(fleetDb(this.queries), workspaceIds)
+  }
+
+  /**
+   * How many workspaces each machine process holds live, by its live address (POD-9106): one
+   * allowlisted fleet read, the live directory's placement count.
+   */
+  async readLiveHoldsPerAddress(): Promise<ReadonlyMap<string, number>> {
+    return await liveHoldsPerAddress(fleetDb(this.queries))
   }
 
   /**

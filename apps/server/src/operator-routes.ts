@@ -16,6 +16,12 @@
  * - `POST /operator/workspaces/<id>/drain`: drain the workspace from this process, reason
  *   `moved`, in the order of POD-8102 (the live host first, whose close releases its hold on the
  *   data composition, then the data host). Its next connection loads it again, here or elsewhere.
+ * - `POST /operator/workspaces/<id>/take` (machine role, POD-9106; design POD-9105 section 7):
+ *   MOVE ONE WORKSPACE TO THIS PROCESS. Asked of the TARGET process: it asks the current holder
+ *   over the pipe between processes to let go (its drain clears the lease and closes the
+ *   workspace's sockets with 4503), then loads it live here with the ordinary compare-and-set.
+ *   Answers whether it won (`{ workspaceId, took, from, reason? }`). Nothing remembers the move:
+ *   the redials resolve through the live directory, which reads the lease row.
  * - `GET /operator/workspaces/<id>/state`: what the service knows of the workspace (POD-8490,
  *   `workspace-lifecycle.ts`): whether it exists, its suspensions and their level.
  * - `PUT /operator/workspaces/<id>/suspensions/<kind>` (body `{ level, reason }`) and
@@ -157,6 +163,16 @@ export interface LiveWorkspaceFigures {
   readonly sessionsInMemory: number
 }
 
+/** The answer of an operator take (POD-9106). */
+export interface TakeAnswer {
+  /** The workspace is live here now. */
+  readonly took: boolean
+  /** The holder named before the take; null for none. */
+  readonly from: string | null
+  /** Why it was not taken: the host's refusal code. */
+  readonly reason?: string
+}
+
 /** The process's hosts, as these routes read them. */
 export interface OperatorHosts {
   /** The listener's active calls, including bodies still being read. */
@@ -205,6 +221,8 @@ export interface OperatorRouteDeps {
     Partial<Pick<WorkspaceLifecycle, 'hasSuspensionJob' | 'statesOf'>>
   /** Present only with `PODIUM_SUPPORT_BREAK_GLASS=1`: the break-glass route (POD-8549). */
   readonly supportGrants?: OperatorSupportGrants | undefined
+  /** Present only on a process with the `machine` role: the take route (POD-9106). */
+  readonly take?: ((id: WorkspaceId) => Promise<TakeAnswer>) | undefined
 }
 
 /** The longest break-glass grant, in hours (the identity package refuses longer ones too). */
@@ -387,6 +405,17 @@ export function registerOperatorRoutes(app: Hono, deps: OperatorRouteDeps): void
     await deps.hosts.data.drain(id, 'moved')
     return c.json({ workspaceId: id, drained: before })
   })
+  const take = deps.take
+  if (take !== undefined) {
+    app.post('/operator/workspaces/:id/take', async (c) => {
+      const id = asWorkspaceId(c.req.param('id'))
+      const actor = by(c.req.raw)
+      log.info('the operator moves a workspace to this process', { workspaceId: id, by: actor })
+      const answer = await take(id)
+      log.info('the operator move of a workspace ended', { workspaceId: id, by: actor, ...answer })
+      return c.json({ workspaceId: id, ...answer })
+    })
+  }
   app.get('/operator/workspaces/:id/state', async (c) => {
     const id = asWorkspaceId(c.req.param('id'))
     return c.json({ workspaceId: id, ...(await deps.lifecycle.stateOf(id)) })
