@@ -65,9 +65,9 @@ import { ComposerModelLabel } from './ComposerModelLabel'
 import { ComposerReplyHeader } from './ComposerReplyHeader'
 import { PhoneInstallCurrentHarness } from './InstallCurrentHarness'
 import { BootstrapCrossfade, TranscriptSkeleton } from './LaunchPlaceholders'
+import { LongOutputSession } from './LongOutputView'
 import { lifecycleBarStyles, MobileLifecycleTransition } from './MobileLifecycleTransition'
 import { PendingInteractionBand } from './PendingInteractionBand'
-import { LongOutputSession } from './LongOutputView'
 import { PullToRefreshBoundary } from './PullToRefreshBoundary'
 import { type LocalPendingTurn, pendingTurnOf } from './pending-delivery'
 import { SessionActionCard } from './SessionActionCard'
@@ -913,66 +913,68 @@ const SessionConversationBody = observer(function SessionConversationBody({
               onRefresh={onRefresh}
             >
               <LongOutputSession.Provider value={sessionId}>
-              <TranscriptList
-                transcript={transcript}
-                presentation={model.presentation}
-                preview={model}
-                thoughts={model.thoughts}
-                agentKind={session.agentKind}
-                transcriptQuestion={transcriptQuestion}
-                live={session.status === 'live'}
-                assetContext={assetContext}
-                pendingTurns={pendingTurns}
-                pinRequest={pinRequest}
-                hidePendingQuestion={!composerHidden}
-                findRequest={findRequest}
-                onRetryPending={retry}
-                onDiscardPending={discard}
-                onSendAgainPending={sendAgain}
-                onRetractPending={retractPending}
-                onQuote={composerHidden ? undefined : quoteIntoDraft}
-                mailReply={model.reply}
-                bottomInset={composerHidden ? 0 : (composerHeight ?? 0) + askHeight + keyboardLift}
-                overlayInset={
-                  composerHidden
-                    ? 0
-                    : floatingHeight > 0
-                      ? floatingHeight + keyboardLift
-                      : undefined
-                }
-                topInset={transcriptTopInset}
-                tail={tailState}
-                refreshControl={refreshControl}
-                refreshAccessibilityProps={refreshAccessibilityProps}
-                emptyComponent={emptyState}
-                onAnswer={answerAsk}
-                answerInteractionId={currentQuestion?.id}
-                onLoadOlder={loadOlder}
-                moreAbove={transcript.hasMoreOlder}
-                loadingOlder={transcript.loadingOlder}
-                onFollowChange={followTranscript}
-                find={model.find}
-                onSearchChange={searchTranscript}
-                onRefPress={setRequestedRef}
-                footer={
-                  readOnly && !resumeFailed ? (
-                    <>
-                      {footerNode}
-                      <MobileSessionLifecycle
-                        installRecovery={
-                          <PhoneInstallCurrentHarness sessionId={session.sessionId} />
-                        }
-                        session={session}
-                        hasTranscript={hasTranscript}
-                        onResume={store.resurrectSession}
-                        onRemove={store.killSession}
-                      />
-                    </>
-                  ) : (
-                    footerNode
-                  )
-                }
-              />
+                <TranscriptList
+                  transcript={transcript}
+                  presentation={model.presentation}
+                  preview={model}
+                  thoughts={model.thoughts}
+                  agentKind={session.agentKind}
+                  transcriptQuestion={transcriptQuestion}
+                  live={session.status === 'live'}
+                  assetContext={assetContext}
+                  pendingTurns={pendingTurns}
+                  pinRequest={pinRequest}
+                  hidePendingQuestion={!composerHidden}
+                  findRequest={findRequest}
+                  onRetryPending={retry}
+                  onDiscardPending={discard}
+                  onSendAgainPending={sendAgain}
+                  onRetractPending={retractPending}
+                  onQuote={composerHidden ? undefined : quoteIntoDraft}
+                  mailReply={model.reply}
+                  bottomInset={
+                    composerHidden ? 0 : (composerHeight ?? 0) + askHeight + keyboardLift
+                  }
+                  overlayInset={
+                    composerHidden
+                      ? 0
+                      : floatingHeight > 0
+                        ? floatingHeight + keyboardLift
+                        : undefined
+                  }
+                  topInset={transcriptTopInset}
+                  tail={tailState}
+                  refreshControl={refreshControl}
+                  refreshAccessibilityProps={refreshAccessibilityProps}
+                  emptyComponent={emptyState}
+                  onAnswer={answerAsk}
+                  answerInteractionId={currentQuestion?.id}
+                  onLoadOlder={loadOlder}
+                  moreAbove={transcript.hasMoreOlder}
+                  loadingOlder={transcript.loadingOlder}
+                  onFollowChange={followTranscript}
+                  find={model.find}
+                  onSearchChange={searchTranscript}
+                  onRefPress={setRequestedRef}
+                  footer={
+                    readOnly && !resumeFailed ? (
+                      <>
+                        {footerNode}
+                        <MobileSessionLifecycle
+                          installRecovery={
+                            <PhoneInstallCurrentHarness sessionId={session.sessionId} />
+                          }
+                          session={session}
+                          hasTranscript={hasTranscript}
+                          onResume={store.resurrectSession}
+                          onRemove={store.killSession}
+                        />
+                      </>
+                    ) : (
+                      footerNode
+                    )
+                  }
+                />
               </LongOutputSession.Provider>
             </PullToRefreshBoundary>
           ) : null}

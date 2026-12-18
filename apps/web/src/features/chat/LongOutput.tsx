@@ -44,23 +44,41 @@ type Status = 'idle' | 'loading' | 'pending' | 'lost' | 'failed'
 
 export function LongOutput({
   sessionId,
-  body,
-  head,
-  tail,
-  id,
-  fetcher = workspaceFetch,
+  ...rest
 }: {
   sessionId: string
   body: TranscriptOutputBody
   head: string
   tail: string | undefined
   id: string
-  /** Tests count what is read. */
-  fetcher?: typeof fetch
 }): JSX.Element {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
-  const url = longOutputUrl(origin, sessionId, body.sha256)
+  return (
+    <LongOutputBody
+      url={longOutputUrl(origin, sessionId, rest.body.sha256)}
+      fetcher={workspaceFetch}
+      {...rest}
+    />
+  )
+}
+
+/** The view, given where its body is read from and how (tests count what is read). */
+export function LongOutputBody({
+  url,
+  body,
+  head,
+  tail,
+  id,
+  fetcher,
+}: {
+  url: string
+  body: TranscriptOutputBody
+  head: string
+  tail: string | undefined
+  id: string
+  fetcher: typeof fetch
+}): JSX.Element {
   const [full, setFull] = useState(false)
   const facts = longOutputFacts(body)
   const name = `output-${body.sha256.slice(0, 12)}.txt`
@@ -236,6 +254,7 @@ export function LongOutputScroller({
 
   // A chunk read back above the window must not move what the person is reading.
   const anchor = useRef<{ start: number; top: number } | undefined>(undefined)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after each change of the chunks shown.
   useLayoutEffect(() => {
     const held = anchor.current
     const el = region.current

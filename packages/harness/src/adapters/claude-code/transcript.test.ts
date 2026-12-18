@@ -394,14 +394,39 @@ describe('claudeRecordToItems', () => {
     ).toEqual([])
   })
 
-  it('truncates huge tool results', () => {
+  it('keeps the first and last 2 kB of a long tool result, and the whole for the daemon', () => {
     const items = claudeRecordToItems({
       type: 'user',
       message: {
         content: [{ type: 'tool_result', tool_use_id: 't', content: 'x'.repeat(5000) }],
       },
     })
-    expect(items[0]?.toolResult?.length).toBeLessThanOrEqual(2001)
+    expect(items[0]?.toolResult?.length).toBeLessThanOrEqual(2048)
+    expect(items[0]?.toolExecution?.output?.tail?.length).toBeLessThanOrEqual(2048)
+    expect(items[0]).toMatchObject({ fullOutput: { text: 'x'.repeat(5000) } })
+  })
+
+  it('names the side file of an output Claude Code moved out of its record (POD-9059)', () => {
+    const path = '/home/person/.claude/projects/-repo/s1/tool-results/b1qekeurp.txt'
+    const items = claudeRecordToItems({
+      type: 'user',
+      uuid: 'u9',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_9',
+            content: `<persisted-output>\nOutput too large (33.8KB). Full output saved to: ${path}\n\nPreview (first 2KB):\nline 1\nline 2\n...\n</persisted-output>`,
+          },
+        ],
+      },
+    })
+    expect(items[0]).toMatchObject({
+      toolResult: 'line 1\nline 2',
+      toolExecution: { output: { capture: 'truncated' } },
+      fullOutput: { file: path },
+    })
   })
 })
 

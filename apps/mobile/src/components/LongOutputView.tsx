@@ -20,8 +20,8 @@ import {
   readBody,
 } from '@podium/client-core/values'
 import { storedBodyBytes, type TranscriptOutputBody } from '@podium/model'
-import * as Clipboard from 'expo-clipboard'
 import { fetch as expoFetch } from 'expo/fetch'
+import * as Clipboard from 'expo-clipboard'
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type NativeScrollEvent,
@@ -159,7 +159,11 @@ async function shareText(text: string, sha256: string): Promise<void> {
       File: new (
         directory: unknown,
         name: string,
-      ) => { uri: string; create(options?: { overwrite?: boolean }): void; write(text: string): void }
+      ) => {
+        uri: string
+        create(options?: { overwrite?: boolean }): void
+        write(text: string): void
+      }
       Paths: { cache: unknown }
     }
     const file = new File(Paths.cache, `output-${sha256.slice(0, 12)}.txt`)

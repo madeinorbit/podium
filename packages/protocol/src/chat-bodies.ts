@@ -37,7 +37,11 @@ export type ChatBodyLostReason = (typeof CHAT_BODY_LOST_REASONS)[number]
 const SHA256 = /^[0-9a-f]{64}$/
 
 /** The upload path of one part, or of the body's state (no part). */
-export function chatBodyUploadPath(sessionId: string, sha256: string, part?: number | 'lost'): string {
+export function chatBodyUploadPath(
+  sessionId: string,
+  sha256: string,
+  part?: number | 'lost',
+): string {
   const base = `/machine-upload/chat-body/${encodeURIComponent(sessionId)}/${sha256}`
   return part === undefined ? base : `${base}/${part}`
 }

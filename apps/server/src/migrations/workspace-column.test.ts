@@ -100,6 +100,8 @@ const CREATED_AFTER_M1 = new Set([
   'chat_items',
   // Created already keyed by workspace: a quiet session's items in pack files (POD-9058).
   'chat_packs',
+  // Created already keyed by workspace: long tool outputs' stored bodies (POD-9059).
+  'chat_bodies',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

@@ -590,7 +590,7 @@ describe('the orphan audit of conversation pack files', () => {
     ])
   })
 
-  it('reads a version 2 cursor as version 3: its transcript root moves one place on', () => {
+  it('reads a version 2 cursor as version 4: its transcript root moves two places on', () => {
     const empty = {
       listed: 0,
       young: 0,
@@ -618,14 +618,96 @@ describe('the orphan audit of conversation pack files', () => {
     const read = FILE_ORPHAN_AUDIT.payload.safeParse(v2)
     expect(read.success).toBe(true)
     expect(read.success && read.data).toMatchObject({
-      version: 3,
+      version: 4,
       root: AUDITED_ROOTS.indexOf('transcripts'),
-      roots: { chat: empty, transcripts: { listed: 3 } },
+      roots: { chat: empty, 'chat-bodies': empty, transcripts: { listed: 3 } },
     })
     const earlier = FILE_ORPHAN_AUDIT.payload.safeParse({ ...v2, root: 2 })
     expect(earlier.success && earlier.data?.root).toBe(
       AUDITED_ROOTS.indexOf('machine-command-files'),
     )
+  })
+})
+
+/** A `chat_bodies` row (POD-9059): the body of `sessionId` named `sha256`, in `parts` files. */
+async function chatBodyRow(
+  store: SessionStore,
+  sessionId: string,
+  sha256: string,
+  parts: number,
+): Promise<void> {
+  await storeSql(store).run(
+    sql`INSERT INTO chat_bodies (workspace_id, session_id, sha256, bytes, media_type, parts,
+      stored_at, lost_reason)
+      VALUES (${store.workspaceId}, ${sessionId}, ${sha256}, 1, 'text/plain', ${parts}, 0, NULL)`,
+  )
+}
+
+/** Long tool outputs' bodies (POD-9059): a body row keeps its part files. */
+describe('the orphan audit of tool output bodies', () => {
+  it('keeps the parts a row names and a young file, deletes the rest a day old', async () => {
+    const f = await fixture()
+    const a = 'a'.repeat(64)
+    const b = 'b'.repeat(64)
+    await f.put(`chat-bodies/s1/${a}/0`)
+    await f.put(`chat-bodies/s1/${a}/1`)
+    // A part past the row's count, a body without a row, and a key that is no part.
+    await f.put(`chat-bodies/s1/${a}/2`)
+    await f.put(`chat-bodies/s2/${b}/0`)
+    await f.put(`chat-bodies/s1/${a}/not-a-part`)
+    await chatBodyRow(f.store, 's1', a, 2)
+    f.at(DAY + HOUR)
+    await f.put(`chat-bodies/s3/${b}/0`)
+    const report = await f.audit()
+    expect(report.roots['chat-bodies']).toMatchObject({
+      listed: 6,
+      referenced: 2,
+      young: 1,
+      orphans: 3,
+      deleted: 3,
+    })
+    expect(f.keys().filter((k) => k.startsWith('chat-bodies/'))).toEqual([
+      `chat-bodies/s1/${a}/0`,
+      `chat-bodies/s1/${a}/1`,
+      `chat-bodies/s3/${b}/0`,
+    ])
+  })
+
+  it('reads a version 3 cursor as version 4: its transcript root moves one place on', () => {
+    const empty = {
+      listed: 0,
+      young: 0,
+      referenced: 0,
+      foreign: 0,
+      orphans: 0,
+      deleted: 0,
+      refused: false,
+      samples: [],
+    }
+    const v3 = {
+      version: 3,
+      root: 4,
+      phase: 'count',
+      spent: 0,
+      cutoff: HOUR,
+      lake: true,
+      roots: {
+        artifacts: empty,
+        'pending-uploads': empty,
+        'machine-command-files': empty,
+        chat: empty,
+        transcripts: { ...empty, listed: 3 },
+      },
+    }
+    const read = FILE_ORPHAN_AUDIT.payload.safeParse(v3)
+    expect(read.success).toBe(true)
+    expect(read.success && read.data).toMatchObject({
+      version: 4,
+      root: AUDITED_ROOTS.indexOf('transcripts'),
+      roots: { 'chat-bodies': empty, transcripts: { listed: 3 } },
+    })
+    const earlier = FILE_ORPHAN_AUDIT.payload.safeParse({ ...v3, root: 3 })
+    expect(earlier.success && earlier.data?.root).toBe(AUDITED_ROOTS.indexOf('chat'))
   })
 })
 
@@ -664,7 +746,7 @@ describe('the orphan audit of command files', () => {
     ])
   })
 
-  it('reads a version 1 cursor as version 3: its transcript root moves two places on', () => {
+  it('reads a version 1 cursor as version 4: its transcript root moves three places on', () => {
     const empty = {
       listed: 0,
       young: 0,
@@ -687,9 +769,14 @@ describe('the orphan audit of command files', () => {
     const read = FILE_ORPHAN_AUDIT.payload.safeParse(v1)
     expect(read.success).toBe(true)
     expect(read.success && read.data).toMatchObject({
-      version: 3,
+      version: 4,
       root: AUDITED_ROOTS.indexOf('transcripts'),
-      roots: { 'machine-command-files': empty, chat: empty, transcripts: { listed: 3 } },
+      roots: {
+        'machine-command-files': empty,
+        chat: empty,
+        'chat-bodies': empty,
+        transcripts: { listed: 3 },
+      },
     })
     const earlier = FILE_ORPHAN_AUDIT.payload.safeParse({ ...v1, root: 1 })
     expect(earlier.success && earlier.data?.root).toBe(AUDITED_ROOTS.indexOf('pending-uploads'))
@@ -746,7 +833,7 @@ describe('the orphan audit statement count', () => {
           samples: [],
         })
         const state = {
-          version: 3 as const,
+          version: 4 as const,
           root: index,
           phase: 'count' as const,
           spent: 0,
@@ -757,6 +844,7 @@ describe('the orphan audit statement count', () => {
             'pending-uploads': empty(),
             'machine-command-files': empty(),
             chat: empty(),
+            'chat-bodies': empty(),
             transcripts: empty(),
           },
         }

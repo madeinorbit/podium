@@ -156,7 +156,9 @@ const replaceLost = prepared((db, t) => {
 const deleteOfSession = prepared((db, t) =>
   db
     .delete(t.chatBodies)
-    .where(inWorkspace(t.chatBodies, eq(t.chatBodies.sessionId, param(t.chatBodies.sessionId, 'id'))))
+    .where(
+      inWorkspace(t.chatBodies, eq(t.chatBodies.sessionId, param(t.chatBodies.sessionId, 'id'))),
+    )
     .returning({ sha256: t.chatBodies.sha256, parts: t.chatBodies.parts })
     .prepare(),
 )

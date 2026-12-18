@@ -1,8 +1,4 @@
-import type {
-  TranscriptExecutionInput,
-  TranscriptItem,
-  TranscriptOutputBody,
-} from '@podium/model'
+import type { TranscriptExecutionInput, TranscriptItem, TranscriptOutputBody } from '@podium/model'
 import type { ChatBlock } from './chat'
 import { formatBytes } from './long-output'
 
@@ -110,13 +106,13 @@ export function toolExecutionView(block: ChatBlock): ToolExecutionView | undefin
       ? 'Output'
       : capture === 'truncated'
         ? 'Partial output'
-      : capture === 'complete' && text === ''
-        ? 'No output'
-        : text
-          ? 'Output'
-          : capture === 'unavailable'
-            ? 'Output not captured'
-            : 'Output unavailable'
+        : capture === 'complete' && text === ''
+          ? 'No output'
+          : text
+            ? 'Output'
+            : capture === 'unavailable'
+              ? 'Output not captured'
+              : 'Output unavailable'
   const note =
     source?.output?.note ??
     (body?.cut
@@ -126,14 +122,14 @@ export function toolExecutionView(block: ChatBlock): ToolExecutionView | undefin
         : capture === 'truncated' && tail !== undefined
           ? 'Only the start and the end of this output are kept here.'
           : capture === 'truncated'
-      ? 'Output was truncated when recorded. Only the retained text is available.'
-      : capture === 'unavailable'
-        ? 'No text output was retained for this execution.'
-        : text && !text.trim()
-          ? 'The captured output contains only whitespace.'
-          : !text && capture === 'unknown'
-            ? 'The transcript does not establish whether output was returned.'
-            : undefined)
+            ? 'Output was truncated when recorded. Only the retained text is available.'
+            : capture === 'unavailable'
+              ? 'No text output was retained for this execution.'
+              : text && !text.trim()
+                ? 'The captured output contains only whitespace.'
+                : !text && capture === 'unknown'
+                  ? 'The transcript does not establish whether output was returned.'
+                  : undefined)
   return {
     inputs,
     omittedInputs,
@@ -145,11 +141,7 @@ export function toolExecutionView(block: ChatBlock): ToolExecutionView | undefin
       capture,
       label: outputLabel,
       note,
-      lines: body
-        ? body.lines
-        : text
-          ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
-          : 0,
+      lines: body ? body.lines : text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
       tail,
       body,
     },

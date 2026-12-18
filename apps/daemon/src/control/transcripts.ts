@@ -31,6 +31,7 @@ import {
   contextReadFailure,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
+import { withoutFullOutput } from '../chat-bodies/capture'
 import { managementAccountFor, resolveManagementAccount } from '../harness-management.js'
 import { QueryFailure, type QueryRunContext, registerQueryKind } from '../machine-queries/kinds'
 import { sessionHomeFor } from '../session-harness-context'
@@ -256,7 +257,8 @@ export async function readTranscript(
         cached: true,
       })
       return {
-        items: res.items,
+        // A long output's source (POD-9059) never leaves the machine: a page keeps the preview.
+        items: res.items.map(withoutFullOutput),
         ...(res.head ? { head: res.head } : {}),
         ...(res.tail ? { tail: res.tail } : {}),
         hasMore: res.hasMore,

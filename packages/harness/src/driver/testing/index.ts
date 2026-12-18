@@ -18,6 +18,9 @@
  * calls with their own driver and a small control surface.
  */
 
+/** Codex app-server items as the driver maps them: the daemon's tool output golden test
+ * (POD-9059) runs a whole command output through the mapper and the daemon's capture. */
+export { threadItemToItems as codexThreadItemToItems } from '../families/codex/map.js'
 /** Disk-less attachment staging, for a family runtime built outside a daemon. */
 export { createMemoryAttachmentStager } from './attachment-stager.js'
 /** Session-layer-less binding records, for a family built outside a daemon. */

@@ -20,15 +20,7 @@
  * in 1 MiB steps. A 120 MB output costs one read of 120 MB and one write of 50 MB.
  */
 import { createHash } from 'node:crypto'
-import {
-  closeSync,
-  fstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-  rmSync,
-  writeSync,
-} from 'node:fs'
+import { closeSync, fstatSync, openSync, readSync, realpathSync, rmSync, writeSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import {

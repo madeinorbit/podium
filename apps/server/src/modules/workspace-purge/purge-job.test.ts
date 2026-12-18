@@ -145,6 +145,8 @@ async function openSeeded(
       'artifacts/i1/a1/index.html',
       'transcripts/m/s1.jsonl',
       'pending-uploads/u1',
+      // A long tool output's body part (POD-9059).
+      `chat-bodies/s1/${'a'.repeat(64)}/0`,
     ])
       await store.put(blobKey(key), new TextEncoder().encode(`${id} ${key}`))
   }
@@ -465,7 +467,7 @@ describe('workspace.purge', () => {
     const { b, database, files } = seeded
     const blobsOfA = await blobKeysOf(files, A)
     const blobsOfB = await blobKeysOf(files, B)
-    expect(blobsOfA).toHaveLength(3)
+    expect(blobsOfA).toHaveLength(4)
     await purge(seeded, A, await scheduleDeletion(database, A))
     // The bytes are the only restore copy: still there after the purge.
     expect(await blobKeysOf(files, A)).toEqual(blobsOfA)
@@ -505,7 +507,7 @@ describe('workspace.purge', () => {
       }
       const under = (id: WorkspaceId) => fake.names().filter((name) => name.startsWith(`${id}/`))
       const ofB = under(B)
-      expect(under(A)).toHaveLength(3)
+      expect(under(A)).toHaveLength(4)
       await purge(seeded, A, await scheduleDeletion(seeded.database, A))
       await purgeBlobs(seeded, A)
       expect(under(A)).toEqual([])
@@ -522,7 +524,7 @@ describe('workspace.purge', () => {
     await purge(seeded, A, await scheduleDeletion(database, A))
     // The files are still stored, and nothing serves them: every route of a workspace is
     // behind its admission (server.ts `workspaceExists`), refused for the deleted id.
-    expect(await blobKeysOf(files, A)).toHaveLength(3)
+    expect(await blobKeysOf(files, A)).toHaveLength(4)
     expect(await database.workspaceLifecycle.admission(A)).toEqual({ refused: 'workspace_deleted' })
     // The store of a deleted workspace is not loaded again either.
     await expect(database.workspaceLifecycle.provision(A)).rejects.toMatchObject({

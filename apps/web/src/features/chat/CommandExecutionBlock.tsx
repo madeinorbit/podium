@@ -3,9 +3,9 @@ import { useActivityDisclosure } from '@podium/client-core/react'
 import {
   type ActivityDisclosureProps,
   type ChatBlock,
+  formatBytes,
   resolveToolEdit,
   type ToolExecutionView,
-  formatBytes,
   toolVerdict,
 } from '@podium/client-core/values'
 import { Check, ChevronRight, Copy, Info, WrapText } from 'lucide-react'
@@ -383,12 +383,14 @@ export function CommandExecutionBlock({
                 </span>
               </button>
             )}
-            {output.text && output.note && !(stored && !stored.cut && output.capture === 'complete') && (
-              <p className="execution-note">
-                <Info size={12} aria-hidden="true" />
-                <span>{output.note}</span>
-              </p>
-            )}
+            {output.text &&
+              output.note &&
+              !(stored && !stored.cut && output.capture === 'complete') && (
+                <p className="execution-note">
+                  <Info size={12} aria-hidden="true" />
+                  <span>{output.note}</span>
+                </p>
+              )}
           </section>
           {(execution.exitCode !== undefined || item.toolEffects?.length) && (
             <div className="execution-observations">

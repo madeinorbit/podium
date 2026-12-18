@@ -191,7 +191,10 @@ export class ChatBodyUploader {
       try {
         response = await (this.deps.fetch ?? fetch)(url, {
           ...init,
-          headers: { ...(init.headers as Record<string, string>), authorization: `Bearer ${token}` },
+          headers: {
+            ...(init.headers as Record<string, string>),
+            authorization: `Bearer ${token}`,
+          },
           signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
         })
       } catch (err) {

@@ -204,6 +204,18 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
         sha256: (tag === 'a' ? 'a' : 'b').repeat(64),
       }),
   )
+  // A long tool output's stored body (POD-9059): the same session and hash in both workspaces,
+  // a different size.
+  await store.transact(
+    async () =>
+      await store.chatBodies.store(sid(1), {
+        sha256: 'd'.repeat(64),
+        bytes: tag === 'a' ? 5000 : 6000,
+        mediaType: 'text/plain; charset=utf-8',
+        parts: 1,
+        storedAt: Date.parse(at),
+      }),
+  )
 
   await store.sessions.addPin(ALICE, 'panel', sid(1), at)
   await store.sessions.addPin(ALICE, 'panel', only(tag), at)

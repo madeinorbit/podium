@@ -50,7 +50,10 @@ const MEDIA_TYPE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:;\s*[a-z0-9_-]+=[a
 /** What the route needs of the request's workspace. */
 export interface ChatBodyUploadWorkspace {
   readonly id: string
-  readonly store: Pick<SessionStore, 'chatBodies' | 'machines' | 'secrets' | 'sessions' | 'transact'>
+  readonly store: Pick<
+    SessionStore,
+    'chatBodies' | 'machines' | 'secrets' | 'sessions' | 'transact'
+  >
   readonly files: Pick<BlobStore, 'head' | 'put' | 'get' | 'conditionalWrites'>
 }
 
@@ -125,7 +128,9 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
       const reason = c.req.header(CHAT_BODY_LOST_REASON_HEADER) ?? ''
       if (!(CHAT_BODY_LOST_REASONS as readonly string[]).includes(reason))
         return refuse(400, 'bad reason')
-      await store.transact(async () => await store.chatBodies.markLost(sessionId, sha256, reason, now()))
+      await store.transact(
+        async () => await store.chatBodies.markLost(sessionId, sha256, reason, now()),
+      )
       log.info('tool output body lost', { sessionId, reason })
       return answer({ ok: true, state: 'lost' })
     }
@@ -218,7 +223,9 @@ async function writeOnce(
   }
   const found = await files.get(key)
   if (!found) throw new Error(`body part ${key} vanished while it was written`)
-  return sha256Hex(new Uint8Array(await new Response(found.body).arrayBuffer())) === sha256Hex(bytes)
+  return (
+    sha256Hex(new Uint8Array(await new Response(found.body).arrayBuffer())) === sha256Hex(bytes)
+  )
 }
 
 /** The request's body, at most `limit` bytes; undefined when it is larger. */

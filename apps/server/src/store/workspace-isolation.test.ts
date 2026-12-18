@@ -226,6 +226,24 @@ const sessionsGroup: Group = {
         )
       },
     },
+    // Long tool outputs' bodies (POD-9059): the seeded body, and a second one stored.
+    chatBodies: {
+      read: async ({ store }) => ({
+        body: await store.chatBodies.get(sessions.sid(1), 'd'.repeat(64)),
+      }),
+      write: async ({ store }) => {
+        await store.transact(
+          async () =>
+            await store.chatBodies.store(sessions.sid(1), {
+              sha256: 'e'.repeat(64),
+              bytes: 7000,
+              mediaType: 'text/plain; charset=utf-8',
+              parts: 1,
+              storedAt: 1,
+            }),
+        )
+      },
+    },
     sessions: {
       read: async ({ store: { sessions: s } }) => ({
         live: await s.loadSessions(),

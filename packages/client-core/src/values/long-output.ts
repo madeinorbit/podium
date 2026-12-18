@@ -64,7 +64,9 @@ export async function readBody(
 ): Promise<BodyRead> {
   const response = await fetcher(url, {
     credentials: 'include',
-    ...(range ? { headers: { range: `bytes=${range.offset}-${range.offset + range.length - 1}` } } : {}),
+    ...(range
+      ? { headers: { range: `bytes=${range.offset}-${range.offset + range.length - 1}` } }
+      : {}),
     ...(signal ? { signal } : {}),
   })
   if (response.status === 404 || response.status === 410) {
@@ -109,14 +111,19 @@ export function decodeChunk(
     else while (from < bytes.byteLength && isContinuation(bytes[from])) from++
   }
   let to: number
-  if (start + bytes.byteLength >= total && bytes.byteLength - from <= chunkBytes + LONG_OUTPUT_LOOKAHEAD_BYTES) {
+  if (
+    start + bytes.byteLength >= total &&
+    bytes.byteLength - from <= chunkBytes + LONG_OUTPUT_LOOKAHEAD_BYTES
+  ) {
     to = bytes.byteLength
   } else {
     const base = from + chunkBytes
     const lineEnd = bytes.subarray(base, base + LONG_OUTPUT_LOOKAHEAD_BYTES).indexOf(10)
     if (lineEnd >= 0) to = base + lineEnd + 1
     else {
-      to = Math.min(base + LONG_OUTPUT_LOOKAHEAD_BYTES, bytes.byteLength)
+      // Stop short of the buffer's end so the byte after the cut is known, then back off any
+      // continuation bytes: the cut falls between two characters.
+      to = Math.min(base + LONG_OUTPUT_LOOKAHEAD_BYTES, bytes.byteLength) - 4
       while (to > from && isContinuation(bytes[to])) to--
     }
   }
