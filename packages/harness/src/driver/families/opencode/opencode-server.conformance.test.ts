@@ -114,7 +114,11 @@ function makeWorld(options: WorldOptions = {}): {
    *  one opencode sends for a cancelled turn (POD-2792). */
   emitSessionError(sessionId: SessionId, error: { name: string; message: string }): void
   /** One raw event on the session's server, under its opencode id (POD-9068). */
-  emit(sessionId: SessionId, type: string, properties: (opencodeId: string) => unknown): void
+  emit(
+    sessionId: SessionId,
+    type: string,
+    properties: (opencodeId: string) => Record<string, unknown>,
+  ): void
 } {
   const hostsClientTerminals = options.hostsClientTerminals ?? true
   let runtime: OpencodeRuntime | undefined
