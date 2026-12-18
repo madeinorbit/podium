@@ -172,8 +172,13 @@ On first use the controller detects anchoring with
 `CSS.supports('overflow-anchor', 'auto')` and a detached probe scroller that
 grows a block above its anchor. Chromium has supported anchoring since 56.
 Safari shipped it in 27 (caniuse). Before Safari 27, including the iOS 16.4
-and macOS 11 floors, `overflow-anchor` stays `none` and the controller holds
-the reading row in script.
+and macOS 11 floors, `overflow-anchor` stays `none`.
+
+WebKit takes the fallback even where it anchors (`navigator.vendor` is Apple's).
+In Playwright WebKit 26.4 with anchoring on, WebKit undid most of a scroll
+while rows mounted: one 1034 px frame per fast-paging run. Whether real touch
+does the same is unknown. The harness's `--anchoring on` forces the anchoring
+path, so it can be re-tested on Safari 27.
 
 The engine is chosen once, on first use, and decides the reading-mode
 authority. Without anchoring the at-rest rule does not apply: the controller
@@ -189,17 +194,28 @@ Which clients take which path, by detection at run time:
 | client | engine | path |
 |---|---|---|
 | Web app in Chrome, Edge, Firefox, Android browsers | Blink, Gecko | browser anchoring |
-| Web app in Safari 27 or later (macOS, iOS, iPadOS) | WebKit | browser anchoring |
-| Web app in Safari 26 or earlier, every iOS browser on iOS 26 or earlier | WebKit | controller hold |
-| Desktop app on macOS 26 or earlier (WKWebView) | system WebKit | controller hold |
-| Desktop app on macOS 27 or later | system WebKit | browser anchoring |
+| Web app in Safari, every iOS and iPadOS browser | WebKit | controller hold |
+| Desktop app on macOS (WKWebView) | system WebKit | controller hold |
 | Desktop app on Windows (WebView2) | Blink | browser anchoring |
-| Desktop app on Linux (WebKitGTK) | WebKitGTK | by its version; detection decides |
+| Desktop app on Linux (WebKitGTK) | WebKitGTK | controller hold |
 | Phone app, native build | `TranscriptViewport.native` | platform list, neither path |
 | Phone app, web build (`TranscriptViewport.web`) | the browser's | as the browser above |
 
 The harness measures both paths on one engine: `--anchoring off` forces the
-controller hold in Chromium and in WebKit.
+controller hold, `--anchoring on` the browser anchoring.
+
+Which parts of the controller belong to which path:
+
+- **Both:** capture of the reading row, rest detection and the rest timer,
+  the follow and tail rules, reveal and restore, rounding and clamps, history
+  requests, and dropping a pending repair on new input.
+- **Browser anchoring only:** the injected style that marks the reading row as
+  the only anchor candidate, the wait for rest during input, the top-edge
+  exception, and the reading of a scroll that came with a layout change
+  (`readerScroll`, `browserHeld`, `fitsInput`).
+- **Controller hold only:** the immediate exact write during input, and putting
+  a hold back when WebKit answers it with a stale offset (`reconcile: restore a
+  stale answer`; never during a scrollbar drag).
 
 ### Special cases kept (POD-9023 census)
 

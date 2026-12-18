@@ -76,8 +76,9 @@ const isRow = (element: Element): boolean =>
  * Whether this engine holds a scroller's position across layout changes above
  * the viewport (CSS scroll anchoring). Parsing `overflow-anchor` is not enough:
  * an engine can accept the property and not anchor. A detached probe scroller
- * grows a block above its anchor and reads the adjustment. Both Blink and
- * WebKit apply it after any layout, including this forced one.
+ * grows a block above its anchor and reads the adjustment. Blink applies it
+ * after any layout, including this forced one. WebKit is never probed: see
+ * below.
  */
 let anchoringProbe: boolean | undefined
 let anchoringOverride: boolean | undefined
@@ -85,7 +86,11 @@ function engineAnchors(doc: Document): boolean {
   if (anchoringOverride !== undefined) return anchoringOverride
   if (anchoringProbe !== undefined) return anchoringProbe
   const view = doc.defaultView
-  if (!view?.CSS?.supports?.('overflow-anchor', 'auto') || !doc.body) {
+  // WebKit takes the fallback even where it anchors (Playwright WebKit 26.4,
+  // Safari 27): it undid most of a scroll while rows mounted, one 1034 px frame
+  // per fast-paging run (POD-9023). Re-test with the harness's --anchoring on.
+  const webkit = view?.navigator?.vendor === 'Apple Computer, Inc.'
+  if (webkit || !view?.CSS?.supports?.('overflow-anchor', 'auto') || !doc.body) {
     anchoringProbe = false
     return false
   }
