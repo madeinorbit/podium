@@ -179,6 +179,28 @@ missed adjustment above: it is written at once, during input. Native
 Find and Select All mount many rows at once: with anchoring the browser holds
 the view; without it the at-rest repair does.
 
+### Special cases kept (POD-9023 census)
+
+POD-9023 counted, per branch, how often each special case of the repair ran
+in every harness scenario on chromium-desktop, chromium-pixel and
+webkit-iphone, and on WebKit with anchoring off. Six branches ran zero times.
+Each stays, because the harness never builds its situation and a unit test
+does:
+
+- **The clamp term.** A browser clamp is not reader movement. The harness
+  never shrinks content below a reader. Without the term, "keeps the reading
+  row when shrinking content clamps the current offset" fails.
+- **Re-resolving a disconnected or remembered anchor, and a missing
+  remembered row.** These cover a session switch, a turn handover under the
+  reader and rows replaced by alias. No harness scenario switches sessions or
+  replaces rows while reading.
+- **Scroll events in the restoring window.** On reveal, WebKit can bring back
+  a hidden scroller at a stale offset. Chromium 148 and WebKit 26.4 in the
+  harness fire no scroll event in that window. The reveal tests still need
+  the branch.
+
+The counters were taken out after the count.
+
 ## Position conservation (the controller's repair)
 
 The reading anchor holds a stable row identity, its retained element, its
