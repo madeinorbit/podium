@@ -216,6 +216,14 @@ const setStep = (page: Page, step: string) =>
   page.evaluate((name) => ((window as any).__click.step = name), step)
 
 // --- one project ------------------------------------------------------------------
+/** A headed Claude session opens on its terminal: switch the pane to Chat. */
+async function openChat(page: Page) {
+  const rows = page.locator('[data-feed-scroller] [data-row-key]').first()
+  const chat = page.locator('[data-testid="mode-chat"]:visible').first()
+  await Promise.race([rows.waitFor({ timeout: 60_000 }), chat.waitFor({ timeout: 60_000 })])
+  if (!(await rows.isVisible()) && (await chat.isVisible())) await chat.click()
+  await rows.waitFor({ timeout: 60_000 })
+}
 async function runProject(context: BrowserContext, project: string, sessionId: string) {
   const spec = PROJECTS[project]!
   const page = await context.newPage()
@@ -243,7 +251,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   }
   const workspace = `${origin}/workspace?wt=${encodeURIComponent(cwd)}&pane=${sessionId}`
   await page.goto(workspace, { waitUntil: 'domcontentloaded' })
-  await page.locator('[data-feed-scroller] [data-row-key]').first().waitFor({ timeout: 60_000 })
+  await openChat(page)
   await sleep(3000)
   await snap('open')
 
@@ -309,7 +317,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await page.goto(`${origin}/workspace`, { waitUntil: 'domcontentloaded' })
   await sleep(2000)
   await page.goBack({ waitUntil: 'domcontentloaded' })
-  await page.locator('[data-feed-scroller] [data-row-key]').first().waitFor({ timeout: 30_000 })
+  await openChat(page)
   await sleep(2500)
   await snap('switch away and back', { scrollTopBefore: before })
 
@@ -347,6 +355,8 @@ for (const project of projects) {
     await runProject(context, project, sessionId)
   } catch (error) {
     console.error(`${project}: ${error instanceof Error ? error.stack : error}`)
+    for (const page of context.pages())
+      await page.screenshot({ path: join(out, project, 'failure.png') }).catch(() => {})
     process.exitCode = 1
   } finally {
     await context.close()
