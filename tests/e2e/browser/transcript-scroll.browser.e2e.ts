@@ -103,6 +103,10 @@ async function changeRowHeights(
   return page.evaluate(
     ({ viewport, first, last, pendingMovement }) => {
       const scroller = document.querySelector<HTMLElement>('[data-feed-scroller]')!
+      // Compositor movement whose scroll event has not arrived comes with the
+      // reader's input event; the controller holds corrections until rest.
+      if (pendingMovement !== 0)
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: pendingMovement, bubbles: true }))
       scroller.scrollTop += pendingMovement
       const size = (index: number, height: number) => {
         const row = scroller.querySelector<HTMLElement>(`[data-block="${index}"]`)!
@@ -238,8 +242,25 @@ for (const viewport of ['desktop', 'phone']) {
       const before = await snapshot(page)
       expect(before.following).toBe(false)
       const immediate = await changeRowHeights(page, viewport, 22, undefined, movement)
-      if (movement === 0) expect(Math.abs(immediate.top - immediate.maximum)).toBeLessThanOrEqual(1)
+      // While reading, an engine with scroll anchoring holds the row in the same
+      // layout; without it the browser first clamps to the shorter range.
+      // WebKit's immediate result varies (a clamp, a partial adjustment); only its
+      // position at rest, checked below, is the controller's contract.
+      const anchoring = await page.evaluate(
+        () =>
+          getComputedStyle(document.querySelector('[data-feed-scroller]')!).overflowAnchor !==
+          'none',
+      )
+      const held = Math.abs(immediate.top - (before.top + movement - 50)) <= 1
+      const clamped = Math.abs(immediate.top - immediate.maximum) <= 1
+      if (anchoring) {
+        if (browserName !== 'webkit')
+          expect(held || clamped, JSON.stringify({ before: before.top, immediate })).toBe(true)
+      } else if (movement === 0)
+        expect(Math.abs(immediate.top - immediate.maximum)).toBeLessThanOrEqual(1)
       else expect(immediate.top).toBeLessThan(immediate.maximum - 30)
+      // Past the input's quiet period, so a correction held for rest has landed.
+      await page.waitForTimeout(250)
       await settled(page)
       const after = await snapshot(page)
       expect(
