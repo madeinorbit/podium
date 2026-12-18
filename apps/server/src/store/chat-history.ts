@@ -84,10 +84,12 @@ const candidatesPage = prepared((db, t) => {
       resumeKind: s.resumeKind,
       resumeValue: s.resumeValue,
       status: s.status,
-      rowSeq: sql<number | string | null>`(${lowestRow(c.seq)})`,
-      rowKey: sql<string | null>`(${lowestRow(c.itemKey)})`,
-      packSeq: sql<number | string | null>`(${lowestPack(p.firstSeq)})`,
-      packFile: sql<string | null>`(${lowestPack(p.fileKey)})`,
+      // Each subquery named: Postgres names one after its inner column, and two of a name would
+      // collapse into one in a row read by name.
+      rowSeq: sql<number | string | null>`(${lowestRow(c.seq)})`.as('row_seq'),
+      rowKey: sql<string | null>`(${lowestRow(c.itemKey)})`.as('row_key'),
+      packSeq: sql<number | string | null>`(${lowestPack(p.firstSeq)})`.as('pack_seq'),
+      packFile: sql<string | null>`(${lowestPack(p.fileKey)})`.as('pack_file'),
     })
     .from(s)
     .where(
@@ -157,11 +159,13 @@ const rangeState = prepared((db, t) => {
       machineId: s.machineId,
       historyState: s.historyState,
       deletedAt: s.deletedAt,
-      rowSeq: sql<number | string | null>`(${lowestRow})`,
-      packSeq: sql<number | string | null>`(${lowestPack})`,
-      nearFirst: sql<number | string | null>`(${near(p.firstSeq)})`,
-      nearLast: sql<number | string | null>`(${near(p.lastSeq)})`,
-      nearSha: sql<string | null>`(${near(p.sha256)})`,
+      // Each subquery named: Postgres names one after its inner column (`first_seq` twice here),
+      // and two of a name collapse into one in a row read by name.
+      rowSeq: sql<number | string | null>`(${lowestRow})`.as('row_seq'),
+      packSeq: sql<number | string | null>`(${lowestPack})`.as('pack_seq'),
+      nearFirst: sql<number | string | null>`(${near(p.firstSeq)})`.as('near_first'),
+      nearLast: sql<number | string | null>`(${near(p.lastSeq)})`.as('near_last'),
+      nearSha: sql<string | null>`(${near(p.sha256)})`.as('near_sha'),
     })
     .from(s)
     .where(inWorkspace(s, eq(s.id, param(s.id, 'sessionId'))))
