@@ -130,7 +130,15 @@ function engineAnchors(doc: Document): boolean {
  * change, the rest after its adjustment is. Anything else is the browser's.
  */
 function readerScroll(scrolled: number, rowShift: number, travel: number): number {
-  if (Math.abs(scrolled) < 0.5 || Number.isNaN(travel)) return 0
+  if (Number.isNaN(travel)) return 0
+  if (Math.abs(scrolled) < 0.5) {
+    // The offset is back at its captured value, yet the row moved on screen by
+    // exactly the input since: the browser held a change and a touch step the
+    // compositor held back (a long task) cancelled it in the offset. Repairing
+    // it would take back the reader's step (POD-9097).
+    const reader = -rowShift
+    return Math.abs(reader) >= 0.5 && Math.abs(reader - travel) <= 1 ? reader : 0
+  }
   if (!browserHeld(scrolled, rowShift, travel)) return scrolled
   // Held: the reader's part is the row's move on screen if it fits the input.
   // A residue under half a pixel is rounding, which the repair keeps.

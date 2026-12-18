@@ -1274,6 +1274,31 @@ describe('with browser scroll anchoring', () => {
     expect(top('row-4')).toBe(130)
   })
 
+  it('keeps a touch step that cancels a held change in the offset', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    const before = top('row-4')
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    touch('touchstart', 100)
+    touch('touchmove', 150)
+    // A long task: a row above grows 50 px and the browser holds it, while the
+    // compositor applies the reader's held-back 50 px step up in the same
+    // layout. The offset ends where it was, with no scroll event.
+    heights.set('row-0', 150)
+    resize()
+    touch('touchend')
+    rest()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(before + 50)
+  })
+
   it('keeps the reader scroll that arrives in the same frame as a held change', () => {
     renderHarness(<Harness />)
     scrollTo(320, { rest: false })
