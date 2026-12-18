@@ -8,6 +8,7 @@ import {
   liveWhereTranscript,
   MACHINE_PROOF_HEADER,
   machineKeyProofHeader,
+  machinePairProofHeader,
   machineTokenProofHeader,
 } from '@podium/protocol'
 import {
@@ -58,6 +59,11 @@ function composition(
         }),
       },
       machines: { proveCredential } as never,
+      machinePairingCodes: {
+        peek: async (code: string) => (code === 'open-code' ? '{}' : undefined),
+      } as never,
+      workspaceId: WS as never,
+      database: { countedLimits: { count: async () => [{ count: 1 }] } as never },
     },
     proveCredential,
   }
@@ -151,6 +157,23 @@ describe('GET /live/where', () => {
       hosted,
     )
     expect(bearer.status).toBe(200)
+  })
+
+  it('a pairing machine with an open pair code gets a token for /machine only', async () => {
+    const pair = (code: string, use: string) =>
+      answerLiveWhere(
+        request(`&use=${use}`, { [MACHINE_PROOF_HEADER]: machinePairProofHeader(MACHINE, code) }),
+        composition(),
+        hosted,
+      )
+    const ok = await pair('open-code', 'machine')
+    expect(ok.status).toBe(200)
+    expect(readConnectToken(KEYS, (await ok.json()).token, NOW)).toMatchObject({
+      principal: { kind: 'pairing', id: MACHINE },
+      use: 'machine',
+    })
+    expect((await pair('open-code', 'daemon')).status).toBe(404)
+    expect((await pair('closed-code', 'machine')).status).toBe(404)
   })
 
   it('a caller that proves nothing gets what an unknown workspace answers', async () => {

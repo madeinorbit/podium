@@ -34,6 +34,7 @@ import {
 } from '@podium/protocol'
 import type { Hono } from 'hono'
 import { WORKSPACE_NOT_FOUND } from '../identity/member-of-request'
+import { countPairingAttempt } from '../pairing-admission'
 import { isSecureRequest } from '../request-scheme'
 import type { ServerMode } from '../server-mode'
 import type { DataComposition } from '../workspace-composition'
@@ -59,6 +60,11 @@ export type DirectoryComposition = Pick<DataComposition, 'id' | 'memberOfRequest
   readonly store: {
     readonly liveHolder: Pick<DataComposition['store']['liveHolder'], 'read'>
     readonly machines: Pick<DataComposition['store']['machines'], 'proveCredential'>
+    readonly machinePairingCodes: Pick<DataComposition['store']['machinePairingCodes'], 'peek'>
+    readonly workspaceId: DataComposition['store']['workspaceId']
+    readonly database: {
+      readonly countedLimits: Pick<DataComposition['store']['database']['countedLimits'], 'count'>
+    }
   }
 }
 
@@ -96,6 +102,12 @@ async function principalOf(
       machineId = asMachineId(proof.machineId)
     } catch {
       return undefined
+    }
+    if (proof.kind === 'pair') {
+      // Counted against the workspace's pairing budget, as the socket hello's peek is; not spent.
+      if (!(await countPairingAttempt(composition.store, now))) return undefined
+      const open = await composition.store.machinePairingCodes.peek(proof.pairCode, now)
+      return open === undefined ? undefined : { kind: 'pairing', id: proof.machineId }
     }
     if (proof.kind === 'token') {
       const proven = await composition.store.machines.proveCredential(machineId, {
@@ -154,7 +166,8 @@ export async function answerLiveWhere(
       400,
     )
   const principal = await principalOf(request, composition, now)
-  if (principal === undefined) return notFound()
+  if (principal === undefined || (principal.kind === 'pairing' && use !== 'machine'))
+    return notFound()
   if (deps.keys === undefined)
     return json(
       {

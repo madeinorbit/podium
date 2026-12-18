@@ -64,8 +64,12 @@ export function generateConnectKey(): string {
 }
 
 /** Who asked the directory. */
+/**
+ * Who a token was handed to. `pairing`: a machine that showed an open pair code (its id is the
+ * machine id it named, not yet proven); its token is good for `/machine` only.
+ */
 export interface ConnectPrincipal {
-  readonly kind: 'member' | 'machine'
+  readonly kind: 'member' | 'machine' | 'pairing'
   readonly id: string
 }
 
@@ -154,7 +158,7 @@ export function readConnectToken(
   if (
     typeof w !== 'string' ||
     typeof s !== 'string' ||
-    (k !== 'member' && k !== 'machine') ||
+    (k !== 'member' && k !== 'machine' && k !== 'pairing') ||
     typeof p !== 'string' ||
     typeof u !== 'string' ||
     !(LIVE_USES as readonly string[]).includes(u) ||
@@ -254,7 +258,8 @@ export function createConnectGate(options: ConnectGateOptions): ConnectGate {
       if (typeof claims === 'string') return refuse(claims)
       if (claims.slot !== options.slot) return refuse('slot')
       if (claims.workspaceId !== dialWorkspace(request, options.edition)) return refuse('workspace')
-      if (claims.use !== use) return refuse('use')
+      if (claims.use !== use || (claims.principal.kind === 'pairing' && use !== 'machine'))
+        return refuse('use')
       return undefined
     },
   }

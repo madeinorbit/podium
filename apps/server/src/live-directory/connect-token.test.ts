@@ -54,6 +54,25 @@ describe('mint and read', () => {
   })
 })
 
+describe('a pairing token', () => {
+  it('opens /machine only', () => {
+    const gate = createConnectGate({ keys: KEYS, slot: 'm1', mode: 'required', edition: 'hosted' })
+    const dial = (path: string, use: 'machine' | 'daemon') => {
+      const { token } = mintConnectToken(
+        KEYS,
+        { ...CLAIMS, principal: { kind: 'pairing', id: 'machine-1' }, use },
+        Date.now(),
+      )
+      return gate.check(
+        new Request(`https://podium.example${path}?workspace=${CLAIMS.workspaceId}&t=${token}`),
+        path,
+      )
+    }
+    expect(dial('/machine', 'machine')).toBeUndefined()
+    expect(dial('/daemon', 'daemon')?.status).toBe(401)
+  })
+})
+
 describe('the live paths', () => {
   it('names the use of each path; a desktop view needs no token', () => {
     expect(useOfLivePath('/client')).toBe('client')

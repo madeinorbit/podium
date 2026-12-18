@@ -24,6 +24,7 @@
  * exactly what an unknown workspace answers: `404 workspace_not_found`.
  */
 import { z } from 'zod'
+import { machineHelloTranscript } from './handshake/envelope'
 import {
   SERVICE_RESTART_CLOSE,
   SIGN_IN_ENDED_CLOSE,
@@ -82,31 +83,48 @@ export type LiveWhereAnswer = z.infer<typeof LiveWhereAnswer>
 
 /**
  * THE DAEMON'S CREDENTIAL ON THE DIRECTORY (a GET has no socket handshake to prove a key in).
- * One header, one of two forms:
+ * One header, one of three forms:
  *
  *     Podium-Machine-Proof: key <machineId> <issuedAtMs> <signature>
  *     Podium-Machine-Proof: token <machineId> <token>
+ *     Podium-Machine-Proof: pair <machineId> <pairCode>
  *
  * `key`: the machine's enrolled key signs {@link liveWhereTranscript} of the request's own
  * workspace selector (the exact `?workspace=` value or `Podium-Workspace(-Id)` header it sends;
  * empty on a self-hosted server where it sends none) at `issuedAtMs`, within
  * {@link MACHINE_PROOF_SKEW_MS} of the server's clock. `token`: a machine still on a bearer
- * credential sends it. The proof only buys a connect token; the socket's own hello still proves
- * the key in full.
+ * credential sends it. `pair`: a machine that is pairing sends its one-use pair code; the
+ * directory checks the code is open without spending it, and its token is good for `use=machine`
+ * only. The proof only buys a connect token; the socket's own hello still proves the key in full,
+ * or spends the pair code.
  */
 export const MACHINE_PROOF_HEADER = 'Podium-Machine-Proof'
 
 /** How far a `key` proof's time may lie from the server's clock, either way. */
 export const MACHINE_PROOF_SKEW_MS = 120_000
 
-/** What a machine key signs for the directory. */
+/**
+ * What a machine key signs for the directory: the socket hello's transcript with a domain marker
+ * in its installation slot (POD-9107: the supervisor signs hello transcripts only, so an old
+ * supervisor beside a new daemon can sign it). A socket hello carries the real installation id
+ * and a server-minted nonce and connection id, so neither proof replays as the other. An empty
+ * selector is signed as `-` (a challenge's connection id is never empty).
+ */
 export function liveWhereTranscript(input: {
   readonly machineId: string
   readonly selector: string
   readonly issuedAtMs: number
 }): string {
-  return JSON.stringify(['live-where-v1', input.machineId, input.selector, input.issuedAtMs])
+  return machineHelloTranscript({
+    machineId: input.machineId,
+    installationId: LIVE_WHERE_PROOF_DOMAIN,
+    connectionId: input.selector === '' ? '-' : input.selector,
+    nonce: String(input.issuedAtMs),
+  })
 }
+
+/** The installation slot of {@link liveWhereTranscript}: never a real installation id. */
+export const LIVE_WHERE_PROOF_DOMAIN = 'live-where-v1'
 
 /** The header value of a `key` proof. */
 export function machineKeyProofHeader(input: {
@@ -122,6 +140,11 @@ export function machineTokenProofHeader(machineId: string, token: string): strin
   return `token ${machineId} ${token}`
 }
 
+/** The header value of a `pair` proof. */
+export function machinePairProofHeader(machineId: string, pairCode: string): string {
+  return `pair ${machineId} ${pairCode}`
+}
+
 /** A parsed {@link MACHINE_PROOF_HEADER}, or undefined when it is malformed. */
 export type MachineProof =
   | {
@@ -131,6 +154,7 @@ export type MachineProof =
       readonly signature: string
     }
   | { readonly kind: 'token'; readonly machineId: string; readonly token: string }
+  | { readonly kind: 'pair'; readonly machineId: string; readonly pairCode: string }
 
 export function parseMachineProof(value: string | null): MachineProof | undefined {
   if (value === null || value.length > 4096) return undefined
@@ -145,11 +169,19 @@ export function parseMachineProof(value: string | null): MachineProof | undefine
     return { kind, machineId, issuedAtMs, signature }
   }
   if (kind === 'token' && parts.length === 3) return { kind, machineId, token: parts[2] as string }
+  if (kind === 'pair' && parts.length === 3)
+    return { kind, machineId, pairCode: parts[2] as string }
   return undefined
 }
 
-/** The refusal of a dial without a valid connect token: `401`, before any workspace load. */
+/**
+ * The refusal of a dial without a valid connect token: HTTP `401` before the upgrade, before any
+ * workspace load. A browser sees only a failure before open.
+ */
 export const CONNECT_TOKEN_INVALID = 'connect_token_invalid'
+
+/** The `503` body `{error}` of a dial whose workspace's holder does not answer (section 6). */
+export const WORKSPACE_HOLDER_UNREACHABLE = 'workspace_holder_unreachable'
 
 /**
  * THE LIVE PATHS a machine process answers, as the front passes them on after it stripped
