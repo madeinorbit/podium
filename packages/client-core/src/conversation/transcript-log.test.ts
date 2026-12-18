@@ -413,6 +413,49 @@ describe('transcript lifecycle boundaries', () => {
     controller.dispose()
   })
 
+  it('reads immediately and follows before graph work even when storage stalls', async () => {
+    const io = source()
+    const disk = deferred<{ items: TranscriptItem[]; savedAt: number }>()
+    const followsAtChange: number[][] = []
+    const controller = createTranscriptLog({
+      sessionId: asSessionId('s1'),
+      source: io.port,
+      cache: { ...fakeTranscriptCache(), load: () => disk.promise },
+      onChange: () => followsAtChange.push([...io.follows]),
+    })
+    const starting = controller.start()
+    expect(io.reads).toHaveLength(1)
+    const fresh = stored('fresh', 7)
+    io.pending[0]?.resolve({ items: [fresh], hasMore: false, rev: 7 })
+    await starting
+    expect(controller.storedSettled).toBe(false)
+    expect(followsAtChange).toEqual([[7]])
+    disk.resolve({ items: [stored('old', 1)], savedAt: 42 })
+    await storedReadSettled()
+    expect(controller.items).toEqual([fresh])
+    controller.dispose()
+  })
+
+  it('waits for pending storage when the network fails first', async () => {
+    const io = source()
+    const disk = deferred<{ items: TranscriptItem[]; savedAt: number }>()
+    const controller = createTranscriptLog({
+      sessionId: asSessionId('s1'),
+      source: io.port,
+      cache: { ...fakeTranscriptCache(), load: () => disk.promise },
+    })
+    const starting = controller.start()
+    io.pending[0]?.reject(new Error('offline'))
+    await storedReadSettled()
+    expect(controller.initialLoaded).toBe(false)
+    const saved = stored('saved', 1)
+    disk.resolve({ items: [saved], savedAt: 42 })
+    await starting
+    expect(controller).toMatchObject({ items: [saved], freshness: 'saved', offlineAsOf: 42 })
+    expect(io.follows).toEqual([])
+    controller.dispose()
+  })
+
   it('keeps a cached window and marks it saved when the read fails', async () => {
     const io = source()
     const controller = createTranscriptLog({

@@ -44,8 +44,7 @@ export interface TranscriptLogOptions extends TranscriptSourceOptions {
   collapseMachineContext?: boolean
 }
 
-/** How long start() waits for the device's stored page before reading the network
- *  anyway. The read is usually done long before; a slow disk must not hold the chat. */
+/** How long to defer a placeholder or offline result while waiting for saved items. */
 export const STORED_TRANSCRIPT_WAIT_MS = 300
 
 export class TranscriptLog {
@@ -141,8 +140,7 @@ export class TranscriptLog {
     this.trackEchoes = options.questions?.includes('userEcho') ?? true
     this.trackRecordedTime = options.questions?.includes('latestRecordedAt') ?? true
 
-    // Read the stored page at once, so it is usually painted before start()
-    // and always before any network reply (start() waits for it, briefly).
+    // Race the network. A saved page can paint first, but never replaces a server page.
     const cache = options.cache
     if (cache) {
       this.releaseStored = cache.hold?.(options.sessionId)
@@ -154,8 +152,6 @@ export class TranscriptLog {
           () => {},
         )
         .finally(() => this.markStoredSettled())
-      // A stalled store gets the same brief wait the first read gives it; past
-      // that the host may show its loading placeholder.
       const stall = setTimeout(() => this.markStoredSettled(), STORED_TRANSCRIPT_WAIT_MS)
       void this.storedRead.finally(() => clearTimeout(stall))
     }
@@ -313,17 +309,16 @@ export class TranscriptLog {
       })
     }
     const generation = this.generation
-    if (this.storedRead) {
-      await this.awaitStored()
-      if (this.disposed || !this.started || generation !== this.generation) return
-    }
-    // The device's saved items are on screen already; the newest page replaces them, and the
-    // follow starts at its rev (POD-9057).
     const serial = ++this.readSerial
     try {
       await this.readNewest({}, serial)
     } catch {
       if (!this.accepts(generation, serial)) return
+      // Only a failed read needs to wait for the offline fallback.
+      if (!this.storedSettled) {
+        await this.awaitStored()
+        if (!this.accepts(generation, serial)) return
+      }
       const fallback = this.stored
       this.patch({
         ...(this.orderedItems.length === 0 && fallback ? { items: fallback.items } : {}),
@@ -390,6 +385,10 @@ export class TranscriptLog {
         limit: this.initialLimit,
       })
       if (!this.accepts(generation, serial)) return false
+      // Send the page revision before indexing items and notifying the graph.
+      // Socket replies run in a later task, after this synchronous page install.
+      this.heldRev = read.rev ?? 0
+      this.startFollow()
       const page: TranscriptPage = { ...read, items: read.items.map(keyedTranscriptItem) }
       const boundary = this.options.retainFrom?.()
       const retainsBoundary =
@@ -425,10 +424,6 @@ export class TranscriptLog {
         this.patch({ items, ...status, ...bounded.paging })
         if (items.length > 0 || page.reset) this.writeCache({ replace: page.reset === true })
       }
-      // The page is complete up to its rev: the follow starts there (POD-9057). What was stored
-      // while the page was read, or changed since, arrives as the follow's catch-up.
-      this.heldRev = page.rev ?? 0
-      this.startFollow()
       return true
     } catch (error) {
       if (this.accepts(generation, serial) && this.orderedItems.length > 0) {
