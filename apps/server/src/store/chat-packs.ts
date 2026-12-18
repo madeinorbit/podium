@@ -71,9 +71,9 @@ const packStateRow = prepared((db, t) => {
     .limit(1)
   return db
     .select({
-      rows: sql<number | string>`count(*)`,
-      bytes: sql<number | string | null>`sum(${c.bodyBytes})`,
-      newest: sql<number | string | null>`(${newest})`,
+      rows: sql<number | string>`count(*)`.as('rows'),
+      bytes: sql<number | string | null>`sum(${c.bodyBytes})`.as('bytes'),
+      newest: sql<number | string | null>`(${newest})`.as('newest'),
     })
     .from(c)
     .where(inWorkspace(c, session))
@@ -103,8 +103,8 @@ const rangeRows = prepared((db, t) => {
   const c = t.chatItems
   return db
     .select({
-      rows: sql<number | string>`count(*)`,
-      maxRev: sql<number | string | null>`max(${c.rev})`,
+      rows: sql<number | string>`count(*)`.as('rows'),
+      maxRev: sql<number | string | null>`max(${c.rev})`.as('max_rev'),
     })
     .from(c)
     .where(
