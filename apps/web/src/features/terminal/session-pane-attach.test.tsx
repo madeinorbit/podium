@@ -213,6 +213,12 @@ it.each([
     expect(mounted.getByTestId('attach-chat-header').textContent).toBe(
       `${offline.title}|Offline host`,
     )
+    console.info('PANEDEBUG', JSON.stringify({
+      strict,
+      w19: mounted.container.textContent?.includes('w19'),
+      text: mounted.container.textContent,
+      ids: [...mounted.container.querySelectorAll('[data-testid]')].map((n) => n.getAttribute('data-testid')),
+    }))
     expect(mounted.container.querySelector('[data-testid="lifecycle-resume"]')).not.toBeNull()
   })
   expect(pools.some((pool) => pool !== null)).toBe(true)

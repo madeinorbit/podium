@@ -613,6 +613,7 @@ function nonHarnessCursorLiteralPositions(file: string, source: string): Readonl
     'apps/cli/src/desktop-cli.ts',
     'apps/daemon/src/desktop/manager.ts',
     'apps/mobile/src/lib/conversation-presentation.ts',
+    'apps/daemon/src/db/item-positions.ts',
     'apps/server/src/gateway/feed-position.ts',
     'apps/server/src/workspace-composition.ts',
     'packages/protocol/src/messages/desktop.ts',

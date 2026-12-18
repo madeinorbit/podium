@@ -573,6 +573,10 @@ export type RelationGetters<E extends EntityName> = {
 /** The one shared issue record. Worklist presentation belongs to WorklistIssue. */
 export class IssueModel extends EntityModel {
   readonly readObservation = new ReadObservation()
+  /** The pool holds the issue's record (without asking for an absent one). */
+  @lazy get exists(): boolean {
+    return here(this.row) !== undefined
+  }
   // side-state: declaration: a fixed table, never written after module initialization
   static override readonly answers: ReadonlySet<string> = new Set([
     'description',

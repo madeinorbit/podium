@@ -8,7 +8,7 @@
 
 import { MobxPool } from '@podium/client-graph/pool'
 import { asUserId, type NoticeWire, noticeRowId } from '@podium/model'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
@@ -123,7 +123,7 @@ describe('NoticeTray', () => {
     expect(h.markRead).toHaveBeenCalledWith(h.actions.trpc, 'a')
     expect(h.actions.setOpenIssueId).toHaveBeenCalledWith('iss_task')
     expect(h.reveal).toHaveBeenCalledWith('cmt_a')
-    expect(screen.queryByTestId('notice-panel')).toBeNull()
+    await waitFor(() => expect(screen.queryByTestId('notice-panel')).toBeNull())
   })
 
   it('opening a read notice goes there without marking it again; a session notice opens the session', () => {

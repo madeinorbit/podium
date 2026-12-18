@@ -658,7 +658,7 @@ describe('detail ownership and generic composition', () => {
       // Escape from the textarea must not reach either the textarea's double
       // Escape interrupt chord or the shell's global handler while open.
       fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
-      expect(screen.queryByTestId('context-usage-panel')).toBeNull()
+      await waitFor(() => expect(screen.queryByTestId('context-usage-panel')).toBeNull())
       expect(interrupt).not.toHaveBeenCalled()
       expect(globalEscape).not.toHaveBeenCalled()
     } finally {

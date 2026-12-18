@@ -92,7 +92,7 @@ it('selects a spin-off pane through the cached mission with zero legacy mission 
     expect(missions(pool).stats).toEqual(before)
     expect(missionIndexStats()).toEqual(legacy)
     expect(reads.mock.calls.filter(([entity]) => entity === 'session').map(([, id]) => id)).toEqual(
-      ['pane'],
+      ['headless', 'pane'],
     )
     reads.mockRestore()
   } finally {

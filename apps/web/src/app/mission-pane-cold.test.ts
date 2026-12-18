@@ -53,6 +53,20 @@ it.each([
     ).toBeLessThanOrEqual(4)
     if (pane === LOADING) throw new Error('Cold mission did not settle')
     expect(pane.reader.issue(pane.rootId)).toMatchObject({ id: input.selectedIssueId })
+    console.info('MISSIONDEBUG', JSON.stringify({
+      scale,
+      rootId: pane.rootId,
+      ready: pane.ready,
+      rowsReady: pane.rowsReady,
+      rows: pane.rows.length,
+      members: pane.deck.members instanceof Set ? pane.deck.members.size : String(pane.deck.members),
+      topo: pane.deck.topology === LOADING ? 'LOADING' : {
+        scope: pane.deck.topology.scope.size,
+        children: pane.deck.topology.children.get(pane.rootId)?.length,
+      },
+      fullReady: pane.full.ready,
+      rowIds: (() => { try { const r = pane.full.rowIds; return Array.isArray(r) ? r.length : String(r) } catch (e) { return String(e) } })(),
+    }))
     expect(pane.rows.length).toBeGreaterThan(0)
   } finally {
     screen.close()

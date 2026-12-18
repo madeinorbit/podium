@@ -731,7 +731,11 @@ export class MissionDeckIssueModel implements FlightDeckRow {
     return this.canonical.ownDisplayRef
   }
   /** What the status glyph reads. */
-  @lazy({ equals: compareShallow }) private get ownStatus(): {
+  @lazy({
+    equals: (a, b) =>
+      a === b || (!!a && !!b && a.stage === b.stage && a.closedReason === b.closedReason),
+  })
+  private get ownStatus(): {
     stage: IssueNavigationModel['stage']
     closedReason: IssueNavigationModel['closedReason']
   } {

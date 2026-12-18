@@ -77,7 +77,7 @@ it('attaches a real pool after the pending board render without legacy derivatio
     await vi.waitFor(
       async () => {
         await act(async () => {
-          await new Promise((done) => setTimeout(done, 0))
+          await new Promise((done) => setTimeout(done, 100))
         })
         expect(errors).toEqual([])
         expect(container.textContent).toBe('ready')

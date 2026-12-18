@@ -304,6 +304,13 @@ describe('rendered mission pane parity', () => {
           { timeout: 10_000 },
         )
         const root = missionView(pool).issue(state.selectedIssueId)
+        console.info('FLIGHTDEBUG', JSON.stringify({
+          selected: state.selectedIssueId,
+          rootId: root && typeof root !== 'symbol' ? root.id : root,
+          displayRef: root && typeof root !== 'symbol' ? root.displayRef : root,
+          scroller: current.container.querySelector('[data-testid="flight-deck-scroller"]')?.className,
+          header: current.container.querySelector('.deck-header')?.textContent?.slice(0, 100),
+        }))
         expect(
           root && typeof root !== 'symbol'
             ? current.container.querySelector('.deck-header')?.textContent
