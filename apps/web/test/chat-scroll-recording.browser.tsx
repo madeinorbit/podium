@@ -634,6 +634,9 @@ function installChat() {
           landed: number | null
           shift: number
           reference: string | null
+          moves: number[]
+          netShift: number
+          previewStillShown: number
         }
       > = {}
       const rowBox = (key: string) => {
@@ -664,18 +667,34 @@ function installChat() {
         // The live preview block's own height (the seed row is a separate row).
         const previewBlock = feedScroller()?.querySelector<HTMLElement>('[data-turn-preview]')
         const entry = {
-          preview: previewBlock?.getBoundingClientRect().height ?? rowBox(key)?.height ?? null,
+          preview: previewBlock?.getBoundingClientRect().height ?? null,
           landed: null as number | null,
           shift: 0,
           reference,
+          // POD-9025: the reference row's per-frame moves over ~30 frames, past
+          // the preview's retirement, and its net move. A hand-over that swaps
+          // rows in one frame moves it once by (landed − preview); a frame that
+          // shows both the landed row and the preview moves it there and back.
+          moves: [] as number[],
+          netShift: 0,
+          previewStillShown: 0,
         }
         handovers[key] = entry
-        let last = reference ? rowBox(reference)?.top : undefined
-        for (let n = 0; n < 8; n += 1) {
+        const first = reference ? rowBox(reference)?.top : undefined
+        let last = first
+        for (let n = 0; n < 30; n += 1) {
           await nextFrame()
           const top = reference ? rowBox(reference)?.top : undefined
-          if (top !== undefined && last !== undefined)
-            entry.shift = Math.max(entry.shift, Math.abs(top - last))
+          if (top !== undefined && last !== undefined) {
+            const move = Math.round((top - last) * 100) / 100
+            entry.shift = Math.max(entry.shift, Math.abs(move))
+            if (move !== 0) entry.moves.push(move)
+          }
+          if (top !== undefined && first !== undefined)
+            entry.netShift = Math.round((top - first) * 100) / 100
+          // Frames in which the landed row and the preview block are both shown.
+          if (rowBox(key) && feedScroller()?.querySelector('[data-turn-preview]'))
+            entry.previewStillShown += 1
           last = top
         }
         entry.landed = rowBox(key)?.height ?? null
