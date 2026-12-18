@@ -12652,23 +12652,43 @@
     },
     {
       "file": "packages/client-core/src/socket-transport/socket-hub.ts",
-      "holder": "SocketHub/dial/callback",
+      "holder": "SocketHub/open/callback",
       "rule": "loop:for-of",
-      "tokens": "f0b29faba06e986566254356fb97b645018dcde078a38de98dee2e4e20c33db6",
+      "tokens": "04497325e7416cf003445edb017e626ad1f2d0315762c022be42006a41be3cdd",
       "gate": [
-        "exit:then:139292d78f3fd4e6627f64187e084e9925d2926de79b4acf93130fa016b66e95",
-        "exit:then:61ce0f2442148be42ab662264613a22b0ace8ab8cc42864d851455ecdf5bbbeb"
+        "exit:then:d377265dc0ccb420b2a9f303464886bf21e7f033b4c4bd8efb4abff4e5a42907"
       ],
       "origin": [
-        "6d9644ef923d33bb8b10f39448dd1ab7fc0f979cb83ac5b4953e36f2f5752f83"
+        "8dc6ec70f181d224f933304b0d4e8bfd63539185d89fac281d56ead1db26321e",
+        "a7722124033c5bf3e158acc504ac0a660c2668c0917b81373dc085cae9d3c454"
       ],
-      "fingerprint": "ee63a79c8e81eae1736dc77875e3869443aa7516b452bc8aa754786725238f62",
+      "fingerprint": "08ccd6a7ebe3a516562d534394ffa3bf909eeee52444605068617c8e3d91f0bf",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of SocketHub/connect/callback",
+      "trigger": "Invocation of SocketHub/open/callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/socket-transport/socket-hub.ts",
+      "holder": "SocketHub/open/callback",
+      "rule": "enumerate:keys",
+      "tokens": "49e9275b50bdbf44186e6a5fa8ca93c0d08cc9b84857bb42bd1263a44e3c13df",
+      "gate": [
+        "exit:then:d377265dc0ccb420b2a9f303464886bf21e7f033b4c4bd8efb4abff4e5a42907"
+      ],
+      "origin": [
+        "a7722124033c5bf3e158acc504ac0a660c2668c0917b81373dc085cae9d3c454"
+      ],
+      "fingerprint": "a8c577cdd1bc7ad7cd9dac4b7844aa5ae6cf175f2d18864f0b01b185d5bafaba",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of SocketHub/open/callback",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "enumerate:keys carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
