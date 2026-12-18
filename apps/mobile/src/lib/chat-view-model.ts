@@ -90,6 +90,10 @@ export class MobileChatViewModel {
   @lazy get offlineAsOf() {
     return this.service.transcript.offlineAsOf
   }
+  /** The live link has been down a while (POD-9057): the chat is behind since then. */
+  @lazy get behindSince() {
+    return this.service.transcript.behindSince
+  }
   @lazy get presentation() {
     return this.service.presentation
   }

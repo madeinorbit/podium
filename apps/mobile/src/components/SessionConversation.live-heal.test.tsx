@@ -260,7 +260,9 @@ describe('phone transcript over a live stream that went quiet', () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1)
       })
-      expect(behind()).not.toBeNull()
+      expect(screen.queryByTestId('composer-caption')?.textContent ?? 'no caption').toMatch(
+        /^Behind since /,
+      )
       // The link is back: still behind until the follow has caught up, and no read.
       act(() => io.emit('connectionHealth', { status: 'ok' }))
       await act(async () => {
