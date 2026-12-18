@@ -3,7 +3,12 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { matchUpdateFailureToken, UpdateTarget } from '@podium/protocol'
+import {
+  DAEMON_WIRE_VERSION,
+  MIN_DAEMON_WIRE_VERSION,
+  matchUpdateFailureToken,
+  UpdateTarget,
+} from '@podium/protocol'
 import type {
   ReleaseBuildTimingDeps,
   ReleaseBuildTimingRecord,
@@ -948,7 +953,10 @@ describe('buildDevBundle', () => {
       schemaMigrations: ['20260715135845_baseline'],
     })
     expect(target.schema).toEqual({ migrations: ['20260715135845_baseline'] })
-    expect(target.daemonWire).toEqual({ min: 1, max: 3 })
+    expect(target.daemonWire).toEqual({
+      min: MIN_DAEMON_WIRE_VERSION,
+      max: DAEMON_WIRE_VERSION,
+    })
     // `feed`, like edge and stable: the manifest this publisher writes is
     // read by the same resolver, with the same parser (spec §1, §6 step 3).
     expect(target.artifacts.headless).toEqual({

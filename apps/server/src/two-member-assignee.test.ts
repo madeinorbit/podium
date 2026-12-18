@@ -222,7 +222,9 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
   it('saving reassignment notices uses no more statements than sending them after commit', async () => {
     const reg = f.handle.registry
     const store = reg.sessionStore
-    await quietBackgroundWork(reg)
+    // Keep the local refresh: a later test runs `issues.stop`, an effect
+    // record whose runner is woken by this feed.
+    await quietBackgroundWork(reg, { keepLocalRefresh: true })
     const deps = reg.issues.reports.store.deps
     const hook = deps.onIssueReassigned
     if (!hook) throw new Error('the reassignment notice hook is not composed')

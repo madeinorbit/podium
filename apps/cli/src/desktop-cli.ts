@@ -86,14 +86,21 @@ const ACTING = new Set<Command>([
 ])
 
 const FLAGS = flagTable(declareFlags({ known: [], booleans: ['json', 'help', 'screenshot'] }), {
+  status: {},
+  start: {},
+  stop: {},
+  screenshot: {},
   click: { known: ['button', 'modifiers'] },
   'double-click': { known: ['modifiers'] },
   'triple-click': { known: ['modifiers'] },
   'right-click': { known: ['modifiers'] },
   'middle-click': { known: ['modifiers'] },
+  move: {},
   drag: { known: ['button'] },
+  type: {},
   key: { known: ['repeat'] },
   scroll: { known: ['amount'] },
+  cursor: {},
 })
 
 /** How long `--screenshot` waits for the screen to settle after an action. */
