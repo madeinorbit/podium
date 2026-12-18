@@ -6,9 +6,9 @@
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --dry-run
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=all --runs=1,2
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=all --run=1
- *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=f1-good --run=2
+ *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --group=f1-good-on --run=2
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --report
- *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --probe
+ *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --probe[=web|phone]
  *   bun --conditions=@podium/source scripts/conversation-latency/run.ts --cleanup
  *
  * Options: [--root=~/server-data-bench/conversation-latency] [--samples=100]
@@ -22,9 +22,9 @@
  * link; a fake daemon (`fake-daemon.ts`) in this process is the machine. Clock points are marks
  * and a post-paint frame check installed by this script (`page-probe.ts`), not by app code.
  *
- * GROUPS are units of one VM lease each (see `GROUPS`); `--group=all` runs every group of the
- * engine in turn. Results go to `<root>/results/<group>.run<n>.json`; `--report` writes
- * `<root>/report.md` from every result there.
+ * GROUPS are units of one VM lease each (see `GROUPS`); `--group=all` runs every group in
+ * turn. Results go to `<root>/results/<group>.run<n>.json`; `--report` writes
+ * `<root>/report-tables.md` from every result there.
  *
  * Never run it on the operator's host: on an agent VM, through remote-lane.
  */
@@ -89,15 +89,26 @@ const cellId = (c: Omit<Cell, 'id'>) =>
 const cell = (c: Omit<Cell, 'id'>): Cell => ({ ...c, id: cellId(c) })
 const SIZES = [2000, 20_000, 100_000] as const
 
-function f1Cells(engine: Engine, link: Link): Cell[] {
+function f1Cells(engine: Engine, link: Link, machine: 'on' | 'off'): Cell[] {
   const out: Cell[] = []
-  for (const machine of ['off', 'on'] as const)
-    for (const size of SIZES) {
-      if (link === 'good')
-        out.push(cell({ flow: 'F1-seen', surface: 'web', size, machine, link, engine }))
-      out.push(cell({ flow: 'F1-unseen', surface: 'web', size, machine, link, engine }))
-    }
+  for (const size of SIZES) {
+    if (link === 'good')
+      out.push(cell({ flow: 'F1-seen', surface: 'web', size, machine, link, engine }))
+    out.push(cell({ flow: 'F1-unseen', surface: 'web', size, machine, link, engine }))
+  }
   return out
+}
+
+/** The F1 groups of one engine: one VM lease each, so each stays well under the lane's limit. */
+function f1Groups(engine: Engine): Group[] {
+  const prefix = engine === 'pg' ? 'pg-' : ''
+  return (['good', 'poor'] as const).flatMap((link) =>
+    (['off', 'on'] as const).map((machine) => ({
+      name: `${prefix}f1-${link}-${machine}`,
+      engine,
+      cells: f1Cells(engine, link, machine),
+    })),
+  )
 }
 
 interface Group {
@@ -108,8 +119,7 @@ interface Group {
 
 /** One VM lease each. */
 export const GROUPS: readonly Group[] = [
-  { name: 'f1-good', engine: 'sqlite', cells: f1Cells('sqlite', 'good') },
-  { name: 'f1-poor', engine: 'sqlite', cells: f1Cells('sqlite', 'poor') },
+  ...f1Groups('sqlite'),
   {
     name: 'live',
     engine: 'sqlite',
@@ -126,8 +136,7 @@ export const GROUPS: readonly Group[] = [
       cell({ flow, surface: 'phone', size: 20_000, machine: 'on', link: 'good', engine: 'sqlite' }),
     ),
   },
-  { name: 'pg-f1-good', engine: 'pg', cells: f1Cells('pg', 'good') },
-  { name: 'pg-f1-poor', engine: 'pg', cells: f1Cells('pg', 'poor') },
+  ...f1Groups('pg'),
 ]
 
 // ---------------------------------------------------------------------------------------------
@@ -516,6 +525,7 @@ async function newClient(
     },
   ])
   await context.addInitScript(installLatencyProbe)
+  if (surface === 'phone') await context.addInitScript(returningPhone)
   const page = await context.newPage()
   await deferUpdateOffers(page)
   const errors: string[] = []
@@ -605,6 +615,19 @@ async function passGates(page: Page, title: string): Promise<string[]> {
   }
   await target.waitFor({ state: 'visible', timeout: 1000 })
   return passed
+}
+
+/**
+ * A phone that has used this server before finished its one-time agent setup: its answer is
+ * stored on the device (`podium.mobile.agent-setup.v1:<profile>`, AsyncStorage, which is
+ * localStorage on the web build). The fake machine cannot answer the setup's harness checks.
+ */
+function returningPhone(): void {
+  const read = Storage.prototype.getItem
+  Storage.prototype.getItem = function getItem(this: Storage, key: string) {
+    const value = read.call(this, key)
+    return value === null && key.startsWith('podium.mobile.agent-setup.v1:') ? 'completed' : value
+  }
 }
 
 /** The web app's update offer covers the transcript: put it off, as the browser tests do. */
@@ -1296,7 +1319,7 @@ export function report(root: string): string {
 // Probe: learn the screens once, with screenshots
 // ---------------------------------------------------------------------------------------------
 
-async function probe(root: string): Promise<void> {
+async function probe(root: string, surfaces: readonly Surface[]): Promise<void> {
   ensureClients(false)
   const tpl = await template(root, 'sqlite', '2000x3,20000x2')
   const dir = join(root, 'runs', 'probe')
@@ -1351,7 +1374,7 @@ async function probe(root: string): Promise<void> {
     await pause(3000)
     info.daemonReceived = { ...daemon.received }
     info.afterEmit = await countRows({ dir, engine: 'sqlite' }, [live.id])
-    for (const surface of ['web', 'phone'] as const) {
+    for (const surface of surfaces) {
       const page = await (
         await browser.newContext(
           surface === 'phone'
@@ -1369,6 +1392,7 @@ async function probe(root: string): Promise<void> {
         },
       ])
       await page.context().addInitScript(installLatencyProbe)
+      if (surface === 'phone') await page.context().addInitScript(returningPhone)
       await deferUpdateOffers(page)
       const errors: string[] = []
       page.on('pageerror', (e) => errors.push(e.message))
@@ -1446,7 +1470,7 @@ async function probe(root: string): Promise<void> {
       info[surface] = s
       await page.context().close()
     }
-    info.flows = await probeFlows(rig)
+    info.flows = await probeFlows(rig, surfaces)
   } finally {
     daemon.close()
     await browser.close()
@@ -1458,7 +1482,10 @@ async function probe(root: string): Promise<void> {
 }
 
 /** A few samples of every flow on both surfaces, through the measuring code itself. */
-async function probeFlows(rig: Rig): Promise<Record<string, unknown>> {
+async function probeFlows(
+  rig: Rig,
+  surfaces: readonly Surface[],
+): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {}
   const small = sessionsOf(rig.fixture, 2000)
   const big = sessionsOf(rig.fixture, 20_000)
@@ -1490,7 +1517,7 @@ async function probeFlows(rig: Rig): Promise<Record<string, unknown>> {
   const liveSession = small[1]!
   const turns = new LiveTurns(liveSession.tag, liveSession.size)
   let newest = liveSession.newestMarker
-  for (const surface of ['web', 'phone'] as const) {
+  for (const surface of surfaces) {
     await step(`${surface}.F1-2000`, (c) =>
       measureF1(rig, [at('F1-unseen', surface, 2000), at('F1-seen', surface, 2000)], 3, c),
     )
@@ -1537,7 +1564,11 @@ async function main(): Promise<void> {
     rmSync(join(root, 'runs'), { recursive: true, force: true })
     return
   }
-  if (args.probe) return await probe(root)
+  if (args.probe)
+    return await probe(
+      root,
+      args.probe === 'phone' || args.probe === 'web' ? [args.probe] : ['web', 'phone'],
+    )
   if (args.report) {
     const text = report(root)
     writeFileSync(join(root, 'report-tables.md'), text)
