@@ -28,6 +28,7 @@ import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { runStarted } from './test-support/session-run'
 
 const at = (second: number) => `2026-07-18T12:00:${String(second).padStart(2, '0')}.000Z`
 const runtime = (
@@ -64,6 +65,7 @@ async function harness() {
       agentKind: 'codex',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     await route({
       type: 'bind',
       sessionId,

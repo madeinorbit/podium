@@ -214,11 +214,12 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 17 -> 15.
     // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
     // `machine_report_values`, required for safe parked-report replay: 15 -> 16.
-    await expectConstantStatements(title, 16)
+    // The integration branch's row/query merges: 16 -> 15.
+    await expectConstantStatements(title, 15)
   })
 
   it('title pin is armed', async () => {
-    await expectArmed(title, 18, plantPerSession('routeDaemonFrame'))
+    await expectArmed(title, 17, plantPerSession('routeDaemonFrame'))
   })
 
   // POD-8002: the model is a `sessionModel` value report (the mode and the colour take the same
@@ -242,11 +243,12 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   it('sessionModel of one session among many', async () => {
     // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
     // `machine_report_values`: 15 -> 16.
-    await expectConstantStatements(model, 16)
+    // The integration branch's row/query merges: 16 -> 15.
+    await expectConstantStatements(model, 15)
   })
 
   it('sessionModel pin is armed', async () => {
-    await expectArmed(model, 18, plantPerSession('routeDaemonFrame'))
+    await expectArmed(model, 17, plantPerSession('routeDaemonFrame'))
   })
 
   const metrics = pin('hostMetrics', async (f) => await route(f, hostSample()))
