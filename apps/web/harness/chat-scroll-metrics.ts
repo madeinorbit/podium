@@ -206,17 +206,22 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     const shift = dy === null ? 0 : dy + ds
     if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
       const rest = browser - shift
-      // Input the page records after this sample (a long frame delays its
-      // dispatch) may already have scrolled the compositor.
+      // Input the page records after this sample may already have scrolled
+      // the compositor: input up to the next frame, and a finger's next
+      // recorded position, however late a long frame or a coalesced
+      // touchmove records it. The compositor is never ahead of the finger.
       const next = frames[i + 1]?.t ?? b.t
       let ahead = 0
       let y = fingerY
-      for (let n = k; n < inputs.length && inputs[n]!.t <= next; n += 1) {
+      for (let n = k; n < inputs.length; n += 1) {
         const entry = inputs[n]!
+        const touch = y !== null && entry.type === 'touchmove'
+        if (entry.t > next && !touch) break
         if (entry.type === 'wheel' && typeof entry.dy === 'number') ahead += entry.dy
         if (entry.type === 'touchmove' && typeof entry.y === 'number') {
           if (y !== null) ahead += y - entry.y
           y = entry.y
+          if (entry.t > next) break
         }
       }
       const room = Math.abs(budget + ahead) + INPUT_LAG_PX
