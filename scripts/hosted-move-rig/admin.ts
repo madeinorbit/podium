@@ -6,6 +6,7 @@
  *     pair-code                               a machine pairing code
  *     invite <email> <name> <password>        invite a member and accept the invitation as them
  *     login [<email> <password>]              print a sign-in cookie (the first admin without args)
+ *     machines                                the workspace's machines and whether each is online
  *
  * RIG_SERVER (default http://127.0.0.1:18787). Prints JSON on stdout.
  */
@@ -70,6 +71,19 @@ if (import.meta.main) {
       displayName: name,
     })
     console.log(JSON.stringify({ memberId: made.invite.memberId, email }))
+  } else if (command === 'machines') {
+    // biome-ignore lint/suspicious/noExplicitAny: read loosely; the rig prints what it gets
+    const rows = (await (trpc(await login()).machines as any).list.query()) as any[]
+    console.log(
+      JSON.stringify(
+        rows.map((m) => ({
+          id: m.id,
+          name: m.name,
+          online: m.online ?? m.connected,
+          status: m.status,
+        })),
+      ),
+    )
   } else {
     console.error(
       'usage: admin.ts pair-code | invite <email> <name> <password> | login [<email> <password>]',

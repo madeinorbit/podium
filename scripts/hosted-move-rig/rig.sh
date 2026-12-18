@@ -16,6 +16,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 CHECKOUT=$(pwd)
+# A lane checkout is a git worktree: its repository lives elsewhere and is mounted too.
+GITDIR=$(git rev-parse --path-format=absolute --git-common-dir)
 RIG_DIR=${RIG_DIR:-$HOME/move-rig/source}
 NET=move-rig
 IMAGE=podium-move-rig-machine:local
@@ -46,6 +48,7 @@ machine_run() {
   docker run -d -q --name "$name" --hostname "$name" --network "$NET" \
     --user "$(id -u):$(id -g)" \
     -v "$CHECKOUT:$CHECKOUT:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
+    -v "$GITDIR:$GITDIR:ro" \
     -v "$BUN:/usr/local/bin/bun:ro" -e RIG_CHECKOUT="$CHECKOUT" \
     -v "$RIG_DIR/podium-host:/opt/podium-host:ro" \
     -v "$RIG_DIR/$name/state:/state" -v "$RIG_DIR/$name/agent-home:/agent-home" \

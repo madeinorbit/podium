@@ -11,7 +11,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { configPath, saveConfig } from '@podium/runtime/config'
-import { applyMode } from '@podium/runtime/setup'
+import { applyLocalSetupDefault } from '@podium/runtime/setup'
 import { FAKE_CLAUDE_SOURCE } from '../../tests/e2e/delivery/fake-claude'
 
 const role = process.argv[2]
@@ -48,14 +48,15 @@ if (!existsSync(join(work, '.git'))) {
   ])
 }
 
-if (!existsSync(configPath())) {
-  if (role === 'source') applyMode({ mode: 'all-in-one' })
-  else {
-    const serverUrl = process.env.RIG_SERVER_URL
-    const pairCode = process.env.RIG_PAIR_CODE
-    if (!serverUrl || !pairCode) throw new Error('a daemon needs RIG_SERVER_URL and RIG_PAIR_CODE')
-    saveConfig({ mode: 'daemon', serverUrl, pairCode })
-  }
+// The server's own machine enrolls as a local install does (its setup enrollment, approved
+// by the server at its first boot); applied again on every start, it changes nothing once made.
+if (role === 'source') {
+  if (applyLocalSetupDefault() === 'blocked') throw new Error('the source could not be set up')
+} else if (!existsSync(configPath())) {
+  const serverUrl = process.env.RIG_SERVER_URL
+  const pairCode = process.env.RIG_PAIR_CODE
+  if (!serverUrl || !pairCode) throw new Error('a daemon needs RIG_SERVER_URL and RIG_PAIR_CODE')
+  saveConfig({ mode: 'daemon', serverUrl, pairCode })
 }
 
 const cli = join(process.env.RIG_CHECKOUT ?? '/workspace', 'scripts/cli.ts')
