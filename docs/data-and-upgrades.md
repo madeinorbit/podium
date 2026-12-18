@@ -195,6 +195,9 @@ answers "This workspace moved to <address>" until you remove the install. A serv
 stops partway through (a crash, a power cut) finishes or stops the move when it starts
 again, with the same sealed grant.
 
+The steps, the checks before a move, the measured times and what to do afterwards are in the
+runbook, [operations/moving-to-hosted.md](operations/moving-to-hosted.md).
+
 **Moving the server by hand.** Copy the state directory and the key file, and put
 the key file at the path the new machine expects (above). Then delete the old
 copy of the key file. A database that arrives without its key file starts locked,
