@@ -13,6 +13,7 @@
 #   scripts/hosted-move-rig/rig.sh seed         the history, written while the server is stopped (seed.ts)
 #   scripts/hosted-move-rig/rig.sh admin <cmd>  an administrator call (admin.ts)
 #   scripts/hosted-move-rig/rig.sh snapshot|restore <name>   keep or bring back every machine's state
+#   scripts/hosted-move-rig/rig.sh browser <script> [args]    move.ts / check.ts at the server's own screen
 #
 # Environment: RIG_DIR (default ~/move-rig/source); RIG_HOSTED_CA, the hosted side's certificate
 # authority file (the machines trust it for the move); RIG_PASSWORD, the first administrator's
@@ -146,6 +147,23 @@ case "${1:-}" in
     for m in "${MACHINES[@]}"; do docker rm -f "$m" >/dev/null 2>&1 || true; rm -rf "${RIG_DIR:?}/$m"; done
     for m in "${MACHINES[@]}"; do cp -a "$RIG_DIR/snapshots/$name/$m" "$RIG_DIR/$m"; done
     log "restored $name"
+    ;;
+  browser)
+    # A browser at the server's own screen: Chromium in the `source` machine's network namespace,
+    # so the server sees a same-machine visitor on plain HTTP (it refuses sign-in over plain HTTP
+    # from any other computer). Runs move.ts or check.ts; RIG_* variables pass through.
+    shift
+    mkdir -p "$RIG_DIR/runs"
+    deps="$HOME/.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu"
+    envs=()
+    for v in $(compgen -e | grep '^RIG_'); do envs+=(-e "$v"); done
+    docker run --rm --network container:source --user "$(id -u):$(id -g)" \
+      -v "$CHECKOUT:$CHECKOUT:ro" -v "$GITDIR:$GITDIR:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
+      -v "$BUN:/usr/local/bin/bun:ro" -v "$HOME/.cache/ms-playwright:$HOME/.cache/ms-playwright:ro" \
+      -v "$HOME/.cache/podium-chromium-deps:$HOME/.cache/podium-chromium-deps:ro" \
+      -v "$RIG_DIR:$RIG_DIR" -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \
+      -e LD_LIBRARY_PATH="$deps" -e FONTCONFIG_PATH=/etc/fonts -e RIG_PASSWORD="$(password)" "${envs[@]}" \
+      -w "$CHECKOUT" "$IMAGE" bun --conditions=@podium/source "$@"
     ;;
   admin) shift; admin "$@" ;;
   setup)

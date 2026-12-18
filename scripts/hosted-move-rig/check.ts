@@ -122,16 +122,21 @@ function prompts(session: { id: string; machine: string }): string[] {
     .filter((entry) => entry.t === 'submit')
     .map((entry) => String(entry.prompt))
 }
+/** The agent processes on a machine, when this runs beside Docker; `rig.sh` records them too. */
 const agentPids = (machine: string): string => {
-  const out = Bun.spawnSync([
-    'docker',
-    'exec',
-    machine,
-    'sh',
-    '-c',
-    'ps -eo pid,lstart,args | grep "[f]ake-claude"',
-  ])
-  return out.stdout.toString().trim()
+  try {
+    const out = Bun.spawnSync([
+      'docker',
+      'exec',
+      machine,
+      'sh',
+      '-c',
+      'ps -eo pid,lstart,args | grep "[f]ake-claude"',
+    ])
+    return out.stdout.toString().trim()
+  } catch {
+    return 'not visible from here'
+  }
 }
 
 async function browserContext(
