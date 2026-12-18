@@ -12,6 +12,7 @@
 #   scripts/hosted-move-rig/rig.sh setup members|live   the live workspace (setup.ts)
 #   scripts/hosted-move-rig/rig.sh seed         the history, written while the server is stopped (seed.ts)
 #   scripts/hosted-move-rig/rig.sh admin <cmd>  an administrator call (admin.ts)
+#   scripts/hosted-move-rig/rig.sh snapshot|restore <name>   keep or bring back every machine's state
 #
 # Environment: RIG_DIR (default ~/move-rig/source); RIG_HOSTED_CA, the hosted side's certificate
 # authority file (the machines trust it for the move); RIG_PASSWORD, the first administrator's
@@ -129,6 +130,22 @@ case "${1:-}" in
     for name in "${MACHINES[@]}"; do docker rm -f "$name" >/dev/null 2>&1 || true; done
     for name in "${MACHINES[@]}"; do rm -rf "${RIG_DIR:?}/$name"; done
     log "fresh"
+    ;;
+  snapshot)
+    # Keep the machines' state as it is now (after `seed`, before `setup live`), to start each run
+    # of a series from the same workspace without writing the history again.
+    name=${2:?snapshot name}
+    for m in "${MACHINES[@]}"; do docker stop -t 20 "$m" >/dev/null 2>&1 || true; done
+    rm -rf "${RIG_DIR:?}/snapshots/$name"; mkdir -p "$RIG_DIR/snapshots/$name"
+    for m in "${MACHINES[@]}"; do cp -a "$RIG_DIR/$m" "$RIG_DIR/snapshots/$name/$m"; done
+    log "snapshot $name ($(du -sh "$RIG_DIR/snapshots/$name" | cut -f1))"
+    ;;
+  restore)
+    name=${2:?snapshot name}
+    [ -d "$RIG_DIR/snapshots/$name" ] || die "no snapshot $name"
+    for m in "${MACHINES[@]}"; do docker rm -f "$m" >/dev/null 2>&1 || true; rm -rf "${RIG_DIR:?}/$m"; done
+    for m in "${MACHINES[@]}"; do cp -a "$RIG_DIR/snapshots/$name/$m" "$RIG_DIR/$m"; done
+    log "restored $name"
     ;;
   admin) shift; admin "$@" ;;
   setup)
