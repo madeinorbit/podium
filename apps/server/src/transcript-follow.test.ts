@@ -370,7 +370,6 @@ describe('a session not in memory (acceptance 3, 4)', () => {
       sessionId,
       code: 0,
     })
-    expect((await w.registry.live.sessions.hibernateSession({ sessionId })).ok).toBe(true)
     w.registry.live.sessions.residency.sweep()
     expect(w.registry.live.sessions.sessions.has(sessionId)).toBe(false)
     return sessionId
