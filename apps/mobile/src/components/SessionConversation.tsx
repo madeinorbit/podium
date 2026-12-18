@@ -67,6 +67,7 @@ import { PhoneInstallCurrentHarness } from './InstallCurrentHarness'
 import { BootstrapCrossfade, TranscriptSkeleton } from './LaunchPlaceholders'
 import { lifecycleBarStyles, MobileLifecycleTransition } from './MobileLifecycleTransition'
 import { PendingInteractionBand } from './PendingInteractionBand'
+import { LongOutputSession } from './LongOutputView'
 import { PullToRefreshBoundary } from './PullToRefreshBoundary'
 import { type LocalPendingTurn, pendingTurnOf } from './pending-delivery'
 import { SessionActionCard } from './SessionActionCard'
@@ -911,6 +912,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
               refreshing={refreshing}
               onRefresh={onRefresh}
             >
+              <LongOutputSession.Provider value={sessionId}>
               <TranscriptList
                 transcript={transcript}
                 presentation={model.presentation}
@@ -971,6 +973,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
                   )
                 }
               />
+              </LongOutputSession.Provider>
             </PullToRefreshBoundary>
           ) : null}
         </BootstrapCrossfade>

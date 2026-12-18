@@ -4,8 +4,10 @@ import {
   toolEditLines,
   toolVerdict,
 } from '@podium/client-core/values'
+import { useContext } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { color, mono, radius, sans, space } from '../theme/theme'
+import { LongOutputSession, LongOutputView, useBodyFetch } from './LongOutputView'
 
 const PREVIEW_LINES = 6
 const PREVIEW_LINE_CHARACTERS = 160
@@ -27,6 +29,10 @@ export function ToolCallContent({
     ? toolEditLines(edit, preview ? PREVIEW_LINES : Number.POSITIVE_INFINITY)
     : undefined
   const output = result ?? 'No output recorded.'
+  const sessionId = useContext(LongOutputSession)
+  const fetcher = useBodyFetch()
+  const longOutput = item.toolExecution?.output
+  const tail = longOutput?.tail
   return (
     <View style={styles.content}>
       {!preview && edit && result && toolVerdict(result, item.toolEffects) === 'err' ? (
@@ -68,6 +74,15 @@ export function ToolCallContent({
           ))}
           {!preview && diff.omitted > 0 ? `${diff.omitted} more lines were not recorded.` : null}
         </Text>
+      ) : !preview && longOutput?.body && sessionId ? (
+        // A long output: first and last lines, the whole read on demand (POD-9059).
+        <LongOutputView
+          sessionId={sessionId}
+          body={longOutput.body}
+          head={result ?? ''}
+          tail={tail}
+          fetcher={fetcher}
+        />
       ) : (
         <Text
           testID={preview ? 'tool-call-output-preview' : undefined}
@@ -78,7 +93,9 @@ export function ToolCallContent({
         >
           {preview
             ? output.slice(0, PREVIEW_CHARACTERS).split('\n', PREVIEW_LINES).join('\n')
-            : output}
+            : tail
+              ? `${output}\n…\n${tail}`
+              : output}
         </Text>
       )}
     </View>
