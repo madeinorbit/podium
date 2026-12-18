@@ -169,6 +169,10 @@ if (!resumed || !fs.existsSync(transcriptPath)) {
 }
 
 const append = (line) => fs.appendFileSync(transcriptPath, `${line}\n`)
+/** What the agent saw, for the click test's evidence: $HOME/click-agent.log. */
+const trace = (what) =>
+  fs.appendFileSync(path.join(home, 'click-agent.log'), `${new Date().toISOString()} ${what}\n`)
+trace(`boot session=${podiumSessionId} hookPort=${hookPort} cwd=${cwd} resumed=${Boolean(resumed)}`)
 function hook(event, extra) {
   return fetch(`http://127.0.0.1:${hookPort}/hooks/${podiumSessionId}`, {
     method: 'POST',
@@ -181,7 +185,10 @@ function hook(event, extra) {
       ...extra,
     }),
     signal: AbortSignal.timeout(5000),
-  }).catch(() => {})
+  }).then(
+    (response) => trace(`hook ${event} ${response.status}`),
+    (error) => trace(`hook ${event} lost ${error?.message ?? error}`),
+  )
 }
 
 // --- one streaming turn per submitted prompt --------------------------------
@@ -211,6 +218,18 @@ async function runTurns() {
   }
   working = false
 }
+
+// The click test can start a turn without typing: it writes a prompt into
+// $HOME/click-turn, which this agent takes as if it had been submitted.
+const trigger = path.join(home, 'click-turn')
+setInterval(() => {
+  if (!fs.existsSync(trigger)) return
+  const text = fs.readFileSync(trigger, 'utf8').trim() || 'Click test turn'
+  fs.rmSync(trigger, { force: true })
+  trace(`trigger ${JSON.stringify(text)}`)
+  queue.push(text)
+  void runTurns()
+}, 200)
 
 process.stdout.write('\x1b[2J\x1b[H> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
@@ -256,6 +275,7 @@ process.stdin.on('data', (buf) => {
     if (ch === '\r' || ch === '\n') {
       const text = composer.trim()
       composer = ''
+      trace(`submit ${JSON.stringify(text)}`)
       if (text) {
         queue.push(text)
         void runTurns()

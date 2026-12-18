@@ -37,7 +37,7 @@ cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   sleep 1
   for port in 18797 45797 45798; do fuser -k "$port/tcp" 2>/dev/null || true; done
-  cp "$root"/*.log "$repo/.artifacts/chat-scroll-click-test/" 2>/dev/null || true
+  cp "$root"/*.log "$root/agent-home/click-agent.log" "$repo/.artifacts/chat-scroll-click-test/" 2>/dev/null || true
   rm -rf "$root"
 }
 trap cleanup EXIT
@@ -60,4 +60,4 @@ browser_libs="$HOME/.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu"
 webkit_launcher="$HOME/.cache/podium-webkit-deps/run-webkit.sh"
 [ -x "$webkit_launcher" ] && export PODIUM_WEBKIT_EXECUTABLE="${PODIUM_WEBKIT_EXECUTABLE:-$webkit_launcher}"
 if [ -d "$browser_libs" ]; then browser_env=(env LD_LIBRARY_PATH="$browser_libs"); else browser_env=(env -u LD_LIBRARY_PATH); fi
-"${browser_env[@]}" bun "$here/click-test.ts" --origin http://localhost:18797 --cwd "$root/work" --out .artifacts/chat-scroll-click-test "$@"
+"${browser_env[@]}" bun "$here/click-test.ts" --origin http://localhost:18797 --cwd "$root/work" --agent-home "$root/agent-home" --out .artifacts/chat-scroll-click-test "$@"

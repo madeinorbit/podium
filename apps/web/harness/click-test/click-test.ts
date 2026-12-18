@@ -15,7 +15,7 @@
  * row without input, blank rows in view, and the distance from the tail while
  * following.
  */
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   type BrowserContext,
@@ -35,6 +35,8 @@ const origin = option('origin', 'http://localhost:18797')
 const cwd = option('cwd', process.cwd())
 const out = option('out', '.artifacts/chat-scroll-click-test')
 const projects = option('project', 'chromium-desktop,chromium-pixel,webkit-iphone').split(',')
+/** The agent's HOME: a prompt written to click-turn there starts a turn. */
+const agentHome = option('agent-home', '')
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 const PROJECTS: Record<
@@ -217,6 +219,17 @@ const atTail = (page: Page) =>
 const setStep = (page: Page, step: string) =>
   page.evaluate((name) => ((window as any).__click.step = name), step)
 
+/** Whether the agent logged a submit of this text within `ms`. */
+async function agentSaw(text: string, ms: number) {
+  if (!agentHome) return true
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    const log = await readFile(join(agentHome, 'click-agent.log'), 'utf8').catch(() => '')
+    if (log.includes(`submit ${JSON.stringify(text)}`)) return true
+    await sleep(250)
+  }
+  return false
+}
 // --- one project ------------------------------------------------------------------
 /** A headed Claude session opens on its terminal: switch the pane to Chat. */
 async function openChat(page: Page) {
@@ -301,12 +314,17 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
   await snap('send while scrolled up', { atTail: await atTail(page) })
 
   await setStep(page, 'streaming turn')
+  // If the sent prompt did not reach the agent, start the turn directly so
+  // the follow-the-tail step still runs; steps.json records which it was.
+  const delivered = await agentSaw(`Click test prompt from ${project}`, 5000)
+  if (!delivered && agentHome)
+    await writeFile(join(agentHome, 'click-turn'), `Click test turn from ${project}`)
   if (!(await atTail(page))) {
     await scroll(d, 6000, 300)
     await sleep(800)
   }
   await sleep(11_000)
-  await snap('streaming turn', { atTail: await atTail(page) })
+  await snap('streaming turn', { atTail: await atTail(page), promptDelivered: delivered })
 
   await setStep(page, 'width change')
   const size = page.viewportSize()!
