@@ -88,7 +88,8 @@ export function createLiveResolve(options: {
     return resolveLive(ask, {
       ...(options.fetch ? { fetch: options.fetch } : {}),
       init: { credentials: browser ? 'include' : 'omit' },
-      headers: () => (bearer && sameOrigin ? { Authorization: `Bearer ${bearer}` } : {}),
+      headers: (): Record<string, string> =>
+        bearer && sameOrigin ? { Authorization: `Bearer ${bearer}` } : {},
     })
   }
 }
