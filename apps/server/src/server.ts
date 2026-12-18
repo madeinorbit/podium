@@ -15,6 +15,7 @@ import {
 } from '@podium/model'
 import {
   CLIENT_WIRE_VERSION,
+  LIVE_WHERE_PATH,
   MIN_CLIENT_WIRE_VERSION,
   type MobileWebIdentity,
   type ServedWebIdentity,
@@ -1801,6 +1802,10 @@ async function bootServer(
   app.use('*', limitRequestBody)
   // THE LIVE DIRECTORY (POD-9106): where a workspace is live, with a connect token for one dial.
   if (runs.api) {
+    // A browser asks it before every client dial with its cookie, from the app origin, which on
+    // hosted and in split hosting is not this one: without the CORS answer the browser drops the
+    // answer and the app never connects (POD-9122).
+    app.use(LIVE_WHERE_PATH, cors())
     registerLiveDirectoryRoute(app, {
       mode: capabilities.mode,
       keys: liveDirectory.keys,

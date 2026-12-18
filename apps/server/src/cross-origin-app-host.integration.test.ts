@@ -190,6 +190,23 @@ describe('a same-site app host talking to an API on another host', () => {
     expect(res.headers.get('access-control-allow-origin')).toBe(APP_ORIGIN)
   })
 
+  it('answers the live directory across the origin, so the app can resolve before a dial', async () => {
+    // Asked with the cookie before every client dial (POD-9122): a browser that gets the answer
+    // without the CORS headers drops it, and the app never connects.
+    const res = await request('/live/where?use=client', { headers: { cookie, origin: APP_ORIGIN } })
+    expect(res.status, await res.clone().text()).toBe(200)
+    expect(res.headers.get('access-control-allow-origin')).toBe(APP_ORIGIN)
+    expect(res.headers.get('access-control-allow-credentials')).toBe('true')
+    // A native client app sends a bearer, which makes the browser engine ask first.
+    const asked = await preflight('/live/where', APP_ORIGIN, 'GET')
+    expect(asked.headers.get('access-control-allow-origin')).toBe(APP_ORIGIN)
+    const foreign = await request('/live/where?use=client', {
+      headers: { cookie, origin: FOREIGN_ORIGIN },
+    })
+    expect(foreign.headers.get('access-control-allow-origin')).toBeNull()
+    await foreign.arrayBuffer()
+  })
+
   it('upgrades the client socket with that cookie and Origin', async () => {
     expect(await socket(APP_ORIGIN, true)).toBe('open')
   })
