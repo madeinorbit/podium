@@ -53,7 +53,8 @@ async function answer(url: string, body: BodyInit, init?: ResponseInit): Promise
 
 /** What decides the row's height and the image's place: the tile, frame and box. */
 function layout(): string {
-  const tile = screen.getByRole('button', { name: /Open shot\.jpg/ })
+  // The open lightbox hides the page from role queries; the tile is still laid out.
+  const tile = screen.getByRole('button', { name: /Open shot\.jpg/, hidden: true })
   const frame = tile.querySelector('.chat-image-frame')
   const box = tile.querySelector('.chat-image-stored') as HTMLElement | null
   return JSON.stringify({
