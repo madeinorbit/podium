@@ -31,6 +31,8 @@ import { shapeOf } from '../store/executor/sync-drizzle'
 import { type IssueListingShape, listingKey } from '../store/issue-listings'
 import { LEGACY_WORKTREE_MIGRATION, WORKTREE_END_COLUMNS } from '../store/issues'
 import { IMPLIED_JOB_CASES, tablePlan } from '../store/workspace-package'
+// Loaded for its statements: only the hosted import's service and job import it (POD-9040).
+import '../store/workspace-import'
 import { purgeList, SELF_REFERENCE_COLUMNS } from '../store/workspace-purge'
 import { issueRowFixture } from './issue-row'
 import {
