@@ -101,6 +101,8 @@ export interface MachineTargetDeps {
   sourceWireSchemaDigest: string
   sourceCapable?(): Promise<boolean>
   sourceHealthy(): Promise<void>
+  /** The owner's checkpoint under the fence, before the export (POD-7368, condition 2). */
+  checkpoint(): Promise<void>
   rpc: ServerTransferRpc
   targetState(machineId: MachineId): MachineTargetState | Promise<MachineTargetState>
   /** This build's package schema level (`buildSchemaLevel`). */
@@ -515,6 +517,9 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
         record.operationId,
         'package',
       )
+      // Every writer is fenced (the owner's first, then this process's): the owner checkpoints,
+      // then the package is cut.
+      await deps.checkpoint()
       const exported = await deps.exportPackage(new DirectoryPackage(packageDir))
       const manifestBytes = await new DirectoryPackage(packageDir).readManifest()
       if (manifestBytes === undefined) {

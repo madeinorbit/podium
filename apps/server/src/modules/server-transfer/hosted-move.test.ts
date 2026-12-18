@@ -397,6 +397,7 @@ async function rig(
       }),
       localPromotedTransfer: () => undefined,
       sourceHealthy: async () => {},
+      checkpoint: async () => {},
       machinePackage: {
         schemaLevel: () => buildSchemaLevel(),
         estimateBytes: async () => 0,

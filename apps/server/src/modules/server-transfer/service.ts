@@ -84,6 +84,11 @@ export interface ServerTransferDeps {
     | Promise<PromotedTargetMetadata | undefined>
   sourceHealthy(): Promise<void>
   /**
+   * The database owner's checkpoint, taken once every writer is fenced and before the package
+   * is cut (POD-7368, condition 2).
+   */
+  checkpoint(): Promise<void>
+  /**
    * The workspace package of a move to a machine (POD-9043): this build's schema level, the
    * workspace's measured size, and its export with the installation section.
    */
@@ -279,6 +284,7 @@ export class ServerTransferService {
         sourceWireSchemaDigest: this.deps.sourceWireSchemaDigest,
         ...(this.deps.sourceCapable ? { sourceCapable: this.deps.sourceCapable } : {}),
         sourceHealthy: this.deps.sourceHealthy,
+        checkpoint: this.deps.checkpoint,
         rpc: this.deps.rpc,
         targetState: this.deps.targetState,
         ...this.deps.machinePackage,

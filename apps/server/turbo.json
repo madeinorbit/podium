@@ -4590,6 +4590,7 @@
         "src/server-mcp-url.ts",
         "src/server-mode.test.ts",
         "src/server-mode.ts",
+        "src/server-move-fenced-answer.test.ts",
         "src/server-options.ts",
         "src/server-process-context.ts",
         "src/server-process.ts",

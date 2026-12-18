@@ -477,12 +477,13 @@ const oneOperation = core.middleware(
  * the same way with the code its class carries (`CLIENT_REFUSAL`, POD-7617):
  * the formatter answers every other plain throw with a generic sentence.
  */
-const refusals = core.middleware(async ({ next }) => {
+const refusals = core.middleware(async ({ ctx, next }) => {
   const result = await next()
   if (result.ok) return result
   const refused =
     refusalInPlaceOfFault(result.error) ??
     suspendedInPlaceOfFault(result.error) ??
+    movingInPlaceOfFault(result.error, ctx.workspace?.store?.transferFenceActive === true) ??
     brandedRefusalInPlaceOfFault(result.error)
   return refused ? { ...result, error: refused } : result
 })
@@ -497,6 +498,36 @@ export function suspendedInPlaceOfFault(error: TRPCError): TRPCError | undefined
   const suspended = workspaceSuspendedIn(error.cause)
   if (suspended === undefined) return undefined
   return new TRPCError({ code: 'FORBIDDEN', message: suspended.message, cause: suspended })
+}
+
+/** What a write answers while a server move fences the store (POD-7368, condition 4). */
+export const SERVER_BEING_MOVED =
+  'The server is being moved. Changes are refused until the move ends; reading still works.'
+
+/** Whether a fault is SQLite refusing a write on a read-only connection, however wrapped. */
+function readOnlyDatabaseFault(error: unknown): boolean {
+  let cause = error
+  for (let depth = 0; cause instanceof Error && depth < 8; depth += 1) {
+    if (/attempt to write a readonly database/i.test(cause.message)) return true
+    if ((cause as { code?: unknown }).code === 'SQLITE_READONLY') return true
+    cause = cause.cause
+  }
+  return false
+}
+
+/**
+ * A write a server move's fence refused (`PRAGMA query_only` on the store) answers
+ * `SERVICE_UNAVAILABLE` (503) with a plain sentence, never the database's own error. Only while
+ * the fence is held: a read-only fault at any other time is a fault.
+ */
+export function movingInPlaceOfFault(error: TRPCError, fenced: boolean): TRPCError | undefined {
+  if (!fenced || !isUnexpectedFailure(error) || !readOnlyDatabaseFault(error.cause))
+    return undefined
+  return new TRPCError({
+    code: 'SERVICE_UNAVAILABLE',
+    message: SERVER_BEING_MOVED,
+    cause: error.cause,
+  })
 }
 
 /**

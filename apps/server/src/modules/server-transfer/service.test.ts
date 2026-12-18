@@ -294,6 +294,7 @@ function makeService(
     targetState: () => ({ exists: true, online: true, capable: true, linkedHere: true }),
     localPromotedTransfer: () => undefined,
     sourceHealthy: vi.fn(async () => undefined),
+    checkpoint: vi.fn(async () => undefined),
     machinePackage: fakePackage().machinePackage,
     fence: vi.fn(),
     releaseFence: vi.fn(),
@@ -493,9 +494,10 @@ describe('ServerTransferService final-fence flow', () => {
     expect(fake.rpc.serverTransferAcknowledge).toHaveBeenCalledOnce()
   })
 
-  it('seals the secrets still in plain text before the fence goes up', async () => {
+  it('seals plain-text secrets before the fence, and checkpoints under it before the export', async () => {
     const order: string[] = []
     const fake = fakeRpc()
+    const { machinePackage } = fakePackage()
     const service = makeService(fake.rpc, {
       sealSecrets: vi.fn(async () => {
         order.push('seal')
@@ -503,9 +505,20 @@ describe('ServerTransferService final-fence flow', () => {
       fence: vi.fn(() => {
         order.push('fence')
       }),
+      checkpoint: vi.fn(async () => {
+        order.push('checkpoint')
+      }),
+      machinePackage: {
+        ...machinePackage,
+        exportPackage: async (writer) => {
+          order.push('export')
+          return await machinePackage.exportPackage(writer)
+        },
+      },
     })
     await expect(service.transfer(input, allow)).resolves.toMatchObject({ state: 'committed' })
-    expect(order).toEqual(['seal', 'fence'])
+    // POD-7368, condition 2: every writer fenced, then the owner's checkpoint, then the export.
+    expect(order).toEqual(['seal', 'fence', 'checkpoint', 'export'])
   })
 
   it('retires a committed source when target acknowledgement never settles', async () => {

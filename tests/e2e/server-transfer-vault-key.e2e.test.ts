@@ -350,6 +350,7 @@ function serviceFor(source: SessionStore, links: ReturnType<typeof inProcessLink
     },
     localPromotedTransfer: () => undefined,
     sourceHealthy: () => source.checkpointForTransfer(),
+    checkpoint: () => source.checkpointForTransfer(),
     // The same package adapter installation-services.ts supplies.
     machinePackage: {
       schemaLevel: () => buildSchemaLevel(),
