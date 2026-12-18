@@ -1,7 +1,12 @@
 // THE THOUGHT ROW (POD-9063) in the real phone transcript. Browser layout only.
 // ?theme=light|dark  ?open=1 opens the first two thoughts  ?kind=cursor shows the note
 // ?long=1 puts earlier turns above, so the list scrolls
-import { ThoughtDisclosure, TranscriptGraph } from '@podium/client-core/conversation'
+// ?live=1 shows a thought being written (POD-9068): "Thinking…" with its time
+import {
+  buildTurnPreviewMembers,
+  ThoughtDisclosure,
+  TranscriptGraph,
+} from '@podium/client-core/conversation'
 import type { TranscriptItem } from '@podium/model'
 import { createRoot } from 'react-dom/client'
 import { View } from 'react-native'
@@ -89,7 +94,31 @@ const items: TranscriptItem[] = [
     text: 'Fixed: the insert now carries the guard, so the first send passes.',
   },
 ]
-const graph = new TranscriptGraph(items)
+// A THOUGHT BEING WRITTEN (POD-9068): the turn has only its question so far;
+// the thought is a preview row that began 7 s before the page opened.
+const live = params.get('live') === '1'
+const LIVE_ID = 'msg-live:thinking'
+const liveText =
+  'The guard runs before the session row exists, so the first send has nothing to check against.\n\nTwo ways out: move the guard after the insert, or let'
+const preview = live
+  ? {
+      previewWorking: true,
+      previewRows: buildTurnPreviewMembers({
+        turnEpoch: 1,
+        working: true,
+        items: [
+          {
+            kind: 'thinking',
+            itemId: LIVE_ID,
+            text: liveText,
+            startedAt: new Date(Date.now() - 7_000).toISOString(),
+          },
+        ],
+      }),
+    }
+  : undefined
+const askAt = items.findIndex((item) => item.id === 'ask')
+const graph = new TranscriptGraph(live ? items.slice(0, askAt + 1) : items)
 const presentation = new MobileConversationPresentation(
   graph,
   shapeMobileChatRow,
@@ -99,6 +128,7 @@ const thoughts = new ThoughtDisclosure()
 if (params.get('open') === '1') {
   thoughts.setOpen('think-1', true)
   thoughts.setOpen('think-2', true)
+  thoughts.setOpen(LIVE_ID, true)
 }
 const App = () => (
   <View style={{ width: 402, height: 874, backgroundColor: color.bg, overflow: 'hidden' }}>
@@ -107,7 +137,8 @@ const App = () => (
       thoughts={thoughts}
       agentKind={params.get('kind') ?? 'claude-code'}
       moreAbove={false}
-      live={false}
+      live={live}
+      preview={preview}
       transcriptQuestion={null}
       onAnswer={async () => {}}
       onQuote={() => {}}
