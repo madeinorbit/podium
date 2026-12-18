@@ -145,6 +145,9 @@ interface CellResult {
   /** F5: samples whose page-up had to wait for older items to load. */
   extra?: Record<string, unknown>
   trace?: string
+  /** What the frames showed, for the first samples and the slowest one (see WatchResult.steps). */
+  timelines?: { value: number | null; steps: readonly (readonly [number, string])[] }[]
+  slowest?: { value: number; steps: readonly (readonly [number, string])[] }
 }
 
 interface GroupResult {
@@ -674,7 +677,13 @@ function slot(collected: Collected, c: Cell): CellResult {
 }
 
 function record(result: CellResult, outcome: WatchResult, value?: number): void {
-  if (outcome.ok && value !== undefined && Number.isFinite(value)) result.samples.push(value)
+  const steps = outcome.steps ?? []
+  const measured = outcome.ok && value !== undefined && Number.isFinite(value) ? value : null
+  result.timelines ??= []
+  if (result.timelines.length < 5) result.timelines.push({ value: measured, steps })
+  if (measured !== null && measured > (result.slowest?.value ?? -1))
+    result.slowest = { value: measured, steps }
+  if (measured !== null) result.samples.push(measured)
   else {
     result.failed++
     if (result.failures.length < 10) result.failures.push(outcome.reason ?? 'not measured')
@@ -924,7 +933,7 @@ async function measureF6(
         .map((m) => m.at)
         .sort((a, b) => a - b)[0]
       if (outcome.ok && open !== undefined) {
-        out.samples.push(Math.max(0, outcome.readableAt! - open))
+        record(out, outcome, Math.max(0, outcome.readableAt! - open))
         out.reconnect.push(origin + open - restoredAt)
       } else
         record(out, outcome.ok ? { ...outcome, ok: false, reason: 'no socket opened' } : outcome)
@@ -1372,6 +1381,7 @@ async function probe(root: string): Promise<void> {
       await page.waitForTimeout(8000)
       await page.screenshot({ path: join(out, `${surface}-home.png`) })
       const gates = await passGates(page, live.title).catch((e) => [`failed: ${String(e)}`])
+      await page.screenshot({ path: join(out, `${surface}-listed.png`) })
       const titleVisible = await page
         .getByText(live.title, { exact: true })
         .first()
@@ -1471,6 +1481,7 @@ async function probeFlows(rig: Rig): Promise<Record<string, unknown>> {
         failures: r.failures,
         reconnect: r.reconnect?.map((v) => Math.round(v)),
         extra: r.extra,
+        timelines: r.timelines,
       })),
     }
     log(`probe ${name}: ${JSON.stringify(out[name])}`)

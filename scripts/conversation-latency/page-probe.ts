@@ -43,6 +43,12 @@ export interface WatchResult {
   /** Epoch ms of the readable frame (timeOrigin + readableAt). */
   readonly readableEpoch?: number
   readonly frames: number
+  /**
+   * What the frames showed, as changes only: [ms since the start, state]. States: `no-marker`
+   * (the item is not in the page), `off-screen`, `placeholder` (an unfilled row on screen),
+   * `readable` (first frame with real rows on screen), `moving` (they moved), `still`, `paging` (page-up not done yet).
+   */
+  readonly steps?: readonly (readonly [number, string])[]
   /** The container scrolled (pageUp): which rows a page-up reached. */
   readonly detail?: Record<string, unknown>
 }
@@ -141,12 +147,17 @@ export function installLatencyProbe(): void {
       let candidate: { at: number; sig: string; same: number } | undefined
       let anchor: { el: Element; top: number; page: number; scroller: HTMLElement } | undefined
       let done = false
+      const steps: [number, string][] = []
+      const step = (state: string) => {
+        if (steps.length < 40 && steps.at(-1)?.[1] !== state)
+          steps.push([Math.round(performance.now() - startedAt), state])
+      }
       const deadline = () => (Number.isNaN(startedAt) ? Infinity : startedAt + spec.timeoutMs)
       const channel = new MessageChannel()
       const finish = (result: WatchResult) => {
         done = true
         channel.port1.close()
-        resolve(result)
+        resolve({ ...result, steps })
       }
       if (spec.pageUp) {
         const kept =
@@ -199,7 +210,10 @@ export function installLatencyProbe(): void {
               )
             const box = anchor.scroller.getBoundingClientRect()
             const enough = moved >= anchor.page * 0.9 || anchor.scroller.scrollTop === 0
-            if (enough && !placeholderOnScreen(spec.placeholders, anchor.scroller, box))
+            if (!enough) step('paging')
+            else if (placeholderOnScreen(spec.placeholders, anchor.scroller, box))
+              step('placeholder')
+            else
               sig = `${anchor.scroller.scrollTop}|${anchor.scroller.scrollHeight}|${Math.round(moved)}`
           } else {
             const el = findMarker(spec.marker)
@@ -211,15 +225,22 @@ export function installLatencyProbe(): void {
                 ? scroller.getBoundingClientRect()
                 : new DOMRect(0, 0, innerWidth, innerHeight)
               const inView = r.bottom > box.top && r.top < box.bottom
-              if (inView && !placeholderOnScreen(spec.placeholders, scroller ?? document.body, box))
+              if (!inView) step('off-screen')
+              else if (placeholderOnScreen(spec.placeholders, scroller ?? document.body, box))
+                step('placeholder')
+              else
                 sig = `${scroller?.scrollTop ?? 0}|${scroller?.scrollHeight ?? 0}|${Math.round(r.top)}`
-            }
+            } else step(el ? 'off-screen' : 'no-marker')
           }
         }
         costs.push(performance.now() - t0)
         if (sig === undefined) candidate = undefined
         else if (candidate && candidate.sig === sig) candidate.same++
-        else candidate = { at: t0, sig, same: 0 }
+        else {
+          step(candidate ? 'moving' : 'readable')
+          candidate = { at: t0, sig, same: 0 }
+        }
+        if (candidate?.same === 2) step('still')
         if (candidate && candidate.same >= 2) {
           finish({
             ok: true,

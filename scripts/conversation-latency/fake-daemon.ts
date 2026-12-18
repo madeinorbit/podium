@@ -136,7 +136,22 @@ export class FakeDaemon {
                   {
                     seq: ++this.reportsIssued,
                     kind: 'machineInventory',
-                    body: { os: 'linux', arch: 'x64', agents: [], tools: [] },
+                    // One agent installed and signed in, as on a working machine: without it
+                    // the phone opens on its agent setup instead of the task list.
+                    body: {
+                      os: 'linux',
+                      arch: 'x64',
+                      agents: [
+                        {
+                          kind: 'claude',
+                          installed: true,
+                          version: '9.9.9',
+                          path: 'claude',
+                          login: { state: 'in', account: 'bench' },
+                        },
+                      ],
+                      tools: [],
+                    },
                   },
                 ],
               }),
