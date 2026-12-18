@@ -149,7 +149,8 @@ if (!resumed || !fs.existsSync(transcriptPath)) {
   const lines = []
   for (let turn = 0; turn < turnsWanted; turn += 1) {
     clock += between(30, 150) * 1000
-    lines.push(user(between(0, 4) === 0 ? markdown() : sentence(), clock))
+    // "Turn N." lets the click test read how far back paging got.
+    lines.push(user(`Turn ${turn + 1}. ${between(0, 4) === 0 ? markdown() : sentence()}`, clock))
     const steps = between(0, 4)
     for (let step = 0; step < steps; step += 1) {
       clock += 2000

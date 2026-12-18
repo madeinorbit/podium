@@ -302,6 +302,15 @@ const atTail = (page: Page) =>
     )
     return s ? s.scrollHeight - s.scrollTop - s.clientHeight <= 2 : false
   })
+/** The oldest "Turn N." prompt in the page (the fake numbers its turns), and
+ *  how many turns that is above the newest. */
+const oldestTurn = (page: Page) =>
+  page.evaluate(() => {
+    let oldest = Number.POSITIVE_INFINITY
+    for (const match of (document.body.textContent ?? '').matchAll(/Turn (\d+)\./g))
+      oldest = Math.min(oldest, Number(match[1]))
+    return Number.isFinite(oldest) ? oldest : null
+  })
 const setStep = (page: Page, step: string) =>
   page.evaluate((name) => ((window as any).__click.step = name), step)
 
@@ -444,7 +453,10 @@ async function runProbe(context: BrowserContext, project: string, sessionId: str
     await sleep(250)
   }
   await sleep(1500)
-  await take('page up 2 min', { rowsLoaded: await page.locator(ROWS).count() })
+  await take('page up 2 min', {
+    rowsLoaded: await page.locator(ROWS).count(),
+    oldestTurn: await oldestTurn(page),
+  })
   await writeFile(join(out, project, 'probe.json'), JSON.stringify(results, null, 2))
 }
 
@@ -510,6 +522,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
     seconds: Math.round((Date.now() - started) / 1000),
     reachedStart: stillAtTop >= 4,
     rowsLoaded: await page.locator(ROWS).count(),
+    oldestTurn: await oldestTurn(page),
   })
 
   await setStep(page, 'fling')
