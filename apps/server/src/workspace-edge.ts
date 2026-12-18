@@ -1049,9 +1049,14 @@ export function createWorkspaceEdge<C extends EdgeComposition = EdgeComposition>
         }
       }
       if ([...ids.values()].some((id) => id === undefined)) return { refusal: WORKSPACE_NOT_FOUND }
-      selectors = selectors.map((selector) =>
-        isSlug(selector) ? { ...selector, value: ids.get(selector.value) as string } : selector,
-      )
+      // A resolved header slug now names an id, as `Podium-Workspace-Id` would.
+      selectors = selectors.map((selector): WorkspaceSelector => {
+        if (!isSlug(selector)) return selector
+        const value = ids.get(selector.value) as string
+        return selector.source === 'header'
+          ? { source: 'id-header', value }
+          : { ...selector, value }
+      })
     }
     // By id only: a process without the slug lookup takes no slug in `Podium-Workspace`.
     if (selectors.some((selector) => selector.source === 'header')) {

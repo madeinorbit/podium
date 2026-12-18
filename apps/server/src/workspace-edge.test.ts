@@ -954,6 +954,56 @@ describe('hosted edge, two workspaces in one database', () => {
     }
   })
 
+  it('a hosted api process resolves a slug in the header or the query to the id it binds (POD-9106)', async () => {
+    const asked: string[] = []
+    const slugs = createWorkspaceEdge({
+      mode: 'hosted',
+      host: fixedHost([servedA, servedB]),
+      resolveSlug: async (slug) => {
+        asked.push(slug)
+        if (slug === 'down') throw new Error('registry unreachable')
+        return slug === 'beta' ? servedB.id : slug === 'acme' ? servedA.id : undefined
+      },
+    })
+    const bind = (path: string, headers: Record<string, string> = {}) =>
+      slugs.bind(new Request(`${ORIGIN}${path}`, { headers }), true)
+    for (const [path, headers] of [
+      ['/live/where', { 'Podium-Workspace': 'beta' }],
+      ['/live/where?workspace=beta', {}],
+      ['/live/where?workspace=beta', { 'Podium-Workspace': 'beta' }],
+    ] as const)
+      expect(await bind(path, headers)).toMatchObject({
+        kind: 'bound',
+        workspace: { id: servedB.id },
+      })
+    // A slug and an id that name two workspaces conflict, as two ids do.
+    expect(
+      await bind('/live/where', { 'Podium-Workspace': 'beta', 'Podium-Workspace-Id': servedA.id }),
+    ).toMatchObject({ kind: 'refused' })
+    // An unknown slug answers as an unknown id; a failed lookup is unavailable, not unknown.
+    const unknown = await bind('/live/where?workspace=nobody')
+    const unknownId = await edge.bind(
+      new Request(`${ORIGIN}/live/where?workspace=ws_unknown`),
+      true,
+    )
+    expect(unknown.kind === 'refused' && unknown.refusal.status).toBe(404)
+    expect(unknownId.kind === 'refused' && unknownId.refusal.status).toBe(404)
+    const down = await bind('/live/where?workspace=down')
+    expect(down.kind === 'refused' && down.refusal.status).toBe(503)
+    // An id-shaped query value is taken as an id, never looked up.
+    asked.length = 0
+    await bind(`/live/where?workspace=ws_${'0'.repeat(27)}`)
+    expect(asked).toEqual([])
+  })
+
+  it('a process without the slug lookup refuses a slug header 400', async () => {
+    const refused = await edge.bind(
+      new Request(`${ORIGIN}/live/where`, { headers: { 'Podium-Workspace': 'beta' } }),
+      true,
+    )
+    expect(refused.kind === 'refused' && refused.refusal.status).toBe(400)
+  })
+
   it('anonymous credential responses never start an idle timer, at any status', async () => {
     for (const status of [200, 400, 403, 404, 429, 500] as const) {
       const host = dataHost()

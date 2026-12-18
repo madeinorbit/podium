@@ -358,6 +358,48 @@ describe('the holds question (POD-8180)', () => {
   })
 })
 
+describe('the ready and release calls (POD-9106)', () => {
+  it('the directory asks a slot whether it takes workspaces; the take asks a holder to let go', async () => {
+    const dir = stateDir()
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    const released: HoldsCall[] = []
+    await holder.listen(async () => ({ held: false }), notHeld('process-a'), {
+      ready: () => ({ holder: 'process-a', ready: true, takes: false }),
+      release: async (call) => {
+        released.push(call)
+        return { holder: 'process-a', released: true }
+      },
+    })
+    const caller = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'b' }))
+    const signal = new AbortController().signal
+    expect(await caller.ready?.(holder.address as string, { signal })).toEqual({
+      holder: 'process-a',
+      ready: true,
+      takes: false,
+    })
+    expect(
+      await caller.release?.(
+        holder.address as string,
+        { workspaceId: 'ws-live', holder: 'process-a' },
+        { signal },
+      ),
+    ).toEqual({ holder: 'process-a', released: true })
+    expect(released).toEqual([{ workspaceId: 'ws-live', holder: 'process-a' }])
+  })
+
+  it('a listener without the handlers refuses both, so the caller reads it as not ready', async () => {
+    const dir = stateDir()
+    const holder = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'a' }))
+    await holder.listen(async () => ({ held: false }), notHeld('process-a'))
+    const caller = closing(socketLinkHolderPipe({ stateDir: dir, holder: 'b' }))
+    const signal = new AbortController().signal
+    await expect(caller.ready?.(holder.address as string, { signal })).rejects.toThrow()
+    await expect(
+      caller.release?.(holder.address as string, { workspaceId: 'w', holder: 'a' }, { signal }),
+    ).rejects.toThrow()
+  })
+})
+
 describe('the network adapter', () => {
   async function listening(
     query: RelayHandler = async () => ({ ok: true, answer: 'yes' }),
