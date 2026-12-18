@@ -140,6 +140,27 @@ const INPUT_TYPES = [
   'pointerup',
 ] as const
 
+/** The deepest element of `row` whose box spans viewport line `y`: a few
+ *  getBoundingClientRect calls per level, no elementFromPoint (which costs tens
+ *  of ms per frame on a long feed). */
+function pointIn(row: HTMLElement, y: number): HTMLElement {
+  let at = row
+  for (let depth = 0; depth < 12; depth += 1) {
+    let next: HTMLElement | null = null
+    for (const child of at.children) {
+      if (!(child instanceof HTMLElement)) continue
+      const box = child.getBoundingClientRect()
+      if (box.height > 0 && box.top <= y && box.bottom > y) {
+        next = child
+        break
+      }
+    }
+    if (!next) break
+    at = next
+  }
+  return at
+}
+
 export function createRecorder(options: RecorderOptions) {
   const probe = options.probe ?? 0.4
   let frames: RecordedFrame[] = []
@@ -152,7 +173,10 @@ export function createRecorder(options: RecorderOptions) {
   let anchoring = false
   let running = false
   let rafHandle = 0
-  let previous: { key: string | null; anchor: HTMLElement | null } = { key: null, anchor: null }
+  let previous: { key: string | null; anchor: HTMLElement | null; point?: HTMLElement | null } = {
+    key: null,
+    anchor: null,
+  }
   let anchorCache: HTMLElement | null = null
   let observer: PerformanceObserver | undefined
   const channel = new MessageChannel()
@@ -248,23 +272,29 @@ export function createRecorder(options: RecorderOptions) {
       phase,
       cost: 0,
     }
+    let point: HTMLElement | null = null
     if (scroller?.isConnected && scroller.clientHeight > 0) {
       const box = scroller.getBoundingClientRect()
       frame.scrollTop = scroller.scrollTop
       frame.scrollHeight = scroller.scrollHeight
       frame.clientHeight = scroller.clientHeight
-      const row = rowAt(scroller, box.top + scroller.clientHeight * probe)
+      const line = box.top + scroller.clientHeight * probe
+      const row = rowAt(scroller, line)
+      // What the reader looks at: the row, or for a row that starts above the
+      // viewport the element inside it at the probe line. Content that grows in
+      // the hidden part of a tall row moves the row's top while the browser
+      // keeps the visible text still (POD-9025, finding B).
       if (row) {
         const rect = row.getBoundingClientRect()
+        point = rect.top < box.top ? pointIn(row, line) : row
         frame.key = row.getAttribute(attribute)
-        frame.top = rect.top - box.top
+        frame.top = point.getBoundingClientRect().top - box.top
         frame.height = rect.height
       }
       if (previous.key !== null) {
-        const before =
-          previous.key === frame.key
-            ? row
-            : scroller.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(previous.key)}"]`)
+        const before = previous.point?.isConnected
+          ? previous.point
+          : scroller.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(previous.key)}"]`)
         if (before) frame.prevTop = before.getBoundingClientRect().top - box.top
       }
       const inline = scroller.style.overflowAnchor
@@ -292,7 +322,11 @@ export function createRecorder(options: RecorderOptions) {
     } else {
       frame.scrollTop = scroller?.scrollTop ?? 0
     }
-    previous = { key: frame.key, anchor: frame.clientHeight > 0 ? previous.anchor : null }
+    previous = {
+      key: frame.key,
+      anchor: frame.clientHeight > 0 ? previous.anchor : null,
+      point: frame.clientHeight > 0 ? point : null,
+    }
     frame.cost = performance.now() - started
     frames.push(frame)
     uncounted.push(frame)
