@@ -659,7 +659,7 @@ function installChat() {
             ?.closest<HTMLElement>('[data-transcript-row]')?.dataset.transcriptRow ?? null
         )
       }
-      const handover = async (key: string) => {
+      const handover = async (key: string, text: string) => {
         // The reader's row (at 40 %) is painted above the landing row while the
         // view follows the tail; the row across the top edge as a fallback.
         const reference =
@@ -680,6 +680,7 @@ function installChat() {
           previewStillShown: 0,
         }
         handovers[key] = entry
+        const snippet = text.replace(/[`*_#-]/g, '').slice(0, 24)
         const first = reference ? rowBox(reference)?.top : undefined
         let last = first
         for (let n = 0; n < 30; n += 1) {
@@ -693,8 +694,8 @@ function installChat() {
           if (top !== undefined && first !== undefined)
             entry.netShift = Math.round((top - first) * 100) / 100
           // Frames in which the landed row and the preview block are both shown.
-          if (rowBox(key) && feedScroller()?.querySelector('[data-turn-preview]'))
-            entry.previewStillShown += 1
+          const shown = feedScroller()?.querySelector('[data-turn-preview]')?.textContent ?? ''
+          if (rowBox(key) && shown.includes(snippet)) entry.previewStillShown += 1
           last = top
         }
         entry.landed = rowBox(key)?.height ?? null
@@ -741,7 +742,7 @@ function installChat() {
       const narration = nextId()
       const narrationText = await streamText(narration, narrationMarkdown)
       recorder.mark('turn narration lands', { id: narration })
-      watches.push(handover(narration))
+      watches.push(handover(narration, narrationText))
       land({ role: 'assistant', text: narrationText })
       await sleep(retireMs)
       for (let n = 0; n < tools; n += 1) {
@@ -772,7 +773,7 @@ function installChat() {
       const answer = nextId()
       const answerText = await streamText(answer, answerMarkdown)
       recorder.mark('turn answer lands', { id: answer })
-      watches.push(handover(answer))
+      watches.push(handover(answer, answerText))
       land({ role: 'assistant', answer: true, text: answerText })
       await sleep(retireMs)
       preview([], true)
