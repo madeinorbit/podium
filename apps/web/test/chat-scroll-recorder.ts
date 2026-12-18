@@ -213,7 +213,7 @@ export function createRecorder(options: RecorderOptions) {
   let anchoring = false
   let running = false
   let rafHandle = 0
-  let previous: { key: string | null; anchor: HTMLElement | null; point?: Point | null } = {
+  let previous: { key: string | null; anchor: Point | null; point?: Point | null } = {
     key: null,
     anchor: null,
   }
@@ -346,15 +346,26 @@ export function createRecorder(options: RecorderOptions) {
       if (mark && !(anchorCache?.isConnected && anchorCache.hasAttribute(mark)))
         anchorCache = column?.querySelector<HTMLElement>(`:scope > [${mark}]`) ?? null
       const anchorRow = (mark && anchorCache) || rowAt(scroller, box.top + 1)
+      // In a row across the top edge the browser holds a point inside it, not
+      // the row's top: measure the same point as for the reader row.
+      let anchorPoint: Point | null = null
       if (anchorRow) {
         frame.anchorKey = anchorRow.getAttribute(attribute)
-        frame.anchorTop = anchorRow.getBoundingClientRect().top - box.top
+        const rowTop = anchorRow.getBoundingClientRect().top
+        anchorPoint =
+          rowTop < box.top
+            ? anchorRow === row && point
+              ? point
+              : pointFor(anchorRow, box, previous.anchor)
+            : anchorRow
+        frame.anchorTop =
+          (anchorPoint === anchorRow ? rowTop : anchorPoint.getBoundingClientRect().top) - box.top
       }
       if (previous.anchor)
-        frame.prevAnchorTop = previous.anchor.isConnected
+        frame.prevAnchorTop = connected(previous.anchor)
           ? previous.anchor.getBoundingClientRect().top - box.top
           : null
-      previous.anchor = anchorRow ?? null
+      previous.anchor = anchorPoint
       if (shell)
         for (const at of BLANK_PROBES) {
           const hit = rowAt(scroller, box.top + scroller.clientHeight * at)
