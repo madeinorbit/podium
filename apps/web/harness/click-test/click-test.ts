@@ -5,7 +5,7 @@
  * Run by `run.sh` next to this file, which starts the instance with the
  * long-session agent first on PATH. Alone:
  *
- *   bun apps/web/harness/click-test/click-test.ts --origin http://localhost:55596 \
+ *   bun apps/web/harness/click-test/click-test.ts --origin http://localhost:18797 \
  *     --cwd <registered checkout> --out <dir> [--project chromium-desktop,chromium-pixel,webkit-iphone]
  *
  * Steps, per project: open the session, page up to the start, fling, return to
@@ -31,7 +31,7 @@ const option = (name: string, fallback: string) => {
   const at = args.indexOf(`--${name}`)
   return at >= 0 && args[at + 1] !== undefined ? args[at + 1]! : fallback
 }
-const origin = option('origin', 'http://localhost:55596')
+const origin = option('origin', 'http://localhost:18797')
 const cwd = option('cwd', process.cwd())
 const out = option('out', '.artifacts/chat-scroll-click-test')
 const projects = option('project', 'chromium-desktop,chromium-pixel,webkit-iphone').split(',')
