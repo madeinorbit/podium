@@ -14,6 +14,7 @@ import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { requestPartsOf } from './test-support/request-parts'
 
 // Step 0's boundary is the actual fetch adapter and the shipped client's
 // classifier/submit adapter. No browser, pool, or second partition policy.
@@ -73,8 +74,8 @@ describe('definitive issue refusals (POD-5429)', () => {
       }),
       createContext: () =>
         ({
-          registry,
-          repos: {} as never,
+          ...requestPartsOf(registry),
+          repos: registry.services.repos,
 
           capability: OPERATOR,
           principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

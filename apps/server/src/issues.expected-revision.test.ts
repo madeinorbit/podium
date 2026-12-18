@@ -29,7 +29,7 @@ function fieldsOf(schema: z.ZodTypeAny): string[] {
 function callerFor(registry: SessionRegistry) {
   return appRouter.createCaller({
     ...requestPartsOf(registry),
-    repos: {} as never,
+    repos: registry.services.repos,
 
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -352,8 +352,8 @@ describe('the conflict reaches a real client over HTTP (ADR 3 D13.3)', () => {
         }),
         createContext: () =>
           ({
-            registry,
-            repos: {} as never,
+            ...requestPartsOf(registry),
+            repos: registry.services.repos,
 
             capability: OPERATOR,
             principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
