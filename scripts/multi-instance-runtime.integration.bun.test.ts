@@ -2035,7 +2035,7 @@ exec "$CANARY_REAL_CLI" "$@"
           `${label} durable finalization`,
           120_000,
         )
-        const assertTopology = async (targetAgentState: 'stopped' | 'available') => {
+        const assertTopology = async (targetAgentState: 'available') => {
           // What the wait saw last, for its timeout's message.
           let seen: unknown
           await waitForTransfer(
@@ -2110,7 +2110,9 @@ exec "$CANARY_REAL_CLI" "$@"
             agentExecution: true,
           })
         }
-        await assertTopology('stopped')
+        // The real end state, with no restart: the target's move daemon is replaced by a fresh
+        // daemon on its own new server, so the target is online and runs agents.
+        await assertTopology('available')
         for (const spec of [source, target]) await run(spec, ['stop'])
         // Restart the actual finalized durable state. The focused runtime tests
         // separately inject the config/assignment atomic-write crash window.

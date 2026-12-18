@@ -34,10 +34,32 @@ describe('target transfer lifecycle parent seam', () => {
       scheduled = callback
     })
 
-    retireTargetDaemonAfterAcknowledgement({ signalTopology, schedule })
+    retireTargetDaemonAfterAcknowledgement({
+      signalTopology,
+      schedule,
+      agentExecution: () => false,
+    })
 
     expect(signalTopology).not.toHaveBeenCalled()
     await scheduled?.()
     expect(signalTopology).toHaveBeenCalledWith({ children: ['server'], health: 'none' })
+  })
+
+  it('replaces the retired daemon with a fresh one on the new server when the machine runs agents', async () => {
+    const signalTopology = vi.fn(async () => ({ ok: true as const }))
+    let scheduled: (() => void | Promise<void>) | undefined
+    retireTargetDaemonAfterAcknowledgement({
+      signalTopology,
+      schedule: (callback) => {
+        scheduled = callback
+      },
+      agentExecution: () => true,
+    })
+    await scheduled?.()
+    expect(signalTopology).toHaveBeenCalledWith({
+      children: ['server', 'daemon'],
+      restartDaemon: true,
+      health: 'none',
+    })
   })
 })
