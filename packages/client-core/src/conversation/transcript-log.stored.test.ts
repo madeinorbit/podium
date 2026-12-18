@@ -1,9 +1,9 @@
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import type { TranscriptPage, TranscriptReadRequest } from '../transcript/contracts'
 import { createStoreTranscriptCache } from '../transcript-store/cache'
 import { createMemoryTranscriptBackend } from '../transcript-store/memory'
 import { createTranscriptStore } from '../transcript-store/store'
-import type { TranscriptPage, TranscriptReadRequest } from '../transcript/contracts'
 import { TranscriptLog } from './transcript-log'
 
 const chat = asSessionId('chat')

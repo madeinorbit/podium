@@ -56,10 +56,7 @@ describe('shared transcript helpers', () => {
 
   it('appends an item without a seq, and passes over held items without one', () => {
     const merged = mergeTranscriptFrame(
-      [
-        item({ id: 'saved', text: 'saved before seq' }),
-        item({ id: 'b', text: 'b', seq: 5 }),
-      ],
+      [item({ id: 'saved', text: 'saved before seq' }), item({ id: 'b', text: 'b', seq: 5 })],
       [item({ id: 'a', text: 'a', seq: 2 }), item({ id: 'x', text: 'no seq' })],
     )
     expect(merged.map((entry) => entry.text)).toEqual(['saved before seq', 'a', 'b', 'no seq'])

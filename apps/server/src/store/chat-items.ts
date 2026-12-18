@@ -614,7 +614,9 @@ export class ChatItemsRepository {
     }
     out.sort((a, b) => a.rev - b.rev)
     const packedAbove =
-      packCount > 0 && this.packs !== undefined && (await this.packs.since(sessionId, rev)).length > 0
+      packCount > 0 &&
+      this.packs !== undefined &&
+      (await this.packs.since(sessionId, rev)).length > 0
     return { head, items: out, packedAbove }
   }
 

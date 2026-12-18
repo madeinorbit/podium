@@ -1,5 +1,5 @@
-import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import type { SessionView, SessionViewInput } from '@podium/client-core/session-values'
+import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import { asMachineId, asSessionId, type SessionId, type TranscriptItem } from '@podium/model'
 import { waitFor } from '@testing-library/react'
 import { act } from 'react'

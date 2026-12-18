@@ -1,16 +1,18 @@
-import { reaction } from 'mobx'
-import { asSessionId, type TranscriptItem } from '@podium/model'
-import { expect, it, vi } from 'vitest'
-import { insideReader, measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import { asSessionId, type TranscriptItem } from '@podium/model'
+import { reaction } from 'mobx'
+import { expect, it, vi } from 'vitest'
+import { insideReader, measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import type { TranscriptPage } from '../transcript/contracts'
-import { TranscriptLog, type TranscriptChange } from './transcript-log'
+import { type TranscriptChange, TranscriptLog } from './transcript-log'
 
 const item = (index: number, role: TranscriptItem['role'] = 'assistant'): TranscriptItem => ({
-  id: `item-${index}`, text: `Message ${index}`, role,
+  id: `item-${index}`,
+  text: `Message ${index}`,
+  role,
   cursor: Buffer.from(JSON.stringify(['file', index, `item-${index}`, 0])).toString('base64url'),
 })
 
@@ -26,16 +28,21 @@ it('bounds stream, append, retained read and prepend producer work at 1x/4x hist
       source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
       cache: { ...fakeTranscriptCache(), write },
       retainHistory: () => true,
-      onChange: change => changes.push(change),
+      onChange: (change) => changes.push(change),
     })
     await log.start()
     const count = async (name: string, action: () => unknown) =>
       (await measureWork(async () => insideReader(name, action), { trace: true })).work
     try {
       const stream = await count('TranscriptLog.stream', () =>
-        log.merge([{ ...items.at(-1)!, text: 'streamed token' }]))
+        log.merge([{ ...items.at(-1)!, text: 'streamed token' }]),
+      )
       const incoming = await count('TranscriptLog.incoming', () => log.merge([item(items.length)]))
-      page = { items: [{ ...item(items.length), text: 'read update' }], tail: 'authority-tail', hasMore: false }
+      page = {
+        items: [{ ...item(items.length), text: 'read update' }],
+        tail: 'authority-tail',
+        hasMore: false,
+      }
       const read = await count('TranscriptLog.retainedRead', () => log.refresh())
       page = { items: [item(-2, 'user'), item(-1), items[0]!], head: 'older-head', hasMore: false }
       const older = await count('TranscriptLog.loadOlder', () => log.loadOlder())
@@ -44,10 +51,14 @@ it('bounds stream, append, retained read and prepend producer work at 1x/4x hist
       expect(log.position(`item-${items.length}`)).toBe(items.length + 2)
       expect(log.latestOperatorPrompt).toBe('Message -2')
       expect(log.tail).toBe('authority-tail')
-      expect(changes.slice(-4).map(change => ({
-        changed: change.changed.length, added: change.added.length,
-        rebuild: change.rebuild, orderChanged: change.orderChanged,
-      }))).toEqual([
+      expect(
+        changes.slice(-4).map((change) => ({
+          changed: change.changed.length,
+          added: change.added.length,
+          rebuild: change.rebuild,
+          orderChanged: change.orderChanged,
+        })),
+      ).toEqual([
         { changed: 1, added: 0, rebuild: false, orderChanged: false },
         { changed: 1, added: 1, rebuild: false, orderChanged: true },
         { changed: 1, added: 0, rebuild: false, orderChanged: false },
@@ -57,7 +68,9 @@ it('bounds stream, append, retained read and prepend producer work at 1x/4x hist
       // no streamed frame pays for copying the window.
       expect(write).toHaveBeenCalled()
       samples.push({ scale, history: items.length, stream, incoming, read, older })
-    } finally { log.dispose() }
+    } finally {
+      log.dispose()
+    }
   }
   for (const name of ['stream', 'incoming', 'read', 'older'] as const) {
     expect(samples[1]![name].elements).toBe(samples[0]![name].elements)
@@ -99,7 +112,10 @@ it('keeps old snapshots immutable and preserves keyed facts across prefix and cu
     expect(log.latestOperatorPrompt).toBeNull()
     expect(log.position('item-1')).toBeUndefined()
     await Promise.resolve()
-  } finally { stop(); log.dispose() }
+  } finally {
+    stop()
+    log.dispose()
+  }
 })
 
 it('hands the device store the whole held window, read when the write lands', async () => {
@@ -108,9 +124,9 @@ it('hands the device store the whole held window, read when the write lands', as
   const log = new TranscriptLog({
     sessionId: asSessionId('cache-contract'),
     source: {
-        read: async () => ({ items: [], hasMore: false }),
-        follow: () => ({ refollow() {}, close() {} }),
-      },
+      read: async () => ({ items: [], hasMore: false }),
+      follow: () => ({ refollow() {}, close() {} }),
+    },
     cache: { ...cache, write: (_id, window) => void windows.push(window) },
     retainHistory: () => true,
   })
@@ -120,5 +136,7 @@ it('hands the device store the whole held window, read when the write lands', as
     log.merge([item(3)])
     expect(windows.at(-1)!()).toEqual([item(0), item(1), item(2), item(3)])
     expect(log.items).toEqual([item(0), item(1), item(2), item(3)])
-  } finally { log.dispose() }
+  } finally {
+    log.dispose()
+  }
 })

@@ -175,9 +175,7 @@ export class TranscriptLog {
     this.patch({
       items: entry.items,
       freshness: 'checking',
-      ...(entry.hasOlder
-        ? { head: firstAnchor(entry.items), hasMoreOlder: true }
-        : {}),
+      ...(entry.hasOlder ? { head: firstAnchor(entry.items), hasMoreOlder: true } : {}),
     })
   }
 
@@ -630,7 +628,9 @@ export class TranscriptLog {
     // materialized only by a reader that actually requests the whole window.
     // The lowest seq held: an item placed below it while older items are not loaded is outside
     // the window, and the page that loads them reads it from the store.
-    const lowest = this.hasMoreOlder ? this.orderedItems.find((held) => held.seq !== undefined)?.seq : undefined
+    const lowest = this.hasMoreOlder
+      ? this.orderedItems.find((held) => held.seq !== undefined)?.seq
+      : undefined
     for (const item of new Map(frame.map((item) => [item.id, item])).values()) {
       const position = this.position(item.id)
       if (position !== undefined) {

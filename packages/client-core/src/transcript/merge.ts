@@ -133,7 +133,8 @@ export function reconcileNewestPage(
   if (page.length === 0) return held as TranscriptItem[]
   const unique = dedupeTranscriptItems(page)
   let top: number | undefined
-  for (const item of unique) if (item.seq !== undefined && (top === undefined || item.seq > top)) top = item.seq
+  for (const item of unique)
+    if (item.seq !== undefined && (top === undefined || item.seq > top)) top = item.seq
   if (top === undefined) return unique
   const ids = new Set(unique.map((item) => item.id))
   const newer = held.filter(

@@ -654,14 +654,14 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const transcriptStatus = transcript.behindSince
     ? `Behind since ${new Date(transcript.behindSince).toLocaleTimeString()}`
     : transcript.offlineAsOf
-    ? `Offline transcript copy · as of ${new Date(transcript.offlineAsOf).toLocaleString()}`
-    : freshness === 'saved'
-      ? 'Saved transcript copy'
-      : freshness === 'checking'
-        ? 'Checking transcript…'
-        : freshness === 'rendering'
-          ? 'Updating transcript…'
-          : null
+      ? `Offline transcript copy · as of ${new Date(transcript.offlineAsOf).toLocaleString()}`
+      : freshness === 'saved'
+        ? 'Saved transcript copy'
+        : freshness === 'checking'
+          ? 'Checking transcript…'
+          : freshness === 'rendering'
+            ? 'Updating transcript…'
+            : null
 
   // A peek stores the selected identity but renders the replica's live row, so a
   // todo toggle updates in the still-open sheet instead of waiting for reopen.

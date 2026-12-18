@@ -29,8 +29,8 @@ import {
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
-import { attachTestClient } from './test-support/client-transport'
 import { storeChatItems } from './test-support/chat-items'
+import { attachTestClient } from './test-support/client-transport'
 import { attachCommandDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { started } from './test-support/session-run'
@@ -124,10 +124,12 @@ async function world() {
   })
   /** Every frame the server sent the machine. */
   const toDaemon: ControlMessage[] = []
-  await attachCommandDaemon(registry, machineId, (msg) => void toDaemon.push(msg as ControlMessage), [
-    CAP_SESSION_ACCESS,
-    CAP_MACHINE_QUERIES_V1,
-  ])
+  await attachCommandDaemon(
+    registry,
+    machineId,
+    (msg) => void toDaemon.push(msg as ControlMessage),
+    [CAP_SESSION_ACCESS, CAP_MACHINE_QUERIES_V1],
+  )
   const reader = { kind: 'user' as const, id: firstAdminMemberId() }
 
   async function runningSession(): Promise<SessionId> {
@@ -188,7 +190,11 @@ async function world() {
         queueMicrotask(() => {
           if (socket.closed) return
           socket.onopen?.({})
-          socket.deliver({ type: 'welcome', kindTokens: {}, clientId: socket.clientId } as ServerMessage)
+          socket.deliver({
+            type: 'welcome',
+            kindTokens: {},
+            clientId: socket.clientId,
+          } as ServerMessage)
         })
         return socket
       },
@@ -390,7 +396,12 @@ describe('a session not in memory (acceptance 3, 4)', () => {
         else delete events[name]
       })
     }
-    return { calls, stop: () => restore.forEach((undo) => undo()) }
+    return {
+      calls,
+      stop: () => {
+        for (const undo of restore) undo()
+      },
+    }
   }
 
   it('following delivers the items and later pushes; the session stays out of memory and no event rows are read', async () => {
@@ -430,9 +441,7 @@ describe('a session not in memory (acceptance 3, 4)', () => {
     const sessionId = await parked(w)
     const acquire = vi.spyOn(w.registry.live.sessions.residency, 'acquire')
     const watches = () =>
-      w.toDaemon.filter(
-        (frame) => frame.type === 'runtimeWatch' && frame.sessionId === sessionId,
-      )
+      w.toDaemon.filter((frame) => frame.type === 'runtimeWatch' && frame.sessionId === sessionId)
     const first = w.client()
     const second = w.client()
     await w.log(sessionId, first.hub).start()
@@ -495,7 +504,9 @@ describe('far behind, and pushes during the catch-up (acceptance 5, 6)', () => {
     // Away for more than 500 items, some of them large.
     const big = 'z'.repeat(8_000)
     for (let n = 0; n < TRANSCRIPT_FOLLOW_MAX_ITEMS + 20; n++)
-      await storeChatItems(w.store, sessionId, [item(`away-${n}`, n % 50 === 0 ? big : `away ${n}`)])
+      await storeChatItems(w.store, sessionId, [
+        item(`away-${n}`, n % 50 === 0 ? big : `away ${n}`),
+      ])
     const reads = vi.spyOn(w.registry.services.transcripts, 'read')
     await vi.waitFor(() => expect(c.hub.connected).toBe(true), { timeout: 10_000 })
     await vi.waitFor(

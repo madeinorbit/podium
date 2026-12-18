@@ -1264,9 +1264,17 @@ describe('conversation follows (POD-9057)', () => {
     hub.connect()
     sock.open()
     const events: Event[] = []
-    hub.followTranscript(asSessionId('s1'), () => 12, (event) => events.push(event))
+    hub.followTranscript(
+      asSessionId('s1'),
+      () => 12,
+      (event) => events.push(event),
+    )
     expect(events).toEqual([{ kind: 'subscribing' }])
-    expect(sock.parsed()).toContainEqual({ type: 'transcriptSubscribe', sessionId: 's1', fromRev: 12 })
+    expect(sock.parsed()).toContainEqual({
+      type: 'transcriptSubscribe',
+      sessionId: 's1',
+      fromRev: 12,
+    })
   })
 
   it('forwards items, following and reread as follow events', () => {
@@ -1274,7 +1282,11 @@ describe('conversation follows (POD-9057)', () => {
     hub.connect()
     sock.open()
     const events: Event[] = []
-    hub.followTranscript(asSessionId('s1'), () => 0, (event) => events.push(event))
+    hub.followTranscript(
+      asSessionId('s1'),
+      () => 0,
+      (event) => events.push(event),
+    )
     sock.recv({ type: 'transcriptItems', sessionId: asSessionId('s1'), items: [item('a', 1)] })
     sock.recv({ type: 'transcriptFollowing', sessionId: asSessionId('s1'), rev: 1 })
     sock.recv({ type: 'transcriptItems', sessionId: asSessionId('s1'), items: [item('b', 2)] })
@@ -1294,7 +1306,11 @@ describe('conversation follows (POD-9057)', () => {
     const { hub, sockets } = reconnecting()
     let held = 3
     const events: Event[] = []
-    hub.followTranscript(asSessionId('s1'), () => held, (event) => events.push(event))
+    hub.followTranscript(
+      asSessionId('s1'),
+      () => held,
+      (event) => events.push(event),
+    )
     held = 9
     sockets[0]?.close()
     vi.advanceTimersByTime(30_000)
@@ -1313,7 +1329,11 @@ describe('conversation follows (POD-9057)', () => {
     hub.connect()
     sock.open()
     let held = 4
-    const follow = hub.followTranscript(asSessionId('s1'), () => held, () => {})
+    const follow = hub.followTranscript(
+      asSessionId('s1'),
+      () => held,
+      () => {},
+    )
     held = 7
     follow.refollow()
     expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([
@@ -1328,8 +1348,16 @@ describe('conversation follows (POD-9057)', () => {
     const { hub, sock } = setup()
     hub.connect()
     sock.open()
-    hub.followTranscript(asSessionId('s1'), () => 20, () => {})
-    hub.followTranscript(asSessionId('s1'), () => 7, () => {})
+    hub.followTranscript(
+      asSessionId('s1'),
+      () => 20,
+      () => {},
+    )
+    hub.followTranscript(
+      asSessionId('s1'),
+      () => 7,
+      () => {},
+    )
     expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([
       { type: 'transcriptSubscribe', sessionId: 's1', fromRev: 20 },
       { type: 'transcriptSubscribe', sessionId: 's1', fromRev: 7 },
@@ -1339,10 +1367,18 @@ describe('conversation follows (POD-9057)', () => {
   it('nothing is sent while disconnected; the follow goes out when the socket opens', () => {
     const { hub, sock } = setup()
     hub.connect()
-    hub.followTranscript(asSessionId('s1'), () => 5, () => {})
+    hub.followTranscript(
+      asSessionId('s1'),
+      () => 5,
+      () => {},
+    )
     expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([])
     sock.open()
-    expect(sock.parsed()).toContainEqual({ type: 'transcriptSubscribe', sessionId: 's1', fromRev: 5 })
+    expect(sock.parsed()).toContainEqual({
+      type: 'transcriptSubscribe',
+      sessionId: 's1',
+      fromRev: 5,
+    })
   })
 
   it('ignores frames for a closed follow and unsubscribes when the last observer leaves', () => {
@@ -1350,7 +1386,11 @@ describe('conversation follows (POD-9057)', () => {
     hub.connect()
     sock.open()
     const events: Event[] = []
-    const follow = hub.followTranscript(asSessionId('s1'), () => 0, (event) => events.push(event))
+    const follow = hub.followTranscript(
+      asSessionId('s1'),
+      () => 0,
+      (event) => events.push(event),
+    )
     follow.close()
     follow.close()
     expect(sock.parsed().filter((m) => m.type === 'transcriptUnsubscribe')).toEqual([

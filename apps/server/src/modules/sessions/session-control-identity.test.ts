@@ -477,7 +477,10 @@ describe('holding frames authorize before restoring a parked session', () => {
     expect(w.sessions.size).toBe(0)
     expect(w.follows.follow).toHaveBeenCalledExactlyOnceWith(owner, SESSION, 0)
     expect(owner.transcriptSubs).toContain(SESSION)
-    await w.ctl.onFrame(owner.principal, owner, { type: 'transcriptUnsubscribe', sessionId: SESSION })
+    await w.ctl.onFrame(owner.principal, owner, {
+      type: 'transcriptUnsubscribe',
+      sessionId: SESSION,
+    })
     expect(w.follows.unfollow).toHaveBeenCalledExactlyOnceWith(owner.id, SESSION)
     expect(owner.transcriptSubs).not.toContain(SESSION)
   })

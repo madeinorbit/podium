@@ -68,7 +68,10 @@ test('after each of two machine restarts during a turn, the window is complete w
     transcript = new TranscriptLog({
       sessionId,
       initialLimit: 2_000,
-      source: { read: page, follow: (id, fromRev, listener) => live.followTranscript(id, fromRev, listener) },
+      source: {
+        read: page,
+        follow: (id, fromRev, listener) => live.followTranscript(id, fromRev, listener),
+      },
     })
     const window = transcript
     await window.start()
@@ -108,9 +111,11 @@ test('after each of two machine restarts during a turn, the window is complete w
 
     /** The store's items, newest page, as id and text in seq order. */
     const stored = async () =>
-      ((await client.transcriptPage({ sessionId, direction: 'before', limit: 2_000 })) as {
-        items: { id: string; text: string }[]
-      }).items.map((item) => `${item.id}=${item.text}`)
+      (
+        (await client.transcriptPage({ sessionId, direction: 'before', limit: 2_000 })) as {
+          items: { id: string; text: string }[]
+        }
+      ).items.map((item) => `${item.id}=${item.text}`)
     const shown = () => window.items.map((item) => `${item.id}=${item.text}`)
 
     /** Within `ms`: the window equals the store as read now (the turn is paused). */
@@ -145,7 +150,9 @@ test('after each of two machine restarts during a turn, the window is complete w
       await until(() => live.connected, `client socket back (round ${round})`)
       const back = Date.now()
       const took = await complete(3_000 - (Date.now() - back), `restart ${round}`)
-      console.log(`POD9057 restart ${round}: window complete ${Date.now() - back} ms after the socket (${took} ms waiting)`)
+      console.log(
+        `POD9057 restart ${round}: window complete ${Date.now() - back} ms after the socket (${took} ms waiting)`,
+      )
       await daemon.connect()
       daemon.keepLinked = true
       await delay(1_500)

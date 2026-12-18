@@ -127,7 +127,9 @@ describe('following from a rev', () => {
     w.store.push(stored(1), stored(2), stored(3, 5, 'item 3 changed'), stored(4))
     const c = connection()
     await w.follows.follow(c, SESSION, 2)
-    expect(w.reads).toEqual([{ sessionId: SESSION, rev: 2, limit: TRANSCRIPT_FOLLOW_MAX_ITEMS + 1 }])
+    expect(w.reads).toEqual([
+      { sessionId: SESSION, rev: 2, limit: TRANSCRIPT_FOLLOW_MAX_ITEMS + 1 },
+    ])
     expect(c.sent).toEqual([
       {
         type: 'transcriptItems',
@@ -164,12 +166,7 @@ describe('following from a rev', () => {
     await following
     expect(c.kinds()).toEqual(['transcriptItems', 'transcriptFollowing', 'transcriptItems'])
     expect(c.sent[1]).toEqual({ type: 'transcriptFollowing', sessionId: SESSION, rev: 2 })
-    expect(c.items()).toEqual([
-      pushed(1),
-      pushed(2),
-      pushed(3),
-      pushed(2, 4, 'item 2 changed'),
-    ])
+    expect(c.items()).toEqual([pushed(1), pushed(2), pushed(3), pushed(2, 4, 'item 2 changed')])
   })
 
   it('a push the read already had is not sent twice', async () => {
@@ -216,7 +213,8 @@ describe('following from a rev', () => {
   it('exactly 500 behind is caught up, in frames of at most 1 MiB', async () => {
     const w = world()
     const text = 'x'.repeat(10_000)
-    for (let seq = 1; seq <= TRANSCRIPT_FOLLOW_MAX_ITEMS; seq++) w.store.push(stored(seq, seq, text))
+    for (let seq = 1; seq <= TRANSCRIPT_FOLLOW_MAX_ITEMS; seq++)
+      w.store.push(stored(seq, seq, text))
     const c = connection()
     await w.follows.follow(c, SESSION, 0)
     const frames = c.sent.filter((message) => message.type === 'transcriptItems')
@@ -393,7 +391,14 @@ describe('followedItems', () => {
         event('d', 'd again'),
         { t: 'turn' } as unknown as RuntimeEvent,
       ],
-      [at('b', 2, 9, 'new'), at('a', 1, 8, 'changed'), at('a', 1, 8, 'changed'), at('c', 3, 3, 'same'), [{ key: 'd', change: 'refused', reason: 'no-key' }], undefined],
+      [
+        at('b', 2, 9, 'new'),
+        at('a', 1, 8, 'changed'),
+        at('a', 1, 8, 'changed'),
+        at('c', 3, 3, 'same'),
+        [{ key: 'd', change: 'refused', reason: 'no-key' }],
+        undefined,
+      ],
     )
     expect(items).toEqual([
       { id: 'a', role: 'assistant', text: 'a last', seq: 1, rev: 8 },

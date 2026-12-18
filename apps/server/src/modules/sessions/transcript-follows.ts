@@ -40,11 +40,7 @@ import {
   type TurnPreviewMessage,
 } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
-import type {
-  ChatItemPosition,
-  ChatItemsRepository,
-  StoredChatItem,
-} from '../../store/chat-items'
+import type { ChatItemPosition, ChatItemsRepository, StoredChatItem } from '../../store/chat-items'
 
 const log = createLogger('server:transcript-follows')
 
@@ -262,7 +258,8 @@ export class TranscriptFollows {
       bytes += sizes[index]! + (frame.length > 0 ? 1 : 0)
       frame.push(item)
     }
-    if (frame.length > 0) follower.connection.send({ type: 'transcriptItems', sessionId, items: frame })
+    if (frame.length > 0)
+      follower.connection.send({ type: 'transcriptItems', sessionId, items: frame })
     return true
   }
 }

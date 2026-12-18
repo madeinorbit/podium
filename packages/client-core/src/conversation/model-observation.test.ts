@@ -1,10 +1,10 @@
-import { asSessionId, type MessageRecordWire, type TranscriptItem } from '@podium/model'
-import { autorun, configure, isObservable, reaction } from 'mobx'
-import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
+import { asSessionId, type MessageRecordWire, type TranscriptItem } from '@podium/model'
+import { autorun, configure, isObservable, reaction } from 'mobx'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Sends } from './sends'
 import { TranscriptLog } from './transcript-log'
 
