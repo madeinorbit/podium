@@ -174,6 +174,17 @@ try {
       outcome = 'moved'
       break
     }
+    // Once the move commits, the old address answers every request "moved" (410): the open
+    // screen is replaced by the notice before the progress can show its last step.
+    if (
+      await page
+        .getByRole('heading', { name: 'This workspace moved to Podium Cloud' })
+        .isVisible()
+        .catch(() => false)
+    ) {
+      outcome = 'moved, notice shown'
+      break
+    }
     const alert = await page
       .getByRole('alert')
       .first()

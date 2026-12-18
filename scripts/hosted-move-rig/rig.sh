@@ -152,7 +152,8 @@ case "${1:-}" in
   browser)
     # A browser at the server's own screen: Chromium in the `source` machine's network namespace,
     # so the server sees a same-machine visitor on plain HTTP (it refuses sign-in over plain HTTP
-    # from any other computer). Runs move.ts or check.ts; RIG_* variables pass through.
+    # from any other computer). Runs move.ts or check.ts; RIG_* variables pass through. Its own
+    # requests (check.ts reads the hosted API) trust the hosted side's certificate authority.
     shift
     mkdir -p "$RIG_DIR/runs"
     envs=()
@@ -161,7 +162,7 @@ case "${1:-}" in
       -v "$CHECKOUT:$CHECKOUT:ro" -v "$GITDIR:$GITDIR:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
       -v "$BUN:/usr/local/bin/bun:ro" -v "$HOME/.cache/ms-playwright:$HOME/.cache/ms-playwright:ro" \
       -v "$RIG_DIR:$RIG_DIR" -e HOME=/tmp -e PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright" \
-      -e RIG_PASSWORD="$(password)" "${envs[@]}" \
+      -e RIG_PASSWORD="$(password)" "${envs[@]}" $(ca_mount) \
       -w "$CHECKOUT" "$IMAGE-browser" bun --conditions=@podium/source "$@"
     ;;
   admin) shift; admin "$@" ;;
