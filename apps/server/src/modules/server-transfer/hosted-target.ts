@@ -161,9 +161,13 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
             await sleep(Math.max(1, error.retryAfterSeconds ?? 5) * 1_000)
             continue
           }
-          // A refusal is an answer. Only a lost request is tried again, after asking what the
-          // hosted side holds.
-          if (error instanceof HostedRefusal || attempt >= PART_ATTEMPTS) throw error
+          // A refusal is an answer, and so is any other HTTP refusal (a front's size limit:
+          // POD-9044). Only a lost request is tried again, after asking what the hosted side holds.
+          const answered =
+            error instanceof HostedRefusal ||
+            (error instanceof ServerTransferError &&
+              error.code === TRANSFER_FAILURE_CODES.TARGET_REJECTED)
+          if (answered || attempt >= PART_ATTEMPTS) throw error
           const status = await client.status(grant()).catch(() => undefined)
           if (status && heldSet(status.held).has(part.index)) break
           await sleep(Math.min(30_000, 1_000 * 2 ** attempt))

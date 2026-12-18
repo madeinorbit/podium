@@ -23,7 +23,13 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { CLAUDE_CODE_HARNESS_KIND, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
+import {
+  asIssueId,
+  asMachineId,
+  asUserId,
+  CLAUDE_CODE_HARNESS_KIND,
+  SELF_HOSTED_WORKSPACE_ID,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
 import { exportCorpus } from '../../scripts/server-data-bench/corpus-export'
@@ -83,7 +89,7 @@ const FOLD: Record<string, string> = {
   'caused-by': 'related',
   validates: 'related',
 }
-const issueId = (id: string) => `iss_${benchUuid(SEED, 'issue', id)}`
+const issueId = (id: string) => asIssueId(`iss_${benchUuid(SEED, 'issue', id)}`)
 const sessionId = (id: string) => benchUuid(SEED, 'session', id)
 
 await store.transact(async () => {
@@ -93,12 +99,12 @@ await store.transact(async () => {
       name: machine.name,
       hostname: machine.hostname,
       tokenHash: createHash('sha256').update(machine.token).digest('hex'),
-      ownerUserId: members[index % members.length],
+      ownerUserId: asUserId(members[index % members.length]!),
       assignment: { server: false, agentExecution: true },
     })
   }
   for (const [index, repo] of corpus.repos.entries())
-    await store.repos.addRepo(repo, machines[index % machines.length]!.id)
+    await store.repos.addRepo(repo, asMachineId(machines[index % machines.length]!.id))
 })
 const issues = parentsFirst(corpus.issues)
 const known = new Set(issues.map((issue) => issue.id))

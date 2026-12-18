@@ -159,6 +159,8 @@ class FakeCloud {
       maxPackageBytes?: number
       minDaemonWireVersion?: number
       grant?: string
+      /** A front's request size limit, answered as a front answers it: not an import refusal. */
+      frontLimit?: number
     } = {},
   ) {}
 
@@ -249,6 +251,10 @@ class FakeCloud {
     }
     if (route.startsWith('/parts/')) {
       const index = Number(route.slice('/parts/'.length))
+      const limit = this.options.frontLimit
+      if (limit !== undefined && new Blob([body as BlobPart]).size > limit) {
+        return Response.json({ error: 'request_too_large', maxBytes: limit }, { status: 413 })
+      }
       const entry = this.manifest?.parts.find((p) => p.index === index)
       if (!entry) return this.refuse(404, 'no-part', 'No such part.')
       const bytes = new Uint8Array(await new Response(body as BodyInit).arrayBuffer())
@@ -682,5 +688,31 @@ describe('server move to Podium Cloud', () => {
     expect(runImport).toHaveBeenCalled()
     expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
     expectAborted(r, { grantKept: false })
+  })
+
+  it('aborts on a part a front refuses for its size, once, and discards the claims after the fence (POD-9044)', async () => {
+    const r = await rig({ frontLimit: PART / 2 })
+    // The relocation claims are rows: a discard under the fence is refused, as the database does.
+    const order: string[] = []
+    r.releaseFence.mockImplementation(async () => {
+      order.push('release')
+      await r.source.store.endTransferFence()
+    })
+    r.fleet.handoff.cancelClientRelocations = async () => {
+      if (r.source.store.database.transferFenceActive) {
+        throw new Error('attempt to write a readonly database')
+      }
+      order.push('discard claims')
+    }
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
+    expect(outcome.error?.message).toContain('HTTP 413')
+    // A refusal is an answer: the part is not sent again.
+    expect(r.cloud.calls.filter((call) => call === 'PUT /parts/0')).toHaveLength(1)
+    expect(order).toEqual(['release', 'discard claims'])
+    const entry = new TransferJournal(join(root, '.server-transfer')).read()
+    expect(entry?.state).toBe('aborted')
+    expect(r.source.store.database.transferFenceActive).toBe(false)
+    expect(r.demoteSource).not.toHaveBeenCalled()
   })
 })

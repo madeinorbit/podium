@@ -709,7 +709,6 @@ export class ServerTransferService {
         }
 
         await this.resumeEndpointHandoff(record)
-        await this.deps.endpointHandoff?.cancelClientRelocations(record.operationId)
         let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
         try {
           await target.abort(record, detail.code)
@@ -723,6 +722,13 @@ export class ServerTransferService {
           } catch (releaseError) {
             cleanup = { result: 'pending', detail: classified(releaseError).message }
           }
+        }
+        // The claims are rows: discarded once the fence is down, or the write is refused and the
+        // abort never reaches its journal (POD-9044).
+        try {
+          await this.deps.endpointHandoff?.cancelClientRelocations(record.operationId)
+        } catch (cancelError) {
+          cleanup = { result: 'pending', detail: classified(cancelError).message }
         }
         if (refusedPromotion) this.journal.abortRefusedPromotion(detail, cleanup)
         else this.journal.abort(detail, cleanup)
