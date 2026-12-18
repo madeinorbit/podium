@@ -776,6 +776,67 @@ describe('durable runtime observation gate', () => {
     await store.close()
   })
 
+  it('reads past a stored transcript-reset row on every read of the runtime log (POD-9055)', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const sessionId = await bindContract(registry, store)
+    const item = (id: string, n: number) => ({
+      id,
+      cursor: `grok:${id}`,
+      role: 'assistant' as const,
+      text: id,
+      ts: `2026-08-23T01:00:0${n}.000Z`,
+    })
+    const route = (deliveryId: string, n: number) =>
+      registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        deliveryId,
+        sessionId,
+        event: terminalItemEvent({ at: item(deliveryId, n).ts, seq: n, item: item(deliveryId, n) }),
+      })
+    await route('before', 1)
+    // A row every install already holds: the arm is gone, the row stays (no migration deletes it).
+    await store.events.appendEvent({
+      ts: '2026-08-23T01:00:02.000Z',
+      kind: RUNTIME_EVENT_LOG_KIND,
+      subject: sessionId,
+      payload: {
+        t: 'transcript-reset',
+        items: [item('reset-history', 2)],
+        at: '2026-08-23T01:00:02.000Z',
+        provenance: 'bootstrap',
+        observerGeneration: 1,
+        turnEpoch: 1,
+        cursor: { segmentId: 'segment', components: { seq: 2 } },
+      },
+    })
+    await route('after', 3)
+    const ids = (events: readonly RuntimeEvent[]) =>
+      events.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'complete' ? [event.item.item.id] : [],
+      )
+    expect(ids(await store.events.listRuntimeEvents(sessionId))).toEqual(['before', 'after'])
+    expect(ids(await store.events.listRuntimeTranscriptEvents(sessionId))).toEqual([
+      'before',
+      'after',
+    ])
+    // The board projection's drain reads on past it rather than stalling.
+    const drained = await store.events.listRuntimeEventsAfter(0, 500)
+    expect(ids(drained.filter((r) => r.sessionId === sessionId).map((r) => r.event))).toEqual([
+      'before',
+      'after',
+    ])
+    // The boot replay: a restarted server shows the session's items, the row skipped.
+    await registry.dispose()
+    const restarted = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    expect(restarted.live.sessions.transcriptFor(sessionId).map((i) => i.id)).toEqual([
+      'before',
+      'after',
+    ])
+    await restarted.dispose()
+    await store.close()
+  })
+
   it('projects causal failure detail into SessionMeta, beside the turn event', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })

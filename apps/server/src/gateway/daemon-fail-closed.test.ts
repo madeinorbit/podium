@@ -389,3 +389,68 @@ describe('open agent relay calls on one daemon link', () => {
     expect(results()).toHaveLength(1)
   })
 })
+
+describe('an old daemon’s retired runtime event (POD-9055)', () => {
+  const envelope = {
+    at: '2026-12-18T00:00:00.000Z',
+    provenance: 'live',
+    observerGeneration: 1,
+    turnEpoch: 1,
+  }
+  it('acknowledges a transcript-reset and drops it; the daemon’s later events still arrive', async () => {
+    const h = await harness([{ id: 'm1', token: 'tok' }])
+    await h.ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'm1' }),
+    )
+    expect(h.attach).toHaveBeenCalledTimes(1)
+    // What a daemon at wire version 3 or 4 sends after a restart: its history as one reset.
+    await h.ws.emit(
+      'message',
+      frame({
+        type: 'runtimeEvent',
+        sessionId: 's1',
+        deliveryId: 'reset-1',
+        event: {
+          ...envelope,
+          t: 'transcript-reset',
+          items: [{ id: 'old', role: 'assistant', text: 'history' }],
+          cursor: { segmentId: 'seg', components: { seq: 1 } },
+        },
+      }),
+    )
+    const acks = () =>
+      h.ws.sent
+        .map((s) => JSON.parse(s) as { type: string; deliveryId?: string; outcome?: string })
+        .filter((m) => m.type === 'runtimeEventAck')
+    // Acknowledged as delivered, so its outbox moves on (a frame that failed to parse would get
+    // no ack and be resent forever); routed nowhere.
+    expect(acks()).toEqual([
+      { type: 'runtimeEventAck', deliveryId: 'reset-1', outcome: 'committed' },
+    ])
+    expect(h.route).not.toHaveBeenCalled()
+    // The same daemon's next event, and its old `transcriptDelta`, still reach the gateway.
+    await h.ws.emit(
+      'message',
+      frame({
+        type: 'runtimeEvent',
+        sessionId: 's1',
+        deliveryId: 'item-2',
+        event: {
+          ...envelope,
+          t: 'item',
+          item: { kind: 'complete', item: { id: 'new', role: 'assistant', text: 'live' } },
+          cursor: { segmentId: 'seg', components: { seq: 2 } },
+        },
+      }),
+    )
+    await h.ws.emit(
+      'message',
+      frame({ type: 'transcriptDelta', sessionId: 's1', items: [], reset: true }),
+    )
+    expect(h.route.mock.calls.map(([, message]) => message.type)).toEqual([
+      'runtimeEvent',
+      'transcriptDelta',
+    ])
+  })
+})

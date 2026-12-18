@@ -43,6 +43,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { type MessageRow, SessionStore } from '../../store'
+import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import type { WorkspaceQueries } from '../../store/executor/sync-drizzle'
 import { PACKAGE_PAGE, tablePlan, WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
@@ -362,6 +363,55 @@ describe('workspace package round trip', () => {
       countRows('changes', ws),
     )
     expect(Number(changes?.n)).toBe(0)
+  })
+})
+
+describe('workspace package: a stored transcript-reset row (POD-9055)', () => {
+  it('carries the row as it is and the target reads on past it', async () => {
+    const ws = asWorkspaceId('ws_src')
+    const source = await filledSource(engine, ws)
+    const subject = 'session-with-a-retired-reset'
+    const runtime = (seq: number, body: Record<string, unknown>) =>
+      source.store.events.appendEvent({
+        ts: `2026-11-17T11:0${seq}:00.000Z`,
+        kind: RUNTIME_EVENT_LOG_KIND,
+        subject,
+        payload: {
+          ...body,
+          at: `2026-11-17T11:0${seq}:00.000Z`,
+          provenance: 'live',
+          observerGeneration: 1,
+          turnEpoch: 1,
+          cursor: { segmentId: 'retired-segment', components: { seq } },
+        },
+      })
+    // The arm is gone from the wire; installs keep such rows (no server migration deletes them).
+    await runtime(1, {
+      t: 'transcript-reset',
+      items: [{ id: 'history', role: 'assistant', text: 'history' }],
+    })
+    await runtime(2, {
+      t: 'item',
+      item: { kind: 'complete', item: { id: 'after', role: 'assistant', text: 'after' } },
+    })
+    const exported = await exportOf(source.store, ws, source.files)
+    const target = await openStore(engine, 'ws_boot')
+    const files = new MemoryBlobStorage()
+    const result = await importPackage({
+      database: target.database,
+      reader: exported.pkg,
+      files: files.forWorkspace(ws),
+      vaultKey: (await source.store.database.workspace(ws)).vault.exportDataKey(),
+    })
+    expect(result.finished).toBe(true)
+    expectSameRows(exported.manifest, (await exportOf(target, ws, files)).manifest)
+    const imported = await target.database.workspace(ws)
+    const ids = (list: readonly { t: string; item?: { item?: { id?: string } } }[]) =>
+      list.flatMap((event) => (event.t === 'item' ? [event.item?.item?.id] : []))
+    expect(ids(await imported.events.listRuntimeEvents(asSessionId(subject)))).toEqual(['after'])
+    expect(ids(await imported.events.listRuntimeTranscriptEvents(asSessionId(subject)))).toEqual([
+      'after',
+    ])
   })
 })
 

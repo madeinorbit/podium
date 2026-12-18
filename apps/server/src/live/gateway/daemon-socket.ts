@@ -155,6 +155,18 @@ const decodeDaemonOutputFrame = (raw: Buffer) => decodeBinaryEnvelope(raw, Daemo
 
 /** A live source can become sealed after sockets were wired. Re-read on every
  * event so only transfer result traffic survives both live and boot recovery. */
+// LEGACY(remove-after: 2027-03): a daemon below wire version 5 still sends the retired runtime
+// event `transcript-reset` (POD-9055 removed it; its items reach the server as `item` events).
+// The frame no longer parses, and an unacknowledged delivery keeps that daemon's outbox
+// resending it, so it is acknowledged and dropped. Removing this drops nothing once
+// MIN_DAEMON_WIRE_VERSION is 5.
+export function retiredRuntimeEventDelivery(decoded: unknown): { deliveryId?: string } | null {
+  if (typeof decoded !== 'object' || decoded === null) return null
+  const frame = decoded as { type?: unknown; deliveryId?: unknown; event?: { t?: unknown } | null }
+  if (frame.type !== 'runtimeEvent' || frame.event?.t !== 'transcript-reset') return null
+  return typeof frame.deliveryId === 'string' ? { deliveryId: frame.deliveryId } : {}
+}
+
 function recoveryTransportOnly(registry: SessionRegistry): boolean {
   return registry.recoveryOnly || registry.sessionStore.transferFenceActive
 }
@@ -483,6 +495,12 @@ export function wireDaemonSocket(
         frameType: routed.type,
       })
       ws.terminate()
+      return
+    }
+    const retired = retiredRuntimeEventDelivery(routed.decoded)
+    if (retired) {
+      if (retired.deliveryId !== undefined && !recoveryTransportOnly(registry))
+        send?.({ type: 'runtimeEventAck', deliveryId: retired.deliveryId, outcome: 'committed' })
       return
     }
     try {
