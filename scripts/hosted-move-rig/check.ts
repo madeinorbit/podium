@@ -293,9 +293,17 @@ if (step === 'owner') {
       const title = process.env.RIG_ENDED_TITLE ?? ''
       let fromTask = false
       if (title) {
+        const taskUrl = page.url()
         await page.getByText(title, { exact: true }).first().click({ timeout: 30_000 })
         await page.waitForTimeout(6000)
-        fromTask = !(await composer.isVisible().catch(() => false))
+        // Opened: the screen moved to the session's pane, its chat or its terminal.
+        fromTask =
+          page.url() !== taskUrl ||
+          (await page
+            .locator('.xterm, [data-testid="mode-chat"]')
+            .first()
+            .isVisible()
+            .catch(() => false))
       }
       const openedShot = await shot(page, 'web-ended-session-opened')
       const shown = (
