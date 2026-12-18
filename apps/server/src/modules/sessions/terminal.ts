@@ -100,9 +100,8 @@ export interface SessionTerminalInit {
  * cache (the latest picture and the output after it, kept only while a device
  * has the terminal attached: the daemon sends output only then, POD-7760),
  * the session's finished items (for its resident readers) and terminal
- * geometry. None of those are session
- * lifecycle state; lifecycle only asks the terminal to detach when a session
- * is removed. It holds no timer.
+ * geometry. None of those are session lifecycle state; lifecycle only asks the
+ * terminal to detach when a session is removed. It holds no timer.
  */
 export class SessionTerminal {
   /**
