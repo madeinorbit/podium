@@ -1,0 +1,144 @@
+/**
+ * The chat scroll check (POD-9025): which recordings `bun run test:chat-scroll`
+ * makes, and the limits that fail it. The numbers come from the recordings of the
+ * finished POD-9008 work, with headroom for the run-to-run spread measured over
+ * ten runs on an agents VM; chat-scroll-recording.md has the definitions.
+ *
+ * Limits are machine-independent where they can be: movement in px, counts of
+ * rows and writes, and frame cost as a ratio to the 300-row recording of the
+ * same scenario in the same check. The frames-over-50-ms caps are absolute, so
+ * they hold only on an agents VM (16 CPU), where the check runs.
+ */
+
+export type CheckProject = 'chromium-desktop' | 'chromium-pixel' | 'webkit-iphone'
+
+/** One harness invocation: these scenarios, on one project, at one size. */
+export interface CheckRecording {
+  project: CheckProject
+  rows: number
+  scenarios: string[]
+}
+
+export const CHECK_RECORDINGS: CheckRecording[] = [
+  {
+    project: 'chromium-desktop',
+    rows: 5000,
+    scenarios: [
+      'up-loaded',
+      'up-paging-fast',
+      'read-while-streaming',
+      'send-while-up',
+      'font-late',
+      'hide-show',
+    ],
+  },
+  // The denominators of the frame-cost ratios.
+  { project: 'chromium-desktop', rows: 300, scenarios: ['up-loaded', 'up-paging-fast'] },
+  { project: 'chromium-pixel', rows: 5000, scenarios: ['fling', 'width-change'] },
+  // C2 (opening and returning to the tail), C3 (width change) and C6 (a reader
+  // row that is not the anchor row) were WebKit findings.
+  {
+    project: 'webkit-iphone',
+    rows: 5000,
+    scenarios: ['send-while-up', 'width-change', 'font-late'],
+  },
+]
+
+/** Engines whose transcript runs with browser scroll anchoring while reading:
+ *  there the controller must not write during reader input. */
+export const ANCHORING_ENGINES: Record<CheckProject, boolean> = {
+  'chromium-desktop': true,
+  'chromium-pixel': true,
+  'webkit-iphone': false,
+}
+
+/** What a limit can bound. Each is read per run; the worst run counts. */
+export type Measure =
+  /** Largest unexplained movement of the reader row in one frame, px (C1, C3, C6). */
+  | 'unexplainedMaxPx'
+  /** Frames in which the reader's row left the viewport without input. */
+  | 'readerRowLost'
+  /** Controller writes in the input phase, all reasons. */
+  | 'writesDuringInput'
+  /** Rows in view left as unmounted shells at rest (POD-9066). */
+  | 'unmountedInViewAtRest'
+  /** Input frames over 50 ms (absolute, agents VM). */
+  | 'over50'
+  /** Most rich rows mounted at once (C4: a reveal that mounts every row). */
+  | 'peakMounted'
+  /** p95 input-frame time at 5000 rows over the same at 300 rows (C5, page commits). */
+  | 'p95Ratio'
+  /** After a send: ms until the view reaches the tail, and frames off the tail
+   *  after reaching it while the reply streams (C2). */
+  | 'msToTail'
+  | 'framesOffTailAfterReaching'
+
+export interface Limit {
+  /** Scenario, project and rows the limit applies to; '*' for every one. */
+  scenario: string
+  project: CheckProject | '*'
+  rows: number | '*'
+  /** The largest value that passes. */
+  max: Partial<Record<Measure, number>>
+  /** What was measured, and why the limit sits where it does. */
+  why: string
+}
+
+export const LIMITS: Limit[] = [
+  {
+    scenario: '*',
+    project: '*',
+    rows: '*',
+    max: { unexplainedMaxPx: 0.99, readerRowLost: 0, unmountedInViewAtRest: 0 },
+    why: 'The reader row never moves 1 px in a frame without the reader, is never lost, and no blank row stays in view.',
+  },
+  {
+    scenario: 'up-loaded',
+    project: 'chromium-desktop',
+    rows: 5000,
+    max: { p95Ratio: 8, over50: 60 },
+    why: 'C5: frame cost with thousands of loaded rows, against the same scenario at 300 rows.',
+  },
+  {
+    scenario: 'up-paging-fast',
+    project: 'chromium-desktop',
+    rows: 5000,
+    max: { p95Ratio: 2, over50: 10 },
+    why: 'Page commits: a page that lands in one long frame shows here.',
+  },
+  {
+    scenario: 'hide-show',
+    project: '*',
+    rows: 5000,
+    max: { peakMounted: 60 },
+    why: 'C4: showing the pane again mounted every loaded row (3 760 in the baseline).',
+  },
+  {
+    scenario: 'font-late',
+    project: 'chromium-desktop',
+    rows: 5000,
+    max: { peakMounted: 80 },
+    why: 'A font load remounted every row rich (3 026 in the baseline).',
+  },
+  {
+    scenario: 'send-while-up',
+    project: '*',
+    rows: 5000,
+    max: { msToTail: 1000, framesOffTailAfterReaching: 6, over50: 2 },
+    why: 'C2: after a send the view reaches the tail and stays there while the reply streams.',
+  },
+  {
+    scenario: 'read-while-streaming',
+    project: '*',
+    rows: 5000,
+    max: { over50: 1 },
+    why: 'Streaming above a reader costs no long frames.',
+  },
+  {
+    scenario: 'fling',
+    project: 'chromium-pixel',
+    rows: 5000,
+    max: { over50: 100 },
+    why: 'Fling through thousands of loaded rows.',
+  },
+]

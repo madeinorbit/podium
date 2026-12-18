@@ -103,6 +103,7 @@
     "test:native-machine-updates": "bun scripts/test-heavy.ts -- bun --conditions=@podium/source scripts/native-machine-update.integration.ts",
     "test:multi-instance": "bun scripts/test-heavy.ts -- bash -c \"bun scripts/prepare-skew-checkouts.ts && bun test --conditions=@podium/source ./scripts/multi-instance-runtime.integration.bun.test.ts ./scripts/state-root-runtime.integration.bun.test.ts ./scripts/named-dev-release.integration.bun.test.ts ./scripts/customer-upgrade-skew.integration.bun.test.ts ./scripts/rehearse-upgrade.integration.bun.test.ts && bun --bun node_modules/vitest/vitest.mjs run scripts/managed-account-spawn.integration.test.ts && bash scripts/install-sh.test.sh && bash scripts/repair-stranded-update.test.sh\"",
     "test:browser": "bun scripts/browser-lane.ts",
+    "test:chat-scroll": "bun scripts/validation-admission.ts heavy --label test:chat-scroll -- bun scripts/chat-scroll-check.ts",
     "test:sidebar-renderer": "bun scripts/validation-admission.ts heavy --label sidebar-renderer-proof -- bun apps/web/harness/sidebar-renderer-proof.ts",
     "test:sidebar-fold": "bun scripts/validation-admission.ts heavy --label sidebar-fold-proof -- bun apps/web/harness/sidebar-fold-proof.ts",
     "test:notification-audio": "bun scripts/validation-admission.ts heavy --label notification-audio-proof -- bun apps/web/harness/notification-audio-proof.ts",
