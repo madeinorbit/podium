@@ -3431,8 +3431,10 @@ describe('a question state before its question item (POD-9056)', () => {
         (await registry.services.interactions.listOpen(sessionId))
           .filter((row) => row.kind === 'question')
           .map((row) =>
-            (row.payload as { questions: { options?: { label: string }[] }[] }).questions.flatMap(
-              (question) => (question.options ?? []).map((option) => option.label),
+            (
+              row.payload as unknown as { questions: { options?: { label: string }[] }[] }
+            ).questions.flatMap((question) =>
+              (question.options ?? []).map((option) => option.label),
             ),
           )
       expect((await labels()).flat()).toEqual([])

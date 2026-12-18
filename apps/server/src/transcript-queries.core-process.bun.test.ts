@@ -4,7 +4,7 @@
  * (`chat_items`): no reader asks the machine, so every reader answers the same finished items
  * with the machine linked, with it off and with it revoked.
  *
- * The readers, one by one: the chat view's page (`sessions.transcriptRead`), the read toolkit's
+ * One test per reader, in each state of the machine. The readers: the chat view's page (`sessions.transcriptRead`), the read toolkit's
  * window and recap (`sessions.read`, `sessions.recap`), the credential switch's hand-off tail,
  * the question card's options (synthesis once the question item is stored), and a typed
  * answer's delivery, which matches the answer against those options.
@@ -16,7 +16,7 @@
  * network adapter (an internal listener for the `machine` process and a shared secret).
  */
 
-import { expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { type AddressInfo, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mintDeviceId } from '@podium/model'
@@ -132,75 +132,107 @@ const linkRow = async (cluster: Cluster, index: number, machineId: string) =>
 
 type Page = { items: { id: string; text: string }[]; historyState?: unknown; rev?: number }
 
-/** Every reader, once: each answers the finished items, and none asks the machine. */
-async function everyReaderAnswers(cluster: Cluster, sessionId: string, when: string) {
-  const ids = conversation(sessionId).map((item) => item.id)
-  for (const index of [0, 1]) {
-    const client = cluster.client(index)
-    // The chat view's page.
-    const page = (await client.sessions.transcriptRead.query({
-      sessionId,
-      direction: 'before',
-      limit: 50,
-    })) as Page
-    expect({ when, index, ids: page.items.map((item) => item.id) }).toEqual({ when, index, ids })
-    expect(page).toMatchObject({ rev: 3, historyState: null })
-    // The read toolkit's window, and its recap.
-    const read = (await client.sessions.read.query({ sessionId })) as Page
-    expect(read.items.map((item) => item.text)).toContain('answered from the store')
-    const recap = (await client.sessions.recap.query({ sessionId, since: 's:1' })) as {
-      newItems: number
-      watermark: string
-    }
-    expect({ when, index, recap }).toMatchObject({
-      when,
-      index,
-      recap: { newItems: 2, watermark: 's:3' },
-    })
-  }
-  // The credential switch's hand-off tail.
-  const tail = (await cluster.session(M, {
-    op: 'conversation',
-    sessionId,
-    action: 'tail',
-    limit: 10,
-  })) as { role: string; text: string }[]
-  expect(tail.map((line) => line.text)).toContain('answered from the store')
-  // The question card's options, read from the stored question item.
-  const open = (await cluster.session(M, {
-    op: 'conversation',
-    sessionId,
-    action: 'questionStored',
-  })) as { kind: string; payload: typeof QUESTION }[]
-  const card = open.find((row) => row.kind === 'question')
-  expect(card?.payload.questions[0]?.options?.map((option) => option.label)).toEqual([
-    'Red',
-    'Blue',
-  ])
-  // A typed answer is matched against those options: what fails afterwards is only the
-  // typing, which needs the machine.
-  const answer = (await cluster.session(M, {
-    op: 'conversation',
-    sessionId,
-    action: 'answer',
-    answer: 'Blue',
-  })) as { ok: boolean; message?: string }
-  expect(answer.message ?? '').not.toMatch(/no pending|no parseable|could not match|transcript/)
+/** What a reader's test is given: the cluster and the session. */
+interface World {
+  readonly cluster: Cluster
+  readonly sessionId: string
 }
 
-test.each([
-  'sqlite',
-  'pg',
-] as const)('%s: every conversation reader answers from the store, with the machine off and revoked', async (engine) => {
-  const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 3,
-    sqliteProcesses: 3,
-    roles: ROLES,
-    env: await pipeEnv(engine),
-  })
-  try {
+/** One reader of the conversation, and what it must answer in any state of the machine. */
+const READERS: { readonly name: string; readonly check: (world: World) => Promise<void> }[] = [
+  {
+    name: "the chat view's page, in both api processes",
+    check: async ({ cluster, sessionId }) => {
+      const ids = conversation(sessionId).map((item) => item.id)
+      for (const index of [0, 1]) {
+        const page = (await cluster.client(index).sessions.transcriptRead.query({
+          sessionId,
+          direction: 'before',
+          limit: 50,
+        })) as Page
+        expect({ index, ids: page.items.map((item) => item.id) }).toEqual({ index, ids })
+        expect(page).toMatchObject({ rev: 3, historyState: null })
+      }
+    },
+  },
+  {
+    name: "the read toolkit's window",
+    check: async ({ cluster, sessionId }) => {
+      for (const index of [0, 1]) {
+        const read = (await cluster.client(index).sessions.read.query({ sessionId })) as Page
+        expect(read.items.map((item) => item.text)).toContain('answered from the store')
+      }
+    },
+  },
+  {
+    name: "the read toolkit's recap",
+    check: async ({ cluster, sessionId }) => {
+      for (const index of [0, 1]) {
+        const recap = await cluster.client(index).sessions.recap.query({ sessionId, since: 's:1' })
+        expect({ index, recap }).toMatchObject({
+          index,
+          recap: { newItems: 2, watermark: 's:3' },
+        })
+      }
+    },
+  },
+  {
+    name: "the credential switch's hand-off tail",
+    check: async ({ cluster, sessionId }) => {
+      const tail = (await cluster.session(M, {
+        op: 'conversation',
+        sessionId,
+        action: 'tail',
+        limit: 10,
+      })) as { role: string; text: string }[]
+      expect(tail.map((line) => line.text)).toContain('answered from the store')
+    },
+  },
+  {
+    name: "the question card's options, read from the stored question item",
+    check: async ({ cluster, sessionId }) => {
+      const open = (await cluster.session(M, {
+        op: 'conversation',
+        sessionId,
+        action: 'questionStored',
+      })) as { kind: string; payload: typeof QUESTION }[]
+      const card = open.find((row) => row.kind === 'question')
+      expect(card?.payload.questions[0]?.options?.map((option) => option.label)).toEqual([
+        'Red',
+        'Blue',
+      ])
+    },
+  },
+  {
+    name: "a typed answer's delivery, matched against those options",
+    check: async ({ cluster, sessionId }) => {
+      // What fails afterwards is only the typing, which needs the machine.
+      const answer = (await cluster.session(M, {
+        op: 'conversation',
+        sessionId,
+        action: 'answer',
+        answer: 'Blue',
+      })) as { ok: boolean; message?: string }
+      expect(answer.message ?? '').not.toMatch(/no pending|no parseable|could not match|transcript/)
+    },
+  },
+]
+
+describe.each(['sqlite', 'pg'] as const)('%s', (engine) => {
+  let cluster: Cluster
+  let world: World
+  let daemon: CoreTestDaemon
+  let link: Awaited<ReturnType<typeof linkTo>>
+
+  beforeAll(async () => {
+    cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: 3,
+      sqliteProcesses: 3,
+      roles: ROLES,
+      env: await pipeEnv(engine),
+    })
     const { code } = (await cluster.session(M, { op: 'pairingCode' })) as { code: string }
-    const daemon = await cluster.pairDaemon(M, code)
+    daemon = await cluster.pairDaemon(M, code)
     const machineId = daemon.machineId
     // Pairing opened a link of its own and closed it: wait until M wrote it off.
     await until(async () => {
@@ -210,7 +242,7 @@ test.each([
       }
       return !settled.linked && settled.pending === 0
     }, 'the pairing link is gone')
-    const { socket, asked } = await linkTo(cluster, daemon)
+    link = await linkTo(cluster, daemon)
     await until(async () => (await linkRow(cluster, 0, machineId)) !== null, 'the link row')
 
     // A session waiting on its question: the state came before the question item.
@@ -235,13 +267,21 @@ test.each([
       action: 'append',
       items: conversation(sessionId),
     })
+    world = { cluster, sessionId }
+  }, 240_000)
+  afterAll(async () => await cluster?.close(), 60_000)
 
-    // Another member's session: the admin who asks is refused.
+  test("another member's session is refused, in both api processes", async () => {
     const other = await cluster.addMember(M, { role: 'member', name: 'other' })
     const privateId = `sess-transcript-${mintDeviceId('tp_').slice(3, 15)}`
     await cluster.sessionRow(M, {
       op: 'seed',
-      row: { sessionId: privateId, machineId, status: 'live', ownerUserId: other.memberId },
+      row: {
+        sessionId: privateId,
+        machineId: daemon.machineId,
+        status: 'live',
+        ownerUserId: other.memberId,
+      },
     })
     for (const index of [0, 1]) {
       await expect(
@@ -252,20 +292,28 @@ test.each([
         }),
       ).rejects.toThrow('NOT_FOUND')
     }
+  })
 
-    // Linked.
-    await everyReaderAnswers(cluster, sessionId, 'linked')
-    // Off: the daemon's link is gone.
-    socket.close()
-    await until(async () => (await linkRow(cluster, 0, machineId)) === null, 'the link is gone')
-    await everyReaderAnswers(cluster, sessionId, 'off')
-    // Revoked.
-    await cluster.client(0).machines.revoke.mutate({ id: machineId })
-    await everyReaderAnswers(cluster, sessionId, 'revoked')
-
-    // No reader asked the machine for any part of a conversation.
-    expect(asked.filter((kind) => kind.startsWith('transcript.'))).toEqual([])
-  } finally {
-    await cluster.close()
+  for (const reader of READERS) {
+    test(`linked: ${reader.name}`, async () => await reader.check(world))
   }
-}, 240_000)
+
+  test('the machine goes off: its link is gone', async () => {
+    link.socket.close()
+    await until(async () => (await linkRow(cluster, 0, daemon.machineId)) === null, 'no link')
+  })
+  for (const reader of READERS) {
+    test(`off: ${reader.name}`, async () => await reader.check(world))
+  }
+
+  test('the machine is revoked', async () => {
+    await cluster.client(0).machines.revoke.mutate({ id: daemon.machineId })
+  })
+  for (const reader of READERS) {
+    test(`revoked: ${reader.name}`, async () => await reader.check(world))
+  }
+
+  test('no reader asked the machine for any part of a conversation', () => {
+    expect(link.asked.filter((kind) => kind.startsWith('transcript.'))).toEqual([])
+  })
+})

@@ -302,13 +302,19 @@ describe('paging across rows, packs and uploaded history (acceptance 4)', () => 
   })
 })
 
+interface FirstPage {
+  readonly store: SessionStore
+  readonly sessionId: SessionId
+  readonly transcripts: SessionTranscripts
+}
+
 describe('the first page (acceptance 7)', () => {
   it('runs the same statements for 2,000, 20,000 and 100,000 items', async () => {
     let n = 0
     const pin = (sizes: readonly [number, number]) => ({
       name: `the first page of ${sizes[0]} and ${sizes[1]} items`,
       sizes,
-      setup: async (size: number) => {
+      setup: async (size: number): Promise<FirstPage> => {
         const store = await open()
         const sessionId = await sessionRow(store, `first-page-${n++}`)
         await append(
@@ -319,8 +325,8 @@ describe('the first page (acceptance 7)', () => {
         const transcripts = new SessionTranscripts({ store, canReadSession: async () => true })
         return { store, sessionId, transcripts }
       },
-      target: (f: { store: SessionStore }) => f.store,
-      run: async (f: { sessionId: SessionId; transcripts: SessionTranscripts }) =>
+      target: (f: FirstPage) => f.store,
+      run: async (f: FirstPage) =>
         await f.transcripts.read(
           { sessionId: f.sessionId, direction: 'before', limit: 200 },
           { kind: 'user', id: firstAdminMemberId() },
