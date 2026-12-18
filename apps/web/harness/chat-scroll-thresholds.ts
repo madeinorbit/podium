@@ -89,6 +89,13 @@ export interface Limit {
   why: string
 }
 
+/** Worst values in four checks at 6916888472 (two on vega3, two on the 4-CPU
+ *  polaris VM), and the headroom over them: p95 ratios 2 (up-loaded) and 1
+ *  (paging), one 16.7 ms frame step of headroom; long frames up-loaded 3,
+ *  paging 2, fling 22, WebKit send 2; peak mounted rows hide-show 26, font-late
+ *  34; to the tail 99 ms (desktop) and 318 ms (WebKit), frames off it after 0
+ *  and 5. Movement, lost rows, blank rows and writes during input are the brief's
+ *  fixed limits, not fitted. */
 export const LIMITS: Limit[] = [
   {
     scenario: '*',
@@ -101,36 +108,43 @@ export const LIMITS: Limit[] = [
     scenario: 'up-loaded',
     project: 'chromium-desktop',
     rows: 5000,
-    max: { p95Ratio: 8, over50: 60 },
+    max: { p95Ratio: 3, over50: 10 },
     why: 'C5: frame cost with thousands of loaded rows, against the same scenario at 300 rows.',
   },
   {
     scenario: 'up-paging-fast',
     project: 'chromium-desktop',
     rows: 5000,
-    max: { p95Ratio: 2, over50: 10 },
+    max: { p95Ratio: 2, over50: 6 },
     why: 'Page commits: a page that lands in one long frame shows here.',
   },
   {
     scenario: 'hide-show',
     project: '*',
     rows: 5000,
-    max: { peakMounted: 60 },
+    max: { peakMounted: 45 },
     why: 'C4: showing the pane again mounted every loaded row (3 760 in the baseline).',
   },
   {
     scenario: 'font-late',
     project: 'chromium-desktop',
     rows: 5000,
-    max: { peakMounted: 80 },
+    max: { peakMounted: 60 },
     why: 'A font load remounted every row rich (3 026 in the baseline).',
   },
   {
     scenario: 'send-while-up',
-    project: '*',
+    project: 'chromium-desktop',
     rows: 5000,
-    max: { msToTail: 1000, framesOffTailAfterReaching: 6, over50: 2 },
+    max: { msToTail: 400, framesOffTailAfterReaching: 2, over50: 2 },
     why: 'C2: after a send the view reaches the tail and stays there while the reply streams.',
+  },
+  {
+    scenario: 'send-while-up',
+    project: 'webkit-iphone',
+    rows: 5000,
+    max: { msToTail: 800, framesOffTailAfterReaching: 8, over50: 4 },
+    why: 'C2 on WebKit: the tail is reached by the fallback controller, a few frames later.',
   },
   {
     scenario: 'read-while-streaming',
@@ -143,7 +157,7 @@ export const LIMITS: Limit[] = [
     scenario: 'fling',
     project: 'chromium-pixel',
     rows: 5000,
-    max: { over50: 100 },
+    max: { over50: 40 },
     why: 'Fling through thousands of loaded rows.',
   },
 ]
