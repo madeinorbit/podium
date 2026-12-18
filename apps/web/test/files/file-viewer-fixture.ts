@@ -45,10 +45,9 @@ export function createFileViewerFixture(count = 12, sessionCount = count) {
     }
   }
   const gitRead = async (
-    request: { op: string; args?: Record<string, unknown> },
+    request: Record<string, unknown>,
   ): Promise<{ ok: true; output: string }> => {
     calls.git.push(request)
-    void request
     return { ok: true, output: VIEWER_DIFF }
   }
   Object.assign(fixture.api, {
