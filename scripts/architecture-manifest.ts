@@ -806,6 +806,10 @@ export const BROWSER_ENTRYPOINTS: ReadonlyMap<string, string> = new Map([
   // RN-safe on purpose (fetch, URL, crypto.getRandomValues); the Ed25519
   // verifier is a dynamic import of @noble/curves, out of the startup bundle.
   ['@podium/runtime/server-follow', 'packages/runtime/src/server-follow.ts'],
+  // The live directory ask and the dial's wait/avoid table (POD-9107): every client app and
+  // the daemon resolve where a workspace is live before each dial. Pure fetch, URL and
+  // AbortSignal over @podium/protocol; RN-safe.
+  ['@podium/runtime/workspace-target', 'packages/runtime/src/workspace-target.ts'],
   // packages/harness — the static facts a bundle may have (POD-2206), and ONLY
   // those. The barrel and `./metadata` both reach `AGENT_MANIFESTS`, whose
   // closure holds the sqlite modules that evaluate `createRequire` at module
