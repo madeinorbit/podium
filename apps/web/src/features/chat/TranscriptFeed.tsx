@@ -759,6 +759,17 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   const narrowActions = useNarrowMessageActions(windowScroller)
   /** A row's element, from its place in `list`: the feed, or the rows being
    *  prepared above it (POD-9018). */
+  // foldLayout builds new line objects on every render. Hand a row the one it
+  // had while its fold and state are unchanged, so its memo holds.
+  const lines = useRef(new WeakMap<object, FoldLine[]>())
+  const steadyLine = (line: FoldLine | undefined): FoldLine | undefined => {
+    if (!line) return line
+    const known = lines.current.get(line.fold) ?? []
+    const same = known.find((k) => k.open === line.open && k.expanded === line.expanded)
+    if (same) return same
+    lines.current.set(line.fold, [...known, line])
+    return line
+  }
   const feedRow = (
     list: readonly RenderableRow[],
     pos: number,
@@ -774,13 +785,14 @@ export const TranscriptFeed = observer(function TranscriptFeed(
         props={props}
         template={row}
         index={index}
-        pos={pos}
+        first={pos === 0}
+        last={list === feedRows && pos === props.rows.length - 1}
         previous={list[pos - 1]?.row}
         arrived={arrived}
         dayMark={marks.get(pos)}
         searchMatches={searchMatches}
         hidden={shape.hidden.has(index)}
-        line={shape.lines.get(index)}
+        line={steadyLine(shape.lines.get(index))}
         foldState={foldState}
         newest={shape.lines.get(index)?.fold === rowFolds.trailing}
         standIn={rowFolds.standIns.has(index)}
@@ -1217,7 +1229,8 @@ const TranscriptRow = observer(function TranscriptRow({
   props,
   template,
   index: idx,
-  pos,
+  first,
+  last,
   previous,
   arrived,
   dayMark,
@@ -1229,7 +1242,11 @@ const TranscriptRow = observer(function TranscriptRow({
   props: TranscriptFeedProps
   template: ChatRow
   index: number
-  pos: number
+  /** The row opens the mounted list. Booleans rather than the position, so a
+   * batch entering above does not re-render every row below it. */
+  first: boolean
+  /** The row closes the list, the trailing row the tail's live phrase owns. */
+  last: boolean
   previous?: ChatRow
   arrived: boolean
   dayMark?: string
@@ -1284,7 +1301,7 @@ const TranscriptRow = observer(function TranscriptRow({
   // where the row is often the sticky continuation of an exchange whose
   // opening is scrolled away above).
   const turn: TurnPosition | undefined =
-    pos > 0 && isOperatorPromptRow(displayRow) ? 'open' : turnPosition(displayRow)
+    !first && isOperatorPromptRow(displayRow) ? 'open' : turnPosition(displayRow)
   const process = processPosition(displayRow, previous)
   const identity = rowIdentity(row)
   // THE DAY MARK (POD-701). A per-row clock is ambiguous the moment a
@@ -1314,7 +1331,7 @@ const TranscriptRow = observer(function TranscriptRow({
         // owns its live phrase and timer. MOUNT POSITION, not `idx`: `rows`
         // is the bounded trailing window while `idx` is the absolute index.
         live={
-          pos === props.rows.length - 1 &&
+          last &&
           trailingRunIsLive(
             props.chat?.view.activity ?? props.activity ?? null,
             presentation?.tailRow(row) ?? row,
