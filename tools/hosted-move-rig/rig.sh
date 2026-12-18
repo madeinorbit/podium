@@ -78,13 +78,8 @@ pair_code() { admin pair-code | bun -e 'console.log(JSON.parse(await Bun.stdin.t
 
 case "${1:-}" in
   prepare)
-    PATH="$HOME/.cargo/bin:$PATH" bun --conditions=@podium/source -e '
-      const { resolveHostBin } = await import("@podium/pty/host-bin")
-      const bin = resolveHostBin({ fresh: true })
-      if (!bin) process.exit(1)
-      await Bun.write(process.argv[1], Bun.file(bin))' "$RIG_DIR/podium-host" \
+    PATH="$HOME/.cargo/bin:$PATH" bun --conditions=@podium/source tools/hosted-move-rig/host-bin.ts "$RIG_DIR/podium-host" \
       || die "could not build or find podium-host"
-    chmod 0755 "$RIG_DIR/podium-host"
     [ -f apps/web/dist/index.html ] && [ "${RIG_BUILD_WEB:-0}" != 1 ] || bun run --cwd apps/web build >"$RIG_DIR/build-web.log" 2>&1 \
       || { tail -30 "$RIG_DIR/build-web.log"; die "the web client did not build"; }
     docker build -q -t "$IMAGE" -f tools/hosted-move-rig/machine.Dockerfile tools/hosted-move-rig >/dev/null
