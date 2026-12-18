@@ -4347,6 +4347,23 @@ html[data-density="compact"] .brief-shelf {
   cursor: pointer;
   touch-action: none;
 }
+/* The bands, marks and viewport box are painted on this canvas (POD-9097: on
+   WebKit, boxes changing beside the feed after a tail write let the scroll
+   offset fall short of the tail). It reaches 8px past the track on every side,
+   where the marks, the viewport box and the active glow overhang. The rules
+   below still define how each looks: the canvas reads them from hidden
+   swatches. */
+.minimap-canvas {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  width: calc(100% + 16px);
+  height: calc(100% + 16px);
+  pointer-events: none;
+}
+.minimap-swatches {
+  display: none;
+}
 .minimap-tick {
   position: absolute;
   inset-inline: 0;

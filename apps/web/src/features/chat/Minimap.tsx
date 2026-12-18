@@ -1,6 +1,6 @@
 // Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
 import type { JSX } from 'react'
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
 import {
   type BlockOffset,
@@ -17,7 +17,7 @@ import { FOLD_GEOMETRY_EVENT } from './turn-fold'
  * THE TRANSCRIPT MAP (POD-413) — a barcode that now says what its bars are.
  *
  * The geometry is unchanged and still the good part: one tick per block,
- * absolutely positioned from real DOM offsets, so ticks, the viewport box and
+ * placed from real DOM offsets (painted on one canvas, POD-9097), so ticks, the viewport box and
  * click-to-scrub all live in ONE linear coordinate space (ratios of
  * scrollHeight). What was missing was meaning. Four greys and a blue with no
  * legend and no hover target is a texture, not an instrument — you could see
@@ -97,14 +97,256 @@ function rowOffsets(scroller: HTMLElement, total: number): BlockOffset[] {
   return offsets
 }
 
-/** The viewport box: the only part of the map that follows scrolling. It
- *  re-renders alone, so a scroll frame costs one element, not one per row. */
-function MinimapView({
+/** What the map draws, in paint order: later wins the overlap. Positions are
+ *  ratios of the scroller's scrollHeight, like the ticks they come from. */
+export type MinimapShape =
+  | { shape: 'tick'; kind: BandKind; row: number; top: number; height: number; hover: boolean }
+  | { shape: 'mark'; active: boolean; top: number; height: number }
+
+/** Every band, then every search mark. The field is painted first and the
+ *  landmarks over it, so a prompt or an answer is never hidden under the work
+ *  around it. Search marks are an OVERLAY on the right edge, not a recolouring:
+ *  a hit is orthogonal to what the band is, and a reader mid-search should
+ *  still be able to see that the thing they found is an answer. */
+export function minimapShapes(
+  ticks: readonly MinimapTick[],
+  kinds: readonly BandKind[],
+  hoverRow: number | undefined,
+  rowMatch: (i: number) => 'active' | 'match' | null,
+): MinimapShape[] {
+  const field: MinimapShape[] = []
+  const landmarks: MinimapShape[] = []
+  const marks: MinimapShape[] = []
+  for (const tick of ticks) {
+    const kind = kinds[tick.index]
+    if (kind === undefined) continue
+    const height = Math.max(0.004, tick.height)
+    ;(LANDMARK.has(kind) ? landmarks : field).push({
+      shape: 'tick',
+      kind,
+      row: tick.index,
+      top: tick.top,
+      height,
+      hover: hoverRow === tick.index,
+    })
+    const mark = rowMatch(tick.index)
+    if (mark) marks.push({ shape: 'mark', active: mark === 'active', top: tick.top, height })
+  }
+  return [...field, ...landmarks, ...marks]
+}
+
+/** How far the canvas reaches past the track on each side: the search marks
+ *  ride outside its right edge, the viewport box 2px outside both, and the
+ *  active mark's glow further. */
+const CANVAS_PAD = 8
+
+interface BoxStyle {
+  color: string
+  left: number | undefined
+  right: number | undefined
+  width: number | undefined
+  minHeight: number
+  radius: number
+  borderColor: string
+  borderWidth: number
+  shadow: { color: string; blur: number; spread: number } | undefined
+  filter: string
+}
+
+const px = (value: string): number | undefined => {
+  const number = Number.parseFloat(value)
+  return Number.isFinite(number) ? number : undefined
+}
+
+/** A computed box-shadow, `<color> <x> <y> <blur> <spread>`, for the one shadow
+ *  each band style has. */
+function shadowOf(value: string): BoxStyle['shadow'] {
+  const match = /^(.*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+(-?[\d.]+)px)?/.exec(
+    value,
+  )
+  const [, color, , , blur, spread] = match ?? []
+  if (!color) return undefined
+  return { color, blur: Number(blur), spread: Number(spread ?? 0) }
+}
+
+function boxStyle(element: Element | null): BoxStyle | undefined {
+  if (!element) return undefined
+  const style = getComputedStyle(element)
+  return {
+    color: style.backgroundColor,
+    left: px(style.left),
+    right: px(style.right),
+    width: px(style.width),
+    minHeight: px(style.minHeight) ?? 0,
+    radius: px(style.borderTopLeftRadius) ?? 0,
+    borderColor: style.borderTopColor,
+    borderWidth: px(style.borderTopWidth) ?? 0,
+    shadow: shadowOf(style.boxShadow),
+    filter: style.filter && style.filter !== 'none' ? style.filter : 'none',
+  }
+}
+
+function roundedRect(
+  context: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+): void {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2))
+  context.beginPath()
+  context.moveTo(x + r, y)
+  context.arcTo(x + width, y, x + width, y + height, r)
+  context.arcTo(x + width, y + height, x, y + height, r)
+  context.arcTo(x, y + height, x, y, r)
+  context.arcTo(x, y, x + width, y, r)
+  context.closePath()
+}
+
+/** The last drawing of each canvas, for tests: a canvas keeps no record. */
+const drawn = new WeakMap<
+  HTMLCanvasElement,
+  { shapes: readonly MinimapShape[]; view: { top: number; height: number } }
+>()
+export function drawnMinimap(
+  canvas: Element | null,
+): { shapes: readonly MinimapShape[]; view: { top: number; height: number } } | undefined {
+  return canvas instanceof HTMLCanvasElement ? drawn.get(canvas) : undefined
+}
+
+/** Paint the bands, the search marks and the viewport box. Their look stays in
+ *  the stylesheet: each is read from a hidden swatch carrying its classes. */
+function drawMap(
+  canvas: HTMLCanvasElement,
+  track: HTMLElement,
+  swatches: HTMLElement,
+  shapes: readonly MinimapShape[],
+  view: { top: number; height: number },
+): void {
+  drawn.set(canvas, { shapes, view })
+  const width = track.clientWidth
+  const height = track.clientHeight
+  const ratio = window.devicePixelRatio || 1
+  const backingWidth = Math.round((width + 2 * CANVAS_PAD) * ratio)
+  const backingHeight = Math.round((height + 2 * CANVAS_PAD) * ratio)
+  if (canvas.width !== backingWidth) canvas.width = backingWidth
+  if (canvas.height !== backingHeight) canvas.height = backingHeight
+  let context: CanvasRenderingContext2D | null = null
+  try {
+    context = canvas.getContext('2d')
+  } catch {
+    context = null
+  }
+  if (!context) return
+  context.setTransform(ratio, 0, 0, ratio, 0, 0)
+  context.clearRect(0, 0, width + 2 * CANVAS_PAD, height + 2 * CANVAS_PAD)
+  const styles = new Map<string, BoxStyle | undefined>()
+  const style = (key: string) => {
+    if (!styles.has(key))
+      styles.set(key, boxStyle(swatches.querySelector(`[data-swatch="${key}"]`)))
+    return styles.get(key)
+  }
+  // Edges on whole device pixels, as the browser places a box: an edge between
+  // two pixels would blur the line between two bands.
+  const snap = (value: number) => Math.round(value * ratio) / ratio
+  const span = (top: number, size: number): [number, number] => {
+    const start = snap(top)
+    return [start, snap(top + size) - start]
+  }
+  for (const shape of shapes) {
+    const top = CANVAS_PAD + shape.top * height
+    if (shape.shape === 'tick') {
+      const look = style(shape.kind)
+      if (!look) continue
+      const x = CANVAS_PAD + (look.left ?? 0)
+      const w = width - (look.left ?? 0) - (look.right ?? 0)
+      const [y, h] = span(top, Math.max(look.minHeight, shape.height * height))
+      const hover = shape.hover ? style('hover') : undefined
+      // The hover lift (a filter) and its ring (a 1px spread shadow in the ground
+      // colour); the filter covers the ring too, as it does on a box.
+      if (hover && hover.filter !== 'none' && 'filter' in context) context.filter = hover.filter
+      if (hover?.shadow) {
+        const spread = hover.shadow.spread
+        context.fillStyle = hover.shadow.color
+        roundedRect(
+          context,
+          x - spread,
+          y - spread,
+          w + 2 * spread,
+          h + 2 * spread,
+          look.radius + spread,
+        )
+        context.fill()
+      }
+      context.fillStyle = look.color
+      roundedRect(context, x, y, w, h, look.radius)
+      context.fill()
+      if ('filter' in context) context.filter = 'none'
+    } else {
+      const look = style(shape.active ? 'mark-active' : 'mark')
+      if (!look) continue
+      const w = look.width ?? 2
+      const x = CANVAS_PAD + width - (look.right ?? 0) - w
+      const [y, h] = span(top, Math.max(look.minHeight, shape.height * height))
+      if (look.shadow && look.shadow.blur > 0) {
+        context.shadowColor = look.shadow.color
+        context.shadowBlur = look.shadow.blur
+      }
+      context.fillStyle = look.color
+      roundedRect(context, x, y, w, h, look.radius)
+      context.fill()
+      context.shadowColor = 'transparent'
+      context.shadowBlur = 0
+    }
+  }
+  const box = style('view')
+  if (box && box.borderWidth > 0) {
+    const x = CANVAS_PAD + (box.left ?? 0)
+    const w = width - (box.left ?? 0) - (box.right ?? 0)
+    const [y, h] = span(CANVAS_PAD + view.top * height, Math.max(0.04, view.height) * height)
+    const line = box.borderWidth
+    context.lineWidth = line
+    context.strokeStyle = box.borderColor
+    roundedRect(context, x + line / 2, y + line / 2, w - line, h - line, box.radius - line / 2)
+    context.stroke()
+  }
+}
+
+/**
+ * The bands, search marks and viewport box, painted on one canvas. Not one
+ * element per band: on WebKit a layout or paint of any box beside the feed in
+ * the frame after a tail write let its scrolling thread answer that write with
+ * an offset clamped to the range from before the newest rows, 23-46 px short
+ * of the tail. A canvas redraw does not (POD-9097). The viewport box follows
+ * scrolling by a redraw in the next frame, with no React render.
+ */
+function MinimapCanvas({
+  shapes,
   scrollerRef,
+  trackRef,
 }: {
+  shapes: readonly MinimapShape[]
   scrollerRef: React.RefObject<HTMLDivElement | null>
+  trackRef: React.RefObject<HTMLDivElement | null>
 }): JSX.Element {
-  const [viewport, setViewport] = useState({ top: 0, height: 1 })
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const swatchesRef = useRef<HTMLSpanElement | null>(null)
+  const shapesRef = useRef(shapes)
+  const view = useRef({ top: 0, height: 1 })
+  const draw = useCallback(() => {
+    const canvas = canvasRef.current
+    const track = trackRef.current
+    const swatches = swatchesRef.current
+    if (canvas && track && swatches)
+      drawMap(canvas, track, swatches, shapesRef.current, view.current)
+  }, [trackRef])
+
+  useLayoutEffect(() => {
+    shapesRef.current = shapes
+    draw()
+  }, [shapes, draw])
+
   useEffect(() => {
     const el = scrollerRef.current
     if (!el) return
@@ -112,7 +354,8 @@ function MinimapView({
     const read = () => {
       rafId = undefined
       const total = el.scrollHeight || 1
-      setViewport({ top: el.scrollTop / total, height: el.clientHeight / total })
+      view.current = { top: el.scrollTop / total, height: el.clientHeight / total }
+      draw()
     }
     const schedule = () => {
       if (rafId === undefined) rafId = requestAnimationFrame(read)
@@ -122,95 +365,36 @@ function MinimapView({
     const ro = new ResizeObserver(schedule)
     ro.observe(el)
     if (el.firstElementChild) ro.observe(el.firstElementChild)
+    if (trackRef.current) ro.observe(trackRef.current)
+    // A theme switch changes the colours the swatches resolve to.
+    const theme = new MutationObserver(schedule)
+    theme.observe(document.documentElement, { attributes: true })
+    const scheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+    scheme?.addEventListener?.('change', schedule)
     return () => {
       if (rafId !== undefined) cancelAnimationFrame(rafId)
       el.removeEventListener('scroll', schedule)
       ro.disconnect()
+      theme.disconnect()
+      scheme?.removeEventListener?.('change', schedule)
     }
-  }, [scrollerRef])
-  return (
-    <div
-      className="minimap-view"
-      style={{
-        top: `${viewport.top * 100}%`,
-        height: `${Math.max(0.04, viewport.height) * 100}%`,
-      }}
-    />
-  )
-}
+  }, [scrollerRef, trackRef, draw])
 
-/** Every band and search mark. Memoised: it re-renders when the bands, the
- *  rows' kinds, the marks or the hovered band change, never on a scroll. */
-const MinimapBands = memo(function MinimapBands({
-  ticks,
-  kinds,
-  hoverRow,
-  rowMatch,
-}: {
-  ticks: MinimapTick[]
-  kinds: readonly BandKind[]
-  hoverRow: number | undefined
-  rowMatch: (i: number) => 'active' | 'match' | null
-}): JSX.Element {
-  // THE FIELD PAINTS FIRST, THE LANDMARKS PAINT OVER IT (POD-1218). Ticks are
-  // absolutely positioned siblings with no z-index, so wherever two overlap the
-  // later one wins — and they DO overlap, because a band shorter than the floor is
-  // drawn at the floor. That is precisely the prompt's case: a typed line is the
-  // shortest row in a long transcript, the run of work under it is the longest,
-  // and drawing in row order let that work repaint all but a sliver of the very
-  // band the reader was scrubbing for. Ordering by rung instead of by position
-  // costs nothing (the ticks carry their own `top`) and makes the guarantee
-  // structural: a landmark cannot be painted over by the field it stands out of.
-  const field: MinimapTick[] = []
-  const landmarks: MinimapTick[] = []
-  for (const tick of ticks) {
-    const kind = kinds[tick.index]
-    if (kind === undefined) continue
-    ;(LANDMARK.has(kind) ? landmarks : field).push(tick)
-  }
   return (
     <>
-      {[...field, ...landmarks].map((tick) => {
-        const kind = kinds[tick.index]!
-        return (
-          <div
-            key={tick.index}
-            // Priority of attention: your prompts > the final answer > agent
-            // prose > tool/system — carried by WIDTH as well as by hue, so the
-            // shape of a session is readable before any colour is decoded (and
-            // still readable if colour isn't available to the reader at all).
-            className={cn(
-              'minimap-tick',
-              `minimap-tick--${kind}`,
-              hoverRow === tick.index && 'minimap-tick--hover',
-            )}
-            style={{
-              top: `${tick.top * 100}%`,
-              height: `${Math.max(0.004, tick.height) * 100}%`,
-            }}
-          />
-        )
-      })}
-      {/* Search marks are an OVERLAY on the right edge, not a recolouring: a
-          hit is orthogonal to what the band is, and a reader mid-search should
-          still be able to see that the thing they found is an answer. */}
-      {ticks.map((tick) => {
-        const mark = rowMatch(tick.index)
-        if (!mark) return null
-        return (
-          <div
-            key={`m${tick.index}`}
-            className={cn('minimap-mark', mark === 'active' && 'minimap-mark--active')}
-            style={{
-              top: `${tick.top * 100}%`,
-              height: `${Math.max(0.004, tick.height) * 100}%`,
-            }}
-          />
-        )
-      })}
+      <canvas ref={canvasRef} className="minimap-canvas" />
+      <span ref={swatchesRef} className="minimap-swatches" aria-hidden="true">
+        {(Object.keys(BAND_WORD) as BandKind[]).map((kind) => (
+          <span key={kind} data-swatch={kind} className={`minimap-tick minimap-tick--${kind}`} />
+        ))}
+        <span data-swatch="hover" className="minimap-tick minimap-tick--hover" />
+        <span data-swatch="mark" className="minimap-mark" />
+        <span data-swatch="mark-active" className="minimap-mark minimap-mark--active" />
+        <span data-swatch="view" className="minimap-view" />
+      </span>
     </>
   )
-})
+}
 
 /** Trim a band's text to flyout width without cutting mid-word where avoidable. */
 function snippet(text: string, max = 68): string {
@@ -370,6 +554,11 @@ export function Minimap({
   }, [rows, matches, activeMatch])
 
   /** Pointer Y → ratio of the track, which IS the ratio of scrollHeight. */
+  const shapes = useMemo(
+    () => minimapShapes(liveTicks, kinds, hover?.row, rowMatch),
+    [liveTicks, kinds, hover?.row, rowMatch],
+  )
+
   const ratioAt = (clientY: number): number | null => {
     const track = trackRef.current
     if (!track) return null
@@ -421,8 +610,8 @@ export function Minimap({
 
   return (
     <div className="minimap">
-      {/* The whole strip is the scrub surface; ticks are non-interactive colour
-          guides (pointer-events-none) so clicks/drags reach the track. */}
+      {/* The whole strip is the scrub surface; the painted bands take no
+          pointer input, so clicks/drags reach the track. */}
       <div
         ref={trackRef}
         className="minimap-track"
@@ -448,8 +637,7 @@ export function Minimap({
           setHover(null)
         }}
       >
-        <MinimapBands ticks={liveTicks} kinds={kinds} hoverRow={hover?.row} rowMatch={rowMatch} />
-        <MinimapView scrollerRef={scrollerRef} />
+        <MinimapCanvas shapes={shapes} scrollerRef={scrollerRef} trackRef={trackRef} />
       </div>
       {/* The legend, delivered where it is asked for: the word names the colour
           under the pointer, the text names that particular band. */}
