@@ -89,6 +89,9 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
       // Server move and import wire frames/results (POD-9040/9041): a machine move or hosted
       // import carries the workspace in its data, never selected by the public edge.
       'packages/protocol/src/messages/server-transfer.ts',
+      // The live directory's answer (POD-9106), which the server WRITES for a client app or
+      // daemon to read; no server route parses it from a request.
+      'packages/protocol/src/live-directory.ts',
       // The join and pairing envelopes the server WRITES for a device to read;
       // no server route parses them from a request.
       'packages/protocol/src/pairing.ts',

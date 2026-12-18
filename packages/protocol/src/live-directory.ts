@@ -90,7 +90,7 @@ export type LiveWhereAnswer = z.infer<typeof LiveWhereAnswer>
  *     Podium-Machine-Proof: pair <machineId> <pairCode>
  *
  * `key`: the machine's enrolled key signs {@link liveWhereTranscript} of the request's own
- * workspace selector (the exact `?workspace=` value or `Podium-Workspace(-Id)` header it sends;
+ * workspace selector (the exact `?workspace=` value or workspace header it sends;
  * empty on a self-hosted server where it sends none) at `issuedAtMs`, within
  * {@link MACHINE_PROOF_SKEW_MS} of the server's clock. `token`: a machine still on a bearer
  * credential sends it. `pair`: a machine that is pairing sends its one-use pair code; the

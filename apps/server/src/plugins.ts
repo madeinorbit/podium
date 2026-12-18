@@ -186,7 +186,7 @@ export interface PodiumPlugin {
   onRequest?(request: Request): Response | undefined | Promise<Response | undefined>
   /**
    * A WORKSPACE SLUG TO ITS ID (POD-9106; design POD-9105 section 8), asked by a hosted `api`
-   * process's workspace edge for the slug of `Podium-Workspace` and a `?workspace=` value that
+   * process's workspace edge for the slug of the workspace header and a `?workspace=` value that
    * is not an id: a current or a retired slug (the edition's `workspaces` and
    * `workspace_slug_history`). Undefined for an unknown slug. The edition bounds and caches its
    * own lookups, per caller (`callerAddress`); a throw answers `503 workspace_unavailable`. The
