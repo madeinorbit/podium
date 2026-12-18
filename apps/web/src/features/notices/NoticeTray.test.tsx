@@ -114,7 +114,7 @@ describe('NoticeTray', () => {
     expect(screen.getByTestId('notice-empty').textContent).toBe('Nothing needs you.')
   })
 
-  it('opening a notice marks it read and goes to its task at the comment', () => {
+  it('opening a notice marks it read and goes to its task at the comment', async () => {
     pool.apply({ type: 'replace', rows: [row('a')] })
     render(<NoticeTray />)
     fireEvent.click(screen.getByTestId('notice-tray'))

@@ -53,7 +53,7 @@ it('opens a full fixture mission in Waterfall without throwing the loading senti
   const handle = createRuntimeWorklistPool(ctx.engine, screenOptions(poolBackedScreens, ctx.engine))
   // This scenario seeds every row and has no CollectionLoader.
   fullDevice(handle.pool)
-  const screen = new MissionScreen(handle.pool, 'i1766')
+  const screen = new MissionScreen(handle.pool, ctx.targets.visibleRootId)
   state.pool = handle.pool
   state.now = ctx.corpus.fixedNow
   const stop = autorun(() => void screen.ready)

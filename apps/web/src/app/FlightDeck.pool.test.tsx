@@ -273,14 +273,12 @@ async function settled() {
 }
 
 describe('rendered mission pane parity', () => {
-  it.each([
-    [1, 'i1766'],
-    [4, 'i13916'],
-    [4, 'i14941'],
-  ] as const)(
-    'paints a runtime mission at %sx (%s) on a full fixture device',
-    async (scale, id) => {
+  it.each([1, 4] as const)(
+    'paints a runtime mission at %sx on a full fixture device',
+    async (scale) => {
       const ctx = await startScenarioEngine(scale, { seed: 4443 })
+      // A mission opening targets the visible mission root, not a task under it.
+      const id = ctx.targets.visibleRootId
       const handle = createRuntimeWorklistPool(
         ctx.engine,
         screenOptions(poolBackedScreens, ctx.engine),
@@ -303,14 +301,7 @@ describe('rendered mission pane parity', () => {
             ).not.toBeNull(),
           { timeout: 10_000 },
         )
-        const root = missionView(pool).issue(state.selectedIssueId)
-        console.info('FLIGHTDEBUG', JSON.stringify({
-          selected: state.selectedIssueId,
-          rootId: root && typeof root !== 'symbol' ? root.id : root,
-          displayRef: root && typeof root !== 'symbol' ? root.displayRef : root,
-          scroller: current.container.querySelector('[data-testid="flight-deck-scroller"]')?.className,
-          header: current.container.querySelector('.deck-header')?.textContent?.slice(0, 100),
-        }))
+        const root = missionView(pool).issue(id)
         expect(
           root && typeof root !== 'symbol'
             ? current.container.querySelector('.deck-header')?.textContent

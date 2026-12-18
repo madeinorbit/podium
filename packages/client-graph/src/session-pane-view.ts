@@ -96,6 +96,11 @@ export class SessionPanes {
     const value = paneWindow(this.pool)
     return !value || value === LOADING ? EMPTY_WINDOW : value
   }
+  /** The window source has not answered yet; a dock mapping read must wait. */
+  windowLoading(): boolean {
+    const value = paneWindow(this.pool)
+    return !value || value === LOADING
+  }
   machines(): MachineFacts[] { return paneMachines(this.pool) }
   spawnConfirmed(id: string): boolean { return paneSpawnConfirmed(this.pool, id) }
   hasSessions(): boolean { return paneHasSessions(this.pool) }

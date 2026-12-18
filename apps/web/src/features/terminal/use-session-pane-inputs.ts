@@ -90,7 +90,8 @@ export function useDockPaneInputs(cwd: string, pending: string | null): DockPane
   const pool = useWorklistPool()
   if (!pool) return EMPTY_DOCK
   const panes = sessionPanes(pool),
-    controls = panes.window()
+    controls = panes.window(),
+    windowLoading = panes.windowLoading()
   const mappedId = controls.dockShells[cwd]
   const mapped = mappedId === undefined ? undefined : asSessionId(mappedId)
   const present = mapped ? panes.pane(pool.sessionObject(mapped)).present : undefined
@@ -99,7 +100,7 @@ export function useDockPaneInputs(cwd: string, pending: string | null): DockPane
     session: present === true && mapped ? pool.sessionObject(mapped) : undefined,
     pendingPresent: !!panes.loaded(pending),
     hasSessions: panes.hasSessions(),
-    loading: present === LOADING,
+    loading: windowLoading || present === LOADING,
   }
 }
 /** The terminal's birth grid, read inside the dock terminal's observer. */
