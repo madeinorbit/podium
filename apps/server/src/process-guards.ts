@@ -130,6 +130,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "One settle at a time of this installation's own deferred data plane child (its child link); each process settles its own children.",
   },
   {
+    file: 'apps/server/src/transfer-store-control.ts',
+    name: 'ownerForChild:turn',
+    reason: 'own-links',
+    why: "Orders fence, release and restart asks from this process's own machine child on its control link, and holds the fence in this parent's memory; another process supervises its own child.",
+  },
+  {
     file: 'apps/server/src/sync-worker/worker-client.ts',
     name: 'SyncWorkerClient.terminations',
     reason: 'own-links',
@@ -794,6 +800,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "Yields this process's own event loop once per slice of runtime work; it decides nothing for another process.",
   },
   {
+    file: 'apps/server/src/modules/sessions/transcript-follows.ts',
+    name: 'TranscriptFollows.sessions',
+    reason: 'own-links',
+    why: "The follow list of this process's own client sockets: each connection's follow and preview live only for the socket connected here, each follow reads the stored chat_items (chat-items.ts), and the gate's committed slices publish to it in session-wiring.ts; another process holds its own sockets' list.",
+  },
+  {
     file: 'apps/server/src/modules/sessions/settings-refresh.ts',
     name: 'AutoContinueSettingsRefresh.applied',
     reason: 'owned',
@@ -835,12 +847,6 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     name: 'ConnectPublisher.#inFlight',
     reason: 'coalescing',
     why: "One publication of this installation's Connect record at a time; a repeat is accepted by Connect and a newer installation generation wins there (modules/connect/publisher.ts).",
-  },
-  {
-    file: 'apps/server/src/modules/server-transfer/legs.ts',
-    name: 'serverMoveLegs:pathsByTransfer',
-    reason: 'own-transactions',
-    why: 'Paths of the files of one server move this process runs (self-hosted only); it lives for that move.',
   },
   {
     file: 'apps/server/src/modules/server-transfer/lock.ts',
