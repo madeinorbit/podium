@@ -92,9 +92,6 @@ const SAMPLER = () => {
     step: 'open',
     inputAt: 0,
     worstJump: { px: 0, step: '', at: 0 } as Record<string, unknown> & { px: number },
-    /** The reader row's movement that the frame's own scroll does not explain:
-     *  a layout shift, with or without input. */
-    worstShift: { px: 0 } as Record<string, unknown> & { px: number },
     blankFrames: 0,
     blankWorst: 0,
     blankRows: [] as Array<{ key: string; height: number; shell: boolean }>,
@@ -164,9 +161,6 @@ const SAMPLER = () => {
         const moved = top - state.reader.top
         if (quiet && Math.abs(moved) > state.worstJump.px)
           state.worstJump = { px: Math.abs(moved), ...context() }
-        const shift = Math.abs(moved + ds)
-        if (shift > state.worstShift.px)
-          state.worstShift = { px: shift, input: !quiet, ...context() }
       }
       state.reader = reader ? { key, top } : null
       last = { scrollTop: s.scrollTop, scrollHeight: s.scrollHeight, rows: rows.length }
@@ -345,7 +339,6 @@ async function runProbe(context: BrowserContext, project: string, sessionId: str
       const c = (window as any).__click
       const result = { ...c, tail: undefined, tailMax: Math.max(0, ...c.tail) }
       c.worstJump = { px: 0, step: '', at: 0 }
-      c.worstShift = { px: 0 }
       c.blankRows = []
       c.blankWorst = 0
       c.blankFrames = 0
@@ -487,7 +480,6 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
       const c = (window as any).__click
       const result = { ...c, tail: undefined, tailMax: Math.max(0, ...c.tail) }
       c.worstJump = { px: 0, step: '', at: 0 }
-      c.worstShift = { px: 0 }
       c.blankRows = []
       c.blankWorst = 0
       c.blankFrames = 0
@@ -499,7 +491,7 @@ async function runProject(context: BrowserContext, project: string, sessionId: s
       path: join(out, project, `${steps.length}-${name.replace(/\W+/g, '-')}.png`),
     })
     console.log(
-      `${project} ${name}: jump ${Math.round(state.worstJump.px)} px, shift ${Math.round(state.worstShift.px)} px, blank ${state.blankWorst}, tail ${state.tailMax}`,
+      `${project} ${name}: jump ${Math.round(state.worstJump.px)} px, blank ${state.blankWorst}, tail ${state.tailMax}`,
     )
   }
   const workspace = phoneWeb(project)
