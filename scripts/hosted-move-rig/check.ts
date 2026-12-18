@@ -338,7 +338,13 @@ if (step === 'owner') {
         await page.waitForTimeout(4000)
         await shot(page, `${member.email}-after-account`)
         const accept = page.getByRole('button', { name: /accept|join/i }).first()
-        if (await accept.isVisible({ timeout: 15_000 }).catch(() => false)) await accept.click()
+        if (
+          await accept.waitFor({ timeout: 15_000 }).then(
+            () => true,
+            () => false,
+          )
+        )
+          await accept.click()
         await page.waitForTimeout(4000)
         return { url: page.url(), screenshot: await shot(page, `${member.email}-accepted`) }
       })

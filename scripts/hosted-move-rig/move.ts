@@ -107,10 +107,18 @@ try {
   // ---- 2. the start on the self-hosted settings screen --------------------------------------
   const page = await context.newPage()
   await page.goto(SOURCE)
+  // The first administrator, made by the first-run setup, has a password and no e-mail address.
   const password = page.getByLabel('Password')
-  if (await password.isVisible({ timeout: 15_000 }).catch(() => false)) {
+  if (
+    await password.waitFor({ timeout: 20_000 }).then(
+      () => true,
+      () => false,
+    )
+  ) {
     await password.fill(need('RIG_PASSWORD'))
+    await screenshot(page, 'source-sign-in')
     await page.getByLabel('Log in').click()
+    await password.waitFor({ state: 'detached', timeout: 30_000 })
   }
   await page.goto(`${SOURCE}/settings/machines`)
   await page.getByRole('button', { name: 'Move server' }).click({ timeout: 60_000 })
