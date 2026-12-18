@@ -297,13 +297,15 @@ describe('workspace package round trip', () => {
   it('carries a table of auto-numbered rows longer than a page once each, in number order', async () => {
     const ws = asWorkspaceId('ws_src')
     const source = await filledSource(engine, ws)
-    const total = PACKAGE_PAGE * 2 + 37
+    // Ids 1 … 900, below the fill's own, so they cross from one digit to three: text order is
+    // not number order.
+    const total = PACKAGE_PAGE + 400
     const payload = engine === 'pg' ? sql`CAST('{}' AS json)` : sql`'{}'`
     const run = storeSql(source.store, engine)
     await run.transaction(async () => {
       await run.run(sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${total})
-        INSERT INTO podium_events (workspace_id, ts, kind, subject, payload)
-        SELECT ${ws}, '2026-12-01T00:00:00.000Z', 'test.page', 'subject', ${payload} FROM n`)
+        INSERT INTO podium_events (workspace_id, id, ts, kind, subject, payload)
+        SELECT ${ws}, i, '2026-12-01T00:00:00.000Z', 'test.page', 'subject', ${payload} FROM n`)
       await run.run(sql`DELETE FROM sync_capture`)
     })
     const [held] = await run.all<{ n: number | string }>(countRows('podium_events', ws))

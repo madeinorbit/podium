@@ -182,7 +182,12 @@ function engineTable(tables: object, name: string): object {
 const pageRows = preparedFamily((db, t, shape: string) => {
   const [table = '', after] = shape.split('|')
   const plan = tablePlan(table)
-  const keyColumns = (plan.key.length === 0 ? ['workspace_id'] : plan.key).map(ident)
+  // The table's own columns, named with the table: a bare name in ORDER BY is the selected field
+  // of that name, and an int key is selected as text (1, 10, 100, 2, …), while the seek compares
+  // numbers: pages would repeat rows and skip others.
+  const keyColumns = (plan.key.length === 0 ? ['workspace_id'] : plan.key).map(
+    (column) => sql`${ident(table)}.${ident(column)}`,
+  )
   const keys = list(keyColumns)
   const from =
     after === 'after'
