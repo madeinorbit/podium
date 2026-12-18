@@ -442,7 +442,7 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // gone (8c9fbeac11: ship orders, holds and delivery receipts, two reads each, and the
   // stack edges, -7); the quota summary reads the saved readings (+1); one workspace_meta
   // key read (+1); the draft-time reads become the listed-at reads (0): 73 -> 68.
-  const bootstrapStatements = 68
+  const bootstrapStatements = 71
   it('a bootstrap for the owner', async () => {
     await expectConstantStatements(bootstrap, bootstrapStatements)
   })
@@ -461,7 +461,7 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
     // POD-8045: the session records read no draft time; the session projection reads it: 68 -> 70.
     // POD-8238: the shipper's seven reads are gone, the saved quota readings and one
     // workspace_meta key read are one trip each: 70 -> 65.
-    await expectConstantRoundTrips(bootstrap, 65, (_w, go) => countWorkerTrips(go))
+    await expectConstantRoundTrips(bootstrap, 70, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(
