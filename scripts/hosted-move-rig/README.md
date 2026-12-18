@@ -69,15 +69,37 @@ The failure runs use it.
 
 ## Driving a move
 
-These run on host A, with Chromium. Both need `RIG_SOURCE`, `RIG_APP`, `RIG_API` and the
-passwords; see each file's header.
+Everything that drives a browser runs through `rig.sh browser <script>`: Chromium in the
+`source` container's network namespace, so the self-hosted server sees a same-machine visitor
+on plain HTTP (it refuses sign-in over plain HTTP from any other computer), with the hosted
+certificate authority trusted. `RIG_*` variables pass through; see each file's header.
 
 - `move.ts` makes the move through the real screens:
-  1. On the hosted account page, it signs in and gets an import grant.
-  2. On the self-hosted Settings → Machines → **Move server**, it starts the move.
-  3. It records each step the screen shows, with its time, bytes and rows, in
-     `timeline.json`, and takes screenshots.
-- `check.ts owner|keys|members` runs the after-move checks.
+  1. On the hosted account page, it signs in and gets an import grant. The owner's account must
+     have room for one more workspace: an unused grant takes a workspace of the plan.
+  2. On the self-hosted Settings → Machines → **Move server**, it enters the hosted **API**
+     address (not the account page's) and the grant, types the confirmation and starts.
+  3. It records each step the screen shows, with its time, in `timeline.json`, and takes
+     screenshots. It ends when the screen says the workspace is on Podium Cloud, or when the
+     old address replaces the screen with "This workspace moved to Podium Cloud".
+  `RIG_STOP_AT=<step>` stops watching once a step is running (a failure run kills then);
+  `RIG_GRANT` skips step 1 and reuses a grant (a second move after an abort).
+- `cancel.ts`: the owner cancels a move on the hosted account page ("Cancel the move").
+- `check.ts owner|keys|members` runs the after-move checks. `members` reads the invitation and
+  verification mail from the hosted control port (`RIG_CONTROL`, `RIG_CONTROL_TOKEN`).
+  `RIG_ENDED_CWD`, `RIG_ENDED_ISSUE` and `RIG_ENDED_TITLE` name the ended session the owner check
+  opens; read them from the source database for the manifest's `queuedMailTo`.
 
-`admin.ts` makes single administrator calls (pairing codes, invitations, the machine list).
-`rig.sh admin <command>` runs them inside the `source` container.
+`rig.sh agents` lists the scripted agents' processes with their start times: the same
+processes before and after a move are the sessions that kept running.
+
+`admin.ts` makes single administrator calls inside the `source` container
+(`rig.sh admin <command>`): pairing codes, invitations, the machine list, `move-status` (the
+running move) and `move-recover <operation>` (answers the recovery ask of a server that
+restarted fenced).
+
+## Disk
+
+The reference-size history is about 9 GB on host A (database, package snapshots, logs). Keep
+one copy per side. After each recorded run, collect the evidence, then remove the containers
+with `docker rm -f -v` and delete the rig directory on both hosts.

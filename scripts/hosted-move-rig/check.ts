@@ -8,8 +8,9 @@
  *               mail, an automation, an artifact upload and a search each work; an ended
  *               session's history opens
  *     keys      a keystroke typed into a running session's terminal on the hosted web screen
- *     members   each member opens the invitation from their mail, makes their account, accepts,
- *               and finds their own issues as theirs (RIG_INVITES: JSON {email: link})
+ *     members   each member opens the invitation from their mail, makes their account, verifies
+ *               their e-mail, accepts, and finds their own issues as theirs (the mail is read from
+ *               the hosted rig's control port: RIG_CONTROL, RIG_CONTROL_TOKEN)
  *
  * RIG_ENDED_CWD, RIG_ENDED_ISSUE, RIG_ENDED_TITLE: the worktree, the task and the title of the
  * session that ended (the manifest's `queuedMailTo`).
@@ -124,6 +125,16 @@ function prompts(session: { id: string; machine: string }): string[] {
     .filter((entry) => entry.t === 'submit')
     .map((entry) => String(entry.prompt))
 }
+/** The mail the hosted rig captured for `to` (its control port; RIG_CONTROL, RIG_CONTROL_TOKEN). */
+async function mailTo(to: string): Promise<{ kind?: string; text: string }[]> {
+  const response = await fetch(`${need('RIG_CONTROL')}/mail?to=${encodeURIComponent(to)}`, {
+    headers: { authorization: `Bearer ${need('RIG_CONTROL_TOKEN')}` },
+  })
+  if (!response.ok) throw new Error(`mail ${response.status}`)
+  return (await response.json()) as { kind?: string; text: string }[]
+}
+const linkIn = (text: string): string | undefined => /https:\/\/\S+/.exec(text)?.[0]
+
 async function browserContext(
   mobile = false,
 ): Promise<{ close(): Promise<void>; context: BrowserContext }> {
@@ -355,41 +366,63 @@ if (step === 'owner') {
     await phone.close()
   }
 } else if (step === 'members') {
-  const invites: Record<string, string> = JSON.parse(need('RIG_INVITES'))
   const password = need('RIG_MEMBER_PASSWORD')
   for (const member of manifest.members) {
-    const link = invites[member.email]
     const { context, close } = await browserContext()
     try {
       const page = await context.newPage()
       await attempt(`${member.name} accepts the invitation`, async () => {
+        // The invitation the import sent, from the hosted rig's mail.
+        const invitation = (await mailTo(member.email)).findLast(
+          (mail) => mail.kind === 'workspace-invitation',
+        )
+        const link = invitation && linkIn(invitation.text)
         if (!link) throw new Error(`no invitation mail for ${member.email}`)
         await page.goto(link)
         await page.waitForTimeout(2000)
-        await shot(page, `${member.email}-invitation`)
-        // A new person makes their account from the invitation, then accepts it.
-        const create = page.getByRole('link', { name: /create|sign up/i }).first()
-        if (await create.isVisible().catch(() => false)) await create.click()
-        const name = page.locator('input[name="name"]')
-        if (await name.isVisible().catch(() => false)) await name.fill(member.name)
-        await page
-          .locator('input[name="email"]')
-          .fill(member.email)
-          .catch(() => {})
+        await shot(page, `${member.email}-1-invitation`)
+        // "Sign in to continue": a new person signs up from the sign-in page.
+        await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+        await page.getByRole('link', { name: 'Create an account' }).click()
+        await page.locator('input[name="name"]').fill(member.name)
+        await page.locator('input[name="email"]').fill(member.email)
         await page.locator('input[name="password"]').fill(password)
-        await page.getByRole('button', { name: /create account|sign in/i }).click()
-        await page.waitForTimeout(4000)
-        await shot(page, `${member.email}-after-account`)
-        const accept = page.getByRole('button', { name: /accept|join/i }).first()
-        if (
-          await accept.waitFor({ timeout: 15_000 }).then(
-            () => true,
-            () => false,
+        await page.getByRole('button', { name: 'Create account' }).click()
+        await page.getByRole('heading', { name: 'Check your email' }).waitFor({ timeout: 30_000 })
+        await shot(page, `${member.email}-2-check-your-email`)
+        // The verification link from the mail; it may ask for the password once more.
+        const verification = await until('the verification mail', 60_000, async () => {
+          const mail = (await mailTo(member.email)).findLast(
+            (m) => m.kind !== 'workspace-invitation' && /verif/i.test(`${m.kind} ${m.text}`),
           )
-        )
-          await accept.click()
+          return mail && linkIn(mail.text)
+        })
+        await page.goto(verification)
+        const confirm = page.getByRole('button', { name: 'Verify email' })
+        if (await confirm.isVisible({ timeout: 5000 }).catch(() => false)) {
+          await page.locator('input[name="password"]').fill(password)
+          await confirm.click()
+        }
+        await page.getByRole('heading', { name: 'Email verified' }).waitFor({ timeout: 30_000 })
+        await shot(page, `${member.email}-3-verified`)
+        // Back to the invitation, signed in: accept it.
+        await page.goto(link)
+        await page.waitForTimeout(2000)
+        const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+        if (await signIn.isVisible().catch(() => false)) {
+          await signIn.click()
+          await page.locator('input[name="email"]').fill(member.email)
+          await page.locator('input[name="password"]').fill(password)
+          await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+          await page.waitForTimeout(3000)
+        }
+        await shot(page, `${member.email}-4-invitation-signed-in`)
+        await page
+          .getByRole('button', { name: /accept|join/i })
+          .first()
+          .click({ timeout: 30_000 })
         await page.waitForTimeout(4000)
-        return { url: page.url(), screenshot: await shot(page, `${member.email}-accepted`) }
+        return { url: page.url(), screenshot: await shot(page, `${member.email}-5-accepted`) }
       })
       await attempt(`${member.name} finds their own issues as theirs`, async () => {
         const cookie = await signIn(member.email, password)
@@ -416,6 +449,9 @@ if (step === 'owner') {
     const session = manifest.sessions[0]
     await attempt('a terminal keystroke works', async () => {
       await openPane(page, RUNNING_CWD, session.id)
+      // The terminal view (a person may have left the session on its chat view).
+      const cli = page.getByTestId('mode-native')
+      if (await cli.isVisible().catch(() => false)) await cli.click()
       const terminal = page.locator('.xterm').first()
       await terminal.click()
       const text = `keys after the move ${Date.now()}`
