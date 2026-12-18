@@ -138,6 +138,18 @@ function taskOfFile(file: string): string | undefined {
  */
 const NEEDS_PG_FORM: ReadonlyMap<string, string> = new Map<string, string>()
 
+/**
+ * Definitions that never run on Postgres, keyed `file:name`, with why. They are intentionally
+ * SQLite-only, so their SQLite constructs are not Postgres-form debt; another test
+ * (`query-plan-audit.pg.test.ts`) keeps its own list of the same definitions.
+ */
+const SQLITE_ONLY_DEFINITIONS: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/workspace-package.ts:<anonymous>',
+    'The installation section pages use SQLite identity tables and json_each (POD-9043); installationSectionPage refuses a Postgres database because only a SQLite server writes from a section.',
+  ],
+])
+
 // ---------------------------------------------------------------------------
 // Reading the Postgres SQL
 // ---------------------------------------------------------------------------
@@ -1025,12 +1037,14 @@ describe('the dialect census', () => {
   })
 
   it('finds exactly the definitions listed as needing a Postgres form', () => {
+    const foundAll = census.censused.filter((entry) => entry.findings.length > 0)
+    const sqliteOnly = foundAll.filter((entry) => SQLITE_ONLY_DEFINITIONS.has(entry.key))
     const found = new Map(
-      census.censused
-        .filter((entry) => entry.findings.length > 0)
+      foundAll
+        .filter((entry) => !SQLITE_ONLY_DEFINITIONS.has(entry.key))
         .map((entry) => [entry.key, entry.findings.join(', ')]),
     )
-    const unchanged = census.censused.length - found.size
+    const unchanged = census.censused.length - found.size - sqliteOnly.length
     const byTask = new Map<string, string[]>()
     for (const [key, needs] of found) {
       const task = taskOfFile(fileOf(key)) ?? 'no owning task'
@@ -1038,7 +1052,7 @@ describe('the dialect census', () => {
     }
     console.log(
       `dialect census: ${census.censused.length} definitions, ${unchanged} build on Postgres unchanged, ` +
-        `${found.size} need a Postgres form, ${census.fragments} fragments\n` +
+        `${found.size} need a Postgres form, ${sqliteOnly.length} intentionally SQLite-only, ${census.fragments} fragments\n` +
         [...byTask]
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([task, lines]) => `${task} (${lines.length}):\n${lines.sort().join('\n')}`)
@@ -1048,8 +1062,12 @@ describe('the dialect census', () => {
       .filter(([key, needs]) => NEEDS_PG_FORM.get(key) !== needs)
       .map(([key, needs]) => `${key}: ${needs} (listed: ${NEEDS_PG_FORM.get(key) ?? 'no'})`)
     const stale = [...NEEDS_PG_FORM.keys()].filter((key) => !found.has(key))
+    const staleSqliteOnly = [...SQLITE_ONLY_DEFINITIONS.keys()].filter(
+      (key) => !sqliteOnly.some((entry) => entry.key === key),
+    )
     expect(unlisted).toEqual([])
     expect(stale).toEqual([])
+    expect(staleSqliteOnly).toEqual([])
   })
 
   it('names the task for every listed definition', () => {
