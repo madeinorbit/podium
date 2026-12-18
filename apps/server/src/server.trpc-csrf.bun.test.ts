@@ -65,6 +65,9 @@ describe('hosted tRPC CSRF boundary', () => {
     const provisioning = await StoreDatabase.open(storeLocation(), null, {
       bootWorkspace: WORKSPACE,
     })
+    // Hosted readers require sealed install secrets; the provisioner owns the
+    // legacy plaintext install key until this seals it.
+    await provisioning.sealInstallSecrets()
     await provisioning.close()
     server = await startServer({
       port: 0,
