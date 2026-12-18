@@ -51,11 +51,13 @@ const PROJECTS: Record<
 }
 
 // --- server calls ------------------------------------------------------------
+// The server refuses tRPC without it (CSRF guard), GETs included.
+const JSON_HEADERS = { 'content-type': 'application/json' }
 async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
   const response =
     input === undefined
-      ? await page.request.get(`${origin}/trpc/${path}`)
-      : await page.request.post(`${origin}/trpc/${path}`, { data: input })
+      ? await page.request.get(`${origin}/trpc/${path}`, { headers: JSON_HEADERS })
+      : await page.request.post(`${origin}/trpc/${path}`, { data: input, headers: JSON_HEADERS })
   if (!response.ok()) throw new Error(`${path}: ${response.status()} ${await response.text()}`)
   return ((await response.json()) as { result: { data: T } }).result.data
 }
