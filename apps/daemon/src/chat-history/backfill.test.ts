@@ -126,9 +126,9 @@ describe('history backfill', () => {
       c: Array.from({ length: 10 }, (_, n) => item(n)),
     }
     const server = new FakeServer([
-      { sessionId: sid('a'), agentKind: 'claude', cwd: '/w', join: { key: 'item-40', seq: 1 } },
-      { sessionId: sid('b'), agentKind: 'claude', cwd: '/w', join: { key: 'item-0', seq: 1 } },
-      { sessionId: sid('c'), agentKind: 'claude', cwd: '/w', join: { key: 'gone', seq: 1 } },
+      { sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w', join: { key: 'item-40', seq: 1 } },
+      { sessionId: sid('b'), agentKind: 'claude-code', cwd: '/w', join: { key: 'item-0', seq: 1 } },
+      { sessionId: sid('c'), agentKind: 'claude-code', cwd: '/w', join: { key: 'gone', seq: 1 } },
     ])
     const backfill = new ChatHistoryBackfill(deps(server, sources, join(dir, 'spool')))
     await backfill.linkUp()
@@ -146,7 +146,7 @@ describe('history backfill', () => {
     const sources = {
       a: Array.from({ length: 3000 }, (_, n) => item(n, { text: 'y'.repeat(4000) })),
     }
-    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude', cwd: '/w' }])
+    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' }])
     server.failAfter = 2
     await new ChatHistoryBackfill(deps(server, sources, join(dir, 'spool'))).linkUp()
     expect(server.states.size).toBe(0)
@@ -164,7 +164,7 @@ describe('history backfill', () => {
   })
 
   test('a file goes only while the runtime-event outbox is empty', async () => {
-    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude', cwd: '/w' }])
+    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' }])
     server.outbox = 3
     let waits = 0
     await new ChatHistoryBackfill(
@@ -180,7 +180,7 @@ describe('history backfill', () => {
   })
 
   test('a running session with no stored item is left out', async () => {
-    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude', cwd: '/w' }])
+    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' }])
     await new ChatHistoryBackfill(
       deps(server, { a: [item(0)] }, join(dir, 'spool'), { holdsRunning: () => true }),
     ).linkUp()
@@ -189,7 +189,7 @@ describe('history backfill', () => {
   })
 
   test('while the store copy runs, the list says wait; the pass asks again after it', async () => {
-    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude', cwd: '/w' }])
+    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' }])
     server.waitFirst = true
     await new ChatHistoryBackfill(deps(server, { a: [item(0)] }, join(dir, 'spool'))).linkUp()
     expect(server.listCalls).toBe(2)
@@ -198,8 +198,8 @@ describe('history backfill', () => {
 
   test('a refused file stops that session only; it is not reported', async () => {
     const server = new FakeServer([
-      { sessionId: sid('a'), agentKind: 'claude', cwd: '/w' },
-      { sessionId: sid('b'), agentKind: 'claude', cwd: '/w' },
+      { sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' },
+      { sessionId: sid('b'), agentKind: 'claude-code', cwd: '/w' },
     ])
     const sources = { a: [item(0)], b: [item(5)] }
     // Another file already holds a's range.
@@ -210,7 +210,7 @@ describe('history backfill', () => {
   })
 
   test('a token the server no longer takes is asked for once more', async () => {
-    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude', cwd: '/w' }])
+    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' }])
     let asked = 0
     const base = deps(server, { a: [item(0)] }, join(dir, 'spool'))
     await new ChatHistoryBackfill({

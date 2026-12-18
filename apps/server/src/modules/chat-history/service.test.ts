@@ -39,6 +39,8 @@ async function fixture() {
   stores.push(store)
   const files = new MemoryBlobStorage().forWorkspace(store.workspaceId as never)
   const service = new ChatHistoryService({ store, files, now: () => NOW })
+  // The store copy of older items (POD-9054) is scheduled by its migration; here it has finished.
+  await store.database.jobs.cancel(store.workspaceId, CHAT_COPY_RUNTIME_ITEMS.kind, '')
   return { store, files, service }
 }
 

@@ -134,7 +134,7 @@ function put(
         [MACHINE_UPLOAD_SHA256_HEADER]: options.sha ?? pack.sha256,
         [CHAT_HISTORY_BELOW_HEADER]: options.below ?? 'none',
       },
-      body: pack.bytes,
+      body: new Uint8Array(pack.bytes),
     },
   )
 }
