@@ -46,6 +46,7 @@ import {
   scheduleUploadExpiry,
 } from './modules/files/cleanup-refs'
 import { deleteBlobsLater } from './modules/files/delete-blobs-later'
+import { boundFileStorage } from './modules/files/job-storage'
 import { scheduleHousekeeping } from './modules/housekeeping/schedule'
 import { scheduleJob, wakeJobKind } from './modules/jobs/schedule'
 import { MACHINE_DIAGNOSTIC_JOB } from './modules/machines/diagnostic-job-ref'
@@ -1909,8 +1910,10 @@ export class SessionStore {
     )
     this.fileAudit = new FileAuditRepository(this.queries)
     this.blobDeletions = new BlobDeletionsRepository(this.queries)
-    this.chatItems = new ChatItemsRepository(this.queries)
     this.chatPacks = new ChatPacksRepository(this.queries)
+    this.chatItems = new ChatItemsRepository(this.queries, this.chatPacks, () =>
+      boundFileStorage(this.database)?.forWorkspace(this.workspaceId),
+    )
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {

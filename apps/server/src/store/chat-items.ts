@@ -36,11 +36,18 @@
  * synced and would change on every item.
  */
 
+import { type BlobStore, blobKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
-import { CHAT_PACK_AFTER_MS, CHAT_PACK_JOB_KIND } from './chat-packs'
+import { chatPackSha256, decodeChatPack, readAll } from './chat-pack-file'
+import {
+  CHAT_PACK_AFTER_MS,
+  CHAT_PACK_JOB_KIND,
+  type ChatPack,
+  type ChatPacksRepository,
+} from './chat-packs'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
@@ -129,15 +136,26 @@ function jsonRows(db: StoreDrizzle, columns: string) {
 
 /**
  * THE SESSION'S HEAD REV, as the first branch of a page read's `UNION ALL`: one row, no key, the
- * highest rev in `rev` (NULL for a session with no row), as the position read below takes it.
+ * highest rev of its rows and packs in `rev` (0 for a session with neither), and the number of
+ * its packs in `seq` (POD-9058): a page read of a session with none reads no further.
  */
 function headBranch(db: StoreDrizzle, t: StoreTables) {
   const c = items(t)
+  const p = t.chatPacks
+  const ofPacks = eq(p.sessionId, param(p.sessionId, 'sessionId'))
+  const packedHead = db
+    .select({ rev: sql<number | null>`max(${p.maxRev})` })
+    .from(p)
+    .where(inWorkspace(p, ofPacks))
+  const packs = db.select({ n: sql<number>`count(*)` }).from(p).where(inWorkspace(p, ofPacks))
+  const greatest = dialectOf(db) === 'pg' ? sql.raw('GREATEST') : sql.raw('max')
   return db
     .select({
       key: sql<string | null>`CAST(NULL AS text)`.as('item_key'),
-      seq: sql<number | null>`CAST(NULL AS bigint)`.as('seq'),
-      rev: sql<number | null>`max(${c.rev})`.as('rev'),
+      seq: sql<number | null>`CAST((${packs}) AS bigint)`.as('seq'),
+      rev: sql<
+        number | null
+      >`${greatest}(coalesce(max(${c.rev}), 0), coalesce((${packedHead}), 0))`.as('rev'),
       body: sql<string | null>`CAST(NULL AS text)`.as('body'),
     })
     .from(c)
@@ -273,6 +291,7 @@ const insertOlderItems = prepared((db, t) => {
       ts: sql`${field('ts')}`.as('ts'),
       body: (pg ? sql`CAST(${field('b')} AS json)` : sql`${field('b')}`).as('body'),
       bodyBytes: sql`${field('n')}`.as('body_bytes'),
+      storedAt: sql`CAST(${P('now')} AS bigint)`.as('stored_at'),
     })
     .from(rows)
     .where(sql`true`)
@@ -399,6 +418,11 @@ export interface StoredChatItem {
 export interface ChatItemsPage {
   readonly head: number
   readonly items: readonly StoredChatItem[]
+  /**
+   * The session has packs (POD-9058): a page that reached one read at most one file, and may
+   * hold fewer than `limit` items though older ones exist. A reader wanting `limit` asks again.
+   */
+  readonly packed?: true
 }
 
 /** The most rows one page read returns: the bound the event-log readers had. */
@@ -502,9 +526,21 @@ interface Pending {
   insertOnly: boolean
 }
 
+/** The highest seq a page bound takes: "newest" reads below it. */
+const TOP_SEQ = Number.MAX_SAFE_INTEGER
+
 export class ChatItemsRepository {
   private readonly db: WorkspaceDb
-  constructor(queries: WorkspaceQueries) {
+  /**
+   * @param packs the session's packs (POD-9058), for a page that reaches into them.
+   * @param packFiles the workspace's files, where a page reads a pack's items; undefined in a
+   *   process composed without them, where reading a packed range throws.
+   */
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly packs?: ChatPacksRepository,
+    private readonly packFiles: () => BlobStore | undefined = () => undefined,
+  ) {
     this.db = queries.db
   }
 
@@ -553,10 +589,12 @@ export class ChatItemsRepository {
       limit: bounded,
     })) as unknown as PageRow[]
     let head = 0
+    let packCount = 0
     const out: StoredChatItem[] = []
     for (const row of rows) {
       if (row.key === null) {
         head = Number(row.rev ?? 0)
+        packCount = Number(row.seq ?? 0)
         continue
       }
       const item = (
@@ -565,7 +603,70 @@ export class ChatItemsRepository {
       out.push({ seq: Number(row.seq), rev: Number(row.rev), key: row.key, item })
     }
     out.sort(shape === 'since' ? (a, b) => a.rev - b.rev : (a, b) => a.seq - b.seq)
-    return { head, items: out }
+    if (packCount === 0 || bounded === 0 || this.packs === undefined) return { head, items: out }
+    return { head, items: await this.withPacks(shape, sessionId, at, bounded, out), packed: true }
+  }
+
+  /**
+   * A PAGE THAT REACHES INTO THE SESSION'S PACKS (POD-9058). The rows the page read found, merged
+   * with the items of the one pack nearest the page's bound, when the page reaches it: the rows
+   * were fewer than `limit`, or the pack's range lies among them. A page reads at most one file
+   * and stays contiguous: when a second pack lies beyond the one read, the page ends at the read
+   * pack's far end, and the reader's next page goes on from there.
+   *
+   * `since` is in rev order, and a pack's revs are not a range: it reads every pack holding a rev
+   * above the cursor. Only a cursor older than the session's packing has one; it is normally one
+   * pack (one packing run's files are one per 8 MiB of items).
+   */
+  private async withPacks(
+    shape: ChatItemsPageShape,
+    sessionId: SessionId,
+    at: number,
+    limit: number,
+    rows: readonly StoredChatItem[],
+  ): Promise<StoredChatItem[]> {
+    const packs = this.packs
+    if (packs === undefined) return [...rows]
+    if (shape === 'since') {
+      const read: StoredChatItem[] = [...rows]
+      for (const pack of await packs.since(sessionId, at)) {
+        for (const item of await this.readPack(pack)) if (item.rev > at) read.push(item)
+      }
+      return read.sort((a, b) => a.rev - b.rev).slice(0, limit)
+    }
+    if (shape === 'after') {
+      const [pack, beyond] = await packs.above(sessionId, at)
+      const highest = rows.at(-1)?.seq
+      if (!pack || (rows.length >= limit && highest !== undefined && pack.firstSeq > highest))
+        return [...rows]
+      const merged = [...rows]
+      for (const item of await this.readPack(pack)) if (item.seq > at) merged.push(item)
+      merged.sort((a, b) => a.seq - b.seq)
+      const contiguous = beyond ? merged.filter((item) => item.seq <= pack.lastSeq) : merged
+      return contiguous.slice(0, limit)
+    }
+    const bound = shape === 'newest' ? TOP_SEQ : at
+    const [pack, beyond] = await packs.below(sessionId, bound)
+    const lowest = rows[0]?.seq
+    if (!pack || (rows.length >= limit && lowest !== undefined && pack.lastSeq < lowest))
+      return [...rows]
+    const merged = [...rows]
+    for (const item of await this.readPack(pack)) if (item.seq < bound) merged.push(item)
+    merged.sort((a, b) => b.seq - a.seq)
+    const contiguous = beyond ? merged.filter((item) => item.seq >= pack.firstSeq) : merged
+    return contiguous.slice(0, limit).reverse()
+  }
+
+  /** One pack's items, read from its file and checked against its row. */
+  private async readPack(pack: ChatPack): Promise<StoredChatItem[]> {
+    const files = this.packFiles()
+    if (files === undefined) throw new Error('reading a packed conversation needs its files')
+    const got = await files.get(blobKey(pack.fileKey))
+    if (!got) throw new Error(`conversation pack file missing: ${pack.fileKey}`)
+    const bytes = await readAll(got.body)
+    if (chatPackSha256(bytes) !== pack.sha256)
+      throw new Error(`conversation pack file does not match its row: ${pack.fileKey}`)
+    return await decodeChatPack(bytes)
   }
 
   /** Where the copy of older items stands; undefined before it began. */
@@ -594,7 +695,11 @@ export class ChatItemsRepository {
    * ({@link insertOlderItems}). Two statements, and the flag with the session's first row, for
    * any batch size.
    */
-  async copyOlder(sessionId: SessionId, batch: readonly OlderChatItem[]): Promise<number> {
+  async copyOlder(
+    sessionId: SessionId,
+    batch: readonly OlderChatItem[],
+    now = Date.now(),
+  ): Promise<number> {
     const pending = new Map<string, { item: TranscriptItem; seq: number }>()
     for (const older of batch) {
       if (older.seq > COPIED_SEQ_CEILING) throw new Error('a copied item takes a seq below 1')
@@ -614,13 +719,18 @@ export class ChatItemsRepository {
       sessionId,
       rows: JSON.stringify([...pending.keys()].map((k) => ({ k }))),
     })) as PositionRow[]
-    let head = 0
+    // A packed session's head counts its packs (POD-9058): a copied rev is above every packed one.
+    const read = headOf(rows)
+    let head = read.head
     const stored = new Set<string>()
-    for (const row of rows) {
-      if (row.key === null) head = Number(row.rev ?? 0)
-      else stored.add(row.key)
-    }
-    const hadRows = head > 0
+    for (const row of rows) if (row.key !== null) stored.add(row.key)
+    const hadRows = read.rows > 0
+    // A seq inside one of the session's packs is taken (POD-9058): the copy runs again on a
+    // workspace's new home and gives an item the seq it gave it before. Read only when the
+    // session has packs; the pack commit and this one both hold the workspace write lock.
+    const packed = read.head > read.rows && this.packs ? await this.packs.ofSession(sessionId) : []
+    const inPack = (seq: number) =>
+      packed.some((pack) => pack.firstSeq <= seq && seq <= pack.lastSeq)
     const writes: {
       seq: number
       k: string
@@ -631,7 +741,7 @@ export class ChatItemsRepository {
       n: number
     }[] = []
     for (const [key, entry] of pending) {
-      if (stored.has(key)) continue
+      if (stored.has(key) || inPack(entry.seq)) continue
       head += 1
       const body = JSON.stringify(entry.item)
       writes.push({
@@ -645,8 +755,11 @@ export class ChatItemsRepository {
       })
     }
     if (writes.length > 0) {
-      await insertOlderItems(this.db).run({ sessionId, rows: JSON.stringify(writes) })
-      if (!hadRows) await markHasTranscript(this.db).run({ sessionId })
+      await insertOlderItems(this.db).run({ sessionId, rows: JSON.stringify(writes), now })
+      if (!hadRows) {
+        await markHasTranscript(this.db).run({ sessionId })
+        await ensurePackJob(this.db).run({ sessionId, due: now + CHAT_PACK_AFTER_MS, now })
+      }
     }
     return writes.length
   }

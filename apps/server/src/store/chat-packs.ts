@@ -181,7 +181,7 @@ const packsOfSession = prepared((db, t) =>
     .prepare(),
 )
 
-/** The pack just below a seq: the one with the highest first seq under it. */
+/** The two packs nearest below a seq: the highest first seqs under it, highest first. */
 const packBelow = prepared((db, t) => {
   const p = t.chatPacks
   return db
@@ -195,7 +195,7 @@ const packBelow = prepared((db, t) => {
       ),
     )
     .orderBy(desc(p.firstSeq))
-    .limit(1)
+    .limit(2)
     .prepare()
 })
 
@@ -213,7 +213,7 @@ const packAbove = prepared((db, t) => {
       ),
     )
     .orderBy(asc(p.firstSeq))
-    .limit(1)
+    .limit(2)
     .prepare()
 })
 
@@ -231,7 +231,6 @@ const packSince = prepared((db, t) => {
       ),
     )
     .orderBy(asc(p.firstSeq))
-    .limit(1)
     .prepare()
 })
 
@@ -337,22 +336,19 @@ export class ChatPacksRepository {
     return ((await packsOfSession(this.db).all({ id: sessionId })) as PackRow[]).map(packOf)
   }
 
-  /** The pack with the highest range below `seq`, if any. */
-  async below(sessionId: SessionId, seq: number): Promise<ChatPack | undefined> {
-    const row = (await packBelow(this.db).get({ sessionId, seq })) as PackRow | undefined
-    return row && packOf(row)
+  /** The two packs nearest below `seq` (their first seq under it), nearest first. */
+  async below(sessionId: SessionId, seq: number): Promise<ChatPack[]> {
+    return ((await packBelow(this.db).all({ sessionId, seq })) as PackRow[]).map(packOf)
   }
 
-  /** The pack with the lowest range that ends above `seq`, if any. */
-  async above(sessionId: SessionId, seq: number): Promise<ChatPack | undefined> {
-    const row = (await packAbove(this.db).get({ sessionId, seq })) as PackRow | undefined
-    return row && packOf(row)
+  /** The two packs nearest above `seq` (their last seq over it), nearest first. */
+  async above(sessionId: SessionId, seq: number): Promise<ChatPack[]> {
+    return ((await packAbove(this.db).all({ sessionId, seq })) as PackRow[]).map(packOf)
   }
 
-  /** The lowest pack holding an item with a rev above `rev`, if any. */
-  async since(sessionId: SessionId, rev: number): Promise<ChatPack | undefined> {
-    const row = (await packSince(this.db).get({ sessionId, rev })) as PackRow | undefined
-    return row && packOf(row)
+  /** Every pack holding an item whose rev may be above `rev` (its highest rev is), by seq. */
+  async since(sessionId: SessionId, rev: number): Promise<ChatPack[]> {
+    return ((await packSince(this.db).all({ sessionId, rev })) as PackRow[]).map(packOf)
   }
 }
 

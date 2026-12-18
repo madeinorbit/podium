@@ -35,6 +35,7 @@ import { storeSql } from '../../test-support/store-sql'
 import { bindFileJobStorage } from '../files/job-storage'
 import { createJobKinds } from '../jobs/kinds'
 import { defineChatPackJob } from './chat-pack-job'
+import { storedRuntimeTranscript } from './runtime-transcript'
 
 const DAY = 86_400_000
 /** The test's clock starts well after the database's: a run's `again` at it is never due now. */
@@ -204,6 +205,58 @@ async function everything(f: Fixture): Promise<Seen[]> {
   return [...packed, ...(await rowsOf(f))].sort((a, b) => a.seq - b.seq)
 }
 
+/** What the store's page reads answer for a session, by the page asked for. */
+type Readings = Map<string, { head: number; items: readonly Seen[] }>
+
+async function readings(f: Fixture): Promise<Readings> {
+  const chat = f.store.chatItems
+  const out: Readings = new Map()
+  for (const limit of [1, 37, 700, 12_000]) {
+    out.set(`newest ${limit}`, await chat.newest(f.sessionId, limit))
+    for (const seq of [-5, 1, 2, 1_500, 2_501, 4_999, 5_000, 5_001, 9_000]) {
+      out.set(`before ${seq} ${limit}`, await chat.before(f.sessionId, seq, limit))
+      out.set(`after ${seq} ${limit}`, await chat.after(f.sessionId, seq, limit))
+    }
+    for (const rev of [0, 1, 2_500, 4_999, 5_000, 5_001, 5_002])
+      out.set(`since ${rev} ${limit}`, await chat.since(f.sessionId, rev, limit))
+  }
+  return out
+}
+
+/**
+ * The pages of a packed session against the same pages before packing. A page reads at most one
+ * pack file, so a page that crosses a pack's end is shorter: it holds the items nearest its
+ * bound (the newest of a `newest` or `before` page, the oldest of an `after` page), never none
+ * where there were some. A `since` page is the same.
+ */
+function expectSamePages(packed: Readings, unpacked: Readings): void {
+  for (const [name, was] of unpacked) {
+    const now = packed.get(name)
+    expect(now?.head, name).toBe(was.head)
+    const items = now?.items ?? []
+    if (name.startsWith('since')) {
+      expect(items, name).toEqual(was.items)
+      continue
+    }
+    if (was.items.length > 0) expect(items.length, name).toBeGreaterThan(0)
+    const nearest = name.startsWith('after')
+      ? was.items.slice(0, items.length)
+      : was.items.slice(was.items.length - items.length)
+    expect(items, name).toEqual(nearest)
+  }
+}
+
+/** Every item, read as a reader pages back from the newest. */
+async function pagedBack(f: Fixture, size: number): Promise<Seen[]> {
+  let page = await f.store.chatItems.newest(f.sessionId, size)
+  const out = [...page.items]
+  for (let first = out[0]; first !== undefined; first = page.items[0]) {
+    page = await f.store.chatItems.before(f.sessionId, first.seq, size)
+    out.unshift(...page.items)
+  }
+  return out
+}
+
 async function packFiles(f: Fixture): Promise<string[]> {
   const keys: string[] = []
   for await (const entry of f.files.list(blobKey('chat'))) keys.push(entry.key)
@@ -226,11 +279,18 @@ describe.each(['local-folder', 's3-fake'] as const)('the pack job on %s', (backe
     await append(f, [item(10, 'changed ten'), item(4_000, 'changed four thousand')])
     const before = await rowsOf(f)
     expect(before).toHaveLength(5_000)
+    const unpacked = await readings(f)
+    const reader = await storedRuntimeTranscript(f.store.chatItems, f.sessionId)
+    expect(reader).toHaveLength(5_000)
     // The first append inserted the job, due when the session could first be quiet.
     expect((await jobRow(f))?.dueAt).toBe(T0 + CHAT_PACK_AFTER_MS)
 
     f.clock.now = T0 + CHAT_PACK_AFTER_MS
-    const runs = await runToRest(f)
+    // One run: the lowest items packed, the rest still rows. The pages read across both.
+    await runOnce(f)
+    expect((await rowsOf(f)).length).toBeLessThan(5_000)
+    expectSamePages(await readings(f), unpacked)
+    const runs = 1 + (await runToRest(f))
     expect(await rowsOf(f)).toEqual([])
     const packs = await f.store.chatPacks.ofSession(f.sessionId)
     expect(packs.length).toBeGreaterThan(1)
@@ -244,6 +304,13 @@ describe.each(['local-folder', 's3-fake'] as const)('the pack job on %s', (backe
     }
     expect((await packFiles(f)).sort()).toEqual(packs.map((pack) => pack.fileKey).sort())
     expect(await everything(f)).toEqual(before)
+    // Readers do not see a difference: the pages, the reader of the newest items, a walk back.
+    expectSamePages(await readings(f), unpacked)
+    expect(await storedRuntimeTranscript(f.store.chatItems, f.sessionId)).toEqual(reader)
+    expect(await storedRuntimeTranscript(f.store.chatItems, f.sessionId, 3_000)).toEqual(
+      reader.slice(-3_000),
+    )
+    expect(await pagedBack(f, 450)).toEqual(before)
     // Finished: the job's row is gone, and the head still counts the packs.
     expect(await jobRow(f)).toBeUndefined()
     expect(await f.store.chatItems.head(f.sessionId)).toBe(5_002)
@@ -416,6 +483,40 @@ describe.each(['local-folder', 's3-fake'] as const)('the pack job on %s', (backe
       [...all.map((entry) => entry.seq)].sort((a, b) => a - b),
     )
     expect(all).toHaveLength(31)
+    // It reads after the packed items, in one page and from a cursor before packing.
+    const newest = await f.store.chatItems.newest(f.sessionId, 3)
+    expect(newest.head).toBe(32)
+    expect(newest.items.map((entry) => entry.key)).toEqual(['key-28', 'key-29', 'key-30'])
+    const since = await f.store.chatItems.since(f.sessionId, 30, 10)
+    expect(since.items.map((entry) => [entry.key, entry.rev])).toEqual([
+      ['key-3', 31],
+      ['key-30', 32],
+    ])
+  })
+
+  it('copied older items get the job and are packed; a copy run again skips what the packs hold', async () => {
+    const f = await fixture(backend)
+    const older = Array.from({ length: 20 }, (_, n) => ({ item: item(n), seq: n - 19 }))
+    const copy = async (batch: typeof older) =>
+      await storeSql(f.store).transaction(
+        async () => await f.store.chatItems.copyOlder(f.sessionId, batch, f.clock.now),
+      )
+    expect(await copy(older)).toBe(20)
+    // The session's first rows came from the copy: its job is there.
+    expect((await jobRow(f))?.dueAt).toBe(T0 + CHAT_PACK_AFTER_MS)
+    f.clock.now = T0 + CHAT_PACK_AFTER_MS
+    await runToRest(f)
+    expect(await rowsOf(f)).toEqual([])
+    const packed = await everything(f)
+    expect(packed.map((entry) => entry.seq)).toEqual(older.map((entry) => entry.seq))
+
+    // The copy again, as on a workspace's new home, and one item it had not copied before.
+    expect(await copy([...older, { item: item(99), seq: -40 }])).toBe(1)
+    const all = await everything(f)
+    expect(all).toHaveLength(21)
+    // Its rev is above every packed one.
+    expect(all[0]).toMatchObject({ seq: -40, key: 'key-99', rev: 21 })
+    expect(await f.store.chatItems.head(f.sessionId)).toBe(21)
   })
 
   it("the session's purge removes its rows, its packs and their files", async () => {

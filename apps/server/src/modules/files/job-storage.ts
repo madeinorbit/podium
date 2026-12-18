@@ -44,6 +44,14 @@ export function bindFileJobStorage(
   }
 }
 
+/**
+ * The workspace files of a composed process, or undefined in one composed without them (a test
+ * store): the conversation item store reads pack files through it (POD-9058).
+ */
+export function boundFileStorage(database: StoreDatabase): BlobStorage | undefined {
+  return storage.get(database)?.files
+}
+
 export function fileJobStorage(database: StoreDatabase): FileJobDependencies {
   const found = storage.get(database)
   if (!found) throw new Error('file cleanup requires its storage composition')

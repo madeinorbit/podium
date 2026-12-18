@@ -54,10 +54,21 @@ export function acceptedTranscriptItems(
  * timestamp). Readers that merge these items with another source still sort by timestamp.
  */
 export async function storedRuntimeTranscript(
-  chatItems: Pick<ChatItemsRepository, 'newest'>,
+  chatItems: Pick<ChatItemsRepository, 'newest' | 'before'>,
   sessionId: SessionId,
   limit = CHAT_ITEMS_PAGE_MAX,
 ): Promise<TranscriptItem[]> {
   const page = await chatItems.newest(sessionId, limit)
-  return page.items.map((stored) => stored.item)
+  let stored = page.items
+  // A packed session (POD-9058): each page reads at most one pack file, so the newest `limit`
+  // may take several pages. An unpacked session's first page is the whole answer.
+  for (let packed = page.packed === true; packed && stored.length < limit; ) {
+    const first = stored[0]
+    if (first === undefined) break
+    const older = await chatItems.before(sessionId, first.seq, limit - stored.length)
+    if (older.items.length === 0) break
+    stored = [...older.items, ...stored]
+    packed = older.packed === true
+  }
+  return stored.map((item) => item.item)
 }
