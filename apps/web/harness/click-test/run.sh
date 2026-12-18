@@ -3,7 +3,7 @@
 # instance (server + daemon from source, Vite web) whose `claude` is the
 # long-session agent next to this file, driven by click-test.ts.
 #
-#   remote-lane vega3 <issue> run bash apps/web/harness/click-test/run.sh [click-test options]
+#   remote-lane <vm> <issue> run bash apps/web/harness/click-test/run.sh [click-test options]
 #
 # Synthetic content only; the instance's state lives in a temp dir removed at exit.
 set -euo pipefail

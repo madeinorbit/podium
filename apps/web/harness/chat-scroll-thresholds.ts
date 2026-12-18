@@ -95,8 +95,8 @@ export interface Limit {
   why: string
 }
 
-/** Worst values in four checks at 6916888472 (two on vega3, two on the 4-CPU
- *  polaris VM), and the headroom over them: p95 ratios 2 (up-loaded) and 1
+/** Worst values in four checks at 6916888472 (two on a 16-CPU agents VM, two on a 4-CPU
+ *  one), and the headroom over them: p95 ratios 2 (up-loaded) and 1
  *  (paging), one 16.7 ms frame step of headroom; long frames up-loaded 3,
  *  paging 2, fling 22, WebKit send 2; peak mounted rows hide-show 26, font-late
  *  34; to the tail 99 ms (desktop) and 318 ms (WebKit), frames off it after 0
@@ -104,7 +104,7 @@ export interface Limit {
  *  remounts 15 and no mass resize (a remount of every row on the font load:
  *  about 880 and 1). Movement, lost rows, blank rows and writes during input are the brief's
  *  fixed limits, not fitted.
- *  Ten more checks at 5c49d0e988 on vega3 (2026-12-18) moved two long-frame caps:
+ *  Ten more checks at 5c49d0e988 on the 16-CPU VM (2026-12-18) moved two long-frame caps:
  *  paging reached 5 and WebKit send 6, so they are 8 and 9. A page committed whole
  *  (6 long frames) is still caught by the rows-in-the-DOM limit (315 > 200). */
 export const LIMITS: Limit[] = [
