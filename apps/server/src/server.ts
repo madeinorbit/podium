@@ -274,6 +274,7 @@ import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
 import { syncChildCommand as productionSyncChildCommand, type SyncChildAddress } from './sync-child'
 import type { SyncWorkerClient } from './sync-worker/worker-client'
+import { ownerForChild } from './transfer-store-control'
 import { contextPrincipal, logProcedureFailure } from './trpc'
 import { trpcHttp, trpcRequestGuard } from './trpc-http'
 import { unresolvedCredentialResponse } from './unresolved-credential'
@@ -3078,6 +3079,11 @@ async function bootServer(
     // supervisor (the update's swap and handover) go up this process's own line, when there is
     // one: what is replaced is this whole server, this process and every child.
     const publicPort = server.port as number
+    // The database owner's part of the child's server move (POD-9044): a fence the child asked
+    // for goes when the child does.
+    const childTransfer = installation?.transferOwner
+      ? ownerForChild(installation.transferOwner)
+      : undefined
     children.startMachineChild(
       () =>
         machineChildCommand({
@@ -3089,7 +3095,17 @@ async function bootServer(
             ? {}
             : { pipeSecret: machineQueryPipe.pipe.secret }),
         }),
-      forwardToSupervisor(undefined, installation?.updateBackup, installation?.transferOwner),
+      forwardToSupervisor(undefined, installation?.updateBackup, childTransfer),
+      (status) => {
+        if (status.state === 'running' || !childTransfer) return
+        void childTransfer.childGone().then(
+          (released) => {
+            if (released) log.warn('machine child went during a server move; its fence released')
+          },
+          (error: unknown) =>
+            log.error('machine child went during a server move; its fence stays', { error }),
+        )
+      },
     )
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {

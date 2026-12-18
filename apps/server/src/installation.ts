@@ -187,6 +187,7 @@ class PrivateChild {
     command: () => ChildCommand
     stopGraceMs: number
     onControlRequest?: ChildSupervisorOptions['onControlRequest']
+    onStatus?: ChildSupervisorOptions['onStatus']
   }): void {
     this.supervisor = runOutsideLogContext(
       () =>
@@ -205,6 +206,7 @@ class PrivateChild {
             this.markReady()
           },
           ...(input.onControlRequest ? { onControlRequest: input.onControlRequest } : {}),
+          ...(input.onStatus ? { onStatus: input.onStatus } : {}),
         }),
     )
   }
@@ -446,12 +448,14 @@ export class InstallationChildren {
   startMachineChild(
     productionCommand: () => ChildCommand,
     onControlRequest: ChildSupervisorOptions['onControlRequest'],
+    onStatus?: ChildSupervisorOptions['onStatus'],
   ): void {
     if (!this.machine || this.childrenClosing) return
     this.machine.start({
       command: placedCommand(this.machineChildPlacement, productionCommand),
       stopGraceMs: MACHINE_CHILD_STOP_BOUND_MS + 3_000,
       onControlRequest,
+      ...(onStatus ? { onStatus } : {}),
     })
     this.process.started.add('machine.child')
   }

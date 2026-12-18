@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { forwardToSupervisor } from './machine-child'
 import {
   machineChildTransferOwner,
+  ownerForChild,
   type TransferStoreOwner,
   transferStoreOf,
 } from './transfer-store-control'
@@ -246,5 +247,18 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
       'this server has no database owner for a server move',
     )
     expect(outer.request).not.toHaveBeenCalled()
+  })
+
+  it('releases a fence held for the child when the child goes, and only then', async () => {
+    const calls: string[] = []
+    const owner = ownerForChild(store(calls, 'parent'))
+    expect(await owner.childGone()).toBe(false)
+    await owner.beginTransferFence()
+    expect(await owner.childGone()).toBe(true)
+    expect(await owner.childGone()).toBe(false)
+    await owner.beginTransferFence()
+    await owner.endTransferFence()
+    expect(await owner.childGone()).toBe(false)
+    expect(calls).toEqual(['parent:fence', 'parent:release', 'parent:fence', 'parent:release'])
   })
 })

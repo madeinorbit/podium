@@ -41,6 +41,36 @@ export async function answerTransferStoreRequest(
   }
 }
 
+/**
+ * The parent's side: the owner, answering its machine child. A fence the child asked for is
+ * the child's to release; when the child goes away first (a crash, a restart), the parent
+ * releases it, or the server would stay read-only with no move left to finish it.
+ */
+export function ownerForChild(owner: TransferStoreOwner): TransferStoreOwner & {
+  /** The child exited, restarts or stopped: a fence still held for it goes. */
+  childGone(): Promise<boolean>
+} {
+  let heldForChild = false
+  return {
+    schemaVersionForTransfer: () => owner.schemaVersionForTransfer(),
+    checkpointForTransfer: () => owner.checkpointForTransfer(),
+    beginTransferFence: async () => {
+      await owner.beginTransferFence()
+      heldForChild = true
+    },
+    endTransferFence: async () => {
+      heldForChild = false
+      await owner.endTransferFence()
+    },
+    childGone: async () => {
+      if (!heldForChild) return false
+      heldForChild = false
+      await owner.endTransferFence()
+      return true
+    },
+  }
+}
+
 /** Bound to the child's own line to its parent. */
 export function machineChildTransferOwner(
   line: Pick<ParentControlLink, 'request'>,
