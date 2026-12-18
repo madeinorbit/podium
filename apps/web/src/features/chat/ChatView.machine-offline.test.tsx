@@ -309,7 +309,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     )
   })
 
-  it('reconnect re-reads history without a reload', async () => {
+  it('the machine coming back reads nothing: the follow brings what it wrote (POD-9057)', async () => {
     storeSessions = [
       meta({ status: 'hibernated', machineId: asMachineId('m1'), machineName: 'desk' }),
     ]
@@ -320,28 +320,28 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     })
     expect(reads).toHaveLength(1)
     await act(async () => {
-      reads[0]?.resolve({ items: [], hasMore: false })
+      reads[0]?.resolve({ items: [], hasMore: false, rev: 0 } as never)
     })
     await flush()
-    // Machine reconnects: the chat re-reads, no reload.
+    await waitFor(() => expect(fakeHub.subscribes).toHaveLength(1))
+    // The machine reconnects: no read, no reload; the conversation follows on from rev 0.
     storeMachines = [{ id: 'm1', name: 'desk', online: true }]
     act(() => {
       setFakeStore({})
       root.render(<ChatView sessionId={asSessionId('s1')} />)
     })
     await flush()
-    await waitFor(() => expect(reads.length).toBe(2))
+    expect(reads).toHaveLength(1)
+    expect(fakeHub.subscribes[0]?.fromRev).toBe(0)
     await act(async () => {
-      reads[1]?.resolve({
-        items: [{ id: 'a', cursor: 'c1', role: 'assistant', text: 'reconnected history' }],
-        head: 's:1',
-        tail: 's:1',
-        hasMore: false,
-      })
+      fakeHub.subscribes[0]?.cb([
+        { id: 'a', cursor: 'c1', role: 'assistant', text: 'reconnected history', seq: 1, rev: 1 },
+      ])
     })
     await flush()
     await waitFor(() => expect(container.textContent).toContain('reconnected history'))
     expect(container.querySelector('[data-testid="transcript-history-copying"]')).toBeNull()
+    expect(reads).toHaveLength(1)
   })
 })
 
