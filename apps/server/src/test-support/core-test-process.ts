@@ -131,6 +131,7 @@ import { QUEUED_WAKE_ROW, queuedWakeState, queueWake } from './queued-wake'
 import { quotaSample } from './quota-history'
 import { testRecordWritingStores } from './record-writing-stores'
 import { coreSessionFollowUp } from './session-follow-ups'
+import { storeSql } from './store-sql'
 import { cookieOf } from './test-identity'
 
 if (!process.send) throw new Error('Core test process requires an IPC parent')
@@ -406,7 +407,9 @@ async function coreConversation(
 ): Promise<unknown> {
   const sessionId = asSessionId(command.sessionId)
   if (command.action === 'append') {
-    return await store.chatItems.append(sessionId, command.items as TranscriptItem[])
+    return await storeSql(store).transaction(
+      async () => await store.chatItems.append(sessionId, command.items as TranscriptItem[]),
+    )
   }
   if (command.action === 'questionStored') {
     if (!interactionService) throw new Error('this process stores no state reports')

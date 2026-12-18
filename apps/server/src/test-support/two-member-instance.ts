@@ -83,6 +83,7 @@ import { syncFeedPrincipal } from '../sync/route-support'
 import { worldSnapshot } from './bootstrap-snapshot'
 import { attachDaemonWithInventory } from './daemon-inventory'
 import { reportToServer } from './machine-reports'
+import { storeSql } from './store-sql'
 import { SYNC_WIRE_HEADERS } from './sync-wire-header'
 
 export type MemberName = 'alice' | 'bob' | 'carol'
@@ -476,9 +477,12 @@ export async function startTwoMemberInstance(
     registry.live.sessions.flushBroadcasts()
     // Each session's conversation, as its machine's report stored it (POD-9056).
     for (const sessionId of Object.values(sessions)) {
-      await registry.sessionStore.chatItems.append(sessionId, [
-        { id: 'fixture-item', role: 'assistant', text: `fixture transcript of ${sessionId}` },
-      ])
+      await storeSql(registry.sessionStore).transaction(
+        async () =>
+          await registry.sessionStore.chatItems.append(sessionId, [
+            { id: 'fixture-item', role: 'assistant', text: `fixture transcript of ${sessionId}` },
+          ]),
+      )
     }
 
     const machineOfSession = new Map<SessionId, MachineId>([

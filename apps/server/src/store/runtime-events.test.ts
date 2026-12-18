@@ -3396,3 +3396,86 @@ describe("the gate's commit of a finished item", () => {
     }
   })
 })
+
+describe('a question state before its question item (POD-9056)', () => {
+  it('gives a question card with options once the item is stored', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      // Bound without a driver: a driver that owns its asks sends them itself, unsynthesized.
+      const sessionId = await bindContract(registry, store, undefined, null)
+      const machineId = store.hostMachine!.id
+      await registry.gateway.routeDaemonFrame(machineId, {
+        type: 'runtimeEvent',
+        deliveryId: 'question-bootstrap',
+        sessionId,
+        event: stateEvent({
+          at: '2026-08-23T00:00:00.000Z',
+          seq: 1,
+          observerGeneration: 1,
+          provenance: 'bootstrap',
+          change: { kind: 'session_started' },
+        }),
+      })
+      // The state comes first: the agent waits on a question whose item has not arrived.
+      await reportToServer(registry, machineId, 'sessionAgentState', {
+        sessionId,
+        state: {
+          phase: 'needs_user',
+          since: '2026-08-23T00:00:01.000Z',
+          nativeSubagentCount: 0,
+          need: { kind: 'question', summary: 'Which colour?' },
+        },
+      })
+      const labels = async () =>
+        (await registry.services.interactions.listOpen(sessionId))
+          .filter((row) => row.kind === 'question')
+          .map((row) =>
+            (row.payload as { questions: { options?: { label: string }[] }[] }).questions.flatMap(
+              (question) => (question.options ?? []).map((option) => option.label),
+            ),
+          )
+      expect((await labels()).flat()).toEqual([])
+      // The question item is stored: the card is asked again, with its options.
+      const question = {
+        questions: [
+          {
+            question: 'Which colour?',
+            header: 'Colour',
+            multiSelect: false,
+            options: [{ label: 'Red' }, { label: 'Blue' }],
+          },
+        ],
+      }
+      await registry.gateway.routeDaemonFrame(machineId, {
+        type: 'runtimeEvent',
+        deliveryId: 'question-item',
+        sessionId,
+        event: {
+          t: 'item',
+          item: {
+            kind: 'complete',
+            item: {
+              id: 'ask-1',
+              cursor: 'ask-1',
+              role: 'tool',
+              text: 'AskUserQuestion',
+              toolName: 'AskUserQuestion',
+              toolInputJson: JSON.stringify(question),
+              ts: '2026-08-23T00:00:02.000Z',
+            },
+          },
+          at: '2026-08-23T00:00:02.000Z',
+          provenance: 'live',
+          cursor: { segmentId: 'runtime-segment', components: { seq: 2 } },
+          observerGeneration: 1,
+          turnEpoch: 1,
+        },
+      })
+      await vi.waitFor(async () => expect(await labels()).toEqual([['Red', 'Blue']]))
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
+})
