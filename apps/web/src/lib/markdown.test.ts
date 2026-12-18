@@ -10,6 +10,7 @@ import {
   sanitizeRenderedMarkdown,
 } from './markdown'
 import { setKnownRefPrefixes } from './markdown-references'
+import { renderMarkdownUnsafe } from './markdown-renderer'
 
 const stylesPath = ['src/styles.css', 'apps/web/src/styles.css']
   .map((path) => resolve(process.cwd(), path))
@@ -93,6 +94,39 @@ describe('renderMarkdown', () => {
       '[link](https://example.com) <img src="x" onerror="alert(1)"><script>alert(1)</script>',
     )
     expect(html).toBe('<p>link </p>\n')
+  })
+})
+
+describe('code block copy button', () => {
+  const copyButtons = (html: string) => {
+    const template = document.createElement('template')
+    template.innerHTML = html
+    return [...template.content.querySelectorAll('pre > .code-copy')]
+  }
+
+  it.each([
+    ['chat', renderMarkdown],
+    ['worker result', (text: string) => sanitizeRenderedMarkdown(renderMarkdownUnsafe(text))],
+  ])('survives the %s sanitizer on fenced, plain and diff blocks', (_name, render) => {
+    const html = render('```sh\necho hi\n```\n\n```\nplain\n```\n\n```diff\n@@ -1 +1 @@\n+x\n```')
+    const buttons = copyButtons(html)
+    expect(buttons).toHaveLength(3)
+    for (const button of buttons) {
+      expect(button.getAttribute('type')).toBe('button')
+      expect(button.getAttribute('aria-label')).toBe('Copy code')
+      expect(button.previousElementSibling?.localName).toBe('code')
+    }
+  })
+
+  it('leaves authored buttons stripped and adds none to inline code', () => {
+    const html = renderMarkdown('<p><button>Sign in</button></p>\n\nrun `npm test`')
+    const template = document.createElement('template')
+    template.innerHTML = html
+    expect(template.content.querySelector('button')).toBeNull()
+  })
+
+  it('is absent from readouts, which carry nothing to click', () => {
+    expect(copyButtons(renderReadoutMarkdown('```\nx\n```'))).toHaveLength(0)
   })
 })
 

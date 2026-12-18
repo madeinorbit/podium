@@ -7965,7 +7965,7 @@ html[data-density="compact"] .chat-md {
   color: var(--muted-foreground);
 }
 
-/* Copy button injected into every rendered code block (COPY_BUTTON in markdown.ts).
+/* Copy button added to every sanitized code block (addCodeCopyButtons in markdown.ts).
    Icon is a CSS mask (an inline lucide "copy" SVG) so it never depends on DOMPurify
    keeping inline SVG markup. Hover-revealed, top-right, inside the pre's window bar. */
 .chat-md pre > .code-copy,

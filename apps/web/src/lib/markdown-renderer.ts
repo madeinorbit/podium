@@ -19,10 +19,8 @@ export function createMarkdownRenderer(highlight?: Highlighter): (text: string) 
   }
 
   // Colourize unified-diff code blocks (```diff / ```patch, or an unlabelled
-  // block that clearly is one). Copy affordance injection remains part of the
-  // shared unsafe render, while the click handler stays in the DOM host.
-  const COPY_BUTTON =
-    '<button type="button" class="code-copy" aria-label="Copy code" title="Copy"></button>'
+  // block that clearly is one). The copy button is NOT added here: the
+  // sanitizer forbids <button>, so markdown.ts adds it after sanitizing.
 
   function renderDiff(text: string): string {
     const body = text
@@ -40,7 +38,7 @@ export function createMarkdownRenderer(highlight?: Highlighter): (text: string) 
         return cls ? `<span class="${cls}">${html}</span>` : html
       })
       .join('\n')
-    return `<pre class="chat-diff"><code>${body}</code>${COPY_BUTTON}</pre>`
+    return `<pre class="chat-diff"><code>${body}</code></pre>`
   }
 
   marked.use({
@@ -59,7 +57,7 @@ export function createMarkdownRenderer(highlight?: Highlighter): (text: string) 
               })
               .join('')
           : escapeHtml(text)
-        return `<pre><code${cls}>${body}</code>${COPY_BUTTON}</pre>`
+        return `<pre><code${cls}>${body}</code></pre>`
       },
     },
   })
