@@ -40,11 +40,12 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
   // C2 (opening and returning to the tail), C3 (width change) and C6 (a reader
   // row that is not the anchor row) were WebKit findings. up-paging-normal: rows
   // that grow above the reader during a touch scroll moved it 31-151 px on the
-  // controller hold (POD-9025).
+  // controller hold; return-to-tail: a page landing at the top edge with the hold
+  // write moved it 815 px (POD-9025, POD-9097).
   {
     project: 'webkit-iphone',
     rows: 5000,
-    scenarios: ['send-while-up', 'width-change', 'font-swap', 'up-paging-normal'],
+    scenarios: ['send-while-up', 'width-change', 'font-swap', 'up-paging-normal', 'return-to-tail'],
   },
 ]
 
