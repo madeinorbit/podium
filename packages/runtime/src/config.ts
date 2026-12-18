@@ -254,14 +254,15 @@ export const PodiumConfig = z.object({
     .optional(),
   /** Immutable hosted workspace registry id carried by joined machines. */
   workspaceId: z.string().min(1).optional(),
+  /** A machine may have switched before its desktop client app confirms the move. */
+  desktopMoveSource: z.string().optional(),
+  desktopCloudSignIn: z.boolean().optional(),
   /**
    * THIS BOX SERVED A WORKSPACE THAT MOVED TO PODIUM CLOUD (POD-9041). Written with the daemon
    * config of the move's hand-over; while present, the daemon-mode run answers the old web
    * address with "This workspace moved to <url>" and serves nothing else there. Removing the
    * install removes it.
    */
-  desktopMoveSource: z.string().optional(),
-  desktopCloudSignIn: z.boolean().optional(),
   movedTo: z
     .object({
       url: z.string().min(1),

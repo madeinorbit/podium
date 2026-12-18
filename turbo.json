@@ -27,6 +27,7 @@
         "$TURBO_DEFAULT$",
         "!dist/**",
         "!.sourcemaps/**",
+        "$TURBO_ROOT$/apps/mobile/hosted-origins.json",
         "$TURBO_ROOT$/apps/server/package.json",
         "$TURBO_ROOT$/apps/server/src/**",
         "$TURBO_ROOT$/packages/api-types/package.json",
@@ -286,10 +287,17 @@
       ],
       "outputs": []
     },
+    "@podium/runtime#typecheck": {
+      "dependsOn": ["^typecheck"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/mobile/hosted-origins.json"],
+      "outputs": []
+    },
     "@podium/web#typecheck": {
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/mobile/hosted-origins.json",
+        "$TURBO_ROOT$/apps/mobile/src/client/HostedMoveNotice.tsx",
         "$TURBO_ROOT$/apps/mobile/vite.conversation-stream.config.ts",
         "$TURBO_ROOT$/apps/mobile/vite.harness.config.ts",
         "$TURBO_ROOT$/apps/mobile/vite.inbox.config.ts",
