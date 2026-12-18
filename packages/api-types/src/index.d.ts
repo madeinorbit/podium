@@ -243,6 +243,9 @@ type TranscriptLakeMode = 'on' | 'off';
  */
 type SettingSource = 'env' | 'file' | 'settings' | 'default';
 
+/** What became of a session's history from before the item store (POD-9060). */
+type SessionHistoryState = 'done' | 'none' | 'cannot-join';
+
 /**
  * THE CLIENT-LOG FAMILY — `logs.forward · logs.crash · logs.setLevel`
  * ([spec:2026-08-11-logging-strategy-design]).
@@ -1007,7 +1010,7 @@ interface MemoryPreview {
  * `AgentRuntimeState` is a snapshot: `since` is overwritten on every flip and
  * `workingMsTotal` folds all past stretches into one integer, so "worked,
  * waited for review, worked again" is unreconstructable from `SessionMeta`.
- * The bus, however, already narrates every transition (`session.stateChanged`
+ * The bus, however, already narrates every transition (`session.stateRecorded`
  * carries prev AND next), and `podium_events` is subject-indexed. This module
  * mirrors the fleet-level `AgentConcurrencyHistory` recorder one level down:
  * one `session.phase_sample` event per real phase flip, keyed by the session id.
@@ -1042,38 +1045,47 @@ interface AgentConcurrencyHistoryResult {
 }
 
 /**
- * A SESSION'S TRANSCRIPT, READ FROM ITS MACHINE OR FROM THE LAKE (POD-8163).
+ * A SESSION'S CONVERSATION, READ FROM PODIUM'S STORE (POD-9056; design POD-9047).
  *
- * One read for the chat view (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
- * `sessions.recap`), the answer synthesis and delivery, and the credential switch's tail. It
- * reads the session's row, never a resident session, and asks the session's machine the
- * `transcript.read` machine query: over this process's link where it holds one, through the
- * link holder otherwise (POD-8030). Any process serves it; nothing of it waits in memory past
- * the kind's time limit.
+ * One read for the chat views (`sessions.transcriptRead`), the read toolkit (`sessions.read`,
+ * `sessions.recap`), the answer delivery and synthesis, and the credential switch's tail. It reads
+ * the conversation item store (`chat_items` and its packs, `store/chat-items.ts`) and nothing
+ * else: never the session's machine, never the transcript lake. So it answers the same with the
+ * machine off, revoked or gone. Text still being written is not stored, so it is not here; the
+ * live follow carries it.
  *
- * Where the page comes from, in order (POD-4783, docs/spec/search-v1.md §2.2):
- * 1. a session whose lake holds an archived predecessor file: the lake, because only it can
- *    answer a cursor across the whole chain;
- * 2. the machine, when it holds a link: its native file is fresher than the mirror;
- * 3. the lake, when the machine is offline, refuses, or answers an empty page.
- * A machine without a link marks the page `offline` with its name, so an empty page does not
- * read as "done" (POD-4808).
+ * THE PAGE keeps the shape client apps page with: `items`, `head`, `tail`, `hasMore`, `reset`.
+ * Items are in seq order, the order they arrived in. `head` and `tail` are opaque anchors of the
+ * first and last item's seq ({@link transcriptAnchor}); an anchor in any other form (a cursor of
+ * the machine read this replaced, a saved recap position) answers the newest page with `reset`.
+ * `rev` is the session's head rev, read in the same statement as the page. A page holds at most
+ * {@link TRANSCRIPT_PAGE_MAX_ITEMS} items and {@link TRANSCRIPT_PAGE_MAX_BYTES} of items.
+ *
+ * Server code that needs the newest items reads them with {@link readStoredTranscript}, with no
+ * reader to check; a person's or an agent's read goes through {@link SessionTranscripts.read}.
  */
 
-/** A page of a session's transcript as the server answers it. */
+/** A page of a session's conversation as the server answers it. */
 interface TranscriptSlice {
-    /** The client's buffer is replaced: the read answers a fresh first page. */
+    /** The client's buffer is replaced: the anchor was not one of this read's, so this is the
+     *  newest page. */
     reset?: boolean;
     items: TranscriptItem[];
+    /** The anchor of the page's first item: `before` it pages older. */
     head?: string;
+    /** The anchor of the page's last item: `after` it pages newer. */
     tail?: string;
+    /** Items remain in the direction read. */
     hasMore: boolean;
-    /** The session's machine has no live link, so this page is the best the server could do
-     *  without it (POD-4808). Present whenever the machine is offline — even when the lake
-     *  served mirrored history. The name is the machine row's. */
-    offline?: {
-        machineName: string;
-    };
+    /** The session's head rev when the page was read: every item new or changed up to it is in
+     *  the store. */
+    rev: number;
+    /**
+     * What became of the session's history from before the store (POD-9060): null while its
+     * machine has not copied it up, then `done`, `none` or `cannot-join`. Set by
+     * {@link SessionTranscripts.read}, from the session's row.
+     */
+    historyState?: SessionHistoryState | null;
 }
 
 /**
@@ -1845,13 +1857,19 @@ type Input_logs_setLevel = {
     };
     ttlMs?: number | undefined;
 };
-type Input_machines_moveServer = {
+type Input_machines_moveServer = ({
     bindHost: "0.0.0.0" | "127.0.0.1";
     confirmation: "TRANSFER SERVER";
     port?: number | undefined;
     publicUrl: string;
     targetMachineId: string;
-};
+}) | ({
+    confirmation: "MOVE TO PODIUM CLOUD";
+    hosted: {
+        grant: string;
+        origin: string;
+    };
+});
 type Input_machines_pairingCode = (undefined) | ({
     clientRegistration?: undefined | {
         machineId: string;
@@ -4559,6 +4577,7 @@ type Output_issues_get = (null) | ({
         handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
         harnessHandoff?: boolean | undefined;
         harnessPromptModeHints?: boolean | undefined;
+        historyState?: "cannot-join" | "done" | "none" | undefined;
         issueId?: (string & z.BRAND<"IssueId">) | undefined;
         lastActiveAt: string;
         launchPosture?: undefined | {
@@ -6023,6 +6042,8 @@ type Output_setup_complete = {
         locateProofVerified?: boolean | undefined;
         trustedProbeKeys?: string[] | undefined;
     };
+    desktopCloudSignIn?: boolean | undefined;
+    desktopMoveSource?: string | undefined;
     features?: Record<string, boolean> | undefined;
     fileStorage?: undefined | {
         backend: "local" | "s3";
@@ -6035,6 +6056,12 @@ type Output_setup_complete = {
     installationPublicKey?: string | undefined;
     loopProfile?: "accounting" | "attribution" | "full" | "off" | undefined;
     mode?: "all-in-one" | "client" | "daemon" | "server" | "supervisor" | undefined;
+    movedTo?: undefined | {
+        at: string;
+        bindHost: "0.0.0.0" | "127.0.0.1";
+        port: number;
+        url: string;
+    };
     networkOption?: "cloudflare-tunnel" | "manual" | "tailscale-funnel" | "tailscale-serve" | undefined;
     pairCode?: string | undefined;
     persistence?: "detached" | "systemd" | undefined;
@@ -7641,7 +7668,9 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             meta: unknown;
         }>;
         "get": TRPC.TRPCQueryProcedure<{
-            input: void;
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
             output: _podium_model.LayoutSnapshot;
             meta: unknown;
         }>;
@@ -8647,12 +8676,16 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             meta: unknown;
         }>;
         "fleet": TRPC.TRPCQueryProcedure<{
-            input: void;
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
             output: UpdateFleetSnapshot;
             meta: unknown;
         }>;
         "proposal": TRPC.TRPCQueryProcedure<{
-            input: void;
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
             output: (Protocol.ReleaseProposal) | (null);
             meta: unknown;
         }>;
