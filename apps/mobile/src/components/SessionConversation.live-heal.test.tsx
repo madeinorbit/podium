@@ -248,6 +248,8 @@ describe('phone transcript over a live stream that went quiet', () => {
     const io = await mount()
     const reads = io.transcriptRead.mock.calls.length
     const behind = () => screen.queryByText(/^Behind since /)
+    // The test hub never dialled: the link is up from here.
+    act(() => io.emit('connectionHealth', { status: 'ok' }))
     vi.useFakeTimers()
     try {
       act(() => io.emit('connectionHealth', { status: 'down' }))
