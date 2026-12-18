@@ -12,14 +12,18 @@
  *
  * RIG_SERVER (default http://127.0.0.1:18787). Prints JSON on stdout.
  */
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../apps/server/src/router'
 
 const server = process.env.RIG_SERVER ?? 'http://127.0.0.1:18787'
 
+/** Sign in, once per person per container: the server limits sign-in attempts. */
 export async function login(email?: string, password = process.env.RIG_PASSWORD): Promise<string> {
   if (!password) throw new Error('RIG_PASSWORD is required')
+  const cache = `/tmp/rig-cookie-${(email ?? 'admin').replace(/[^a-z0-9.@-]/gi, '_')}`
+  if (existsSync(cache)) return readFileSync(cache, 'utf8')
   const response = await fetch(`${server}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -29,6 +33,7 @@ export async function login(email?: string, password = process.env.RIG_PASSWORD)
   if (!response.ok) throw new Error(`sign-in ${response.status}: ${text.slice(0, 300)}`)
   const cookies = response.headers.getSetCookie().map((cookie) => cookie.split(';')[0])
   if (cookies.length === 0) throw new Error('sign-in set no cookie')
+  writeFileSync(cache, cookies.join('; '), { mode: 0o600 })
   return cookies.join('; ')
 }
 

@@ -22,6 +22,7 @@
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { CLAUDE_CODE_HARNESS_KIND, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { seedSessionRow } from '../../apps/server/src/test-support/session-row-seed'
@@ -300,6 +301,16 @@ const pages = raw.query('pragma page_count').get() as { page_count: number }
 const free = raw.query('pragma freelist_count').get() as { freelist_count: number }
 const size = raw.query('pragma page_size').get() as { page_size: number }
 raw.close()
+// For the live setup: an ended session of the history (queued mail waits for it).
+await Bun.write(
+  join(dirname(path), 'rig-seed.json'),
+  JSON.stringify({
+    endedSessionId: sessions[0]!.id,
+    issues: issues.length,
+    sessions: sessions.length,
+    messages: MESSAGES,
+  }),
+)
 note('done', {
   messages: MESSAGES,
   bodyMb: Math.round(bytes / 1048576),

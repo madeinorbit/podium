@@ -9,6 +9,9 @@
 #   scripts/hosted-move-rig/rig.sh down         stop every machine (state kept)
 #   scripts/hosted-move-rig/rig.sh fresh        remove every machine and its state
 #   scripts/hosted-move-rig/rig.sh status       what runs, and the server's health
+#   scripts/hosted-move-rig/rig.sh setup members|live   the live workspace (setup.ts)
+#   scripts/hosted-move-rig/rig.sh seed         the history, written while the server is stopped (seed.ts)
+#   scripts/hosted-move-rig/rig.sh admin <cmd>  an administrator call (admin.ts)
 #
 # Environment: RIG_DIR (default ~/move-rig/source); RIG_HOSTED_CA, the hosted side's certificate
 # authority file (the machines trust it for the move); RIG_PASSWORD, the first administrator's
@@ -128,6 +131,24 @@ case "${1:-}" in
     log "fresh"
     ;;
   admin) shift; admin "$@" ;;
+  setup)
+    # The live workspace (setup.ts): `setup members` before the history, `setup live` after it.
+    docker exec -e RIG_PASSWORD="$(password)" source \
+      bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/setup.ts" "${2:?members|live}"
+    ;;
+  seed)
+    # The history (seed.ts), written while the server is stopped, by a one-off container with the
+    # same mounts; the server's machine starts again after.
+    docker stop -t 20 source >/dev/null
+    docker run --rm --user "$(id -u):$(id -g)" -v "$RIG_DIR/source/state:/state" \
+      -v "$CHECKOUT:$CHECKOUT:ro" -v "$GITDIR:$GITDIR:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
+      -v "$BUN:/usr/local/bin/bun:ro" -e RIG_SEED_MESSAGES -e RIG_SEED_BODY_BYTES -e PODIUM_DEVELOPMENT=1 \
+      "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/seed.ts" /state/podium.db \
+      || die "the history seed failed"
+    docker start source >/dev/null
+    wait_health
+    log "seeded"
+    ;;
   status)
     docker ps -a --filter "network=$NET" --format '{{.Names}} {{.Status}}'
     echo "health: $(health)"
