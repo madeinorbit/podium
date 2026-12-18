@@ -347,7 +347,9 @@ describe('a menu the driver has not reported yet (POD-9065)', () => {
     const onAnswer = vi.fn(async () => {})
     render(
       <AskQuestionCard
-        item={{ ...single, toolName: 'request_user_input_async' } as TranscriptItem}
+        item={
+          { ...single, toolName: 'request_user_input_async', toolUseId: 'call' } as TranscriptItem
+        }
         live
         awaitingMenu
         onAnswer={onAnswer}

@@ -389,6 +389,8 @@ it.each([
   ]
   items.push(...arrived)
   act(() => view.emit('transcriptDelta', sessionId, arrived, { reset: false }))
+  // The delivered answer settles the reported menu too.
+  act(() => view.replica.applySnapshot('pendingInteractions', []))
   await waitFor(() => expect(screen.queryByTestId('ask-question-tile')).toBeNull())
   expect(screen.queryByText('Not delivered. Try again.')).toBeNull()
 })

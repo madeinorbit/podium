@@ -36082,12 +36082,13 @@
       "tokens": "e5dc4245b97864f721d6cfbb67ea7b5a6744eaac8f3d52158a76ff6764c4ff8b",
       "gate": [
         "then:9f3ffad2ccf69cc21263c95566b408b4f3ab89232e9f06a0308004b18b11229f",
+        "exit:then:0b8f97f2d76cdfe4559625ff9d7cf2ee46aaa2fab18401d5b18a23bd718fd652",
         "exit:then:623f7a7fd96712f8f5589a36ebb0c9deb801a0e9766b892a1acbdb3b5611be93"
       ],
       "origin": [
         "01aa9712019e07578a536ca1ed21369a643a4e7c785e8a5966e58ba57891cca8"
       ],
-      "fingerprint": "742bdf84014e9c0c0dd28e65f53fdddd8727d862f7939cb774cf902d422f08ca",
+      "fingerprint": "b6560de325d10df48335a95552627f0b46a5dd8472525e1e56bc9ff3d4818355",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
