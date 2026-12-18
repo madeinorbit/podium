@@ -15,10 +15,10 @@ export interface HarnessBoundaryAllowlistEntry {
 }
 
 // POD-5544 retired two cursor homonyms; POD-7196 removes five obsolete entries.
-// Constants must equal the seeded sums (policy 32, total 51), so lowering the list lowers them too.
+// Constants must equal the seeded sums (policy 33, total 52), so lowering the list lowers them too.
 export const HARNESS_BASELINE_LEAK_COUNT = 19
-export const HARNESS_BASELINE_POLICY_COUNT = 32
-export const HARNESS_BASELINE_TOTAL = 51
+export const HARNESS_BASELINE_POLICY_COUNT = 33
+export const HARNESS_BASELINE_TOTAL = 52
 
 export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[] = [
   {
@@ -155,6 +155,14 @@ export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[
     category: 'policy',
     reason: 'build/lint tooling enumerates harnesses; stays in scripts build tier',
     policy: 'scripts/harness-environment-container-probe.ts',
+  },
+  {
+    file: 'scripts/hosted-move-rig/check.ts',
+    count: 1,
+    category: 'policy',
+    reason:
+      'hosted-move rig checks its scripted sessions through a production harness kind; stays in the rig script',
+    policy: 'scripts/hosted-move-rig/check.ts',
   },
   {
     file: 'scripts/hosted-move-rig/setup.ts',
