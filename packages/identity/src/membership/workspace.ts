@@ -4,7 +4,13 @@
  * membership and nothing else.
  */
 import { followWorkspaceChanges } from '../change-notices'
-import { type Credentials, candidateOf, LAST_SEEN_EVERY_MS, renewDue } from '../credentials'
+import {
+  type Credentials,
+  candidateOf,
+  LAST_SEEN_EVERY_MS,
+  renewDue,
+  writesLastSeen,
+} from '../credentials'
 import { toDeviceSignIn } from '../device-sign-ins'
 import { sweepIdentityExpiry } from '../expiry'
 import { storedTokenForm, verifySignedToken } from '../secrets'
@@ -82,7 +88,7 @@ export function workspaceIdentity(
           return { kind: 'not-a-member', accountId: row.accountId, membership: 'none' }
         }
         if (
-          runtime.config.readOnly !== true &&
+          writesLastSeen(runtime.config) &&
           (!row.lastSeenAt || now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_EVERY_MS)
         ) {
           await touchLastSeen(db()).run({

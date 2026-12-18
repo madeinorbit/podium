@@ -16,9 +16,16 @@ import type {
   CredentialOperations,
   CredentialResolution,
   DeviceKind,
+  IdentityConfig,
 } from './types'
 
 export const LAST_SEEN_EVERY_MS = 5 * 60_000
+
+/** Whether resolving a sign-in now may write its last-seen time (`IdentityConfig.readOnly`). */
+export function writesLastSeen(config: Pick<IdentityConfig, 'readOnly'>): boolean {
+  const readOnly = config.readOnly
+  return !(typeof readOnly === 'function' ? readOnly() : readOnly === true)
+}
 
 function decoded(value: string): string {
   if (!value.includes('%')) return value
@@ -98,7 +105,7 @@ export function credentialOperations(runtime: Runtime): Credentials {
     const [row] = await signInByToken(runtime.db()).run({ token: storedTokenForm(token), now })
     if (!row) return none('unauthenticated')
     if (
-      runtime.config.readOnly !== true &&
+      writesLastSeen(runtime.config) &&
       (!row.lastSeenAt || now.getTime() - row.lastSeenAt.getTime() >= LAST_SEEN_EVERY_MS)
     ) {
       await touchLastSeen(runtime.db()).run({

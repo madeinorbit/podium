@@ -9,14 +9,21 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createIdentityCore, type IssuedSignIn, type WorkspaceIdentity } from '@podium/identity'
+import {
+  createIdentityCore,
+  type IdentityConfig,
+  type IssuedSignIn,
+  type WorkspaceIdentity,
+} from '@podium/identity'
 import { asUserId, newMemberId } from '@podium/model'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
+import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { storeSql } from '../test-support/store-sql'
 import {
   createMemberOfRequest,
   isNearbyProxyAddress,
@@ -54,6 +61,7 @@ describe('memberOfRequest', () => {
   let workspace: WorkspaceIdentity
   let alice: string
   let bob: string
+  let coreConfig: IdentityConfig
 
   const signIn = async (email: string, password: string): Promise<IssuedSignIn> => {
     const issued = await workspace.core.signIn.password(
@@ -67,7 +75,7 @@ describe('memberOfRequest', () => {
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'podium-member-of-request-'))
     store = await openTestStore(join(dir, 'podium.db'))
-    const core = await createIdentityCore({
+    coreConfig = {
       database: store.identityDatabase(),
       secret: 'member-of-request-test-secret-0123456789',
       loginMethods: { password: true },
@@ -89,7 +97,8 @@ describe('memberOfRequest', () => {
       },
       rateLimit: { storage: 'memory' },
       newMemberId,
-    })
+    }
+    const core = await createIdentityCore(coreConfig)
     workspace = core.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
     alice = (
       await workspace.memberships.adopt({
@@ -178,6 +187,41 @@ describe('memberOfRequest', () => {
       expect(resolution).toEqual({ kind: 'unauthenticated' })
       expect(refusalAnswer(resolution as MemberRefusal).status).toBe(401)
     }
+  })
+
+  // POD-9044: a server move fences the store (read-only) for as long as the target imports; a
+  // sign-in whose last-seen stamp fell due meanwhile failed every request, the move's own
+  // progress screen included.
+  it('resolves a sign-in whose last-seen stamp is due while the store is fenced, stamping it after', async () => {
+    const cookie = cookieOf(await signIn('alice@example.test', 'alice pw 1'))
+    let now = new Date(Date.now() + 10 * 60_000)
+    const later = await createIdentityCore({
+      ...coreConfig,
+      now: () => now,
+      readOnly: () => store.transferFenceActive,
+    })
+    const identity = later.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
+    const lastSeen = async () =>
+      (
+        await storeSql(store, 'sqlite').all<{ at: unknown }>(
+          sql`SELECT last_seen_at AS at FROM identity_session ORDER BY id`,
+        )
+      ).map((row) => row.at)
+    const before = await lastSeen()
+    await store.beginTransferFence()
+    try {
+      expect(
+        await resolver(identity)(request('https://podium.example.test/trpc/x', { cookie })),
+      ).toMatchObject({ kind: 'member', memberId: alice })
+    } finally {
+      await store.endTransferFence()
+    }
+    expect(await lastSeen()).toEqual(before)
+    now = new Date(now.getTime() + 1000)
+    expect(
+      await resolver(identity)(request('https://podium.example.test/trpc/x', { cookie })),
+    ).toMatchObject({ kind: 'member', memberId: alice })
+    expect(await lastSeen()).not.toEqual(before)
   })
 
   it('answers 400 https_required over plain HTTP from another machine, whatever it carries', async () => {

@@ -216,8 +216,9 @@ export async function openServerIdentity(
         }
       : {}),
     // A store that cannot be written is only read: a sign-in's last-seen time is not touched
-    // (POD-7766, the Sync process resolves sign-ins on a read-only connection).
-    ...(opts.readOnly ? { readOnly: true } : {}),
+    // (POD-7766, the Sync process resolves sign-ins on a read-only connection). Nor while a server
+    // move fences the store (POD-9044): the screens, the move's progress among them, still answer.
+    readOnly: opts.readOnly ? true : () => store.transferFenceActive,
   })
   const workspace = core.workspace(workspaceId, {
     rows: store.users.memberRows,

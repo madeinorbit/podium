@@ -53,9 +53,11 @@ export interface IdentityConfig {
   rateLimit: { storage: 'memory' | 'database' }
   /**
    * POD-7766 — a process that only reads the database (the Sync process): resolving a sign-in
-   * records no last-seen time. Absent or false: it does, at most once per period.
+   * records no last-seen time. Absent or false: it does, at most once per period. A function is
+   * asked at each resolution: a self-hosted server is read-only while a server move fences its
+   * store (POD-9044), and its screens, the move's progress among them, still answer.
    */
-  readOnly?: boolean
+  readOnly?: boolean | (() => boolean)
   /** Mounts the library's own HTTP routes at this path. Absent: they are not reachable. */
   libraryRoutes?: {
     basePath: string
