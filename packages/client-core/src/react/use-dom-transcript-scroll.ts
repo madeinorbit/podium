@@ -493,6 +493,8 @@ export function useDomTranscriptScroll(
   // Touch state outlives the listener effect, which re-runs on renders (a
   // history page mounting) in the middle of a touch.
   const touchY = useRef<number | undefined>(undefined)
+  // Finger travel since this touch started (px, downward positive).
+  const touchTravel = useRef(0)
   // Until when a visual viewport resize (keyboard) is under way. Without the
   // visualViewport API every focused-composer change counts as one.
   const keyboardUntil = useRef(0)
@@ -1322,6 +1324,25 @@ export function useDomTranscriptScroll(
       trace('window layout event')
       reconcileLayout({ rowsResized: true })
     }
+    // WebKit's scrolling thread can answer a tail write with an older offset,
+    // clamped to a scroll range from before the last rows (the minimap's own
+    // layout after a row arrives sets it off). The repair for a stray while
+    // following runs at its scroll event; when that offset arrives just as the
+    // first upward touch releases follow, the release would adopt it as the
+    // reader's start. A first touch whose offset lies further from the tail than
+    // all the finger's travel explains returns to that tail less the travel
+    // before this move. Touch only, without browser anchoring: Chromium applies
+    // input before the handler, so the same test would undo a wheel notch.
+    const restoreTailAtTouch = (travel: number, step: number): void => {
+      const tail = lastTop.current
+      if (scroller.scrollTop >= tail - travel - step - SCROLL_ROUNDING_EPSILON) return
+      writeOffset(tail - travel, 'restore the tail at the first touch', {
+        tail,
+        travel,
+        step,
+        stray: tail - scroller.scrollTop,
+      })
+    }
     const onUpwardInput = (input: string): void => {
       trace('upward input', { input })
       releaseFollow(input)
@@ -1366,6 +1387,7 @@ export function useDomTranscriptScroll(
     }
     const onTouchStart = (event: TouchEvent): void => {
       touchY.current = event.touches[0]?.clientY
+      touchTravel.current = 0
       touchActive.current = true
       inputStarts()
     }
@@ -1382,9 +1404,15 @@ export function useDomTranscriptScroll(
       userScrolling.current = true
       restoring.current = false
       touchActive.current = true
-      if (y !== undefined && touchY.current !== undefined && y > touchY.current)
+      if (y !== undefined && touchY.current !== undefined && y > touchY.current) {
+        if (following.current && !nativeAnchoring.current)
+          restoreTailAtTouch(touchTravel.current, y - touchY.current)
         onUpwardInput('touch drag down')
-      if (y !== undefined && touchY.current !== undefined) inputTravel.current += touchY.current - y
+      }
+      if (y !== undefined && touchY.current !== undefined) {
+        inputTravel.current += touchY.current - y
+        touchTravel.current += y - touchY.current
+      }
       touchY.current = y
     }
     // Momentum (a fling, a drag's release) is over. A wheel notch or key has no
@@ -1497,6 +1525,7 @@ export function useDomTranscriptScroll(
     setFollowing,
     reconcileLayout,
     trace,
+    writeOffset,
   ])
 
   const onPointerUp = useCallback(() => {

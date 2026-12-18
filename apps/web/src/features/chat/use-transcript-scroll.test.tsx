@@ -705,6 +705,63 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(840)
   })
 
+  describe('an older offset at the first upward touch while following', () => {
+    const touch = (type: string, clientY: number) =>
+      scroller().dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY }] }),
+      )
+
+    it('returns to the tail it wrote, keeping the finger travel', () => {
+      renderHarness(<Harness />)
+      expect(scroller().scrollTop).toBe(840)
+      // WebKit answers the tail write with an offset clamped to an older range,
+      // and its scroll event has not arrived when the finger moves.
+      scroller().scrollTop = 794
+      act(() => {
+        touch('touchstart', 100)
+        touch('touchmove', 110)
+      })
+      expect(api.atBottom).toBe(false)
+      expect(scroller().scrollTop).toBe(840)
+    })
+
+    it('leaves an offset the finger travel explains', () => {
+      renderHarness(<Harness />)
+      // The browser has already applied this move.
+      scroller().scrollTop = 830
+      act(() => {
+        touch('touchstart', 100)
+        touch('touchmove', 110)
+      })
+      expect(api.atBottom).toBe(false)
+      expect(scroller().scrollTop).toBe(830)
+    })
+
+    it('does not act on a wheel notch', () => {
+      renderHarness(<Harness />)
+      scroller().scrollTop = 794
+      act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
+      expect(api.atBottom).toBe(false)
+      expect(scroller().scrollTop).toBe(794)
+    })
+
+    it('does not act with browser anchoring', () => {
+      setTranscriptAnchoringForTests(true)
+      try {
+        renderHarness(<Harness />)
+        scroller().scrollTop = 794
+        act(() => {
+          touch('touchstart', 100)
+          touch('touchmove', 110)
+        })
+        expect(api.atBottom).toBe(false)
+        expect(scroller().scrollTop).toBe(794)
+      } finally {
+        setTranscriptAnchoringForTests(undefined)
+      }
+    })
+  })
+
   it('requests older rows within two viewports of the mounted history edge', () => {
     renderHarness(<Harness moreAbove />)
     scrollTo(viewport * 2 - 20)
