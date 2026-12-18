@@ -507,11 +507,15 @@ interface PositionRow {
   readonly packed: number | string | null
 }
 
-/** The head row's two revs: the rows' highest, and the greater of that and the packs' highest. */
-function headOf(rows: readonly PositionRow[]): { rows: number; head: number } {
+/**
+ * The head row's two revs, the rows' highest and the greater of that and the packs' highest, and
+ * whether the session has a pack.
+ */
+function headOf(rows: readonly PositionRow[]): { rows: number; head: number; packed: boolean } {
   const row = rows.find((entry) => entry.key === null)
   const ofRows = Number(row?.rev ?? 0)
-  return { rows: ofRows, head: Math.max(ofRows, Number(row?.packed ?? 0)) }
+  const packed = row?.packed ?? null
+  return { rows: ofRows, head: Math.max(ofRows, Number(packed ?? 0)), packed: packed !== null }
 }
 
 /**
@@ -728,7 +732,7 @@ export class ChatItemsRepository {
     // A seq inside one of the session's packs is taken (POD-9058): the copy runs again on a
     // workspace's new home and gives an item the seq it gave it before. Read only when the
     // session has packs; the pack commit and this one both hold the workspace write lock.
-    const packed = read.head > read.rows && this.packs ? await this.packs.ofSession(sessionId) : []
+    const packed = read.packed && this.packs ? await this.packs.ofSession(sessionId) : []
     const inPack = (seq: number) =>
       packed.some((pack) => pack.firstSeq <= seq && seq <= pack.lastSeq)
     const writes: {
