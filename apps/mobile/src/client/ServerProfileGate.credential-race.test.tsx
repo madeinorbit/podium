@@ -23,6 +23,7 @@ const seams = vi.hoisted(() => ({
   linkListener: null as ((event: { url: string }) => void) | null,
   loadProfiles: vi.fn<() => Promise<ServerProfileState>>(),
   logout: vi.fn(),
+  hostedBegin: vi.fn(),
   hostedRedeem: vi.fn(),
   hostedCancel: vi.fn(),
   authStatus: vi.fn(),
@@ -184,7 +185,11 @@ vi.mock('../components/Screen', () => ({
 vi.mock('../components/OutboxRecoveryPanel', () => ({ OutboxRecoveryPanel: () => null }))
 vi.mock('../hooks/useContentBottomInset', () => ({ useContentBottomInset: () => 0 }))
 vi.mock('./hosted-sign-in-runtime', () => ({
-  hostedSignIn: { redeem: seams.hostedRedeem, cancel: seams.hostedCancel, begin: vi.fn() },
+  hostedSignIn: {
+    redeem: seams.hostedRedeem,
+    cancel: seams.hostedCancel,
+    begin: seams.hostedBegin,
+  },
 }))
 
 import { SettingsServersScreen } from '../screens/SettingsScreen'
@@ -2227,6 +2232,53 @@ describe('profile credential completion races', () => {
 
 describe('hosted sign-in profile activation', () => {
   const link = `podium://signed-in?code=hoff_${'B'.repeat(27)}&challenge=${'a'.repeat(64)}`
+  it('confirms a move once and opens the hosted feed with only the new sign-in', async () => {
+    await mountActiveProfileA()
+    const source = 'https://a.example'
+    const movedTo = 'https://cloud.example'
+    const workspaceId = 'ws_cloud'
+    const move = {
+      profileId: 'profile-a',
+      notice: { source, movedTo, workspaceId },
+      text: { memberId: 'user:a', workspaceId, drafts: ['Keep this'], queued: [] },
+    }
+    await act(async () =>
+      seams.activeContext?.offerHostedMove?.({
+        ...move,
+        notice: { ...move.notice, source: movedTo },
+      }),
+    )
+    expect(screen.queryByText('Switch and sign in')).toBeNull()
+    await act(async () => seams.activeContext?.offerHostedMove?.(move))
+    const button = await screen.findByText('Switch and sign in')
+    expect(seams.credentials.get('profile-a')).toBe('token-a')
+    expect(seams.hostedBegin).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(seams.hostedBegin).toHaveBeenCalledExactlyOnceWith(
+        movedTo,
+        movedTo + '/account/sign-in',
+        workspaceId,
+      ),
+    )
+    expect(seams.credentials.has('profile-a')).toBe(false)
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+    expect(seams.erasePrincipal).toHaveBeenCalledWith(JSON.stringify(['installation-a', 'user:a']))
+    seams.hostedRedeem.mockResolvedValue({ server: movedTo, workspaceId, token: 'new-session' })
+    seams.preflight.mockResolvedValue({ ...successfulPreflight(movedTo), workspaceId })
+    seams.authStatus.mockResolvedValue({
+      authed: true,
+      needsAuth: true,
+      userId: 'user:a',
+      syncBoundaryId: workspaceId,
+    })
+    await act(async () => seams.linkListener!({ url: link }))
+    await waitFor(() => expect(seams.activeContext?.bearer).toBe('new-session'))
+    expect(seams.activeContext?.config.workspaceId).toBe(workspaceId)
+    expect(seams.activeContext?.profile.syncBoundaryId).toBeUndefined()
+    expect(seams.preflight.mock.calls.filter(([origin]) => origin === source)).toHaveLength(1)
+    expect(seams.runtime).not.toContainEqual({ origin: movedTo, bearer: 'token-a' })
+  })
   it('receives a cold callback and saves the bearer beside pairing credentials', async () => {
     seams.getInitialUrl.mockResolvedValue(link)
     render(

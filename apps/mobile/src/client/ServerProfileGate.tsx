@@ -1641,7 +1641,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
               setCredentialReleased(false)
               const next = await profileWrites.run(() =>
                 switchPhoneToCloud(cloudMove, {
-                  profiles: mobileServerProfiles,
+                  profiles: { ...mobileServerProfiles, loadServerProfiles, saveServerProfiles },
                   credentials: {
                     ...mobileAccountCredentials,
                     remove: (id) => credentialWrites.run(() => deleteProfileCredential(id)),

@@ -72,7 +72,7 @@ import { DesktopMenuHost } from './DesktopMenuHost'
 import { DensityProvider } from './density'
 import { ErrorBoundary } from './ErrorBoundary'
 import { FLIGHT_DECK_SIZING, readFlightDeckWidth } from './flight-deck-display'
-import { HostedMoveNotice, SavedMoveText, type WebMove } from './hosted-move'
+import { SavedMoveText, type WebMove } from './hosted-move'
 import { LoadingScreen } from './LoadingScreen'
 import { OperatorFocusProvider } from './operator-focus'
 import { ReplicaFailureShell } from './ReplicaFailureShell'
@@ -338,10 +338,12 @@ function ReplicaReadyPodiumLinkHost({
 
 export function AppShell({
   auth,
+  onMove,
   initialPodiumHref = null,
   onInitialPodiumHrefConsumed,
 }: {
   auth: AuthBootstrap
+  onMove: (move: WebMove) => void
   initialPodiumHref?: string | null
   onInitialPodiumHrefConsumed: () => void
 }): JSX.Element {
@@ -356,7 +358,6 @@ export function AppShell({
       bearer: () => null,
     }),
   )
-  const [move, setMove] = useState<WebMove>()
   const [appError, setAppError] = useState<string | null>(null)
   // Keep the current value above AppShell's own error/provider branches. The
   // parent owns the same handoff above LoginGate for a whole-shell replacement.
@@ -417,7 +418,6 @@ export function AppShell({
     if (migrationNotice !== undefined) toast(migrationNotice)
   }, [migrationNotice])
 
-  if (move) return <HostedMoveNotice move={move} />
   // The store must not mount until its private replica is open. The engine reads
   // rows synchronously at construction, so there is no usable fallback assembly.
   let shell: JSX.Element
@@ -478,7 +478,7 @@ export function AppShell({
                 <KernelWireSkewObserver httpOrigin={config.httpOrigin} />
                 <ServerFollowObserver />
                 <SignInEndedObserver
-                  onMove={setMove}
+                  onMove={onMove}
                   httpOrigin={config.httpOrigin}
                   principal={kernel.principal}
                 />

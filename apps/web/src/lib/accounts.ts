@@ -57,7 +57,8 @@ export const webAccountEraser = createAccountEraser(async (principal) => {
 const instances = new Map<string, ReturnType<typeof createSingleServerAccounts>>()
 export function webAccounts(httpOrigin: string) {
   httpOrigin ||= globalThis.location.origin
-  const scope = JSON.stringify([httpOrigin, currentWorkspaceSlug() ?? ''])
+  const selected = new URLSearchParams(globalThis.location?.search).get('workspaceId')
+  const scope = JSON.stringify([httpOrigin, selected ?? currentWorkspaceSlug() ?? ''])
   let accounts = instances.get(scope)
   if (!accounts) {
     accounts = createSingleServerAccounts({

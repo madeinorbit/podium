@@ -1,7 +1,8 @@
 import { createRouter, routeDefaults } from '@podium/client-core/router'
 import { afterEach, expect, test, vi } from 'vitest'
-import { workspaceFetch, workspaceSlug, workspaceSocketUrl } from './workspace-request'
 import { reportingFetch, serverConfig } from '@/app/trpc'
+import { workspaceFetch, workspaceSlug, workspaceSocketUrl } from './workspace-request'
+
 afterEach(() => {
   vi.unstubAllGlobals()
   window.history.replaceState(null, '', '/')
@@ -75,6 +76,25 @@ test.each([
     window.dispatchEvent(new PopStateEvent('popstate'))
     expect(router.current()).toMatchObject({ workspaceSlug: 'anna', issueId: 'iss_1' })
     await checkRequests()
+  } finally {
+    router.dispose()
+  }
+})
+
+test('a Cloud move routes every request on the new feed by the noticed workspace id', async () => {
+  window.history.replaceState(null, '', '/?workspaceId=ws_cloud')
+  const base = vi.fn<typeof fetch>(async () => new Response('{}'))
+  vi.stubGlobal('fetch', base)
+  const router = createRouter()
+  try {
+    await workspaceFetch('/sync')
+    await reportingFetch(base)('https://api.example/trpc/issues.list')
+    for (const [, init] of base.mock.calls) {
+      expect(new Headers(init?.headers).get('Podium-Workspace-Id')).toBe('ws_cloud')
+    }
+    expect(new URL(serverConfig(window.location).wsClientUrl).searchParams.get('workspace')).toBe(
+      'ws_cloud',
+    )
   } finally {
     router.dispose()
   }

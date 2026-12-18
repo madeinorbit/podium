@@ -23,7 +23,7 @@ import '@/index.css'
 import '@/styles.css'
 import { CurrentInterface } from './CurrentInterface'
 import { DaemonPairingBanner } from './DaemonPairingBanner'
-import { receiveBrowserMove } from './hosted-move'
+import { HostedMoveNotice, receiveBrowserMove, type WebMove } from './hosted-move'
 import { redirectPhoneToMobileApp } from './mobile-entry-redirect'
 import { installVitePreloadErrorRecovery } from './preload-error-recovery'
 import { ThemeProvider } from './theme'
@@ -56,7 +56,9 @@ const IterationModeFrame = import.meta.env.PODIUM_ITERATION_MODE
 
 function AuthenticatedPodiumApp({
   initialPodiumHref,
+  onMove,
 }: {
+  onMove: (move: WebMove) => void
   initialPodiumHref: string | null
 }): JSX.Element {
   // Login and auth transitions may replace AppShell. Keep the canonical cold
@@ -68,6 +70,7 @@ function AuthenticatedPodiumApp({
       {(auth) => (
         <AppShell
           auth={auth}
+          onMove={onMove}
           initialPodiumHref={pendingInitialPodiumHref.current}
           onInitialPodiumHrefConsumed={() => {
             pendingInitialPodiumHref.current = null
@@ -200,6 +203,18 @@ if (!redirectPhoneToMobileApp()) {
   }
   createRoot(root).render(
     <StrictMode>
+      <WindowContent initialPodiumHref={initialPodiumHref} />
+    </StrictMode>,
+  )
+}
+
+// Unmount the whole old client, including status probes and the kernel, before
+// showing the notice. The captured snapshot and eraser are all it needs.
+function WindowContent({ initialPodiumHref }: { initialPodiumHref: string | null }) {
+  const [move, setMove] = useState<WebMove>()
+  if (move) return <HostedMoveNotice move={move} />
+  return (
+    <>
       <AppStarted />
       <ThemeProvider>
         {welcome ? (
@@ -241,12 +256,12 @@ if (!redirectPhoneToMobileApp()) {
               <WebDemoApp />
             ) : (
               <CurrentInterface>
-                <AuthenticatedPodiumApp initialPodiumHref={initialPodiumHref} />
+                <AuthenticatedPodiumApp onMove={setMove} initialPodiumHref={initialPodiumHref} />
               </CurrentInterface>
             )}
           </>
         )}
       </ThemeProvider>
-    </StrictMode>,
+    </>
   )
 }

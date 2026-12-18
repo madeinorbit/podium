@@ -175,6 +175,15 @@ pub async fn cloud_move(
                 return Err(REFUSED.into());
             }
         }
+        let workspace_id = answer["workspaceId"].as_str().ok_or(REFUSED)?;
+        if config["desktopMoveSource"].is_string()
+            && (!config["serverUrl"]
+                .as_str()
+                .is_some_and(super::hosted_server)
+                || config["workspaceId"] != answer["workspaceId"])
+        {
+            return Err(REFUSED.into());
+        }
         if let Some(text) = text {
             if text["workspaceId"] != answer["workspaceId"] {
                 return Err(REFUSED.into());
@@ -185,7 +194,11 @@ pub async fn cloud_move(
             "serverUrl".into(),
             Value::String(super::server_url_for_origin(&target)),
         );
-        obj.insert("uiUrl".into(), Value::String(HOSTED_ORIGINS.app.clone()));
+        let mut ui = Url::parse(&HOSTED_ORIGINS.app).map_err(|_| REFUSED)?;
+        ui.query_pairs_mut()
+            .append_pair("workspaceId", workspace_id);
+        obj.insert("uiUrl".into(), Value::String(ui.to_string()));
+        obj.insert("workspaceId".into(), answer["workspaceId"].clone());
         obj.insert("desktopCloudSignIn".into(), Value::Bool(true));
         for field in [
             "desktopMoveSource",

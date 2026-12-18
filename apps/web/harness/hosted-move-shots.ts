@@ -1,5 +1,5 @@
 // Run from apps/web with bun harness/hosted-move-shots.ts <output directory>.
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
@@ -9,7 +9,14 @@ const output = process.argv[2] ?? '.artifacts'
 mkdirSync(output, { recursive: true })
 const server = await createServer({
   configFile: false,
-  server: { host: '127.0.0.1', port: 55642, strictPort: true },
+  server: {
+    host: '127.0.0.1',
+    port: 55642,
+    strictPort: true,
+    fs: {
+      allow: [resolve('../..'), realpathSync('../mobile/node_modules/@expo-google-fonts/geist')],
+    },
+  },
   optimizeDeps: { entries: ['harness/hosted-move.html'] },
   resolve: {
     conditions: ['@podium/source', 'browser', 'module', 'development'],
