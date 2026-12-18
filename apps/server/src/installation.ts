@@ -828,6 +828,7 @@ export async function startInstallation(
     requestCoordinatorRestart,
     prepareCoordinatorUpdate,
     updateBackup: process.options.asMachineChild?.updateBackup ?? store,
+    transferOwner: process.options.asMachineChild?.transferOwner ?? store,
     devChannelFeed: () => devChannelFeed?.(),
     useDevChannelFeed: (feed) => {
       devChannelFeed = feed

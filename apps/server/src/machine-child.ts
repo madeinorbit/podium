@@ -65,6 +65,12 @@ import type { ServerMode } from './server-mode'
 import { STORE_SECOND_WRITER_ENV } from './store'
 import { storeEngineFor } from './store-database'
 import {
+  answerTransferStoreRequest,
+  isTransferStoreRequest,
+  machineChildTransferOwner,
+  type TransferStoreOwner,
+} from './transfer-store-control'
+import {
   answerUpdateBackupRequest,
   isUpdateBackupRequest,
   machineChildUpdateBackup,
@@ -152,6 +158,7 @@ export function machineChildCommand(input: {
 export function forwardToSupervisor(
   link: () => ParentControlLink | undefined = parentControlLink,
   updateBackup?: UpdateBackupStore,
+  transferOwner?: TransferStoreOwner,
 ): NonNullable<ChildSupervisorOptions['onControlRequest']> {
   return (request, respond) => {
     const requestId = typeof request.requestId === 'string' ? request.requestId : randomUUID()
@@ -162,6 +169,17 @@ export function forwardToSupervisor(
         return
       }
       void answerUpdateBackupRequest(updateBackup, request).then(
+        (value) => respond({ requestId, kind: request.kind, ok: true, value }),
+        (error: unknown) => refused(describeError(error)),
+      )
+      return
+    }
+    if (isTransferStoreRequest(request)) {
+      if (!transferOwner) {
+        refused('this server has no database owner for a server move')
+        return
+      }
+      void answerTransferStoreRequest(transferOwner, request).then(
         (value) => respond({ requestId, kind: request.kind, ok: true, value }),
         (error: unknown) => refused(describeError(error)),
       )
@@ -258,7 +276,10 @@ export async function runMachineChildIfRequested(
       listener,
       publicPort,
       ...(lifecycle
-        ? { updateBackup: machineChildUpdateBackup({ request: lifecycle.requestControl }) }
+        ? {
+            updateBackup: machineChildUpdateBackup({ request: lifecycle.requestControl }),
+            transferOwner: machineChildTransferOwner({ request: lifecycle.requestControl }),
+          }
         : {}),
     },
   })

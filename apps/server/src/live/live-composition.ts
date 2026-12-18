@@ -182,6 +182,10 @@ async function composeLiveIn(
     memberCredentials: api.credentials,
     clientRelocationCodes: () => identity.workspace.core.codes,
     afterServerMoveJournalCommitted: serverMoveCommitEvidenceHook(),
+    // A machine child's move asks the database owner, its parent, for its part (POD-9044).
+    ...(process.options.asMachineChild?.transferOwner
+      ? { serverTransferOwner: process.options.asMachineChild.transferOwner }
+      : {}),
     devChannelFeed: () => installation?.devChannelFeed(),
     recoveryOnly,
     rehearseBoot: rehearsal,

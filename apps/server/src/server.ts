@@ -3089,7 +3089,7 @@ async function bootServer(
             ? {}
             : { pipeSecret: machineQueryPipe.pipe.secret }),
         }),
-      forwardToSupervisor(undefined, installation?.updateBackup),
+      forwardToSupervisor(undefined, installation?.updateBackup, installation?.transferOwner),
     )
     // Bootstrap reads have their own thread; jobs run in the background worker process.
     syncWorkerStarting = (async () => {

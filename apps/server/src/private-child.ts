@@ -19,6 +19,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { storeEngineFor } from './store-database'
+import type { TransferStoreOwner } from './transfer-store-control'
 import type { UpdateBackupStore } from './update-backup-control'
 
 /** The children that listen privately: each gets a folder of its own. */
@@ -107,4 +108,6 @@ export interface MachineChildRun {
   readonly listener: PrivateListener
   readonly publicPort: number
   readonly updateBackup?: UpdateBackupStore
+  /** The database owner's part of a server move, asked over the child's line (POD-9044). */
+  readonly transferOwner?: TransferStoreOwner
 }

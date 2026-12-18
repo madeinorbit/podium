@@ -37,6 +37,7 @@ import type { ServerRoleConfig } from './roles'
 import type { ServerCapabilities } from './server-mode'
 import type { StartServerOptions } from './server-options'
 import type { SessionStore, StoreDatabase } from './store'
+import type { TransferStoreOwner } from './transfer-store-control'
 import type { UpdateBackupStore } from './update-backup-control'
 
 /** The parts this process runs (POD-7332): each listener, timer and loop asks these. */
@@ -68,6 +69,8 @@ export interface InstallationFacts {
   readonly prepareCoordinatorUpdate: PrepareCoordinatorUpdate | undefined
   /** The database lifecycle owner, reached over IPC by a self-hosted machine child. */
   readonly updateBackup?: UpdateBackupStore
+  /** The database owner's part of a server move: this store, or the parent's over IPC. */
+  readonly transferOwner?: TransferStoreOwner
   /**
    * This installation's own `dev` feed, read per resolve: none until `startLiveInstallation`
    * has wired its publisher, and none on an installed server that publishes nothing.

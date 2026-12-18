@@ -6,6 +6,11 @@
 import type { ParentControlLink } from '@podium/runtime/parent-control'
 import { describe, expect, it, vi } from 'vitest'
 import { forwardToSupervisor } from './machine-child'
+import {
+  machineChildTransferOwner,
+  type TransferStoreOwner,
+  transferStoreOf,
+} from './transfer-store-control'
 import { machineChildUpdateBackup, type UpdateBackupStore } from './update-backup-control'
 
 function link(
@@ -161,6 +166,85 @@ describe('the API parent owns its machine child’s update backup', () => {
       client(forwardToSupervisor(() => outer.line)).preflightUpdateBackup(),
     ).rejects.toThrow('this server has no database backup owner')
     expect(backup.seedUpdateBackup).not.toHaveBeenCalled()
+    expect(outer.request).not.toHaveBeenCalled()
+  })
+})
+
+describe('the API parent owns its machine child’s part of a server move (POD-9044)', () => {
+  function store(calls: string[], who: string): TransferStoreOwner {
+    return {
+      schemaVersionForTransfer: vi.fn(async () => {
+        calls.push(`${who}:schema`)
+        return '0420_newest'
+      }),
+      checkpointForTransfer: vi.fn(async () => {
+        calls.push(`${who}:checkpoint`)
+      }),
+      beginTransferFence: vi.fn(async () => {
+        calls.push(`${who}:fence`)
+      }),
+      endTransferFence: vi.fn(async () => {
+        calls.push(`${who}:release`)
+      }),
+    }
+  }
+
+  it('asks the owner for the schema level and checkpoint, and fences both writers', async () => {
+    const calls: string[] = []
+    const parent = store(calls, 'parent')
+    const remote = machineChildTransferOwner({
+      request: (_id, request) =>
+        ask(
+          forwardToSupervisor(() => undefined, undefined, parent),
+          request,
+        ),
+    })
+    const transfer = transferStoreOf(store(calls, 'child'), remote)
+    expect(await transfer.schemaVersionForTransfer()).toBe('0420_newest')
+    await transfer.checkpointForTransfer()
+    await transfer.beginTransferFence()
+    await transfer.endTransferFence()
+    expect(calls).toEqual([
+      'parent:schema',
+      'parent:checkpoint',
+      'parent:fence',
+      'child:fence',
+      'child:release',
+      'parent:release',
+    ])
+  })
+
+  it("lifts the owner's fence when the child's own fence fails, and releases it after a restart", async () => {
+    const calls: string[] = []
+    const parent = store(calls, 'parent')
+    const child = store(calls, 'child')
+    child.beginTransferFence = async () => {
+      throw new Error('database is locked')
+    }
+    child.endTransferFence = async () => {
+      throw new Error('fence not held here')
+    }
+    const transfer = transferStoreOf(child, parent)
+    await expect(transfer.beginTransferFence()).rejects.toThrow('database is locked')
+    expect(calls).toEqual(['parent:fence', 'parent:release'])
+    await expect(transfer.endTransferFence()).rejects.toThrow('fence not held here')
+    expect(calls).toEqual(['parent:fence', 'parent:release', 'parent:release'])
+  })
+
+  it('is the store itself in one process, and refuses a child whose parent has no owner', async () => {
+    const own = store([], 'own')
+    expect(transferStoreOf(own, undefined)).toBe(own)
+    const outer = link(true, async () => ({ ok: true }))
+    const remote = machineChildTransferOwner({
+      request: (_id, request) =>
+        ask(
+          forwardToSupervisor(() => outer.line),
+          request,
+        ),
+    })
+    await expect(remote.checkpointForTransfer()).rejects.toThrow(
+      'this server has no database owner for a server move',
+    )
     expect(outer.request).not.toHaveBeenCalled()
   })
 })

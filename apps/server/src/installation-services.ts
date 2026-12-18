@@ -55,6 +55,7 @@ import type { UpdatesService } from './modules/updates/service'
 import { exportWorkspace } from './modules/workspace-package/exporter'
 import { buildSchemaLevel } from './modules/workspace-package/format'
 import type { SessionStore } from './store'
+import { type TransferStoreOwner, transferStoreOf } from './transfer-store-control'
 
 /** What a workspace's registry gives the installation's services to run on. */
 export interface InstallationServiceParts {
@@ -78,6 +79,8 @@ export interface InstallationServiceParts {
   readonly backgroundFileWork: { pause(): Promise<void>; resume(): void } | undefined
   readonly portableStateFence: PortableStateFenceHandle
   readonly afterServerMoveJournalCommitted: (() => void) | undefined
+  /** A machine child's database owner, its parent; none when this process owns the file. */
+  readonly transferOwner: TransferStoreOwner | undefined
   readonly updates: UpdatesService
   /** The workspace's operations: the installation's kinds are registered on it. */
   readonly operations: OperationsModule
@@ -94,6 +97,7 @@ export type BuildInstallationServices = (parts: InstallationServiceParts) => Ins
 /** Build the installation's services on a workspace's parts, and register its operation kinds. */
 export const buildInstallationServices: BuildInstallationServices = (parts) => {
   const { store, machines, serverMoveLegs } = parts
+  const transferStore = transferStoreOf(store, parts.transferOwner)
   // Plaintext claims live only until this source tells its already-authenticated
   // browser sockets to leave. Their hashes enter the final portable snapshot.
   const relocations = clientRelocations({
@@ -142,8 +146,8 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     },
     portable: parts.portableStateFence,
     store: {
-      begin: async () => await store.beginTransferFence(),
-      end: async () => await store.endTransferFence(),
+      begin: async () => await transferStore.beginTransferFence(),
+      end: async () => await transferStore.endTransferFence(),
     },
   })
   const serverTransfer = new ServerTransferService({
@@ -155,7 +159,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       return { feedId: identity.feedId, feedEpoch: identity.epoch }
     },
     sourceApplicationVersion: parts.targetVersion?.() ?? 'dev',
-    sourceSchemaVersion: () => store.schemaVersionForTransfer(),
+    sourceSchemaVersion: () => transferStore.schemaVersionForTransfer(),
     sourceWireSchemaDigest: wireSchemaDigest(),
     sourceCapable: async () => {
       if (!store.hostMachine) return false
@@ -234,8 +238,8 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
         }
       },
     },
-    sourceHealthy: () => store.checkpointForTransfer(),
-    checkpoint: () => store.checkpointForTransfer(),
+    sourceHealthy: () => transferStore.checkpointForTransfer(),
+    checkpoint: () => transferStore.checkpointForTransfer(),
     fence: async () => await sourceFence.fence(),
     releaseFence: async () => {
       await sourceFence.releaseFence()
@@ -261,7 +265,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           stateRoot: stateDir(),
           credentials: hostedMoveCredentials(store),
           client: (origin) => hostedImportClient(origin),
-          sourceHealthy: () => store.checkpointForTransfer(),
+          sourceHealthy: () => transferStore.checkpointForTransfer(),
           schemaLevel: () => buildSchemaLevel(),
           estimateBytes: () => estimatePortableBytes(stateDir()),
           figures: async () => ({

@@ -500,7 +500,9 @@ export async function openSqliteSecondWriterLifecycle(
     async serveTraffic() {},
     schemaVersionForTransfer: notHere('the transfer'),
     checkpointForTransfer: notHere('the transfer'),
-    setTransferFence: notHere('the transfer fence'),
+    // A server move fences every writer of the file: the owner's connection on the owner's
+    // word, this one here (transfer-store-control.ts, POD-9044).
+    setTransferFence: setStoreTransferFence,
     // The file is at this build's newest migration (checked at open), so the retirement,
     // which is the migrations, has run: nothing is left to apply, as on Postgres.
     async retireImportedIdentityStorage() {},
