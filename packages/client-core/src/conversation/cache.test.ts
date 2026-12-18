@@ -89,7 +89,7 @@ describe('ConversationCache live resource ownership', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('evicts the least recently used warm object, unsubscribes its stream and clears its heartbeat', async () => {
+  it('evicts the least recently used warm object and closes its follow; no conversation holds a timer (POD-9057)', async () => {
     vi.useFakeTimers()
     const f = fixture(1)
     const first = f.cache.acquire(a)
@@ -98,14 +98,15 @@ describe('ConversationCache live resource ownership', () => {
     await settle()
     const second = f.cache.acquire(b)
     await settle()
-    expect(vi.getTimerCount()).toBe(2)
+    // No probe or heartbeat any more: a conversation follows from its rev (POD-9057).
+    expect(vi.getTimerCount()).toBe(0)
     second.release()
     expect(f.unsubscribed).not.toHaveBeenCalled()
     await settle()
     expect(f.live.has(a)).toBe(false)
     expect(f.live.has(b)).toBe(true)
     expect(f.unsubscribed).toHaveBeenCalledExactlyOnceWith(a)
-    expect(vi.getTimerCount()).toBe(1)
+    expect(vi.getTimerCount()).toBe(0)
     const newA = f.cache.acquire(a)
     await settle()
     expect(newA.conversation).not.toBe(first.conversation)
