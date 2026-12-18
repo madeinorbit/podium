@@ -13,8 +13,8 @@
  * did. The same rows encode to the same bytes (zstd at a fixed level is deterministic): a run
  * that writes the same rows again writes the same file, with the same SHA-256.
  *
- * The server's copy (`apps/server/src/store/chat-pack-file.ts`, POD-9058) holds the same code
- * and the file key; it is to re-export this module once both have landed.
+ * The server's `apps/server/src/store/chat-pack-file.ts` (POD-9058) re-exports this module and
+ * keeps the file key, which only the server builds.
  */
 import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
