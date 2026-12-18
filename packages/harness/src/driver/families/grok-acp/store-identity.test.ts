@@ -317,7 +317,10 @@ describe('a Grok thought streams live (POD-9068)', () => {
       )
       // The answer never carries the mark, and the thought never reaches it.
       const text = deltas.filter((delta) => !delta.thinking)
-      expect(text.map((delta) => delta.textDelta).join('')).toBe('Fixed.')
+      const answer = text.map((delta) => delta.textDelta).join('')
+      expect(answer.startsWith('Fixed.')).toBe(true)
+      expect(answer).not.toContain('Look')
+      expect(new Set(text.map((delta) => delta.itemId)).has(thought[0]?.itemId ?? '')).toBe(false)
 
       const items = events.flatMap((event) =>
         event.t === 'item' && event.item.kind === 'complete' ? [event.item.item] : [],

@@ -2270,6 +2270,37 @@ export const TranscriptList = observer(function TranscriptList({
     search.activeRow,
     presentation,
   ])
+  // A THOUGHT STAYS OPEN ACROSS ITS HAND-OVER (POD-9068). A thought being
+  // written is drawn below the list; finished, it lands in a work run, which
+  // is closed until the reader opens it. When the reader had the thought's
+  // text open, its run opens once, before paint, so the thought is still open
+  // where it was. Closing the run afterwards is the reader's to keep.
+  const openedOnHandover = useRef(new Set<string>())
+  useLayoutEffect(() => {
+    if (previewDrawn.current.size === 0) return
+    const opened: string[] = []
+    for (const entry of rows.slice(-3)) {
+      const row = typeof entry === 'string' ? presentation?.row(entry) : (entry as Row | undefined)
+      if (row?.kind !== 'tools' || viewportRows.expandedKeys.has(row.key)) continue
+      const handed = (row.blocks ?? []).some((block) => {
+        if (block.item.role !== 'thinking') return false
+        const id = streamItemIdOf(block.item)
+        if (openedOnHandover.current.has(id) || !previewDrawn.current.has(id)) return false
+        if (!thoughtHost.thoughts.isOpen(id)) return false
+        openedOnHandover.current.add(id)
+        return true
+      })
+      if (handed) opened.push(row.key)
+    }
+    if (opened.length === 0) return
+    setRunDisclosure((previous) => ({
+      identity: disclosureIdentity,
+      keys: new Set([
+        ...(previous.identity === disclosureIdentity ? previous.keys : []),
+        ...opened,
+      ]),
+    }))
+  }, [rows, viewportRows, presentation, thoughtHost, disclosureIdentity])
   const viewportPositionOfKey = useCallback(
     (key: string) => {
       // Row keys still address the header; a folded child's alias addresses its

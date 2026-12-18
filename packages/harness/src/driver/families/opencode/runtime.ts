@@ -840,11 +840,14 @@ export function createOpencodeRuntime(
         break
       }
       case 'message.part.delta': {
-        // A reasoning part's fragments are the thought (POD-9068); a text
-        // part's `text` fragments are the answer. Nothing else is shown.
+        // A reasoning part's fragments are the thought, whatever field they
+        // arrive in (POD-9068); a text part's `text` fragments are the answer.
+        // The part's own type decides; the field only for a part not yet seen.
+        // Nothing else is shown: a `reasoning` field into a text part is dropped.
+        const partType = session.partTypes.get(event.properties.partID)
         const thinking =
-          session.partTypes.get(event.properties.partID) === 'reasoning' ||
-          event.properties.field === 'reasoning'
+          partType === 'reasoning' ||
+          (partType === undefined && event.properties.field === 'reasoning')
         if (!thinking && event.properties.field !== 'text') break
         const delta = event.properties.delta
         if (!delta) break
