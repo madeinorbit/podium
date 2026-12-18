@@ -254,7 +254,10 @@ function firstVisibleIn(row: HTMLElement, top: number): HTMLElement {
 }
 
 function caretAt(document: Document, x: number, y: number): Range | null {
-  if ('caretRangeFromPoint' in document) return document.caretRangeFromPoint(x, y)
+  // Firefox has no caretRangeFromPoint, whatever the DOM types say.
+  const byRange = (document as { caretRangeFromPoint?: Document['caretRangeFromPoint'] })
+    .caretRangeFromPoint
+  if (byRange) return byRange.call(document, x, y)
   const position = (
     document as Document & {
       caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
