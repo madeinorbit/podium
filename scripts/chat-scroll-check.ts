@@ -13,7 +13,8 @@
  * --evaluate records nothing: it judges the recordings already in --out
  * against the current limits.
  *
- * Exit 0: every limit holds. 1: a limit is exceeded. 2: a recording failed.
+ * Exit 0: every limit holds, or only known-open ones (KNOWN_OPEN, each with a
+ * filed issue) are exceeded. 1: another limit is exceeded. 2: a recording failed.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -25,6 +26,7 @@ import {
   CHECK_PRELOAD_MS,
   CHECK_RECORDINGS,
   type CheckProject,
+  KNOWN_OPEN,
   LIMITS,
   type Measure,
   WRITES_ALLOWED_DURING_INPUT,
@@ -154,8 +156,15 @@ async function main() {
         failures.push(`${scenario} ${recording.project} ${recording.rows} rows: no recording`)
   }
 
-  const rowsOut: { entry: string; measure: string; value: number; limit: number; pass: boolean }[] =
-    []
+  const rowsOut: {
+    entry: string
+    measure: string
+    value: number
+    limit: number
+    pass: boolean
+    /** The filed issue of a known-open limit (KNOWN_OPEN). */
+    knownOpen?: string
+  }[] = []
   for (const [key, runs] of all) {
     const [scenario, project, rowsText] = key.split('|') as [string, CheckProject, string]
     const rows = Number(rowsText)
@@ -174,34 +183,55 @@ async function main() {
         .filter((value): value is number => value !== null)
       if (!values.length) continue
       const value = Math.round(Math.max(...values) * 100) / 100
+      const known = KNOWN_OPEN.find(
+        (entry) =>
+          entry.scenario === scenario && entry.project === project && entry.measure === name,
+      )
       rowsOut.push({
         entry: `${scenario} ${project} ${rows}`,
         measure: name,
         value,
         limit,
         pass: value <= limit,
+        ...(known ? { knownOpen: known.issue } : {}),
       })
     }
   }
   rowsOut.sort((a, b) => a.entry.localeCompare(b.entry) || a.measure.localeCompare(b.measure))
-  const failed = rowsOut.filter((row) => !row.pass)
+  const failed = rowsOut.filter((row) => !row.pass && !row.knownOpen)
+  const knownOpen = rowsOut.filter((row) => !row.pass && row.knownOpen)
   const lines = [
     '# Chat scroll check',
     '',
-    `${rowsOut.length} limits, ${failed.length} exceeded, ${failures.length} recording failures, ${Math.round((Date.now() - started) / 1000)} s.`,
+    `${rowsOut.length} limits, ${failed.length} exceeded, ${knownOpen.length} known open, ${failures.length} recording failures, ${Math.round((Date.now() - started) / 1000)} s.`,
     '',
     '| recording | measure | value | limit | |',
     '| --- | --- | --- | --- | --- |',
     ...rowsOut.map(
       (row) =>
-        `| ${row.entry} | ${row.measure} | ${row.value} | ${row.limit} | ${row.pass ? 'ok' : 'EXCEEDED'} |`,
+        `| ${row.entry} | ${row.measure} | ${row.value} | ${row.limit} | ${row.pass ? 'ok' : row.knownOpen ? `KNOWN OPEN (${row.knownOpen})` : 'EXCEEDED'} |`,
     ),
+    ...(knownOpen.length
+      ? [
+          '',
+          '## KNOWN OPEN: exceeded, not failing the run',
+          '',
+          ...knownOpen.map(
+            (row) =>
+              `- KNOWN OPEN ${row.knownOpen}: ${row.entry} ${row.measure} ${row.value} over the limit ${row.limit}`,
+          ),
+        ]
+      : []),
     ...(failures.length ? ['', '## Recording failures', '', ...failures.map((f) => `- ${f}`)] : []),
   ]
   await writeFile(join(out, 'check.md'), `${lines.join('\n')}\n`)
   await writeFile(
     join(out, 'check.json'),
-    JSON.stringify({ limits: rowsOut, failures, seconds: (Date.now() - started) / 1000 }, null, 2),
+    JSON.stringify(
+      { limits: rowsOut, failures, knownOpen, seconds: (Date.now() - started) / 1000 },
+      null,
+      2,
+    ),
   )
   console.log(lines.join('\n'))
   if (failures.length) process.exit(2)

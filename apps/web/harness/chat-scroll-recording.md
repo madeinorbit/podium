@@ -219,9 +219,19 @@ row has an answer's height when the finished row replaces it.
 each, and fails on the limits in `chat-scroll-thresholds.ts`; docs/agents/testing.md says when
 it is required. It finds the VM's Chromium and WebKit library caches by itself. Its output
 folder holds `check.md` (every limit, value and verdict) and the recordings. It exits 0 when
-every limit holds, 1 when one is exceeded, 2 when a recording failed. A scenario name selects
+every limit holds or only known-open limits are exceeded, 1 when another one is exceeded, 2
+when a recording failed. A scenario name selects
 its group, so `send-while-up` also records `newest-while-up`, and `read-while-streaming` its
 composer variant.
+
+**Known open.** `KNOWN_OPEN` in `chat-scroll-thresholds.ts` lists limits that a filed defect
+exceeds at times, one entry per scenario, engine and measure, with the issue. When such a limit
+is exceeded, `check.md` marks it `KNOWN OPEN (<issue>)` and lists it under its own heading,
+the summary line counts it (`96 limits, 0 exceeded, 1 known open, ...`), and the run does not
+fail. Within the limit nothing changes. The limit itself is not raised. Only an entry with a
+filed issue goes in, and it leaves the list when that issue is fixed. Today the list holds the
+WebKit top-edge frame under the scripted fast fling (return-to-tail and up-paging-fast-composer,
+reader movement, POD-9114).
 
 Its 5000-row setups page history in for 20 s (`--preload-ms 20000`), not the 60 s the
 recorded series use: the app reveals about one 160-item page per 1.7 s, so even 60 s loads

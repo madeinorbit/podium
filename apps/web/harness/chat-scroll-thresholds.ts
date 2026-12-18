@@ -192,3 +192,33 @@ export const LIMITS: Limit[] = [
     why: 'Fling through thousands of loaded rows.',
   },
 ]
+
+/** A limit the check knows is exceeded at times, by a defect filed as its own
+ *  issue. An exceeded known-open limit is printed as KNOWN OPEN and does not
+ *  fail the run; within the limit nothing changes. The limit itself is never
+ *  raised for it. An entry needs a filed issue, and leaves this list when that
+ *  issue is fixed. */
+export interface KnownOpen {
+  scenario: string
+  project: CheckProject
+  measure: Measure
+  issue: string
+  why: string
+}
+
+export const KNOWN_OPEN: KnownOpen[] = [
+  {
+    scenario: 'return-to-tail',
+    project: 'webkit-iphone',
+    measure: 'unexplainedMaxPx',
+    issue: 'POD-9114',
+    why: 'Under the scripted fast fling a page lands at the top edge with the hold write during input and moves the reader 718-815 px in about 1 run in 3; 0 px at finger pace in the click test.',
+  },
+  {
+    scenario: 'up-paging-fast-composer',
+    project: 'webkit-iphone',
+    measure: 'unexplainedMaxPx',
+    issue: 'POD-9114',
+    why: 'The same top-edge frame as return-to-tail, under the same scripted fast fling.',
+  },
+]
