@@ -308,6 +308,72 @@ interface FirstPage {
   readonly transcripts: SessionTranscripts
 }
 
+describe('the follow read (POD-9057)', () => {
+  it('answers what is new or changed since a rev, in rev order, with the head of the same read', async () => {
+    const store = await open()
+    const sessionId = await sessionRow(store, 'follow-read')
+    await append(
+      store,
+      sessionId,
+      Array.from({ length: 50 }, (_, n) => item(n + 1)),
+    )
+    const all = await store.chatItems.follow(sessionId, 0, 500)
+    expect(all.head).toBe(50)
+    expect(all.packedAbove).toBe(false)
+    expect(all.items.map((entry) => entry.rev)).toEqual(Array.from({ length: 50 }, (_, n) => n + 1))
+    expect(all.items.map((entry) => entry.seq)).toEqual(Array.from({ length: 50 }, (_, n) => n + 1))
+    // Item 7 changes: it keeps its place (seq 7) and takes the next rev.
+    await append(store, sessionId, [{ ...item(7), text: 'item 7 changed' }, item(51)])
+    const since = await store.chatItems.follow(sessionId, 50, 500)
+    expect(since.head).toBe(52)
+    expect(since.items.map((entry) => [entry.key, entry.seq, entry.rev, entry.item.text])).toEqual([
+      ['item-7', 7, 51, 'item 7 changed'],
+      ['item-51', 52, 52, item(51).text],
+    ])
+    // Nothing new: no items, the head as it is.
+    expect(await store.chatItems.follow(sessionId, 52, 500)).toEqual({
+      head: 52,
+      items: [],
+      packedAbove: false,
+    })
+    // A bounded read says how far the head is: the caller sees it is further behind.
+    const bounded = await store.chatItems.follow(sessionId, 0, 10)
+    expect(bounded.items).toHaveLength(10)
+    expect(bounded.head).toBe(52)
+  })
+
+  it('says when packs hold a rev above the position, and reads no pack file', async () => {
+    const store = await open()
+    const sessionId = await sessionRow(store, 'follow-packed')
+    await append(
+      store,
+      sessionId,
+      Array.from({ length: 300 }, (_, n) => item(n + 1)),
+    )
+    const kinds = createJobKinds()
+    defineChatPackJob(kinds, { now: () => T0 + CHAT_PACK_AFTER_MS, rawBytesPerFile: 8 * 1024 })
+    for (let runs = 0; (await store.chatPacks.lowestRows(sessionId, 1)).length > 0; runs++) {
+      if (runs > 100) throw new Error('the pack job did not finish')
+      const result = await runJobNow(store.database, kinds, {
+        kind: CHAT_PACK_JOB_KIND,
+        workspace: store.workspaceId,
+        key: sessionId,
+      })
+      expect(result?.outcome, result?.error).not.toBe('failed')
+    }
+    expect((await store.chatPacks.ofSession(sessionId)).length).toBeGreaterThan(1)
+    // Behind the packs: told so, so the client app reads a page again.
+    const behind = await store.chatItems.follow(sessionId, 10, 500)
+    expect(behind.packedAbove).toBe(true)
+    expect(behind.items).toEqual([])
+    // Caught up with everything packed: a new row is followed as usual.
+    await append(store, sessionId, [item(301)], T0 + CHAT_PACK_AFTER_MS)
+    const after = await store.chatItems.follow(sessionId, 300, 500)
+    expect(after.packedAbove).toBe(false)
+    expect(after.items.map((entry) => entry.key)).toEqual(['item-301'])
+  })
+})
+
 describe('the first page (acceptance 7)', () => {
   it('runs the same statements for 2,000, 20,000 and 100,000 items', async () => {
     let n = 0
