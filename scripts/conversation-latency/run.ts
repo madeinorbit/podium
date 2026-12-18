@@ -401,15 +401,26 @@ async function countRows(
   }
 }
 
+const pgDatabaseOf = (key: string) =>
+  `lb_${key.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`.slice(0, 60)
+
 async function template(root: string, engine: Engine, chats: string): Promise<Template> {
   const sha = headSha()
   const key = `${sha.slice(0, 12)}-${engine}-${chats.replace(/[^0-9x,]/g, '').replace(/,/g, '_')}`
   const dir = join(root, 'templates', key)
-  const database =
-    engine === 'pg' ? `lb_${key.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`.slice(0, 60) : undefined
+  const database = engine === 'pg' ? pgDatabaseOf(key) : undefined
   const fixturePath = join(dir, 'fixture.json')
   if (existsSync(join(dir, '.ready')))
     return { dir, engine, database, fixture: JSON.parse(readFileSync(fixturePath, 'utf8')) }
+  // A template of an older commit with the same spec is stale: the disk holds one at a time.
+  const suffix = key.slice(13)
+  for (const old of existsSync(join(root, 'templates')) ? readdirSync(join(root, 'templates')) : [])
+    if (old !== key && old.slice(13) === suffix) {
+      log(`removing the stale template ${old}`)
+      rmSync(join(root, 'templates', old), { recursive: true, force: true })
+      if (engine === 'pg')
+        await pgQuery('postgres', `DROP DATABASE IF EXISTS ${pgDatabaseOf(old)}`).catch(() => {})
+    }
   rmSync(dir, { recursive: true, force: true })
   prepareRoot(dir)
   if (engine === 'pg') {
@@ -1104,7 +1115,14 @@ async function runGroup(
   cpSync(tpl.dir, dir, { recursive: true })
   rmSync(join(dir, '.ready'), { force: true })
   const notes: string[] = []
-  const server = await startServer(dir, tpl.engine, tpl.database)
+  // Postgres: a copy of the template database per run, as the state directory is copied.
+  const database = tpl.database ? `${tpl.database.slice(0, 50)}_run` : undefined
+  if (tpl.database && database) {
+    await ensurePostgres()
+    await pgQuery('postgres', `DROP DATABASE IF EXISTS ${database}`)
+    await pgQuery('postgres', `CREATE DATABASE ${database} TEMPLATE ${tpl.database}`)
+  }
+  const server = await startServer(dir, tpl.engine, database)
   const link = await startShapedLink(server.port)
   const origin = `http://127.0.0.1:${link.port}`
   const browser = await chromium.launch({
@@ -1202,6 +1220,7 @@ async function runGroup(
   const pick = (p: number) =>
     sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? Number.NaN
   rmSync(join(dir, 'state'), { recursive: true, force: true })
+  if (database) await pgQuery('postgres', `DROP DATABASE IF EXISTS ${database}`).catch(() => {})
   return {
     group: group.name,
     run: runNumber,
