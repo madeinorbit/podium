@@ -92,6 +92,7 @@ export async function switchPhoneToCloud(
     ...singleServerProfile(notice.movedTo, notice.workspaceId),
     id: ports.newId(),
     name: profile.name,
+    pendingMoveFrom: notice.source,
   }
   const moved = { activeProfileId: target.id, profiles: [...next.profiles, target] }
   await ports.profiles.saveServerProfiles(moved)

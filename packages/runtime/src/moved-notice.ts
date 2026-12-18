@@ -8,6 +8,8 @@
  */
 
 import { createServer } from 'node:http'
+import origins from '../../../apps/mobile/hosted-origins.json'
+import { movedPageScript } from './moved-page'
 
 export interface MovedNoticeOptions {
   movedTo: string
@@ -31,13 +33,21 @@ export function movedNoticeResponse(
 ): Response {
   const headers = { 'cache-control': 'no-store' }
   if ((request.headers.get('accept') ?? '').includes('text/html')) {
-    const href = escapeHtml(movedTo)
+    const address = escapeHtml(movedTo)
+    const valid =
+      URL.canParse(movedTo) && new URL(movedTo).origin === movedTo && movedTo.startsWith('https://')
+    const href = valid ? escapeHtml(movedTo === origins.api ? origins.app : movedTo) : '#'
+    const workspace = valid && workspaceId && /^[\w-]{1,128}$/.test(workspaceId) ? workspaceId : ''
+    const signedIn = /(?:^|;\s*)(?:__Secure-)?podium\.session_token=[^;\s]+/.test(
+      request.headers.get('cookie') ?? '',
+    )
     return new Response(
       `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>This workspace moved</title>` +
         `<meta name="viewport" content="width=device-width,initial-scale=1"></head>` +
-        `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">` +
-        `<h1 style="font-size:1.25rem">This workspace moved to Podium Cloud</h1><a href="${href}">${href}</a>` +
+        `<body data-workspace="${workspace}" data-signed-in="${signedIn ? 'yes' : ''}" style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">` +
+        `<h1 style="font-size:1.25rem">This workspace moved to Podium Cloud</h1><a href="${href}">${address}</a>` +
         `<p>Sign in there to keep working. This server no longer serves the workspace.</p>` +
+        (workspace ? `<script>${movedPageScript}</script>` : '') +
         `</body></html>`,
       { status: 410, headers: { ...headers, 'content-type': 'text/html; charset=utf-8' } },
     )
@@ -59,7 +69,7 @@ export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer
     const answer = movedNoticeResponse(
       options.movedTo,
       new Request(`http://${req.headers.host ?? 'localhost'}${req.url ?? '/'}`, {
-        headers: { accept: String(req.headers.accept ?? '') },
+        headers: { accept: String(req.headers.accept ?? ''), cookie: req.headers.cookie ?? '' },
       }),
       options.workspaceId,
     )

@@ -635,6 +635,31 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           return
         }
 
+        // A confirmed move survives a restart in the middle of browser sign-in.
+        // Never contact the retired server again, even if the callback was lost.
+        if (
+          !intent &&
+          active.pendingMoveFrom &&
+          active.workspaceId &&
+          !active.memberId &&
+          active.httpOrigin.startsWith('https://') &&
+          !active.instanceId
+        ) {
+          setProfileState(startupState)
+          setCredentialReleased(false)
+          setCloudMove({
+            profileId: active.id,
+            notice: {
+              source: active.pendingMoveFrom,
+              movedTo: active.httpOrigin,
+              workspaceId: active.workspaceId,
+            },
+            text: { memberId: '', workspaceId: active.workspaceId, drafts: [], queued: [] },
+          })
+          setSwitched(true)
+          setReady(true)
+          return
+        }
         // Preflight is credential-free. A positive answer must revalidate
         // identity, wire support, and transport policy before SecureStore is
         // opened. A newer link restarts selection before any result or bearer
@@ -864,6 +889,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           ? {
               ...existing,
               // A fresh sign-in must confirm both fields before offline reuse.
+              pendingMoveFrom: undefined,
               syncBoundaryId: undefined,
               memberId: undefined,
               httpOrigin: result.httpOrigin,

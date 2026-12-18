@@ -19,6 +19,8 @@ export interface ServerProfile {
   instanceId?: string
   /** Immutable hosted workspace identity; never use the mutable slug as storage identity. */
   workspaceId?: string
+  /** Confirmed move awaiting the hosted sign-in. Never authorizes a credential. */
+  pendingMoveFrom?: string
   mode: 'open' | 'protected'
   transport: ServerTransport
   syncBoundaryId?: string

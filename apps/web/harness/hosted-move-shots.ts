@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium } from '@playwright/test'
 import { createServer } from 'vite'
+import { checkRetiredOrigin } from './hosted-move-cold'
 
 const output = process.argv[2] ?? '.artifacts'
 mkdirSync(output, { recursive: true })
@@ -44,6 +45,7 @@ try {
       await page.screenshot({ path: resolve(output, surface + '.png') })
       await page.close()
     }
+    await checkRetiredOrigin(browser)
   } finally {
     await browser.close()
   }

@@ -16,7 +16,7 @@ fn source_of(config: &Value) -> Option<Url> {
         .as_str()?;
     let source = super::validated_webview_http_url(server).ok()?;
     if source.scheme() != "https"
-        && !(source.scheme() == "http" && source.host_str() == Some("127.0.0.1"))
+        && !(source.scheme() == "http" && super::is_loopback_server(&source))
     {
         return None;
     }
