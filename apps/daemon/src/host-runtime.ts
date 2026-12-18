@@ -138,6 +138,8 @@ import { createBindingReaper } from './binding-reaper'
 import { BindingStore } from './binding-store'
 import { createBrowserOpenManager } from './browser-open'
 import { deliveryCaps } from './build-report'
+import { ChatHistoryBackfill } from './chat-history/backfill'
+import { ChatHistoryCalls } from './chat-history/calls'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
 import { credentialPorts } from './control/credentials'
@@ -457,6 +459,10 @@ export async function createDaemonHostRuntime(args: {
    * operator raised the daemon to see.
    */
   isConnected: () => boolean
+  /** Live items waiting in the runtime-event outbox: the history backfill uploads only at 0. */
+  runtimeEventsPending?: () => number
+  /** The server's HTTP address for a machine upload path; undefined with no server. */
+  machineUploadUrl?: (path: string) => string | undefined
   /** The live link accepted terminal.picture.v1 (POD-4912). */
   picturesAccepted?: () => boolean
   /**
@@ -2355,6 +2361,21 @@ export async function createDaemonHostRuntime(args: {
   // Closes the cycle the `let context` declaration above describes. Nothing that
   // binds a session may move above this line — see that comment.
   context = ctx
+  // The history backfill (POD-9060): after every connect, the sessions whose history from
+  // before the item store is not on the server yet, uploaded in the background.
+  const chatHistoryCalls = new ChatHistoryCalls({ send })
+  ctx.chatHistoryCalls = chatHistoryCalls
+  const chatHistory =
+    args.runtimeEventsPending && args.machineUploadUrl
+      ? new ChatHistoryBackfill({
+          calls: chatHistoryCalls,
+          readSource: (session) => sourceForRead(ctx, session),
+          outboxPending: args.runtimeEventsPending,
+          holdsRunning: (sessionId) => heldSessions?.holds(sessionId) ?? false,
+          uploadUrl: args.machineUploadUrl,
+          spoolRoot: join(stateDir(), 'chat-history-spool'),
+        })
+      : undefined
   if (args.heldSessionStore) {
     heldSessions = new HeldSessions({
       store: args.heldSessionStore,
@@ -2750,6 +2771,9 @@ export async function createDaemonHostRuntime(args: {
     ctx.sessionStartMaterial?.linkUp()
     // A relayed sign-in return the server has not acknowledged goes again (POD-8189).
     ctx.chatgptCallbacks?.linkUp()
+    // The history backfill's open calls go again, and a pass starts if none runs (POD-9060).
+    ctx.chatHistoryCalls?.linkUp()
+    void chatHistory?.linkUp()
     startConnectedServices()
     pushHostMetrics()
     const convergedVersion = reconcilePendingUpdate({
@@ -2822,6 +2846,7 @@ export async function createDaemonHostRuntime(args: {
     scopeMonitor.dispose()
     metricsSampling.close()
     hibernation?.close()
+    chatHistory?.close()
     activity.close()
     if (uploadsGcTimer) clearInterval(uploadsGcTimer)
     // Stop the probe and sample timers and release the minute file's fd. The

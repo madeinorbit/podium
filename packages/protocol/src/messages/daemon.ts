@@ -3,6 +3,11 @@ import { z } from 'zod'
 import { TopicPublishMessage } from '../planes/topics'
 import { DaemonTerminalInputResultMessage } from '../terminal-input'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-open'
+import {
+  ChatHistoryListRequestMessage,
+  ChatHistoryResultMessage,
+  MachineUploadTokenRequestMessage,
+} from './chat-history'
 import { DaemonLogBatchMessage } from './fleet-logs'
 import { HostMetricsMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
@@ -120,6 +125,11 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  Appended at the END for index stability. */
   MachineCommandFileReadMessage,
   MachineCommandFileWriteMessage,
+  /** The history backfill's server calls (POD-9060): an upload token, a page of sessions whose
+   *  history is not handled, and what became of one. Appended at the END for index stability. */
+  MachineUploadTokenRequestMessage,
+  ChatHistoryListRequestMessage,
+  ChatHistoryResultMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

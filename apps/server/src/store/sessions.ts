@@ -3563,6 +3563,7 @@ function mapSession(r: SessionSelect): SessionRow {
     ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
     archived: r.archived,
     hasTranscript: r.hasTranscript === true,
+    ...(r.historyState ? { historyState: r.historyState } : {}),
     ...(r.concertmaster ? { concertmaster: true } : {}),
     ...(r.titleLocked ? { titleLocked: true } : {}),
     ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),

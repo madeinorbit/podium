@@ -1,0 +1,202 @@
+/**
+ * THE MACHINE ROLE'S SIDE OF THE HISTORY BACKFILL (POD-9060; design POD-9047).
+ *
+ * A daemon asks, over its link, for three things; each is answered from the database (and, for
+ * a packed session, its lowest pack file), and nothing is held between two frames:
+ *
+ * - an upload token (`machineUploadTokenRequest`), signed with the workspace's key;
+ * - a page of its sessions whose history is not handled (`chatHistoryListRequest`), newest
+ *   first, each with where its source is (as the transcript read builds it) and the key and seq
+ *   of its lowest stored item. A session that is running and has no stored item yet is left out
+ *   until its first item is stored: the upload and the live path could both carry the same item.
+ *   While the copy of the event log's items (`chat.copy-runtime-items`, POD-9054) has not
+ *   finished, no page is served: a history range numbered now could meet the rows it copies;
+ * - what became of one session (`chatHistoryResult`), written to `sessions.history_state` once,
+ *   only for a session of that machine.
+ */
+import type { BlobKey, BlobStore } from '@podium/blob-store'
+import { createLogger } from '@podium/logger'
+import { AgentKind, type MachineId, type ResumeRef, type SessionId } from '@podium/model'
+import {
+  CHAT_HISTORY_LIST_PAGE,
+  type ChatHistoryListMessage,
+  type ChatHistoryListRequestMessage,
+  type ChatHistoryResultMessage,
+  type ChatHistoryResultSavedMessage,
+  type ChatHistorySession,
+  type MachineUploadTokenMessage,
+  type MachineUploadTokenRequestMessage,
+} from '@podium/protocol/daemon'
+import { decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
+import type { SessionStore } from '../../store'
+import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
+import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
+import { mintMachineUploadToken } from './upload-token'
+
+const log = createLogger('server:chat-history')
+
+/** How long a daemon waits before it asks again while the copy of older items runs. */
+export const CHAT_HISTORY_COPY_WAIT_MS = 10 * 60 * 1000
+
+/** Session states with a process: a running session with no stored item is left out. */
+const RUNNING = new Set(['starting', 'live'])
+
+export interface ChatHistoryServiceDeps {
+  readonly store: Pick<
+    SessionStore,
+    'chatHistory' | 'conversations' | 'jobs' | 'secrets' | 'transact' | 'workspaceId'
+  >
+  /** The workspace's file storage: a packed session's lowest item is read from its file. */
+  readonly files: Pick<BlobStore, 'get'>
+  readonly now?: () => number
+}
+
+/** The list cursor as the daemon carries it: opaque to it. */
+function encodeCursor(cursor: ChatHistoryCursor): string {
+  return Buffer.from(JSON.stringify([cursor.createdAt, cursor.id]), 'utf8').toString('base64url')
+}
+
+function decodeCursor(text: string | undefined): ChatHistoryCursor | undefined | 'bad' {
+  if (text === undefined) return undefined
+  try {
+    const [createdAt, id] = JSON.parse(Buffer.from(text, 'base64url').toString('utf8')) as unknown[]
+    if (typeof createdAt !== 'string' || typeof id !== 'string') return 'bad'
+    return { createdAt, id }
+  } catch {
+    return 'bad'
+  }
+}
+
+export class ChatHistoryService {
+  private readonly now: () => number
+  constructor(private readonly deps: ChatHistoryServiceDeps) {
+    this.now = deps.now ?? Date.now
+  }
+
+  /** An upload token for the machine on this link. */
+  async uploadToken(
+    machineId: MachineId,
+    msg: MachineUploadTokenRequestMessage,
+  ): Promise<MachineUploadTokenMessage> {
+    const key = await this.deps.store.secrets.machineUploadTokenKey()
+    const { token, expiresAt } = mintMachineUploadToken(
+      key,
+      { workspaceId: this.deps.store.workspaceId, machineId },
+      this.now(),
+    )
+    return { type: 'machineUploadToken', requestId: msg.requestId, ok: true, token, expiresAt }
+  }
+
+  /** A page of the machine's sessions whose history is not handled. */
+  async list(
+    machineId: MachineId,
+    msg: ChatHistoryListRequestMessage,
+  ): Promise<ChatHistoryListMessage> {
+    const answer = (
+      fields: Omit<ChatHistoryListMessage, 'type' | 'requestId'>,
+    ): ChatHistoryListMessage => ({ type: 'chatHistoryList', requestId: msg.requestId, ...fields })
+    const after = decodeCursor(msg.after)
+    if (after === 'bad') return answer({ ok: false, sessions: [], reason: 'bad cursor' })
+    const store = this.deps.store
+    const copying = await store.jobs.get(store.workspaceId, CHAT_COPY_RUNTIME_ITEMS.kind, '')
+    if (copying)
+      return answer({
+        ok: true,
+        sessions: [],
+        waitMs: CHAT_HISTORY_COPY_WAIT_MS,
+        reason: 'older items are still being copied into the store',
+      })
+    const page = await store.chatHistory.candidates(machineId, after, CHAT_HISTORY_LIST_PAGE)
+    const nativeIds = page.flatMap((c) => (c.resumeValue ? [c.resumeValue] : []))
+    const paths =
+      nativeIds.length > 0
+        ? await store.conversations.registry.pathsByNativeIds(machineId, nativeIds)
+        : new Map<string, string>()
+    const sessions: ChatHistorySession[] = []
+    for (const candidate of page) {
+      const session = await this.sessionOf(candidate, paths)
+      if (session) sessions.push(session)
+    }
+    const last = page.at(-1)
+    return answer({
+      ok: true,
+      sessions,
+      ...(last && page.length === CHAT_HISTORY_LIST_PAGE
+        ? { next: encodeCursor({ createdAt: last.createdAt, id: last.sessionId }) }
+        : {}),
+    })
+  }
+
+  /** What the daemon needs for one candidate, or undefined to leave it out of this page. */
+  private async sessionOf(
+    candidate: ChatHistoryCandidate,
+    paths: ReadonlyMap<string, string>,
+  ): Promise<ChatHistorySession | undefined> {
+    const agentKind = AgentKind.safeParse(candidate.agentKind)
+    if (!agentKind.success || candidate.cwd === '') return undefined
+    const join = await this.joinOf(candidate)
+    if (join === 'unreadable') return undefined
+    if (join === undefined && RUNNING.has(candidate.status)) return undefined
+    const resume: ResumeRef | undefined =
+      candidate.resumeKind && candidate.resumeValue
+        ? { kind: candidate.resumeKind, value: candidate.resumeValue }
+        : undefined
+    const pathHint = candidate.resumeValue ? paths.get(candidate.resumeValue) : undefined
+    return {
+      sessionId: candidate.sessionId,
+      agentKind: agentKind.data,
+      cwd: candidate.cwd,
+      ...(resume ? { resume } : {}),
+      ...(pathHint ? { pathHint } : {}),
+      ...(join ? { join } : {}),
+    }
+  }
+
+  /**
+   * The session's lowest stored item: its lowest row, or the first item of its lowest pack of
+   * rows when that is lower (a session packed before its machine came back).
+   */
+  private async joinOf(
+    candidate: ChatHistoryCandidate,
+  ): Promise<{ key: string; seq: number } | undefined | 'unreadable'> {
+    const { lowestRow, lowestPack } = candidate
+    if (
+      lowestPack === undefined ||
+      (lowestRow !== undefined && lowestRow.seq < lowestPack.firstSeq)
+    )
+      return lowestRow
+    try {
+      const found = await this.deps.files.get(lowestPack.fileKey as BlobKey)
+      if (!found) throw new Error('the pack file is missing')
+      const bytes = new Uint8Array(await new Response(found.body).arrayBuffer())
+      const first = (await decodeChatPackWithHeader(bytes)).items[0]
+      if (!first) throw new Error('the pack file holds no item')
+      return { key: first.key, seq: first.seq }
+    } catch (err) {
+      log.warn('the lowest pack of a session could not be read; its history waits', {
+        sessionId: candidate.sessionId,
+        err,
+      })
+      return 'unreadable'
+    }
+  }
+
+  /** Record what became of one session's history. */
+  async result(
+    machineId: MachineId,
+    msg: ChatHistoryResultMessage,
+  ): Promise<ChatHistoryResultSavedMessage> {
+    const store = this.deps.store
+    const changed = await store.transact(
+      async () =>
+        await store.chatHistory.setState(msg.sessionId as SessionId, machineId, msg.state),
+    )
+    if (!changed)
+      log.info('history result for a session not open to it', {
+        machineId,
+        sessionId: msg.sessionId,
+        state: msg.state,
+      })
+    return { type: 'chatHistoryResultSaved', requestId: msg.requestId, ok: true }
+  }
+}

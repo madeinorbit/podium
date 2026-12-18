@@ -7,6 +7,7 @@
  * become part of every browser bundle that imports @podium/protocol.
  */
 
+export * from './messages/chat-history'
 export * from './messages/control'
 export * from './messages/daemon'
 export {

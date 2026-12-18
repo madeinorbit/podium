@@ -414,6 +414,15 @@ export const SessionWorkState = z.object({
 })
 export type SessionWorkState = z.infer<typeof SessionWorkState>
 
+/** WHAT BECAME OF THE HISTORY FROM BEFORE THE ITEM STORE (POD-9060). A SHARED session fact,
+ *  stored on the row (`history_state`) and written by the machine role from the daemon's
+ *  report: absent while not handled, then `done`, `none` or `cannot-join`. */
+export const SESSION_HISTORY_STATES = ['done', 'none', 'cannot-join'] as const
+export const SessionHistory = z.object({
+  historyState: z.enum(SESSION_HISTORY_STATES).optional(),
+})
+export type SessionHistory = z.infer<typeof SessionHistory>
+
 /** THE CONCERTMASTER MARK (POD-7211). A SHARED session fact, like `archived`:
  *  the session's person set it, and it says the same to every viewer who may
  *  see the session ("this one is talked to through its curated chat"). Mutable:

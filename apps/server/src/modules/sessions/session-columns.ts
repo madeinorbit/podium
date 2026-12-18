@@ -75,6 +75,9 @@ export const SESSION_COLUMN_OWNER = {
   agentStateLive: 'machine',
   asksUser: 'machine',
   hasTranscript: 'machine',
+  // What became of the history from before the item store (POD-9060): the machine role writes
+  // the daemon's report, for a session of that machine.
+  historyState: 'machine',
   lastActiveAt: 'machine',
   workingMsTotal: 'machine',
   agentColor: 'machine',

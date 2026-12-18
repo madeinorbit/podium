@@ -159,6 +159,7 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     nameSource: init.nameSource || undefined,
     archived: init.archived === true,
     concertmaster: init.concertmaster === true,
+    historyState: init.historyState,
     stoppedAt,
     stopReason,
     oomKilledAt,
@@ -378,6 +379,7 @@ export function storedSessionInit(
     ...(r.agentProfileId ? { agentProfileId: r.agentProfileId } : {}),
     archived: r.archived,
     ...(r.concertmaster ? { concertmaster: true } : {}),
+    ...(r.historyState ? { historyState: r.historyState } : {}),
     // The lock survives a restart (POD-7671): an unchanged title is not reported again.
     ...(r.titleLocked ? { titleLocked: true } : {}),
     stoppedAt: r.stoppedAt ?? null,
@@ -524,6 +526,7 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     ...(s.delegation ? { delegation: s.delegation } : {}),
     ...(s.createdBy ? { createdBy: s.createdBy } : {}),
     ...(d.concertmaster ? { concertmaster: true } : {}),
+    ...(d.historyState ? { historyState: d.historyState } : {}),
     ...(d.issueId ? { issueId: d.issueId } : {}),
     ...(d.refIssueId ? { refIssueId: d.refIssueId } : {}),
     ...(d.refLetter ? { refLetter: d.refLetter } : {}),

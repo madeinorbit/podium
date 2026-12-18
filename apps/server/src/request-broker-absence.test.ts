@@ -82,6 +82,13 @@ const REQUEST_LIKE_FRAMES: Record<string, string> = {
   machineCommandFileData: 'the answer to machineCommandFileRead',
   machineCommandFileWrite: 'a running machine command writes its file (POD-8071); the daemon asks',
   machineCommandFileWritten: 'the answer to machineCommandFileWrite',
+  // The history backfill (POD-9060): the daemon asks; the server answers from rows.
+  machineUploadTokenRequest: 'the daemon asks for an upload token (POD-9060)',
+  machineUploadToken: 'the answer to machineUploadTokenRequest',
+  chatHistoryListRequest: 'the daemon asks which sessions need their history (POD-9060)',
+  chatHistoryList: 'the answer to chatHistoryListRequest',
+  chatHistoryResult: 'the daemon says what became of a session history (POD-9060)',
+  chatHistoryResultSaved: 'the answer to chatHistoryResult',
   // The browser-open flow: the daemon asks a person's client app; nothing on the server waits.
   sessionOpenUrl: 'an agent asks to open a link; a client app answers',
   sessionOpenUrlResult: 'what became of the link, applied from the frame',

@@ -878,6 +878,8 @@ export const WORKSPACE_SECRET_KEYS: readonly KeyPattern[] = [
   { key: 'settings.fingerprintKey' },
   // The key of session tool tokens (POD-7776).
   { key: 'sessionTools.tokenKey' },
+  // The key of machine upload tokens (POD-9060).
+  { key: 'machineUploads.tokenKey' },
   // A member's native login snapshot while it moves to a machine.
   { prefix: 'native-login-transfer:' },
 ]

@@ -1,0 +1,2 @@
+ALTER TABLE `sessions` ADD `history_state` text;--> statement-breakpoint
+CREATE INDEX `idx_sessions_history_pending` ON `sessions` (`workspace_id`,`machine_id`,`created_at`,`id`) WHERE "sessions"."history_state" IS NULL AND "sessions"."deleted_at" IS NULL;

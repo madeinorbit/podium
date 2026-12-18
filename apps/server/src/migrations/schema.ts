@@ -404,6 +404,13 @@ export const sessions = sqliteTable(
      */
     hasTranscript: integer('has_transcript', { mode: 'boolean' }).default(sql`0`).notNull(),
     /**
+     * WHAT BECAME OF THE SESSION'S HISTORY FROM BEFORE THE ITEM STORE (POD-9060): null while
+     * not handled; `done` (uploaded by its machine as pack files below the stored items), `none`
+     * (nothing older exists) or `cannot-join` (the source does not hold the lowest stored item).
+     * Written by the machine role from the daemon's report; the session record carries it.
+     */
+    historyState: text('history_state').$type<'done' | 'none' | 'cannot-join'>(),
+    /**
      * THE TITLE IS LOCKED (POD-7671): the agent set a specific title, or the first prompt
      * named the session, so the prompt-title fallback no longer renames it. Stored because
      * the daemon reports a title only when it changes: after a server restart an unchanged
@@ -463,6 +470,12 @@ export const sessions = sqliteTable(
     index('idx_sessions_lifecycle_pending')
       .on(table.workspaceId, table.machineId)
       .where(sql`${table.revision} > ${table.observedRevision} AND ${table.deletedAt} IS NULL`),
+    // Sessions whose history from before the item store is not handled yet (POD-9060), newest
+    // first per machine: what a daemon's backfill list pages through. Partial, so it holds only
+    // the sessions still to do and empties as the machines report.
+    index('idx_sessions_history_pending')
+      .on(table.workspaceId, table.machineId, table.createdAt, table.id)
+      .where(sql`${table.historyState} IS NULL AND ${table.deletedAt} IS NULL`),
     // TOMBSTONES ONLY [POD-7034]. Partial, so `deleted_at IS NULL` can never
     // seek it: ANALYZE counts each NULL as its own value, so a full index read
     // as four sessions per key and live-session reads walked every live row

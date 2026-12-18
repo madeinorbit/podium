@@ -87,6 +87,9 @@ export const IDENTITY_SIGNING_SECRET_KEY = 'identity.signingSecret'
 /** Internal key of the session tool token key (POD-7776); not a settings secret. */
 export const SESSION_TOOL_TOKEN_SECRET_KEY = 'sessionTools.tokenKey'
 
+/** Internal key of machine upload tokens (POD-9060); not a settings secret. */
+export const MACHINE_UPLOAD_TOKEN_SECRET_KEY = 'machineUploads.tokenKey'
+
 const log = createLogger('server:secrets')
 
 /**
@@ -110,6 +113,7 @@ export const SEALED_WORKSPACE_SECRET_KEYS = [
   ...VAULT_SEALED_SECRET_KEYS,
   FINGERPRINT_SECRET_KEY,
   SESSION_TOOL_TOKEN_SECRET_KEY,
+  MACHINE_UPLOAD_TOKEN_SECRET_KEY,
 ] as const
 
 const isVaultSealedKey = (key: string): boolean =>
@@ -744,6 +748,16 @@ export class ServerSecretsRepository {
    */
   async sessionToolTokenKey(): Promise<Buffer> {
     return await this.internalKey(SESSION_TOOL_TOKEN_SECRET_KEY)
+  }
+
+  /**
+   * The workspace's key of machine upload tokens (POD-9060): a daemon's token for the upload
+   * route is an HMAC under it, checked on every request and stored nowhere. Never included in
+   * settings presence; minted on first use, once: a concurrent first use keeps the row the
+   * other wrote.
+   */
+  async machineUploadTokenKey(): Promise<Buffer> {
+    return await this.internalKey(MACHINE_UPLOAD_TOKEN_SECRET_KEY)
   }
 
   /**

@@ -263,6 +263,11 @@ export const CONTROL_PLANE_CLASS = {
   // by request id; never saved, asked again after a reconnect: control · command.
   machineCommandFileData: 'control.command',
   machineCommandFileWritten: 'control.command',
+  // THE HISTORY BACKFILL (POD-9060). Answers to server calls the daemon made, settled by request
+  // id; never saved, asked again after a reconnect: control · command.
+  machineUploadToken: 'control.command',
+  chatHistoryList: 'control.command',
+  chatHistoryResultSaved: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -359,6 +364,11 @@ export const DAEMON_PLANE_CLASS = {
   // side saves it; a lost one is asked again after the next connect: control · command.
   machineCommandFileRead: 'control.command',
   machineCommandFileWrite: 'control.command',
+  // THE HISTORY BACKFILL's server calls (POD-9060): neither side saves the call; a lost one is
+  // asked again after the next connect, and a result the server saved twice is the same row.
+  machineUploadTokenRequest: 'control.command',
+  chatHistoryListRequest: 'control.command',
+  chatHistoryResult: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

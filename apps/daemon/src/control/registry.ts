@@ -49,6 +49,10 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   // Sign in with ChatGPT (POD-8189): the server applied a `chatgpt.listen` command's relayed
   // return; the command ends.
   oauthLoopbackCallbackAck: (ctx, msg) => ctx.chatgptCallbacks?.answer(msg),
+  // The history backfill's answers (POD-9060), to the call that asked.
+  machineUploadToken: (ctx, msg) => ctx.chatHistoryCalls?.answer(msg),
+  chatHistoryList: (ctx, msg) => ctx.chatHistoryCalls?.answer(msg),
+  chatHistoryResultSaved: (ctx, msg) => ctx.chatHistoryCalls?.answer(msg),
   updateGrant: (ctx, msg) => {
     void ctx.applyUpdateGrant(msg)
   },

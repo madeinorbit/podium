@@ -189,6 +189,22 @@ export interface ServerMoveDaemonPort {
   ): void
 }
 
+/**
+ * The history backfill (POD-9060): the daemon's three server calls, by the transport's machine.
+ * Each answers from rows; nothing waits in memory.
+ */
+export interface ChatHistoryDaemonPort {
+  onUploadTokenRequest(
+    machineId: MachineId,
+    msg: DaemonFrame<'machineUploadTokenRequest'>,
+  ): void | Promise<void>
+  onListRequest(
+    machineId: MachineId,
+    msg: DaemonFrame<'chatHistoryListRequest'>,
+  ): void | Promise<void>
+  onResult(machineId: MachineId, msg: DaemonFrame<'chatHistoryResult'>): void | Promise<void>
+}
+
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
@@ -202,4 +218,5 @@ export interface DaemonFeaturePorts {
   machineReports: MachineReportsDaemonPort
   machineQueries: MachineQueriesDaemonPort
   serverMove: ServerMoveDaemonPort
+  chatHistory: ChatHistoryDaemonPort
 }

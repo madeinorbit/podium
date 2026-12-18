@@ -60,6 +60,7 @@ import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
+import { ChatHistoryRepository } from './store/chat-history'
 import { ChatItemsRepository } from './store/chat-items'
 import { ChatPacksRepository, deleteChatPacksOfSession } from './store/chat-packs'
 import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
@@ -1676,6 +1677,8 @@ export class SessionStore {
   readonly chatItems: ChatItemsRepository
   /** The pack files of quiet sessions' items (POD-9058), written by the job `chat.pack`. */
   readonly chatPacks: ChatPacksRepository
+  /** A session's history from before the item store, uploaded by its machine (POD-9060). */
+  readonly chatHistory: ChatHistoryRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
   readonly housekeeping: HousekeepingRepository
@@ -1914,6 +1917,7 @@ export class SessionStore {
     this.chatItems = new ChatItemsRepository(this.queries, this.chatPacks, () =>
       boundFileStorage(this.database)?.forWorkspace(this.workspaceId),
     )
+    this.chatHistory = new ChatHistoryRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {

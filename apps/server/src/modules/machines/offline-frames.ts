@@ -80,6 +80,10 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   sessionStartMaterial: 'refuse',
   machineCommandFileData: 'refuse',
   machineCommandFileWritten: 'refuse',
+  // The history backfill's answers (POD-9060): the daemon asks again after its reconnect.
+  machineUploadToken: 'refuse',
+  chatHistoryList: 'refuse',
+  chatHistoryResultSaved: 'refuse',
   // Machine commands live in the database; the daemon's next mark sends what is missing.
   machineCommand: 'refuse',
   machineCommandCancel: 'refuse',

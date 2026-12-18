@@ -52,6 +52,7 @@ import { Ownership } from '../fields/ownership'
 import {
   AgentRuntimeState,
   SessionActivity,
+  SessionHistory,
   SessionIdentity,
   SessionLaunchConfig,
   SessionLifecycle,
@@ -89,6 +90,8 @@ export const SessionAggregate = SessionIdentity.extend(SessionPlacement.shape)
   .extend(SessionActivity.shape)
   .extend(SessionWorkState.shape)
   .extend(SessionRole.shape)
+  // POD-9060: what became of the history from before the item store (the row's column).
+  .extend(SessionHistory.shape)
   .extend(SessionWorkflowLink.shape)
   .extend(SessionTombstone.shape)
   .extend(Ownership.shape)

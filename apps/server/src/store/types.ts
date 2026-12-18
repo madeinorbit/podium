@@ -199,6 +199,9 @@ export interface SessionRow {
    *  `transcriptAvailable` and the input gate read it (POD-9054). Optional so existing row
    *  literals stay valid; a row read from the store always carries it. */
   hasTranscript?: boolean
+  /** What became of the session's history from before the item store (`history_state`,
+   *  POD-9060): absent while not handled. */
+  historyState?: 'done' | 'none' | 'cannot-join'
   /** The title is locked against the prompt-title fallback (POD-7671). Absent = unlocked. */
   titleLocked?: boolean
   /** The open access stop that will end the session's process (POD-7880), from

@@ -633,6 +633,11 @@ export const SessionMetaEntity = z.object({
    *  capability that powers chat view. Set by the layer that owns the tail, so a
    *  new transcript provider lights up chat with no client-side kind checks. */
   transcriptAvailable: z.boolean().optional(),
+  /** What became of the conversation's history from before the item store (POD-9060), copied
+   *  up from the session's machine: absent while not handled ("older history is still being
+   *  copied"); `done` (older pages are there to read), `none` (nothing older) or `cannot-join`
+   *  (the machine's files do not hold the stored conversation's start). */
+  historyState: z.enum(['done', 'none', 'cannot-join']).optional(),
   /** Static harness affordances projected from the server's AgentManifest. They
    *  are session-personal projection facts, not machine availability inventory;
    *  absent on old peers, shell sessions, and unknown harnesses. */

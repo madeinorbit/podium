@@ -976,6 +976,9 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // A session's tool token, a row of the request's workspace (`workspaceOf`); no tool is mounted.
   route('http:POST /mcp', '/mcp', A),
   route('http:GET /mcp', '/mcp', A),
+  // A daemon's upload of a session's history (POD-9060): a machine upload token of the request's
+  // workspace; rows and files of that workspace.
+  route('http:PUT /machine-upload/history/:sessionId/:first/:last', '/machine-upload/', A),
   // Given only the request, before the edge; `register` offers no registry.
   route('hook:plugin onRequest', 'plugin onRequest', A),
   route('unix:control socket', 'control socket', A),

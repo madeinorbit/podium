@@ -1,6 +1,11 @@
 import { z } from 'zod'
 import { TopicWatchMessage } from '../planes/topics'
 import { SessionOpenUrlCallbackMessage, SessionOpenUrlDismissMessage } from './browser-open'
+import {
+  ChatHistoryListMessage,
+  ChatHistoryResultSavedMessage,
+  MachineUploadTokenMessage,
+} from './chat-history'
 import { AgentRelayResultMessage } from './issues'
 import {
   MachineCommandFileDataMessage,
@@ -123,6 +128,12 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  file, or why not. Appended at the END for index stability; never queued. */
   MachineCommandFileDataMessage,
   MachineCommandFileWrittenMessage,
+  /** The answers to the daemon's history backfill calls (POD-9060): an upload token, a page of
+   *  sessions and the word that a result is saved. Appended at the END for index stability;
+   *  each answers a call the daemon made, never queued. The token is a secret (listed below). */
+  MachineUploadTokenMessage,
+  ChatHistoryListMessage,
+  ChatHistoryResultSavedMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 
@@ -157,6 +168,8 @@ export const SECRET_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> 
   ...ACCESS_CARRYING_CONTROL_TYPES,
   'serverTransferPromoteRequest',
   'machineQuery',
+  // The upload route's bearer token (POD-9060).
+  'machineUploadToken',
 ] as const satisfies readonly ControlMessage['type'][])
 
 /** Can a control frame of this type carry a secret? Log it by type only. */

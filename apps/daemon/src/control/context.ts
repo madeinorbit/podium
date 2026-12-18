@@ -232,6 +232,8 @@ export interface DaemonContext {
   sessionStartMaterial?: import('../runtime/session-start-material').SessionStartMaterialClient
   /** The relayed ChatGPT sign-in returns that wait for the server's acknowledgement (POD-8189). */
   chatgptCallbacks?: import('../machine-commands/chatgpt-listen').ChatgptCallbackRelay
+  /** The history backfill's server calls (POD-9060): an upload token, a list, a result. */
+  chatHistoryCalls?: import('../chat-history/calls').ChatHistoryCalls
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

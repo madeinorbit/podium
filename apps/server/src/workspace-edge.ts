@@ -269,6 +269,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     binding: 'credential',
     why: "the session's tools; the relay token was issued by the bound workspace",
   },
+  {
+    transport: 'http',
+    path: '/machine-upload/',
+    binding: 'credential',
+    why: "a daemon's uploads (POD-9060); the machine upload token is signed with the bound workspace's key and names its machine",
+  },
   // Belongs to no workspace.
   {
     transport: 'http',
@@ -609,7 +615,8 @@ interface AnonymousStatusAnswer {
  * narrows it to the principal it resolved (trpc.ts).
  */
 export function entryPrincipal(entry: EntryPoint): LogPrincipal | undefined {
-  if (entry.path === '/daemon' || entry.path === '/machine') return 'daemon'
+  if (entry.path === '/daemon' || entry.path === '/machine' || entry.path === '/machine-upload/')
+    return 'daemon'
   if (entry.path === '/operator/') return 'operator'
   if (entry.path === '/mcp') return 'agent'
   return entry.binding === 'member' || entry.binding === 'signed-in' ? 'member' : undefined

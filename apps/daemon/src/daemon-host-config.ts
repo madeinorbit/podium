@@ -81,6 +81,14 @@ export function createDaemonHostConfig(input: {
     },
     sendOutput: (batch: DaemonPtyOutputBatch) => connection()?.sendOutput(batch),
     isConnected: () => connection()?.state === 'connected',
+    runtimeEventsPending: () => runtimeEventOutbox.pendingCount,
+    // The api role's upload route on the server this daemon links to (POD-9060).
+    machineUploadUrl: (path) => {
+      const serverUrl = connection()?.serverUrl ?? options.serverUrl
+      if (!serverUrl) return undefined
+      const base = serverUrl.replace(/^ws(s?):/i, 'http$1:')
+      return workspaceRequestUrl(new URL(path, base).toString(), options.workspaceId)
+    },
     picturesAccepted: () => connection()?.acceptsPictures() ?? false,
     topicsAccepted: () => connection()?.acceptsTopics() ?? false,
     retryHandshake: () => connection()?.retryHandshake(),

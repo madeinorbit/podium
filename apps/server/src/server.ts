@@ -148,6 +148,7 @@ import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
 import {
   cloudCallbackTokens,
   registerOperationEndedRoute,
@@ -2329,6 +2330,11 @@ async function bootServer(
     allowedOrigins,
   )
 
+  // A daemon's uploads (POD-9060): a machine upload token of the request's workspace; rows and
+  // files of that workspace only.
+  registerMachineUploadRoute(app, {
+    workspaceOf: (request) => workspaceOf<DataComposition>(request),
+  })
   // Session callers authenticate with their stored tool token, a row of the request's workspace.
   // No tools are mounted yet.
   registerMcpRoute(

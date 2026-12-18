@@ -1,3 +1,4 @@
+import { MACHINE_UPLOAD_MAX_BYTES } from '@podium/protocol/daemon'
 import type { MiddlewareHandler } from 'hono'
 
 const MIB = 1024 * 1024
@@ -11,6 +12,8 @@ export function bodyLimit(path: string): number {
   // A hosted import's part (at most 16 MiB) and its manifest (POD-9040, workspace-import/routes.ts).
   if (path.startsWith('/import/v1/parts/')) return 16 * MIB
   if (path === '/import/v1/begin') return 33 * MIB
+  // A daemon's upload: one file of at most 4 MiB (POD-9060, modules/chat-history/upload-route.ts).
+  if (path.startsWith('/machine-upload/')) return MACHINE_UPLOAD_MAX_BYTES + 64 * 1024
   // Only a dedicated upload may use the higher limit. A mixed tRPC batch
   // must not turn every other procedure into an upload route.
   if (

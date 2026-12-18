@@ -3491,6 +3491,7 @@ export const sessions = pgTable(
       .notNull()
       .default(false)
       .$type<SqliteRow<'sessions'>['hasTranscript']>(),
+    historyState: textC('history_state').$type<SqliteRow<'sessions'>['historyState']>(),
     titleLocked: boolean('title_locked')
       .notNull()
       .default(false)
@@ -3510,6 +3511,9 @@ export const sessions = pgTable(
     index('idx_sessions_lifecycle_pending')
       .on(table.workspaceId, table.machineId)
       .where(sql`"revision" > "observed_revision" AND "deleted_at" IS NULL`),
+    index('idx_sessions_history_pending')
+      .on(table.workspaceId, table.machineId, table.createdAt, table.id)
+      .where(sql`"history_state" IS NULL AND "deleted_at" IS NULL`),
     index('idx_sessions_tombstones')
       .on(table.workspaceId, table.deletedAt)
       .where(sql`"deleted_at" IS NOT NULL`),

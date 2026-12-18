@@ -177,6 +177,13 @@ const DISPATCH: Dispatcher = {
   oauthLoopbackCallback: (ports, principal, msg) =>
     ports.machineCommands.onOauthLoopbackCallback(principal.machine, msg),
 
+  // ---- the history backfill (POD-9060): answered for the AUTHENTICATED machine ----
+  machineUploadTokenRequest: (ports, principal, msg) =>
+    ports.chatHistory.onUploadTokenRequest(principal.machine, msg),
+  chatHistoryListRequest: (ports, principal, msg) =>
+    ports.chatHistory.onListRequest(principal.machine, msg),
+  chatHistoryResult: (ports, principal, msg) => ports.chatHistory.onResult(principal.machine, msg),
+
   // ---- machine reports (POD-7725): filed under the AUTHENTICATED machine ----
   machineReportsState: (ports, principal, msg) =>
     ports.machineReports.onState(principal.machine, msg),

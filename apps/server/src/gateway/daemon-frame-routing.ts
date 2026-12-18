@@ -35,6 +35,7 @@ export const DAEMON_PORT_IDS = [
   'machineReports',
   'machineQueries',
   'serverMove',
+  'chatHistory',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -117,6 +118,10 @@ export const DAEMON_FRAME_PORTS = {
   // ---- the server move's own transport (POD-8122): the answers of its ten legs ----
   serverTransferResult: ['serverMove'],
   serverEndpointResult: ['serverMove'],
+  // ---- the history backfill (POD-9060): server calls, by the transport's machine ----
+  machineUploadTokenRequest: ['chatHistory'],
+  chatHistoryListRequest: ['chatHistory'],
+  chatHistoryResult: ['chatHistory'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -185,6 +190,11 @@ export const MACHINE_SCOPE_CARRIER = {
   machineReports: 'principal',
   // Settles only the query sent to the ANSWERING machine on the link it went out on (POD-1175).
   machineQueryAnswer: 'request-correlated',
+  // The history backfill (POD-9060): a token for the AUTHENTICATED machine, a list of ITS
+  // sessions, and a result written only for a session of it.
+  machineUploadTokenRequest: 'principal',
+  chatHistoryListRequest: 'principal',
+  chatHistoryResult: 'principal',
 } as const satisfies Partial<Record<DaemonMessage['type'], 'principal' | 'request-correlated'>>
 
 export type MachineAdjacentFrameType = keyof typeof MACHINE_SCOPE_CARRIER

@@ -113,6 +113,8 @@ export interface SessionInit {
   archived?: boolean
   /** The Concertmaster mark (POD-7211), restored from the row. */
   concertmaster?: boolean
+  /** What became of the history from before the item store (POD-9060), restored from the row. */
+  historyState?: SessionHistoryState
   /** The title is locked against the prompt-title fallback (POD-7671), restored from the row. */
   titleLocked?: boolean
   workState?: WorkState
@@ -192,11 +194,15 @@ type FollowedFields = Pick<
   | 'nameSource'
   | 'archived'
   | 'concertmaster'
+  | 'historyState'
   | 'workState'
   | 'lifecycle'
   | 'credentialId'
   | 'handoffTargetMachineId'
 >
+
+/** What became of a session's history from before the item store (POD-9060). */
+export type SessionHistoryState = 'done' | 'none' | 'cannot-join'
 
 /** One agent's relay state: controller gating, geometry/epoch, and its attached clients. */
 export type SessionVolatileField = 'status' | 'machineId' | 'handoffTargetMachineId'
@@ -244,6 +250,9 @@ export interface SessionDurableState {
   /** The Concertmaster mark (POD-7211): its person talks to it through the
    *  curated conversation. Set and cleared by that person. */
   concertmaster: boolean
+  /** What became of the history from before the item store (POD-9060): the machine role writes
+   *  it from the daemon's report; a resident session follows the row. */
+  historyState: SessionHistoryState | undefined
   stoppedAt: string | undefined
   stopReason: 'self' | 'parent' | 'forced' | 'exited' | 'oom' | undefined
   oomKilledAt: string | undefined
@@ -384,6 +393,8 @@ export class Session {
   readonly archived: boolean = false
   /** The Concertmaster mark (POD-7211). */
   readonly concertmaster: boolean = false
+  /** What became of the history from before the item store (POD-9060). */
+  readonly historyState: SessionHistoryState | undefined = undefined
   /** Terminal-transition hook that re-arms unread; see {@link SessionInit.onUnreadRearm}. */
   private onUnreadRearm: (() => void) | undefined
   /** Set only by the explicit stop lifecycle, not ordinary hibernation/exits. */
@@ -815,6 +826,7 @@ export class Session {
     this.nameSource = d.nameSource
     this.archived = d.archived
     this.concertmaster = d.concertmaster
+    this.historyState = d.historyState
     this.stoppedAt = d.stoppedAt
     this.stopReason = d.stopReason
     this.oomKilledAt = d.oomKilledAt
@@ -1154,6 +1166,7 @@ export class Session {
       nameSource: this.nameSource,
       archived: this.archived,
       concertmaster: this.concertmaster,
+      historyState: this.historyState,
       stoppedAt: this.stoppedAt,
       stopReason: this.stopReason,
       oomKilledAt: this.oomKilledAt,
@@ -1238,6 +1251,7 @@ export class Session {
     self.nameSource = state.nameSource
     self.archived = state.archived
     self.concertmaster = state.concertmaster
+    self.historyState = state.historyState
     this.stoppedAt = state.stoppedAt
     this.stopReason = state.stopReason
     this.oomKilledAt = state.oomKilledAt

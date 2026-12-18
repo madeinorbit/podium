@@ -73,6 +73,7 @@ function fakePorts() {
     machineReports: proxyFor('machineReports'),
     machineQueries: proxyFor('machineQueries'),
     serverMove: proxyFor('serverMove'),
+    chatHistory: proxyFor('chatHistory'),
   } as unknown as DaemonFeaturePorts
   return { ports, calls }
 }

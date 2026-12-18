@@ -1142,6 +1142,12 @@ const DECLARED = defineSchema({
       },
       draftUpdatedAt: { type: 'isoDate', optional: true, source: meta() },
       transcriptAvailable: { type: 'boolean', optional: true, source: meta() },
+      historyState: {
+        type: 'string',
+        optional: true,
+        source: meta(),
+        note: 'What became of the history from before the item store (POD-9060): absent while its machine has not copied it up; `done`, `none` or `cannot-join`.',
+      },
       queuedMessageCount: { type: 'number', optional: true, source: meta() },
       desired: { type: 'string', optional: true, source: meta() },
       revision: { type: 'number', optional: true, source: meta() },
