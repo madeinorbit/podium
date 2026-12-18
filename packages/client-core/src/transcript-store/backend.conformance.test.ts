@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SqlDatabaseLike } from '@podium/sync/adapters/mobile-sqlite'
-import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
-import { afterEach, describe, expect, it } from 'vitest'
+import { IDBFactory, IDBIndex, IDBKeyRange } from 'fake-indexeddb'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StoredTranscriptMessage, TranscriptStoreBackend } from './backend'
 import { openIndexedDbTranscriptBackend } from './indexeddb'
 import { createMemoryTranscriptBackend } from './memory'
@@ -61,6 +61,31 @@ const row = (id: string, seq: number, text = id): StoredTranscriptMessage => ({
   id,
   seq,
   json: JSON.stringify({ id, role: 'assistant', text }),
+})
+
+it('reads each IndexedDB page in one bounded request without cursor steps', async () => {
+  const backend = await openIndexedDbTranscriptBackend({
+    factory: new IDBFactory() as never,
+    keyRange: IDBKeyRange as never,
+    databaseName: 'podium-transcripts:pages',
+  })
+  const rows = [row('a', -10), row('b', 0), row('c', 0.5), row('d', 100)]
+  await backend.commit('chat', { upsert: rows })
+  await backend.commit('other', { upsert: [row('e', 200)] })
+  const batch = vi.spyOn(IDBIndex.prototype, 'getAllRecords')
+  const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
+  try {
+    expect(await backend.messages('chat', undefined, 2)).toEqual(rows.slice(2))
+    expect(await backend.messages('chat', 0.5, 2)).toEqual(rows.slice(0, 2))
+    expect(batch).toHaveBeenCalledTimes(2)
+    for (const [options] of batch.mock.calls)
+      expect(options).toMatchObject({ direction: 'prev', count: 2 })
+    expect(cursor).not.toHaveBeenCalled()
+  } finally {
+    cursor.mockRestore()
+    batch.mockRestore()
+    await backend.close()
+  }
 })
 
 describe.each(backends)('transcript backend conformance: %s', (_name, open) => {

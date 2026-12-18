@@ -23,6 +23,11 @@ interface IdbCursor {
   delete(): IdbRequest<unknown>
 }
 interface IdbIndex {
+  getAllRecords?(options: {
+    query: unknown
+    direction: 'prev'
+    count: number
+  }): IdbRequest<{ value: MessageRow }[]>
   openCursor(range?: unknown, direction?: 'next' | 'prev'): IdbRequest<IdbCursor | null>
 }
 interface IdbStore {
@@ -77,6 +82,10 @@ interface MessageRow {
   seq: number
   json: string
   bytes: number
+}
+
+function message({ id, seq, json }: MessageRow): StoredTranscriptMessage {
+  return { id, seq, json }
 }
 
 function request<T>(req: IdbRequest<T>): Promise<T> {
@@ -143,19 +152,26 @@ export async function openIndexedDbTranscriptBackend(
       const tx = live().transaction(CHATS, 'readonly')
       return (await request(tx.objectStore(CHATS).getAll())) as StoredTranscriptChat[]
     },
-    messages(chat, before, limit) {
-      if (limit <= 0) return Promise.resolve([])
-      return new Promise((resolve, reject) => {
-        const tx = live().transaction(MESSAGES, 'readonly')
+    async messages(chat, before, limit) {
+      if (limit <= 0) return []
+      const index = live().transaction(MESSAGES, 'readonly').objectStore(MESSAGES).index(ORDER)
+      const range = before === undefined ? orderOf(chat) : orderOf(chat, -Infinity, before, true)
+      // One bounded request avoids scheduling a cursor callback per message
+      // while the main thread is rendering the newly opened conversation.
+      if (index.getAllRecords && Number.isInteger(limit) && limit <= 0xffffffff) {
+        const records = await request(
+          index.getAllRecords({ query: range, direction: 'prev', count: limit }),
+        )
+        return records.reverse().map((record) => message(record.value))
+      }
+      return new Promise<StoredTranscriptMessage[]>((resolve, reject) => {
         const rows: StoredTranscriptMessage[] = []
-        const range = before === undefined ? orderOf(chat) : orderOf(chat, -Infinity, before, true)
-        const req = tx.objectStore(MESSAGES).index(ORDER).openCursor(range, 'prev')
+        const req = index.openCursor(range, 'prev')
         req.onerror = () => reject(req.error)
         walk(
           req,
           (cursor) => {
-            const row = cursor.value as MessageRow
-            rows.push({ id: row.id, seq: row.seq, json: row.json })
+            rows.push(message(cursor.value as MessageRow))
             return rows.length < limit
           },
           () => resolve(rows.reverse()),
