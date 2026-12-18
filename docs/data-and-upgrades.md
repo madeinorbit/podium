@@ -160,6 +160,41 @@ machine whose connection to the server is not encrypted (plain `ws` to another
 computer, outside a network declared trusted) is refused before anything is
 copied, and so is a transfer to a machine running a Podium too old to take the key.
 
+**Moving the server to Podium Cloud.** Settings → Machines → **Move server** offers
+Podium Cloud beside the workspace's own machines (the button is shown on a self-hosted
+server only, to an administrator). Copy an import grant from your Podium Cloud account
+page and paste it there with Podium Cloud's address. The grant is a secret: this
+server keeps it sealed under its own key in the state directory, records only its
+SHA-256 in the move's journal and operation, and deletes it when the move ends. The
+move then:
+
+1. checks that Podium Cloud answers, takes the grant, reads this server's schema
+   level and has room for the workspace, and that every machine of the workspace can
+   reach Podium Cloud and speaks a daemon wire version it accepts. Any refusal names
+   the reason and stops the move; nothing has been frozen yet;
+2. freezes the workspace here (sessions keep running; a machine holds its reports
+   until the move ends and sends each once afterwards), writes the workspace package
+   from the frozen database, and sends it part by part over HTTPS. A move interrupted
+   while sending picks up from the parts Podium Cloud already holds;
+3. hands the vault's key over sealed to Podium Cloud's handover key, so only Podium
+   Cloud can open it, and Podium Cloud checks it against the package before it
+   accepts it;
+4. asks Podium Cloud to finish the import. Until Podium Cloud says it has finished, the
+   move can still stop: Podium Cloud drops what it received, the freeze lifts and this
+   server serves the workspace as before. Once it has finished there is no way back;
+   the confirmation phrase (`MOVE TO PODIUM CLOUD`) and the screen say so;
+5. tells every machine Podium Cloud's address and the workspace's id there. Machines
+   keep their ids and credentials. You become the workspace's owner on Podium Cloud;
+   the other members get an invitation there.
+
+The computer that was the server then stops serving the workspace and becomes an
+ordinary machine of the hosted workspace: its daemon dials Podium Cloud. Its database
+stays as it was, frozen, and its installation identity is dropped, so self-hosted-only
+services (server updates, the installation signing key) stop. Its old web address
+answers "This workspace moved to <address>" until you remove the install. A server that
+stops partway through (a crash, a power cut) finishes or stops the move when it starts
+again, with the same sealed grant.
+
 **Moving the server by hand.** Copy the state directory and the key file, and put
 the key file at the path the new machine expects (above). Then delete the old
 copy of the key file. A database that arrives without its key file starts locked,

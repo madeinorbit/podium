@@ -11,7 +11,7 @@ import { AddMachineFlow } from './machine-add'
 import { MachineDetail } from './machine-detail'
 import { HostThisDeviceCard, useEnableHosting } from './machine-hosting'
 import { MachineListRow } from './machine-list'
-import { ActiveServerMove } from './machine-server-move'
+import { ActiveServerMove, ServerMoveFlow } from './machine-server-move'
 import { MachinesSettings } from './machine-view'
 import { useSettingsMachines } from './readers'
 import { Section } from './sections/shared'
@@ -24,7 +24,7 @@ export const MachinesPanel = observer(function MachinesPanel() {
   const ui = useUi()
   const machines = useSettingsMachines()
   const { trpc } = useSettingsClient()
-  const { openTakeover } = useSettingsFrame()
+  const { openTakeover, closeTakeover } = useSettingsFrame()
   const viewer = useAdminSections()
   const admin = viewer.status === 'ready' && viewer.sections.includes('machines')
   const canAdd = viewer.status === 'ready' && viewer.capabilities?.addMachine === true
@@ -42,26 +42,48 @@ export const MachinesPanel = observer(function MachinesPanel() {
     ui.openMachineSettings(null)
   }, [machines, openTakeover, ui, ui.settingsMachineId])
 
+  // A self-hosted server's administrator may move it: to a machine or to Podium Cloud (POD-9041).
+  // A hosted server is never moved from here (POD-8552).
+  const canMove = admin && serverTransfer && !hosted
+
   return (
     <>
-      {canAdd && (
+      {(canAdd || canMove) && (
         <SettingsPageActions>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              openTakeover({
-                title: 'Add a machine',
-                description: hosted
-                  ? 'Connect a computer to run agents in this workspace.'
-                  : 'Install Podium on another computer and connect it here. It takes about a minute.',
-                content: <AddMachineFlow />,
-              })
-            }
-          >
-            <Plus size={14} aria-hidden="true" />
-            Add machine
-          </Button>
+          {canMove && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                openTakeover({
+                  title: 'Move this server',
+                  description:
+                    'Move the workspace to one of its machines or to Podium Cloud. Sessions keep running.',
+                  content: <ServerMoveFlow onStarted={() => closeTakeover()} />,
+                })
+              }
+            >
+              Move server
+            </Button>
+          )}
+          {canAdd && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                openTakeover({
+                  title: 'Add a machine',
+                  description: hosted
+                    ? 'Connect a computer to run agents in this workspace.'
+                    : 'Install Podium on another computer and connect it here. It takes about a minute.',
+                  content: <AddMachineFlow />,
+                })
+              }
+            >
+              <Plus size={14} aria-hidden="true" />
+              Add machine
+            </Button>
+          )}
         </SettingsPageActions>
       )}
       {hosting && !alreadyPaired && <HostThisDeviceCard hosting={hosting} />}

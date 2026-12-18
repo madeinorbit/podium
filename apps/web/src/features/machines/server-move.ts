@@ -6,6 +6,8 @@ import { errorMessage, isMissingProcedure } from '@/features/updates/operations-
 import { updateStatus } from '@/lib/update-status'
 
 export const SERVER_MOVE_CONFIRMATION = 'TRANSFER SERVER'
+/** The phrase that confirms a move to Podium Cloud, after which there is no way back. */
+export const HOSTED_MOVE_CONFIRMATION = 'MOVE TO PODIUM CLOUD'
 
 export const SERVER_MOVE_ERROR_COPY: Readonly<Record<string, string>> = {
   'active-transfer': 'Another server move is already active.',
@@ -30,6 +32,13 @@ export const SERVER_MOVE_ERROR_COPY: Readonly<Record<string, string>> = {
   'handoff-unsealed': 'The move stopped before its handoff was safely recorded.',
   'boot-recovery': 'Podium recovered an interrupted move during startup.',
   'recovery-refused': 'The move cannot be recovered from its current facts.',
+  'grant-refused':
+    'Podium Cloud did not take the import grant. Copy a new one from your account page and try again.',
+  'schema-level':
+    'Podium Cloud runs another version of Podium. Update this server, then move it again.',
+  'target-too-small': 'The workspace is larger than Podium Cloud takes for your plan.',
+  'vault-check-failed':
+    'Podium Cloud could not open the workspace’s stored secrets, so it stayed here.',
   'legacy-transfer-in-progress':
     'Finish or clear the previous server transfer, then update this machine.',
   internal: 'The server move stopped because of an internal error.',
@@ -104,13 +113,19 @@ export function useServerMoveOperations(
 
 export async function startServerMove(
   trpc: import('@/app/trpc').Trpc,
-  input: {
-    targetMachineId: MachineId
-    publicUrl: string
-    bindHost: '127.0.0.1' | '0.0.0.0'
-    port?: number
-    confirmation: typeof SERVER_MOVE_CONFIRMATION
-  },
+  input:
+    | {
+        targetMachineId: MachineId
+        publicUrl: string
+        bindHost: '127.0.0.1' | '0.0.0.0'
+        port?: number
+        confirmation: typeof SERVER_MOVE_CONFIRMATION
+      }
+    | {
+        /** The import grant is a secret: it goes to this server once and is kept sealed. */
+        hosted: { origin: string; grant: string }
+        confirmation: typeof HOSTED_MOVE_CONFIRMATION
+      },
 ): Promise<{ supported: boolean }> {
   try {
     await trpc.machines.moveServer.mutate(input)

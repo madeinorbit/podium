@@ -1,23 +1,73 @@
 import { observer } from '@podium/client-graph/react'
+import type { MachineId } from '@podium/model'
 import type { Operation } from '@podium/protocol'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { serverMoveErrorCopy, settleServerMoveRecovery } from '@/features/machines/server-move'
+import { Input } from '@/components/ui/input'
+import {
+  HOSTED_MOVE_CONFIRMATION,
+  SERVER_MOVE_CONFIRMATION,
+  serverMoveErrorCopy,
+  settleServerMoveRecovery,
+  startServerMove,
+} from '@/features/machines/server-move'
+import { errorCode, errorMessage } from '@/features/updates/operations-client'
 import { updateStatus } from '@/lib/update-status'
 import { cn } from '@/lib/utils'
 import { useSettingsMachines } from './readers'
 import { useSettingsTrpc } from './stable-access'
 
+const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+
+/** What a move's details say about its copy and its machines, for the progress rows. */
+function moveFacts(operation: Operation) {
+  const details = (operation.details ?? {}) as Record<string, unknown>
+  const number = (value: unknown) => (typeof value === 'number' ? value : undefined)
+  const ids = (value: unknown) =>
+    Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
+  const hosted =
+    details.hosted && typeof details.hosted === 'object'
+      ? (details.hosted as { origin?: unknown })
+      : undefined
+  return {
+    hostedOrigin: typeof hosted?.origin === 'string' ? hosted.origin : undefined,
+    bytesCopied: number(details.bytesCopied),
+    totalBytes: number(details.totalBytes),
+    rows: number(details.rows),
+    reached: ids(details.reachedMachineIds),
+    offline: ids(details.offlineMachineIds),
+  }
+}
+
 function ServerMoveProgress({
   operation,
   targetName,
+  machineName,
 }: {
   operation: Operation
   targetName: string
+  machineName: (id: string) => string
 }) {
+  const facts = moveFacts(operation)
   return (
     <div className="space-y-2" role="status" aria-live="polite">
       <p className="settings-label">Moving the server to {targetName}</p>
+      {facts.totalBytes !== undefined && facts.totalBytes > 0 && (
+        <p className="settings-micro">
+          Sent {megabytes(facts.bytesCopied ?? 0)} of {megabytes(facts.totalBytes)}
+          {facts.rows !== undefined ? ` · ${facts.rows.toLocaleString()} rows` : ''}
+        </p>
+      )}
+      {(facts.reached.length > 0 || facts.offline.length > 0) && (
+        <ul className="settings-micro space-y-0.5" aria-label="Machines">
+          {facts.reached.map((id) => (
+            <li key={id}>{machineName(id)}: reaches the new address</li>
+          ))}
+          {facts.offline.map((id) => (
+            <li key={id}>{machineName(id)}: offline; it follows when it connects again</li>
+          ))}
+        </ul>
+      )}
       <ol className="flex flex-wrap gap-2" aria-label={`Server move progress for ${targetName}`}>
         {(operation.steps ?? []).map((step) => (
           <li
@@ -37,9 +87,16 @@ function ServerMoveProgress({
         ))}
       </ol>
       {operation.error && (
-        <p className="settings-prose text-destructive" role="alert">
-          {serverMoveErrorCopy(operation.error.code, operation.error.message)}
-        </p>
+        <div role="alert">
+          <p className="settings-prose text-destructive">
+            {serverMoveErrorCopy(operation.error.code, operation.error.message)}
+          </p>
+          {/* The server's own reason names what refused: a machine, Podium Cloud, the grant. */}
+          {operation.error.message &&
+            operation.error.message !== serverMoveErrorCopy(operation.error.code) && (
+              <p className="settings-micro mt-1">{operation.error.message}</p>
+            )}
+        </div>
       )}
     </div>
   )
@@ -60,9 +117,23 @@ export const ActiveServerMove = observer(function ActiveServerMove({
   const operation = status.operation
   if (operation?.kind !== 'server-move') return null
   const target = machines.find((machine) => machine.id === operation.details?.targetMachineId)
+  const hostedOrigin = moveFacts(operation).hostedOrigin
   return (
     <div className="mb-4 rounded-lg border border-border p-4">
-      <ServerMoveProgress operation={operation} targetName={target?.name ?? 'the new machine'} />
+      <ServerMoveProgress
+        operation={operation}
+        targetName={hostedOrigin ? 'Podium Cloud' : (target?.name ?? 'the new machine')}
+        machineName={(id) => machines.find((machine) => machine.id === id)?.name ?? id}
+      />
+      {operation.state === 'done' && hostedOrigin && (
+        <p className="settings-prose mt-2">
+          The workspace is on Podium Cloud now. Continue at{' '}
+          <a className="underline" href={hostedOrigin}>
+            {hostedOrigin}
+          </a>
+          .
+        </p>
+      )}
       {canRecover && operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') && (
         <Button
           type="button"
@@ -89,6 +160,194 @@ export const ActiveServerMove = observer(function ActiveServerMove({
           {error}
         </p>
       )}
+    </div>
+  )
+})
+
+type Destination = { kind: 'machine'; machineId: MachineId } | { kind: 'hosted' }
+
+/**
+ * START A SERVER MOVE (POD-9041): to one of the workspace's machines, or to Podium Cloud with
+ * the import grant from the account page. Only on a self-hosted server, for an administrator.
+ * The progress, per machine and in bytes and rows, is the move's operation (`ActiveServerMove`).
+ */
+export const ServerMoveFlow = observer(function ServerMoveFlow({
+  onStarted,
+}: {
+  onStarted: () => void
+}) {
+  const id = useId()
+  const machines = useSettingsMachines()
+  const trpc = useSettingsTrpc()
+  const candidates = machines.filter((machine) => !machine.hostsServer && !machine.revokedAt)
+  const [destination, setDestination] = useState<Destination | null>(null)
+  const [publicUrl, setPublicUrl] = useState('')
+  const [bindHost, setBindHost] = useState<'127.0.0.1' | '0.0.0.0'>('0.0.0.0')
+  const [origin, setOrigin] = useState('')
+  const [grant, setGrant] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const hosted = destination?.kind === 'hosted'
+  const phrase = hosted ? HOSTED_MOVE_CONFIRMATION : SERVER_MOVE_CONFIRMATION
+  const ready =
+    destination !== null &&
+    confirmation === phrase &&
+    (hosted ? origin.trim() !== '' && grant.trim() !== '' : publicUrl.trim() !== '')
+
+  const start = async () => {
+    if (!destination) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result =
+        destination.kind === 'hosted'
+          ? await startServerMove(trpc, {
+              hosted: { origin: origin.trim(), grant: grant.trim() },
+              confirmation: HOSTED_MOVE_CONFIRMATION,
+            })
+          : await startServerMove(trpc, {
+              targetMachineId: destination.machineId,
+              publicUrl: publicUrl.trim(),
+              bindHost,
+              confirmation: SERVER_MOVE_CONFIRMATION,
+            })
+      if (!result.supported) {
+        setError('This server cannot move itself.')
+        return
+      }
+      setGrant('')
+      onStarted()
+    } catch (cause) {
+      const message = errorMessage(cause) ?? String(cause)
+      const copy = serverMoveErrorCopy(errorCode(cause))
+      setError(copy && copy !== message ? `${copy} ${message}` : message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <fieldset className="space-y-2">
+        <legend className="settings-label">Where to</legend>
+        {candidates.map((machine) => (
+          <label key={machine.id} className="flex items-center gap-2 settings-prose">
+            <input
+              type="radio"
+              name={`${id}-destination`}
+              checked={destination?.kind === 'machine' && destination.machineId === machine.id}
+              disabled={busy}
+              onChange={() => {
+                setDestination({ kind: 'machine', machineId: machine.id })
+                setConfirmation('')
+              }}
+            />
+            {machine.name}
+            {!machine.online && <span className="settings-micro">(offline)</span>}
+          </label>
+        ))}
+        <label className="flex items-center gap-2 settings-prose">
+          <input
+            type="radio"
+            name={`${id}-destination`}
+            checked={hosted}
+            disabled={busy}
+            onChange={() => {
+              setDestination({ kind: 'hosted' })
+              setConfirmation('')
+            }}
+          />
+          Podium Cloud
+        </label>
+      </fieldset>
+
+      {destination?.kind === 'machine' && (
+        <div className="space-y-2">
+          <label className="settings-label block" htmlFor={`${id}-url`}>
+            The new server’s web address
+          </label>
+          <Input
+            id={`${id}-url`}
+            type="url"
+            placeholder="https://podium.example.com"
+            value={publicUrl}
+            disabled={busy}
+            onChange={(event) => setPublicUrl(event.target.value)}
+          />
+          <label className="flex items-center gap-2 settings-prose">
+            <input
+              type="checkbox"
+              checked={bindHost === '127.0.0.1'}
+              disabled={busy}
+              onChange={(event) => setBindHost(event.target.checked ? '127.0.0.1' : '0.0.0.0')}
+            />
+            Listen only on that machine (a tunnel or proxy there serves the address)
+          </label>
+        </div>
+      )}
+
+      {hosted && (
+        <div className="space-y-2">
+          <label className="settings-label block" htmlFor={`${id}-origin`}>
+            Podium Cloud address
+          </label>
+          <Input
+            id={`${id}-origin`}
+            type="url"
+            placeholder="https://…"
+            value={origin}
+            disabled={busy}
+            onChange={(event) => setOrigin(event.target.value)}
+          />
+          <label className="settings-label block" htmlFor={`${id}-grant`}>
+            Import grant
+          </label>
+          <Input
+            id={`${id}-grant`}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Paste the grant from your Podium Cloud account page"
+            value={grant}
+            disabled={busy}
+            onChange={(event) => setGrant(event.target.value)}
+          />
+          <p className="settings-prose">
+            Every machine keeps its sessions running and follows to Podium Cloud; you become the
+            workspace’s owner there, and the other members get an invitation. Until Podium Cloud
+            finishes the import the move can stop and this server serves again.
+          </p>
+          <p className="settings-prose text-warning" role="note">
+            Once Podium Cloud has finished the import there is no way back: this server stops
+            serving the workspace, and its address only says where the workspace moved.
+          </p>
+        </div>
+      )}
+
+      {destination && (
+        <div className="space-y-2">
+          <label className="settings-label block" htmlFor={`${id}-confirm`}>
+            Type {phrase} to confirm
+          </label>
+          <Input
+            id={`${id}-confirm`}
+            value={confirmation}
+            disabled={busy}
+            autoComplete="off"
+            onChange={(event) => setConfirmation(event.target.value)}
+          />
+        </div>
+      )}
+
+      {error && (
+        <p className="settings-prose text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+      <Button type="button" disabled={!ready || busy} onClick={() => void start()}>
+        {busy ? 'Checking…' : hosted ? 'Move to Podium Cloud' : 'Move the server'}
+      </Button>
     </div>
   )
 })

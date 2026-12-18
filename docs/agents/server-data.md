@@ -769,6 +769,29 @@ There is no request a server process sends a machine and waits for in memory: th
 
 A few frames on the link carry a `requestId` for another reason: the daemon asks the server (the agent command relay, a command's start material and its files), a client app answers a daemon (the browser-open flow), the server move's own transport (POD-8122), and the update path. `apps/server/src/request-broker-absence.test.ts` lists each with its reason, fails on a new request/result pair or a new map of pending answers in server code, and fails on a stale entry. Do not add an entry to make a new frame pass: make the work a machine command or a machine query.
 
+## The server move and its two targets
+
+`modules/server-transfer` moves the server to one of the workspace's machines or to Podium
+Cloud (POD-9041). `ServerTransferInput.target` names which: `{kind: 'machine', machineId}` or
+`{kind: 'hosted', origin, grantSha256, moverMemberId}`. Everything that differs between them
+sits behind `MoveTarget` (`target.ts`): `machine-target.ts` and `hosted-target.ts`. The driver
+in `service.ts` keeps the parts they share: the lock, the journal, the fence, the endpoint
+handoff to every machine, recovery. Do not add `if (hosted)` to the driver; add a method to the
+interface.
+
+- **Every step is in the journal before it runs.** `SERVER_MOVE_STEPS` (`types.ts`) is the list;
+  `hosted-move.test.ts` crashes at each step and recovers, against a fake Podium Cloud that runs
+  the real package import. A new step fails that test until it has a crash case.
+- **No secret in a journal, operation, log or error.** The import grant is sealed under the
+  install vault in `.server-transfer/hosted-credentials.json` by the `machines.moveServer` route
+  and named by its SHA-256 everywhere else; recovery opens it from there. The vault key goes to
+  Podium Cloud sealed to its handover key (`@podium/runtime/vault-key-handover`), never as a file.
+  The hosted move test greps the state directory for both after every case.
+- **The hosted routes are POD-9040's** (`/import/v1/begin`, `/parts/:index`, `/status`,
+  `/vault-key`, `/finish`, `/abort`); the client is `hosted-client.ts`, the wire types are
+  `@podium/protocol`'s `workspace-import.ts`. Before `finish` the move can abort; once
+  `status` answers `finished` it can only go forward.
+
 ## How queries execute
 
 1. **Async everywhere.** Every data call is awaited through the store interface (POD-3221). The executor (`store/executor/executor.ts`) owns transactions, savepoints and post-commit work on both engines; the driver (`store/executor/driver.ts`) is the seam where an engine plugs in.
