@@ -1703,15 +1703,18 @@ async function main(): Promise<void> {
     return
   }
   const names = (args.group ?? 'all') === 'all' ? GROUPS.map((g) => g.name) : args.group!.split(',')
+  const sizes = Object.fromEntries(
+    chats.split(',').map((p) => p.split('x').map(Number) as [number, number]),
+  )
   const groups = names.map((name) => {
     const g = GROUPS.find((x) => x.name === name)
     if (!g)
       throw new Error(`unknown group ${name}; groups: ${GROUPS.map((x) => x.name).join(', ')}`)
-    return g
+    // A round over zero sessions never records a sample, so it cannot finish.
+    const cells = g.cells.filter((c) => (sizes[c.size] ?? 0) > 0)
+    if (!cells.length) throw new Error(`--chats=${chats} has no sizes for group ${name}`)
+    return { ...g, cells }
   })
-  const sizes = Object.fromEntries(
-    chats.split(',').map((p) => p.split('x').map(Number) as [number, number]),
-  )
   for (const g of groups)
     console.log(
       `${g.name}: ${g.cells.length} cells, about ${Math.round(estimateSeconds(g, samples, { sizes }) / 60)} min at ${samples} samples a cell`,
