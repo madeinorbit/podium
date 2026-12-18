@@ -40,6 +40,8 @@ const harness = join(repoRoot, 'apps/web/harness/chat-scroll-recording.ts')
 const env: Record<string, string | undefined> = { ...process.env }
 const chromiumLibs = join(homedir(), '.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu')
 if (existsSync(chromiumLibs)) env.LD_LIBRARY_PATH = chromiumLibs
+// The lane toolchain's own libraries (a newer libasound) stop the browsers.
+else if (env.LD_LIBRARY_PATH?.includes('podium-lanes-toolchain')) delete env.LD_LIBRARY_PATH
 const webkitLauncher = join(homedir(), '.cache/podium-webkit-deps/run-webkit.sh')
 if (!env.PODIUM_WEBKIT_EXECUTABLE && existsSync(webkitLauncher))
   env.PODIUM_WEBKIT_EXECUTABLE = webkitLauncher
