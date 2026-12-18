@@ -698,6 +698,38 @@ A `machine` process with the secret but without a listen address and an advertis
 short secret, an equal current and previous secret, or a malformed value fails the boot,
 naming the variable. A previous secret without a current one also fails the boot.
 
+### The live directory
+
+Client apps and daemons ask `GET /live/where?workspace=<id or slug>&use=client|daemon|machine|desktop-stream`
+where their workspace is live. The answer names the process that holds the workspace (its slot),
+the base URL to dial and a connect token that lasts 60 seconds. They dial `<base>/client`,
+`/daemon`, `/machine` or `/desktop-stream/…` with `?workspace=<id>&t=<token>`. A process with the
+`machine` role checks the token before anything else and refuses a dial without a valid one with
+`401 connect_token_invalid`, before it looks up or loads the workspace. A daemon proves its
+machine in the `Podium-Machine-Proof` header. A daemon below the server's wire window gets
+`426 daemon_update_required` with its update grant.
+
+**Self-hosted: nothing to configure.** The server makes a connect key at each start and hands it
+to its machine child. The answer's base is the origin the request addressed.
+
+**A hosted deployment** sets these on its processes:
+
+| Variable | Set on | Meaning |
+|---|---|---|
+| `PODIUM_LIVE_CONNECT_KEY` | `api` and `machine` processes | The key connect tokens are signed with; at least 32 characters. A hosted `api` process without it answers `/live/where` with `503 live_directory_unconfigured`. |
+| `PODIUM_LIVE_CONNECT_KEY_PREVIOUS` | `api` and `machine` processes, optional | A previous key that is still accepted during rotation; at least 32 characters. Tokens are always signed with the current key. |
+| `PODIUM_LIVE_SLOTS` | `api` and `machine` processes | A JSON array of the processes that hold workspaces live: `[{"slot":"m1","address":"http://10.0.3.7:18790","base":"https://podium.example/live/m1"}]`. A slot name has 1 to 32 lower-case letters, digits or hyphens. `address` is the process's `PODIUM_INTERNAL_URL`. `base` is the public URL the front routes to it. A `machine` process finds its own slot by its `PODIUM_INTERNAL_URL`, and fails its start if it is not in the list. |
+
+The directory answers the slot of the process that holds the workspace. When no process holds it,
+the directory places it on the ready process that holds the fewest workspaces, below
+`PODIUM_WORKSPACE_MAX_LOADED`. With none ready it answers `503 server_at_capacity`.
+
+A hosted `api` process resolves a slug, in `Podium-Workspace` or in `?workspace=` when the value
+is not an id, through the hosted edition. `machine` and Sync processes take the id only. Every
+process answers `404` to `/operator`, `/platform/operator` and `/metrics` when the request comes
+from a front address in `PODIUM_ROUTER_ADDRESSES`. `POST /operator/workspaces/<id>/take` on a
+`machine` process moves a workspace there: the old holder lets go first.
+
 **Rolling secret rotation:** first deploy support for both settings everywhere while retaining
 the existing current secret. Then finish each roll across every pool before starting the next:
 
