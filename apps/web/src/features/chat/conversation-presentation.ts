@@ -39,7 +39,10 @@ import { rowIdentity } from './use-feed-arrivals'
 
 export const RENDER_WINDOW = 300
 export const INITIAL_LIMIT = 200
-export const PAGE_LIMIT = 400
+/** Items per older page. A page is applied to the transcript graph in one task
+ * whose cost grows with its size; small pages keep that task short, and the
+ * history preparer fetches them well ahead of the reader (POD-9018). */
+export const PAGE_LIMIT = 160
 const EMPTY_SEARCH: TranscriptSearchState = {
   matches: [],
   activeMatch: undefined,
