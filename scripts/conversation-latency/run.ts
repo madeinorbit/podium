@@ -169,7 +169,7 @@ interface GroupResult {
   finishedAt: string
   samplesPerCell: number
   /** The measuring's own cost per frame, ms. */
-  probeCost: { frames: number; p50: number; p95: number; max: number }
+  probeCost: { frames: number; mean?: number; p50: number; p95: number; max: number }
   cells: CellResult[]
   notes: string[]
 }
@@ -495,6 +495,9 @@ async function template(root: string, engine: Engine, chats: string): Promise<Te
 // ---------------------------------------------------------------------------------------------
 
 /** Placeholders: rows not drawn yet, cold-start shapes, empty states (web and phone). */
+/** Where a transcript is drawn: the web chat surface, the phone's transcript scroller. */
+const TRANSCRIPT_ROOTS = '[data-testid="chat-surface"], [data-testid="transcript-scroller"]'
+
 const PLACEHOLDERS = [
   '[data-transcript-placeholder]',
   '.transcript-cold',
@@ -689,7 +692,7 @@ async function watch(
   spec: WatchSpec,
   afterArm?: () => Promise<void>,
 ): Promise<WatchResult> {
-  await page.evaluate((s) => (window as any).__lb.watch(s), spec)
+  await page.evaluate((s) => (window as any).__lb.watch(s), { roots: TRANSCRIPT_ROOTS, ...spec })
   if (afterArm) await afterArm()
   return (await page.evaluate(() => (window as any).__lb.result())) as WatchResult
 }
@@ -1252,6 +1255,7 @@ async function runGroup(
     samplesPerCell: samples,
     probeCost: {
       frames: sorted.length,
+      mean: sorted.reduce((a, b) => a + b, 0) / Math.max(1, sorted.length),
       p50: pick(0.5),
       p95: pick(0.95),
       max: sorted.at(-1) ?? Number.NaN,
@@ -1314,7 +1318,7 @@ export function report(root: string): string {
     }
   const costLines = results.map(
     (r) =>
-      `| ${r.group} | ${r.run} | ${r.probeCost.frames} | ${r.probeCost.p50.toFixed(3)} | ${r.probeCost.p95.toFixed(3)} | ${r.probeCost.max.toFixed(3)} |`,
+      `| ${r.group} | ${r.run} | ${r.probeCost.frames} | ${r.probeCost.mean?.toFixed(3) ?? '–'} | ${r.probeCost.p50.toFixed(3)} | ${r.probeCost.p95.toFixed(3)} | ${r.probeCost.max.toFixed(3)} |`,
   )
   const runs = results.map(
     (r) =>
@@ -1337,8 +1341,8 @@ export function report(root: string): string {
     '',
     '## Cost of the measuring, ms per frame',
     '',
-    '| Group | Run | Frames | p50 | p95 | max |',
-    '|---|---|---|---|---|---|',
+    '| Group | Run | Frames | mean | p50 | p95 | max |',
+    '|---|---|---|---|---|---|---|',
     ...costLines,
     '',
     '## Runs',

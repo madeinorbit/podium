@@ -31,6 +31,11 @@ export interface WatchSpec {
   readonly timeoutMs: number
   /** Scroll the marker's container up one page first, and wait for the page above. */
   readonly pageUp?: boolean
+  /**
+   * Selectors of the transcript containers the marker is looked for in (the whole page when
+   * none is there): keeps the frame check cheap while the item is not drawn yet.
+   */
+  readonly roots?: string
 }
 
 export interface WatchResult {
@@ -93,23 +98,29 @@ export function installLatencyProbe(): void {
   }
   /** The element last found per marker: re-checked first, so a found row costs no search. */
   const lastFound = new Map<string, Element>()
-  const findMarker = (marker: string): Element | undefined => {
+  const findMarker = (marker: string, roots?: string): Element | undefined => {
     const cached = lastFound.get(marker)
     if (cached?.isConnected && visibleRect(cached) && cached.textContent?.includes(marker))
       return cached
-    const found = document.evaluate(
-      `//text()[contains(., ${JSON.stringify(marker)})]`,
-      document.body,
-      null,
-      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-      null,
-    )
-    // A kept-mounted hidden panel can hold the same text: the first one on screen counts.
-    for (let i = 0; i < found.snapshotLength; i++) {
-      const el = found.snapshotItem(i)?.parentElement
-      if (el && visibleRect(el)) {
-        lastFound.set(marker, el)
-        return el
+    const scopes: Node[] = roots ? Array.from(document.querySelectorAll(roots)) : []
+    if (scopes.length === 0) scopes.push(document.body)
+    for (const scope of scopes) {
+      // A kept-mounted hidden panel has no box: skip it whole.
+      if (scope !== document.body && !visibleRect(scope as Element)) continue
+      const found = document.evaluate(
+        `.//text()[contains(., ${JSON.stringify(marker)})]`,
+        scope,
+        null,
+        XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+        null,
+      )
+      // A kept-mounted hidden panel can hold the same text: the first one on screen counts.
+      for (let i = 0; i < found.snapshotLength; i++) {
+        const el = found.snapshotItem(i)?.parentElement
+        if (el && visibleRect(el)) {
+          lastFound.set(marker, el)
+          return el
+        }
       }
     }
     return undefined
@@ -162,7 +173,7 @@ export function installLatencyProbe(): void {
       if (spec.pageUp) {
         const kept =
           lastScroller?.isConnected && visibleRect(lastScroller) ? lastScroller : undefined
-        const el = kept ? undefined : findMarker(spec.marker)
+        const el = kept ? undefined : findMarker(spec.marker, spec.roots)
         const scroller = kept ?? (el ? scrollerOf(el) : undefined)
         if (!scroller) {
           finish({ ok: false, reason: 'pageUp: no marker or scroller', startedAt, frames })
@@ -216,7 +227,7 @@ export function installLatencyProbe(): void {
             else
               sig = `${anchor.scroller.scrollTop}|${anchor.scroller.scrollHeight}|${Math.round(moved)}`
           } else {
-            const el = findMarker(spec.marker)
+            const el = findMarker(spec.marker, spec.roots)
             const scroller = el && scrollerOf(el)
             if (scroller) lastScroller = scroller
             const r = el && visibleRect(el)
