@@ -29,11 +29,13 @@ import { createHash } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
+import { MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { z } from 'zod'
 import type { WorkspaceLimits } from '../../plugins'
 import type { StoreDatabase } from '../../store'
 import {
+  buildSchemaLevel,
   MAX_PART_BYTES,
   type PackageManifest,
   sha256Hex,
@@ -163,7 +165,21 @@ export interface BeginAnswer {
   readonly rate: { readonly partsPerMinute: number }
 }
 
-export interface StatusAnswer {
+/**
+ * What this server takes, answered by status in any state: the source checks it BEFORE it fences
+ * its workspace, so another schema level, a package too large or a daemon too old refuses the move
+ * while the source still serves (POD-9041).
+ */
+export interface ImportTarget {
+  /** The package schema level this server imports; a package at another one is refused. */
+  readonly schemaLevel: string
+  /** The largest package begin accepts (`PODIUM_IMPORT_MAX_BYTES`). */
+  readonly maxPackageBytes: number
+  /** The oldest daemon wire version this server admits. */
+  readonly minDaemonWireVersion: number
+}
+
+export interface StatusAnswer extends ImportTarget {
   readonly state: ImportGrantState
   readonly held: [number, number][]
   readonly missing: number
@@ -455,14 +471,20 @@ export class WorkspaceImportService {
   }
 
   async status(grant: ImportGrant): Promise<StatusAnswer> {
+    const target: ImportTarget = {
+      schemaLevel: buildSchemaLevel(),
+      maxPackageBytes: this.deps.maxPackageBytes,
+      minDaemonWireVersion: MIN_DAEMON_WIRE_VERSION,
+    }
     if (grant.packageDigest === null) {
-      return { state: grant.state, held: [], missing: 0, vaultKeyHeld: false }
+      return { ...target, state: grant.state, held: [], missing: 0, vaultKeyHeld: false }
     }
     const { manifest, spool } = await this.boundManifest(grant)
     const held = await spool.heldParts()
     // Once the rows are in, the spool is gone and every part counts as held.
     const finishedRows = grant.state === 'finished'
     return {
+      ...target,
       state: grant.state,
       held: rangesOf(finishedRows ? manifest.parts.map((p) => p.index) : held),
       missing: finishedRows ? 0 : manifest.parts.filter((p) => !held.has(p.index)).length,

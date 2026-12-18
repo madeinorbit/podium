@@ -22,6 +22,7 @@ import { randomBytes } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -41,7 +42,7 @@ import { jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import { loadServerJobKinds } from '../jobs/server-kinds'
 import { exportWorkspace } from '../workspace-package/exporter'
-import type { PackageManifest } from '../workspace-package/format'
+import { buildSchemaLevel, type PackageManifest } from '../workspace-package/format'
 import { importPackage } from '../workspace-package/importer'
 import { MemoryPackage } from '../workspace-package/package-io'
 import { exportedTables } from '../workspace-package/tables'
@@ -215,6 +216,15 @@ const figures = { members: 4, machines: 1 }
 
 /** The source's side of a move: begin, parts, the sealed key. */
 async function send(source: Source, hosted: Hosted, options: { parts?: number } = {}) {
+  // Before anything is sent, status says what this server takes, so the source can refuse the
+  // move before it fences its workspace.
+  const before = await hosted.call('GET', 'status')
+  expect(before.body).toMatchObject({
+    state: 'waiting',
+    schemaLevel: buildSchemaLevel(),
+    maxPackageBytes: expect.any(Number),
+    minDaemonWireVersion: MIN_DAEMON_WIRE_VERSION,
+  })
   const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
   expect(begun.status).toBe(200)
   const count = options.parts ?? source.manifest.parts.length
