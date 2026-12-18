@@ -42,10 +42,14 @@ interface ReadingAnchor {
   key: string | undefined
   offset: number
   scrollTop: number
-  /** Without browser anchoring, in a row that starts above the viewport: the
-   *  point inside it the hold keeps still, and that point's offset. */
+  /** In a row that starts above the viewport: the point inside it the hold
+   *  keeps still, and that point's offset. */
   point?: HoldPoint
   pointOffset?: number
+  /** Where the point sits in the row's DOM (child indices, and for text the
+   *  character), to find it again after a render replaced its node. */
+  pointPath?: number[] | undefined
+  pointCharacter?: number | undefined
 }
 
 /** An element, or one character of text, inside the reader's row. */
@@ -232,8 +236,21 @@ function rowAtLine(
   return rows[Math.min(low, rows.length - 1)]
 }
 
-/** The first element of `row` visible below the top edge `top`: a few rects per
- *  level, no hit test. */
+const MEDIA = 'img, svg, video, canvas, picture'
+
+/** Whether the reader sees anything in `element`: text or media. A decorative
+ *  box (the transcript rail runs the row's full height with no content) is not
+ *  what the reader looks at. Stops at the first visible text. */
+function shows(element: HTMLElement): boolean {
+  if (element.matches(MEDIA) || element.querySelector(MEDIA)) return true
+  const walker = element.ownerDocument.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode())
+    if (/\S/.test((node as Text).data)) return true
+  return false
+}
+
+/** The first element of `row` with content visible below the top edge `top`:
+ *  a few rects per level, no hit test. */
 function firstVisibleIn(row: HTMLElement, top: number): HTMLElement {
   let at = row
   for (let depth = 0; depth < 12; depth += 1) {
@@ -241,7 +258,7 @@ function firstVisibleIn(row: HTMLElement, top: number): HTMLElement {
     for (const child of at.children) {
       if (!(child instanceof HTMLElement)) continue
       const box = child.getBoundingClientRect()
-      if (box.height > 0 && box.bottom > top) {
+      if (box.height > 0 && box.bottom > top && shows(child)) {
         next = child
         break
       }
@@ -253,56 +270,91 @@ function firstVisibleIn(row: HTMLElement, top: number): HTMLElement {
   return at
 }
 
-function caretAt(document: Document, x: number, y: number): Range | null {
-  // Firefox has no caretRangeFromPoint, whatever the DOM types say.
-  const byRange = (document as { caretRangeFromPoint?: Document['caretRangeFromPoint'] })
-    .caretRangeFromPoint
-  if (byRange) return byRange.call(document, x, y)
-  const position = (
-    document as Document & {
-      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null
+/** The first character of `block` on the line across `edge` (with the edge
+ *  between two lines, on the line below it): a binary search over
+ *  one-character ranges in text order, no hit test. */
+function characterAt(block: HTMLElement, edge: number): Range | null {
+  const range = block.ownerDocument.createRange()
+  const walker = block.ownerDocument.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text
+    if (!text.length) continue
+    range.selectNodeContents(text)
+    if (range.getBoundingClientRect().bottom <= edge) continue
+    let low = 0
+    let high = text.length - 1
+    while (low < high) {
+      const middle = (low + high) >> 1
+      range.setStart(text, middle)
+      range.setEnd(text, middle + 1)
+      if (range.getBoundingClientRect().bottom > edge) high = middle
+      else low = middle + 1
     }
-  ).caretPositionFromPoint?.(x, y)
-  if (!position) return null
-  const range = document.createRange()
-  range.setStart(position.offsetNode, position.offset)
-  return range
-}
-
-function holdPointRect(point: HoldPoint, row: HTMLElement): DOMRect | undefined {
-  const node = point instanceof Range ? point.startContainer : point
-  if (!node.isConnected || !row.contains(node)) return undefined
-  const rect = point.getBoundingClientRect()
-  return rect.height > 0 ? rect : undefined
+    // A collapsed space at a line break has no box: take the next character.
+    for (let at = low; at < text.length; at += 1) {
+      range.setStart(text, at)
+      range.setEnd(text, at + 1)
+      if (range.getBoundingClientRect().height > 0) return range
+    }
+  }
+  return null
 }
 
 /**
- * What the hold keeps still in a row that starts above the viewport `box`.
- * Holding the row's top lets the text at the top edge move when the row
- * reflows above it (a narrower pane, a late font); Chromium's anchoring keeps
- * a visible node instead. This is the first element visible below the top
- * edge, or inside a leaf block across that edge the character at it. A previous
- * character of that block still on the edge line is kept, so the caret hit test
- * (costly on a long feed) runs only when the text at the edge changes; a point
- * further down would let a rewrap between it and the edge move the text the
- * reader sees.
+ * What the hold keeps still in a row that starts above the viewport `box`:
+ * what the reader sees at the top edge. Holding the row's top lets that text
+ * move when the row reflows above it (a narrower pane, a late font). This is
+ * the first element with content visible below the edge, or inside a leaf
+ * block across the edge the first character on the line at it, picked fresh
+ * at each capture. It is the rule the scroll recorder measures the reader by
+ * (POD-9025, POD-9097).
  */
-function holdPointIn(row: HTMLElement, box: DOMRect, previous: HoldPoint | undefined): HoldPoint {
-  const edge = box.top + 4
+function holdPointIn(row: HTMLElement, box: DOMRect): HoldPoint {
   const element = firstVisibleIn(row, box.top)
-  const rect = element.getBoundingClientRect()
-  if (rect.top >= box.top) return element
-  if (previous instanceof Range && element.contains(previous.startContainer)) {
-    const at = holdPointRect(previous, row)
-    if (at && at.top <= edge && at.bottom >= edge) return previous
+  if (element.getBoundingClientRect().top >= box.top) return element
+  return characterAt(element, box.top + 4) ?? element
+}
+
+function childIndex(node: Node): number {
+  let index = 0
+  for (let at = node.previousSibling; at; at = at.previousSibling) index += 1
+  return index
+}
+
+/** Child indices from `row` down to the point's node. */
+function pointPath(row: HTMLElement, point: HoldPoint): number[] | undefined {
+  const path: number[] = []
+  for (let at: Node = point instanceof Range ? point.startContainer : point; at !== row; ) {
+    const parent = at.parentNode
+    if (!parent) return undefined
+    path.push(childIndex(at))
+    at = parent
   }
-  const caret = caretAt(row.ownerDocument, Math.min(rect.left + 8, box.right - 1), edge)
-  const node = caret?.startContainer
-  if (!caret || !(node instanceof Text) || !row.contains(node)) return element
+  return path.reverse()
+}
+
+/** The anchor's point in `row` now: itself, or found again by its path after a
+ *  render replaced its node with an equal one. */
+function resolvePoint(anchor: ReadingAnchor, row: HTMLElement): HoldPoint | undefined {
+  const point = anchor.point
+  if (!point) return undefined
+  const node = point instanceof Range ? point.startContainer : point
+  if (node.isConnected && row.contains(node)) return point
+  if (!anchor.pointPath) return undefined
+  let at: Node | undefined = row
+  for (const index of anchor.pointPath) at = at?.childNodes[index]
+  if (!at) return undefined
+  if (anchor.pointCharacter === undefined) return at instanceof HTMLElement ? at : undefined
+  if (!(at instanceof Text) || anchor.pointCharacter >= at.length) return undefined
   const range = row.ownerDocument.createRange()
-  range.setStart(node, caret.startOffset)
-  range.setEnd(node, Math.min(caret.startOffset + 1, node.length))
-  return range.getBoundingClientRect().height > 0 ? range : element
+  range.setStart(at, anchor.pointCharacter)
+  range.setEnd(at, anchor.pointCharacter + 1)
+  return range
+}
+
+function holdPointRect(point: HoldPoint): DOMRect | undefined {
+  const rect = point.getBoundingClientRect()
+  return rect.height > 0 ? rect : undefined
 }
 
 // Every move of the transcript's scroll offset, and every change of follow
@@ -533,7 +585,6 @@ export function useDomTranscriptScroll(
       const scroller = scrollerRef.current
       if (!scroller) return
       const viewport = scroller.getBoundingClientRect()
-      const previous = readingAnchor.current
       readingAnchor.current = null
       inputTravel.current = 0
       const visible = (row: HTMLElement | undefined): DOMRect | undefined => {
@@ -571,15 +622,8 @@ export function useDomTranscriptScroll(
       // the row still, not the row's top. With browser anchoring the browser
       // holds a node inside the row too; holding the row top would undo it
       // when the row rewraps.
-      const point =
-        rect.top < viewport.top
-          ? holdPointIn(
-              retained,
-              viewport,
-              previous?.element === retained ? previous.point : undefined,
-            )
-          : undefined
-      const pointRect = point && holdPointRect(point, retained)
+      const point = rect.top < viewport.top ? holdPointIn(retained, viewport) : undefined
+      const pointRect = point && holdPointRect(point)
       readingAnchor.current = {
         element: retained,
         shell: retained.hasAttribute('data-transcript-row'),
@@ -587,7 +631,12 @@ export function useDomTranscriptScroll(
         offset: rect.top - viewport.top - unappliedOffset,
         scrollTop: scroller.scrollTop,
         ...(point && pointRect
-          ? { point, pointOffset: pointRect.top - viewport.top - unappliedOffset }
+          ? {
+              point,
+              pointOffset: pointRect.top - viewport.top - unappliedOffset,
+              pointPath: pointPath(retained, point),
+              pointCharacter: point instanceof Range ? point.startOffset : undefined,
+            }
           : {}),
       }
       traceScroll('anchor captured', sessionRef.current, scroller, {
@@ -740,10 +789,9 @@ export function useDomTranscriptScroll(
             // With browser anchoring every scroll since capture is the
             // browser's adjustment or the reader's (rest has none): what is left
             // of the row's displacement is what the browser did not hold.
-            const pointRect =
-              anchor.point && anchor.pointOffset !== undefined
-                ? holdPointRect(anchor.point, element)
-                : undefined
+            const point =
+              anchor.pointOffset !== undefined ? resolvePoint(anchor, element) : undefined
+            const pointRect = point && holdPointRect(point)
             const rowShift = pointRect
               ? pointRect.top - scroller.getBoundingClientRect().top - anchor.pointOffset!
               : element.getBoundingClientRect().top -
