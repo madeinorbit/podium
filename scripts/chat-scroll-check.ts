@@ -27,6 +27,7 @@ import {
   type CheckProject,
   LIMITS,
   type Measure,
+  WRITES_ALLOWED_DURING_INPUT,
 } from '../apps/web/harness/chat-scroll-thresholds'
 
 const repoRoot = resolve(import.meta.dirname, '..')
@@ -94,7 +95,9 @@ function measure(
   const number = (value: unknown) => (typeof value === 'number' ? value : null)
   switch (name) {
     case 'writesDuringInput':
-      return Object.values(m.writesDuringInput).reduce((total, count) => total + count, 0)
+      return Object.entries(m.writesDuringInput)
+        .filter(([reason]) => !WRITES_ALLOWED_DURING_INPUT.has(reason))
+        .reduce((total, [, count]) => total + count, 0)
     case 'p95Ratio': {
       const small = runs.get(keyOf(run.scenario, run.project, 300))
       const base = small ? Math.max(...small.map((other) => Number(other.metrics.p95FrameMs))) : 0

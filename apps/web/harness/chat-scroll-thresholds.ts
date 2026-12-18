@@ -57,6 +57,12 @@ export const ANCHORING_ENGINES: Record<CheckProject, boolean> = {
   'webkit-iphone': false,
 }
 
+/** Controller writes that do not count as writes during input. Browsers suppress
+ *  scroll anchoring at scroll offset 0, so when a page arrives with the reader
+ *  at the top edge the controller must hold it (POD-9023: "Write nothing during
+ *  input on the anchoring path but the top edge"). */
+export const WRITES_ALLOWED_DURING_INPUT = new Set(['reconcile: hold at top edge'])
+
 /** What a limit can bound. Each is read per run; the worst run counts. */
 export type Measure =
   /** Largest unexplained movement of the reader row in one frame, px (C1, C3, C6). */
