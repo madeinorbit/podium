@@ -619,12 +619,15 @@ export function useDomTranscriptScroll(
             writeOffset(scroller.scrollHeight, 'reconcile: remembered row missing')
           }
         } else {
-          // Never write during the reader's input: a write stops iOS momentum
-          // and replaces Chromium's running scroll animation. The correction
+          // With browser anchoring, never write during the reader's input: a
+          // write stops iOS momentum and replaces Chromium's running scroll
+          // animation, and the browser holds the reader. What it did not hold
           // waits for rest. At the top edge no engine anchors and the upward
           // scroll is already clamped, so nothing is running to interrupt.
+          // Without anchoring the controller is the only hold: it writes the
+          // exact correction at once, during input too.
           const atTopEdge = scroller.scrollTop <= 0 && (anchor?.scrollTop ?? 0) <= 0
-          let waiting = readerInput() && !atTopEdge && !restoring.current
+          let waiting = nativeAnchoring.current && readerInput() && !atTopEdge && !restoring.current
           let missed = false
           // A scrollbar drag places the view by the thumb: carrying a repair to
           // its release would jump. Its scroll events re-capture instead.

@@ -801,9 +801,7 @@ describe('transcript scrolling', () => {
     renderHarness(<Harness moreAbove loadingOlder />)
     scrollTo(320, { rest: false })
     renderHarness(<Harness keys={['older-a', 'older-b', ...held]} />)
-    // No write while the reader's input is in progress; the hold lands at rest.
-    expect(scroller().scrollTop).toBe(320)
-    rest()
+    // Without browser anchoring the controller holds at once, during input.
     expect(scroller().scrollTop).toBe(520)
     expect(top('row-3')).toBe(-20)
     expect(loadOlder).toHaveBeenCalledTimes(1)
@@ -836,11 +834,6 @@ describe('transcript scrolling', () => {
     // before the ResizeObserver reports it.
     heights.set('row-0', 175)
     act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
-    // The notch's input is in progress: the hold is kept for rest, not adopted.
-    expect(scroller().scrollTop).toBe(320)
-    resize()
-    expect(scroller().scrollTop).toBe(320)
-    rest()
     expect(scroller().scrollTop).toBe(395)
     expect(top('row-3')).toBe(-20)
     resize()
@@ -1115,30 +1108,6 @@ it('centers the selected member when two commands share a row address', () => {
   expect(top('row-3') + first.getBoundingClientRect().height / 2).toBe(viewport / 2)
 })
 
-it('keeps a touch in progress across a render that re-binds the input listeners', () => {
-  renderHarness(<Harness />)
-  scrollTo(320)
-  const touch = (type: string, clientY?: number) =>
-    act(() => {
-      scroller().dispatchEvent(
-        Object.assign(new Event(type, { bubbles: true }), {
-          touches: clientY === undefined ? [] : [{ clientY }],
-        }),
-      )
-    })
-  touch('touchstart', 100)
-  touch('touchmove', 110)
-  // A history page mounting re-renders with new callbacks mid-touch.
-  act(() => root.render(<Harness lookupAnchorRow={() => undefined} />))
-  heights.set('row-0', 175)
-  resize()
-  expect(scroller().scrollTop).toBe(320)
-  touch('touchend')
-  rest()
-  expect(scroller().scrollTop).toBe(395)
-  expect(top('row-4')).toBe(80)
-})
-
 describe('with browser scroll anchoring', () => {
   beforeEach(() => setTranscriptAnchoringForTests(true))
   afterEach(() => setTranscriptAnchoringForTests(undefined))
@@ -1148,6 +1117,30 @@ describe('with browser scroll anchoring', () => {
     scroller().scrollTop += growthAbove
     deliverScroll()
   }
+
+  it('keeps a touch in progress across a render that re-binds the input listeners', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    touch('touchstart', 100)
+    touch('touchmove', 110)
+    // A history page mounting re-renders with new callbacks mid-touch.
+    act(() => root.render(<Harness lookupAnchorRow={() => undefined} />))
+    heights.set('row-0', 175)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    touch('touchend')
+    rest()
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-4')).toBe(80)
+  })
 
   it('hands layout changes to the browser while reading and takes them back on follow', () => {
     renderHarness(<Harness />)

@@ -59,8 +59,8 @@ the agent's working state.
 
 | Event | Following | Reading |
 | --- | --- | --- |
-| Content or viewport changes | The controller places the tail at the bottom before paint. | The browser holds the row being read (scroll anchoring). The controller repairs only what the browser left, at rest. |
-| Upward wheel, touch, keyboard, or scrollbar input | Release immediately, before browser movement. | Continue reading; the controller writes nothing while the input lasts. |
+| Content or viewport changes | The controller places the tail at the bottom before paint. | With anchoring, the browser holds the row being read and the controller repairs only what the browser left, at rest. Without it, the controller holds the row at once. |
+| Upward wheel, touch, keyboard, or scrollbar input | Release immediately, before browser movement. | Continue reading. With anchoring the controller writes nothing while the input lasts. |
 | Older history is requested or committed | Enter reading. | Preserve the latest reading position through every intermediate commit. |
 | Reader scrolls downward to the actual bottom | Follow. | Resume follow, allowing only 2 px for fractional geometry. |
 | Explicit Jump or send | Follow immediately. | Follow immediately. New upward input can release immediately. |
@@ -87,6 +87,9 @@ script repair never act on the same change.
   anchor is always inside the row being read. The controller writes nothing for
   these changes. It keeps tracking the row for hide/show memory, the pinned
   prompt and the minimap.
+- **Reading, on an engine without anchoring:** the controller is the only
+  hold, as before POD-9023. It captures the anchor before input and writes the
+  exact correction at once, during input too (see Engines without anchoring).
 - **The switch** happens in `setFollowing`, in the same task as the change of
   intent. Upward input releases follow in its `wheel`, `touchmove` or `keydown`
   listener, before the browser scrolls, so the browser's first anchoring
@@ -98,7 +101,9 @@ script repair never act on the same change.
 
 A controller write during the reader's input interrupts it. On iOS it stops
 momentum, and in Chromium it replaces the running smooth-scroll animation. So
-while reading, the controller never writes during input. Input is in progress
+while reading on an engine that anchors, the controller never writes during
+input. (Without anchoring it is the only hold and writes at once; see Engines
+without anchoring.) Input is in progress
 while any of these hold:
 
 - a touch or a scrollbar drag is active;
@@ -170,14 +175,31 @@ Safari shipped it in 27 (caniuse). Before Safari 27, including the iOS 16.4
 and macOS 11 floors, `overflow-anchor` stays `none` and the controller holds
 the reading row in script.
 
-In that fallback the at-rest rule applies too. During input a correction
-accumulates in the anchor as an unapplied offset, and it is written once at
-rest. Growth above the reader during a fling is therefore visible until the
-fling ends; the POD-9023 handoff gives the measured numbers. A correction of
-at least a viewport (a page of history) is the exception, as with a
-missed adjustment above: it is written at once, during input. Native
-Find and Select All mount many rows at once: with anchoring the browser holds
-the view; without it the at-rest repair does.
+The engine is chosen once, on first use, and decides the reading-mode
+authority. Without anchoring the at-rest rule does not apply: the controller
+keeps the POD-9021 in-input hold. It captures the anchor before the reader's
+input moves the view and writes the exact correction as soon as a layout
+change arrives, during input too. A write during momentum can cost some
+momentum on WebKit; leaving the reader's row to drift until rest would cost
+the place. Native Find and Select All mount many rows at once: with anchoring
+the browser holds the view; without it the controller's hold does.
+
+Which clients take which path, by detection at run time:
+
+| client | engine | path |
+|---|---|---|
+| Web app in Chrome, Edge, Firefox, Android browsers | Blink, Gecko | browser anchoring |
+| Web app in Safari 27 or later (macOS, iOS, iPadOS) | WebKit | browser anchoring |
+| Web app in Safari 26 or earlier, every iOS browser on iOS 26 or earlier | WebKit | controller hold |
+| Desktop app on macOS 26 or earlier (WKWebView) | system WebKit | controller hold |
+| Desktop app on macOS 27 or later | system WebKit | browser anchoring |
+| Desktop app on Windows (WebView2) | Blink | browser anchoring |
+| Desktop app on Linux (WebKitGTK) | WebKitGTK | by its version; detection decides |
+| Phone app, native build | `TranscriptViewport.native` | platform list, neither path |
+| Phone app, web build (`TranscriptViewport.web`) | the browser's | as the browser above |
+
+The harness measures both paths on one engine: `--anchoring off` forces the
+controller hold in Chromium and in WebKit.
 
 ### Special cases kept (POD-9023 census)
 
@@ -217,9 +239,9 @@ The final term preserves user movement that the compositor has already applied
 but whose scroll event has not yet reached JavaScript. Without it, a restore
 can undo the reader's latest movement. With browser anchoring the term is 0:
 at rest every scroll since capture is the browser's own adjustment, so
-`r - a` is exactly what the browser did not hold. Without anchoring, a
-correction computed during input is carried in the captured offset
-(`a` minus the unapplied part) and written at rest. Growth below the anchor contributes no
+`r - a` is exactly what the browser did not hold. Without anchoring the
+correction is written at once; a fraction the browser cannot apply is carried
+in the captured offset (`a` minus the unapplied part). Growth below the anchor contributes no
 displacement, even when it happens at the same time as a prepend. A total
 `scrollHeight` delta cannot make that distinction.
 
@@ -228,8 +250,8 @@ correction or accepted reader scroll. React layout effects cover row commits;
 one ResizeObserver watches the growing content, its rows, and the viewport, covering
 image/font reflow and pane/composer/keyboard size changes. Exact writes record
 their resulting offset so their later scroll events do not masquerade as input.
-The only timer applies a correction queued during input once the reader is at
-rest. No period rejects reader input.
+The only timer applies, on an anchoring engine, a correction queued during
+input once the reader is at rest. No period rejects reader input.
 
 Corrections are clamped to the actual scroll range. Absolute pixel conservation
 can be impossible at a range boundary: after a previously short page grows,
