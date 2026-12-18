@@ -529,9 +529,59 @@ async function newClient(
   return { context, page, errors }
 }
 
+/**
+ * Open sessions in Chat (`roles.coding.startScreen`), the person's synced setting, set once per
+ * server through the web settings page as a person would. A desktop opens a terminal by default.
+ */
+async function preferChat(rig: Rig): Promise<void> {
+  const context = await rig.browser.newContext({ viewport: { width: 1600, height: 1000 } })
+  try {
+    await context.addCookies([
+      {
+        name: rig.cookie.name,
+        value: rig.cookie.value,
+        url: rig.origin,
+        httpOnly: true,
+        sameSite: 'Lax',
+      },
+    ])
+    const page = await context.newPage()
+    await page.goto(`${rig.origin}/settings/agents`, {
+      waitUntil: 'domcontentloaded',
+      timeout: 120_000,
+    })
+    const row = page.locator('fieldset[aria-label="Open new sessions in"]')
+    const chat = row.getByRole('button', { name: 'Chat', exact: true })
+    await chat.click({ timeout: 60_000 })
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('fieldset[aria-label="Open new sessions in"] button[aria-pressed="true"]')
+          ?.textContent?.trim() === 'Chat',
+      undefined,
+      { timeout: 30_000 },
+    )
+    // Saved on change; give the write its round trip before the first client app starts.
+    await page.waitForTimeout(2000)
+  } finally {
+    await context.close()
+  }
+}
+
 /** The app is up and lists the seeded sessions' tasks. */
 async function appReady(page: Page, surface: Surface, fixture: ChatFixture): Promise<void> {
   const first = fixture.sessions[0]!.title
+  if (surface === 'phone') {
+    // With no machine online the phone first says so; reading stays possible.
+    const review = page.getByRole('button', { name: 'Review work' })
+    await page
+      .getByText(first, { exact: true })
+      .first()
+      .or(review)
+      .first()
+      .waitFor({ state: 'visible', timeout: 120_000 })
+    if (await review.isVisible()) await review.click()
+  }
   await page
     .getByText(first, { exact: true })
     .first()
@@ -1016,6 +1066,7 @@ async function runGroup(
   const collected: Collected = {}
   costs.length = 0
   try {
+    await preferChat(rig)
     const offCells = group.cells.filter((c) => c.machine === 'off')
     const onCells = group.cells.filter((c) => c.machine === 'on')
     for (const [machine, cells] of [
@@ -1249,6 +1300,12 @@ async function probe(root: string): Promise<void> {
       info.daemonError = String(error)
     }
     info.daemonTrail = daemon.trail
+    try {
+      await preferChat(rig)
+      info.preferChat = 'ok'
+    } catch (error) {
+      info.preferChat = String(error)
+    }
     await pause(2000)
     const live = tpl.fixture.sessions[0]!
     const turns = new LiveTurns(live.tag, live.size)
@@ -1284,6 +1341,12 @@ async function probe(root: string): Promise<void> {
       })
       await page.waitForTimeout(8000)
       await page.screenshot({ path: join(out, `${surface}-home.png`) })
+      const review = page.getByRole('button', { name: 'Review work' })
+      if (await review.isVisible().catch(() => false)) {
+        await review.click()
+        await page.waitForTimeout(4000)
+        await page.screenshot({ path: join(out, `${surface}-reviewed.png`) })
+      }
       const titleVisible = await page
         .getByText(live.title, { exact: true })
         .first()

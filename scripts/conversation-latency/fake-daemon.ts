@@ -1,7 +1,9 @@
 /**
  * THE FAKE DAEMON of the conversation latency check (POD-9062).
  *
- * It dials the real `/daemon` socket with the seeded machine's token, binds the seeded sessions
+ * It asks the live directory where to dial (`/live/where`, with the machine token's proof, as a
+ * daemon does before every dial, POD-9105), dials the real `/daemon` socket there with the seeded
+ * machine's token, binds the seeded sessions
  * (`peerHello.bindingSessionIds`), says its report link is empty, and then sends finished items
  * as a daemon does: one `runtimeEvent` with an `item` event of kind `complete` each. It runs in
  * the check's own process, on the same machine as the browser, so the time it stamps an item
@@ -11,7 +13,9 @@
  * Machine "on" is this daemon connected; machine "off" is no daemon at all.
  */
 import type { TranscriptItem } from '@podium/model'
-import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { machineLiveProofHeaders } from '@podium/runtime/live-proof'
+import { liveDialUrl, resolveLive } from '@podium/runtime/workspace-target'
 
 /** The capability a daemon offers to send machine reports (POD-7725). */
 const MACHINE_REPORTS_CAP = 'machine.reports.v1'
@@ -41,10 +45,37 @@ export class FakeDaemon {
     return this.socket?.readyState === WebSocket.OPEN
   }
 
-  connect(): Promise<void> {
-    const { port, machine, sessionIds } = this.options
+  async connect(): Promise<void> {
+    const { port, machine } = this.options
+    const answer = await resolveLive(
+      {
+        serverUrl: `http://127.0.0.1:${port}`,
+        use: 'daemon',
+        wire: { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION },
+      },
+      {
+        headers: () =>
+          machineLiveProofHeaders({
+            machineId: machine.id,
+            credential: { kind: 'machineToken', token: machine.token },
+            selector: '',
+            sign: () => {
+              throw new Error('a token machine signs nothing')
+            },
+          }),
+      },
+    )
+    if (!answer.ok)
+      throw new Error(`fake daemon: live directory refused: ${JSON.stringify(answer)}`)
+    const url = liveDialUrl(`ws://127.0.0.1:${port}/daemon?v=${DAEMON_WIRE_VERSION}`, answer.target)
+    this.trail.push(`dial ${url.replace(/([?&]t=)[^&]+/, '$1…')}`)
+    await this.dial(url)
+  }
+
+  private dial(url: string): Promise<void> {
+    const { machine, sessionIds } = this.options
     return new Promise((resolve, reject) => {
-      const socket = new WebSocket(`ws://127.0.0.1:${port}/daemon?v=${DAEMON_WIRE_VERSION}`)
+      const socket = new WebSocket(url)
       this.socket = socket
       const timer = setTimeout(
         () => reject(new Error('fake daemon: no peerHelloOk in 15 s')),
