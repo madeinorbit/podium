@@ -14,6 +14,8 @@ const item = (index: number, role: TranscriptItem['role'] = 'assistant'): Transc
   text: `Message ${index}`,
   role,
   cursor: Buffer.from(JSON.stringify(['file', index, `item-${index}`, 0])).toString('base64url'),
+  // Its place in the store (POD-9057): items are placed by seq.
+  seq: index,
 })
 
 it('bounds stream, append, retained read and prepend producer work at 1x/4x history', async () => {
@@ -79,7 +81,7 @@ it('bounds stream, append, retained read and prepend producer work at 1x/4x hist
   console.log('[transcript-ingress-work]', JSON.stringify(samples))
 })
 
-it('keeps old snapshots immutable and preserves keyed facts across prefix and cursor insertion', async () => {
+it('keeps old snapshots immutable and preserves keyed facts across prefix and seq insertion', async () => {
   let page: TranscriptPage = { items: [item(-2, 'user'), item(-1)], head: 'older', hasMore: false }
   const log = new TranscriptLog({
     sessionId: asSessionId('incremental-snapshots'),

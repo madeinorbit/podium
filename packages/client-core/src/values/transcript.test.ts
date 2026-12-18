@@ -159,36 +159,8 @@ describe('mergeTranscriptFrame', () => {
     expect(merged.map((i) => i.id)).toEqual(['a', 'b', 'c'])
   })
 
-  // POD-341: a delta is not always newer. The server replays its WHOLE per-session
-  // transcript cache to a (re)subscribing client whose `since` cursor it can't find
-  // — routine after a file roll or a socket drop — so a frame can carry items that
-
-  // above the prompt that produced it.
-  it('inserts an item that is OLDER than the held tail at its cursor position', () => {
-    const prev = [it_('answer', cursor('f1', 900))]
-    const merged = mergeTranscriptFrame(prev, [
-      it_('prompt', cursor('f1', 100)),
-      it_('tool', cursor('f1', 400)),
-    ])
-    expect(merged.map((i) => i.id)).toEqual(['prompt', 'tool', 'answer'])
-  })
-
-  it('keeps a replayed run in transcript order around held items', () => {
-    const prev = [it_('b', cursor('f1', 200)), it_('d', cursor('f1', 400))]
-    const merged = mergeTranscriptFrame(prev, [
-      it_('a', cursor('f1', 100)),
-      it_('c', cursor('f1', 300)),
-      it_('e', cursor('f1', 500)),
-    ])
-    expect(merged.map((i) => i.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
-  })
-
-  it('orders by sub-index within one record (parallel tool results)', () => {
-    const prev = [it_('r2', cursor('f1', 100, 2))]
-    const merged = mergeTranscriptFrame(prev, [it_('r1', cursor('f1', 100, 1))])
-    expect(merged.map((i) => i.id)).toEqual(['r1', 'r2'])
-  })
-
+  // Placement is by the store's seq (POD-9057, the seq tests above); an item without one
+  // (a frame from before the store numbered items) goes to the end.
   it('appends across a file roll — a new file is newer, whatever its offsets', () => {
     // Post-roll cursors restart at offset 0 in a DIFFERENT file; they must not sort
     // themselves in among the previous file's items.

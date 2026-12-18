@@ -628,9 +628,13 @@ export class TranscriptLog {
     // materialized only by a reader that actually requests the whole window.
     // The lowest seq held: an item placed below it while older items are not loaded is outside
     // the window, and the page that loads them reads it from the store.
-    const lowest = this.hasMoreOlder
-      ? this.orderedItems.find((held) => held.seq !== undefined)?.seq
-      : undefined
+    let lowest: number | undefined | null = null
+    const lowestHeld = () => {
+      lowest ??= this.hasMoreOlder
+        ? this.orderedItems.find((held) => held.seq !== undefined)?.seq
+        : undefined
+      return lowest
+    }
     for (const item of new Map(frame.map((item) => [item.id, item])).values()) {
       const position = this.position(item.id)
       if (position !== undefined) {
@@ -640,7 +644,10 @@ export class TranscriptLog {
         if (held.rev !== undefined && item.rev !== undefined && item.rev < held.rev) continue
         this.orderedItems[position] = item
       } else {
-        if (lowest !== undefined && item.seq !== undefined && item.seq < lowest) continue
+        if (item.seq !== undefined) {
+          const below = lowestHeld()
+          if (below !== undefined && item.seq < below) continue
+        }
         const insertion = seqInsertionIndex(this.orderedItems, item)
         const at = insertion < 0 ? this.orderedItems.length : insertion
         insertions.push({ id: item.id, before: this.ids[at] })
