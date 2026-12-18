@@ -5,6 +5,7 @@ import {
   type ChatBlock,
   resolveToolEdit,
   type ToolExecutionView,
+  formatBytes,
   toolVerdict,
 } from '@podium/client-core/values'
 import { Check, ChevronRight, Copy, Info, WrapText } from 'lucide-react'
@@ -13,6 +14,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAgeNow } from '@/lib/clock-hooks'
 import { cn } from '@/lib/utils'
 import { ExecutionOutputText } from './ExecutionOutputText'
+import { LongOutput } from './LongOutput'
 import { ToolEditDiff } from './ToolEditDiff'
 import { ToolEffectNotes } from './ToolEffectNotes'
 import { clockLabel, formatWorkDuration, fullTimeLabel, parseTs } from './transcript-time'
@@ -101,6 +103,7 @@ export function ExecutionCopyButton({ text, label }: { text: string; label: stri
 export function CommandExecutionBlock({
   block,
   execution,
+  sessionId,
   timed = false,
   live = false,
   forceOpen,
@@ -109,6 +112,8 @@ export function CommandExecutionBlock({
 }: {
   block: ChatBlock
   execution: ToolExecutionView
+  /** The session whose stored long output bodies this block reads (POD-9059). */
+  sessionId?: string | undefined
   timed?: boolean | undefined
   live?: boolean | undefined
 } & ActivityDisclosureProps): JSX.Element {
@@ -147,7 +152,9 @@ export function CommandExecutionBlock({
               : undefined
   const edit = useMemo(() => (open ? resolveToolEdit(item) : undefined), [open, item])
   const previewLines = 8
-  const longOutput = output.lines > previewLines
+  // A long output with a stored body has its own view (POD-9059).
+  const stored = output.body && sessionId ? output.body : undefined
+  const longOutput = !stored && output.lines > previewLines
   const outputText =
     showAll || !longOutput
       ? output.text
@@ -306,11 +313,17 @@ export function CommandExecutionBlock({
             <div className="execution-section-heading">
               <span>
                 Output
-                {output.capture === 'truncated' && (
-                  <span className="execution-retention-tag">Truncated</span>
+                {output.body?.cut ? (
+                  <span className="execution-retention-tag">
+                    {formatBytes(output.body.cut.bytes)} left out
+                  </span>
+                ) : (
+                  output.capture === 'truncated' && (
+                    <span className="execution-retention-tag">Truncated</span>
+                  )
                 )}
               </span>
-              {output.text && (
+              {output.text && !stored && (
                 <span className="execution-actions">
                   <button
                     data-pressable
@@ -326,8 +339,23 @@ export function CommandExecutionBlock({
                 </span>
               )}
             </div>
-            {output.text ? (
-              <ExecutionOutputText text={outputText ?? ''} id={`${id}-output`} />
+            {stored && sessionId ? (
+              <LongOutput
+                sessionId={sessionId}
+                body={stored}
+                head={output.text ?? ''}
+                tail={output.tail}
+                id={`${id}-output`}
+              />
+            ) : output.text ? (
+              <ExecutionOutputText
+                text={
+                  output.tail && (showAll || !longOutput)
+                    ? `${outputText ?? ''}\n…\n${output.tail}`
+                    : (outputText ?? '')
+                }
+                id={`${id}-output`}
+              />
             ) : (
               <p className="execution-empty-output">
                 {output.capture === 'complete' && output.text === ''
@@ -355,7 +383,7 @@ export function CommandExecutionBlock({
                 </span>
               </button>
             )}
-            {output.text && output.note && (
+            {output.text && output.note && !(stored && !stored.cut && output.capture === 'complete') && (
               <p className="execution-note">
                 <Info size={12} aria-hidden="true" />
                 <span>{output.note}</span>

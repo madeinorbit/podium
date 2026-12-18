@@ -11,6 +11,7 @@ import { useMemo } from 'react'
 import { useAgeNow } from '@/lib/clock-hooks'
 import { cn } from '@/lib/utils'
 import { CommandExecutionBlock } from './CommandExecutionBlock'
+import { LongOutput } from './LongOutput'
 import { type ChatBlock, failLine, mcpLabel, toolSubject, toolVerdict } from './chat'
 import { ToolEditDiff } from './ToolEditDiff'
 import { ToolEffectNotes } from './ToolEffectNotes'
@@ -45,6 +46,7 @@ export function ToolBlock(props: ToolBlockProps): JSX.Element {
 
 function OtherToolBlock({
   block,
+  sessionId,
   onOpenDiff,
   diffPath,
   timed = false,
@@ -115,9 +117,24 @@ function OtherToolBlock({
       )}
       {open && <ToolEffectNotes effects={item.toolEffects} />}
       {open && edit && <ToolEditDiff edit={edit} />}
-      {open && (!edit || forceOpen) && (
-        <pre className="tool-result-full">{result ?? '(no result captured)'}</pre>
-      )}
+      {open &&
+        (!edit || forceOpen) &&
+        (item.toolExecution?.output?.body ? (
+          // A long output keeps its first and last lines here; the whole is read on demand (POD-9059).
+          <LongOutput
+            sessionId={sessionId}
+            body={item.toolExecution.output.body}
+            head={result ?? ''}
+            tail={item.toolExecution.output.tail}
+            id={`${item.id}-output`}
+          />
+        ) : (
+          <pre className="tool-result-full">
+            {item.toolExecution?.output?.tail
+              ? `${result ?? ''}\n…\n${item.toolExecution.output.tail}`
+              : (result ?? '(no result captured)')}
+          </pre>
+        ))}
       {open && edit && !forceOpen && verdict === 'err' && result && (
         <pre className="tool-result-full">{result}</pre>
       )}

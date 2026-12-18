@@ -1,5 +1,10 @@
-import type { TranscriptExecutionInput, TranscriptItem } from '@podium/model'
+import type {
+  TranscriptExecutionInput,
+  TranscriptItem,
+  TranscriptOutputBody,
+} from '@podium/model'
 import type { ChatBlock } from './chat'
+import { formatBytes } from './long-output'
 
 /** Render facts for one execution. Inputs share the canonical item's retained
  * strings; a result belongs to this execution, never to an inferred child. */
@@ -15,6 +20,10 @@ export interface ToolExecutionView {
     readonly label: string
     readonly note: string | undefined
     readonly lines: number
+    /** A long output's last lines; `text` holds its first (POD-9059). */
+    readonly tail: string | undefined
+    /** Where the whole of a long output is stored, read by range when opened (POD-9059). */
+    readonly body: TranscriptOutputBody | undefined
   }
   readonly status: 'running' | 'completed' | 'failed' | 'interrupted' | 'returned' | 'unknown'
   readonly exitCode: number | undefined
@@ -94,9 +103,13 @@ export function toolExecutionView(block: ChatBlock): ToolExecutionView | undefin
       : `${count} ${kind === 'commands' ? (count === 1 ? 'command' : 'commands') : count === 1 ? 'action' : 'actions'}`
   const text = block.result ?? item.toolResult
   const capture = source?.output?.capture ?? 'unknown'
+  const body = source?.output?.body
+  const tail = source?.output?.tail
   const outputLabel =
-    capture === 'truncated'
-      ? 'Partial output'
+    body && !body.cut && capture !== 'truncated'
+      ? 'Output'
+      : capture === 'truncated'
+        ? 'Partial output'
       : capture === 'complete' && text === ''
         ? 'No output'
         : text
@@ -106,7 +119,13 @@ export function toolExecutionView(block: ChatBlock): ToolExecutionView | undefin
             : 'Output unavailable'
   const note =
     source?.output?.note ??
-    (capture === 'truncated'
+    (body?.cut
+      ? `The middle of this output was not kept: ${formatBytes(body.cut.bytes)} left out.`
+      : body && capture === 'truncated'
+        ? 'The program shortened this output before it was recorded.'
+        : capture === 'truncated' && tail !== undefined
+          ? 'Only the start and the end of this output are kept here.'
+          : capture === 'truncated'
       ? 'Output was truncated when recorded. Only the retained text is available.'
       : capture === 'unavailable'
         ? 'No text output was retained for this execution.'
@@ -126,7 +145,13 @@ export function toolExecutionView(block: ChatBlock): ToolExecutionView | undefin
       capture,
       label: outputLabel,
       note,
-      lines: text ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0) : 0,
+      lines: body
+        ? body.lines
+        : text
+          ? text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+          : 0,
+      tail,
+      body,
     },
     status: item.toolEffects?.some((effect) => effect.kind === 'termination' && effect.interrupted)
       ? 'interrupted'
