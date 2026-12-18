@@ -159,7 +159,9 @@ describe('chat history', () => {
     await append(store, s, ['a', 'b'])
     expect(await insert(store, s, 1, pack(-9, 0))).toEqual({ kind: 'free' })
     const [listed] = await store.chatHistory.candidates(MACHINE, undefined, 50)
-    expect(listed?.lowestRow).toEqual({ seq: 1, key: 'a' })
+    expect(listed?.lowestRow).toMatchObject({ seq: 1, key: 'a' })
+    // The join item itself, for the daemon's match by content (POD-9099).
+    expect(JSON.parse(listed?.lowestRow?.body ?? '{}')).toMatchObject({ id: 'a' })
     expect(listed?.lowestPack).toBeUndefined()
   })
 

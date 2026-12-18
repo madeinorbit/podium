@@ -17,8 +17,9 @@
  */
 
 import type { MachineId, SessionId } from '@podium/model'
-import { and, asc, desc, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
+import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
   param,
@@ -39,8 +40,10 @@ export interface ChatHistoryCandidate {
   readonly resumeKind: string | null
   readonly resumeValue: string | null
   readonly status: string
-  /** The lowest `chat_items` row, when the session has one. */
-  readonly lowestRow: { readonly seq: number; readonly key: string } | undefined
+  /** The lowest `chat_items` row, when the session has one, with its item (JSON). */
+  readonly lowestRow:
+    | { readonly seq: number; readonly key: string; readonly body: string | undefined }
+    | undefined
   /** The lowest pack of rows (`max_rev > 0`), when the session has one. */
   readonly lowestPack: { readonly firstSeq: number; readonly fileKey: string } | undefined
 }
@@ -65,8 +68,10 @@ const candidatesPage = prepared((db, t) => {
   const p = t.chatPacks
   const ofSession = (table: typeof c | typeof p) =>
     and(eq(table.workspaceId, s.workspaceId), eq(table.sessionId, s.id))
-  const lowestRow = (column: typeof c.seq | typeof c.itemKey) =>
+  const lowestRow = (column: SQL | typeof c.seq | typeof c.itemKey) =>
     db.select({ v: column }).from(c).where(ofSession(c)).orderBy(asc(c.seq)).limit(1)
+  // The body is `json` on Postgres: read as text on both engines.
+  const body = dialectOf(db) === 'pg' ? sql`CAST(${c.body} AS text)` : sql`${c.body}`
   const lowestPack = (column: typeof p.firstSeq | typeof p.fileKey) =>
     db
       .select({ v: column })
@@ -88,6 +93,8 @@ const candidatesPage = prepared((db, t) => {
       // collapse into one in a row read by name.
       rowSeq: sql<number | string | null>`(${lowestRow(c.seq)})`.as('row_seq'),
       rowKey: sql<string | null>`(${lowestRow(c.itemKey)})`.as('row_key'),
+      // Its item: the daemon finds it by content when the source names it differently.
+      rowBody: sql<string | null>`(${lowestRow(body)})`.as('row_body'),
       packSeq: sql<number | string | null>`(${lowestPack(p.firstSeq)})`.as('pack_seq'),
       packFile: sql<string | null>`(${lowestPack(p.fileKey)})`.as('pack_file'),
     })
@@ -274,6 +281,7 @@ export class ChatHistoryRepository {
       status: string
       rowSeq: number | string | null
       rowKey: string | null
+      rowBody: string | null
       packSeq: number | string | null
       packFile: string | null
     }[]
@@ -290,7 +298,7 @@ export class ChatHistoryRepository {
         status: row.status,
         lowestRow:
           rowSeq !== undefined && row.rowKey !== null
-            ? { seq: rowSeq, key: row.rowKey }
+            ? { seq: rowSeq, key: row.rowKey, body: row.rowBody ?? undefined }
             : undefined,
         lowestPack:
           packSeq !== undefined && row.packFile !== null

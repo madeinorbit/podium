@@ -1,6 +1,8 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { itemFingerprint } from '@podium/harness/driver/host'
+import type { TranscriptItem } from '@podium/model'
 import { chatPackSha256, decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { buildHistoryPacks, type HistoryPackPlan } from './history-packs'
@@ -78,7 +80,7 @@ describe('history packs', () => {
       join: { key: 'not-there', seq: 1 },
       spoolDir,
     })
-    expect(plan).toEqual({ kind: 'cannot-join' })
+    expect(plan).toEqual({ kind: 'cannot-join', reason: 'not-found' })
     await expect(readdir(spoolDir)).rejects.toThrow()
   })
 
@@ -190,5 +192,131 @@ describe('history packs', () => {
     })
     expect(plan).toEqual({ kind: 'unfit', reason: 'item-too-large' })
     await expect(readdir(spoolDir)).rejects.toThrow()
+  })
+
+  describe('a codex-shaped source: no id on a message or a thought (POD-9099)', () => {
+    const t0 = Date.UTC(2026, 11, 1, 10)
+    const ts = (seconds: number) => new Date(t0 + seconds * 1000).toISOString()
+    /** A rollout record: keyed by its cursor alone, ten seconds apart. */
+    const rec = (n: number, extra: Partial<TranscriptItem> = {}): TranscriptItem =>
+      item(n, { id: '', ts: ts(n * 10), ...extra })
+    /** The join as the server sends it: the live item's id and seq, its fingerprint and time. */
+    const joinOn = (stored: TranscriptItem, seq = 1) => ({
+      key: `app-server-${stored.cursor}`,
+      seq,
+      fingerprint: itemFingerprint(stored),
+      ...(stored.ts ? { ts: stored.ts } : {}),
+    })
+
+    test('the join found by its text and time uploads everything before that item', async () => {
+      const all = Array.from({ length: 700 }, (_, n) => rec(n))
+      // The live item was stamped a moment after the rollout's record.
+      const stored = { ...rec(600), id: 'live', ts: ts(6002) }
+      const source = sliceSource(all)
+      const plan = await buildHistoryPacks({
+        source,
+        join: joinOn(stored, 5),
+        spoolDir: join(dir, 's'),
+      })
+      const rows = await packRows(plan)
+      expect(rows).toHaveLength(600)
+      expect(rows[0]).toMatchObject({ seq: -595, key: 'c:0' })
+      expect(rows.at(-1)).toMatchObject({ seq: 4, key: 'c:599' })
+    })
+
+    test('a tool found by its call id at the call record; its output record is not history', async () => {
+      const all = [
+        rec(0),
+        rec(1),
+        rec(2, { role: 'tool', text: 'ls', toolUseId: 'call-1' }),
+        rec(3, { role: 'tool', text: '', toolUseId: 'call-1', toolResult: 'a b' }),
+        rec(4),
+      ]
+      // The live tool item carried its output; it has no time to weigh, and needs none.
+      const stored = {
+        ...all[2]!,
+        id: 'call-1',
+        toolResult: 'a b',
+        ts: undefined,
+      } as TranscriptItem
+      const rows = await packRows(
+        await buildHistoryPacks({
+          source: sliceSource(all),
+          join: joinOn(stored),
+          spoolDir: join(dir, 's'),
+        }),
+      )
+      expect(rows.map((r) => [r.seq, r.key])).toEqual([
+        [-1, 'c:0'],
+        [0, 'c:1'],
+      ])
+    })
+
+    test('the same text twice within a minute of the join: cannot-join, nothing spooled', async () => {
+      const spoolDir = join(dir, 's')
+      const all = Array.from({ length: 20 }, (_, n) =>
+        rec(n, n === 10 || n === 12 ? { text: 'continue', role: 'user' } : {}),
+      )
+      const plan = await buildHistoryPacks({
+        source: sliceSource(all),
+        join: joinOn({ ...all[10]!, ts: ts(110) }),
+        spoolDir,
+      })
+      expect(plan).toEqual({ kind: 'cannot-join', reason: 'ambiguous' })
+      await expect(readdir(spoolDir)).rejects.toThrow()
+    })
+
+    test('a text join with no stored time: cannot-join', async () => {
+      const all = Array.from({ length: 20 }, (_, n) => rec(n))
+      const plan = await buildHistoryPacks({
+        source: sliceSource(all),
+        join: joinOn({ ...all[10]!, ts: undefined } as TranscriptItem),
+        spoolDir: join(dir, 's'),
+      })
+      expect(plan).toEqual({ kind: 'cannot-join', reason: 'no-time' })
+    })
+
+    test('the text only further than a minute from the join time: cannot-join', async () => {
+      const all = Array.from({ length: 20 }, (_, n) => rec(n))
+      const plan = await buildHistoryPacks({
+        source: sliceSource(all),
+        join: joinOn({ ...all[10]!, ts: ts(100 + 61) }),
+        spoolDir: join(dir, 's'),
+      })
+      expect(plan).toEqual({ kind: 'cannot-join', reason: 'not-found' })
+    })
+
+    test('the read by content stops once a page is older than the match window', async () => {
+      const all = Array.from({ length: 3000 }, (_, n) => rec(n))
+      const source = sliceSource(all)
+      const plan = await buildHistoryPacks({
+        source,
+        join: joinOn({ ...all[2900]!, id: 'live' }),
+        spoolDir: join(dir, 's'),
+      })
+      expect((await packRows(plan)).at(-1)).toMatchObject({ seq: 0, key: 'c:2899' })
+      // First read: one page past the join; second read: the whole source.
+      expect(source.reads).toBe(1 + Math.ceil(3000 / 256))
+    })
+
+    test('a family with ids joins by its key even when the same text sits nearer the time', async () => {
+      const all = Array.from({ length: 12 }, (_, n) =>
+        item(n, { ts: ts(n * 10), ...(n === 5 || n === 8 ? { text: 'same', role: 'user' } : {}) }),
+      )
+      // The stored item-5, stamped near item-8's record: the key still decides.
+      const rows = await packRows(
+        await buildHistoryPacks({
+          source: sliceSource(all),
+          join: {
+            key: 'item-5',
+            seq: 1,
+            fingerprint: itemFingerprint(all[5]!),
+            ts: ts(80),
+          },
+          spoolDir: join(dir, 's'),
+        }),
+      )
+      expect(rows.map((r) => r.key)).toEqual(['item-0', 'item-1', 'item-2', 'item-3', 'item-4'])
+    })
   })
 })

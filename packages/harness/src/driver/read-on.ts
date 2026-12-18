@@ -142,34 +142,69 @@ function fnv1a(text: string): string {
   return (hash >>> 0).toString(16)
 }
 
-/** Where the stored fingerprint finds the stored item in `read`, or -1. */
-function matchByFingerprint(
+/** The stored item a fingerprint match looks for: its fingerprint and time, when known. */
+export interface FingerprintPoint {
+  readonly fingerprint?: string | undefined
+  readonly ts?: string | undefined
+}
+
+/**
+ * Where a fingerprint finds the stored item in `read` (oldest first), the one rule both read-on
+ * and the history backfill (`apps/daemon/src/chat-history/history-packs.ts`) follow:
+ * - a tool by its call id: the newest record of the call itself, else the newest record of the
+ *   call at all;
+ * - any other item by its role and text: the match nearest the stored time, no further than
+ *   {@link READ_ON_MATCH_WINDOW_MS} from it. No stored time, or a candidate with none: no match.
+ *
+ * `ambiguous` when another item qualifies as well (two records of the call of the same kind, or
+ * a second same text within the window): read-on still takes the nearest, the backfill does not
+ * join on a guess. `read` may hold only the items {@link mayMatchFingerprint} keeps: the answer
+ * does not change, its index is then into that list.
+ */
+export function findByFingerprint(
   read: readonly TranscriptItem[],
-  start: Extract<ReadOnStart, { kind: 'after' }>,
-): number {
-  const { fingerprint } = start
-  if (!fingerprint) return -1
+  point: FingerprintPoint,
+): { readonly index: number; readonly ambiguous: boolean } | undefined {
+  const { fingerprint } = point
+  if (!fingerprint) return undefined
   const tool = toolOf(fingerprint)
   if (tool) {
+    const records = (open: boolean) =>
+      read.flatMap((item, index) =>
+        item.toolUseId === tool.callId && (!open || item.toolResult === undefined) ? [index] : [],
+      )
     // The call's own record, else any record of the call.
-    const call = read.findLastIndex(
-      (item) => item.toolUseId === tool.callId && item.toolResult === undefined,
-    )
-    return call >= 0 ? call : read.findLastIndex((item) => item.toolUseId === tool.callId)
+    const calls = records(true)
+    const any = calls.length > 0 ? calls : records(false)
+    const index = any.at(-1)
+    return index === undefined ? undefined : { index, ambiguous: any.length > 1 }
   }
-  const at = start.ts ? Date.parse(start.ts) : Number.NaN
-  if (!Number.isFinite(at)) return -1
+  const at = point.ts ? Date.parse(point.ts) : Number.NaN
+  if (!Number.isFinite(at)) return undefined
   let best = -1
   let bestDistance = Number.POSITIVE_INFINITY
+  let within = 0
   for (let index = read.length - 1; index >= 0; index--) {
     const item = read[index]!
     if (itemFingerprint(item) !== fingerprint || !item.ts) continue
     const distance = Math.abs(Date.parse(item.ts) - at)
-    if (!(distance <= READ_ON_MATCH_WINDOW_MS) || distance >= bestDistance) continue
+    if (!(distance <= READ_ON_MATCH_WINDOW_MS)) continue
+    within += 1
+    if (distance >= bestDistance) continue
     best = index
     bestDistance = distance
   }
-  return best
+  return best < 0 ? undefined : { index: best, ambiguous: within > 1 }
+}
+
+/**
+ * Whether {@link findByFingerprint} can find the stored item at `item`: a record of the stored
+ * tool call, or an item of the stored role and text. A reader that cannot hold every item keeps
+ * these.
+ */
+export function mayMatchFingerprint(item: TranscriptItem, fingerprint: string): boolean {
+  const tool = toolOf(fingerprint)
+  return tool ? item.toolUseId === tool.callId : itemFingerprint(item) === fingerprint
 }
 
 /**
@@ -177,12 +212,12 @@ function matchByFingerprint(
  * window before the stored item's time. Never earlier: the stored key itself, an older record of
  * the same tool call included, is still looked for up to there.
  */
-function fingerprintSettled(
+export function fingerprintSettled(
   page: readonly TranscriptItem[],
-  start: Extract<ReadOnStart, { kind: 'after' }>,
+  point: FingerprintPoint,
 ): boolean {
-  if (!start.fingerprint || page.length === 0) return false
-  const at = start.ts ? Date.parse(start.ts) : Number.NaN
+  if (!point.fingerprint || page.length === 0) return false
+  const at = point.ts ? Date.parse(point.ts) : Number.NaN
   const oldest = page[0]!.ts ? Date.parse(page[0]!.ts) : Number.NaN
   return Number.isFinite(at) && Number.isFinite(oldest) && oldest < at - READ_ON_MATCH_WINDOW_MS
 }
@@ -351,7 +386,8 @@ async function readAndEmit(
   const withNewest = newest ? { newest } : {}
   let pending: TranscriptItem[]
   let fromWhere: 'start' | 'item' | 'match' | 'next-file'
-  const matched = start.kind === 'after' && found < 0 ? matchByFingerprint(read, start) : -1
+  const matched =
+    start.kind === 'after' && found < 0 ? (findByFingerprint(read, start)?.index ?? -1) : -1
   if (start.kind === 'start') {
     pending = read
     fromWhere = 'start'

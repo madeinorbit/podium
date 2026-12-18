@@ -6,8 +6,17 @@
  * `@podium/runtime/chat-pack`, numbered so the item just before the join takes the join's seq
  * minus 1 (0 when nothing is stored) and earlier ones count down, every item with rev 0.
  *
- * - A join whose key is not in the source: `cannot-join`, and nothing is written. The join is
- *   exact: the key is the item's `id`, else its `cursor`, as the server stores it.
+ * - The join is found by its key first: the item's `id`, else its `cursor`, as the server stores
+ *   it.
+ * - A source that names the join item differently (POD-9099: a codex rollout records no id for a
+ *   message or a thought, the live stream named it by the app-server's id) finds it by the
+ *   join's content fingerprint and time, with the read-on's own rule (`findByFingerprint` in
+ *   `packages/harness/src/driver/read-on.ts`): a tool by its call id, any other item by its role
+ *   and text nearest the join's time within a minute. The history is then cut below the item
+ *   found, by its own key, in a second read.
+ * - A join found neither way, found only by a guess (two items qualify, say the same text twice
+ *   within the minute), or whose text match has no time to weigh: `cannot-join` with that
+ *   reason, and nothing is written.
  * - Nothing before the join (or an empty source with no join): `none`.
  *
  * HOW IT READS. The source is paged back from its newest item, the one direction a page read
@@ -27,6 +36,12 @@
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  type FingerprintPoint,
+  findByFingerprint,
+  fingerprintSettled,
+  mayMatchFingerprint,
+} from '@podium/harness/driver/host'
 import type { TranscriptSource } from '@podium/harness/store'
 import { TranscriptItem } from '@podium/model'
 import type { ChatHistoryJoin } from '@podium/protocol/daemon'
@@ -55,9 +70,15 @@ export interface SpooledHistoryPack {
   readonly path: string
 }
 
+/**
+ * Why a join was not found: `not-found` by key or fingerprint; `ambiguous`, more than one item
+ * matches the fingerprint; `no-time`, items match the text but the join or they carry no time.
+ */
+export type CannotJoinReason = 'not-found' | 'ambiguous' | 'no-time'
+
 export type HistoryPackPlan =
   | { readonly kind: 'none' }
-  | { readonly kind: 'cannot-join' }
+  | { readonly kind: 'cannot-join'; readonly reason: CannotJoinReason }
   /** The files, oldest first. */
   | {
       readonly kind: 'packs'
@@ -88,6 +109,38 @@ export interface BuildHistoryPacksInput {
 
 /** Read the source and spool its history's files. */
 export async function buildHistoryPacks(input: BuildHistoryPacksInput): Promise<HistoryPackPlan> {
+  const byKey = await cut(input, input.join?.key, input.join)
+  if (byKey.kind === 'plan') return byKey.plan
+  // The key is not in the source: its item, found by content, and cut below by its own key.
+  const join = input.join as ChatHistoryJoin
+  const match = findByFingerprint(byKey.candidates, join)
+  const timed = join.ts !== undefined && Number.isFinite(Date.parse(join.ts))
+  if (!match)
+    return cannotJoin(
+      input.spoolDir,
+      !timed && byKey.candidates.length > 0 ? 'no-time' : 'not-found',
+    )
+  if (match.ambiguous) return cannotJoin(input.spoolDir, 'ambiguous')
+  const key = historyItemKey(byKey.candidates[match.index]!)
+  if (key === '') return cannotJoin(input.spoolDir, 'not-found')
+  const byMatch = await cut(input, key, undefined)
+  // The source changed between the two reads (a replaced file): nothing is guessed.
+  return byMatch.kind === 'plan' ? byMatch.plan : cannotJoin(input.spoolDir, 'not-found')
+}
+
+/**
+ * One read of the source, cut below the item keyed `joinKey` (everything when none). When that
+ * key is not there: `missed`, with the items that may be the join item by `point`'s fingerprint,
+ * oldest first; the read then stops once the fingerprint cannot find anything older.
+ */
+async function cut(
+  input: BuildHistoryPacksInput,
+  joinKey: string | undefined,
+  point: FingerprintPoint | undefined,
+): Promise<
+  | { readonly kind: 'plan'; readonly plan: HistoryPackPlan }
+  | { readonly kind: 'missed'; readonly candidates: TranscriptItem[] }
+> {
   const rawBytes = input.rawBytes ?? HISTORY_PACK_RAW_BYTES
   const maxItems = input.maxItems ?? HISTORY_PACK_MAX_ITEMS
   const maxFileBytes = input.maxFileBytes ?? MACHINE_UPLOAD_MAX_BYTES
@@ -97,8 +150,11 @@ export async function buildHistoryPacks(input: BuildHistoryPacksInput): Promise<
 
   const seen = new Set<string>()
   // Before the join is found, every key read is at or after it.
-  let found = input.join === undefined
+  let found = joinKey === undefined
   let next = input.join === undefined ? 0 : input.join.seq - 1
+  const fingerprint = point?.fingerprint
+  // The items that may be the join item by content, newest first.
+  const candidates: TranscriptItem[] = []
   // The open file's rows, newest first.
   let batch: ChatPackRow[] = []
   let batchBytes = 0
@@ -140,7 +196,8 @@ export async function buildHistoryPacks(input: BuildHistoryPacksInput): Promise<
       const key = historyItemKey(item)
       if (!found) {
         if (key !== '') seen.add(key)
-        if (key === input.join?.key) found = true
+        if (key === joinKey) found = true
+        else if (fingerprint && mayMatchFingerprint(item, fingerprint)) candidates.push(item)
         continue
       }
       if (key === '' || seen.has(key)) {
@@ -157,29 +214,35 @@ export async function buildHistoryPacks(input: BuildHistoryPacksInput): Promise<
       const body = JSON.stringify(item)
       const size = Buffer.byteLength(body, 'utf8')
       if (batch.length > 0 && (batchBytes + size > rawBytes || batch.length >= maxItems)) {
-        if ((await flush()) !== 'ok') return unfit(input.spoolDir, 'item-too-large')
+        if ((await flush()) !== 'ok') return plan(await unfit(input.spoolDir, 'item-too-large'))
       }
       batch.push({ seq: next, rev: 0, key, body })
       batchBytes += size
       next -= 1
     }
-    if (scanned > scanLimit) return unfit(input.spoolDir, 'too-long')
+    if (scanned > scanLimit) return plan(await unfit(input.spoolDir, 'too-long'))
+    // Not found by key, and the fingerprint can match nothing older than this page.
+    if (!found && point && fingerprintSettled(page.items as TranscriptItem[], point)) break
     const head = page.head
     if (!page.hasMore || page.items.length === 0 || head === undefined || head === anchor) break
     anchor = head
     await input.pause?.()
   }
-  if (!found) {
-    await rm(input.spoolDir, { recursive: true, force: true })
-    return { kind: 'cannot-join' }
-  }
-  if ((await flush()) !== 'ok') return unfit(input.spoolDir, 'item-too-large')
+  if (!found) return { kind: 'missed', candidates: candidates.reverse() }
+  if ((await flush()) !== 'ok') return plan(await unfit(input.spoolDir, 'item-too-large'))
   if (packs.length === 0) {
     await rm(input.spoolDir, { recursive: true, force: true })
-    return { kind: 'none' }
+    return plan({ kind: 'none' })
   }
   // Made newest first: the upload goes oldest first.
-  return { kind: 'packs', packs: packs.reverse(), skipped }
+  return plan({ kind: 'packs', packs: packs.reverse(), skipped })
+}
+
+const plan = (made: HistoryPackPlan) => ({ kind: 'plan', plan: made }) as const
+
+async function cannotJoin(spoolDir: string, reason: CannotJoinReason): Promise<HistoryPackPlan> {
+  await rm(spoolDir, { recursive: true, force: true })
+  return { kind: 'cannot-join', reason }
 }
 
 async function unfit(

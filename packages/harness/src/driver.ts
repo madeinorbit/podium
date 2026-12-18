@@ -109,6 +109,9 @@ export type {
 } from './driver/interactions.js'
 export type { PermittedFailure } from './driver/permitted-failures.js'
 export { PERMITTED_FAILURES, permits } from './driver/permitted-failures.js'
+// An item's content fingerprint, a pure function: the server sends it with a session's history
+// join, so the daemon finds the join item in a source that keys it differently (POD-9099).
+export { itemFingerprint } from './driver/read-on.js'
 export {
   CausalEnvelopeSchema,
   ExitClassificationSchema,

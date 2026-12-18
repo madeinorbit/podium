@@ -15,10 +15,18 @@
  *   only for a session of that machine.
  */
 import type { BlobKey, BlobStore } from '@podium/blob-store'
+import { itemFingerprint } from '@podium/harness/driver'
 import { createLogger } from '@podium/logger'
-import { AgentKind, type MachineId, type ResumeRef, type SessionId } from '@podium/model'
+import {
+  AgentKind,
+  type MachineId,
+  type ResumeRef,
+  type SessionId,
+  TranscriptItem,
+} from '@podium/model'
 import {
   CHAT_HISTORY_LIST_PAGE,
+  type ChatHistoryJoin,
   type ChatHistoryListMessage,
   type ChatHistoryListRequestMessage,
   type ChatHistoryResultMessage,
@@ -49,6 +57,27 @@ export interface ChatHistoryServiceDeps {
   /** The workspace's file storage: a packed session's lowest item is read from its file. */
   readonly files: Pick<BlobStore, 'get'>
   readonly now?: () => number
+}
+
+/** A stored item's body, read back; undefined when it does not parse. */
+function parsedItem(body: string | undefined): TranscriptItem | undefined {
+  if (body === undefined) return undefined
+  try {
+    const parsed = TranscriptItem.safeParse(JSON.parse(body))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * What finds the join item in a source that names it differently: its content fingerprint, the
+ * one the daemon's read-on keeps, and its time. Nothing when the item did not parse: the join is
+ * then by key alone.
+ */
+function contentOf(item: TranscriptItem | undefined): Pick<ChatHistoryJoin, 'fingerprint' | 'ts'> {
+  if (!item) return {}
+  return { fingerprint: itemFingerprint(item), ...(item.ts ? { ts: item.ts } : {}) }
 }
 
 /** The list cursor as the daemon carries it: opaque to it. */
@@ -162,20 +191,22 @@ export class ChatHistoryService {
    */
   private async joinOf(
     candidate: ChatHistoryCandidate,
-  ): Promise<{ key: string; seq: number } | undefined | 'unreadable'> {
+  ): Promise<ChatHistoryJoin | undefined | 'unreadable'> {
     const { lowestRow, lowestPack } = candidate
     if (
       lowestPack === undefined ||
       (lowestRow !== undefined && lowestRow.seq < lowestPack.firstSeq)
-    )
-      return lowestRow
+    ) {
+      if (!lowestRow) return undefined
+      return { key: lowestRow.key, seq: lowestRow.seq, ...contentOf(parsedItem(lowestRow.body)) }
+    }
     try {
       const found = await this.deps.files.get(lowestPack.fileKey as BlobKey)
       if (!found) throw new Error('the pack file is missing')
       const bytes = new Uint8Array(await new Response(found.body).arrayBuffer())
       const first = (await decodeChatPackWithHeader(bytes)).items[0]
       if (!first) throw new Error('the pack file holds no item')
-      return { key: first.key, seq: first.seq }
+      return { key: first.key, seq: first.seq, ...contentOf(first.item) }
     } catch (err) {
       log.warn('the lowest pack of a session could not be read; its history waits', {
         sessionId: candidate.sessionId,

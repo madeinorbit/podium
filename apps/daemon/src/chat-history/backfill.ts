@@ -6,7 +6,9 @@
  * source, cuts what lies before the session's lowest stored item into pack files
  * (`history-packs.ts`) and uploads them, oldest first, to the api role's
  * `PUT /machine-upload/history/...`, then reports what became of it (`done`, `none`,
- * `cannot-join`). The machine role writes the report to the session row.
+ * `cannot-join`). The machine role writes the report to the session row. A join found neither
+ * by key nor by content (`history-packs.ts`) is logged with its reason, and each pass logs how
+ * many sessions ended each way.
  *
  * IT KEEPS NO LIST OF ITS OWN. After a restart or a reconnect it asks for the list again; a
  * session still not handled is read and cut again, the same way, and the server answers the
@@ -35,7 +37,12 @@ import {
   MACHINE_UPLOAD_SHA256_HEADER,
 } from '@podium/protocol/daemon'
 import { ChatHistoryCallAborted, type ChatHistoryCalls } from './calls'
-import { buildHistoryPacks, type HistoryPackPlan, type SpooledHistoryPack } from './history-packs'
+import {
+  buildHistoryPacks,
+  type CannotJoinReason,
+  type HistoryPackPlan,
+  type SpooledHistoryPack,
+} from './history-packs'
 
 const log = createLogger('daemon:chat-history')
 
@@ -68,8 +75,26 @@ export interface ChatHistoryBackfillDeps {
 /** Why one session stopped short: its files stay unfinished until a later link. */
 class SessionStopped extends Error {}
 
+/** What one pass did, by outcome; a cannot-join by its reason. */
+export interface ChatHistoryPassCounts {
+  done: number
+  none: number
+  cannotJoin: Record<CannotJoinReason, number>
+  /** Left for a later link: unfit, unreadable or stopped. */
+  left: number
+}
+
+const emptyCounts = (): ChatHistoryPassCounts => ({
+  done: 0,
+  none: 0,
+  cannotJoin: { 'not-found': 0, ambiguous: 0, 'no-time': 0 },
+  left: 0,
+})
+
 export class ChatHistoryBackfill {
   private run: AbortController | undefined
+  /** The last finished pass's counts (tests, diagnostics). */
+  lastPass: ChatHistoryPassCounts | undefined
   private token: { value: string; expiresAt: number } | undefined
   private readonly now: () => number
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>
@@ -101,6 +126,15 @@ export class ChatHistoryBackfill {
   }
 
   private async pass(signal: AbortSignal): Promise<void> {
+    const counts = emptyCounts()
+    await this.sessions(signal, counts)
+    this.lastPass = counts
+    const cannotJoin = Object.values(counts.cannotJoin).reduce((sum, n) => sum + n, 0)
+    if (counts.done + counts.none + counts.left + cannotJoin > 0)
+      log.info('history backfill pass finished', { ...counts })
+  }
+
+  private async sessions(signal: AbortSignal, counts: ChatHistoryPassCounts): Promise<void> {
     let after: string | undefined
     for (;;) {
       const page = await this.deps.calls.list(after, signal)
@@ -115,7 +149,7 @@ export class ChatHistoryBackfill {
       }
       for (const session of page.sessions) {
         signal.throwIfAborted()
-        await this.session(session, signal)
+        await this.session(session, signal, counts)
       }
       if (!page.next) return
       after = page.next
@@ -123,9 +157,15 @@ export class ChatHistoryBackfill {
   }
 
   /** One session: read, cut, upload, report. A failure leaves it for a later link. */
-  private async session(session: ChatHistorySession, signal: AbortSignal): Promise<void> {
+  private async session(
+    session: ChatHistorySession,
+    signal: AbortSignal,
+    counts: ChatHistoryPassCounts,
+  ): Promise<void> {
     const { sessionId } = session
     if (session.join === undefined && this.deps.holdsRunning(sessionId)) return
+    // Counted as left until it ends one of the reported ways.
+    counts.left += 1
     const spoolDir = join(this.deps.spoolRoot, encodeURIComponent(sessionId))
     try {
       let plan: HistoryPackPlan
@@ -148,8 +188,19 @@ export class ChatHistoryBackfill {
           log.warn('history backfill left a session', { sessionId, reason: plan.reason })
           return
         case 'none':
-        case 'cannot-join':
           await this.report(sessionId, plan.kind, signal)
+          counts.left -= 1
+          counts.none += 1
+          return
+        case 'cannot-join':
+          log.info('history backfill cannot join a session', {
+            sessionId,
+            reason: plan.reason,
+            agentKind: session.agentKind,
+          })
+          await this.report(sessionId, plan.kind, signal)
+          counts.left -= 1
+          counts.cannotJoin[plan.reason] += 1
           return
         case 'packs':
           break
@@ -159,6 +210,8 @@ export class ChatHistoryBackfill {
       const below = session.join === undefined ? 'none' : String(session.join.seq)
       for (const pack of plan.packs) await this.upload(sessionId, below, pack, signal)
       await this.report(sessionId, 'done', signal)
+      counts.left -= 1
+      counts.done += 1
       log.info('history backfill copied a session', {
         sessionId,
         files: plan.packs.length,

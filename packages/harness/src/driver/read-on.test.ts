@@ -3,8 +3,10 @@ import type { RuntimeHistoryPage, RuntimeHistoryRange } from '@podium/protocol/d
 import { describe, expect, it } from 'vitest'
 import { encodeCursor } from '../transcript-types'
 import {
+  findByFingerprint,
   itemFingerprint,
   itemKey,
+  mayMatchFingerprint,
   READ_ON_MATCH_WINDOW_MS,
   READ_ON_SCAN_LIMIT,
   ReadOnGate,
@@ -328,5 +330,33 @@ describe('read on in a source that names items differently (codex)', () => {
       stored('msg_live', { role: 'assistant', text: 'done' }, at(5)),
     )
     expect(emitted).toEqual([later.id, twice.at(-1)!.id])
+  })
+})
+
+describe('findByFingerprint (shared with the history backfill, POD-9099)', () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 11, 1) + seconds * 1000).toISOString()
+  const msg = (n: number, text: string, ts?: string): TranscriptItem =>
+    ({ id: '', cursor: `c:${n}`, role: 'user', text, ...(ts ? { ts } : {}) }) as TranscriptItem
+  const point = (text: string, ts?: string) => ({
+    fingerprint: itemFingerprint(msg(0, text)),
+    ...(ts ? { ts } : {}),
+  })
+
+  it('takes the nearest same text within the window, and says when another qualifies', () => {
+    const read = [msg(0, 'go', at(0)), msg(1, 'x', at(10)), msg(2, 'go', at(30))]
+    expect(findByFingerprint(read, point('go', at(25)))).toEqual({ index: 2, ambiguous: true })
+    expect(findByFingerprint(read, point('go', at(85)))).toEqual({ index: 2, ambiguous: false })
+    expect(findByFingerprint(read, point('go', at(200)))).toBeUndefined()
+    expect(findByFingerprint(read, point('go'))).toBeUndefined()
+  })
+
+  it('finds a tool by its call record, else any record of the call', () => {
+    const call = { ...msg(0, 'ls'), role: 'tool', toolUseId: 'k' } as TranscriptItem
+    const out = { ...msg(1, ''), role: 'tool', toolUseId: 'k', toolResult: 'r' } as TranscriptItem
+    const fingerprint = itemFingerprint({ ...call, toolResult: 'r' })
+    expect(findByFingerprint([call, out], { fingerprint })).toEqual({ index: 0, ambiguous: false })
+    expect(findByFingerprint([out], { fingerprint })).toEqual({ index: 0, ambiguous: false })
+    expect(mayMatchFingerprint(out, fingerprint)).toBe(true)
+    expect(mayMatchFingerprint(msg(2, 'ls'), fingerprint)).toBe(false)
   })
 })

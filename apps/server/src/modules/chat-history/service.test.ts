@@ -4,6 +4,7 @@
  * upload token; and the result it records.
  */
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { itemFingerprint } from '@podium/harness/driver'
 import {
   asMachineId,
   asSessionId,
@@ -74,7 +75,17 @@ async function session(
   return asSessionId(id)
 }
 
-const item = (key: string): TranscriptItem => ({ id: key, role: 'assistant', text: key })
+const item = (key: string, ts?: string): TranscriptItem => ({
+  id: key,
+  role: 'assistant',
+  text: key,
+  ...(ts ? { ts } : {}),
+})
+/** The join's content: its fingerprint, and its time when it has one (POD-9099). */
+const content = (key: string, ts?: string) => ({
+  fingerprint: itemFingerprint(item(key)),
+  ...(ts ? { ts } : {}),
+})
 
 describe('chat history service', () => {
   it('lists sessions newest first with their join, leaving out a running one with no item', async () => {
@@ -85,7 +96,7 @@ describe('chat history service', () => {
     const runningWithItem = await session(store, 'running-item', 4, { status: 'live' })
     await session(store, 'empty', 5)
     await storeSql(store).transaction(async () => {
-      await store.chatItems.append(rows, [item('r1'), item('r2')])
+      await store.chatItems.append(rows, [item('r1', at(60)), item('r2', at(61))])
       await store.chatItems.append(runningWithItem, [item('x')])
     })
     // A session packed by the pack job: its lowest item is the first of its lowest file.
@@ -113,9 +124,18 @@ describe('chat history service', () => {
         cwd: '/w',
         resume: { kind: 'claude-session', value: 'native-empty' },
       },
-      expect.objectContaining({ sessionId: 'running-item', join: { key: 'x', seq: 1 } }),
-      expect.objectContaining({ sessionId: 'packed', join: { key: 'p-3', seq: -3 } }),
-      expect.objectContaining({ sessionId: 'rows', join: { key: 'r1', seq: 1 } }),
+      expect.objectContaining({
+        sessionId: 'running-item',
+        join: { key: 'x', seq: 1, ...content('x') },
+      }),
+      expect.objectContaining({
+        sessionId: 'packed',
+        join: { key: 'p-3', seq: -3, ...content('p-3') },
+      }),
+      expect.objectContaining({
+        sessionId: 'rows',
+        join: { key: 'r1', seq: 1, ...content('r1', at(60)) },
+      }),
     ])
   })
 

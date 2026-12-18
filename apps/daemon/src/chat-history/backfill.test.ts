@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { itemFingerprint } from '@podium/harness/driver/host'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import type {
   ChatHistoryListMessage,
@@ -119,6 +120,34 @@ describe('history backfill', () => {
     await rm(dir, { recursive: true, force: true })
   })
 
+  test('codex sessions join by content; an ambiguous join is counted, not guessed (POD-9099)', async () => {
+    const ts = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 10_000).toISOString()
+    // Rollout records: no id, keyed by cursor.
+    const rollout = (texts: Record<number, string> = {}) =>
+      Array.from({ length: 30 }, (_, n) =>
+        item(n, { id: '', ts: ts(n), ...(texts[n] ? { text: texts[n], role: 'user' } : {}) }),
+      )
+    const sources = { d: rollout(), e: rollout({ 20: 'go on', 21: 'go on' }) }
+    const joinOn = (stored: TranscriptItem) => ({
+      key: 'app-server-id',
+      seq: 1,
+      fingerprint: itemFingerprint(stored),
+      ts: stored.ts as string,
+    })
+    const server = new FakeServer([
+      { sessionId: sid('d'), agentKind: 'codex', cwd: '/w', join: joinOn(sources.d[25]!) },
+      { sessionId: sid('e'), agentKind: 'codex', cwd: '/w', join: joinOn(sources.e[20]!) },
+    ])
+    const backfill = new ChatHistoryBackfill(deps(server, sources, join(dir, 'spool')))
+    await backfill.linkUp()
+    expect(Object.fromEntries(server.states)).toEqual({ d: 'done', e: 'cannot-join' })
+    expect(server.rows.get('d')?.map((r) => r.key)).toEqual(
+      Array.from({ length: 25 }, (_, n) => `c:${n}`),
+    )
+    expect(server.rows.has('e')).toBe(false)
+    expect(backfill.lastPass?.cannotJoin).toEqual({ 'not-found': 0, ambiguous: 1, 'no-time': 0 })
+  })
+
   test('uploads each session oldest file first and reports done, none and cannot-join', async () => {
     const sources = {
       a: Array.from({ length: 50 }, (_, n) => item(n)),
@@ -126,13 +155,24 @@ describe('history backfill', () => {
       c: Array.from({ length: 10 }, (_, n) => item(n)),
     }
     const server = new FakeServer([
-      { sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w', join: { key: 'item-40', seq: 1 } },
+      {
+        sessionId: sid('a'),
+        agentKind: 'claude-code',
+        cwd: '/w',
+        join: { key: 'item-40', seq: 1 },
+      },
       { sessionId: sid('b'), agentKind: 'claude-code', cwd: '/w', join: { key: 'item-0', seq: 1 } },
       { sessionId: sid('c'), agentKind: 'claude-code', cwd: '/w', join: { key: 'gone', seq: 1 } },
     ])
     const backfill = new ChatHistoryBackfill(deps(server, sources, join(dir, 'spool')))
     await backfill.linkUp()
     expect(Object.fromEntries(server.states)).toEqual({ a: 'done', b: 'none', c: 'cannot-join' })
+    expect(backfill.lastPass).toEqual({
+      done: 1,
+      none: 1,
+      cannotJoin: { 'not-found': 1, ambiguous: 0, 'no-time': 0 },
+      left: 0,
+    })
     expect(server.uploads.every((u) => u.sessionId === 'a')).toBe(true)
     expect(server.rows.get('a')?.map((r) => r.seq)).toEqual(
       Array.from({ length: 40 }, (_, n) => -39 + n),
