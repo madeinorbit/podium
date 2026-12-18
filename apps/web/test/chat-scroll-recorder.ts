@@ -78,7 +78,11 @@ export interface RecordedMark {
 
 export interface Timeline {
   probe: number
-  /** The scroller's computed overflow-anchor was not 'none' at start. */
+  /**
+   * The browser could anchor: the scroller's computed overflow-anchor was not
+   * 'none' at start, or its inline overflow-anchor was 'auto' in a frame (the
+   * controller allows anchoring only while reading on an anchoring engine).
+   */
   anchoring: boolean
   frames: RecordedFrame[]
   inputs: RecordedInput[]
@@ -213,6 +217,8 @@ export function createRecorder(options: RecorderOptions) {
     if (!running) return
     const started = performance.now()
     const scroller = options.scroller()
+    // Inline style only: no style recalculation in the measured frame.
+    if (scroller?.style.overflowAnchor === 'auto') anchoring = true
     const frame: RecordedFrame = {
       i: frames.length,
       t: started,

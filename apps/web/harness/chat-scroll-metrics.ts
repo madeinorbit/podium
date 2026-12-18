@@ -203,8 +203,15 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     let reader = scriptedScroll ?? browser
     // A frame in which the reader row moved in the document: the browser may have
     // anchored. It held the row if what remains of its scroll is the reader's input.
+    // Without anchoring every non-write scroll is the reader's.
     const shift = dy === null ? 0 : dy + ds
-    if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
+    if (
+      timeline.anchoring &&
+      scriptedScroll === null &&
+      input &&
+      budget !== null &&
+      Math.abs(shift) >= DEADBAND_PX
+    ) {
       const rest = browser - shift
       // Input the page records after this sample may already have scrolled
       // the compositor: input up to the next frame, and a finger's next
