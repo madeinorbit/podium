@@ -170,35 +170,52 @@ type Point = HTMLElement | Range
 const connected = (point: Point) =>
   point instanceof Range ? point.startContainer.isConnected : point.isConnected
 
-const caretAt = (x: number, y: number): Range | null => {
-  if ('caretRangeFromPoint' in document) return document.caretRangeFromPoint(x, y)
-  const position = (document as Document).caretPositionFromPoint?.(x, y)
-  if (!position) return null
+/** The first character of `block` on the line across `edge` (or, with the edge
+ *  between two lines, on the line below it): a binary search
+ *  over one-character ranges in text order, no hit test (caretRangeFromPoint
+ *  costs as much as elementFromPoint on a long feed, and the text at the edge
+ *  changes every frame of a scroll). */
+function characterAt(block: HTMLElement, edge: number): Range | null {
   const range = document.createRange()
-  range.setStart(position.offsetNode, position.offset)
-  return range
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node as Text
+    if (!text.length) continue
+    range.selectNodeContents(text)
+    if (range.getBoundingClientRect().bottom <= edge) continue
+    let low = 0
+    let high = text.length - 1
+    while (low < high) {
+      const middle = (low + high) >> 1
+      range.setStart(text, middle)
+      range.setEnd(text, middle + 1)
+      if (range.getBoundingClientRect().bottom > edge) high = middle
+      else low = middle + 1
+    }
+    // A collapsed space at a line break has no box: take the next character.
+    for (let at = low; at < text.length; at += 1) {
+      range.setStart(text, at)
+      range.setEnd(text, at + 1)
+      const box = range.getBoundingClientRect()
+      if (box.height > 0) return range
+    }
+  }
+  return null
 }
 
-/** For a row that starts above the viewport `box`: the point the browser keeps
- *  still, the first element visible below the top edge, or inside a leaf block
- *  across that edge the character at it. The previous frame's point is kept
- *  while it is still in the row and in view, so the caret hit test (as costly
- *  as elementFromPoint on a long feed) runs only when the point changes. */
-function pointFor(row: HTMLElement, box: DOMRect, previous: Point | null | undefined): Point {
-  if (previous instanceof Range && connected(previous) && row.contains(previous.startContainer)) {
-    const at = previous.getBoundingClientRect()
-    if (at.height > 0 && at.top >= box.top && at.bottom <= box.bottom) return previous
-  }
+/** For a row that starts above the viewport `box`: what the reader sees at the
+ *  top edge, picked fresh in every frame and followed into the next one. That is
+ *  the first element visible below the edge, or inside a leaf block across the
+ *  edge the first character on the line at it. No point is carried over from an
+ *  earlier frame: a point kept further down the row let a rewrap between it and
+ *  the edge move the measured point while the edge text stayed still, and a
+ *  reuse rule copied from the controller would agree with its hold by
+ *  construction (POD-9008, POD-9097). */
+function pointFor(row: HTMLElement, box: DOMRect): Point {
+  const edge = box.top + 4
   const element = pointIn(row, box.top)
-  const rect = element.getBoundingClientRect()
-  if (rect.top >= box.top) return element
-  const caret = caretAt(Math.min(rect.left + 8, box.right - 1), box.top + 4)
-  const node = caret?.startContainer
-  if (!caret || !(node instanceof Text) || !row.contains(node)) return element
-  const range = document.createRange()
-  range.setStart(node, caret.startOffset)
-  range.setEnd(node, Math.min(caret.startOffset + 1, node.length))
-  return range.getBoundingClientRect().height > 0 ? range : element
+  if (element.getBoundingClientRect().top >= box.top) return element
+  return characterAt(element, edge) ?? element
 }
 
 export function createRecorder(options: RecorderOptions) {
@@ -326,7 +343,7 @@ export function createRecorder(options: RecorderOptions) {
       // keeps the visible text still (POD-9025, finding B).
       if (row) {
         const rect = row.getBoundingClientRect()
-        point = rect.top < box.top ? pointFor(row, box, previous.point) : row
+        point = rect.top < box.top ? pointFor(row, box) : row
         frame.key = row.getAttribute(attribute)
         frame.top = point.getBoundingClientRect().top - box.top
         frame.height = rect.height
@@ -356,7 +373,7 @@ export function createRecorder(options: RecorderOptions) {
           rowTop < box.top
             ? anchorRow === row && point
               ? point
-              : pointFor(anchorRow, box, previous.anchor)
+              : pointFor(anchorRow, box)
             : anchorRow
         frame.anchorTop =
           (anchorPoint === anchorRow ? rowTop : anchorPoint.getBoundingClientRect().top) - box.top
