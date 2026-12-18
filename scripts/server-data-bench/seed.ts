@@ -339,9 +339,8 @@ async function seedChats(args: Record<string, string>): Promise<ChatFixture> {
   const store = await SessionStore.open(args.db!, undefined, { changeCapture: 'whenLogAttaches' })
   const owner = await model.firstAdminMemberId(store)
   model.primeFirstAdminMember(owner)
-  const signingKey = join(checkout, 'packages/runtime/src/update-signing-key.ts')
-  if (existsSync(signingKey) && !args.db!.startsWith('postgres'))
-    (await import(signingKey)).readOrCreateUpdateSigningKey(dirname(args.db!))
+  // The caller boots a server on the empty state first: it migrates the database and mints
+  // the installation's update signing key, which a server with enrolled machines needs.
   const machine = {
     id: benchUuid(seedValue, 'machine', 'latency'),
     name: 'latency-bench',

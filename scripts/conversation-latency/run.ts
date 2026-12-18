@@ -401,11 +401,10 @@ async function template(root: string, engine: Engine, chats: string): Promise<Te
   }
   const started = Date.now()
   log(`seeding ${chats} on ${engine}`)
-  // The store migrates the database the first time a server boots it; SQLite migrates on open.
-  if (engine === 'pg') {
-    const boot = await startServer(dir, engine, database)
-    await boot.stop()
-  }
+  // A first boot on the empty state migrates the database and mints the installation's update
+  // signing key, which a server that finds enrolled machines needs.
+  const boot = await startServer(dir, engine, database)
+  await boot.stop()
   run(
     BUN,
     [
@@ -1145,9 +1144,28 @@ export function report(root: string): string {
     const [a, b] = runs
     if (a && b && runs.length === 2 && needsThirdRun(a.summary, b.summary)) thirds.push(c.id)
   }
+  const extras: string[] = []
+  for (const { cell: c, runs } of byCell.values())
+    for (const { run, result } of runs) {
+      if (result.reconnect?.length) {
+        const r = summarize(result.reconnect)
+        extras.push(
+          `| ${c.id} | ${run} | link back → socket open | ${ms(r.p50)} | ${ms(r.p75)} | ${ms(r.p95)} |`,
+        )
+      }
+      if (result.extra) extras.push(`| ${c.id} | ${run} | ${JSON.stringify(result.extra)} | | | |`)
+      if (result.failures.length)
+        extras.push(
+          `| ${c.id} | ${run} | failures: ${[...new Set(result.failures)].join('; ')} | | | |`,
+        )
+    }
   const costLines = results.map(
     (r) =>
       `| ${r.group} | ${r.run} | ${r.probeCost.frames} | ${r.probeCost.p50.toFixed(3)} | ${r.probeCost.p95.toFixed(3)} | ${r.probeCost.max.toFixed(3)} |`,
+  )
+  const runs = results.map(
+    (r) =>
+      `| ${r.group} | ${r.run} | ${r.sha.slice(0, 10)} | ${r.host.name} (${r.host.cpus} CPU, ${r.host.memGiB} GiB) | ${r.startedAt} | ${r.finishedAt} | ${r.notes.join('; ')} |`,
   )
   return [
     '## Cells',
@@ -1158,11 +1176,23 @@ export function report(root: string): string {
     '',
     thirds.length ? thirds.map((id) => `- ${id}`).join('\n') : 'None.',
     '',
+    '## Beside the clock',
+    '',
+    '| Cell | Run | What | p50 | p75 | p95 |',
+    '|---|---|---|---|---|---|',
+    ...extras,
+    '',
     '## Cost of the measuring, ms per frame',
     '',
     '| Group | Run | Frames | p50 | p95 | max |',
     '|---|---|---|---|---|---|',
     ...costLines,
+    '',
+    '## Runs',
+    '',
+    '| Group | Run | Commit | Host | Started | Finished | Notes |',
+    '|---|---|---|---|---|---|---|',
+    ...runs,
     '',
   ].join('\n')
 }
