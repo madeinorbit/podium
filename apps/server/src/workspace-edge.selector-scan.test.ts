@@ -86,12 +86,12 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
       // An install-level job payload naming the workspace whose blobs it removes,
       // scheduled by the purge transaction rather than parsed from a request.
       'apps/server/src/modules/workspace-purge/purge-job.ts',
-      // Server move and import wire frames/results (POD-9040/9041): a machine move or hosted
-      // import carries the workspace in its data, never selected by the public edge.
-      'packages/protocol/src/messages/server-transfer.ts',
       // The live directory's answer (POD-9106), which the server WRITES for a client app or
       // daemon to read; no server route parses it from a request.
       'packages/protocol/src/live-directory.ts',
+      // Server move and import wire frames/results (POD-9040/9041): a machine move or hosted
+      // import carries the workspace in its data, never selected by the public edge.
+      'packages/protocol/src/messages/server-transfer.ts',
       // The join and pairing envelopes the server WRITES for a device to read;
       // no server route parses them from a request.
       'packages/protocol/src/pairing.ts',
