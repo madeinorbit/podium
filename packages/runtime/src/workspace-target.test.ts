@@ -122,12 +122,17 @@ describe('the directory request', () => {
     expect(
       await resolveLive(ask, with_(answer(503, { error: 'unavailable' }, { 'retry-after': '2' }))),
     ).toMatchObject({ ok: false, refusal: 'unavailable', retryAfterMs: 2000 })
-    // A server without the directory answers its web shell or a bare 404: never a dial.
+    // A server without the directory answers its web shell or a bare 404: older than the app.
     expect(await resolveLive(ask, with_(answer(404)))).toMatchObject({
       ok: false,
-      refusal: 'unavailable',
+      refusal: 'server-too-old',
     })
     expect(await resolveLive(ask, with_(answer(200)))).toMatchObject({
+      ok: false,
+      refusal: 'server-too-old',
+    })
+    // A directory answer it cannot read is not that: an ordinary backoff.
+    expect(await resolveLive(ask, with_(answer(200, { slot: 'm1' })))).toMatchObject({
       ok: false,
       refusal: 'unavailable',
     })
