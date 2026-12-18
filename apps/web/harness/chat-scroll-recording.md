@@ -231,7 +231,9 @@ the summary line counts it (`96 limits, 0 exceeded, 1 known open, ...`), and the
 fail. Within the limit nothing changes. The limit itself is not raised. Only an entry with a
 filed issue goes in, and it leaves the list when that issue is fixed. Today the list holds the
 WebKit top-edge frame under the scripted fast fling (return-to-tail and up-paging-fast-composer,
-reader movement, and the reader row it loses in return-to-tail: POD-9114).
+reader movement, and the reader row it loses in return-to-tail: POD-9114) and the WebKit
+one-frame tail stray after a tail append (send-while-up and newest-while-up, reader movement:
+POD-9121).
 
 Its 5000-row setups page history in for 20 s (`--preload-ms 20000`), not the 60 s the
 recorded series use: the app reveals about one 160-item page per 1.7 s, so even 60 s loads

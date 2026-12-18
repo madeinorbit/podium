@@ -228,4 +228,18 @@ export const KNOWN_OPEN: KnownOpen[] = [
     issue: 'POD-9114',
     why: 'The same top-edge frame as return-to-tail, under the same scripted fast fling.',
   },
+  {
+    scenario: 'send-while-up',
+    project: 'webkit-iphone',
+    measure: 'unexplainedMaxPx',
+    issue: 'POD-9121',
+    why: 'WebKit one-frame tail stray: after a tail append while following, one frame shows the view 23-46 px off before the touch that scrolls up; about 1 run in 20 on 52ec8a8049.',
+  },
+  {
+    scenario: 'newest-while-up',
+    project: 'webkit-iphone',
+    measure: 'unexplainedMaxPx',
+    issue: 'POD-9121',
+    why: 'The same WebKit tail stray as send-while-up; about 1 run in 20 on 52ec8a8049.',
+  },
 ]
