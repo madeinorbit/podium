@@ -4374,9 +4374,23 @@ export class Replica implements DeviceCollectionReads {
       if (entry?.level !== 'main' || rowAsOf(row) !== entry.seq) continue
       holders.set(key, row)
       const memberOf = index.matching(entity, row.value, this.ruleRows, now)
-      for (const spec of comesWithOf(entity, row.value, memberOf, now)) {
+      const specs = comesWithOf(entity, row.value, memberOf, now)
+      // A comes-with completeness bit is per via. If any companion under a
+      // via changed kind, ask for every companion under that via so the
+      // reload can restore the bit instead of leaving the unchanged half
+      // unconfirmed.
+      const invalidatedVias = new Set(
+        specs.flatMap((spec) => {
+          const of = COLLECTIONS.get(spec.collection)?.of
+          return spec.via !== undefined && of !== undefined && kinds.has(of) ? [spec.via] : []
+        }),
+      )
+      for (const spec of specs) {
         const of = COLLECTIONS.get(spec.collection)?.of
-        if (of !== undefined && kinds.has(of))
+        if (
+          (of !== undefined && kinds.has(of)) ||
+          (spec.via !== undefined && invalidatedVias.has(spec.via))
+        )
           requests.set(instanceKey(spec), { spec, holder: key })
       }
     }

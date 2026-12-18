@@ -615,6 +615,7 @@ function nonHarnessCursorLiteralPositions(file: string, source: string): Readonl
     'apps/mobile/src/lib/conversation-presentation.ts',
     'apps/daemon/src/db/item-positions.ts',
     'apps/server/src/gateway/feed-position.ts',
+    'apps/server/src/store/chat-items.ts',
     'apps/server/src/store/events.ts',
     'apps/server/src/workspace-composition.ts',
     'packages/protocol/src/messages/desktop.ts',
@@ -695,6 +696,10 @@ function nonHarnessCursorLiteralPositions(file: string, source: string): Readonl
       )
     }
     if (file === 'apps/daemon/src/desktop/manager.ts') return ts.isCaseClause(parent)
+    if (file === 'apps/server/src/store/chat-items.ts') {
+      // A transcript item's cursor field (type key), not the harness.
+      return ts.isLiteralTypeNode(parent)
+    }
     if (file === 'apps/server/src/store/events.ts') {
       // A runtime event item's cursor field (JSON path), not the harness.
       return (
