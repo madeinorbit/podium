@@ -192,7 +192,7 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
 
   it('asks the owner for the schema level and checkpoint, and fences both writers', async () => {
     const calls: string[] = []
-    const parent = store(calls, 'parent')
+    const parent = ownerForChild(store(calls, 'parent'), () => calls.push('restart'))
     const remote = machineChildTransferOwner({
       request: (_id, request) =>
         ask(
