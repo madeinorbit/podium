@@ -1032,6 +1032,8 @@ async function traceCell(
         'blink.user_timing',
         'v8.execute',
         'loading',
+        // Sampled JS stacks: with the build's source maps they name the hot functions.
+        'disabled-by-default-v8.cpu_profiler',
       ],
     })
     if (c.flow.startsWith('F1')) {
