@@ -272,12 +272,33 @@ describe('TranscriptList pendingAsk', () => {
     const question = fromState()
     const onAnswer = vi.fn(async () => {})
     render(
-      <TranscriptList items={[question]} transcriptQuestion={question} live onAnswer={onAnswer} />,
+      <TranscriptList
+        items={[question]}
+        transcriptQuestion={question}
+        live
+        onAnswer={onAnswer}
+        answerInteractionId="ask:menu"
+      />,
     )
     fireEvent.click(screen.getByLabelText('Postgres'))
     await waitFor(() =>
-      expect(onAnswer).toHaveBeenCalledWith({ choices: [{ optionIndices: [1] }] }),
+      expect(onAnswer).toHaveBeenCalledWith(
+        expect.objectContaining({ interactionId: 'ask:menu', choices: [{ optionIndices: [1] }] }),
+      ),
     )
+  })
+
+  // An answer without the reported menu's id cannot land (POD-9065): the live
+  // card waits for the report instead of sending one.
+  it('waits for the reported menu before it answers', () => {
+    const question = fromState()
+    const onAnswer = vi.fn(async () => {})
+    render(
+      <TranscriptList items={[question]} transcriptQuestion={question} live onAnswer={onAnswer} />,
+    )
+    expect(screen.getByTestId('ask-awaiting-menu')).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Postgres'))
+    expect(onAnswer).not.toHaveBeenCalled()
   })
   it('reads the published assistant key without copying retained rows at 1x/4x', () => {
     const samples = []
@@ -473,13 +494,16 @@ describe('TranscriptList pendingAsk', () => {
         live
         pendingAsk={fromState()}
         onAnswer={onAnswer}
+        answerInteractionId="ask:menu"
       />,
     )
 
     expect(screen.getByText('Which database?')).toBeTruthy()
     fireEvent.click(screen.getByLabelText('SQLite'))
     await waitFor(() =>
-      expect(onAnswer).toHaveBeenCalledWith({ choices: [{ optionIndices: [2] }] }),
+      expect(onAnswer).toHaveBeenCalledWith(
+        expect.objectContaining({ interactionId: 'ask:menu', choices: [{ optionIndices: [2] }] }),
+      ),
     )
   })
 

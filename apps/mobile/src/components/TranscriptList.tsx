@@ -1413,6 +1413,7 @@ const TranscriptFeedRow = memo(
           <AskQuestionCard
             key={liveQuestion ? answerInteractionId : row.item.id}
             interactionId={liveQuestion ? answerInteractionId : undefined}
+            awaitingMenu={liveQuestion && answerInteractionId === undefined}
             item={row.item}
             live={liveQuestion}
             onAnswer={onAnswer}

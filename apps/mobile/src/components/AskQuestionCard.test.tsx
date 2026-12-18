@@ -19,7 +19,8 @@ vi.mock('expo-haptics', () => ({
   impactAsync: vi.fn(async () => {}),
 }))
 
-const { AskQuestionCard } = await import('./AskQuestionCard')
+const { AskQuestionCard, MENU_WAIT_MS } = await import('./AskQuestionCard')
+const { OpenTerminalContext } = await import('./open-terminal')
 
 const ask = (questions: unknown[]): TranscriptItem =>
   ({
@@ -276,4 +277,84 @@ it('keeps long pinned options readable and retains the custom-answer path', asyn
       choices: [{ freeText: 'Use the small mark', otherIndex: 3 }],
     }),
   )
+})
+
+describe('a menu the driver has not reported yet (POD-9065)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('waits for the menu, then offers the terminal', () => {
+    vi.useFakeTimers()
+    const onAnswer = vi.fn(async () => {})
+    const openTerminal = vi.fn()
+    render(
+      <OpenTerminalContext.Provider value={openTerminal}>
+        <AskQuestionCard item={single} live awaitingMenu onAnswer={onAnswer} />
+      </OpenTerminalContext.Provider>,
+    )
+    expect(screen.getByTestId('ask-awaiting-menu')).toBeTruthy()
+    expect(screen.queryByTestId('ask-terminal-fallback')).toBeNull()
+    fireEvent.click(screen.getByLabelText('SQLite'))
+    expect(onAnswer).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(MENU_WAIT_MS))
+    expect(screen.queryByTestId('ask-awaiting-menu')).toBeNull()
+    fireEvent.click(screen.getByTestId('ask-open-terminal'))
+    expect(openTerminal).toHaveBeenCalledOnce()
+    expect(onAnswer).not.toHaveBeenCalled()
+  })
+
+  it('names the terminal without a button where none can be opened', () => {
+    vi.useFakeTimers()
+    render(<AskQuestionCard item={single} live awaitingMenu onAnswer={async () => {}} />)
+    act(() => vi.advanceTimersByTime(MENU_WAIT_MS))
+    expect(screen.getByTestId('ask-terminal-fallback').textContent).toContain("session's terminal")
+    expect(screen.queryByTestId('ask-open-terminal')).toBeNull()
+  })
+
+  it('answers once the menu is reported', async () => {
+    const onAnswer = vi.fn(async () => {})
+    const view = render(<AskQuestionCard item={single} live awaitingMenu onAnswer={onAnswer} />)
+    view.rerender(
+      <AskQuestionCard item={single} live interactionId="ask:menu" onAnswer={onAnswer} />,
+    )
+    fireEvent.click(screen.getByLabelText('SQLite'))
+    await waitFor(() =>
+      expect(onAnswer).toHaveBeenCalledWith(
+        expect.objectContaining({ interactionId: 'ask:menu', choices: [{ optionIndices: [2] }] }),
+      ),
+    )
+  })
+
+  it('offers the terminal after a send that was not delivered', async () => {
+    const openTerminal = vi.fn()
+    render(
+      <OpenTerminalContext.Provider value={openTerminal}>
+        <AskQuestionCard
+          item={single}
+          live
+          interactionId="ask:menu"
+          onAnswer={async () => {
+            throw new Error('unknown-interaction')
+          }}
+        />
+      </OpenTerminalContext.Provider>,
+    )
+    fireEvent.click(screen.getByLabelText('SQLite'))
+    await screen.findByText('Not delivered. Try again.')
+    expect(screen.getByTestId('ask-open-terminal')).toBeTruthy()
+  })
+
+  it('never holds a Codex async question, which is answered in chat', async () => {
+    const onAnswer = vi.fn(async () => {})
+    render(
+      <AskQuestionCard
+        item={{ ...single, toolName: 'request_user_input_async' } as TranscriptItem}
+        live
+        awaitingMenu
+        onAnswer={onAnswer}
+      />,
+    )
+    expect(screen.queryByTestId('ask-awaiting-menu')).toBeNull()
+    fireEvent.click(screen.getByLabelText('SQLite'))
+    await waitFor(() => expect(onAnswer).toHaveBeenCalled())
+  })
 })
