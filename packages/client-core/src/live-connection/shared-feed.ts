@@ -213,6 +213,7 @@ export class SharedFeedLink implements FeedLink {
   private releaseLock: (() => void) | undefined
   private socket: FeedSocket | undefined
   private retargetOrigin: string | undefined
+  private workspaceId: string | undefined
   private beaconTimer: ReturnType<typeof setInterval> | undefined
   private silenceTimer: ReturnType<typeof setInterval> | undefined
   private askTimer: ReturnType<typeof setTimeout> | undefined
@@ -293,6 +294,12 @@ export class SharedFeedLink implements FeedLink {
   retarget(origin: string): void {
     this.retargetOrigin = origin
     if (this.roleValue === 'leader') this.socket?.retarget(origin)
+  }
+
+  /** The workspace's id, for the feed socket this tab dials when it leads (POD-9105). */
+  workspaceResolved(workspaceId: string): void {
+    this.workspaceId = workspaceId
+    if (this.roleValue === 'leader') this.socket?.workspaceResolved(workspaceId)
   }
 
   dispose(): void {
@@ -423,6 +430,7 @@ export class SharedFeedLink implements FeedLink {
     this.postLink(socket.health())
     // A retarget to the URL it already dials returns without dialling.
     if (this.retargetOrigin !== undefined) socket.retarget(this.retargetOrigin)
+    if (this.workspaceId !== undefined) socket.workspaceResolved(this.workspaceId)
     socket.connect()
     this.beaconTimer = setInterval(() => this.postLink(socket.health()), LEADER_BEACON_MS)
   }

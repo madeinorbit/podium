@@ -37,7 +37,7 @@ export class DesktopStreamWorker {
     private readonly directory: string,
     private readonly base: string,
     private readonly credential: string,
-    private readonly endpoint: () => string,
+    private readonly endpoint: () => string | Promise<string>,
     private readonly disconnected: () => void,
   ) {
     child.once('exit', () => {
@@ -61,7 +61,8 @@ export class DesktopStreamWorker {
     executable: string
     sessionId: string
     env: Record<string, string>
-    endpoint: () => string
+    /** The attach address, asked of the live directory before each connection (POD-9105). */
+    endpoint: () => string | Promise<string>
     disconnected?: () => void
   }): Promise<DesktopStreamWorker> {
     const directory = await mkdtemp(join(tmpdir(), 'podium-video-'))
@@ -176,12 +177,32 @@ export class DesktopStreamWorker {
     })
   }
 
-  connect(ticket: string): void {
+  async connect(ticket: string): Promise<void> {
     if (!this.alive || this.connections.size >= 4)
       throw new Error('Desktop streaming is at capacity.')
     if (this.connections.has(ticket)) throw new Error('Desktop stream is already connected.')
     clearTimeout(this.idle)
-    const remote = new WebSocket(this.endpoint(), {
+    // Held while the address is asked, so the same ticket cannot connect twice meanwhile.
+    let withdrawn = false
+    const withdraw = () => {
+      withdrawn = true
+      this.connections.delete(ticket)
+      this.armIdle()
+    }
+    this.connections.set(ticket, withdraw)
+    let url: string
+    try {
+      url = await this.endpoint()
+    } catch (error) {
+      if (!withdrawn) withdraw()
+      throw error
+    }
+    if (withdrawn) return
+    if (!this.alive) {
+      withdraw()
+      throw new Error('Desktop streaming stopped.')
+    }
+    const remote = new WebSocket(url, {
       headers: { authorization: `Bearer ${ticket}` },
       maxPayload: MAX_BUFFER,
       perMessageDeflate: false,

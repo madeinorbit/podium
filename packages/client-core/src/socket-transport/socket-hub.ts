@@ -39,13 +39,23 @@ import {
   type ServerMessageLenient,
   type SessionOpenUrlMessage,
   type SessionOpenUrlResultMessage,
+  SIGN_IN_ENDED_CLOSE,
   type TerminalInputReceipt,
   type TopicClientMessage,
   type TopicKind,
   type TopicPayload,
   type TopicServerMessage,
   type TurnPreviewMessage,
+  WORKSPACE_DELETED_CLOSE,
+  WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
+import {
+  LIVE_SPREAD_MAX_MS,
+  type LiveAsk,
+  LiveDialPolicy,
+  type LiveResolution,
+  liveDialUrl,
+} from '@podium/runtime/workspace-target'
 import {
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
@@ -152,6 +162,14 @@ export interface SessionCallbacks {
 export interface SocketHubOptions {
   url: string
   makeSocket?: (url: string) => WebSocketLike
+  /**
+   * THE LIVE DIRECTORY (POD-9105, design section 6). When set, the hub asks it before EVERY
+   * dial where the workspace is live, and dials the answer's base with its connect token; `url`
+   * stays the public endpoint it asks about. It keeps no base or token past one dial. The
+   * function carries this client app's own sign-in (cookie or bearer). Absent: the hub dials
+   * `url` itself, as test doubles and the stubbed layout harness do.
+   */
+  resolveLive?: (ask: LiveAsk) => Promise<LiveResolution>
   /** The random source for the redial delay after a 1012 close. */
   random?: () => number
   onError?: (message: string, event?: unknown) => void
@@ -195,6 +213,11 @@ export interface CompanionSocket {
   wake(): void
   suspend(): void
   retarget(origin: string): void
+  /**
+   * The live directory named the workspace by id (POD-9105): `/feed` sends the id from now on,
+   * never a slug.
+   */
+  workspaceResolved?(workspaceId: string): void
   dispose(): void
 }
 
@@ -482,6 +505,19 @@ export class SocketHub {
   private everConnected = false
   private reconnectDelay = RECONNECT_MIN_MS
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  /** The directory ask in flight, by generation; a newer one or a teardown drops its answer. */
+  private resolving: number | undefined
+  private resolveGeneration = 0
+  /** The wait/avoid table of section 6 for this socket. */
+  private readonly livePolicy = new LiveDialPolicy()
+  /** The slot the current socket was dialled to, for `avoid` if it fails before opening. */
+  private liveSlot: string | undefined
+  /** Whether the current socket opened before it ended. */
+  private liveOpened = false
+  /** The slot the next directory ask names as `avoid`; spent by that ask. */
+  private avoidSlot: string | undefined
+  /** The wait the table chose for the next attempt, spent when it is armed. */
+  private liveWait: 'now' | 'spread' | undefined
   /** The jittered delay the pending reconnect timer was armed with, so the close
    *  log and the attempt log report the same number. */
   private pendingRetryMs = RECONNECT_MIN_MS
@@ -616,6 +652,9 @@ export class SocketHub {
     this.companion?.retarget(origin)
     if (endpoint.toString() === this.serverUrl) return
     this.serverUrl = endpoint.toString()
+    // An answer for the old origin is not one for this one.
+    this.resolving = undefined
+    this.avoidSlot = undefined
     if (this.socket !== undefined) {
       this.intentionalClose = true
       this.forceClose({ cause: 'server-relocation' })
@@ -643,12 +682,87 @@ export class SocketHub {
   }
 
   private dial(): void {
-    if (this.socket !== undefined) return
+    if (this.socket !== undefined || this.resolving !== undefined) return
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
     }
+    // The server requires the cap on `/client` in this window (until POD-7769),
+    // before the upgrade as well as in `hello`.
+    const attachUrl = new URL(this.serverUrl)
+    attachUrl.searchParams.append('cap', CAP_SYNC_HTTP_V1)
+    const resolveLive = this.opts.resolveLive
+    if (!resolveLive) {
+      this.open(attachUrl.href, undefined)
+      return
+    }
+    // RESOLVE BEFORE EVERY DIAL (POD-9105 section 6): ask where the workspace is live now.
+    const generation = ++this.resolveGeneration
+    this.resolving = generation
+    const avoid = this.avoidSlot
+    this.avoidSlot = undefined
+    const workspace = attachUrl.searchParams.get('workspace') ?? undefined
+    const asked: Promise<LiveResolution> = (async () =>
+      resolveLive({
+        serverUrl: this.serverUrl,
+        use: 'client',
+        ...(workspace ? { workspace } : {}),
+        ...(avoid ? { avoid } : {}),
+      }))().catch((err: unknown) => ({
+      ok: false as const,
+      refusal: 'unavailable' as const,
+      error: err instanceof Error ? err.message : String(err),
+    }))
+    void asked.then((answer) => {
+      if (this.resolving !== generation) return
+      this.resolving = undefined
+      if (this.disposed || this.socket !== undefined) return
+      if (answer.ok) {
+        this.companion?.workspaceResolved?.(answer.target.workspaceId)
+        this.open(liveDialUrl(attachUrl.href, answer.target), answer.target.slot)
+        return
+      }
+      this.directoryRefused(answer)
+    })
+  }
 
+  /**
+   * The directory gave no address. Its refusals of the workspace or the sign-in end this attempt
+   * as the matching close would, so the observers that word the screen (sign-in watch, workspace
+   * notice) see the same thing; anything else is a lost link with the ordinary backoff.
+   */
+  private directoryRefused(answer: Extract<LiveResolution, { ok: false }>): void {
+    const code =
+      answer.refusal === 'deleted'
+        ? WORKSPACE_DELETED_CLOSE.code
+        : answer.refusal === 'suspended'
+          ? WORKSPACE_SUSPENDED_CLOSE.code
+          : answer.refusal === 'unauthorized'
+            ? SIGN_IN_ENDED_CLOSE.signedOut.code
+            : 1006
+    log.info('live directory gave no address', {
+      refusal: answer.refusal,
+      ...(answer.status === undefined ? {} : { status: answer.status }),
+      ...(answer.error ? { error: answer.error } : {}),
+    })
+    if (answer.retryAfterMs !== undefined)
+      this.retryNotBefore = Math.max(this.retryNotBefore, Date.now() + answer.retryAfterMs)
+    if (!this.everConnected && code === 1006) this.opts.onError?.('WebSocket connection failed')
+    this.liveSlot = undefined
+    this.liveOpened = false
+    this.intentionalClose = false
+    this.onSocketClosed({
+      cause: 'close-event',
+      code,
+      reason: `live_directory_${answer.refusal}`,
+      wasClean: false,
+    })
+  }
+
+  /** Open one socket at `url`; `slot` is the directory's slot for it, when it was asked. */
+  private open(url: string, slot: string | undefined): void {
+    this.liveSlot = slot
+    this.liveOpened = false
     // Capability acknowledgements are scoped to one socket. Clear this before
     // creating the replacement so input cannot leak a prior connection's grant.
     this.inputBinaryTransport = false
@@ -656,11 +770,7 @@ export class SocketHub {
 
     let socket: WebSocketLike
     try {
-      // The server requires the cap on `/client` in this window (until POD-7769),
-      // before the upgrade as well as in `hello`.
-      const attachUrl = new URL(this.serverUrl)
-      attachUrl.searchParams.append('cap', CAP_SYNC_HTTP_V1)
-      socket = this.makeSocket(attachUrl.href)
+      socket = this.makeSocket(url)
     } catch (err) {
       // A constructor throw before first contact is a config problem (bad URL) —
       // surface it; once we have connected successfully, retry like any other drop.
@@ -688,6 +798,7 @@ export class SocketHub {
     socket.onopen = () => {
       if (this.invalidSockets.has(socket)) return
       opened = true
+      this.liveOpened = true
       // BEFORE `everConnected` moves, so the record says whether this was the
       // first connection or a recovery — which is the difference between "the
       // client started" and "the client survived something".
@@ -819,6 +930,7 @@ export class SocketHub {
       if (this.workspaceClose === 'rate-limited')
         this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
       if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
+      if (this.opts.resolveLive) this.planLiveRedial(cause)
     }
     this.notifyConnections()
     if (!this.intentionalClose) this.evaluateHealth(true)
@@ -844,13 +956,39 @@ export class SocketHub {
     }
   }
 
+  /** Section 6's table: the wait before the next resolve, and the slot it avoids. */
+  private planLiveRedial(cause: SocketCloseCause | undefined): void {
+    const plan = this.livePolicy.ended(
+      cause?.cause === 'close-event'
+        ? {
+            opened: this.liveOpened,
+            ...(cause.code ? { code: cause.code } : {}),
+            ...(cause.reason ? { reason: cause.reason } : {}),
+          }
+        : { opened: true },
+      this.liveSlot,
+    )
+    this.avoidSlot = plan.avoid
+    this.liveWait = plan.wait === 'backoff' ? undefined : plan.wait
+    // 4503 `workspace_loading` is the ordinary backoff, not the moved redial.
+    if (plan.wait === 'backoff' && this.workspaceClose === 'redial-now')
+      this.reconnectDelay = Math.max(this.reconnectDelay, RECONNECT_MIN_MS)
+  }
+
   /** Arms the next attempt and returns the delay it will fire after (the
    *  already-pending one when a timer is armed — this is called from every close
    *  path, including a force-close that lands on top of a scheduled retry). */
   private scheduleReconnect(cause?: SocketCloseCause): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
     const base = this.reconnectDelay
-    const jittered = reconnectDelayMs(base, this.retryNotBefore, cause, this.opts.random)
+    const liveWait = this.liveWait
+    this.liveWait = undefined
+    const jittered =
+      liveWait === 'now'
+        ? Math.max(0, this.retryNotBefore - Date.now())
+        : liveWait === 'spread'
+          ? Math.floor((this.opts.random ?? Math.random)() * LIVE_SPREAD_MAX_MS)
+          : reconnectDelayMs(base, this.retryNotBefore, cause, this.opts.random)
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
@@ -881,7 +1019,7 @@ export class SocketHub {
     // First, and whatever this socket's own state: the feed socket may be the
     // one that is down.
     this.companion?.connectNow()
-    if (this.socket !== undefined || this.disposed) return
+    if (this.socket !== undefined || this.resolving !== undefined || this.disposed) return
     if (this.workspaceClose === 'deleted') return
     if (Date.now() < this.retryNotBefore) {
       this.scheduleReconnect()
@@ -970,6 +1108,7 @@ export class SocketHub {
   private markAlive(): void {
     if (!this.sawTraffic) {
       this.sawTraffic = true
+      this.livePolicy.established()
       // THE BACKOFF RESETS HERE, not on TCP open: a server that accepts and then
       // drops — an auth bounce, a half-deployed proxy — would otherwise reset the
       // delay on every cycle and hammer it at 500ms forever. One inbound frame is
@@ -1032,6 +1171,7 @@ export class SocketHub {
   suspend(): void {
     this.companion?.suspend()
     this.intentionalClose = true
+    this.resolving = undefined
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
@@ -1604,6 +1744,7 @@ export class SocketHub {
   dispose(): void {
     this.intentionalClose = true
     this.disposed = true
+    this.resolving = undefined
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined

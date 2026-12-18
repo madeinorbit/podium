@@ -48,6 +48,7 @@ import type { PodiumClientApi } from '@podium/client-core/api'
 import {
   browserWakeSource,
   createFeedRelay,
+  createLiveResolve,
   type FeedBroadcastChannelFactory,
   observeLiveConnection,
   type SignInWatchOptions,
@@ -795,6 +796,16 @@ function LiveProvider({ children }: { children: ReactNode }) {
       }),
     [bearer, config.httpOrigin],
   )
+  // Every `/client` dial asks the live directory first (POD-9105), with this sign-in.
+  const resolveLive = useMemo(
+    () =>
+      createLiveResolve({
+        credentials: mobileAccountCredentials,
+        httpOrigin: config.httpOrigin,
+        bearer: () => bearer,
+      }),
+    [bearer, config.httpOrigin],
+  )
   // AsyncStorage is Promise-only; hydrate the side-cache bridge before the store
   // boots. The migration and SQLite open then run BEFORE the store answers a
   // read and the app does not paint until they resolve — a replica read mid-
@@ -1105,6 +1116,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
       attachRuntime={(runtime) => attachMobilePool(runtime, (cause) => reportError(cause.message))}
       networkEnabled={assembly.networkEnabled}
       makeSocket={makeSocket}
+      resolveLive={resolveLive}
       routerWindow={routerWindow}
       screenFocus={noScreenFocus}
       // Visibility, connectivity and ping cadence, from the platform rather

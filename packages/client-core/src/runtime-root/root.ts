@@ -161,6 +161,8 @@ export interface ClientRuntimeInit<TApi extends PodiumClientApi = PodiumClientAp
   heartbeatIntervalMs?: number
   /** Login carriage supplied by the authenticated platform owner. */
   makeSocket?: SocketHubOptions['makeSocket']
+  /** The live directory, asked before every `/client` dial (POD-9105). */
+  resolveLive?: SocketHubOptions['resolveLive']
   /** Open the local runtime without contacting the configured authority. */
   networkEnabled?: boolean
 }
@@ -359,6 +361,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         ? { heartbeatIntervalMs: init.heartbeatIntervalMs }
         : {}),
       ...(init.makeSocket !== undefined ? { makeSocket: init.makeSocket } : {}),
+      ...(init.resolveLive !== undefined ? { resolveLive: init.resolveLive } : {}),
     })
     const replica = this.replica
     topics = new LiveFeed({

@@ -2253,6 +2253,8 @@ export async function main(
       await updateRunner.recoverBeforeBoot()
       supervisorConnection = createMachineSupervisorConnection({
         serverUrl: machineServerUrl,
+        // Every `/machine` dial asks the server's live directory first (POD-9105).
+        liveDirectory: true,
         stateDir: stateDir(),
         state: supervisorState,
         workspaceId: () => loadConfig().workspaceId ?? supervisorState.workspaceId,

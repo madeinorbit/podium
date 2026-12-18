@@ -198,6 +198,12 @@ export interface FeedSocketOptions {
   onFeedTask?: (timing: FeedTaskTiming) => void
   /** The random source of the redial delay after a 1012 close (tests inject one). */
   random?: () => number
+  /**
+   * The request socket asks the live directory (POD-9105): while `url` names the workspace by a
+   * slug, this socket waits for {@link FeedSocket.workspaceResolved} before its first dial, since
+   * the Sync process takes the id only.
+   */
+  awaitWorkspaceId?: boolean
 }
 
 /**
@@ -250,6 +256,8 @@ export class FeedSocket {
   private healthValue: FeedSocketHealth = { status: 'down', since: Date.now(), everUp: false }
   /** This socket ended on purpose: do not reconnect it (see the hub's twin). */
   private intentionalClose = false
+  /** No dial until the workspace's id is known (see {@link FeedSocketOptions.awaitWorkspaceId}). */
+  private awaitingWorkspaceId: boolean
   /** Disposed, as opposed to suspended: only a suspend is undone by {@link connectNow}. */
   private disposed = false
   private everConnected = false
@@ -266,6 +274,9 @@ export class FeedSocket {
   constructor(opts: FeedSocketOptions) {
     this.opts = opts
     this.serverUrl = opts.url
+    const selected = new URL(opts.url).searchParams.get('workspace')
+    this.awaitingWorkspaceId =
+      opts.awaitWorkspaceId === true && selected !== null && !selected.startsWith('ws_')
     this.makeSocket = opts.makeSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike)
     if (opts.scheduleFeedTask !== undefined) {
       this.ownFeedScheduler = undefined
@@ -317,9 +328,24 @@ export class FeedSocket {
     this.connectNow()
   }
 
+  /**
+   * Name the workspace by its id on every dial from now on (POD-9105, design section 8): the
+   * Sync process takes the id only. A socket that works stays; one that is down dials now.
+   */
+  workspaceResolved(workspaceId: string): void {
+    const endpoint = new URL(this.serverUrl)
+    const selected = endpoint.searchParams.get('workspace')
+    if (selected === null || selected === workspaceId) return
+    endpoint.searchParams.set('workspace', workspaceId)
+    this.serverUrl = endpoint.toString()
+    this.awaitingWorkspaceId = false
+    if (this.socket === undefined && !this.intentionalClose) this.connectNow()
+  }
+
   connect(): void {
     if (this.socket !== undefined) return
     if (this.workspaceClose === 'deleted') return
+    if (this.awaitingWorkspaceId) return
     if (Date.now() < this.retryNotBefore) {
       this.scheduleReconnect()
       return

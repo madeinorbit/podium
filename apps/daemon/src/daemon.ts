@@ -222,6 +222,8 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       return booted
     },
     holdsSettings: true,
+    // Every `/daemon` dial asks the server's live directory first (POD-9105).
+    liveDirectory: true,
     onLinkLost: () => {
       machineReports.linkDown()
       host.linkLost()

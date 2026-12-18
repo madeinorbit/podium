@@ -41,6 +41,8 @@ export function createEngineHub(args: {
   /** Liveness ping cadence, when the platform has an opinion (native: 10 s). */
   heartbeatIntervalMs?: number
   makeSocket?: SocketHubOptions['makeSocket']
+  /** The live directory, asked before every dial (POD-9105). */
+  resolveLive?: SocketHubOptions['resolveLive']
 }): SocketHub {
   const make: CreateHub = args.createHub ?? ((opts) => new SocketHub(opts))
   const heartbeat =
@@ -60,6 +62,7 @@ export function createEngineHub(args: {
       : {}),
     ...(args.companion ? { companion: args.companion } : {}),
     ...(args.makeSocket ? { makeSocket: args.makeSocket } : {}),
+    ...(args.resolveLive ? { resolveLive: args.resolveLive } : {}),
     ...heartbeat,
   })
 }
@@ -76,6 +79,8 @@ export function createEngineFeedSocket(args: {
   onHealth: (health: FeedSocketHealth) => void
   heartbeatIntervalMs?: number
   makeSocket?: SocketHubOptions['makeSocket']
+  /** Wait for the workspace's id from the directory before the first dial (POD-9105). */
+  awaitWorkspaceId?: boolean
 }): FeedSocket {
   return new FeedSocket({
     url: feedSocketUrl(args.wsClientUrl),
@@ -84,6 +89,7 @@ export function createEngineFeedSocket(args: {
     onSkew: (drop) => args.reports.skew(drop),
     onHealth: args.onHealth,
     ...(args.makeSocket ? { makeSocket: args.makeSocket } : {}),
+    ...(args.awaitWorkspaceId ? { awaitWorkspaceId: true } : {}),
     ...(args.heartbeatIntervalMs !== undefined
       ? { heartbeatIntervalMs: args.heartbeatIntervalMs }
       : {}),

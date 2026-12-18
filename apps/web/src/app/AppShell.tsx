@@ -1,5 +1,9 @@
 import { cookieCredentials, watchAccountSwitch } from '@podium/client-core/accounts'
-import { createSocketLogin, observeLiveConnection } from '@podium/client-core/live-connection'
+import {
+  createLiveResolve,
+  createSocketLogin,
+  observeLiveConnection,
+} from '@podium/client-core/live-connection'
 import type { ClientPrincipal } from '@podium/client-core/principal'
 import { useMoveText, useSocketHub } from '@podium/client-core/react'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
@@ -358,6 +362,14 @@ export function AppShell({
       bearer: () => null,
     }),
   )
+  // Every `/client` dial asks the live directory first (POD-9105), with the cookie.
+  const [resolveLive] = useState(() =>
+    createLiveResolve({
+      credentials: cookieCredentials,
+      httpOrigin: config.httpOrigin,
+      bearer: () => null,
+    }),
+  )
   const [appError, setAppError] = useState<string | null>(null)
   // Keep the current value above AppShell's own error/provider branches. The
   // parent owns the same handoff above LoginGate for a whole-shell replacement.
@@ -474,6 +486,7 @@ export function AppShell({
                 feedShare={kernel.assembly.feedShare}
                 createOutboxFn={kernel.assembly.createOutboxFn}
                 makeSocket={makeSocket}
+                resolveLive={resolveLive}
               >
                 <KernelWireSkewObserver httpOrigin={config.httpOrigin} />
                 <ServerFollowObserver />

@@ -54,6 +54,7 @@ import {
 import { loadConfig, resolveConnectBaseUrl, saveConfig, stateDir } from '@podium/runtime/config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from '@podium/runtime/connectivity'
 import { readDaemonHealth, writeDaemonHealth } from '@podium/runtime/daemon-health'
+import { machineLiveProofHeaders } from '@podium/runtime/live-proof'
 import { readMachineState } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { requestParentHelloSignature } from '@podium/runtime/parent-control'
@@ -70,7 +71,17 @@ import {
   type UpdateKeyRotation,
   updateKeyFingerprint,
 } from '@podium/runtime/update-key-trust'
-import { workspaceEndpoint } from '@podium/runtime/workspace-target'
+import {
+  LIVE_SPREAD_MAX_MS,
+  type LiveAsk,
+  type LiveDialEnd,
+  LiveDialPolicy,
+  type LiveResolution,
+  type LiveUse,
+  liveDialUrl,
+  resolveLive,
+  workspaceEndpoint,
+} from '@podium/runtime/workspace-target'
 import WebSocket, { type RawData } from 'ws'
 import { deliveryCaps, settingsCaps } from './build-report'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
@@ -249,11 +260,28 @@ export interface DaemonConnectionDeps {
   readonly restartAfterUpdate?: () => void
   /** This daemon holds settings (POD-7689): it offers `machine.settings.v1`. */
   readonly holdsSettings?: boolean
+  /**
+   * THE LIVE DIRECTORY (POD-9105, design section 6). When set, every `/daemon` dial asks it
+   * first where the workspace is live and dials the answer's base with its connect token; no
+   * base or token outlives one dial. It carries the machine's own proof. Absent: the link dials
+   * the server URL itself, as the test doubles do.
+   */
+  readonly resolveLive?: (ask: LiveAsk) => Promise<LiveResolution>
+  /**
+   * Production: ask the server's own directory with this machine's proof (its key, signed by
+   * the supervisor, or its bearer token). Ignored when `resolveLive` is given.
+   */
+  readonly liveDirectory?: boolean
 }
 
 export interface DaemonConnection {
   readonly state: DaemonConnectionState
   readonly serverUrl: string
+  /**
+   * The address of one other live dial of this machine (the desktop stream's attach,
+   * POD-9105): asked of the directory now, for this one dial only.
+   */
+  liveEndpoint(path: string, use: LiveUse): Promise<string>
   start(): Promise<void>
   retryHandshake(): void
   sendOutput(batch: DaemonPtyOutputBatch): void
@@ -376,6 +404,15 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const runtimeEventSentAtTick = new Map<string, number>()
   let workspaceState: 'suspended' | 'deleted' | undefined
   let reconnectBackoffMs = RECONNECT_MIN_MS
+  /** The directory ask in flight, by ticket; 0 when none. A newer ask or `close` drops it. */
+  let resolving = 0
+  let resolveTicket = 0
+  /** Section 6's table for this link, the slot dialled now, and the slot the next ask avoids. */
+  const livePolicy = new LiveDialPolicy()
+  let liveSlot: string | undefined
+  let avoidSlot: string | undefined
+  /** The wait the table chose for the next attempt; spent by `scheduleReconnect`. */
+  let liveWait: 'now' | 'spread' | undefined
   /** The wait after the last 4431 close; 0 before the first. */
   let rateLimitedBackoffMs = 0
   /** When the current link was established, for {@link RATE_LIMITED_STEADY_MS}. */
@@ -483,6 +520,30 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return { kind: 'machineToken', token: identity.token, machineHint: deps.machineId }
     return null
   }
+  /** The directory this link asks before every dial, if any (POD-9105). */
+  const resolveLiveDial: ((ask: LiveAsk) => Promise<LiveResolution>) | undefined =
+    deps.resolveLive ??
+    (deps.liveDirectory
+      ? (ask) =>
+          resolveLive(ask, {
+            headers: async () => {
+              const selected = credential()
+              if (!selected) throw new Error('daemon has no machine credential; pair it first')
+              return machineLiveProofHeaders({
+                machineId: deps.machineId,
+                credential:
+                  selected.kind === 'machineToken'
+                    ? { kind: 'machineToken', token: selected.token }
+                    : { kind: 'machineKey' },
+                selector: ask.workspace ?? '',
+                sign: (challenge) =>
+                  requestParentHelloSignature(challenge, {
+                    stateDir: options.identityDir ?? stateDir(),
+                  }),
+              })
+            },
+          })
+      : undefined)
   const hellos = new WeakMap<ReturnType<typeof createHandshakeDialer>, PeerHello>()
   const challenged = new WeakSet<ReturnType<typeof createHandshakeDialer>>()
   const firstHello = (dialer: ReturnType<typeof createHandshakeDialer>): PeerHello => {
@@ -734,6 +795,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       reconnectTimer = undefined
     }
     reconnectBackoffMs = RECONNECT_MIN_MS
+    // An answer about the old address is not one about the new.
+    resolving = 0
+    avoidSlot = undefined
     report({ state: 'connecting' })
     connectSocket()
   }
@@ -860,11 +924,23 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     linkUpAt = undefined
     const maxBackoffMs = machineLimit ? MACHINE_LIMIT_RECONNECT_MAX_MS : RECONNECT_MAX_MS
     const jitterWindow = restarting ? SERVICE_RESTART_REDIAL_MAX_MS : RECONNECT_MIN_MS
-    const delay = planned
-      ? Math.floor((deps.random ?? Math.random)() * jitterWindow)
-      : rateLimited
-        ? rateLimitedBackoffMs
-        : Math.min(reconnectBackoffMs, maxBackoffMs)
+    const tableWait = liveWait
+    liveWait = undefined
+    const ordinary = rateLimited ? rateLimitedBackoffMs : Math.min(reconnectBackoffMs, maxBackoffMs)
+    const delay =
+      tableWait === 'now'
+        ? 0
+        : tableWait === 'spread'
+          ? Math.floor((deps.random ?? Math.random)() * LIVE_SPREAD_MAX_MS)
+          : // With the directory, a 4504 past its two at-once redials and a 4503
+            // `workspace_loading` take the ordinary backoff (section 6).
+            planned && !resolveLiveDial
+            ? Math.floor((deps.random ?? Math.random)() * jitterWindow)
+            : planned && !restarting
+              ? Math.min(reconnectBackoffMs, maxBackoffMs)
+              : planned
+                ? Math.floor((deps.random ?? Math.random)() * jitterWindow)
+                : ordinary
     /**
      * THE LINK GOING AWAY, AND COMING BACK (POD-3224, question 13).
      *
@@ -920,7 +996,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       reconnectTimer = undefined
       connectSocket()
     }, delay)
-    reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
+    // An at-once or spread redial of the table leaves the ordinary backoff where it was.
+    if (tableWait === undefined)
+      reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
     if (!planned && !machineLimit && !rateLimited) maybeResolveLocator(delay)
@@ -1050,6 +1128,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     locatorOutageMs = 0
     reconnectBackoffMs = RECONNECT_MIN_MS
     lastSocketError = undefined
+    livePolicy.established()
     log.info('daemon link established', {
       from,
       // The backoff this attempt had grown to. Absent on a first connection —
@@ -1307,10 +1386,61 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
 
   function connectSocket(): void {
     if (closing || workspaceState === 'deleted' || reconnectTimer !== undefined) return
+    if (resolving !== 0 || socket !== undefined) return
     acceptedCaps.clear()
     state = 'connecting'
     report({ state: 'connecting' })
-    const active = openSocket(workspaceEndpoint(activeServerUrl, '/daemon', activeWorkspaceId))
+    const endpoint = workspaceEndpoint(activeServerUrl, '/daemon', activeWorkspaceId)
+    const resolve = resolveLiveDial
+    if (!resolve) {
+      openLink(endpoint, undefined)
+      return
+    }
+    // RESOLVE BEFORE EVERY DIAL (POD-9105 section 6).
+    const ticket = ++resolveTicket
+    resolving = ticket
+    const avoid = avoidSlot
+    avoidSlot = undefined
+    const asked: Promise<LiveResolution> = (async () =>
+      resolve({
+        serverUrl: activeServerUrl,
+        use: 'daemon',
+        ...(activeWorkspaceId ? { workspace: activeWorkspaceId } : {}),
+        ...(avoid ? { avoid } : {}),
+      }))().catch((error: unknown) => ({
+      ok: false as const,
+      refusal: 'unavailable' as const,
+      error: describeSocketError(error),
+    }))
+    void asked.then((answer) => {
+      if (resolving !== ticket) return
+      resolving = 0
+      if (closing || workspaceState === 'deleted' || socket !== undefined) return
+      if (answer.ok) openLink(liveDialUrl(endpoint, answer.target), answer.target.slot)
+      else directoryRefused(answer)
+    })
+  }
+
+  /** The directory gave no address: the workspace's state, or a backoff like a failed dial. */
+  function directoryRefused(answer: Extract<LiveResolution, { ok: false }>): void {
+    liveSlot = undefined
+    lastSocketError = `live directory: ${answer.refusal}${
+      answer.status === undefined ? '' : ` (HTTP ${answer.status})`
+    }${answer.error ? ` ${answer.error}` : ''}`
+    lastCloseReason = undefined
+    if (answer.retryAfterMs !== undefined)
+      reconnectBackoffMs = Math.max(reconnectBackoffMs, answer.retryAfterMs)
+    if (answer.refusal === 'deleted') scheduleReconnect(WORKSPACE_DELETED_CLOSE.code)
+    else if (answer.refusal === 'suspended') scheduleReconnect(WORKSPACE_SUSPENDED_CLOSE.code)
+    else if (workspaceLink.answered(answer.refusal === 'not-found'))
+      scheduleReconnect(WORKSPACE_DELETED_CLOSE.code)
+    else scheduleReconnect()
+  }
+
+  /** Open one `/daemon` socket at `url`; `slot` is the directory's slot for it, when asked. */
+  function openLink(url: string, slot: string | undefined): void {
+    liveSlot = slot
+    const active = openSocket(url)
     const generation = ++socketGeneration
     socket = active
     const isCurrent = (): boolean =>
@@ -1383,15 +1513,21 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     // proof. Node ws and injected SocketLike transports also expose HTTP refusals.
     let refusalCode: number | undefined
     let notFound = false
+    /** The refused upgrade's status and JSON `error`, for section 6's table. */
+    let refusedStatus: number | undefined
+    let refusedError: string | undefined
     if (deps.openSocket || !process.versions.bun) {
       active.on('unexpected-response', (_req, response) => {
         if (!isCurrent()) return
         if (invalidSockets.has(active)) return
+        refusedStatus = response.statusCode
         if (response.statusCode === 426) handleProtocolMismatch(active, 'http-426')
         else if (
           response.statusCode === 403 ||
           response.statusCode === 410 ||
-          response.statusCode === 404
+          response.statusCode === 404 ||
+          response.statusCode === 401 ||
+          response.statusCode === 503
         ) {
           let body = ''
           response.setEncoding('utf8')
@@ -1405,6 +1541,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
             if (!isCurrent()) return
             try {
               const error = JSON.parse(body)?.error
+              if (typeof error === 'string') refusedError = error
               if (response.statusCode === 403 && error === WORKSPACE_SUSPENDED_CLOSE.reason)
                 refusalCode = WORKSPACE_SUSPENDED_CLOSE.code
               if (response.statusCode === 410 && error === WORKSPACE_DELETED_CLOSE.reason)
@@ -1415,6 +1552,10 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
             }
             active.terminate()
           })
+        } else if (resolveLiveDial) {
+          // Any other refusal (a 502 from the front) ends this attempt now, not at the open
+          // deadline: the table resolves again with `avoid`.
+          active.terminate()
         }
       })
     }
@@ -1440,14 +1581,24 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         code !== WORKSPACE_DELETED_CLOSE.code &&
         code !== WORKSPACE_SUSPENDED_CLOSE.code
       ) {
-        const refusal = await probeWorkspaceRefusal(
-          workspaceEndpoint(activeServerUrl, '/daemon', activeWorkspaceId),
-        )
+        const refusal = await probeWorkspaceRefusal(url)
         if (closing || socketGeneration !== generation) return
         notFound = refusal === 'not-found'
         if (refusal === 'deleted') refusalCode = WORKSPACE_DELETED_CLOSE.code
       }
       if (workspaceLink.answered(notFound)) refusalCode = WORKSPACE_DELETED_CLOSE.code
+      if (resolveLiveDial) {
+        const end: LiveDialEnd = {
+          opened,
+          ...(code ? { code } : {}),
+          ...(lastCloseReason ? { reason: lastCloseReason } : {}),
+          ...(refusedStatus === undefined ? {} : { status: refusedStatus }),
+          ...(refusedError ? { error: refusedError } : {}),
+        }
+        const plan = livePolicy.ended(end, liveSlot)
+        avoidSlot = plan.avoid
+        liveWait = plan.wait === 'backoff' ? undefined : plan.wait
+      }
       if (endpointActivationPending) {
         endpointActivationPending = false
         reconnectBackoffMs = RECONNECT_MIN_MS
@@ -1458,11 +1609,39 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     })
   }
 
-  const probeAuthenticatedEndpointOnce = (publicUrl: string, workspaceId?: string): Promise<void> =>
-    new Promise((resolve, reject) => {
-      const candidate = openSocket(
-        workspaceEndpoint(wssFrom(publicUrl), '/daemon', workspaceId ?? activeWorkspaceId),
+  /** The address of one live dial to `serverUrl`: through the directory when there is one. */
+  const liveUrlAt = async (
+    serverUrl: string,
+    path: string,
+    use: LiveUse,
+    workspaceId?: string,
+  ): Promise<string> => {
+    const endpoint = workspaceEndpoint(serverUrl, path, workspaceId)
+    if (!resolveLiveDial) return endpoint
+    const answer = await resolveLiveDial({
+      serverUrl,
+      use,
+      ...(workspaceId ? { workspace: workspaceId } : {}),
+    })
+    if (!answer.ok)
+      throw new Error(
+        `live directory of ${new URL(serverUrl).origin}: ${answer.refusal}${answer.error ? ` (${answer.error})` : ''}`,
       )
+    return liveDialUrl(endpoint, answer.target)
+  }
+
+  const probeAuthenticatedEndpointOnce = async (
+    publicUrl: string,
+    workspaceId?: string,
+  ): Promise<void> => {
+    const url = await liveUrlAt(
+      wssFrom(publicUrl),
+      '/daemon',
+      'daemon',
+      workspaceId ?? activeWorkspaceId,
+    )
+    return new Promise((resolve, reject) => {
+      const candidate = openSocket(url)
       let settled = false
       let dialer: ReturnType<typeof createHandshakeDialer> | undefined
       const timer = setTimeout(
@@ -1531,6 +1710,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         if (!settled) finish(new Error('promoted server closed the authentication probe'))
       })
     })
+  }
 
   const probeAuthenticatedEndpoint = async (
     publicUrl: string,
@@ -1556,6 +1736,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     get serverUrl() {
       return activeServerUrl
+    },
+    liveEndpoint(path, use) {
+      return liveUrlAt(activeServerUrl, path, use, activeWorkspaceId)
     },
     start() {
       if (!started) {
@@ -1748,6 +1931,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (active) active.close()
       else {
         endpointActivationPending = false
+        resolving = 0
+        avoidSlot = undefined
         connectSocket()
       }
     },

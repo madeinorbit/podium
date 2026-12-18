@@ -1,3 +1,4 @@
+import { type LiveAsk, type LiveResolution, resolveLive } from '@podium/runtime/workspace-target'
 import type { AccountCredentials } from '../accounts/storage'
 import type { SocketHubOptions, WebSocketLike } from '../socket-transport'
 
@@ -14,6 +15,14 @@ export type SocketConstructor = new (
 /** The client app's two socket endpoints (POD-7768): requests and saved data. */
 const LOGIN_SOCKET_PATHS: ReadonlySet<string> = new Set(['/client', '/feed'])
 
+/**
+ * The request socket at a live base (POD-9105): `<base>/client`, where the base is opaque and
+ * may carry a path (`/live/<slot>`). Still this authority's own endpoint, so it takes the bearer.
+ */
+function isLoginSocketPath(pathname: string): boolean {
+  return LOGIN_SOCKET_PATHS.has(pathname) || pathname.endsWith('/client')
+}
+
 /** A bearer belongs to one HTTP authority's /client and /feed endpoints, including
  * scheme. Keep this check shared with the transitional native constructor decorator. */
 export function socketLoginOptions(
@@ -29,7 +38,7 @@ export function socketLoginOptions(
     const origin = new URL(httpOrigin)
     matches =
       socket.protocol === (origin.protocol === 'https:' ? 'wss:' : 'ws:') &&
-      LOGIN_SOCKET_PATHS.has(socket.pathname) &&
+      isLoginSocketPath(socket.pathname) &&
       socket.hostname === origin.hostname &&
       socket.port === origin.port
   } catch {
@@ -53,5 +62,33 @@ export function createSocketLogin(options: {
     const Socket = options.Socket ?? (globalThis.WebSocket as unknown as SocketConstructor)
     if (options.credentials.delivery === 'browser') return new Socket(url)
     return new Socket(url, undefined, socketLoginOptions(url, options.httpOrigin, options.bearer()))
+  }
+}
+
+/**
+ * THE LIVE DIRECTORY WITH THIS CLIENT APP'S SIGN-IN (POD-9105). The directory is a member route
+ * on the public origin: a browser sends its cookie, a native app its bearer, exactly as its
+ * other requests do. Asked before every `/client` dial; nothing it answers is kept.
+ */
+export function createLiveResolve(options: {
+  credentials: AccountCredentials
+  httpOrigin: string
+  bearer: () => string | null
+  fetch?: (url: string, init: RequestInit) => Promise<Response>
+}): NonNullable<SocketHubOptions['resolveLive']> {
+  return (ask: LiveAsk): Promise<LiveResolution> => {
+    const browser = options.credentials.delivery === 'browser'
+    const bearer = browser ? null : options.bearer()
+    let sameOrigin = false
+    try {
+      sameOrigin = new URL(ask.serverUrl).host === new URL(options.httpOrigin).host
+    } catch {
+      /* An unreadable address never receives a credential. */
+    }
+    return resolveLive(ask, {
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      init: { credentials: browser ? 'include' : 'omit' },
+      headers: () => (bearer && sameOrigin ? { Authorization: `Bearer ${bearer}` } : {}),
+    })
   }
 }

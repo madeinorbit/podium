@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest'
+import {
+  CONNECT_TOKEN_INVALID,
+  LiveDialPolicy,
+  type LiveTarget,
+  liveDialUrl,
+  liveWhereUrl,
+  parseLiveTarget,
+  resolveLive,
+  WORKSPACE_HOLDER_UNREACHABLE,
+} from './workspace-target'
+
+const TARGET: LiveTarget = {
+  workspaceId: 'ws_1',
+  slot: 'm2',
+  base: 'https://podium.example/live/m2',
+  token: 'tok',
+  expiresInMs: 60_000,
+}
+
+const answer = (status: number, body?: unknown, headers: Record<string, string> = {}) =>
+  new Response(body === undefined ? 'not json' : JSON.stringify(body), { status, headers })
+
+describe('the directory request', () => {
+  it('asks the public origin, whatever scheme the caller holds', () => {
+    expect(
+      liveWhereUrl({
+        serverUrl: 'wss://podium.example/client?v=9',
+        use: 'client',
+        workspace: 'acme',
+      }),
+    ).toBe('https://podium.example/live/where?workspace=acme&use=client')
+    expect(
+      liveWhereUrl({
+        serverUrl: 'ws://127.0.0.1:7777',
+        use: 'daemon',
+        avoid: 'm1',
+        workspace: 'ws_1',
+      }),
+    ).toBe('http://127.0.0.1:7777/live/where?workspace=ws_1&use=daemon&avoid=m1')
+  })
+
+  it('omits the workspace on a self-hosted server that names its one workspace', () => {
+    expect(liveWhereUrl({ serverUrl: 'http://box:7777', use: 'machine' })).toBe(
+      'http://box:7777/live/where?use=machine',
+    )
+  })
+
+  it('reads only a whole answer', () => {
+    expect(parseLiveTarget(TARGET)).toEqual(TARGET)
+    expect(parseLiveTarget({ ...TARGET, token: '' })).toBeUndefined()
+    expect(parseLiveTarget({ ...TARGET, base: 'ftp://x' })).toBeUndefined()
+    expect(parseLiveTarget({ ...TARGET, expiresInMs: '60' })).toBeUndefined()
+    expect(parseLiveTarget('nope')).toBeUndefined()
+  })
+
+  it('sorts the answers a caller acts on', async () => {
+    const ask = { serverUrl: 'https://podium.example', use: 'client' as const, workspace: 'acme' }
+    const with_ = (response: Response | Error) => ({
+      fetch: async () => {
+        if (response instanceof Error) throw response
+        return response
+      },
+    })
+    expect(await resolveLive(ask, with_(answer(200, TARGET)))).toEqual({ ok: true, target: TARGET })
+    expect(
+      await resolveLive(ask, with_(answer(404, { error: 'workspace_not_found' }))),
+    ).toMatchObject({ ok: false, refusal: 'not-found' })
+    expect(
+      await resolveLive(ask, with_(answer(410, { error: 'workspace_deleted' }))),
+    ).toMatchObject({
+      ok: false,
+      refusal: 'deleted',
+    })
+    expect(
+      await resolveLive(
+        ask,
+        with_(answer(403, { error: 'workspace_suspended', reason: 'billing' })),
+      ),
+    ).toMatchObject({ ok: false, refusal: 'suspended', body: { reason: 'billing' } })
+    expect(await resolveLive(ask, with_(answer(401, { error: 'unauthorized' })))).toMatchObject({
+      ok: false,
+      refusal: 'unauthorized',
+    })
+    expect(
+      await resolveLive(ask, with_(answer(503, { error: 'unavailable' }, { 'retry-after': '2' }))),
+    ).toMatchObject({ ok: false, refusal: 'unavailable', retryAfterMs: 2000 })
+    // A server without the directory answers its web shell or a bare 404: never a dial.
+    expect(await resolveLive(ask, with_(answer(404)))).toMatchObject({
+      ok: false,
+      refusal: 'unavailable',
+    })
+    expect(await resolveLive(ask, with_(answer(200)))).toMatchObject({
+      ok: false,
+      refusal: 'unavailable',
+    })
+    expect(await resolveLive(ask, with_(new Error('ECONNREFUSED')))).toMatchObject({
+      ok: false,
+      refusal: 'unavailable',
+      error: 'ECONNREFUSED',
+    })
+  })
+
+  it('carries the caller credential headers', async () => {
+    let seen: Headers | undefined
+    await resolveLive(
+      { serverUrl: 'https://podium.example', use: 'daemon', workspace: 'ws_1' },
+      {
+        headers: async () => ({ 'podium-machine-proof': 'p' }),
+        fetch: async (_url, init) => {
+          seen = new Headers(init.headers)
+          return answer(200, TARGET)
+        },
+      },
+    )
+    expect(seen?.get('podium-machine-proof')).toBe('p')
+  })
+})
+
+describe('the dial address', () => {
+  it('appends the live path and today query to the opaque base, with the id and the token', () => {
+    expect(
+      liveDialUrl('wss://podium.example/client?v=9&vmin=8&workspace=acme&member=u1&cap=x', TARGET),
+    ).toBe('wss://podium.example/live/m2/client?v=9&vmin=8&workspace=ws_1&member=u1&cap=x&t=tok')
+  })
+
+  it('maps http to ws for a self-hosted base with no slot segment', () => {
+    expect(
+      liveDialUrl('ws://box:7777/daemon', { ...TARGET, base: 'http://box:7777', slot: 'local' }),
+    ).toBe('ws://box:7777/daemon?workspace=ws_1&t=tok')
+  })
+})
+
+describe('the wait and avoid table (section 6)', () => {
+  it('4504 redials at once twice in a row, then backs off; never avoids', () => {
+    const policy = new LiveDialPolicy()
+    const held = { opened: true, code: 4504 }
+    expect(policy.ended(held, 'm1')).toEqual({ wait: 'now' })
+    expect(policy.ended(held, 'm1')).toEqual({ wait: 'now' })
+    expect(policy.ended(held, 'm1')).toEqual({ wait: 'backoff' })
+    policy.established()
+    expect(policy.ended(held, 'm1')).toEqual({ wait: 'now' })
+  })
+
+  it('4503 workspace_moved and 1012 spread; workspace_loading backs off', () => {
+    const policy = new LiveDialPolicy()
+    expect(policy.ended({ opened: true, code: 4503, reason: 'workspace_moved' }, 'm1')).toEqual({
+      wait: 'spread',
+    })
+    expect(policy.ended({ opened: true, code: 1012 }, 'm1')).toEqual({ wait: 'spread' })
+    expect(policy.ended({ opened: true, code: 4503, reason: 'workspace_loading' }, 'm1')).toEqual({
+      wait: 'backoff',
+    })
+    expect(policy.ended({ opened: false, status: 503, error: 'workspace_loading' }, 'm1')).toEqual({
+      wait: 'backoff',
+    })
+  })
+
+  it('a dial that failed before its socket opened avoids the slot just tried', () => {
+    const policy = new LiveDialPolicy()
+    for (const end of [
+      { opened: false },
+      { opened: false, code: 1006 },
+      { opened: false, status: 502 },
+      { opened: false, status: 503 },
+      { opened: false, status: 503, error: 'server_at_capacity' },
+      { opened: false, status: 503, error: WORKSPACE_HOLDER_UNREACHABLE },
+    ])
+      expect(policy.ended(end, 'm1')).toEqual({ wait: 'backoff', avoid: 'm1' })
+  })
+
+  it('a bad token redials at once once, then backs off, without avoid', () => {
+    const policy = new LiveDialPolicy()
+    const bad = { opened: false, status: 401, error: CONNECT_TOKEN_INVALID }
+    expect(policy.ended(bad, 'm1')).toEqual({ wait: 'now' })
+    expect(policy.ended(bad, 'm1')).toEqual({ wait: 'backoff' })
+    policy.established()
+    expect(policy.ended(bad, 'm1')).toEqual({ wait: 'now' })
+  })
+
+  it('member and limit closes keep their own handling, without avoid', () => {
+    const policy = new LiveDialPolicy()
+    for (const code of [4401, 4403, 4429, 4430, 4431, 4451, 4410])
+      expect(policy.ended({ opened: true, code }, 'm1')).toEqual({ wait: 'backoff' })
+    // A link lost after it opened says nothing against its slot.
+    expect(policy.ended({ opened: true, code: 1006 }, 'm1')).toEqual({ wait: 'backoff' })
+    for (const status of [403, 404, 410, 426])
+      expect(policy.ended({ opened: false, status }, 'm1')).toEqual({ wait: 'backoff' })
+  })
+})

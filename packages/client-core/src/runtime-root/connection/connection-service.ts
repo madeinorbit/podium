@@ -80,6 +80,8 @@ export interface ConnectionServiceOptions {
   readonly heartbeatIntervalMs?: number
   /** Login carriage supplied by the authenticated platform owner. */
   readonly makeSocket?: SocketHubOptions['makeSocket']
+  /** The live directory, asked before every `/client` dial (POD-9105). */
+  readonly resolveLive?: SocketHubOptions['resolveLive']
 }
 
 /** How long the feed socket may be down, with the hub up, before the state says so.
@@ -141,6 +143,7 @@ export class ConnectionService {
       onFatalError: (m) => options.onFatalError(m),
       createHub: options.createHub,
       makeSocket: options.makeSocket,
+      ...(options.resolveLive ? { resolveLive: options.resolveLive } : {}),
       feed: options.feed,
       ...(options.feed !== undefined
         ? { companion: (reports) => this.buildFeedSocket(reports) }
@@ -167,6 +170,8 @@ export class ConnectionService {
         reports,
         onHealth,
         ...(this.options.makeSocket ? { makeSocket: this.options.makeSocket } : {}),
+        // The id comes from the request socket's directory answer (POD-9105).
+        ...(this.options.resolveLive ? { awaitWorkspaceId: true } : {}),
         ...(this.options.heartbeatIntervalMs !== undefined
           ? { heartbeatIntervalMs: this.options.heartbeatIntervalMs }
           : {}),

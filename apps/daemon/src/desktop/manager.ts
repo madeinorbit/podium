@@ -84,7 +84,7 @@ export interface DesktopManagerDeps {
   /** The clock revisions follow (tests pin it). */
   readonly now?: () => number
   /** The daemon's own current server, never a URL supplied by a viewer. */
-  readonly streamEndpoint?: () => string
+  readonly streamEndpoint?: () => string | Promise<string>
   /** The people's desktop homes (POD-7732); tests stand in their own. */
   readonly homes?: DesktopHomes
   /** The daemon's state folder, for the default homes. */
@@ -331,7 +331,7 @@ export class DesktopManager {
       case 'stream-http':
         return done({ stream: await (await this.streaming(sessionId)).http(action.path) })
       case 'stream-connect':
-        ;(await this.streaming(sessionId)).connect(action.ticket)
+        await (await this.streaming(sessionId)).connect(action.ticket)
         return done()
       case 'stream-disconnect':
         this.entries.get(sessionId)?.stream?.disconnect(action.ticket)

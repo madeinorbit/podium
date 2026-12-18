@@ -58,6 +58,11 @@ export function createDaemonHostConfig(input: {
   return {
     options,
     serverUrl: () => connection()?.serverUrl ?? options.serverUrl,
+    liveEndpoint: async (path, use) => {
+      const link = connection()
+      if (!link) throw new Error('daemon connection is unavailable')
+      return link.liveEndpoint(path, use)
+    },
     instance,
     build,
     installDir,

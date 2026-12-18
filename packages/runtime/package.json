@@ -24,6 +24,7 @@
     "./crash-store": "./src/crash-store.ts",
     "./join": "./src/join.ts",
     "./workspace-target": "./src/workspace-target.ts",
+    "./live-proof": "./src/live-proof.ts",
     "./chat-pack": "./src/chat-pack.ts",
     "./setup": "./src/setup.ts",
     "./tunnel-health": "./src/tunnel-health.ts",

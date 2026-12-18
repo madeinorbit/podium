@@ -434,6 +434,8 @@ export async function createDaemonHostRuntime(args: {
   installDir: string | undefined
   send: (message: DaemonMessage) => void
   serverUrl?: () => string
+  /** The address of one live dial, asked of the server's live directory (POD-9105). */
+  liveEndpoint?: (path: string, use: 'desktop-stream') => Promise<string>
   endpointHandoff: Pick<
     DaemonContext,
     | 'probeServerTransferCandidate'
@@ -1442,6 +1444,7 @@ export async function createDaemonHostRuntime(args: {
     // Each person's desktop home lives here (POD-7732): `<stateDir>/desktop/<person>/`.
     stateDir: stateDir(),
     streamEndpoint: () => {
+      if (args.liveEndpoint) return args.liveEndpoint('/desktop-stream/attach', 'desktop-stream')
       const endpoint = new URL('/desktop-stream/attach', args.serverUrl?.() ?? opts.serverUrl)
       endpoint.protocol =
         endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:'

@@ -11,11 +11,14 @@ import {
 } from '@podium/model'
 import {
   createHandshakeDialer,
+  MACHINE_PROOF_HEADER,
   MachineChallenge,
   MachineSupervisorControlMessage,
   type MachineSupervisorMessage,
   machineHelloTranscript,
+  machineKeyProofHeader,
   machineRotationTranscript,
+  machineTokenProofHeader,
   type PeerBuild,
   type PeerCredential,
   type PeerHello,
@@ -29,6 +32,7 @@ import {
 import { type PodiumConfig, PodiumMode, stateDir } from './config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from './connectivity'
 import { fsyncPath } from './fsync'
+import { liveWhereChallenge } from './live-proof'
 import { loadMachineState, readMachineState, updateMachineState } from './local-machine'
 import {
   acknowledgeMachineCredentialRotation,
@@ -41,7 +45,15 @@ import {
 import type { MachineUpdateAuthority } from './machine-update'
 import type { SetupEnrollmentRequest } from './setup-enrollment'
 import { acceptsUpdateKeyRotation, type UpdateKeyRotation } from './update-key-trust'
-import { workspaceEndpoint } from './workspace-target'
+import {
+  LIVE_SPREAD_MAX_MS,
+  type LiveAsk,
+  LiveDialPolicy,
+  type LiveResolution,
+  liveDialUrl,
+  resolveLive,
+  workspaceEndpoint,
+} from './workspace-target'
 
 const log = createLogger('runtime:machine-supervisor')
 const STATE_FILE = 'machine.json'
@@ -512,6 +524,14 @@ export interface MachineSupervisorConnectionDeps {
   ): void
   onConnected?(): void
   onPaired?(): void
+  /**
+   * THE LIVE DIRECTORY (POD-9105): every `/machine` dial asks the server's directory first and
+   * dials the answer's base with its connect token. `true` asks it with this machine's own proof;
+   * a function stands in for it (tests). Absent: dial the server URL itself.
+   */
+  liveDirectory?:
+    | boolean
+    | ((ask: LiveAsk, proof: Record<string, string>) => Promise<LiveResolution>)
 }
 
 export interface MachineSupervisorConnection {
@@ -533,6 +553,15 @@ export function createMachineSupervisorConnection(
   let socket: WebSocket | undefined
   let closed = false
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  /** The directory ask in flight, by ticket; 0 when none (POD-9105). */
+  let resolving = 0
+  let resolveTicket = 0
+  /** Section 6's table, the slot dialled now, whether it opened, and the slot to avoid next. */
+  const livePolicy = new LiveDialPolicy()
+  let liveSlot: string | undefined
+  let liveOpened = false
+  let avoidSlot: string | undefined
+  let liveWait: 'now' | 'spread' | undefined
   let workspaceState: 'suspended' | 'deleted' | undefined
   let backoffMs = RECONNECT_MIN_MS
   let connected = false
@@ -753,8 +782,16 @@ export function createMachineSupervisorConnection(
 
   const scheduleReconnect = (): void => {
     if (closed || reconnectTimer) return
-    const delay = workspaceState ? WORKSPACE_LINK_RETRY_MS : backoffMs
-    backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS)
+    const tableWait = liveWait
+    liveWait = undefined
+    const delay = workspaceState
+      ? WORKSPACE_LINK_RETRY_MS
+      : tableWait === 'now'
+        ? 0
+        : tableWait === 'spread'
+          ? Math.floor(Math.random() * LIVE_SPREAD_MAX_MS)
+          : backoffMs
+    if (tableWait === undefined) backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
       connect()
@@ -764,14 +801,17 @@ export function createMachineSupervisorConnection(
 
   const connect = (): void => {
     if (closed || socket || reconnectTimer || workspaceState === 'deleted') return
+    if (resolving !== 0) return
     let dialer: ReturnType<typeof createHandshakeDialer>
     let hello: PeerHello | undefined
     let challengeAnswered = false
     let proofPublicKey: string | undefined
+    let selected: PeerCredential
     try {
+      selected = credential()
       dialer = createHandshakeDialer({
         peerRole: 'machine',
-        credential: credential(),
+        credential: selected,
         caps: [...deps.deliveryCaps, ...(deps.onSpaceCheck ? [UPDATE_SPACE_CAPABILITY] : [])],
         build: deps.build,
         claims: {
@@ -803,241 +843,324 @@ export function createMachineSupervisorConnection(
     activeServerUrl = resolveServerUrl()
     activeWorkspaceId = resolveWorkspaceId()
     const grantServerUrl = activeServerUrl
-    const active = new WebSocket(workspaceEndpoint(activeServerUrl, '/machine', activeWorkspaceId))
-    socket = active
-    active.addEventListener('open', () => {
-      if (socket === active) {
-        hello = dialer.hello()
-        active.send(JSON.stringify(hello))
-      }
-    })
-    active.addEventListener('message', (event) => {
-      if (socket !== active) return
-      let decoded: unknown
-      try {
-        decoded = JSON.parse(String(event.data))
-      } catch {
-        decoded = null
-      }
-      const challenge = MachineChallenge.safeParse(decoded)
-      if (challenge.success) {
-        if (
-          connected ||
-          challengeAnswered ||
-          hello?.credential.kind !== 'machineKey' ||
-          challenge.data.machineId !== deps.state.machineId
-        ) {
-          active.close()
-          return
+    const endpoint = workspaceEndpoint(activeServerUrl, '/machine', activeWorkspaceId)
+    /** Open the one socket of this attempt at `url`; `slot` is the directory's, when asked. */
+    const open = (url: string, slot: string | undefined): void => {
+      liveSlot = slot
+      liveOpened = false
+      const active = new WebSocket(url)
+      socket = active
+      active.addEventListener('open', () => {
+        if (socket === active) {
+          liveOpened = true
+          hello = dialer.hello()
+          active.send(JSON.stringify(hello))
         }
-        const key = readMachineCredential(deps.stateDir)
-        if (!key) {
-          active.close()
-          return
-        }
-        challengeAnswered = true
-        const { nonce, installationId, connectionId } = challenge.data
-        const signingKey = key.pendingRotation ?? key
-        const newPublicKey = machinePublicKeyWire(signingKey)
-        proofPublicKey = newPublicKey
-        const transcript = machineRotationTranscript(challenge.data, newPublicKey, newPublicKey)
-        const rotation = key.pendingRotation
-          ? {
-              newKeyId: newPublicKey,
-              newPublicKey,
-              newSignature: signWithMachine(signingKey, transcript),
-              previous: deps.state.token
-                ? { kind: 'bearer-hash' as const, token: deps.state.token }
-                : {
-                    kind: 'ed25519' as const,
-                    publicKey: machinePublicKeyWire(key),
-                    signature: signWithMachine(key, transcript),
-                  },
-            }
-          : undefined
-        active.send(
-          JSON.stringify({
-            ...hello,
-            credential: {
-              ...hello.credential,
-              ...(rotation ? { rotation } : {}),
-              proof: {
-                nonce,
-                installationId,
-                connectionId,
-                signature: signWithMachine(signingKey, machineHelloTranscript(challenge.data)),
-              },
-            },
-          }),
-        )
-        return
-      }
-      const step = dialer.receive(String(event.data))
-      if (step.action === 'established') {
-        // A legacy server may omit the receipt on signed hello. Its accepted
-        // challenge attests exactly the key we signed with, never an arbitrary
-        // disk key and never a token hello. Rotation still needs its explicit ACK.
-        const acceptedPublicKey =
-          hello?.credential.kind === 'machineKey' && challengeAnswered
-            ? (step.enrolledPublicKey ?? proofPublicKey)
-            : hello?.credential.kind === 'pairCode'
-              ? step.enrolledPublicKey
-              : undefined
-        if (
-          hello?.credential.kind === 'machineKey' &&
-          step.enrolledPublicKey !== undefined &&
-          step.enrolledPublicKey !== proofPublicKey
-        ) {
-          active.close()
-          return
-        }
-        const pending = readMachineCredential(deps.stateDir)?.pendingRotation
-        if (pending && step.enrolledPublicKey !== machinePublicKeyWire(pending)) {
-          active.close()
-          return
-        }
-        if (
-          !persistHandshake(
-            step.issuedToken,
-            step.updatePubkey,
-            step.updateKeyRotations,
-            acceptedPublicKey,
-            hello?.credential.kind === 'pairCode' ||
-              (!!acceptedPublicKey &&
-                !!deps.pairCode &&
-                (!deps.state.enrolledPublicKey ||
-                  missingRegistrationReceipt ||
-                  deps.state.registration?.pendingPairCode === deps.pairCode)),
-          )
-        ) {
-          active.close()
-          return
-        }
-        usePairCode = false
-        if (workspaceState) log.info('Workspace connection restored.')
-        workspaceState = undefined
-        connected = true
-        reportConnectivity({ state: 'connected', lastHelloOkAt: new Date().toISOString() })
-        settleFirst(true)
-        backoffMs = RECONNECT_MIN_MS
-        sendReport()
-        deps.onConnected?.()
-        return
-      }
-      if (step.action === 'deliver') {
+      })
+      active.addEventListener('message', (event) => {
+        if (socket !== active) return
+        let decoded: unknown
         try {
-          const message = MachineSupervisorControlMessage.parse(JSON.parse(step.raw))
-          if (message.type === 'updateSpaceCheck') {
-            // Do not await a preview on the machine control dispatch. A grant
-            // arriving next must retain its existing execution path and timing.
-            if (resolveServerUrl() !== grantServerUrl) return
-            const reply = (estimate: UpdateSpaceEstimate): void => {
-              try {
-                if (socket !== active || !connected || resolveServerUrl() !== grantServerUrl) return
-                active.send(
-                  JSON.stringify({
-                    ...estimate,
-                    type: 'updateSpaceResult',
-                    requestId: message.requestId,
-                    targetFingerprint: message.targetFingerprint,
-                  }),
-                )
-              } catch {
-                // A preview disappearing with its socket needs no recovery.
-              }
-            }
-            const checkSpace = deps.onSpaceCheck
-            if (!checkSpace || spaceCheckInFlight) {
-              reply(unknownUpdateSpace('Space preview is unavailable or busy.'))
-            } else {
-              spaceCheckInFlight = true
-              void Promise.resolve()
-                .then(() => checkSpace(message))
-                .then(reply, () => reply(unknownUpdateSpace('Space could not be verified.')))
-                .finally(() => {
-                  spaceCheckInFlight = false
-                })
-            }
-          } else if (message.type === 'serviceAssignment') {
-            if (deps.acceptAssignment?.(message.assignment) === false) return
-            deps.state.assignment = message.assignment
-            saveSupervisorState(deps.stateDir, deps.state)
-            deps.onAssignment?.(message.assignment)
-            sendReport()
-          } else {
-            const isCurrent = () =>
-              socket === active && connected && resolveServerUrl() === grantServerUrl
-            if (!isCurrent()) return
-            deps.onGrant(message, { kind: 'coordinator', serverUrl: grantServerUrl, isCurrent })
-          }
-        } catch (error) {
-          log.warn('dropped malformed machine control frame', { err: error })
+          decoded = JSON.parse(String(event.data))
+        } catch {
+          decoded = null
         }
-        return
-      }
-      if (step.action === 'rejected' || step.action === 'protocol-error') {
-        const authFailed = step.action === 'rejected' && step.reply.reason === 'auth-failed'
-        if (
-          authFailed &&
-          hello?.credential.kind !== 'pairCode' &&
-          deps.pairCode &&
-          !usePairCode &&
-          !failedRecoveryAttempt
-        ) {
-          // Existing credentials get the first attempt, including lost-ACK keys.
-          // Only the captured one-use authority may follow their refusal.
-          usePairCode = true
-          socket = undefined
-          active.close()
-          connect()
+        const challenge = MachineChallenge.safeParse(decoded)
+        if (challenge.success) {
+          if (
+            connected ||
+            challengeAnswered ||
+            hello?.credential.kind !== 'machineKey' ||
+            challenge.data.machineId !== deps.state.machineId
+          ) {
+            active.close()
+            return
+          }
+          const key = readMachineCredential(deps.stateDir)
+          if (!key) {
+            active.close()
+            return
+          }
+          challengeAnswered = true
+          const { nonce, installationId, connectionId } = challenge.data
+          const signingKey = key.pendingRotation ?? key
+          const newPublicKey = machinePublicKeyWire(signingKey)
+          proofPublicKey = newPublicKey
+          const transcript = machineRotationTranscript(challenge.data, newPublicKey, newPublicKey)
+          const rotation = key.pendingRotation
+            ? {
+                newKeyId: newPublicKey,
+                newPublicKey,
+                newSignature: signWithMachine(signingKey, transcript),
+                previous: deps.state.token
+                  ? { kind: 'bearer-hash' as const, token: deps.state.token }
+                  : {
+                      kind: 'ed25519' as const,
+                      publicKey: machinePublicKeyWire(key),
+                      signature: signWithMachine(key, transcript),
+                    },
+              }
+            : undefined
+          active.send(
+            JSON.stringify({
+              ...hello,
+              credential: {
+                ...hello.credential,
+                ...(rotation ? { rotation } : {}),
+                proof: {
+                  nonce,
+                  installationId,
+                  connectionId,
+                  signature: signWithMachine(signingKey, machineHelloTranscript(challenge.data)),
+                },
+              },
+            }),
+          )
           return
         }
-        let recovery: NonNullable<SupervisorState['registration']>['recovery']
-        if (authFailed) {
-          try {
-            // This is only a validated request to the authenticated page. The
-            // failed pending code remains fenced above, while a new verified
-            // administrator sign-in can ask the server for fresh authority.
-            recovery = recoveryRequest()
-          } catch {
-            /* bounded local identity error */
+        const step = dialer.receive(String(event.data))
+        if (step.action === 'established') {
+          // A legacy server may omit the receipt on signed hello. Its accepted
+          // challenge attests exactly the key we signed with, never an arbitrary
+          // disk key and never a token hello. Rotation still needs its explicit ACK.
+          const acceptedPublicKey =
+            hello?.credential.kind === 'machineKey' && challengeAnswered
+              ? (step.enrolledPublicKey ?? proofPublicKey)
+              : hello?.credential.kind === 'pairCode'
+                ? step.enrolledPublicKey
+                : undefined
+          if (
+            hello?.credential.kind === 'machineKey' &&
+            step.enrolledPublicKey !== undefined &&
+            step.enrolledPublicKey !== proofPublicKey
+          ) {
+            active.close()
+            return
           }
+          const pending = readMachineCredential(deps.stateDir)?.pendingRotation
+          if (pending && step.enrolledPublicKey !== machinePublicKeyWire(pending)) {
+            active.close()
+            return
+          }
+          if (
+            !persistHandshake(
+              step.issuedToken,
+              step.updatePubkey,
+              step.updateKeyRotations,
+              acceptedPublicKey,
+              hello?.credential.kind === 'pairCode' ||
+                (!!acceptedPublicKey &&
+                  !!deps.pairCode &&
+                  (!deps.state.enrolledPublicKey ||
+                    missingRegistrationReceipt ||
+                    deps.state.registration?.pendingPairCode === deps.pairCode)),
+            )
+          ) {
+            active.close()
+            return
+          }
+          usePairCode = false
+          if (workspaceState) log.info('Workspace connection restored.')
+          workspaceState = undefined
+          connected = true
+          livePolicy.established()
+          reportConnectivity({ state: 'connected', lastHelloOkAt: new Date().toISOString() })
+          settleFirst(true)
+          backoffMs = RECONNECT_MIN_MS
+          sendReport()
+          deps.onConnected?.()
+          return
         }
-        registration('rejected', recovery)
-        log.error('machine supervisor handshake refused', { step })
-        closed = true
-        settleFirst(false)
-        if (step.action === 'rejected' && step.reply.reason === 'auth-failed') {
-          reportConnectivity({
-            state: 'unauthorized',
-            authorizationReason: `peerHelloRejected: ${step.reply.message ?? step.reply.reason}`,
-          })
-        } else {
-          reportConnectivity({
-            state: 'blocked',
-            blockedReason:
-              step.action === 'rejected'
-                ? `peerHelloRejected: ${step.reply.message ?? step.reply.reason}`
-                : `handshake-protocol: ${step.error}`,
-          })
+        if (step.action === 'deliver') {
+          try {
+            const message = MachineSupervisorControlMessage.parse(JSON.parse(step.raw))
+            if (message.type === 'updateSpaceCheck') {
+              // Do not await a preview on the machine control dispatch. A grant
+              // arriving next must retain its existing execution path and timing.
+              if (resolveServerUrl() !== grantServerUrl) return
+              const reply = (estimate: UpdateSpaceEstimate): void => {
+                try {
+                  if (socket !== active || !connected || resolveServerUrl() !== grantServerUrl)
+                    return
+                  active.send(
+                    JSON.stringify({
+                      ...estimate,
+                      type: 'updateSpaceResult',
+                      requestId: message.requestId,
+                      targetFingerprint: message.targetFingerprint,
+                    }),
+                  )
+                } catch {
+                  // A preview disappearing with its socket needs no recovery.
+                }
+              }
+              const checkSpace = deps.onSpaceCheck
+              if (!checkSpace || spaceCheckInFlight) {
+                reply(unknownUpdateSpace('Space preview is unavailable or busy.'))
+              } else {
+                spaceCheckInFlight = true
+                void Promise.resolve()
+                  .then(() => checkSpace(message))
+                  .then(reply, () => reply(unknownUpdateSpace('Space could not be verified.')))
+                  .finally(() => {
+                    spaceCheckInFlight = false
+                  })
+              }
+            } else if (message.type === 'serviceAssignment') {
+              if (deps.acceptAssignment?.(message.assignment) === false) return
+              deps.state.assignment = message.assignment
+              saveSupervisorState(deps.stateDir, deps.state)
+              deps.onAssignment?.(message.assignment)
+              sendReport()
+            } else {
+              const isCurrent = () =>
+                socket === active && connected && resolveServerUrl() === grantServerUrl
+              if (!isCurrent()) return
+              deps.onGrant(message, { kind: 'coordinator', serverUrl: grantServerUrl, isCurrent })
+            }
+          } catch (error) {
+            log.warn('dropped malformed machine control frame', { err: error })
+          }
+          return
         }
-        active.close()
-      }
-    })
-    active.addEventListener('error', () => {})
-    active.addEventListener('close', (event) => {
-      if (socket !== active) return
-      socket = undefined
-      connected = false
-      if (!closed) {
-        if (event.code === WORKSPACE_DELETED_CLOSE.code) {
+        if (step.action === 'rejected' || step.action === 'protocol-error') {
+          const authFailed = step.action === 'rejected' && step.reply.reason === 'auth-failed'
+          if (
+            authFailed &&
+            hello?.credential.kind !== 'pairCode' &&
+            deps.pairCode &&
+            !usePairCode &&
+            !failedRecoveryAttempt
+          ) {
+            // Existing credentials get the first attempt, including lost-ACK keys.
+            // Only the captured one-use authority may follow their refusal.
+            usePairCode = true
+            socket = undefined
+            active.close()
+            connect()
+            return
+          }
+          let recovery: NonNullable<SupervisorState['registration']>['recovery']
+          if (authFailed) {
+            try {
+              // This is only a validated request to the authenticated page. The
+              // failed pending code remains fenced above, while a new verified
+              // administrator sign-in can ask the server for fresh authority.
+              recovery = recoveryRequest()
+            } catch {
+              /* bounded local identity error */
+            }
+          }
+          registration('rejected', recovery)
+          log.error('machine supervisor handshake refused', { step })
+          closed = true
+          settleFirst(false)
+          if (step.action === 'rejected' && step.reply.reason === 'auth-failed') {
+            reportConnectivity({
+              state: 'unauthorized',
+              authorizationReason: `peerHelloRejected: ${step.reply.message ?? step.reply.reason}`,
+            })
+          } else {
+            reportConnectivity({
+              state: 'blocked',
+              blockedReason:
+                step.action === 'rejected'
+                  ? `peerHelloRejected: ${step.reply.message ?? step.reply.reason}`
+                  : `handshake-protocol: ${step.error}`,
+            })
+          }
+          active.close()
+        }
+      })
+      active.addEventListener('error', () => {})
+      active.addEventListener('close', (event) => {
+        if (socket !== active) return
+        socket = undefined
+        connected = false
+        if (!closed) {
+          if (event.code === WORKSPACE_DELETED_CLOSE.code) {
+            workspaceState = 'deleted'
+            log.info('This workspace was deleted.')
+            reportConnectivity({ state: workspaceState })
+            settleFirst(false)
+            return
+          }
+          if (event.code === WORKSPACE_SUSPENDED_CLOSE.code && !workspaceState) {
+            workspaceState = 'suspended'
+            log.info('This workspace is suspended.')
+          }
+          if (deps.liveDirectory) {
+            const plan = livePolicy.ended(
+              {
+                opened: liveOpened,
+                ...(event.code ? { code: event.code } : {}),
+                ...(event.reason ? { reason: event.reason } : {}),
+              },
+              liveSlot,
+            )
+            avoidSlot = plan.avoid
+            liveWait = plan.wait === 'backoff' ? undefined : plan.wait
+          }
+          reportConnectivity(
+            workspaceState
+              ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
+              : { state: 'disconnected', retryBackoffMs: backoffMs },
+          )
+          scheduleReconnect()
+        }
+      })
+    }
+
+    if (!deps.liveDirectory) {
+      open(endpoint, undefined)
+      return
+    }
+    // RESOLVE BEFORE EVERY DIAL (POD-9105 section 6).
+    const ticket = ++resolveTicket
+    resolving = ticket
+    const avoid = avoidSlot
+    avoidSlot = undefined
+    const ask: LiveAsk = {
+      serverUrl: activeServerUrl,
+      use: 'machine',
+      ...(activeWorkspaceId ? { workspace: activeWorkspaceId } : {}),
+      ...(avoid ? { avoid } : {}),
+    }
+    const resolver = deps.liveDirectory
+    void (async (): Promise<LiveResolution> => {
+      const proof = machineProofHeaders(selected, ask.workspace ?? '')
+      return typeof resolver === 'function'
+        ? resolver(ask, proof)
+        : resolveLive(ask, { headers: () => proof })
+    })()
+      .catch(
+        (error: unknown): LiveResolution => ({
+          ok: false,
+          refusal: 'unavailable',
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+      .then((answer) => {
+        if (resolving !== ticket) return
+        resolving = 0
+        if (closed || socket) return
+        if (answer.ok) {
+          open(liveDialUrl(endpoint, answer.target), answer.target.slot)
+          return
+        }
+        log.info('live directory gave no address', {
+          refusal: answer.refusal,
+          ...(answer.status === undefined ? {} : { status: answer.status }),
+          ...(answer.error ? { error: answer.error } : {}),
+        })
+        if (answer.refusal === 'deleted') {
           workspaceState = 'deleted'
           log.info('This workspace was deleted.')
           reportConnectivity({ state: workspaceState })
           settleFirst(false)
           return
         }
-        if (event.code === WORKSPACE_SUSPENDED_CLOSE.code && !workspaceState) {
+        if (answer.refusal === 'suspended' && !workspaceState) {
           workspaceState = 'suspended'
           log.info('This workspace is suspended.')
         }
@@ -1047,8 +1170,28 @@ export function createMachineSupervisorConnection(
             : { state: 'disconnected', retryBackoffMs: backoffMs },
         )
         scheduleReconnect()
-      }
-    })
+      })
+  }
+
+  /** The directory proof of the credential this dial presents (POD-9105). */
+  const machineProofHeaders = (
+    selected: PeerCredential,
+    selector: string,
+  ): Record<string, string> => {
+    const machineId = deps.state.machineId
+    if (selected.kind === 'machineToken')
+      return { [MACHINE_PROOF_HEADER]: machineTokenProofHeader(machineId, selected.token) }
+    if (selected.kind === 'pairCode')
+      return { [MACHINE_PROOF_HEADER]: `pair ${machineId} ${selected.code}` }
+    // The key the server knows now: the enrolled one, also while a rotation waits for its ACK.
+    const key = readMachineCredential(deps.stateDir)
+    if (!key) throw new Error('enrolled machine key unavailable')
+    const issuedAtMs = Date.now()
+    const signature = signWithMachine(
+      key,
+      machineHelloTranscript(liveWhereChallenge({ machineId, selector, issuedAtMs })),
+    )
+    return { [MACHINE_PROOF_HEADER]: machineKeyProofHeader({ machineId, issuedAtMs, signature }) }
   }
 
   return {
@@ -1098,6 +1241,9 @@ export function createMachineSupervisorConnection(
       if (reconnectTimer) clearTimeout(reconnectTimer)
       reconnectTimer = undefined
       backoffMs = RECONNECT_MIN_MS
+      // An answer about the old topology is not one about the new.
+      resolving = 0
+      avoidSlot = undefined
       previous?.close()
       connect()
     },

@@ -65,6 +65,7 @@ export function StoreProvider({
   feedShare,
   createOutboxFn,
   makeSocket,
+  resolveLive,
   children,
 }: {
   /** The authenticated principal (from `/auth/status` via the boot gate).
@@ -86,6 +87,8 @@ export function StoreProvider({
   /** Kernel Outbox factory paired with the kernel replica assembly. */
   createOutboxFn?: CreateEngineOutbox
   makeSocket?: import('@podium/client-core/socket-transport').SocketHubOptions['makeSocket']
+  /** The live directory, asked before every `/client` dial (POD-9105). */
+  resolveLive?: import('@podium/client-core/socket-transport').SocketHubOptions['resolveLive']
   children: ReactNode
 }): JSX.Element {
   // Fenced to the principal (POD-6292): this client's calls are this member's,
@@ -124,6 +127,7 @@ export function StoreProvider({
       feedShare={feedShare}
       createOutboxFn={createOutboxFn}
       makeSocket={makeSocket}
+      resolveLive={resolveLive}
       attachRuntime={(runtime) => {
         const detachPool = attachWorklistPool(runtime, (error) => onFatalError(error.message))
         const detachReload = registerReloadPreparation(runtime.prepareReload)
