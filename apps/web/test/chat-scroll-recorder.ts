@@ -143,16 +143,23 @@ const INPUT_TYPES = [
   'pointerup',
 ] as const
 
+const MEDIA = 'img, svg, video, canvas, picture'
+/** Whether the reader sees anything in `element`: text or media. A decorative
+ *  box (the transcript rail runs the row's full height with no content) is
+ *  not what the reader looks at. */
+const shows = (element: HTMLElement) =>
+  Boolean(element.textContent?.trim()) || element.matches(MEDIA) || !!element.querySelector(MEDIA)
+
 /** For a row that starts above the viewport: the element in it that the
- *  browser would anchor, the first one visible below the top edge `top`. A few
- *  getBoundingClientRect calls per level, no elementFromPoint (which costs tens
- *  of ms per frame on a long feed). */
+ *  reader looks at, the first one with content visible below the top edge
+ *  `top`. A few getBoundingClientRect calls per level, no elementFromPoint
+ *  (which costs tens of ms per frame on a long feed). */
 function pointIn(row: HTMLElement, top: number): HTMLElement {
   let at = row
   for (let depth = 0; depth < 12; depth += 1) {
     let next: HTMLElement | null = null
     for (const child of at.children) {
-      if (!(child instanceof HTMLElement)) continue
+      if (!(child instanceof HTMLElement) || !shows(child)) continue
       const box = child.getBoundingClientRect()
       if (box.height > 0 && box.bottom > top) {
         next = child
