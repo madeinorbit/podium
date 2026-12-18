@@ -1,0 +1,353 @@
+/**
+ * The chat scroll click test (POD-9025): the real app on a development instance,
+ * driven with real input, one long synthetic session, screen recorded.
+ *
+ * Run by `run.sh` next to this file, which starts the instance with the
+ * long-session agent first on PATH. Alone:
+ *
+ *   bun apps/web/harness/click-test/click-test.ts --origin http://localhost:55596 \
+ *     --cwd <registered checkout> --out <dir> [--project chromium-desktop,chromium-pixel,webkit-iphone]
+ *
+ * Steps, per project: open the session, page up to the start, fling, return to
+ * the tail, send while scrolled up, follow the streaming turn to its end at the
+ * tail, change the width, switch away and back. Each project gets a video and a
+ * `steps.json` with what a frame sampler saw: the largest jump of the reader's
+ * row without input, blank rows in view, and the distance from the tail while
+ * following.
+ */
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  type BrowserContext,
+  type CDPSession,
+  chromium,
+  devices,
+  type Page,
+  webkit,
+} from 'playwright'
+
+const args = process.argv.slice(2)
+const option = (name: string, fallback: string) => {
+  const at = args.indexOf(`--${name}`)
+  return at >= 0 && args[at + 1] !== undefined ? args[at + 1]! : fallback
+}
+const origin = option('origin', 'http://localhost:55596')
+const cwd = option('cwd', process.cwd())
+const out = option('out', '.artifacts/chat-scroll-click-test')
+const projects = option('project', 'chromium-desktop,chromium-pixel,webkit-iphone').split(',')
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+const PROJECTS: Record<
+  string,
+  { device: Record<string, unknown>; touch: 'cdp' | 'scripted' | null }
+> = {
+  // Operator size.
+  'chromium-desktop': {
+    device: { ...devices['Desktop Chrome'], viewport: { width: 1600, height: 1000 } },
+    touch: null,
+  },
+  'chromium-pixel': { device: devices['Pixel 7']!, touch: 'cdp' },
+  'webkit-iphone': { device: devices['iPhone 13']!, touch: 'scripted' },
+}
+
+// --- server calls ------------------------------------------------------------
+async function rpc<T>(page: Page, path: string, input?: unknown): Promise<T> {
+  const response =
+    input === undefined
+      ? await page.request.get(`${origin}/trpc/${path}`)
+      : await page.request.post(`${origin}/trpc/${path}`, { data: input })
+  if (!response.ok()) throw new Error(`${path}: ${response.status()} ${await response.text()}`)
+  return ((await response.json()) as { result: { data: T } }).result.data
+}
+
+async function seedSession(page: Page): Promise<string> {
+  const machines = await rpc<Array<{ id?: string; machineId?: string }>>(page, 'machines.list')
+  const machineId = machines[0]?.id ?? machines[0]?.machineId
+  const repos = await rpc<string[]>(page, 'repos.list')
+  if (!repos.includes(cwd)) await rpc(page, 'repos.add', { machineId, path: cwd })
+  const { sessionId } = await rpc<{ sessionId: string }>(page, 'sessions.create', {
+    agentKind: 'claude-code',
+    cwd,
+    title: 'Click test long session',
+  })
+  for (let n = 0; n < 120; n += 1) {
+    const sessions = await rpc<Array<{ sessionId: string; status: string }>>(page, 'sessions.list')
+    if (sessions.find((row) => row.sessionId === sessionId)?.status === 'live') return sessionId
+    await sleep(1000)
+  }
+  throw new Error(`session ${sessionId} never went live`)
+}
+
+// --- in-page frame sampler ------------------------------------------------------
+/** Installed in the page: every frame, the reader row's screen position, input
+ *  since the last frame, blank rows in view and the distance from the tail. */
+const SAMPLER = () => {
+  const w = window as any
+  if (w.__click) return
+  const state = {
+    step: 'open',
+    inputAt: 0,
+    worstJump: { px: 0, step: '', at: 0 },
+    blankFrames: 0,
+    blankWorst: 0,
+    tail: [] as number[],
+    frames: 0,
+    reader: null as null | { key: string; top: number },
+  }
+  w.__click = state
+  for (const type of ['wheel', 'touchstart', 'touchmove', 'keydown', 'pointerdown'])
+    addEventListener(type, () => (state.inputAt = performance.now()), {
+      capture: true,
+      passive: true,
+    })
+  const scroller = () => document.querySelector<HTMLElement>('[data-feed-scroller]')
+  const tick = () => {
+    const s = scroller()
+    if (s) {
+      state.frames += 1
+      const box = s.getBoundingClientRect()
+      const rows = [...s.querySelectorAll<HTMLElement>('[data-row-key]')]
+      const inView = rows.filter((row) => {
+        const r = row.getBoundingClientRect()
+        return r.bottom > box.top && r.top < box.bottom
+      })
+      const blank = inView.filter(
+        (row) => row.getBoundingClientRect().height > 24 && (row.innerText ?? '').trim() === '',
+      ).length
+      if (blank > 0) state.blankFrames += 1
+      state.blankWorst = Math.max(state.blankWorst, blank)
+      const line = box.top + box.height / 3
+      const reader = inView.find((row) => {
+        const r = row.getBoundingClientRect()
+        return r.top <= line && r.bottom > line
+      })
+      const key = reader?.dataset.rowKey ?? ''
+      const top = reader?.getBoundingClientRect().top ?? 0
+      const quiet = performance.now() - state.inputAt > 400
+      if (reader && state.reader && state.reader.key === key && quiet) {
+        const jump = Math.abs(top - state.reader.top)
+        if (jump > state.worstJump.px)
+          state.worstJump = { px: jump, step: state.step, at: performance.now() }
+      }
+      state.reader = reader ? { key, top } : null
+      if (state.step === 'streaming turn')
+        state.tail.push(s.scrollHeight - s.scrollTop - s.clientHeight)
+    }
+    requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+
+// --- input ---------------------------------------------------------------------
+interface Driver {
+  page: Page
+  cdp: CDPSession | null
+  touch: 'cdp' | 'scripted' | null
+}
+async function feedBox(page: Page) {
+  const box = await page.locator('[data-feed-scroller]').first().boundingBox()
+  if (!box) throw new Error('no feed scroller')
+  return box
+}
+/** Scroll by dy (negative = up) as this project's user would. */
+async function scroll(d: Driver, dy: number, durationMs: number, fling = false) {
+  const box = await feedBox(d.page)
+  if (d.touch === 'cdp' && d.cdp) {
+    const reach = box.height * 0.6
+    const strokes = Math.max(1, Math.ceil(Math.abs(dy) / reach))
+    const x = Math.round(box.x + box.width / 2)
+    for (let stroke = 0; stroke < strokes; stroke += 1) {
+      const distance = dy / strokes
+      const from = distance < 0 ? box.y + box.height * 0.2 : box.y + box.height * 0.8
+      const steps = Math.max(4, Math.round(durationMs / strokes / 16))
+      await d.cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x, y: from }],
+      })
+      for (let step = 1; step <= steps; step += 1) {
+        await d.cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y: Math.round(from - (distance * step) / steps) }],
+        })
+        await sleep(16)
+      }
+      if (!fling)
+        for (let n = 0; n < 6; n += 1) {
+          await d.cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x, y: Math.round(from - distance) }],
+          })
+          await sleep(16)
+        }
+      await d.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    }
+    return
+  }
+  if (d.touch === 'scripted') {
+    // WebKit in Playwright has no touch input: scroll the feed in frame steps,
+    // marked as input for the sampler.
+    const steps = Math.max(1, Math.round(durationMs / 16))
+    for (let step = 0; step < steps; step += 1) {
+      await d.page.evaluate((by) => {
+        ;(window as any).__click.inputAt = performance.now()
+        document.querySelector<HTMLElement>('[data-feed-scroller]')?.scrollBy(0, by)
+      }, dy / steps)
+      await sleep(16)
+    }
+    return
+  }
+  await d.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  const notches = Math.max(1, Math.round(Math.abs(dy) / 100))
+  for (let n = 0; n < notches; n += 1) {
+    await d.page.mouse.wheel(0, Math.sign(dy) * Math.min(100, Math.abs(dy)))
+    await sleep(durationMs / notches)
+  }
+}
+const scrollTop = (page: Page) =>
+  page.evaluate(() => document.querySelector<HTMLElement>('[data-feed-scroller]')?.scrollTop ?? -1)
+const atTail = (page: Page) =>
+  page.evaluate(() => {
+    const s = document.querySelector<HTMLElement>('[data-feed-scroller]')
+    return s ? s.scrollHeight - s.scrollTop - s.clientHeight <= 2 : false
+  })
+const setStep = (page: Page, step: string) =>
+  page.evaluate((name) => ((window as any).__click.step = name), step)
+
+// --- one project ------------------------------------------------------------------
+async function runProject(context: BrowserContext, project: string, sessionId: string) {
+  const spec = PROJECTS[project]!
+  const page = await context.newPage()
+  await page.addInitScript(SAMPLER)
+  const cdp = spec.touch === 'cdp' ? await context.newCDPSession(page) : null
+  const d: Driver = { page, cdp, touch: spec.touch }
+  const steps: Array<Record<string, unknown>> = []
+  const snap = async (name: string, extra: Record<string, unknown> = {}) => {
+    const state = await page.evaluate(() => {
+      const c = (window as any).__click
+      const result = { ...c, tail: undefined, tailMax: Math.max(0, ...c.tail) }
+      c.worstJump = { px: 0, step: '', at: 0 }
+      c.blankWorst = 0
+      c.blankFrames = 0
+      c.tail = []
+      return result
+    })
+    steps.push({ step: name, scrollTop: await scrollTop(page), ...state, ...extra })
+    await page.screenshot({
+      path: join(out, project, `${steps.length}-${name.replace(/\W+/g, '-')}.png`),
+    })
+    console.log(
+      `${project} ${name}: jump ${Math.round(state.worstJump.px)} px, blank ${state.blankWorst}, tail ${state.tailMax}`,
+    )
+  }
+  const workspace = `${origin}/workspace?wt=${encodeURIComponent(cwd)}&pane=${sessionId}`
+  await page.goto(workspace, { waitUntil: 'domcontentloaded' })
+  await page.locator('[data-feed-scroller] [data-row-key]').first().waitFor({ timeout: 60_000 })
+  await sleep(3000)
+  await snap('open')
+
+  await setStep(page, 'page up to the start')
+  const started = Date.now()
+  let stillAtTop = 0
+  while (Date.now() - started < 240_000 && stillAtTop < 4) {
+    await scroll(d, -1500, 500)
+    await sleep(250)
+    stillAtTop = (await scrollTop(page)) <= 1 ? stillAtTop + 1 : 0
+  }
+  await snap('page up to the start', { seconds: Math.round((Date.now() - started) / 1000) })
+
+  await setStep(page, 'fling')
+  await scroll(d, 2500, 300, true)
+  await sleep(2500)
+  await snap('fling')
+
+  await setStep(page, 'return to the tail')
+  const back = Date.now()
+  if (spec.touch === null) {
+    await page.locator('[data-feed-scroller]').first().focus()
+    await page.keyboard.press('End')
+    await sleep(1500)
+  }
+  while (!(await atTail(page)) && Date.now() - back < 120_000) {
+    await scroll(d, 3000, 300, spec.touch === 'cdp')
+    await sleep(300)
+  }
+  await sleep(1500)
+  await snap('return to the tail', { seconds: Math.round((Date.now() - back) / 1000) })
+
+  await setStep(page, 'send while scrolled up')
+  await scroll(d, -2400, 600)
+  await sleep(1500)
+  const composer = page.locator('textarea:visible').last()
+  await composer.click()
+  await composer.fill(`Click test prompt from ${project}`)
+  await page.keyboard.press('Enter')
+  await sleep(1500)
+  await snap('send while scrolled up', { atTail: await atTail(page) })
+
+  await setStep(page, 'streaming turn')
+  if (!(await atTail(page))) {
+    await scroll(d, 6000, 300)
+    await sleep(800)
+  }
+  await sleep(11_000)
+  await snap('streaming turn', { atTail: await atTail(page) })
+
+  await setStep(page, 'width change')
+  const size = page.viewportSize()!
+  await page.setViewportSize({ width: Math.round(size.width * 0.7), height: size.height })
+  await sleep(1500)
+  await page.setViewportSize(size)
+  await sleep(1500)
+  await snap('width change')
+
+  await setStep(page, 'switch away and back')
+  await scroll(d, -1800, 500)
+  await sleep(1000)
+  const before = await scrollTop(page)
+  await page.goto(`${origin}/workspace`, { waitUntil: 'domcontentloaded' })
+  await sleep(2000)
+  await page.goBack({ waitUntil: 'domcontentloaded' })
+  await page.locator('[data-feed-scroller] [data-row-key]').first().waitFor({ timeout: 30_000 })
+  await sleep(2500)
+  await snap('switch away and back', { scrollTopBefore: before })
+
+  await writeFile(join(out, project, 'steps.json'), JSON.stringify(steps, null, 2))
+  await page.close()
+}
+
+await mkdir(out, { recursive: true })
+const setupBrowser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] })
+const setupPage = await setupBrowser.newPage()
+await setupPage.goto(origin, { waitUntil: 'domcontentloaded' })
+const sessionId = await seedSession(setupPage)
+console.log(`session ${sessionId}`)
+await setupBrowser.close()
+
+for (const project of projects) {
+  const spec = PROJECTS[project]
+  if (!spec) throw new Error(`unknown project ${project}`)
+  await mkdir(join(out, project), { recursive: true })
+  const browser = project.startsWith('webkit')
+    ? await webkit.launch({ executablePath: process.env.PODIUM_WEBKIT_EXECUTABLE || undefined })
+    : await chromium.launch({
+        args: ['--no-sandbox', '--disable-dev-shm-usage'],
+        ignoreDefaultArgs: project === 'chromium-desktop' ? ['--hide-scrollbars'] : [],
+      })
+  const viewport = (spec.device.viewport as { width: number; height: number }) ?? {
+    width: 1280,
+    height: 800,
+  }
+  const context = await browser.newContext({
+    ...spec.device,
+    recordVideo: { dir: join(out, project), size: viewport },
+  })
+  try {
+    await runProject(context, project, sessionId)
+  } catch (error) {
+    console.error(`${project}: ${error instanceof Error ? error.stack : error}`)
+    process.exitCode = 1
+  } finally {
+    await context.close()
+    await browser.close()
+  }
+}
