@@ -98,6 +98,8 @@ const CREATED_AFTER_M1 = new Set([
   'blob_deletions',
   // Created already keyed by workspace: a session's finished conversation items (POD-9053).
   'chat_items',
+  // Created already keyed by workspace: a quiet session's items in pack files (POD-9058).
+  'chat_packs',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

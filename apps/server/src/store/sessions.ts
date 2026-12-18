@@ -1980,6 +1980,11 @@ export class SessionsRepository {
     private readonly purgeObservationCheckpoint: (
       sessionId: SessionId,
     ) => void | Promise<void> = () => {},
+    /**
+     * The hard delete's packed items (POD-9058): the pack rows go, and their files are handed
+     * to deferred blob deletion, in the purge's transaction.
+     */
+    private readonly purgeChatPacks: (sessionId: SessionId) => void | Promise<void> = () => {},
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -2673,6 +2678,7 @@ export class SessionsRepository {
       await deleteOfferOf(this.db).run({ id })
       await deleteSavedReadingsOfSession(this.db, id)
       await deleteChatItemsOfSession(this.db, id)
+      await this.purgeChatPacks(id)
       await deleteToolTokenOf(this.db).run({ id })
       await this.scrubTabOrders(id)
     })

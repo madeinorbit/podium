@@ -126,7 +126,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/blob-deletions.ts:pending', [...SIZES, 512]],
   [
     'apps/server/src/store/file-audit.ts:referencesAmong',
-    ['artifacts', 'pending-uploads', 'transcripts'].flatMap((root) =>
+    ['artifacts', 'pending-uploads', 'chat', 'transcripts'].flatMap((root) =>
       [1, 4, 16, 64, 128].map((size) => `${root}|${size}`),
     ),
   ],

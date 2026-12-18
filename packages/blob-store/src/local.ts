@@ -105,6 +105,8 @@ import {
 /** The key roots of design 2.2 that hold blob-store files under the state directory. */
 export const DEFAULT_LOCAL_BLOB_ROOTS: readonly string[] = [
   'artifacts',
+  // A quiet session's conversation items, packed (POD-9058).
+  'chat',
   'pending-uploads',
   'transcripts',
 ]

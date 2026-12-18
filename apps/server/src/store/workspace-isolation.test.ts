@@ -208,6 +208,24 @@ const sessionsGroup: Group = {
         )
       },
     },
+    // Packed items (POD-9058): the session's packs, and the commit of a second pack.
+    chatPacks: {
+      read: async ({ store }) => ({ packs: await store.chatPacks.ofSession(sessions.sid(1)) }),
+      write: async ({ store }) => {
+        await store.transact(
+          async () =>
+            await store.chatPacks.commitPack(sessions.sid(1), {
+              firstSeq: 2,
+              lastSeq: 2,
+              maxRev: 2,
+              fileKey: `chat/${sessions.sid(1)}/2-0123456789abcdef`,
+              bytes: 1,
+              items: 1,
+              sha256: 'c'.repeat(64),
+            }),
+        )
+      },
+    },
     sessions: {
       read: async ({ store: { sessions: s } }) => ({
         live: await s.loadSessions(),

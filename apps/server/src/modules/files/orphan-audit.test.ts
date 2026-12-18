@@ -26,12 +26,14 @@ import {
 } from '@podium/model'
 import { type LakeSegment, PartedLake } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
+import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { issueRowFixture } from '../../test-support/issue-row'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectArmed, expectConstantStatements } from '../../test-support/statement-count'
+import { storeSql } from '../../test-support/store-sql'
 import { PendingUploadStore } from '../issues/pending-uploads'
 import { FILE_ORPHAN_AUDIT } from './cleanup-refs'
 import {
@@ -542,6 +544,91 @@ describe('the orphan audit deletion ceiling', () => {
   })
 })
 
+/** A `chat_packs` row naming `fileKey` (POD-9058): the pack of `sessionId` from `firstSeq`. */
+async function chatPackRow(
+  store: SessionStore,
+  sessionId: string,
+  firstSeq: number,
+  fileKey: string,
+): Promise<void> {
+  await storeSql(store).run(
+    sql`INSERT INTO chat_packs (workspace_id, session_id, first_seq, last_seq, max_rev, file_key,
+      bytes, items, sha256)
+      VALUES (${store.workspaceId}, ${sessionId}, ${firstSeq}, ${firstSeq}, 1, ${fileKey}, 1, 1,
+      ${'0'.repeat(64)})`,
+  )
+}
+
+const HASH = '0123456789abcdef'
+
+/** The pack files of quiet sessions (POD-9058): a pack row keeps its file. */
+describe('the orphan audit of conversation pack files', () => {
+  it('keeps a named file and a young one, deletes the rest a day old', async () => {
+    const f = await fixture()
+    await f.put(`chat/s1/-40-${HASH}`)
+    await f.put(`chat/s1/7-${HASH}`)
+    // A dead pack run's file: the same session and first seq, another hash.
+    await f.put('chat/s1/7-fedcba9876543210')
+    await f.put(`chat/s2/1-${HASH}`)
+    await f.put('chat/s1/not-a-pack')
+    await chatPackRow(f.store, 's1', -40, `chat/s1/-40-${HASH}`)
+    await chatPackRow(f.store, 's1', 7, `chat/s1/7-${HASH}`)
+    f.at(DAY + HOUR)
+    await f.put(`chat/s3/1-${HASH}`)
+    const report = await f.audit()
+    expect(report.roots.chat).toMatchObject({
+      listed: 6,
+      referenced: 2,
+      young: 1,
+      orphans: 3,
+      deleted: 3,
+    })
+    expect(f.keys().filter((k) => k.startsWith('chat/'))).toEqual([
+      `chat/s1/-40-${HASH}`,
+      `chat/s1/7-${HASH}`,
+      `chat/s3/1-${HASH}`,
+    ])
+  })
+
+  it('reads a version 2 cursor as version 3: its transcript root moves one place on', () => {
+    const empty = {
+      listed: 0,
+      young: 0,
+      referenced: 0,
+      foreign: 0,
+      orphans: 0,
+      deleted: 0,
+      refused: false,
+      samples: [],
+    }
+    const v2 = {
+      version: 2,
+      root: 3,
+      phase: 'count',
+      spent: 0,
+      cutoff: HOUR,
+      lake: true,
+      roots: {
+        artifacts: empty,
+        'pending-uploads': empty,
+        'machine-command-files': empty,
+        transcripts: { ...empty, listed: 3 },
+      },
+    }
+    const read = FILE_ORPHAN_AUDIT.payload.safeParse(v2)
+    expect(read.success).toBe(true)
+    expect(read.success && read.data).toMatchObject({
+      version: 3,
+      root: AUDITED_ROOTS.indexOf('transcripts'),
+      roots: { chat: empty, transcripts: { listed: 3 } },
+    })
+    const earlier = FILE_ORPHAN_AUDIT.payload.safeParse({ ...v2, root: 2 })
+    expect(earlier.success && earlier.data?.root).toBe(
+      AUDITED_ROOTS.indexOf('machine-command-files'),
+    )
+  })
+})
+
 /** The files of machine commands (POD-8060): a row's storage key keeps its object. */
 describe('the orphan audit of command files', () => {
   it('keeps a named object and a young one, deletes the rest a day old', async () => {
@@ -577,7 +664,7 @@ describe('the orphan audit of command files', () => {
     ])
   })
 
-  it('reads a version 1 cursor as version 2: its transcript root moves one place on', () => {
+  it('reads a version 1 cursor as version 3: its transcript root moves two places on', () => {
     const empty = {
       listed: 0,
       young: 0,
@@ -600,9 +687,9 @@ describe('the orphan audit of command files', () => {
     const read = FILE_ORPHAN_AUDIT.payload.safeParse(v1)
     expect(read.success).toBe(true)
     expect(read.success && read.data).toMatchObject({
-      version: 2,
+      version: 3,
       root: AUDITED_ROOTS.indexOf('transcripts'),
-      roots: { 'machine-command-files': empty, transcripts: { listed: 3 } },
+      roots: { 'machine-command-files': empty, chat: empty, transcripts: { listed: 3 } },
     })
     const earlier = FILE_ORPHAN_AUDIT.payload.safeParse({ ...v1, root: 1 })
     expect(earlier.success && earlier.data?.root).toBe(AUDITED_ROOTS.indexOf('pending-uploads'))
@@ -622,6 +709,8 @@ describe('the orphan audit statement count', () => {
           await f.segment(`s${n}`, P)
           await f.parts(seg(`s${n}`), 0, 1)
           await f.put(`machine-command-files/c${n}`)
+          await f.put(`chat/s${n}/1-${HASH}`)
+          await chatPackRow(f.store, `s${n}`, 1, `chat/s${n}/1-${HASH}`)
           await f.store.machineCommandFiles.insert(
             `cmd-${n}`,
             [
@@ -657,7 +746,7 @@ describe('the orphan audit statement count', () => {
           samples: [],
         })
         const state = {
-          version: 2 as const,
+          version: 3 as const,
           root: index,
           phase: 'count' as const,
           spent: 0,
@@ -667,6 +756,7 @@ describe('the orphan audit statement count', () => {
             artifacts: empty(),
             'pending-uploads': empty(),
             'machine-command-files': empty(),
+            chat: empty(),
             transcripts: empty(),
           },
         }

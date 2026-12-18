@@ -108,6 +108,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'body',
     text: 'session_id item_key role workspace_id',
   },
+  chat_packs: {
+    text: 'session_id file_key sha256 workspace_id',
+  },
   checkout_lost: {
     timestamp: 'lost_at',
     text: 'user_id machine_id path workspace_id',

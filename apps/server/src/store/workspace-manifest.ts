@@ -411,6 +411,10 @@ export const TABLE_MANIFEST = {
     'natural',
     "a session's finished conversation items, keyed by session and item key (POD-9053)",
   ),
+  chat_packs: workspace(
+    'natural',
+    "a quiet session's items moved to pack files, keyed by session and first seq (POD-9058)",
+  ),
   session_activity: workspace('natural', "a session's saved terminal activity (POD-8050)"),
   session_drafts: workspace('natural', 'per session'),
   session_message_hops: workspace('natural', "the hop of a workspace session's current turn"),

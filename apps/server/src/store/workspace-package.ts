@@ -526,6 +526,8 @@ export const IMPLIED_JOB_CASES = {
   // Once for every imported workspace: its files came apart from its rows.
   'files.orphan-audit': { from: 'sync_feed', where: 'true', key: `''` },
   'blob.delete-due': { from: 'blob_deletions', where: 'true', key: `''` },
+  // A session with item rows has its pack job (POD-9058); the run reads the rows' age.
+  'chat.pack': { from: 'chat_items', where: 'true', key: 'session_id' },
   'machine-commands.expire': { from: 'machine_commands', where: 'ended_at IS NULL', key: `''` },
   'machine-commands.purge': {
     from: 'machine_commands',

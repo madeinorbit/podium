@@ -269,6 +269,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   chat_items: unbounded(
     "Every finished conversation item of every session: the conversation people read back. Kept until the session is deleted: its purge (purgeSession) and the workspace purge remove its rows. Packing moves a quiet session's rows to files later (POD-9047).",
   ),
+  chat_packs: unbounded(
+    "One row per pack file of a quiet session's items (POD-9058), about one per MiB of compressed items: the conversation people read back. Kept until the session is deleted: its purge (purgeSession) removes the rows and hands the files to deferred blob deletion; the workspace purge removes both.",
+  ),
   session_activity: bounded(
     "One saved activity row per session that ever reported; deleted with the session's purge.",
   ),

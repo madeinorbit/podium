@@ -1449,8 +1449,12 @@ export const sessionActivity = sqliteTable(
  *   `idx_chat_items_rev`; the session's head is that index's last entry.
  * - `seq`: the item's place on screen, never changed. Rising, with gaps.
  * - `body`: the `TranscriptItem` as JSON text, `body_bytes` its UTF-8 length.
+ * - `stored_at`: when the row was last written, epoch ms (POD-9058). The pack job reads the
+ *   newest row's (the head of `idx_chat_items_rev`) to tell whether the session is quiet. 0 on
+ *   rows written before the column.
  * Outside the change log: no record source and no collection reads it. No foreign key, like the
  * session's other satellites: the hard delete of a session removes its rows (`purgeSession`).
+ * A quiet session's rows move to pack files ({@link chatPacks}).
  */
 export const chatItems = sqliteTable(
   'chat_items',
@@ -1463,12 +1467,50 @@ export const chatItems = sqliteTable(
     ts: text(),
     body: text().notNull(),
     bodyBytes: integer('body_bytes').notNull(),
+    storedAt: integer('stored_at').default(0).notNull(),
     ...workspaceColumn(),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.sessionId, table.seq], name: 'chat_items_pk' }),
     uniqueIndex('chat_items_key').on(table.workspaceId, table.sessionId, table.itemKey),
     index('idx_chat_items_rev').on(table.workspaceId, table.sessionId, table.rev),
+  ],
+)
+
+/**
+ * A QUIET SESSION'S ITEMS IN FILES (POD-9058; design POD-9047). One row per pack file: the items
+ * of one seq range of a session, in seq order, each with its seq and rev, zstd-compressed, about
+ * 1 MiB a file (`store/chat-packs.ts`). The job `chat.pack` writes the file, then in one commit
+ * inserts this row and deletes the `chat_items` rows it covers. Ranges of one session never
+ * overlap, and no `chat_items` row of the session has a seq inside one.
+ * - `first_seq`, `last_seq`: the range, both ends included; seqs can be negative (history from
+ *   before the store is numbered downward, rev 0).
+ * - `max_rev`: the highest rev in the file. The session's head rev is the greater of its rows'
+ *   highest rev and its packs' highest `max_rev`.
+ * - `file_key`: the file, `chat/<session>/<first_seq>-<16 hex of sha256>` under the workspace
+ *   prefix (`chatPackKey`); never overwritten. `bytes`, `items`, `sha256`: the file's size, item
+ *   count and SHA-256 (hex, of the stored bytes).
+ * Outside the change log, like `chat_items`. The hard delete of a session removes its rows and
+ * hands the files to deferred blob deletion in the same commit (`purgeSession`).
+ */
+export const chatPacks = sqliteTable(
+  'chat_packs',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    firstSeq: integer('first_seq').notNull(),
+    lastSeq: integer('last_seq').notNull(),
+    maxRev: integer('max_rev').notNull(),
+    fileKey: text('file_key').notNull(),
+    bytes: integer().notNull(),
+    items: integer().notNull(),
+    sha256: text().notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.sessionId, table.firstSeq],
+      name: 'chat_packs_pk',
+    }),
   ],
 )
 

@@ -21,6 +21,8 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../files/cleanup-jobs')
   await import('../files/blob-deletion-job')
   await import('../files/upload-move-job')
+  // A quiet session's conversation items move to pack files (POD-9058).
+  await import('../sessions/chat-pack-job')
   await import('../../identity/expiry-job')
   await import('../limits/expiry-job')
   // Machine pairing codes (POD-7998).

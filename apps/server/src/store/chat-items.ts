@@ -20,6 +20,13 @@
  * THE KEY of an item is its `id` when not empty, else its `cursor`; unique per session. An item
  * with neither, or a key over {@link CHAT_ITEM_KEY_MAX_BYTES} UTF-8 bytes, is refused and logged.
  *
+ * PACKING (POD-9058). A session quiet for 7 days has its rows moved to pack files
+ * (`chat_packs`, `store/chat-packs.ts`, the job `chat.pack`). Its head rev is then the greater of
+ * its rows' highest rev and its packs' highest `max_rev`, so a new item after packing continues
+ * the count. The key check sees only rows: the daemon never sends an item again. The append that
+ * writes a session's first row (again, after packing) inserts the session's `chat.pack` job,
+ * due in 7 days, if it is absent.
+ *
  * THE COST is a constant number of statements for any batch: one read (the head rev and which of
  * the batch's keys are stored, and whether their body is the same), one upsert (the new and the
  * changed rows; a changed row keeps its seq), each with ONE JSON parameter, the pattern of
@@ -33,6 +40,7 @@ import { createLogger } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { and, asc, desc, eq, gt, lt, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
+import { CHAT_PACK_AFTER_MS, CHAT_PACK_JOB_KIND } from './chat-packs'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
@@ -67,6 +75,8 @@ export type ChatItemPosition =
     }
 
 export interface AppendChatItemsOptions {
+  /** When the rows are written, epoch ms (`stored_at`). Default: now. */
+  readonly now?: number
   /**
    * A key that is already stored is left as it is (a `transcript-reset` re-sends what the
    * session already holds; an older observer must not overwrite a newer one): only new keys
@@ -144,14 +154,21 @@ function headBranch(db: StoreDrizzle, t: StoreTables) {
  */
 const readPositions = prepared((db, t) => {
   const c = items(t)
+  const p = t.chatPacks
   const { pg, rows, field } = jsonRows(db, 'k text, b text')
   const session = eq(c.sessionId, param(c.sessionId, 'sessionId'))
+  // The packs' highest rev (POD-9058): a walk of the session's few `chat_packs_pk` entries.
+  const packedHead = db
+    .select({ rev: sql<number | null>`max(${p.maxRev})` })
+    .from(p)
+    .where(inWorkspace(p, eq(p.sessionId, param(p.sessionId, 'sessionId'))))
   const head = db
     .select({
       key: sql<string | null>`CAST(NULL AS text)`.as('item_key'),
       seq: sql<number | null>`CAST(NULL AS bigint)`.as('seq'),
       rev: sql<number | null>`max(${c.rev})`.as('rev'),
       same: sql<number | null>`CAST(NULL AS integer)`.as('same'),
+      packed: sql<number | null>`(${packedHead})`.as('packed'),
     })
     .from(c)
     .where(inWorkspace(c, session))
@@ -170,6 +187,7 @@ const readPositions = prepared((db, t) => {
         same: sql<
           number | null
         >`CASE WHEN CAST(s.body AS text) = ${field('b')} THEN 1 ELSE 0 END`.as('same'),
+        packed: sql<number | null>`CAST(NULL AS bigint)`.as('packed'),
       })
       .from(sql`${rows} CROSS JOIN LATERAL ${probe}`)
     return head.unionAll(stored).prepare()
@@ -180,6 +198,7 @@ const readPositions = prepared((db, t) => {
       seq: sql<number | null>`${c.seq}`.as('seq'),
       rev: sql<number | null>`${c.rev}`.as('rev'),
       same: sql<number | null>`CASE WHEN ${c.body} = ${field('b')} THEN 1 ELSE 0 END`.as('same'),
+      packed: sql<number | null>`CAST(NULL AS bigint)`.as('packed'),
     })
     // CROSS JOIN fixes SQLite's join order: each listed key probes `chat_items_key`. An inner
     // join let the planner walk the session's rows outside and the keys inside, every key
@@ -210,6 +229,7 @@ const upsertItems = prepared((db, t) => {
       ts: sql`${field('ts')}`.as('ts'),
       body: (pg ? sql`CAST(${field('b')} AS json)` : sql`${field('b')}`).as('body'),
       bodyBytes: sql`${field('n')}`.as('body_bytes'),
+      storedAt: sql`CAST(${P('now')} AS bigint)`.as('stored_at'),
     })
     .from(rows)
     .where(sql`true`)
@@ -224,6 +244,7 @@ const upsertItems = prepared((db, t) => {
         ts: sql`excluded.ts`,
         body: sql`excluded.body`,
         bodyBytes: sql`excluded.body_bytes`,
+        storedAt: sql`excluded.stored_at`,
       },
     })
     .prepare()
@@ -279,6 +300,27 @@ const markHasTranscript = prepared((db, t) =>
         ),
       ),
   ).prepare(),
+)
+
+/**
+ * THE SESSION'S PACK JOB (POD-9058), inserted by the append that writes the session's first row,
+ * due when the session could first be quiet. A row already there keeps its due time: the job
+ * reads the newest row when it runs and comes back later if the session is not quiet yet.
+ */
+const ensurePackJob = prepared((db, t) =>
+  db
+    .insert(t.jobs)
+    .values({
+      workspaceId: WORKSPACE,
+      kind: CHAT_PACK_JOB_KIND,
+      jobKey: sql.placeholder('sessionId'),
+      lane: 'worker',
+      dueAt: sql.placeholder('due'),
+      createdAt: sql.placeholder('now'),
+      updatedAt: sql.placeholder('now'),
+    })
+    .onConflictDoNothing()
+    .prepare(),
 )
 
 /** The hard delete of a session takes its items (`purgeSession`). */
@@ -438,6 +480,14 @@ interface PositionRow {
   readonly seq: number | string | null
   readonly rev: number | string | null
   readonly same: number | string | null
+  readonly packed: number | string | null
+}
+
+/** The head row's two revs: the rows' highest, and the greater of that and the packs' highest. */
+function headOf(rows: readonly PositionRow[]): { rows: number; head: number } {
+  const row = rows.find((entry) => entry.key === null)
+  const ofRows = Number(row?.rev ?? 0)
+  return { rows: ofRows, head: Math.max(ofRows, Number(row?.packed ?? 0)) }
 }
 
 /**
@@ -458,10 +508,13 @@ export class ChatItemsRepository {
     this.db = queries.db
   }
 
-  /** The session's head rev: 0 for a session with no stored item. */
+  /**
+   * The session's head rev: 0 for a session with no stored item. A packed session's head counts
+   * its packs (POD-9058).
+   */
   async head(sessionId: SessionId): Promise<number> {
     const rows = (await readPositions(this.db).all({ sessionId, rows: '[]' })) as PositionRow[]
-    return Number(rows.find((row) => row.key === null)?.rev ?? 0)
+    return headOf(rows).head
   }
 
   /** The session's newest `limit` items, in seq order, with the head rev. */
@@ -644,18 +697,18 @@ export class ChatItemsRepository {
       sessionId,
       rows: JSON.stringify(listed),
     })) as PositionRow[]
-    let head = 0
+    const read = headOf(rows)
+    let head = read.head
     const stored = new Map<string, { seq: number; rev: number; same: boolean }>()
     for (const row of rows) {
-      if (row.key === null) head = Number(row.rev ?? 0)
-      else
+      if (row.key !== null)
         stored.set(row.key, {
           seq: Number(row.seq),
           rev: Number(row.rev),
           same: Number(row.same) === 1,
         })
     }
-    const hadRows = head > 0
+    const hadRows = read.rows > 0
     const positions = new Map<string, ChatItemPosition>()
     const writes: {
       seq: number
@@ -697,8 +750,12 @@ export class ChatItemsRepository {
       })
     }
     if (writes.length > 0) {
-      await upsertItems(this.db).run({ sessionId, rows: JSON.stringify(writes) })
-      if (!hadRows) await markHasTranscript(this.db).run({ sessionId })
+      const now = options.now ?? Date.now()
+      await upsertItems(this.db).run({ sessionId, rows: JSON.stringify(writes), now })
+      if (!hadRows) {
+        await markHasTranscript(this.db).run({ sessionId })
+        await ensurePackJob(this.db).run({ sessionId, due: now + CHAT_PACK_AFTER_MS, now })
+      }
     }
     return answers.map((answer) => {
       if (typeof answer !== 'string') return answer

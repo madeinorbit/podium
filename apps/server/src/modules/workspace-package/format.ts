@@ -38,6 +38,7 @@ export const FILE_CLASSES = [
   'pending-upload',
   'machine-command-file',
   'transcript',
+  'chat-pack',
 ] as const
 export type FileClass = (typeof FILE_CLASSES)[number]
 
@@ -48,6 +49,7 @@ export function fileClassOf(key: string): FileClass | undefined {
   if (key.startsWith('pending-uploads/')) return 'pending-upload'
   if (key.startsWith('machine-command-files/')) return 'machine-command-file'
   if (key.startsWith('transcripts/')) return 'transcript'
+  if (key.startsWith('chat/')) return 'chat-pack'
   return undefined
 }
 

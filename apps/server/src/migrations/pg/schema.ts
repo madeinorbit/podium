@@ -371,12 +371,34 @@ export const chatItems = pgTable(
     ts: isoTimestamp('ts').$type<SqliteRow<'chatItems'>['ts']>(),
     body: jsonText('body').notNull().$type<SqliteRow<'chatItems'>['body']>(),
     bodyBytes: int8('body_bytes').notNull().$type<SqliteRow<'chatItems'>['bodyBytes']>(),
+    storedAt: int8('stored_at').notNull().default(0).$type<SqliteRow<'chatItems'>['storedAt']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'chatItems'>['workspaceId']>(),
   },
   (table) => [
     primaryKey({ name: 'chat_items_pk', columns: [table.workspaceId, table.sessionId, table.seq] }),
     uniqueIndex('chat_items_key').on(table.workspaceId, table.sessionId, table.itemKey),
     index('idx_chat_items_rev').on(table.workspaceId, table.sessionId, table.rev),
+  ],
+)
+
+export const chatPacks = pgTable(
+  'chat_packs',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'chatPacks'>['sessionId']>(),
+    firstSeq: int8('first_seq').notNull().$type<SqliteRow<'chatPacks'>['firstSeq']>(),
+    lastSeq: int8('last_seq').notNull().$type<SqliteRow<'chatPacks'>['lastSeq']>(),
+    maxRev: int8('max_rev').notNull().$type<SqliteRow<'chatPacks'>['maxRev']>(),
+    fileKey: textC('file_key').notNull().$type<SqliteRow<'chatPacks'>['fileKey']>(),
+    bytes: int8('bytes').notNull().$type<SqliteRow<'chatPacks'>['bytes']>(),
+    items: int8('items').notNull().$type<SqliteRow<'chatPacks'>['items']>(),
+    sha256: textC('sha256').notNull().$type<SqliteRow<'chatPacks'>['sha256']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'chatPacks'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'chat_packs_pk',
+      columns: [table.workspaceId, table.sessionId, table.firstSeq],
+    }),
   ],
 )
 

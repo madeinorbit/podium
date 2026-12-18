@@ -15,6 +15,7 @@ export type FileAuditRoot =
   | 'artifacts'
   | 'pending-uploads'
   | 'machine-command-files'
+  | 'chat'
   | 'transcripts'
 
 /** Only identities from one bounded storage page; never file or panel contents. */
@@ -102,7 +103,9 @@ const referencesAmong = preparedFamily((db, t, shape: string) => {
         ? ['id', 'entry']
         : root === 'machine-command-files'
           ? ['key']
-          : ['machine', 'native', 'sequence', 'offset']
+          : root === 'chat'
+            ? ['id', 'sequence', 'key']
+            : ['machine', 'native', 'sequence', 'offset']
   const rows = sql.join(
     Array.from(
       { length: size },
@@ -167,6 +170,25 @@ const referencesAmong = preparedFamily((db, t, shape: string) => {
         .select({ one: sql`1` })
         .from(f)
         .where(inWorkspace(f, eq(f.storageKey, text(2))))
+        .limit(1)
+        .offset(0),
+    )
+  } else if (root === 'chat') {
+    // A pack file (POD-9058): its session's pack row of that first seq names it, through
+    // `chat_packs_pk`.
+    const p = t.chatPacks
+    referenced = exists(
+      db
+        .select({ one: sql`1` })
+        .from(p)
+        .where(
+          inWorkspace(
+            p,
+            eq(p.sessionId, text(2)),
+            eq(p.firstSeq, integer(3)),
+            eq(p.fileKey, text(4)),
+          ),
+        )
         .limit(1)
         .offset(0),
     )

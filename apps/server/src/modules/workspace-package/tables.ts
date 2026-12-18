@@ -57,6 +57,8 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
   },
   // The conversation items themselves (POD-9053): the source of truth, not a cache.
   chat_items: ROWS,
+  // The pack rows of quiet sessions (POD-9058): their files travel as class `chat-pack`.
+  chat_packs: ROWS,
   chatgpt_sign_in_attempts: ROWS,
   checkout_lost: ROWS,
   checkout_reach: ROWS,

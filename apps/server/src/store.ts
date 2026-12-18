@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { blobKey } from '@podium/blob-store'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
 import { type CountedLimits, createCountedLimits } from '@podium/identity'
 import { createLogger } from '@podium/logger'
@@ -44,6 +45,7 @@ import {
   PENDING_UPLOAD_EXPIRY,
   scheduleUploadExpiry,
 } from './modules/files/cleanup-refs'
+import { deleteBlobsLater } from './modules/files/delete-blobs-later'
 import { scheduleHousekeeping } from './modules/housekeeping/schedule'
 import { scheduleJob, wakeJobKind } from './modules/jobs/schedule'
 import { MACHINE_DIAGNOSTIC_JOB } from './modules/machines/diagnostic-job-ref'
@@ -58,6 +60,7 @@ import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
 import { ChatItemsRepository } from './store/chat-items'
+import { ChatPacksRepository, deleteChatPacksOfSession } from './store/chat-packs'
 import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
 import { CloudMachinesRepository } from './store/cloud-machines'
@@ -1670,6 +1673,8 @@ export class SessionStore {
   readonly blobDeletions: BlobDeletionsRepository
   /** Every session's finished conversation items (POD-9053), written by the runtime event gate. */
   readonly chatItems: ChatItemsRepository
+  /** The pack files of quiet sessions' items (POD-9058), written by the job `chat.pack`. */
+  readonly chatPacks: ChatPacksRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
   readonly housekeeping: HousekeepingRepository
@@ -1734,6 +1739,15 @@ export class SessionStore {
     this.sessions = new SessionsRepository(
       this.queries,
       async (id) => await this.observationCheckpoints.purge(id),
+      async (id) => {
+        const files = await deleteChatPacksOfSession(this.queries.db, id)
+        if (files.length > 0)
+          await deleteBlobsLater(
+            this,
+            this.workspaceId,
+            files.map((key) => blobKey(key)),
+          )
+      },
     )
     this.issues = new IssuesRepository(
       this.queries,
@@ -1896,6 +1910,7 @@ export class SessionStore {
     this.fileAudit = new FileAuditRepository(this.queries)
     this.blobDeletions = new BlobDeletionsRepository(this.queries)
     this.chatItems = new ChatItemsRepository(this.queries)
+    this.chatPacks = new ChatPacksRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {
