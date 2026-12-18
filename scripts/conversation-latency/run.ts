@@ -121,15 +121,13 @@ interface Group {
 /** One VM lease each. */
 export const GROUPS: readonly Group[] = [
   ...f1Groups('sqlite'),
-  {
-    name: 'live',
-    engine: 'sqlite',
-    cells: (['good', 'poor'] as const).flatMap((link) =>
-      (['F3', 'F5', 'F6'] as const).map((flow) =>
-        cell({ flow, surface: 'web', size: 20_000, machine: 'on', link, engine: 'sqlite' }),
-      ),
+  ...(['good', 'poor'] as const).map((link) => ({
+    name: `live-${link}`,
+    engine: 'sqlite' as const,
+    cells: (['F3', 'F5', 'F6'] as const).map((flow) =>
+      cell({ flow, surface: 'web', size: 20_000, machine: 'on', link, engine: 'sqlite' }),
     ),
-  },
+  })),
   {
     name: 'phone',
     engine: 'sqlite',
@@ -1125,6 +1123,12 @@ async function runGroup(
   chats: string,
   trace: boolean,
 ): Promise<GroupResult> {
+  // What is measured so far, kept on disk per cell: a run cut short still leaves its cells.
+  const checkpoint = () =>
+    writeFileSync(
+      join(root, 'results', `${group.name}.run${runNumber}.json.partial`),
+      JSON.stringify(Object.values(collected), null, 1),
+    )
   const startedAt = new Date().toISOString()
   ensureClients(false)
   const tpl = await template(root, group.engine, chats)
@@ -1183,6 +1187,7 @@ async function runGroup(
           `${group.name}: F1 ${size} machine ${machine} (${bySize.map((c) => c.flow + '/' + c.link).join(', ')})`,
         )
         await measureF1(rig, bySize, samples, collected)
+        checkpoint()
       }
       for (const c of cells.filter((c) => !c.flow.startsWith('F1'))) {
         log(`${group.name}: ${c.id}`)
@@ -1202,6 +1207,7 @@ async function runGroup(
           liveNewest.set(session.id, turns.emitMarked(daemon, session.id).marker)
           await pause(1000)
         }
+        checkpoint()
       }
       if (trace)
         for (const c of cells) {
@@ -1646,6 +1652,7 @@ async function main(): Promise<void> {
         join(root, 'results', `${group.name}.run${runNumber}.json`),
         JSON.stringify(result, null, 2),
       )
+      rmSync(join(root, 'results', `${group.name}.run${runNumber}.json.partial`), { force: true })
       log(
         `${group.name} run ${runNumber} done in ${Math.round((Date.now() - started) / 60_000)} min`,
       )
