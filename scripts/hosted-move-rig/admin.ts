@@ -37,7 +37,9 @@ export async function login(email?: string, password = process.env.RIG_PASSWORD)
   return cookies.join('; ')
 }
 
-export function trpc(cookie: string) {
+export type RigApi = ReturnType<typeof createTRPCClient<AppRouter>>
+
+export function trpc(cookie: string): RigApi {
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
