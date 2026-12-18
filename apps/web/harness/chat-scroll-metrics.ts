@@ -268,7 +268,13 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
       browser,
       dy,
       unexplained,
-      keyChanged: a.key !== null && b.key !== null && a.key !== b.key,
+      // A viewport whose height changed moves the probe line onto another row
+      // while the reader's row stays where it was: not a lost row (finding H).
+      keyChanged:
+        a.key !== null &&
+        b.key !== null &&
+        a.key !== b.key &&
+        !(a.clientHeight !== b.clientHeight && dy !== null && Math.abs(dy) < DEADBAND_PX),
       phase: b.phase,
       input,
     })
