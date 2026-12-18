@@ -77,6 +77,14 @@ export function installLatencyProbe(): void {
     (event) => performance.mark('lb:tap', { startTime: event.timeStamp }),
     { capture: true },
   )
+  // Paging back is a real wheel gesture: the app loads older items on reader input only.
+  window.addEventListener(
+    'wheel',
+    (event) => performance.mark('lb:wheel', { startTime: event.timeStamp }),
+    { capture: true, passive: true },
+  )
+  /** Where the next page-up gesture goes: the middle of the transcript scroller. */
+  let gesturePoint: { x: number; y: number; page: number } | undefined
 
   const visibleRect = (el: Element): DOMRect | undefined => {
     const r = el.getBoundingClientRect()
@@ -189,7 +197,7 @@ export function installLatencyProbe(): void {
   let current: Promise<WatchResult> | undefined
   const watch = (spec: WatchSpec): void => {
     current = new Promise<WatchResult>((resolve) => {
-      let startedAt = spec.start === 'now' ? performance.now() : Number.NaN
+      let startedAt = spec.start === 'now' && !spec.pageUp ? performance.now() : Number.NaN
       let frames = 0
       let candidate: { at: number; sig: string; same: number } | undefined
       let anchor: { el: Element; top: number; page: number; scroller: HTMLElement } | undefined
@@ -263,15 +271,19 @@ export function installLatencyProbe(): void {
           page: scroller.clientHeight,
           scroller,
         }
-        scroller.scrollTop = Math.max(0, scroller.scrollTop - scroller.clientHeight)
-        startedAt = performance.now()
+        // The test script now wheels one page up there; the clock starts at that wheel event.
+        gesturePoint = {
+          x: box.left + box.width / 2,
+          y: box.top + box.height / 2,
+          page: scroller.clientHeight,
+        }
       }
       channel.port1.onmessage = () => {
         if (done) return
         const t0 = performance.now()
         let sig: string | undefined
         if (Number.isNaN(startedAt)) {
-          const tap = performance.getEntriesByName('lb:tap').at(-1)
+          const tap = performance.getEntriesByName(spec.pageUp ? 'lb:wheel' : 'lb:tap').at(-1)
           if (tap && tap.startTime >= armedAt) startedAt = tap.startTime
         }
         if (!Number.isNaN(startedAt)) {
@@ -349,7 +361,7 @@ export function installLatencyProbe(): void {
       // A tap that never comes must not wait forever.
       setTimeout(() => {
         if (!done && Number.isNaN(startedAt))
-          finish({ ok: false, reason: 'no tap', startedAt, frames })
+          finish({ ok: false, reason: spec.pageUp ? 'no wheel' : 'no tap', startedAt, frames })
       }, 30_000)
     })
   }
@@ -364,7 +376,13 @@ export function installLatencyProbe(): void {
         .filter((m) => m.name.startsWith('lb:'))
         .map((m) => ({ name: m.name, at: m.startTime })),
     clearMarks: () => {
-      for (const name of ['lb:tap', 'lb:socket-open', 'lb:following']) performance.clearMarks(name)
+      for (const name of ['lb:tap', 'lb:wheel', 'lb:socket-open', 'lb:following'])
+        performance.clearMarks(name)
+    },
+    gesturePoint: () => {
+      const point = gesturePoint
+      gesturePoint = undefined
+      return point
     },
     timeOrigin: performance.timeOrigin,
   }

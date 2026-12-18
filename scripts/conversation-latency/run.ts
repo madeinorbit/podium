@@ -501,6 +501,8 @@ const PLACEHOLDERS = [
   '[data-testid="transcript-empty-state"]',
   '[data-testid="transcript-empty"]',
   '[data-testid="bootstrap-placeholder"]',
+  // The web's "Earlier transcript" pager: older items not drawn yet above the loaded ones.
+  '.transcript-pager',
 ].join(', ')
 
 interface Rig {
@@ -694,6 +696,16 @@ async function watch(
   await page.evaluate((s) => (window as any).__lb.watch(s), spec)
   if (afterArm) await afterArm()
   return (await page.evaluate(() => (window as any).__lb.result())) as WatchResult
+}
+
+/** One wheel gesture of a page up over the transcript, where the armed page-up check asks. */
+async function pageUpGesture(page: Page): Promise<void> {
+  const point = (await page.evaluate(() => (window as any).__lb.gesturePoint())) as
+    | { x: number; y: number; page: number }
+    | undefined
+  if (!point) return
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.wheel(0, -point.page)
 }
 
 const costs: number[] = []
@@ -923,13 +935,17 @@ async function measureF5(
     await client.page.waitForTimeout(1000)
     let waited = 0
     while (out.samples.length + out.failed < samples) {
-      const outcome = await watch(client.page, {
-        marker: session.newestMarker,
-        placeholders: PLACEHOLDERS,
-        start: 'now',
-        timeoutMs: 30_000,
-        pageUp: true,
-      })
+      const outcome = await watch(
+        client.page,
+        {
+          marker: session.newestMarker,
+          placeholders: PLACEHOLDERS,
+          start: 'now',
+          timeoutMs: 30_000,
+          pageUp: true,
+        },
+        () => pageUpGesture(client.page),
+      )
       const value = outcome.ok ? outcome.readableAt! - outcome.startedAt : undefined
       if (value !== undefined && value > 50) waited++
       record(out, outcome, value)
@@ -1060,13 +1076,17 @@ async function traceCell(
         await watchLive(client.page, rig.daemon, session.id, turns)
       } else if (c.flow === 'F5') {
         for (let i = 0; i < 5; i++)
-          await watch(client.page, {
-            marker: newest,
-            placeholders: PLACEHOLDERS,
-            start: 'now',
-            timeoutMs: 30_000,
-            pageUp: true,
-          })
+          await watch(
+            client.page,
+            {
+              marker: newest,
+              placeholders: PLACEHOLDERS,
+              start: 'now',
+              timeoutMs: 30_000,
+              pageUp: true,
+            },
+            () => pageUpGesture(client.page),
+          )
       } else if (c.flow === 'F6') {
         rig.link.cut()
         await client.page.waitForTimeout(2000)
@@ -1156,7 +1176,8 @@ async function runGroup(
   const origin = `http://127.0.0.1:${link.port}`
   const browser = await chromium.launch({
     headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    // Without smooth scrolling a wheel gesture lands at once: the page-up clock is the app's.
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-smooth-scrolling'],
   })
   const daemon = new FakeDaemon({
     port: server.port,
@@ -1383,7 +1404,8 @@ async function probe(root: string, surfaces: readonly Surface[]): Promise<void> 
   const link = await startShapedLink(server.port)
   const browser = await chromium.launch({
     headless: true,
-    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    // Without smooth scrolling a wheel gesture lands at once: the page-up clock is the app's.
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-smooth-scrolling'],
   })
   const daemon = new FakeDaemon({
     port: server.port,
@@ -1601,13 +1623,17 @@ async function probeDeepPaging(
   let shot = 0
   try {
     for (let i = 0; i < 90; i++) {
-      const r = await watch(client.page, {
-        marker: session.newestMarker,
-        placeholders: PLACEHOLDERS,
-        start: 'now',
-        timeoutMs: 15_000,
-        pageUp: true,
-      })
+      const r = await watch(
+        client.page,
+        {
+          marker: session.newestMarker,
+          placeholders: PLACEHOLDERS,
+          start: 'now',
+          timeoutMs: 15_000,
+          pageUp: true,
+        },
+        () => pageUpGesture(client.page),
+      )
       const state = await client.page.evaluate(() => {
         const rows = document.querySelectorAll('[data-transcript-row]')
         return {
