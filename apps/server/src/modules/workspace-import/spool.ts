@@ -19,10 +19,10 @@ import { BlobConditionFailed, type BlobStore, blobKey } from '@podium/blob-store
 import { MANIFEST_NAME, type PackageReader, partName } from '../workspace-package/package-io'
 
 export const SPOOL_ROOT = 'import-spool'
-const MANIFEST_KEY = blobKey(`${SPOOL_ROOT}/${MANIFEST_NAME}`)
-const HANDOVER_KEY = blobKey(`${SPOOL_ROOT}/handover-key`)
-const VAULT_KEY = blobKey(`${SPOOL_ROOT}/vault-key`)
-const PARTS_PREFIX = blobKey(`${SPOOL_ROOT}/parts`)
+const manifestKey = () => blobKey(`${SPOOL_ROOT}/${MANIFEST_NAME}`)
+const handoverKey = () => blobKey(`${SPOOL_ROOT}/handover-key`)
+const vaultKey = () => blobKey(`${SPOOL_ROOT}/vault-key`)
+const partsPrefix = () => blobKey(`${SPOOL_ROOT}/parts`)
 const partKey = (index: number) => blobKey(`${SPOOL_ROOT}/${partName(index)}`)
 
 async function readAll(store: BlobStore, key: ReturnType<typeof blobKey>) {
@@ -55,7 +55,7 @@ export class ImportSpool implements PackageReader {
 
   /** The manifest's bytes, once; a different manifest is `different`. */
   async putManifest(bytes: Uint8Array): Promise<PutOnce> {
-    return await this.putOnce(MANIFEST_KEY, bytes)
+    return await this.putOnce(manifestKey(), bytes)
   }
 
   /** A part the caller checked against the manifest. A part key holds only verified bytes. */
@@ -73,8 +73,8 @@ export class ImportSpool implements PackageReader {
   /** The parts held, by index, read from one listing of the spool. */
   async heldParts(): Promise<Set<number>> {
     const held = new Set<number>()
-    for await (const entry of this.store.list(PARTS_PREFIX)) {
-      const index = Number(entry.key.slice(PARTS_PREFIX.length + 1))
+    for await (const entry of this.store.list(partsPrefix())) {
+      const index = Number(entry.key.slice(partsPrefix().length + 1))
       if (Number.isInteger(index)) held.add(index)
     }
     return held
@@ -82,37 +82,37 @@ export class ImportSpool implements PackageReader {
 
   /** The wrapped handover private key: the one already kept, else `wrapped` written now. */
   async handoverKey(wrapped: () => Promise<Uint8Array>): Promise<Uint8Array> {
-    const kept = await readAll(this.store, HANDOVER_KEY)
+    const kept = await readAll(this.store, handoverKey())
     if (kept !== undefined) return kept
     const bytes = await wrapped()
-    const put = await this.putOnce(HANDOVER_KEY, bytes)
+    const put = await this.putOnce(handoverKey(), bytes)
     if (put === 'written' || put === 'same') return bytes
     // Another process wrote its own between the read and the put: that one is the key.
-    const winner = await readAll(this.store, HANDOVER_KEY)
+    const winner = await readAll(this.store, handoverKey())
     if (winner === undefined) throw new Error('the import handover key vanished from the spool')
     return winner
   }
 
   async readHandoverKey(): Promise<Uint8Array | undefined> {
-    return await readAll(this.store, HANDOVER_KEY)
+    return await readAll(this.store, handoverKey())
   }
 
   /** The source's sealed vault key (an envelope only the handover key opens), once. */
   async putSealedVaultKey(bytes: Uint8Array): Promise<PutOnce> {
-    return await this.putOnce(VAULT_KEY, bytes)
+    return await this.putOnce(vaultKey(), bytes)
   }
 
   async readSealedVaultKey(): Promise<Uint8Array | undefined> {
-    return await readAll(this.store, VAULT_KEY)
+    return await readAll(this.store, vaultKey())
   }
 
   async hasSealedVaultKey(): Promise<boolean> {
-    return (await this.store.head(VAULT_KEY)) !== undefined
+    return (await this.store.head(vaultKey())) !== undefined
   }
 
   // The importer's reader.
   async readManifest(): Promise<Uint8Array | undefined> {
-    return await readAll(this.store, MANIFEST_KEY)
+    return await readAll(this.store, manifestKey())
   }
 
   async readPart(index: number): Promise<Uint8Array | undefined> {

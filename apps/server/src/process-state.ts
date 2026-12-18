@@ -165,6 +165,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the purge plugin wiring of a database; holds services, no rows',
   ),
   nothing(
+    `${S}modules/workspace-import/job.ts`,
+    'parts',
+    'a StoreDatabase, weakly',
+    'the hosted import job wiring of a database (grants port, object storage, limits); holds services, no rows',
+  ),
+  nothing(
     `${S}modules/derived-family.ts`,
     'SERVED_QUERIES',
     'family and query name',
