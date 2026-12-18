@@ -4896,6 +4896,7 @@
         "src/test-support/capture-logs.ts",
         "src/test-support/capture-oracle.ts",
         "src/test-support/change-log-hooks.ts",
+        "src/test-support/chat-items.ts",
         "src/test-support/client-transport.ts",
         "src/test-support/collection-statement.ts",
         "src/test-support/core-test-api-alone.ts",
