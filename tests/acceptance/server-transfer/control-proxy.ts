@@ -35,12 +35,12 @@ function comparablePromote(frame: Record<string, unknown>): string {
 }
 
 let heldFirstChunk = false
+let heldReservation = false
 let corruptedValidation = false
 let droppedPromoteRequest = false
 let droppedPromoteReply = false
 let firstPromote: string | undefined
 let heldMidstageReply = false
-let sawRestartPrepare = false
 
 const server = Bun.serve<ProxyPeer>({
   hostname: '0.0.0.0',
@@ -65,13 +65,18 @@ const server = Bun.serve<ProxyPeer>({
         const frame = json(raw)
         const type = frame.type
 
-        if (type === 'serverTransferPrepareRequest' && heldMidstageReply) {
-          sawRestartPrepare = true
+        // The reservation, before the fence: the only step a cancel can still undo.
+        if (scenario === 'g6' && type === 'serverTransferPrepareRequest' && !heldReservation) {
+          heldReservation = true
+          mark('reservation-held')
+          void waitFor('release-reservation').then(() => downstream.send(raw))
+          return
         }
+        // The package's first chunk: the source is fenced and the package already cut.
         if (
           type === 'serverTransferChunkRequest' &&
           !heldFirstChunk &&
-          (scenario === 'g1' || scenario === 'g2' || scenario === 'g6' || scenario === 'g9')
+          (scenario === 'g1' || scenario === 'g2' || scenario === 'g9')
         ) {
           heldFirstChunk = true
           mark('first-success-chunk-held')
@@ -146,16 +151,6 @@ const server = Bun.serve<ProxyPeer>({
         heldMidstageReply = true
         mark('midstage-reply-held')
         return
-      }
-      if (
-        scenario === 'g8' &&
-        sawRestartPrepare &&
-        frame.type === 'serverTransferResult' &&
-        frame.operation === 'prepare' &&
-        typeof frame.receivedBytes === 'number' &&
-        frame.receivedBytes > 0
-      ) {
-        mark('resume-received-bytes', `${frame.receivedBytes}\n`)
       }
       const upstream = downstream.data.upstream
       if (upstream?.readyState === WebSocket.OPEN) upstream.send(raw)

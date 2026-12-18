@@ -19,7 +19,10 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     path: 'modules/updates/',
     reason: 'Builds, signs, publishes and installs the server software.',
   },
-  { path: 'modules/server-transfer/', reason: 'Snapshots and moves the server installation.' },
+  {
+    path: 'modules/server-transfer/',
+    reason: 'Moves the server installation: its workspace package and its candidate state folder.',
+  },
   {
     path: 'modules/workspace-package/directory.ts',
     reason: 'Reads and writes a workspace package as a folder of parts (POD-9039 development CLI).',

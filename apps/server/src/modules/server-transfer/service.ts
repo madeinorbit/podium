@@ -23,7 +23,7 @@ import { afterCommit } from '../../store/executor/executor'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import { isActiveTransfer, TransferJournal } from './journal'
 import { TransferLock } from './lock'
-import { type MachineTargetState, machineTarget } from './machine-target'
+import { type MachineTargetDeps, type MachineTargetState, machineTarget } from './machine-target'
 import type { MoveRun, MoveTarget, SourceRetirement } from './target'
 import {
   HOSTED_TRANSFER_CONFIRMATION,
@@ -61,9 +61,6 @@ export interface ServerTransferDeps {
   stateRoot: string
   sourceInstanceId: string
   hostMachine: HostMachine
-  sourceFeedIdentity: () =>
-    | { feedId: string; feedEpoch: string }
-    | Promise<{ feedId: string; feedEpoch: string }>
   sourceApplicationVersion: string
   sourceSchemaVersion: () => Promise<string>
   sourceWireSchemaDigest: string
@@ -86,7 +83,25 @@ export interface ServerTransferDeps {
     | undefined
     | Promise<PromotedTargetMetadata | undefined>
   sourceHealthy(): Promise<void>
-  checkpoint(): Promise<void>
+  /**
+   * The workspace package of a move to a machine (POD-9043): this build's schema level, the
+   * workspace's measured size, and its export with the installation section.
+   */
+  machinePackage: Pick<
+    MachineTargetDeps,
+    | 'schemaLevel'
+    | 'estimateBytes'
+    | 'exportPackage'
+    | 'sourceAvailableBytes'
+    | 'sleep'
+    | 'validatePollMs'
+    | 'validateTimeoutMs'
+  >
+  /**
+   * Seal the stored secrets still in plain text (the job `secrets.seal`'s work), while the
+   * source still writes: the package refuses a secret in plain text (POD-9043).
+   */
+  sealSecrets?(): Promise<void>
   /** Covers SQLite and every durable portable-file writer. */
   fence(): void | Promise<void>
   releaseFence(): void | Promise<void>
@@ -106,10 +121,9 @@ export interface ServerTransferDeps {
   acknowledgementTimeoutMs?: number
   /** Restarts a recovery-only source after a proven pre-promotion abort. */
   afterRecoveredAbort?(): void
-  snapshotAvailableBytes?: () => number | Promise<number>
   /**
    * The source vault (credential management design §7, "Moving the server"). Its
-   * data key goes to the target in promotion, and its key file is deleted when the
+   * data key goes to the target with the package, and its key file is deleted when the
    * transfer finalizes. Absent only in narrow legacy unit seams.
    */
   vault?: TransferVault
@@ -260,7 +274,6 @@ export class ServerTransferService {
         stateRoot: this.deps.stateRoot,
         sourceMachineId: () => this.sourceMachineId(),
         sourceInstanceId: this.deps.sourceInstanceId,
-        sourceFeedIdentity: this.deps.sourceFeedIdentity,
         sourceApplicationVersion: this.deps.sourceApplicationVersion,
         sourceSchemaVersion: this.deps.sourceSchemaVersion,
         sourceWireSchemaDigest: this.deps.sourceWireSchemaDigest,
@@ -268,10 +281,7 @@ export class ServerTransferService {
         sourceHealthy: this.deps.sourceHealthy,
         rpc: this.deps.rpc,
         targetState: this.deps.targetState,
-        checkpoint: this.deps.checkpoint,
-        ...(this.deps.snapshotAvailableBytes
-          ? { snapshotAvailableBytes: this.deps.snapshotAvailableBytes }
-          : {}),
+        ...this.deps.machinePackage,
         ...(this.deps.vault ? { vault: this.deps.vault } : {}),
         ...(this.deps.targetLinkKind ? { targetLinkKind: this.deps.targetLinkKind } : {}),
         uuid: this.uuid,
@@ -637,9 +647,11 @@ export class ServerTransferService {
         canceledCheck()
         await run.step('probe')
         record = await this.prepareEndpointHandoff(run.record(), target)
-        // The final snapshot must carry a claim hash for every browser connected
+        // The package must carry a claim hash for every browser connected
         // to the old origin. Mint while the source store is still writable.
         await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
+        // So is every secret sealed: an upgraded database may hold one the job has not reached.
+        await this.deps.sealSecrets?.()
         await authorization.reauthorize('fence')
         await hooks.beforeFence?.(run.record())
         await hooks.crash?.('after-seal')

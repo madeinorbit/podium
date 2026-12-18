@@ -1,4 +1,8 @@
-/** Explicit offline target promotion, invoked before its server starts. Never called by boot. */
+/**
+ * Explicit offline target promotion, invoked before its server starts. Never called by boot. A
+ * server move to a machine runs it on the candidate database it imported
+ * (`modules/server-transfer/target-import.ts`, POD-9043).
+ */
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
@@ -17,10 +21,15 @@ export async function promoteMachineAssignment(input: {
   sourceMachineId: string
   targetMachineId: string
   requestId: string
+  /** The database to promote in; default the state folder's `podium.db`. */
+  databasePath?: string
+  vaultKeyFile?: string
 }): Promise<void> {
-  const store = await SessionStore.open(join(stateDir(), 'podium.db'), {
-    id: asMachineId(input.targetMachineId),
-  })
+  const store = await SessionStore.open(
+    input.databasePath ?? join(stateDir(), 'podium.db'),
+    { id: asMachineId(input.targetMachineId) },
+    input.vaultKeyFile === undefined ? {} : { vaultKeyFile: input.vaultKeyFile },
+  )
   try {
     await store.transact(async () => {
       const mark = await store.sync.captureMark()

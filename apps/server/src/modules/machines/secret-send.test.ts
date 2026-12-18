@@ -101,29 +101,42 @@ describe('toMachine with a frame that carries a secret', () => {
 })
 
 /**
- * THE VAULT KEY IS NEVER QUEUED EITHER (credential management §7; POD-6906 S3).
- * A server-transfer promote frame carries the vault's data key. Parked in the
- * offline queue, it would reach whatever daemon attaches next, after the transfer
- * timed out as uncertain or was aborted, and ahead of the abort queued behind it.
- * The first test is POD-6906's repro, inverted.
+ * THE VAULT KEYS ARE NEVER QUEUED EITHER (credential management §7; POD-6906 S3).
+ * A server move's validate frame carries the workspace vault's and the install
+ * vault's data keys for the target's import (POD-9043). Parked in the offline
+ * queue, it would reach whatever daemon attaches next, after the move gave up on
+ * it. The first test is POD-6906's repro, inverted.
  */
-describe('toMachine with a promote frame that carries the vault key', () => {
-  /** Obviously fake: 32 bytes of 7, base64. */
+describe('toMachine with a validate frame that carries the vault keys', () => {
+  /** Obviously fake: 32 bytes of 7 and of 9, base64. */
   const DATA_KEY = Buffer.alloc(32, 7).toString('base64')
+  const INSTALL_KEY = Buffer.alloc(32, 9).toString('base64')
+  const transferId = '00000000-0000-4000-8000-0000000000c1'
 
-  function promote(vaultDataKey: string | null): ControlMessage {
+  function validate(keys: { data?: string; install?: string }): ControlMessage {
+    return {
+      type: 'serverTransferValidateRequest',
+      requestId: 'rpc-transfer-1',
+      transferId,
+      manifestDigest: 'b'.repeat(64),
+      ...(keys.data === undefined ? {} : { vaultDataKey: keys.data, vaultCheck: 'a'.repeat(64) }),
+      ...(keys.install === undefined
+        ? {}
+        : { installVaultDataKey: keys.install, installVaultCheck: 'c'.repeat(64) }),
+    }
+  }
+
+  function promote(): ControlMessage {
     return {
       type: 'serverTransferPromoteRequest',
-      requestId: 'rpc-transfer-1',
-      transferId: '00000000-0000-4000-8000-0000000000c1',
+      requestId: 'rpc-transfer-2',
+      transferId,
       manifestDigest: 'b'.repeat(64),
       publicUrl: 'https://podium.example',
       bindHost: '127.0.0.1',
       port: 18787,
       targetMode: 'server',
-      idempotencyKey: '00000000-0000-4000-8000-0000000000c1',
-      vaultDataKey,
-      ...(vaultDataKey === null ? {} : { vaultCheck: 'a'.repeat(64) }),
+      idempotencyKey: transferId,
     }
   }
 
@@ -132,13 +145,14 @@ describe('toMachine with a promote frame that carries the vault key', () => {
     const svc = makeService(link)
     let refusal: unknown
     try {
-      await svc.toMachine(MACHINE, promote(DATA_KEY))
+      await svc.toMachine(MACHINE, validate({ data: DATA_KEY, install: INSTALL_KEY }))
     } catch (error) {
       refusal = error
     }
     expect(isRefusedSend(refusal)).toBe(true)
     expect(String(refusal)).toContain('no daemon is connected')
     expect(String(refusal)).not.toContain(DATA_KEY)
+    expect(String(refusal)).not.toContain(INSTALL_KEY)
     link.kind = 'encrypted'
     const daemon = recorder()
     await svc.attach(MACHINE, daemon.send, [])
@@ -146,34 +160,43 @@ describe('toMachine with a promote frame that carries the vault key', () => {
     expect(daemon.got).toEqual([])
   })
 
-  test('is refused over a link the server judged plain', async () => {
+  test('is refused over a link the server judged plain, whichever key it holds', async () => {
     const svc = makeService({ kind: 'plain' })
     const daemon = recorder()
     await svc.attach(MACHINE, daemon.send, [])
-    await expect(svc.toMachine(MACHINE, promote(DATA_KEY))).rejects.toThrow(RefusedSendError)
-    await expect(svc.toMachine(MACHINE, promote(DATA_KEY))).rejects.toThrow('not encrypted')
+    for (const keys of [{ data: DATA_KEY }, { install: INSTALL_KEY }]) {
+      await expect(svc.toMachine(MACHINE, validate(keys))).rejects.toThrow(RefusedSendError)
+      await expect(svc.toMachine(MACHINE, validate(keys))).rejects.toThrow('not encrypted')
+    }
     expect(JSON.stringify(daemon.got)).not.toContain(DATA_KEY)
+    expect(JSON.stringify(daemon.got)).not.toContain(INSTALL_KEY)
   })
 
   test('goes to the attached daemon on a safe link', async () => {
     const svc = makeService({ kind: 'encrypted' })
     const daemon = recorder()
-    // No session-access capability: the transfer's own preflight judged the target.
+    // No session-access capability: the move's own preflight judged the target.
     await svc.attach(MACHINE, daemon.send, [])
-    await svc.toMachine(MACHINE, promote(DATA_KEY))
+    await svc.toMachine(MACHINE, validate({ data: DATA_KEY, install: INSTALL_KEY }))
     expect(JSON.stringify(daemon.got)).toContain(DATA_KEY)
+    expect(JSON.stringify(daemon.got)).toContain(INSTALL_KEY)
   })
 
-  test('a promote without a key is not queued either, but a plain link may carry it', async () => {
-    // Offline: a parked promote would commit after the transfer gave up on it.
+  test('a validate without keys and a promote are not queued either, but a plain link may carry them', async () => {
+    // Offline: a parked frame would act after the move gave up on it.
     const offline = makeService({ kind: undefined })
-    expect(() => offline.toMachine(MACHINE, promote(null))).toThrow(RefusedSendError)
-    // It holds no secret, so the plain-link rule is the key's alone (canary for the rule above).
+    expect(() => offline.toMachine(MACHINE, validate({}))).toThrow(RefusedSendError)
+    expect(() => offline.toMachine(MACHINE, promote())).toThrow(RefusedSendError)
+    // They hold no secret, so the plain-link rule is the keys' alone (canary for the rule above).
     const plain = makeService({ kind: 'plain' })
     const daemon = recorder()
     await plain.attach(MACHINE, daemon.send, [])
-    plain.toMachine(MACHINE, promote(null))
-    expect(daemon.got.map((m) => m.type)).toContain('serverTransferPromoteRequest')
+    plain.toMachine(MACHINE, validate({}))
+    plain.toMachine(MACHINE, promote())
+    expect(daemon.got.map((m) => m.type)).toEqual([
+      'serverTransferValidateRequest',
+      'serverTransferPromoteRequest',
+    ])
   })
 })
 

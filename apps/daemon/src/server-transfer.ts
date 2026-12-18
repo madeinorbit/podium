@@ -1,117 +1,120 @@
+/**
+ * THE SERVER MOVE, TARGET SIDE (POD-9043; docs/design/workspace-package.md, "A server move to a
+ * machine"). The source server drives the move over its own transport; this daemon answers the
+ * ten legs for the machine that becomes the server.
+ *
+ *   prepare   reserve the move: the stage, the lock, the candidate listener the source probes,
+ *             and the free space the move needs, refused with both figures. The first prepare
+ *             (before the source's fence) names no package; the final one names the package the
+ *             source exported under its fence.
+ *   chunk     the package's bytes in stream order: its manifest, then every part. A part of no
+ *             bytes is passed over; a chunk sent again is compared, never written twice.
+ *   validate  the vault keys are handed over here; the server's own `importServerMove` imports
+ *             the package into a CANDIDATE state folder inside the stage (a fresh database of
+ *             this build's schema level, the installation section, the workspace, its files).
+ *             The import runs on after the answer (`importing`); the source asks again until it
+ *             is `validated`. A refused import is a refusal before commit.
+ *   promote   the candidate's files move into the state folder one by one, each live original
+ *             moved aside into the stage first (a rename on one file system, never a copy), then
+ *             the config, the restart into a server and the serving proof.
+ *   abort / inspect / acknowledge: as their names say.
+ *
+ * No path copies a database file: the candidate database is written by the importer and moved.
+ * The data keys live only in memory: never in the stage meta, an argument list, a log line or an
+ * error text.
+ */
 import { createHash } from 'node:crypto'
-import { constants, createReadStream, existsSync } from 'node:fs'
-import {
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  statfs,
-} from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, statfs } from 'node:fs/promises'
 import { createServer, type Server as HttpServer } from 'node:http'
-import { basename, dirname, join, posix, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { asMachineId, type MachineId } from '@podium/model'
 import {
   canonicalServerTransferManifest,
-  SERVER_TRANSFER_CAPACITY_MARGIN,
+  SERVER_TRANSFER_FORMAT_VERSION,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
   type ServerBindHost,
   type ServerTransferErrorCode,
   type ServerTransferManifest,
-  type ServerTransferManifestEntry,
   type ServerTransferOperation,
+  type ServerTransferPart,
   type ServerTransferProof,
   type ServerTransferResultMessage,
   ServerTransferServingProof,
+  type ServerTransferSpaceProof,
+  type ServerTransferState,
+  serverTransferStreamBytes,
   wireSchemaDigest,
 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { configPath, stateDir } from '@podium/runtime/config'
 import { fsyncPathAsync } from '@podium/runtime/fsync'
-import {
-  readWrappedInstallDataKey,
-  restoreWrappedInstallDataKey,
-  writeWrappedInstallDataKey,
-} from '@podium/runtime/install-vault'
-import { bumpInstallationGeneration } from '@podium/runtime/installation-identity'
 import { resolveInstanceId } from '@podium/runtime/instance'
 import { validatePublicUrl } from '@podium/runtime/setup'
-import { openDatabase } from '@podium/runtime/sqlite'
 import {
   applyTargetServerPromotion,
   establishTargetMachineId,
   finalizeTargetServerPromotion,
   MachineIdentityConflictError,
 } from '@podium/runtime/transfer-lifecycle'
-import {
-  fileKeyProvider,
-  type KeyProvider,
-  readWrappedDataKey,
-  resolveVaultKeyPath,
-  vaultCheckValue,
-  writeWrappedDataKey,
-} from '@podium/runtime/vault-key'
+import { fileKeyProvider, resolveVaultKeyPath, vaultCheckValue } from '@podium/runtime/vault-key'
 import type { ControlHandlers, DaemonContext } from './control/context'
 
 const TRANSFER_DIR = '.server-transfer'
-const MAX_TOTAL_BYTES = 512 * 1024 * 1024
-// `pending-uploads`: composer files held until a send claims them (POD-2148).
-// `chat`: a quiet session's conversation items, packed (POD-9058).
-// `chat-bodies`: long tool outputs, stored whole (POD-9059).
-const PORTABLE_ROOTS = [
-  'transcripts',
-  'artifacts',
-  'uploads',
-  'pending-uploads',
-  'chat',
-  'chat-bodies',
-] as const
-const PORTABLE_ROOT_FILES = ['podium.db'] as const
+/** The package as received: `manifest.json` and `parts/NNNNNN`, the server's folder layout. */
+const PACKAGE_DIR = 'package'
+const MANIFEST_FILE = 'manifest.json'
+/** The candidate state folder the import writes; promotion moves its files into place. */
+const CANDIDATE_DIR = 'server'
+/** The live originals promotion moved aside, at their paths relative to the state folder. */
+const BACKUP_DIR = 'backup'
+/** The candidate's files, listed once before the first live file moves. */
+const INVENTORY_FILE = 'inventory.json'
+/** A database's companions: moved aside with it, so an old journal never meets a new file. */
+const DATABASE_COMPANIONS = ['podium.db-wal', 'podium.db-shm', 'podium.db-journal'] as const
+/** How long a validate waits for an import before answering `importing`. */
+const IMPORT_ANSWER_WAIT_MS = 5_000
 
-type StageState = 'staging' | 'validated' | 'promoting' | 'promoted' | 'aborted' | 'uncertain'
-interface PromotionInventoryEntry {
-  path: string
-  kind: 'portable' | 'config'
-  hadOriginal: boolean
-  size?: number
-  sha256?: string
-  mode?: number
+const partName = (index: number): string => `parts/${String(index).padStart(6, '0')}`
+
+type StageState = 'staging' | 'importing' | 'validated' | 'promoting' | 'promoted' | 'uncertain'
+
+/** The stream cursor: the next byte expected, in the package's manifest or in a part. */
+interface StreamCursor {
+  part: ServerTransferPart
+  offset: number
+  /** Every byte received before this one. */
+  received: number
 }
+
 interface StageMeta {
-  version: 1
+  version: 2
   operationId: string
   transferId: string
   manifest: ServerTransferManifest
   manifestDigest: string
-  totalBytes: number
-  received: Record<string, number>
+  cursor: StreamCursor
   state: StageState
   targetMachineId: MachineId
   sourceMachineId: MachineId
   proof?: ServerTransferProof
   servingProof?: ServerTransferServingProof
-  promotionPlan?: PromotionInventoryEntry[]
+  /** A refused import: answered to every validate until the source aborts. */
+  importFailure?: { code: ServerTransferErrorCode; message: string }
   promotion?: {
     idempotencyKey: string
     publicUrl: string
     bindHost: ServerBindHost
     port: number
     targetMode: 'server'
-    /** The source's check value for the data key; an HMAC, never the key. */
-    vaultCheck?: string
   }
   /**
-   * The vault key file this machine wraps a handed-over data key with. Recorded
-   * BEFORE a missing file is created, so an abort or a failed promotion can delete
-   * exactly the file this transfer created and never one the machine already had.
+   * The vault key file this machine wraps a handed-over data key with. Recorded BEFORE a missing
+   * file is created, so an abort deletes exactly the file this move created, never one the
+   * machine already had.
    */
   vault?: { keyPath: string; keyFileCreated: boolean }
-  /** The check value of the data key this target stored; returned on a repeat. */
+  /** The check value of the workspace vault key the candidate stores. */
   vaultCheck?: string
   publicUrl?: string
   bindHost?: ServerBindHost
@@ -120,8 +123,24 @@ interface StageMeta {
   acknowledged?: boolean
 }
 
+/** One candidate file, and whether promotion found a live original at its place. */
+interface InventoryEntry {
+  path: string
+  hadOriginal: boolean
+}
+
 let heldLock: { transferId: string; handle: Awaited<ReturnType<typeof open>> } | undefined
 let candidateListener: { transferId: string; server: HttpServer } | undefined
+/** The import running in this process; it outlives the validate request that started it. */
+let importRun:
+  | { transferId: string; done: Promise<void>; settled: boolean; aborted: boolean }
+  | undefined
+/** The package's parts, read once from its manifest per transfer. */
+let partsCache: { transferId: string; parts: PackagePart[] } | undefined
+
+interface PackagePart {
+  bytes: number
+}
 
 async function stopCandidateListener(transferId: string): Promise<void> {
   if (candidateListener?.transferId !== transferId) return
@@ -229,7 +248,16 @@ function lockPath(): string {
   return join(root(), 'active.lock')
 }
 
-function assertPortablePath(path: string): void {
+function packagePath(transferId: string, part: ServerTransferPart): string {
+  return join(
+    stageRoot(transferId),
+    PACKAGE_DIR,
+    part === 'manifest' ? MANIFEST_FILE : partName(part),
+  )
+}
+
+/** `path` (relative to the state folder) under `base`, refused if it escapes it. */
+function under(base: string, path: string): string {
   if (
     path.length === 0 ||
     path.includes('\\') ||
@@ -238,41 +266,21 @@ function assertPortablePath(path: string): void {
   ) {
     fail('unsafe-path', `unsafe transfer path: ${path}`)
   }
-  const allowed =
-    PORTABLE_ROOT_FILES.includes(path as (typeof PORTABLE_ROOT_FILES)[number]) ||
-    PORTABLE_ROOTS.some((prefix) => path.startsWith(`${prefix}/`))
-  if (!allowed || posix.normalize(path) !== path)
-    fail('unsafe-path', `path is not portable: ${path}`)
+  const resolved = resolve(base, path)
+  if (!resolved.startsWith(`${resolve(base)}${sep}`))
+    fail('unsafe-path', `transfer path escaped its folder: ${path}`)
+  return resolved
 }
 
-function stagePath(transferId: string, path: string): string {
-  assertPortablePath(path)
-  const base = resolve(stageRoot(transferId), 'files')
-  const candidate = resolve(base, path)
-  if (candidate !== base && !candidate.startsWith(`${base}${sep}`))
-    fail('unsafe-path', `transfer path escaped stage: ${path}`)
-  return candidate
-}
-
-function statePath(path: string): string {
-  assertPortablePath(path)
-  const base = resolve(stateDir())
-  const candidate = resolve(base, path)
-  if (candidate !== base && !candidate.startsWith(`${base}${sep}`))
-    fail('unsafe-path', `transfer path escaped state root: ${path}`)
-  return candidate
-}
-
-function stagePartPath(transferId: string, path: string): string {
-  assertPortablePath(path)
-  return join(stageRoot(transferId), 'parts', path)
-}
-
-async function ensureRealDirectory(path: string): Promise<void> {
-  const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+async function lstatOrUndefined(path: string) {
+  return await lstat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined
     throw error
   })
+}
+
+async function ensureRealDirectory(path: string): Promise<void> {
+  const existing = await lstatOrUndefined(path)
   if (existing) {
     if (existing.isSymbolicLink() || !existing.isDirectory())
       fail('unsafe-path', 'transfer directory is not a real directory')
@@ -289,10 +297,7 @@ async function assertRealParents(base: string, relativePath: string): Promise<vo
   let current = base
   for (const segment of relativePath.split('/').slice(0, -1)) {
     current = join(current, segment)
-    const info = await lstat(current).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    })
+    const info = await lstatOrUndefined(current)
     if (!info) return
     if (info.isSymbolicLink() || !info.isDirectory())
       fail('unsafe-path', `transfer parent is not a real directory: ${relativePath}`)
@@ -314,7 +319,7 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 
 async function readMeta(transferId: string): Promise<StageMeta> {
   const parsed = JSON.parse(await readFile(metaPath(transferId), 'utf8')) as StageMeta
-  if (parsed.version !== 1 || parsed.transferId !== transferId)
+  if (parsed.version !== 2 || parsed.transferId !== transferId)
     fail('invalid-request', 'invalid transfer journal')
   return parsed
 }
@@ -332,6 +337,8 @@ async function readRequestMeta(transferId: string): Promise<StageMeta> {
 async function acquireLock(transferId: string): Promise<void> {
   if (heldLock?.transferId === transferId) return
   if (heldLock) fail('refused', `another transfer is active: ${heldLock.transferId}`)
+  if (importRun && !importRun.settled && importRun.transferId !== transferId)
+    fail('refused', `another transfer is importing: ${importRun.transferId}`)
   await ensureRealDirectory(root())
   for (;;) {
     try {
@@ -380,35 +387,10 @@ function digestManifest(manifest: ServerTransferManifest): string {
   return createHash('sha256').update(canonicalServerTransferManifest(manifest)).digest('hex')
 }
 
-async function fileDigest(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 }))
-    hash.update(chunk)
-  return hash.digest('hex')
-}
-
-async function capacityProof(
-  totalBytes: number,
-  manifest: ServerTransferManifestEntry[],
-): Promise<{ availableBytes: number; requiredBytes: number; sufficient: boolean }> {
+/** The free space of the state folder's file system against what a move needs. */
+async function spaceFor(requiredBytes: number): Promise<ServerTransferSpaceProof> {
   const fs = await statfs(stateDir())
   const availableBytes = fs.bavail * fs.bsize
-  let backupBytes = 0
-  for (const entry of manifest) {
-    const destination = statePath(entry.path)
-    await assertRealParents(stateDir(), entry.path)
-    const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return undefined
-      throw error
-    })
-    if (!existing) continue
-    if (existing.isSymbolicLink() || !existing.isFile())
-      fail('unsafe-path', `target path is not a regular file: ${entry.path}`)
-    backupBytes += existing.size
-  }
-  const requiredBytes = Math.ceil(
-    (totalBytes + backupBytes) * (1 + SERVER_TRANSFER_CAPACITY_MARGIN),
-  )
   return { availableBytes, requiredBytes, sufficient: availableBytes >= requiredBytes }
 }
 
@@ -422,58 +404,6 @@ export async function writeFully(
     const result = await handle.write(data, written, data.length - written, offset + written)
     if (result.bytesWritten <= 0) fail('internal', 'short transfer write')
     written += result.bytesWritten
-  }
-}
-
-async function candidateProof(meta: StageMeta): Promise<ServerTransferProof> {
-  const dbEntry = meta.manifest.files.find((entry) => entry.path === 'podium.db')
-  if (!dbEntry) fail('candidate-invalid', 'portable state must include podium.db')
-
-  let db: ReturnType<typeof openDatabase> | undefined
-  try {
-    db = openDatabase(stagePath(meta.transferId, dbEntry.path), { readOnly: true })
-    const integrity = db.prepare('PRAGMA integrity_check').get() as
-      | { integrity_check?: string }
-      | undefined
-    if (integrity?.integrity_check !== 'ok')
-      fail('candidate-invalid', 'candidate database failed integrity_check')
-    // A target enrollment and the source feed must belong to the same workspace.
-    // Neither an enrollment elsewhere nor an ambiguous identity proves this move.
-    const matches = db
-      .prepare(`SELECT f.feed_id, f.epoch
-      FROM sync_feed AS f JOIN machines AS m ON m.workspace_id = f.workspace_id
-      WHERE m.id = ? AND m.revoked_at IS NULL AND f.feed_id = ? AND f.epoch = ?`)
-      .all(meta.targetMachineId, meta.manifest.sourceFeedId, meta.manifest.sourceFeedEpoch) as {
-      feed_id: string
-      epoch: string
-    }[]
-    const feed = matches[0]
-    if (matches.length !== 1 || !feed)
-      fail(
-        'identity-mismatch',
-        'candidate must have exactly one active target enrollment in the source feed workspace',
-      )
-    const schema = db
-      .prepare('SELECT name FROM __drizzle_migrations ORDER BY name DESC LIMIT 1')
-      .get() as { name?: string } | undefined
-    if (!schema?.name) fail('candidate-invalid', 'candidate database has no schema ledger')
-    if (schema.name !== meta.manifest.schemaVersion)
-      fail('candidate-invalid', 'candidate schema does not match transfer manifest')
-    return {
-      operationId: meta.operationId,
-      transferId: meta.transferId,
-      manifestDigest: meta.manifestDigest,
-      targetMachineId: meta.targetMachineId,
-      feedId: feed.feed_id,
-      feedEpoch: feed.epoch,
-      schemaVersion: schema.name,
-      buildVersion: process.env.PODIUM_APP_VERSION ?? 'dev',
-    }
-  } catch (error) {
-    if (error instanceof ServerTransferError) throw error
-    throw new ServerTransferError('candidate-invalid', 'candidate database schema is not supported')
-  } finally {
-    db?.close()
   }
 }
 
@@ -492,29 +422,13 @@ function validateManifest(
   transferId: string,
   targetMachineId: MachineId,
 ): void {
+  if (manifest.formatVersion !== SERVER_TRANSFER_FORMAT_VERSION)
+    fail('invalid-request', 'the move manifest is of another format')
   if (manifest.transferId !== transferId) fail('identity-mismatch', 'manifest transfer id changed')
   if (manifest.targetMachineId !== targetMachineId)
     fail('identity-mismatch', 'manifest target identity changed')
   if (manifest.sourceMachineId === manifest.targetMachineId)
     fail('identity-mismatch', 'source and target machines must differ')
-  if (manifest.files.length > 20_000) fail('invalid-request', 'transfer manifest is too large')
-  if (manifest.packageBytes > MAX_TOTAL_BYTES) fail('capacity-exceeded', 'transfer is too large')
-  const sorted = [...manifest.files].sort((a, b) =>
-    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
-  )
-  if (JSON.stringify(sorted) !== JSON.stringify(manifest.files))
-    fail('invalid-request', 'manifest must be sorted')
-  const seen = new Set<string>()
-  let total = 0
-  for (const entry of manifest.files) {
-    assertPortablePath(entry.path)
-    if (seen.has(entry.path)) fail('invalid-request', `duplicate manifest path: `)
-    seen.add(entry.path)
-    total += entry.size
-    if (total > MAX_TOTAL_BYTES) fail('capacity-exceeded', 'transfer is too large')
-  }
-  if (total !== manifest.packageBytes)
-    fail('size-mismatch', 'manifest total does not match packageBytes')
   if (digestManifest(manifest) !== manifestDigest)
     fail('digest-mismatch', 'manifest digest mismatch')
 }
@@ -533,6 +447,10 @@ async function refuseLegacySourceJournal(): Promise<void> {
   }
 }
 
+function needsRecovery(state: StageState): boolean {
+  return state === 'uncertain' || state === 'promoting'
+}
+
 async function prepare(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'serverTransferPrepareRequest' }>,
@@ -541,13 +459,10 @@ async function prepare(
   await refuseLegacySourceJournal()
   await acquireLock(msg.transferId)
   try {
-    const space = await capacityProof(msg.manifest.packageBytes, msg.manifest.files)
-    if (!space.sufficient) fail('capacity-exceeded', 'target has insufficient staging capacity')
     const existing = await readMeta(msg.transferId).catch(() => undefined)
     if (existing) {
       if (
         existing.manifestDigest !== msg.manifestDigest ||
-        existing.totalBytes !== msg.manifest.packageBytes ||
         existing.publicUrl !== msg.publicUrl ||
         existing.bindHost !== msg.bindHost ||
         existing.port !== msg.port ||
@@ -560,42 +475,37 @@ async function prepare(
         fail('identity-mismatch', 'transfer source identity changed')
       await exposeCandidateListener(existing)
       return result(msg.requestId, msg.transferId, 'prepare', {
-        ok: existing.state !== 'uncertain' && existing.state !== 'promoting',
+        ok: !needsRecovery(existing.state),
         state: existing.state,
         manifestDigest: existing.manifestDigest,
-        receivedBytes: Object.values(existing.received).reduce((sum, n) => sum + n, 0),
+        receivedBytes: existing.cursor.received,
         idempotent: true,
         targetCapability: 'server-only',
         buildVersion: process.env.PODIUM_APP_VERSION ?? 'dev',
         wireSchemaDigest: wireSchemaDigest(),
-        space,
-        ...(existing.state === 'uncertain' || existing.state === 'promoting'
+        space: await spaceFor(msg.manifest.requiredBytes),
+        ...(needsRecovery(existing.state)
           ? { errorCode: 'uncertain-commit' as const, error: 'transfer requires recovery' }
           : {}),
       })
     }
+    // The space a move needs, refused with both figures before anything is written.
+    const space = await spaceFor(msg.manifest.requiredBytes)
+    if (!space.sufficient)
+      fail(
+        'capacity-exceeded',
+        `this machine has ${space.availableBytes} bytes free; the move needs ${space.requiredBytes}`,
+      )
     const dir = stageRoot(msg.transferId)
     await ensureRealDirectory(dir)
-    for (const entry of msg.manifest.files) {
-      await assertRealParents(dir, entry.path)
-      const path = stagePartPath(msg.transferId, entry.path)
-      await ensureRealDirectory(dirname(path))
-      const handle = await open(path, 'wx', entry.mode & 0o777)
-      try {
-        await handle.sync()
-      } finally {
-        await handle.close()
-      }
-      await fsyncPathAsync(dirname(path))
-    }
+    if (msg.manifest.package !== null) await ensureRealDirectory(join(dir, PACKAGE_DIR, 'parts'))
     const meta: StageMeta = {
-      version: 1,
+      version: 2,
       operationId: msg.manifest.operationId,
       transferId: msg.transferId,
       manifest: msg.manifest,
       manifestDigest: msg.manifestDigest,
-      totalBytes: msg.manifest.packageBytes,
-      received: Object.fromEntries(msg.manifest.files.map((entry) => [entry.path, 0])),
+      cursor: { part: 'manifest', offset: 0, received: 0 },
       state: 'staging',
       targetMachineId: ctx.machineId,
       sourceMachineId: asMachineId(msg.manifest.sourceMachineId),
@@ -623,6 +533,83 @@ async function prepare(
   }
 }
 
+/**
+ * The package's parts, from its received manifest: checked against the digest and length the
+ * move manifest names, once per transfer. The importer checks every part's own digest.
+ */
+async function packageParts(meta: StageMeta): Promise<PackagePart[]> {
+  if (partsCache?.transferId === meta.transferId) return partsCache.parts
+  const pkg = meta.manifest.package
+  if (pkg === null) fail('invalid-request', 'this stage carries no package')
+  const bytes = await readFile(packagePath(meta.transferId, 'manifest'))
+  if (
+    bytes.length !== pkg.manifestBytes ||
+    createHash('sha256').update(bytes).digest('hex') !== pkg.digest
+  )
+    fail('digest-mismatch', "the package's manifest does not match the move manifest")
+  let parts: PackagePart[]
+  try {
+    const parsed = JSON.parse(bytes.toString('utf8')) as {
+      workspaceId?: unknown
+      parts?: { index?: unknown; bytes?: unknown }[]
+    }
+    parts = (parsed.parts ?? []).map((part, i) => {
+      if (part.index !== i || typeof part.bytes !== 'number' || part.bytes < 0)
+        throw new Error('part')
+      return { bytes: part.bytes }
+    })
+    if (parsed.workspaceId !== pkg.workspaceId) throw new Error('workspace')
+  } catch {
+    fail('invalid-request', "the package's manifest cannot be read")
+  }
+  if (
+    parts.length !== pkg.parts ||
+    parts.reduce((sum, part) => sum + part.bytes, 0) !== pkg.partBytes
+  )
+    fail('size-mismatch', "the package's parts do not add up to the move manifest")
+  partsCache = { transferId: meta.transferId, parts }
+  return parts
+}
+
+/** The length of `part`: the manifest's from the move manifest, a part's from the package's. */
+async function partLength(meta: StageMeta, part: ServerTransferPart): Promise<number> {
+  const pkg = meta.manifest.package
+  if (pkg === null) fail('invalid-request', 'this stage carries no package')
+  if (part === 'manifest') return pkg.manifestBytes
+  const entry = (await packageParts(meta))[part]
+  if (entry === undefined) fail('unknown-file', `the package has no part ${part}`)
+  return entry.bytes
+}
+
+/** Past a complete part: the next one, creating every part of no bytes on the way. */
+async function advance(meta: StageMeta): Promise<void> {
+  const parts = await packageParts(meta)
+  let next = meta.cursor.part === 'manifest' ? 0 : meta.cursor.part + 1
+  while (next < parts.length && parts[next]?.bytes === 0) {
+    const handle = await open(packagePath(meta.transferId, next), 'w', 0o600)
+    await handle.close()
+    next += 1
+  }
+  meta.cursor = { part: next, offset: 0, received: meta.cursor.received }
+}
+
+/** Whether the stream is complete: past the last part. */
+async function streamComplete(meta: StageMeta): Promise<boolean> {
+  if (meta.manifest.package === null || meta.cursor.part === 'manifest') return false
+  return (
+    meta.cursor.received === serverTransferStreamBytes(meta.manifest) &&
+    meta.cursor.part >= (await packageParts(meta)).length
+  )
+}
+
+/** Stream order: the manifest first, then the parts by index. */
+function before(a: ServerTransferPart, b: ServerTransferPart): boolean {
+  if (a === b) return false
+  if (a === 'manifest') return true
+  if (b === 'manifest') return false
+  return a < b
+}
+
 async function chunk(
   msg: Extract<ControlMessage, { type: 'serverTransferChunkRequest' }>,
 ): Promise<ServerTransferResultMessage> {
@@ -630,35 +617,45 @@ async function chunk(
   const meta = await readRequestMeta(msg.transferId)
   if (meta.manifestDigest !== msg.manifestDigest)
     fail('conflicting-digest', 'manifest digest mismatch')
-  if (meta.state !== 'staging') {
-    if (meta.state === 'promoted') {
-      await releaseLock(msg.transferId)
-      return result(msg.requestId, msg.transferId, 'chunk', {
-        ok: true,
-        state: 'promoted',
-        manifestDigest: meta.manifestDigest,
-        path: msg.path,
-        offset: msg.offset,
-        idempotent: true,
-      })
-    }
-    fail(
-      meta.state === 'uncertain' ? 'uncertain-commit' : 'invalid-request',
-      `transfer is not staging: ${meta.state}`,
-    )
+  if (meta.state === 'promoted') {
+    await releaseLock(msg.transferId)
+    return result(msg.requestId, msg.transferId, 'chunk', {
+      ok: true,
+      state: 'promoted',
+      manifestDigest: meta.manifestDigest,
+      part: msg.part,
+      offset: msg.offset,
+      idempotent: true,
+    })
   }
-  const entry = meta.manifest.files.find((candidate) => candidate.path === msg.path)
-  if (!entry) fail('unknown-file', `path is not in manifest: ${msg.path}`)
+  if (needsRecovery(meta.state)) fail('uncertain-commit', `transfer is not staging: ${meta.state}`)
+  if (meta.manifest.package === null)
+    fail('invalid-request', 'this stage reserves the move and carries no package')
   const data = Buffer.from(msg.data, 'base64')
   if (data.length !== msg.expectedLength || data.toString('base64') !== msg.data)
     fail('invalid-request', 'transfer chunk length or base64 encoding is invalid')
   if (data.length === 0 || data.length > SERVER_TRANSFER_MAX_CHUNK_BYTES)
     fail('oversized-chunk', 'invalid transfer chunk size')
-  const received = meta.received[msg.path] ?? 0
-  if (msg.offset === received) {
-    if (msg.offset + data.length > entry.size)
-      fail('size-mismatch', 'transfer chunk exceeds file size')
-    const handle = await open(stagePartPath(msg.transferId, msg.path), 'r+')
+  const cursor = meta.cursor
+  // Bytes past the next expected one: a gap, refused before any part length is read (a part's
+  // length is known only once the package's manifest is in).
+  if (
+    meta.state === 'staging' &&
+    (before(cursor.part, msg.part) || (msg.part === cursor.part && msg.offset > cursor.offset))
+  )
+    fail(
+      'offset-gap',
+      `non-contiguous transfer chunk: expected ${String(cursor.part)}@${cursor.offset}, got ${String(msg.part)}@${msg.offset}`,
+    )
+  const length = await partLength(meta, msg.part)
+  if (msg.offset + data.length > length) fail('size-mismatch', 'transfer chunk exceeds its part')
+  // The next bytes of the stream.
+  if (meta.state === 'staging' && msg.part === cursor.part && msg.offset === cursor.offset) {
+    const handle = await open(
+      packagePath(msg.transferId, msg.part),
+      msg.offset === 0 ? 'w' : 'r+',
+      0o600,
+    )
     try {
       await writeFully(handle, data, msg.offset)
       await handle.truncate(msg.offset + data.length)
@@ -666,19 +663,30 @@ async function chunk(
     } finally {
       await handle.close()
     }
-    meta.received[msg.path] = received + data.length
+    meta.cursor = {
+      part: cursor.part,
+      offset: cursor.offset + data.length,
+      received: cursor.received + data.length,
+    }
+    if (meta.cursor.offset === length) await advance(meta)
     await writeJson(metaPath(msg.transferId), meta)
     return result(msg.requestId, msg.transferId, 'chunk', {
       ok: true,
       state: 'staging',
       manifestDigest: meta.manifestDigest,
-      path: msg.path,
+      part: msg.part,
       offset: msg.offset,
       receivedBytes: data.length,
     })
   }
-  if (msg.offset < received && msg.offset + data.length <= received) {
-    const handle = await open(stagePartPath(msg.transferId, msg.path), 'r')
+  // A chunk sent again: the bytes already written must be the same.
+  const behind =
+    before(msg.part, cursor.part) ||
+    (msg.part === cursor.part && msg.offset + data.length <= cursor.offset) ||
+    meta.state !== 'staging'
+  if (behind) {
+    const handle = await open(packagePath(msg.transferId, msg.part), 'r').catch(() => undefined)
+    if (handle === undefined) fail('size-mismatch', 'the staged part is missing')
     const existing = Buffer.alloc(data.length)
     try {
       const read = await handle.read(existing, 0, data.length, msg.offset)
@@ -689,83 +697,246 @@ async function chunk(
     if (existing.equals(data))
       return result(msg.requestId, msg.transferId, 'chunk', {
         ok: true,
-        state: 'staging',
+        state: meta.state,
         manifestDigest: meta.manifestDigest,
-        path: msg.path,
+        part: msg.part,
         offset: msg.offset,
         receivedBytes: data.length,
         idempotent: true,
       })
+    fail('conflicting-digest', 'a chunk sent again differs from the bytes received')
   }
   fail(
-    msg.offset > received ? 'offset-gap' : 'offset-overlap',
-    `non-contiguous transfer chunk: expected ${received}, got ${msg.offset}`,
+    'offset-gap',
+    `non-contiguous transfer chunk: expected ${String(cursor.part)}@${cursor.offset}, got ${String(msg.part)}@${msg.offset}`,
   )
+}
+
+/** A handed-over data key and its check value, checked for shape; null when none was sent. */
+function handedKey(
+  key: string | null | undefined,
+  check: string | undefined,
+  name: string,
+): { dataKey: Buffer; check: string } | null {
+  if (key === undefined || key === null) {
+    if (check !== undefined)
+      fail('invalid-request', `a ${name} check value was sent without a data key`)
+    return null
+  }
+  if (check === undefined)
+    fail('invalid-request', `a ${name} data key was sent without its check value`)
+  const dataKey = Buffer.from(key, 'base64')
+  if (dataKey.length !== 32) {
+    dataKey.fill(0)
+    fail('invalid-request', `the ${name} data key has the wrong length`)
+  }
+  return { dataKey, check }
+}
+
+/** Delete the key file this move created; never one the machine already had. */
+async function removeCreatedKeyFile(meta: StageMeta): Promise<void> {
+  if (!meta.vault?.keyFileCreated) return
+  await rm(meta.vault.keyPath, { force: true })
+}
+
+/**
+ * THE VAULT HAND-OVER, TARGET SIDE (credential management design §7, "Moving the server"). The
+ * source hands its vault data keys over in the validate request, each with its check value
+ * `vaultCheckValue(dataKey, transferId)`. This machine's key file (created 0600 when missing,
+ * recorded first) must wrap and unwrap each to the same check value; the import then wraps the
+ * keys into the candidate database. A wrong key is refused with this machine's own check value
+ * before anything is imported.
+ */
+async function vaultHandover(
+  meta: StageMeta,
+  msg: Extract<ControlMessage, { type: 'serverTransferValidateRequest' }>,
+): Promise<{ keyPath: string; workspace: Buffer | null; install: Buffer | null; check?: string }> {
+  const workspace = handedKey(msg.vaultDataKey, msg.vaultCheck, 'vault')
+  let install: { dataKey: Buffer; check: string } | null = null
+  try {
+    install = handedKey(msg.installVaultDataKey, msg.installVaultCheck, 'install vault')
+    const keyPath = resolveVaultKeyPath(process.env, resolveInstanceId(process.env))
+    if (meta.vault?.keyPath !== keyPath) {
+      await removeCreatedKeyFile(meta)
+      // Durable BEFORE the first wrap creates the file.
+      meta.vault = { keyPath, keyFileCreated: !existsSync(keyPath) }
+      await writeJson(metaPath(meta.transferId), meta)
+    }
+    if (!workspace && !install) return { keyPath, workspace: null, install: null }
+    let provider: Awaited<ReturnType<typeof fileKeyProvider>>
+    try {
+      provider = await fileKeyProvider(keyPath)
+    } catch (error) {
+      fail(
+        'refused',
+        `the vault key file on this machine cannot be used: ${error instanceof Error ? error.message : 'unreadable'}`,
+      )
+    }
+    const checkOf = async (dataKey: Buffer): Promise<string> => {
+      const opened = await provider.unwrap(await provider.wrap(dataKey))
+      try {
+        return vaultCheckValue(opened, msg.transferId)
+      } finally {
+        opened.fill(0)
+      }
+    }
+    if (workspace) {
+      const check = await checkOf(workspace.dataKey)
+      if (check !== workspace.check) throw new VaultCheckRefusal(check)
+    }
+    if (install && (await checkOf(install.dataKey)) !== install.check)
+      fail('refused', 'the install vault data key does not open to the check value the source sent')
+    return {
+      keyPath,
+      workspace: workspace?.dataKey ?? null,
+      install: install?.dataKey ?? null,
+      ...(workspace ? { check: workspace.check } : {}),
+    }
+  } catch (error) {
+    workspace?.dataKey.fill(0)
+    install?.dataKey.fill(0)
+    throw error
+  }
+}
+
+class VaultCheckRefusal extends Error {
+  constructor(readonly check: string) {
+    super('the vault data key does not open to the check value the source sent')
+    this.name = 'VaultCheckRefusal'
+  }
+}
+
+/**
+ * Start the import of the received package into the candidate folder, in this process: it
+ * outlives the request. Its outcome is written to the stage meta; the keys are wiped after it.
+ */
+function startImport(
+  ctx: DaemonContext,
+  meta: StageMeta,
+  keys: { keyPath: string; workspace: Buffer | null; install: Buffer | null; check?: string },
+): void {
+  const run = { transferId: meta.transferId, settled: false, aborted: false } as {
+    transferId: string
+    done: Promise<void>
+    settled: boolean
+    aborted: boolean
+  }
+  const importServerMove = ctx.importServerMove
+  run.done = (async () => {
+    try {
+      if (!importServerMove) fail('refused', 'this daemon cannot import a server move')
+      const facts = await importServerMove({
+        candidateDir: join(stageRoot(meta.transferId), CANDIDATE_DIR),
+        packageDir: join(stageRoot(meta.transferId), PACKAGE_DIR),
+        sourceMachineId: meta.sourceMachineId,
+        targetMachineId: meta.targetMachineId,
+        transferId: meta.transferId,
+        vaultKeyFile: keys.keyPath,
+        vaultDataKey: keys.workspace,
+        installVaultDataKey: keys.install,
+        progress: () => {
+          if (run.aborted) throw new ServerTransferError('refused', 'the move was aborted')
+        },
+      })
+      if (run.aborted) return
+      const done = await readMeta(meta.transferId)
+      done.proof = {
+        operationId: done.operationId,
+        transferId: done.transferId,
+        manifestDigest: done.manifestDigest,
+        targetMachineId: done.targetMachineId,
+        feedId: facts.feedId,
+        feedEpoch: facts.feedEpoch,
+        schemaVersion: facts.schemaVersion,
+        buildVersion: process.env.PODIUM_APP_VERSION ?? 'dev',
+      }
+      if (keys.check !== undefined) done.vaultCheck = keys.check
+      done.state = 'validated'
+      await writeJson(metaPath(meta.transferId), done)
+    } catch (error) {
+      if (run.aborted) return
+      const failed = await readMeta(meta.transferId).catch(() => undefined)
+      if (failed === undefined) return
+      // The importer's refusal names tables, parts and figures, never a value.
+      failed.importFailure = {
+        code: error instanceof ServerTransferError ? error.code : 'import-failed',
+        message: (error instanceof Error ? error.message : 'the import failed').slice(0, 1_900),
+      }
+      failed.state = 'staging'
+      await writeJson(metaPath(meta.transferId), failed).catch(() => {})
+    } finally {
+      keys.workspace?.fill(0)
+      keys.install?.fill(0)
+      run.settled = true
+    }
+  })()
+  importRun = run
 }
 
 async function validate(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'serverTransferValidateRequest' }>,
 ): Promise<ServerTransferResultMessage> {
-  await acquireLock(msg.transferId)
-  const meta = await readRequestMeta(msg.transferId)
-  if (meta.manifestDigest !== msg.manifestDigest)
-    fail('conflicting-digest', 'manifest digest mismatch')
-  if (meta.targetMachineId !== ctx.machineId)
-    fail('identity-mismatch', 'transfer target identity changed')
-  if (meta.state === 'promoted') {
-    await releaseLock(msg.transferId)
-    return result(msg.requestId, msg.transferId, 'validate', {
-      ok: true,
-      state: 'promoted',
-      manifestDigest: meta.manifestDigest,
-      proof: meta.proof,
-      servingProof: meta.servingProof,
-      idempotent: true,
-    })
-  }
-  if (meta.state === 'uncertain') fail('uncertain-commit', 'transfer requires recovery')
-  if (meta.state === 'validated' && meta.proof)
-    return result(msg.requestId, msg.transferId, 'validate', {
-      ok: true,
-      state: 'validated',
-      manifestDigest: meta.manifestDigest,
-      proof: meta.proof,
-      servingProof: meta.servingProof,
-      idempotent: true,
-    })
-  for (const entry of meta.manifest.files) {
-    if ((meta.received[entry.path] ?? 0) !== entry.size)
-      fail('size-mismatch', `incomplete transfer file: ${entry.path}`)
-    const part = stagePartPath(msg.transferId, entry.path)
-    const final = stagePath(msg.transferId, entry.path)
-    let path = part
-    const info = await lstat(part).catch(async (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      path = final
-      return lstat(final)
-    })
-    if (info.isSymbolicLink()) fail('unsafe-path', `staged file is a symlink: ${entry.path}`)
-    if (!info.isFile() || info.size !== entry.size || (info.mode & 0o777) !== entry.mode)
-      fail('size-mismatch', `staged file metadata mismatch: ${entry.path}`)
-    if ((await fileDigest(path)) !== entry.sha256)
-      fail('digest-mismatch', `staged file digest mismatch: ${entry.path}`)
-    if (path === part) {
-      await ensureRealDirectory(dirname(final))
-      await rename(part, final)
-      await fsyncPathAsync(dirname(final))
+  // The keys arrive as text in this request; the buffers made of them are wiped after use.
+  {
+    await acquireLock(msg.transferId)
+    let meta = await readRequestMeta(msg.transferId)
+    if (meta.manifestDigest !== msg.manifestDigest)
+      fail('conflicting-digest', 'manifest digest mismatch')
+    if (meta.targetMachineId !== ctx.machineId)
+      fail('identity-mismatch', 'transfer target identity changed')
+    const answer = (value: StageMeta, idempotent: boolean): ServerTransferResultMessage =>
+      result(msg.requestId, msg.transferId, 'validate', {
+        ok: value.importFailure === undefined,
+        state: value.state,
+        manifestDigest: value.manifestDigest,
+        ...(value.proof ? { proof: value.proof } : {}),
+        ...(value.servingProof ? { servingProof: value.servingProof } : {}),
+        ...(value.vaultCheck ? { vaultCheck: value.vaultCheck } : {}),
+        ...(value.importFailure
+          ? { errorCode: value.importFailure.code, error: value.importFailure.message }
+          : {}),
+        idempotent,
+      })
+    if (meta.state === 'promoted' || meta.state === 'validated') return answer(meta, true)
+    if (needsRecovery(meta.state)) fail('uncertain-commit', 'transfer requires recovery')
+    if (meta.importFailure) return answer(meta, true)
+    const running = importRun?.transferId === msg.transferId && !importRun.settled
+    if (!running) {
+      if (meta.state === 'staging' && !(await streamComplete(meta)))
+        fail('size-mismatch', 'the package has not been received completely')
+      // An import this process did not start (it restarted) resumes with this request's keys.
+      let keys: Awaited<ReturnType<typeof vaultHandover>>
+      try {
+        keys = await vaultHandover(meta, msg)
+      } catch (error) {
+        if (!(error instanceof VaultCheckRefusal)) throw error
+        return result(msg.requestId, msg.transferId, 'validate', {
+          ok: false,
+          state: meta.state,
+          manifestDigest: meta.manifestDigest,
+          vaultCheck: error.check,
+          errorCode: 'refused',
+          error: error.message,
+        })
+      }
+      meta.state = 'importing'
+      await writeJson(metaPath(msg.transferId), meta)
+      startImport(ctx, meta, keys)
     }
+    // A small package is imported within the answer; a larger one is asked about again.
+    const run = importRun
+    if (run) {
+      await Promise.race([
+        run.done,
+        new Promise<void>((resolve) =>
+          setTimeout(resolve, ctx.serverTransferImportWaitMs ?? IMPORT_ANSWER_WAIT_MS).unref?.(),
+        ),
+      ])
+    }
+    meta = await readRequestMeta(msg.transferId)
+    return answer(meta, running)
   }
-  meta.proof = await candidateProof(meta)
-  meta.state = 'validated'
-  await writeJson(metaPath(msg.transferId), meta)
-  return result(msg.requestId, msg.transferId, 'validate', {
-    ok: true,
-    state: 'validated',
-    manifestDigest: meta.manifestDigest,
-    proof: meta.proof,
-    idempotent: false,
-  })
 }
 
 export type ServerTransferCrashPoint =
@@ -787,156 +958,79 @@ async function crashPoint(ctx: DaemonContext, point: ServerTransferCrashPoint): 
   }
 }
 
-function livePathFor(item: PromotionInventoryEntry): string {
-  return item.kind === 'config' ? configPath() : statePath(item.path)
-}
-
-function backupPathFor(meta: StageMeta, item: PromotionInventoryEntry): string {
-  const backupRoot = resolve(stageRoot(meta.transferId), 'backup', 'originals')
-  const relative = item.kind === 'config' ? 'config.json' : join('portable', item.path)
-  const candidate = resolve(backupRoot, relative)
-  if (!candidate.startsWith(`${backupRoot}${sep}`))
-    fail('unsafe-path', `backup path escaped transfer stage: ${item.path}`)
-  return candidate
-}
-
-async function inspectOriginal(
-  path: string,
-  kind: PromotionInventoryEntry['kind'],
-): Promise<PromotionInventoryEntry> {
-  if (kind === 'portable') await assertRealParents(stateDir(), path)
-  const livePath = kind === 'config' ? configPath() : statePath(path)
-  const info = await lstat(livePath).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return undefined
-    throw error
-  })
-  if (!info) return { path, kind, hadOriginal: false }
-  if (info.isSymbolicLink() || !info.isFile())
-    fail('unsafe-path', `target path is not a regular file: ${path}`)
-  return {
-    path,
-    kind,
-    hadOriginal: true,
-    size: info.size,
-    sha256: await fileDigest(livePath),
-    mode: info.mode & 0o777,
-  }
-}
-
-async function buildPromotionInventory(meta: StageMeta): Promise<PromotionInventoryEntry[]> {
-  const portable = await Promise.all(
-    meta.manifest.files.map((entry) => inspectOriginal(entry.path, 'portable')),
-  )
-  return [...portable, await inspectOriginal('config.json', 'config')]
-}
-
-async function verifyInventoryFile(
-  path: string,
-  item: PromotionInventoryEntry,
-  label: string,
-): Promise<void> {
-  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return undefined
-    throw error
-  })
-  if (!item.hadOriginal) {
-    if (info) fail('refused', `${label} appeared after promotion inventory was persisted`)
-    return
-  }
-  if (
-    !info ||
-    info.isSymbolicLink() ||
-    !info.isFile() ||
-    info.size !== item.size ||
-    (info.mode & 0o777) !== item.mode ||
-    (await fileDigest(path)) !== item.sha256
-  )
-    fail('refused', `${label} no longer matches the durable promotion inventory`)
-}
-
-async function persistRecoveryBackups(ctx: DaemonContext, meta: StageMeta): Promise<void> {
-  if (!meta.promotionPlan) {
-    meta.promotionPlan = await buildPromotionInventory(meta)
-    await writeJson(metaPath(meta.transferId), meta)
-  }
-
-  await crashPoint(ctx, 'before-backup')
-  const backupRoot = join(stageRoot(meta.transferId), 'backup', 'originals')
-  await ensureRealDirectory(backupRoot)
-  for (const item of meta.promotionPlan) {
-    if (!item.hadOriginal) continue
-    const backupPath = backupPathFor(meta, item)
-    if (meta.state === 'validated') {
-      const livePath = livePathFor(item)
-      await ensureRealDirectory(dirname(backupPath))
-      try {
-        await copyFile(livePath, backupPath, constants.COPYFILE_EXCL)
-        await chmodIfNeeded(backupPath, item.mode ?? 0o600)
-        await fsyncPathAsync(backupPath)
-        await fsyncPathAsync(dirname(backupPath))
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
+/** Every file under `dir`, relative to it, in `/` form; refuses a link or a special file. */
+async function filesUnder(dir: string): Promise<string[]> {
+  const out: string[] = []
+  const walk = async (at: string) => {
+    for (const entry of await readdir(at, { withFileTypes: true })) {
+      const path = join(at, entry.name)
+      if (entry.isSymbolicLink()) fail('unsafe-path', 'the candidate holds a link')
+      if (entry.isDirectory()) await walk(path)
+      else if (entry.isFile()) out.push(relative(dir, path).split(sep).join('/'))
+      else fail('unsafe-path', 'the candidate holds a special file')
     }
-    await verifyInventoryFile(backupPath, item, `recovery backup for ${item.path}`)
   }
-
-  if (meta.state === 'validated') {
-    for (const item of meta.promotionPlan)
-      await verifyInventoryFile(livePathFor(item), item, `live original ${item.path}`)
-    await crashPoint(ctx, 'after-backup')
-    meta.state = 'promoting'
-    await writeJson(metaPath(meta.transferId), meta)
-  } else if (meta.state !== 'promoting') {
-    fail('uncertain-commit', `transfer cannot resume promotion from ${meta.state}`)
-  }
-  await crashPoint(ctx, 'after-promoting-journal')
+  await walk(dir)
+  return out.sort()
 }
 
-async function installedFileMatches(
-  path: string,
-  expected: ServerTransferManifestEntry,
-): Promise<boolean> {
-  const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+/**
+ * THE PROMOTION INVENTORY: the candidate's files, the database's companions first, each with
+ * whether a live original sits at its place. Written once, before the first live file moves.
+ */
+async function promotionInventory(meta: StageMeta): Promise<InventoryEntry[]> {
+  const path = join(stageRoot(meta.transferId), INVENTORY_FILE)
+  const known = await readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return undefined
     throw error
   })
-  if (!info) return false
-  if (info.isSymbolicLink() || !info.isFile())
-    fail('unsafe-path', `target path is not a regular file: ${expected.path}`)
-  return (
-    info.size === expected.size &&
-    (info.mode & 0o777) === expected.mode &&
-    (await fileDigest(path)) === expected.sha256
-  )
+  if (known !== undefined) return JSON.parse(known) as InventoryEntry[]
+  const candidate = join(stageRoot(meta.transferId), CANDIDATE_DIR)
+  const files = await filesUnder(candidate)
+  if (!files.includes('podium.db')) fail('candidate-invalid', 'the candidate has no database')
+  const live = resolve(stateDir())
+  const inventory: InventoryEntry[] = []
+  for (const file of [...DATABASE_COMPANIONS.filter((c) => !files.includes(c)), ...files]) {
+    if (file.startsWith(`${TRANSFER_DIR}/`)) fail('unsafe-path', 'the candidate names the stage')
+    await assertRealParents(live, file)
+    const original = await lstatOrUndefined(under(live, file))
+    if (original && (original.isSymbolicLink() || !original.isFile()))
+      fail('unsafe-path', `target path is not a regular file: ${file}`)
+    inventory.push({ path: file, hadOriginal: original !== undefined })
+  }
+  await writeJson(path, inventory)
+  return inventory
 }
 
-async function installPortableFile(
+/**
+ * Move one candidate file into place: the live original into the stage's backup first. Each
+ * step is a rename, safe to run again after a crash at any point.
+ */
+async function installCandidateFile(
   meta: StageMeta,
-  entry: ServerTransferManifestEntry,
+  item: InventoryEntry,
+  touched: Set<string>,
 ): Promise<void> {
-  const source = stagePath(meta.transferId, entry.path)
-  const destination = statePath(entry.path)
-  await assertRealParents(stateDir(), entry.path)
-  if (await installedFileMatches(destination, entry)) return
-
-  await ensureRealDirectory(dirname(destination))
-  const temp = join(
-    dirname(destination),
-    `.${basename(destination)}.server-transfer-${meta.transferId}.tmp`,
-  )
-  try {
-    await copyFile(source, temp, constants.COPYFILE_EXCL)
-    await chmodIfNeeded(temp, entry.mode)
-    await fsyncPathAsync(temp)
-    await fsyncPathAsync(dirname(temp))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    if (!(await installedFileMatches(temp, entry)))
-      fail('uncertain-commit', `stale install candidate conflicts for ${entry.path}`)
+  const stage = stageRoot(meta.transferId)
+  const live = under(stateDir(), item.path)
+  const staged = under(join(stage, CANDIDATE_DIR), item.path)
+  const backup = under(join(stage, BACKUP_DIR), item.path)
+  const stagedThere = (await lstatOrUndefined(staged)) !== undefined
+  if (item.hadOriginal && (await lstatOrUndefined(backup)) === undefined) {
+    if ((await lstatOrUndefined(live)) !== undefined) {
+      await ensureRealDirectory(dirname(backup))
+      await rename(live, backup)
+      touched.add(dirname(backup))
+      touched.add(dirname(live))
+    } else if (stagedThere) {
+      fail('uncertain-commit', `the live original of ${item.path} is gone`)
+    }
   }
-  await rename(temp, destination)
-  await fsyncPathAsync(dirname(destination))
+  if (stagedThere) {
+    await ensureRealDirectory(dirname(live))
+    await rename(staged, live)
+    touched.add(dirname(live))
+  }
 }
 
 async function persistTargetConfig(
@@ -957,210 +1051,6 @@ function exactServingProof(
 ): void {
   if (JSON.stringify(observed) !== JSON.stringify(expected))
     fail('identity-mismatch', 'serving callback proof does not match the promoted transfer')
-}
-
-/**
- * THE VAULT HAND-OVER, TARGET SIDE (credential management design §7, "Moving the
- * server"). The source hands its vault's data key over in the promote request,
- * with its check value `vaultCheckValue(dataKey, transferId)`. This machine wraps
- * the key under its OWN outside key (its key file, created 0600 when missing),
- * proves it opens again to the same check value, and only then changes anything:
- *
- *  1. before any live file is touched: wrap, unwrap, compare the check. A wrong
- *     key is refused with this machine's own check value and the stage stays
- *     `validated`, so the source can abort cleanly.
- *  2. after the portable files are installed: write the wrapped key into the
- *     installed database and read it back.
- *
- * A failure after (2) and before `promoted` puts the copied `vault_key` row back
- * and deletes a key file this transfer created. The data key itself lives only in
- * memory here: it is never written to the stage meta, the promotion input, a log
- * line or an error message.
- */
-interface VaultHandover {
-  /** The workspace vault's data key; null when the source had none to hand over. */
-  dataKey: Buffer | null
-  provider: KeyProvider
-  /** The workspace key's check value; the source compares it to its own. */
-  check: string | undefined
-  /** The install vault's data key and its check (POD-8454); null when the source had none. */
-  install: { dataKey: Buffer; check: string } | null
-}
-
-class VaultCheckRefusal extends Error {
-  constructor(readonly check: string) {
-    super('the vault data key does not open to the check value the source sent')
-    this.name = 'VaultCheckRefusal'
-  }
-}
-
-/** Delete the key file this transfer created; never one the machine already had. */
-async function removeCreatedKeyFile(meta: StageMeta): Promise<void> {
-  if (!meta.vault?.keyFileCreated) return
-  await rm(meta.vault.keyPath, { force: true })
-}
-
-/** One handed-over data key and its check value, checked for shape; null when none was sent. */
-function handedKey(
-  key: string | null | undefined,
-  check: string | undefined,
-  name: string,
-): { dataKey: Buffer; check: string } | null {
-  if (key === undefined || key === null) {
-    if (check !== undefined)
-      fail('invalid-request', `a ${name} check value was sent without a data key`)
-    return null
-  }
-  if (check === undefined)
-    fail('invalid-request', `a ${name} data key was sent without its check value`)
-  const dataKey = Buffer.from(key, 'base64')
-  if (dataKey.length !== 32) {
-    dataKey.fill(0)
-    fail('invalid-request', `the ${name} data key has the wrong length`)
-  }
-  return { dataKey, check }
-}
-
-async function prepareVaultHandover(
-  meta: StageMeta,
-  msg: Extract<ControlMessage, { type: 'serverTransferPromoteRequest' }>,
-): Promise<VaultHandover | null> {
-  const workspace = handedKey(msg.vaultDataKey, msg.vaultCheck, 'vault')
-  let install: { dataKey: Buffer; check: string } | null
-  try {
-    install = handedKey(msg.installVaultDataKey, msg.installVaultCheck, 'install vault')
-  } catch (error) {
-    workspace?.dataKey.fill(0)
-    throw error
-  }
-  if (!workspace && !install) return null
-  try {
-    const keyPath = resolveVaultKeyPath(process.env, resolveInstanceId(process.env))
-    if (meta.vault?.keyPath !== keyPath) {
-      await removeCreatedKeyFile(meta)
-      // Durable BEFORE the first wrap creates the file.
-      meta.vault = { keyPath, keyFileCreated: !existsSync(keyPath) }
-      await writeJson(metaPath(meta.transferId), meta)
-    }
-    let provider: KeyProvider
-    try {
-      provider = await fileKeyProvider(keyPath)
-    } catch (error) {
-      fail(
-        'refused',
-        `the vault key file on this machine cannot be used: ${error instanceof Error ? error.message : 'unreadable'}`,
-      )
-    }
-    const checkOf = async (dataKey: Buffer): Promise<string> => {
-      const opened = await provider.unwrap(await provider.wrap(dataKey))
-      try {
-        return vaultCheckValue(opened, msg.transferId)
-      } finally {
-        opened.fill(0)
-      }
-    }
-    if (workspace) {
-      const check = await checkOf(workspace.dataKey)
-      if (check !== workspace.check) throw new VaultCheckRefusal(check)
-    }
-    if (install && (await checkOf(install.dataKey)) !== install.check) {
-      fail('refused', 'the install vault data key does not open to the check value the source sent')
-    }
-    return { dataKey: workspace?.dataKey ?? null, provider, check: workspace?.check, install }
-  } catch (error) {
-    workspace?.dataKey.fill(0)
-    install?.dataKey.fill(0)
-    // Nothing live was touched yet: a key file made for this attempt goes again.
-    if (meta.state === 'validated') await removeCreatedKeyFile(meta)
-    throw error
-  }
-}
-
-type WrappedRow = { keyId: string; wrapped: Buffer; workspaceId?: string } | null
-/** The rows the hand-over replaced, as copied; a key absent here was not touched. */
-type CopiedVaultRow = { workspace?: WrappedRow; install?: WrappedRow }
-
-/** Prove the stored wrapped key opens to the handed-over key. */
-async function provedStored(
-  stored: WrappedRow,
-  provider: KeyProvider,
-  transferId: string,
-  check: string,
-  name: string,
-): Promise<void> {
-  if (!stored || stored.keyId !== provider.keyId)
-    fail('internal', `the installed database does not hold the wrapped ${name} data key`)
-  const opened = await provider.unwrap(stored.wrapped, stored.keyId, stored.workspaceId)
-  const observed = vaultCheckValue(opened, transferId)
-  opened.fill(0)
-  if (observed !== check)
-    fail('internal', `the stored ${name} data key does not open to the handed-over key`)
-}
-
-/** Write the wrapped keys into the installed database and prove they open. */
-async function installVaultKey(
-  handover: VaultHandover,
-  transferId: string,
-  copied: (row: CopiedVaultRow) => void,
-): Promise<void> {
-  const db = openDatabase(join(stateDir(), 'podium.db'))
-  try {
-    const before: CopiedVaultRow = {}
-    if (handover.dataKey) before.workspace = readWrappedDataKey(db)
-    if (handover.install) before.install = readWrappedInstallDataKey(db)
-    copied(before)
-    if (handover.dataKey && handover.check) {
-      await writeWrappedDataKey(db, handover.provider, handover.dataKey)
-      await provedStored(
-        readWrappedDataKey(db),
-        handover.provider,
-        transferId,
-        handover.check,
-        'vault',
-      )
-    }
-    if (handover.install) {
-      // The install's own secrets are sealed under this key (POD-8454).
-      writeWrappedInstallDataKey(
-        db,
-        handover.provider.keyId,
-        await handover.provider.wrap(handover.install.dataKey),
-      )
-      await provedStored(
-        readWrappedInstallDataKey(db),
-        handover.provider,
-        transferId,
-        handover.install.check,
-        'install vault',
-      )
-    }
-  } finally {
-    db.close()
-  }
-}
-
-/** Undo the hand-over: the copied rows back, a key file this transfer created gone. */
-async function rollBackVaultHandover(
-  meta: StageMeta,
-  copied: CopiedVaultRow | undefined,
-): Promise<void> {
-  if (copied !== undefined) {
-    const db = openDatabase(join(stateDir(), 'podium.db'))
-    try {
-      if (copied.workspace !== undefined) {
-        if (copied.workspace)
-          db.prepare('UPDATE vault_key SET key_id = ?, wrapped_data_key = ? WHERE id = 1').run(
-            copied.workspace.keyId,
-            copied.workspace.wrapped.toString('base64'),
-          )
-        else db.prepare('DELETE FROM vault_key').run()
-      }
-      if (copied.install !== undefined) restoreWrappedInstallDataKey(db, copied.install)
-    } finally {
-      db.close()
-    }
-  }
-  await removeCreatedKeyFile(meta)
 }
 
 async function promote(
@@ -1187,7 +1077,6 @@ async function promote(
     bindHost: msg.bindHost,
     port: msg.port,
     targetMode: msg.targetMode,
-    ...(msg.vaultCheck !== undefined ? { vaultCheck: msg.vaultCheck } : {}),
   } as const
 
   if (meta.state === 'promoted') {
@@ -1203,7 +1092,6 @@ async function promote(
       acknowledged: meta.acknowledged,
       proof: meta.proof,
       servingProof: meta.servingProof,
-      ...(meta.vaultCheck ? { vaultCheck: meta.vaultCheck } : {}),
       idempotent: true,
     })
   }
@@ -1225,60 +1113,26 @@ async function promote(
   if (meta.promotion && JSON.stringify(meta.promotion) !== JSON.stringify(promotion))
     fail('conflicting-digest', 'promotion idempotency key or input conflicts')
 
-  let handover: VaultHandover | null
-  try {
-    handover = await prepareVaultHandover(meta, msg)
-  } catch (error) {
-    if (!(error instanceof VaultCheckRefusal)) throw error
-    await releaseLock(msg.transferId)
-    return result(msg.requestId, msg.transferId, 'promote', {
-      ok: false,
-      state: meta.state,
-      manifestDigest: meta.manifestDigest,
-      vaultCheck: error.check,
-      errorCode: meta.state === 'promoting' ? 'uncertain-commit' : 'refused',
-      error: error.message,
-    })
-  }
-  // undefined: the installed database's vault row was not touched in this attempt.
-  let copiedVaultRow: CopiedVaultRow | undefined
-
   meta.promotion = promotion
   meta.publicUrl = checked.normalized
   meta.port = msg.port
-  try {
-    meta.promotionPlan ??= await buildPromotionInventory(meta)
-    await writeJson(metaPath(msg.transferId), meta)
-  } catch (error) {
-    handover?.dataKey?.fill(0)
-    handover?.install?.dataKey.fill(0)
-    if (meta.state === 'validated') await removeCreatedKeyFile(meta)
-    throw error
-  }
+  await writeJson(metaPath(msg.transferId), meta)
 
   try {
-    await persistRecoveryBackups(ctx, meta)
-    for (const entry of meta.manifest.files) await installPortableFile(meta, entry)
-    if (handover)
-      await installVaultKey(handover, msg.transferId, (row) => {
-        copiedVaultRow = row
-      })
-    // Each retry restores the original snapshot first, so this always advances
-    // source generation N to N+1, even after config was saved before a crash.
-    // Older snapshots have no installation identity to advance.
-    const identityDb = openDatabase(join(stateDir(), 'podium.db'))
-    try {
-      bumpInstallationGeneration(identityDb)
-    } finally {
-      identityDb.close()
+    // The inventory is the recovery record: what moves, and which live originals it moves aside.
+    await crashPoint(ctx, 'before-backup')
+    const inventory = await promotionInventory(meta)
+    await ensureRealDirectory(join(stageRoot(meta.transferId), BACKUP_DIR))
+    await crashPoint(ctx, 'after-backup')
+    if (meta.state === 'validated') {
+      meta.state = 'promoting'
+      await writeJson(metaPath(msg.transferId), meta)
     }
-    if (!ctx.promoteMachineAssignment)
-      fail('uncertain-commit', 'target has no server assignment transition')
-    await ctx.promoteMachineAssignment({
-      sourceMachineId: meta.sourceMachineId,
-      targetMachineId: meta.targetMachineId,
-      requestId: meta.transferId,
-    })
+    await crashPoint(ctx, 'after-promoting-journal')
+
+    const touched = new Set<string>()
+    for (const item of inventory) await installCandidateFile(meta, item, touched)
+    for (const dir of touched) await fsyncPathAsync(dir)
     await crashPoint(ctx, 'after-install-before-config')
 
     await stopCandidateListener(msg.transferId)
@@ -1298,7 +1152,6 @@ async function promote(
     await crashPoint(ctx, 'after-health-before-proof')
 
     meta.servingProof = observed
-    if (handover?.check) meta.vaultCheck = handover.check
     meta.state = 'promoted'
     await writeJson(metaPath(msg.transferId), meta)
     await releaseLock(msg.transferId)
@@ -1309,16 +1162,10 @@ async function promote(
       publicUrl: meta.publicUrl,
       proof: meta.proof,
       servingProof: meta.servingProof,
-      ...(meta.vaultCheck ? { vaultCheck: meta.vaultCheck } : {}),
       idempotent: false,
     })
   } catch (error) {
     if (error instanceof SimulatedPromotionCrash) throw error
-    if (handover) {
-      // The promotion did not complete: no wrapped key from this transfer and no
-      // key file it created may stay behind.
-      await rollBackVaultHandover(meta, copiedVaultRow).catch(() => {})
-    }
     if (meta.state === 'promoting') {
       meta.state = 'uncertain'
       await writeJson(metaPath(msg.transferId), meta).catch(() => {})
@@ -1335,14 +1182,7 @@ async function promote(
       })
     }
     throw error
-  } finally {
-    handover?.dataKey?.fill(0)
-    handover?.install?.dataKey.fill(0)
   }
-}
-
-async function chmodIfNeeded(path: string, mode: number): Promise<void> {
-  await chmod(path, mode & 0o777)
 }
 
 async function abort(
@@ -1352,7 +1192,7 @@ async function abort(
   const meta = await readMeta(msg.transferId).catch(() => undefined)
   if (meta && meta.manifestDigest !== msg.manifestDigest)
     fail('conflicting-digest', 'abort manifest digest does not own this stage')
-  if (meta?.state === 'promoted' || meta?.state === 'promoting' || meta?.state === 'uncertain') {
+  if (meta?.state === 'promoted' || (meta && needsRecovery(meta.state))) {
     await releaseLock(msg.transferId)
     return result(msg.requestId, msg.transferId, 'abort', {
       ok: false,
@@ -1365,10 +1205,16 @@ async function abort(
       error: 'a promoted or uncertain transfer cannot be aborted',
     })
   }
+  // A running import stops at its next part; the stage goes once it has.
+  if (importRun?.transferId === msg.transferId && !importRun.settled) {
+    importRun.aborted = true
+    await importRun.done
+  }
   await stopCandidateListener(msg.transferId)
   // Before the stage (and its record of what was created) goes.
   if (meta) await removeCreatedKeyFile(meta)
   await rm(stageRoot(msg.transferId), { recursive: true, force: true })
+  if (partsCache?.transferId === msg.transferId) partsCache = undefined
   await ensureRealDirectory(root())
   await fsyncPathAsync(root())
   await releaseLock(msg.transferId)
@@ -1444,6 +1290,8 @@ async function status(
         (!msg.manifestDigest || candidate.meta.manifestDigest === msg.manifestDigest),
     )?.id
   }
+  // Preflight asks for the space a move would need.
+  const space = msg.requiredBytes === undefined ? {} : { space: await spaceFor(msg.requiredBytes) }
   if (!id)
     return {
       type: 'serverTransferResult',
@@ -1451,15 +1299,17 @@ async function status(
       operation: 'status',
       ok: true,
       state: 'idle',
+      ...space,
     }
   const meta = await readRequestMeta(id)
   if (meta.targetMachineId !== ctx.machineId)
     fail('identity-mismatch', 'transfer target identity changed')
   if (msg.manifestDigest && meta.manifestDigest !== msg.manifestDigest)
     fail('conflicting-digest', 'status manifest digest does not own this stage')
+  const state: ServerTransferState = meta.state
   return result(msg.requestId, id, 'status', {
-    ok: meta.state !== 'uncertain' && meta.state !== 'promoting',
-    state: meta.state,
+    ok: !needsRecovery(meta.state),
+    state,
     manifestDigest: meta.manifestDigest,
     proof: meta.proof,
     servingProof: meta.servingProof,
@@ -1467,8 +1317,10 @@ async function status(
     publicUrl: meta.publicUrl,
     port: meta.port,
     acknowledged: meta.acknowledged,
+    receivedBytes: meta.cursor.received,
+    ...space,
     ...(meta.vaultCheck ? { vaultCheck: meta.vaultCheck } : {}),
-    ...(meta.state === 'uncertain' || meta.state === 'promoting'
+    ...(needsRecovery(meta.state)
       ? { errorCode: 'uncertain-commit' as const, error: 'transfer requires recovery' }
       : {}),
   })

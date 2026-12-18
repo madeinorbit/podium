@@ -1763,7 +1763,7 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
     {
       file: 'apps/daemon/src/server-transfer.ts',
       reason:
-        'Stages and promotes a portable snapshot under `<stateDir>/.server-transfer` during cross-machine server move (7c59af7dd). The bytes are the already-classified stores it relocates — `podium.db`, `enrollment.ledger`, transcripts, artifacts, uploads — plus a per-transfer lock and stage journal that exist only for the duration of the move and are deleted on promote or abort. A copy/stage of a classified store is that store, not a new entity class (same shape as `migrations/restore.ts`).',
+        "Receives a server move's workspace package under `<stateDir>/.server-transfer` (POD-9043), has the server's importer build a candidate state folder from it, and moves the candidate's files into place on promote. The package and the candidate are the already-classified stores they carry (the database's rows, artifacts, uploads, transcripts, command files), plus a per-transfer lock, stage journal and promotion inventory that exist only for the duration of the move and are deleted on abort. A staged store is that store, not a new entity class (same shape as `migrations/restore.ts`).",
     },
     {
       file: 'apps/server/src/modules/server-transfer/lock.ts',
@@ -1771,14 +1771,14 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'An exclusive-create coordination lock for one source-side transfer. It owns no product entity, is meaningful only while the coordinator process is active, and stale locks are rejected or cleared through the transfer journal recovery path.',
     },
     {
-      file: 'apps/server/src/modules/server-transfer/snapshot.ts',
+      file: 'apps/server/src/modules/server-transfer/target-import.ts',
       reason:
-        'Builds temporary snapshot copies of the already-classified portable stores for hashing and upload. A staged copy is the same durable class as its source, not a second entity class, and the temporary tree is removed after the transfer attempt.',
+        "Imports a server move's workspace package into a candidate state folder inside the target's move stage (POD-9043): a fresh database migrated by the store, the installation section and the workspace's rows and files through the workspace package importer. The candidate is the already-classified stores it builds, not a new entity class.",
     },
     {
       file: 'apps/server/src/modules/server-transfer/service.ts',
       reason:
-        'Orchestrates the source side of a server transfer and delegates snapshot, journal and lock writes to the classified modules above before driving the daemon RPC path. It is listed because the source scanner sees its storage collaborators, but it writes no independent durable store.',
+        'Orchestrates the source side of a server transfer and delegates package, journal and lock writes to the classified modules above before driving the daemon RPC path. It is listed because the source scanner sees its storage collaborators, but it writes no independent durable store.',
     },
   ]
 

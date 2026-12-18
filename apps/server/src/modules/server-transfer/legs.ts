@@ -137,8 +137,6 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
       }
     return { ok: false, answer: 'refused', error: reply.error ?? `endpoint ${leg} was refused` }
   }
-  const pathsByTransfer = new Map<string, string[]>()
-
   const rpc: ServerTransferRpc = {
     async serverTransferPrepare(input, targetMachineId) {
       const { digest, ...manifest } = input.manifest
@@ -163,10 +161,6 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
           },
         }
       }
-      pathsByTransfer.set(
-        input.transferId,
-        manifest.files.map((entry) => entry.path),
-      )
       const answer = await transfer(targetMachineId, 'prepare', (requestId) => ({
         type: 'serverTransferPrepareRequest',
         requestId,
@@ -206,14 +200,6 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
     },
 
     async serverTransferChunk(input, targetMachineId) {
-      const path = pathsByTransfer.get(input.transferId)?.[input.fileIndex]
-      if (path === undefined) {
-        return {
-          ok: false,
-          state: 'staging',
-          error: { code: 'unknown-file', detail: 'unknown manifest file index' },
-        }
-      }
       if (input.data.length === 0 || input.data.length > SERVER_TRANSFER_MAX_CHUNK_BYTES) {
         return {
           ok: false,
@@ -226,7 +212,7 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         requestId,
         transferId: input.transferId,
         manifestDigest: input.manifestDigest,
-        path,
+        part: input.part,
         offset: input.offset,
         data: input.data.toString('base64'),
         expectedLength: input.data.length,
@@ -238,7 +224,7 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         reply.state !== 'staging' ||
         reply.transferId !== input.transferId ||
         reply.manifestDigest !== input.manifestDigest ||
-        reply.path !== path ||
+        reply.part !== input.part ||
         reply.offset !== input.offset ||
         reply.receivedBytes !== input.expectedLength
       ) {
@@ -248,35 +234,48 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         ok: true,
         state: 'staging',
         manifestDigest: reply.manifestDigest,
-        path: reply.path,
+        part: reply.part,
         offset: reply.offset,
         receivedBytes: reply.receivedBytes,
       }
     },
 
     async serverTransferValidate(input, targetMachineId) {
+      // SECRET when it holds a key: the frame is built here and sent, never logged or kept.
       const answer = await transfer(targetMachineId, 'validate', (requestId) => ({
         type: 'serverTransferValidateRequest',
         requestId,
         transferId: input.transferId,
         manifestDigest: input.manifestDigest,
+        ...(input.vaultDataKey !== undefined ? { vaultDataKey: input.vaultDataKey } : {}),
+        ...(input.vaultCheck !== undefined ? { vaultCheck: input.vaultCheck } : {}),
+        ...(input.installVaultDataKey !== undefined
+          ? { installVaultDataKey: input.installVaultDataKey }
+          : {}),
+        ...(input.installVaultCheck !== undefined
+          ? { installVaultCheck: input.installVaultCheck }
+          : {}),
       }))
       if (answer.kind !== 'answered') return unanswered(answer, 'staging')
       const reply = answer.reply
-      if (
-        !reply.ok ||
-        reply.state !== 'validated' ||
-        reply.transferId !== input.transferId ||
-        reply.manifestDigest !== input.manifestDigest ||
-        reply.proof === undefined
-      ) {
-        return failure(reply, 'target-proof-missing', 'target validation returned no proof')
+      const ours =
+        reply.transferId === input.transferId && reply.manifestDigest === input.manifestDigest
+      if (reply.ok && ours && reply.state === 'importing') return { ok: true, state: 'importing' }
+      if (!reply.ok || !ours || reply.state !== 'validated' || reply.proof === undefined) {
+        return {
+          ...failure(reply, 'target-proof-missing', 'target validation returned no proof'),
+          ...(reply.vaultCheck ? { vaultCheck: reply.vaultCheck } : {}),
+        }
       }
-      return { ok: true, state: 'validated', proof: reply.proof }
+      return {
+        ok: true,
+        state: 'validated',
+        proof: reply.proof,
+        ...(reply.vaultCheck ? { vaultCheck: reply.vaultCheck } : {}),
+      }
     },
 
     async serverTransferPromote(input, targetMachineId) {
-      // SECRET when it holds a key: the frame is built here and sent, never logged or kept.
       const answer = await transfer(targetMachineId, 'promote', (requestId) => ({
         type: 'serverTransferPromoteRequest',
         requestId,
@@ -287,18 +286,10 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         port: input.port,
         targetMode: 'server',
         idempotencyKey: input.idempotencyKey,
-        ...(input.vaultDataKey !== undefined ? { vaultDataKey: input.vaultDataKey } : {}),
-        ...(input.vaultCheck !== undefined ? { vaultCheck: input.vaultCheck } : {}),
-        ...(input.installVaultDataKey !== undefined
-          ? { installVaultDataKey: input.installVaultDataKey }
-          : {}),
-        ...(input.installVaultCheck !== undefined
-          ? { installVaultCheck: input.installVaultCheck }
-          : {}),
       }))
       if (answer.kind === 'not-sent') {
-        // No link here, or the send refused it (credential management §7): the target saw no
-        // promote and no key, so the commit never began. Anything else that threw is a bug.
+        // No link here, or the send refused it: the target saw no promote, so the commit never
+        // began. Anything else that threw is a bug.
         if (answer.error !== undefined && !isRefusedSend(answer.error)) throw answer.error
         return {
           ok: false,
@@ -324,16 +315,12 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         reply.transferId !== input.transferId ||
         reply.manifestDigest !== input.manifestDigest
       ) {
-        return {
-          ...failure(reply, 'uncertain-commit', 'target promotion failed'),
-          ...(reply.vaultCheck ? { vaultCheck: reply.vaultCheck } : {}),
-        }
+        return failure(reply, 'uncertain-commit', 'target promotion failed')
       }
       return {
         ok: true,
         state: 'promoted',
         ...(reply.servingProof ? { proof: reply.servingProof } : {}),
-        ...(reply.vaultCheck ? { vaultCheck: reply.vaultCheck } : {}),
       }
     },
 
@@ -383,7 +370,6 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
       ) {
         return failure(reply, 'target-rejected', 'target abort failed')
       }
-      pathsByTransfer.delete(input.transferId)
       return {
         ok: true,
         state: 'aborted',
@@ -397,8 +383,9 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
       const answer = await transfer(targetMachineId, 'inspect', (requestId) => ({
         type: 'serverTransferInspectRequest',
         requestId,
-        transferId: input.transferId,
-        manifestDigest: input.manifestDigest,
+        ...(input.transferId !== undefined ? { transferId: input.transferId } : {}),
+        ...(input.manifestDigest !== undefined ? { manifestDigest: input.manifestDigest } : {}),
+        ...(input.requiredBytes !== undefined ? { requiredBytes: input.requiredBytes } : {}),
       }))
       if (answer.kind !== 'answered') return unanswered(answer, 'idle')
       const reply = answer.reply
@@ -409,6 +396,7 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
           reply.state === 'promoted' ||
           reply.state === 'prepared' ||
           reply.state === 'staging' ||
+          reply.state === 'importing' ||
           reply.state === 'validated' ||
           reply.state === 'aborted' ||
           reply.state === 'idle'
@@ -420,6 +408,7 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         ...(reply.publicUrl ? { publicUrl: reply.publicUrl } : {}),
         ...(reply.port ? { port: reply.port } : {}),
         ...(reply.vaultCheck ? { vaultCheck: reply.vaultCheck } : {}),
+        ...(reply.space ? { space: reply.space } : {}),
         sourceConnected: false,
       }
     },

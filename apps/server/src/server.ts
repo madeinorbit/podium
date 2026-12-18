@@ -185,6 +185,7 @@ import {
   PortableStateFence,
   UNFENCED_PORTABLE_STATE,
 } from './modules/server-transfer/portable-fence'
+import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { sessionOfActingOwner } from './modules/sessions/session-tool-tokens'
 import {
   configureProcessTranscriptBudget,
@@ -3112,10 +3113,26 @@ async function bootServer(
     // supervisor (the update's swap and handover) go up this process's own line, when there is
     // one: what is replaced is this whole server, this process and every child.
     const publicPort = server.port as number
-    // The database owner's part of the child's server move (POD-9044): a fence the child asked
-    // for goes when the child does.
-    const childTransfer = installation?.transferOwner
-      ? ownerForChild(installation.transferOwner, () => restartSourceAfterRecovery())
+    // The database owner's part of the child's server move (POD-9044, POD-7368): the parent
+    // fences every writer it has, in the fixed order, and keeps the fence when the child goes.
+    const transferOwner = installation?.transferOwner
+    const childTransfer = transferOwner
+      ? ownerForChild({
+          store: transferOwner,
+          fence: sourceTransferFence({
+            background: children.backgroundFileWork,
+            // The transcript mirror runs in the machine child, which pauses it itself.
+            mirror: { pause: async () => {}, resume: async () => {} },
+            portable: portableStateFence,
+            store: {
+              begin: async () => await transferOwner.beginTransferFence(),
+              end: async () => await transferOwner.endTransferFence(),
+            },
+          }),
+          journalLetsWrite: () => serverTransferBootMode(stateDir()) === 'writable',
+          bootedRecoveryOnly: recoveryOnly,
+          restart: () => restartSourceAfterRecovery(),
+        })
       : undefined
     children.startMachineChild(
       () =>
@@ -3130,14 +3147,22 @@ async function bootServer(
         }),
       forwardToSupervisor(undefined, installation?.updateBackup, childTransfer),
       (status) => {
-        if (status.state === 'running' || !childTransfer) return
-        void childTransfer.childGone().then(
-          (released) => {
-            if (released) log.warn('machine child went during a server move; its fence released')
-          },
-          (error: unknown) =>
-            log.error('machine child went during a server move; its fence stays', { error }),
-        )
+        if (!childTransfer) return
+        if (status.state === 'running') {
+          // A child that starts again has recovered the move: its journal says whether the
+          // server may write.
+          childTransfer.childRunning().catch((error: unknown) => {
+            log.error('the server move fence could not be settled for the new machine child', {
+              err: error,
+            })
+          })
+          return
+        }
+        // Fail closed (POD-7368): the move's own end releases the fence, never the child's.
+        if (childTransfer.holding())
+          log.warn('machine child went during a server move; the fence stays until the move ends', {
+            state: status.state,
+          })
       },
     )
     // Bootstrap reads have their own thread; jobs run in the background worker process.

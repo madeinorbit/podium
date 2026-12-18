@@ -190,9 +190,24 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
     }
   }
 
+  /** The parent's owner over a fake store; its fence is that store's, the journal as given. */
+  function parentOwner(
+    calls: string[],
+    opts: { journalLetsWrite?: () => boolean; bootedRecoveryOnly?: boolean } = {},
+  ) {
+    const own = store(calls, 'parent')
+    return ownerForChild({
+      store: own,
+      fence: { fence: () => own.beginTransferFence(), releaseFence: () => own.endTransferFence() },
+      journalLetsWrite: opts.journalLetsWrite ?? (() => true),
+      bootedRecoveryOnly: opts.bootedRecoveryOnly ?? false,
+      restart: () => calls.push('parent restarts'),
+    })
+  }
+
   it('asks the owner for the schema level and checkpoint, and fences both writers', async () => {
     const calls: string[] = []
-    const parent = ownerForChild(store(calls, 'parent'), () => calls.push('restart'))
+    const parent = parentOwner(calls)
     const remote = machineChildTransferOwner({
       request: (_id, request) =>
         ask(
@@ -249,22 +264,68 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
     expect(outer.request).not.toHaveBeenCalled()
   })
 
-  it('releases a fence held for the child when the child goes, and only then', async () => {
+  it('fences once however often asked, one call at a time', async () => {
     const calls: string[] = []
-    const owner = ownerForChild(store(calls, 'parent'), () => calls.push('restart'))
-    expect(await owner.childGone()).toBe(false)
+    const owner = parentOwner(calls)
+    await Promise.all([owner.beginTransferFence(), owner.beginTransferFence()])
+    await Promise.all([owner.endTransferFence(), owner.endTransferFence()])
+    expect(calls).toEqual(['parent:fence', 'parent:release'])
+  })
+
+  it('keeps the fence when the child goes: only the move ends it (fail closed, POD-7368)', async () => {
+    const calls: string[] = []
+    let movedOn = false
+    const owner = parentOwner(calls, { journalLetsWrite: () => movedOn })
     await owner.beginTransferFence()
-    expect(await owner.childGone()).toBe(true)
-    expect(await owner.childGone()).toBe(false)
+    // The child went and started again while the journal still holds the move.
+    await owner.childRunning()
+    expect(owner.holding()).toBe(true)
+    expect(calls).toEqual(['parent:fence'])
+    // Its recovery ended the move: the next start releases the fence.
+    movedOn = true
+    await owner.childRunning()
+    expect(owner.holding()).toBe(false)
+    expect(calls).toEqual(['parent:fence', 'parent:release'])
+  })
+
+  it('a parent booted recovery-only holds nothing and restarts once the journal lets it write', async () => {
+    const calls: string[] = []
+    let movedOn = false
+    const owner = parentOwner(calls, { journalLetsWrite: () => movedOn, bootedRecoveryOnly: true })
     await owner.beginTransferFence()
     await owner.endTransferFence()
-    expect(await owner.childGone()).toBe(false)
-    expect(calls).toEqual(['parent:fence', 'parent:release', 'parent:fence', 'parent:release'])
+    await owner.childRunning()
+    expect(calls).toEqual([])
+    movedOn = true
+    await owner.childRunning()
+    expect(calls).toEqual(['parent restarts'])
+  })
+
+  it('a fence that fails is not held', async () => {
+    const calls: string[] = []
+    const owner = ownerForChild({
+      store: store(calls, 'parent'),
+      fence: {
+        fence: async () => {
+          throw new Error('database is locked')
+        },
+        releaseFence: async () => {
+          calls.push('parent:release')
+        },
+      },
+      journalLetsWrite: () => true,
+      bootedRecoveryOnly: false,
+      restart: () => calls.push('parent restarts'),
+    })
+    await expect(owner.beginTransferFence()).rejects.toThrow('database is locked')
+    expect(owner.holding()).toBe(false)
+    await owner.endTransferFence()
+    expect(calls).toEqual([])
   })
 
   it('restarts the whole server, the parent included, after a recovered move', async () => {
     const calls: string[] = []
-    const parent = ownerForChild(store(calls, 'parent'), () => calls.push('parent restarts'))
+    const parent = parentOwner(calls)
     const remote = machineChildTransferOwner({
       request: (_id, request) =>
         ask(

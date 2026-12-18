@@ -110,7 +110,7 @@ describe('compiled installed daemon build report', () => {
       expect(installed).toMatchObject({
         appVersion: installedVersion,
         installKind: 'installed',
-        deliveryCaps: expect.arrayContaining(['update.delivery.feed', 'server-move.v1']),
+        deliveryCaps: expect.arrayContaining(['update.delivery.feed', 'server-move.v2']),
       })
     } finally {
       if (child) await stop(child)

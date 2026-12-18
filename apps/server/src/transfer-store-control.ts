@@ -53,37 +53,76 @@ export async function answerTransferStoreRequest(
   }
 }
 
+/** What the parent answers its machine child with (server.ts). */
+export interface ChildTransferOwnerParts {
+  /** The file's schema level and checkpoint: the parent's own store. */
+  store: Pick<TransferStoreOwner, 'schemaVersionForTransfer' | 'checkpointForTransfer'>
+  /**
+   * The parent's writers, fenced in the order POD-7368 fixed: its background worker paused, the
+   * portable fence written, its own connection fenced (`sourceTransferFence`).
+   */
+  fence: { fence(): Promise<void>; releaseFence(): Promise<void> }
+  /** The move's journal lets the server write again (`serverTransferBootMode`). */
+  journalLetsWrite(): boolean
+  /** The parent booted recovery-only: a move was in flight when it started. */
+  bootedRecoveryOnly: boolean
+  /** Restart the whole server, as a single process does after a recovered abort. */
+  restart(): void
+}
+
 /**
- * The parent's side: the owner, answering its machine child. A fence the child asked for is
- * the child's to release; when the child goes away first (a crash, a restart), the parent
- * releases it, or the server would stay read-only with no move left to finish it.
+ * The parent's side: the owner, answering its machine child. Its fence holds every writer the
+ * parent has, asked once however often the child asks, one call at a time.
+ *
+ * FAIL CLOSED (POD-7368): a child that goes while the fence is held leaves it held; no line loss
+ * and no timer releases it. Only the move ends it: the child asks for the release when the move
+ * aborts or finishes, and a child that starts again settles it from the move's journal, which
+ * its recovery has brought to an end, or not.
  */
-export function ownerForChild(
-  owner: TransferStoreOwner,
-  restart: () => void,
-): TransferOwnerLine & {
-  /** The child exited, restarts or stopped: a fence still held for it goes. */
-  childGone(): Promise<boolean>
+export function ownerForChild(parts: ChildTransferOwnerParts): TransferOwnerLine & {
+  /** The child (re)started and runs: settle the fence from the journal. */
+  childRunning(): Promise<void>
+  /** Whether this parent holds the fence for its child. */
+  holding(): boolean
 } {
-  let heldForChild = false
+  let held = false
+  let turn: Promise<unknown> = Promise.resolve()
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = turn.then(work, work)
+    turn = run.catch(() => {})
+    return run
+  }
+  const release = async () => {
+    if (!held) return
+    await parts.fence.releaseFence()
+    held = false
+  }
   return {
-    restartServer: async () => restart(),
-    schemaVersionForTransfer: () => owner.schemaVersionForTransfer(),
-    checkpointForTransfer: () => owner.checkpointForTransfer(),
-    beginTransferFence: async () => {
-      await owner.beginTransferFence()
-      heldForChild = true
-    },
-    endTransferFence: async () => {
-      heldForChild = false
-      await owner.endTransferFence()
-    },
-    childGone: async () => {
-      if (!heldForChild) return false
-      heldForChild = false
-      await owner.endTransferFence()
-      return true
-    },
+    restartServer: async () => parts.restart(),
+    schemaVersionForTransfer: () => parts.store.schemaVersionForTransfer(),
+    checkpointForTransfer: () => parts.store.checkpointForTransfer(),
+    beginTransferFence: () =>
+      inTurn(async () => {
+        // A recovery-only parent writes nothing: its writers never opened for writing.
+        if (held || parts.bootedRecoveryOnly) return
+        await parts.fence.fence()
+        held = true
+      }),
+    endTransferFence: () =>
+      inTurn(async () => {
+        if (parts.bootedRecoveryOnly) return
+        await release()
+      }),
+    childRunning: () =>
+      inTurn(async () => {
+        if (!parts.journalLetsWrite()) return
+        if (parts.bootedRecoveryOnly) {
+          parts.restart()
+          return
+        }
+        await release()
+      }),
+    holding: () => held,
   }
 }
 

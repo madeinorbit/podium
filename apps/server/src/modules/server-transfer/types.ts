@@ -1,8 +1,8 @@
 import type { MachineId } from '@podium/model'
 import type {
   ServerTransferManifest as ProtocolServerTransferManifest,
-  ServerTransferManifestEntry as ProtocolServerTransferManifestEntry,
   ServerBindHost,
+  ServerTransferPart,
   ServerTransferProof,
   ServerTransferServingProof,
 } from '@podium/protocol'
@@ -25,13 +25,13 @@ export const HOSTED_TRANSFER_CONFIRMATION = 'MOVE TO PODIUM CLOUD' as const
 export const SERVER_MOVE_STEPS = [
   /** The target's own checks that change something there (hosted: the grant is spent). */
   'open',
-  /** The first copy, while the source still serves (machine: the initial snapshot). */
+  /** Before the fence, while the source still serves (machine: the target's reservation). */
   'stage',
   'validate',
   /** Every connected machine proves it reaches the target, then holds its frames. */
   'probe',
   'fence',
-  /** The copy made under the fence (machine: the final snapshot; hosted: the package). */
+  /** The copy made under the fence: the workspace package, for either kind of target. */
   'final-stage',
   'final-validate',
   /** The commit: from here the move cannot be aborted. */
@@ -99,7 +99,6 @@ export type ServerTransferPhase =
   | 'aborted'
   | 'commit-uncertain'
 
-export type ServerTransferManifestEntry = ProtocolServerTransferManifestEntry
 export type ServerTransferManifestBody = ProtocolServerTransferManifest
 export type ServerTransferManifest = ProtocolServerTransferManifest & { digest: string }
 
@@ -232,9 +231,9 @@ export type ServerTransferRpcResult<T> =
   | { ok: false; state: string; error: ServerTransferFailure }
 
 /**
- * A promote refusal can carry the target's check value for the key it was given:
- * a target that refused while still `validated` changed nothing, so the source may
- * abort cleanly (epic Task 22).
+ * A validate or promote refusal. A validate refusal can carry the target's check value for the
+ * key it was given: the target refused before it imported anything, so the source aborts
+ * cleanly (epic Task 22).
  */
 export type ServerTransferPromoteRefusal = {
   ok: false
@@ -274,7 +273,6 @@ export interface ServerTransferRpc {
       bindHost: ServerBindHost
       port: number
       reachabilityToken: string
-      packageLimits: { totalBytes: number; maxChunkBytes: number }
     },
     targetMachineId: MachineId,
   ): Promise<
@@ -293,7 +291,8 @@ export interface ServerTransferRpc {
     input: {
       transferId: string
       manifestDigest: string
-      fileIndex: number
+      /** The package's manifest, or a numbered part (POD-9043). */
+      part: ServerTransferPart
       offset: number
       expectedLength: number
       data: Buffer
@@ -303,25 +302,21 @@ export interface ServerTransferRpc {
     ServerTransferRpcResult<{
       state: 'staging'
       manifestDigest: string
-      path: string
+      part: ServerTransferPart
       offset: number
       receivedBytes: number
     }>
   >
+  /**
+   * The target imports the received package into its candidate (POD-9043), with the vault keys
+   * handed over in this request alone. `importing`: ask again; `validated`: the candidate is
+   * complete and proven.
+   */
   serverTransferValidate(
-    input: { transferId: string; manifestDigest: string },
-    targetMachineId: MachineId,
-  ): Promise<ServerTransferRpcResult<{ state: 'validated'; proof: TransferProof }>>
-  serverTransferPromote(
     input: {
       transferId: string
       manifestDigest: string
-      publicUrl: string
-      bindHost: ServerBindHost
-      port: number
-      targetMode: 'server'
-      idempotencyKey: string
-      /** SECRET: the vault's data key, base64; null when the vault has none to hand over. */
+      /** SECRET: the workspace vault's data key, base64; null when the vault has none. */
       vaultDataKey?: string | null
       /** `vaultCheckValue(dataKey, transferId)`; present exactly when a key is sent. */
       vaultCheck?: string
@@ -332,11 +327,26 @@ export interface ServerTransferRpc {
     },
     targetMachineId: MachineId,
   ): Promise<
+    | { ok: true; state: 'validated'; proof: TransferProof; vaultCheck?: string }
+    | { ok: true; state: 'importing' }
+    | ServerTransferPromoteRefusal
+  >
+  serverTransferPromote(
+    input: {
+      transferId: string
+      manifestDigest: string
+      publicUrl: string
+      bindHost: ServerBindHost
+      port: number
+      targetMode: 'server'
+      idempotencyKey: string
+    },
+    targetMachineId: MachineId,
+  ): Promise<
     | {
         ok: true
         state: 'prepared' | 'promoted' | 'uncertain'
         proof?: TargetHealthProof
-        vaultCheck?: string
       }
     | ServerTransferPromoteRefusal
   >
@@ -363,19 +373,33 @@ export interface ServerTransferRpc {
     }>
   >
   inspectServerTransfer(
-    input: { transferId: string; manifestDigest: string },
+    input: {
+      transferId?: string
+      manifestDigest?: string
+      /** Preflight: the free bytes a move would need; the answer carries the target's space. */
+      requiredBytes?: number
+    },
     targetMachineId: MachineId,
   ): Promise<
     ServerTransferRpcResult<{
-      state: 'idle' | 'prepared' | 'staging' | 'validated' | 'promoted' | 'aborted' | 'uncertain'
+      state:
+        | 'idle'
+        | 'prepared'
+        | 'staging'
+        | 'importing'
+        | 'validated'
+        | 'promoted'
+        | 'aborted'
+        | 'uncertain'
       transferId?: string
       manifestDigest?: string
       proof?: TargetHealthProof
       publicUrl?: string
       port?: number
       sourceConnected: boolean
-      /** The check value of the data key a promoted target stored. */
+      /** The check value of the workspace vault key the target's candidate stores. */
       vaultCheck?: string
+      space?: { availableBytes: number; requiredBytes: number; sufficient: boolean }
     }>
   >
 }

@@ -7,11 +7,11 @@
  * per identifier in every corner, who a sign-in without an address means,
  * expiry) is asserted by the shared suite; these tests are about the routes.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serverRelocationDestination } from '@podium/client-core/live-connection'
-import { asMachineId, asUserId, firstAdminMemberId, type UserId } from '@podium/model'
+import { firstAdminMemberId, type UserId } from '@podium/model'
 import { httpsRequiredRefusal, MEMBER_FENCE_HEADER, MEMBER_FENCE_REFUSAL } from '@podium/protocol'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -23,11 +23,11 @@ import {
 } from './auth-route'
 import { clientRelocations } from './client-relocation'
 import { replicaBoundaryOf } from './identity/replica-boundary'
-import { createPortableSnapshot } from './modules/server-transfer/snapshot'
 import { authReadinessBoundary } from './readiness-boundary'
 import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { MOVE_TARGET_MACHINE, moveToCandidate } from './test-support/server-move'
 import {
   memberResolution,
   openTestIdentity,
@@ -648,12 +648,14 @@ describe('POST /auth/logout', () => {
   })
 })
 
-// A server transfer ships the SQLite database file; hosted Postgres has no transfer (POD-6958
-// design 2.9), so this case runs on SQLite only.
+// A server move to a machine carries the installation section, which only a SQLite server
+// writes and reads (POD-9043), so this case runs on SQLite only.
 describe.skipIf(testStoreEngine() === 'pg')('the server-transfer claim', () => {
   test('exchanges a shared move code once for a desktop sign-in at the new origin', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'podium-move-sign-in-'))
-    const source = await openTestStore(join(directory, 'podium.db'))
+    const sourceStateDir = join(directory, 'source')
+    mkdirSync(sourceStateDir)
+    const source = await openTestStore(join(sourceStateDir, 'podium.db'))
     let target: SessionStore | undefined
     try {
       const sourceIdentity = await openTestIdentity(source)
@@ -680,22 +682,16 @@ describe.skipIf(testStoreEngine() === 'pg')('the server-transfer claim', () => {
         accountFor: async (memberId) => (await source.users.get(memberId))?.accountId,
       })
       await relocations.prepare('move-1')
-      const snapshot = join(directory, 'snapshot')
-      await createPortableSnapshot({
-        stateRoot: directory,
-        packageDir: snapshot,
-        operationId: 'move-1',
-        transferId: 'transfer-1',
-        sourceInstanceId: 'source',
-        sourceMachineId: asMachineId('source'),
-        targetMachineId: asMachineId('target'),
-        sourceFeedId: 'feed',
-        sourceFeedEpoch: 'epoch',
-        sourceApplicationVersion: '1.0.0',
-        sourceSchemaVersion: 'test',
-        checkpoint: () => source.checkpointForTransfer(),
+      // The claim's code travels in the package's installation section (POD-9043).
+      const moved = await moveToCandidate({
+        source,
+        sourceStateDir,
+        directory,
+        targetKeyFile: join(directory, 'target-vault.key'),
       })
-      target = await openTestStore(join(snapshot, 'podium.db'))
+      target = await openTestStore(join(moved.candidateDir, 'podium.db'), MOVE_TARGET_MACHINE, {
+        vaultKeyFile: join(directory, 'target-vault.key'),
+      })
       const targetIdentity = await openTestIdentity(target)
       const app = makeApp({
         identity: targetIdentity.workspace,

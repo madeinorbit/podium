@@ -3160,7 +3160,6 @@ export class SessionRegistry {
       files: workspaceFiles,
       instanceId: options.instanceId,
       targetVersion: options.targetVersion,
-      feedIdentity: async () => await feedPosition.identity(),
       machines,
       serverMoveLegs,
       daemonLinks: this.daemonLinks,

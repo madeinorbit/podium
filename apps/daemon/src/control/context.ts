@@ -235,17 +235,30 @@ export interface DaemonContext {
   /** The history backfill's server calls (POD-9060): an upload token, a list, a result. */
   chatHistoryCalls?: import('../chat-history/calls').ChatHistoryCalls
 
-  /** Starts the promoted server and returns only after the expected state is serving. */
-  promoteMachineAssignment?: (input: {
+  /**
+   * Imports a server move's workspace package into a candidate state folder inside the move's
+   * stage (POD-9043): the server's `importServerMove`
+   * (`apps/server/src/modules/server-transfer/target-import.ts`), injected at the entry points.
+   * The data keys are SECRET: never logged, never written anywhere but the candidate database.
+   */
+  importServerMove?: (input: {
+    candidateDir: string
+    packageDir: string
     sourceMachineId: string
     targetMachineId: string
-    requestId: string
-  }) => Promise<void>
+    transferId: string
+    vaultKeyFile: string
+    vaultDataKey: Buffer | null
+    installVaultDataKey: Buffer | null
+    progress?: () => void
+  }) => Promise<{ feedId: string; feedEpoch: string; schemaVersion: string }>
   restartAfterTransfer?: (
     expected: ServerTransferServingProof,
   ) => Promise<ServerTransferServingProof> | ServerTransferServingProof
   /** Retires the target daemon only after promoted proof is acknowledged. */
   retireAfterTransfer?: () => void | Promise<void>
+  /** Test-only: how long a validate waits for a running import before answering `importing`. */
+  serverTransferImportWaitMs?: number
   /** Test-only injected process-death boundary; production leaves this absent. */
   serverTransferCrashPoint?: (
     point: import('../server-transfer').ServerTransferCrashPoint,

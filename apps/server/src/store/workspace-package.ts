@@ -22,11 +22,14 @@
  */
 
 import * as pgIdentity from '@podium/identity/schema/pg'
+import * as sqliteIdentity from '@podium/identity/schema/sqlite'
 import type { WorkspaceId } from '@podium/model'
 import * as pgSync from '@podium/sync/adapters/pg/schema'
 import { eq, getTableName, is, type SQL, sql } from 'drizzle-orm'
 import { getTableConfig, PgTable } from 'drizzle-orm/pg-core'
+import { getTableConfig as getSqliteTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core'
 import * as pgSchema from '../migrations/pg/schema'
+import * as sqliteSchema from '../migrations/schema'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   executeRaw,
@@ -124,6 +127,53 @@ export function tablePlan(name: string): TablePlan {
     selfReferences: SELF_REFERENCES.get(name) ?? [],
   }
   plans.set(name, plan)
+  return plan
+}
+
+let sqliteTables: Map<string, SQLiteTable> | undefined
+const sectionPlans = new Map<string, TablePlan>()
+
+/** The carrier of a SQLite column: its stored value as it is, since a section goes to SQLite. */
+function sqliteCarrierOf(sqlType: string): Carrier {
+  if (sqlType === 'integer') return 'int'
+  if (sqlType === 'real') return 'real'
+  if (sqlType === 'blob') return 'bytes'
+  if (sqlType === 'text') return 'text'
+  throw new Error(`workspace package: no carrier for the SQLite type ${sqlType}`)
+}
+
+/**
+ * The column plan of `name`, a table of the INSTALLATION SECTION. The section goes from a SQLite
+ * server to a SQLite server only, and its identity tables have no Postgres twin of the same name
+ * and columns, so its plan is the SQLite table's: every column, each carrying its stored value.
+ */
+export function sectionPlan(name: string): TablePlan {
+  const known = sectionPlans.get(name)
+  if (known !== undefined) return known
+  if (sqliteTables === undefined) {
+    sqliteTables = new Map()
+    for (const source of [sqliteSchema, sqliteIdentity] as readonly object[]) {
+      for (const value of Object.values(source)) {
+        if (is(value, SQLiteTable)) sqliteTables.set(getTableName(value), value)
+      }
+    }
+  }
+  const table = sqliteTables.get(name)
+  if (table === undefined) throw new Error(`workspace package: no SQLite table ${name}`)
+  const config = getSqliteTableConfig(table)
+  const columns = config.columns
+    .filter((column) => column.generated === undefined)
+    .map((column) => ({
+      name: column.name,
+      carrier: sqliteCarrierOf(column.getSQLType()),
+      pgType: column.getSQLType(),
+    }))
+  const key =
+    config.primaryKeys[0]?.columns.map((column) => column.name) ??
+    config.columns.filter((column) => column.primary).map((column) => column.name)
+  if (key.length !== 1) throw new Error(`workspace package: ${name} has no one-column key`)
+  const plan: TablePlan = { name, columns, key, selfReferences: [] }
+  sectionPlans.set(name, plan)
   return plan
 }
 
@@ -382,6 +432,105 @@ const startSqliteSequence = preparedGlobal((db) =>
     RETURNING 1 AS one`,
   ),
 )
+
+/**
+ * THE INSTALLATION SECTION'S PAGES (POD-9043): a keyset page of a table the section carries
+ * (people, their logins and sign-ins, the installation's keys), read whole: these tables have no
+ * workspace column. `key`/`id` is the primary key; `keys`, a JSON array, limits a key/value table
+ * to the keys the section owns. Only a SQLite source writes a section (the server move to a
+ * machine moves a SQLite server); each table is its own pair of definitions.
+ */
+/**
+ * One keyset page of a section table, BUILT WITH THE QUERY BUILDER so the engine knows it reads
+ * (as {@link pageRows} is): a raw statement counts as a write, and on a second writer of the file
+ * (a self-hosted machine child, POD-8168) a write outside a transaction takes the write lock,
+ * which the move's fence refuses (`PRAGMA query_only`).
+ */
+function installationPage(db: StoreDrizzle, table: string, after: boolean): PreparedPage {
+  const plan = sectionPlan(table)
+  const [key] = plan.key
+  if (plan.key.length !== 1 || key === undefined) {
+    throw new Error(`workspace package: ${table} is no table of a one-column key`)
+  }
+  const source = sqliteTables?.get(table)
+  if (source === undefined) throw new Error(`workspace package: no SQLite table ${table}`)
+  const fields = Object.fromEntries(
+    plan.columns.map((column) => [column.name, readField(db, column).as(column.name)]),
+  )
+  const keyed = key === 'key'
+  const conditions = [
+    ...(keyed ? [sql`${ident('key')} IN (SELECT value FROM json_each(${P('keys')}))`] : []),
+    ...(after ? [sql`${ident(key)} > ${P('k0')}`] : []),
+  ]
+  return (db as unknown as SelectBuilder)
+    .select(fields)
+    .from(source)
+    .where(conditions.length === 0 ? sql`1 = 1` : sql.join(conditions, sql` AND `))
+    .orderBy(ident(key))
+    .limit(PACKAGE_PAGE)
+    .prepare()
+}
+type InstallationPage = (db: StoreDb) => PreparedPage
+const installationPages: Readonly<Record<string, readonly [InstallationPage, InstallationPage]>> = {
+  identity_user: [
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_user', false)),
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_user', true)),
+  ],
+  identity_account: [
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_account', false)),
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_account', true)),
+  ],
+  identity_session: [
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_session', false)),
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_session', true)),
+  ],
+  identity_one_time_code: [
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_one_time_code', false)),
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'identity_one_time_code', true)),
+  ],
+  meta: [
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'meta', false)),
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'meta', true)),
+  ],
+  server_secrets: [
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'server_secrets', false)),
+    // CONSTANT-IDENTIFIER STATEMENT POD-9039
+    preparedGlobal((db) => installationPage(db, 'server_secrets', true)),
+  ],
+}
+
+/**
+ * One page of a table of the installation section after the key `after`; `keys` limits a
+ * key/value table to the section's keys. Refused on Postgres: a section is a SQLite server's.
+ */
+export async function installationSectionPage(
+  db: StoreDb,
+  table: string,
+  after: unknown | undefined,
+  keys?: readonly string[],
+): Promise<Record<string, unknown>[]> {
+  if (dialectOf(db.drizzle) === 'pg') {
+    throw new Error('workspace package: only a SQLite server writes an installation section')
+  }
+  const pages = installationPages[table]
+  if (pages === undefined) throw new Error(`workspace package: ${table} is not in the section`)
+  const values: Record<string, unknown> = {}
+  if (keys !== undefined) values.keys = JSON.stringify(keys)
+  if (after !== undefined) values.k0 = after
+  const page = pages[after === undefined ? 0 : 1](db)
+  return (await page.execute(values)) as Record<string, unknown>[]
+}
 
 /** Ids one reservation skips past what the sequence gave, on Postgres (see {@link reserveIds}). */
 export const PG_RESERVATION_MARGIN = 1_000_000n

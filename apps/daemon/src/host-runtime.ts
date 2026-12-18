@@ -1599,7 +1599,7 @@ export async function createDaemonHostRuntime(args: {
           },
         }
       : {}),
-    promoteMachineAssignment: opts.promoteMachineAssignment,
+    importServerMove: opts.importServerMove,
     restartAfterTransfer:
       opts.restartAfterTransfer ??
       (async (expected) => {

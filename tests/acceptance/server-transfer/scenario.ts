@@ -20,6 +20,8 @@ interface MachineEvidence {
     artifact: boolean
     transcript: boolean
     agentAfterTransfer: boolean
+    /** The size of G2's large file, or null when there is none. */
+    largeArtifactBytes: number | null
   }
   processes: string[]
 }
@@ -38,11 +40,33 @@ const repoPath = '/fixture-repo'
 
 // A dropped promote reply is classified only after the production RPC's intentional 120s bound.
 const PROMOTE_UNCERTAINTY_WAIT_MS = 150_000
+/** G2's workspace file: larger than the 512 MiB the old file copy allowed (POD-9043). */
+const LARGE_ARTIFACT_BYTES = 600 * 1024 * 1024
+/** The time a package of that size takes to cut, carry and import. */
+const LARGE_MOVE_WAIT_MS = 15 * 60_000
+
+/**
+ * What the TLS proxy in front of a real server adds: the servers trust one proxy hop
+ * (compose.yml), and a sign-in from another machine is accepted over HTTPS only.
+ */
+const PROXY_HEADERS = { 'x-forwarded-proto': 'https' } as const
+
+/** The source owner's sign-in (`machine-supervisor.ts`), sent to the source and, after the move, the target. */
+function ownerCookie(): string {
+  return readFileSync('/coord/owner-cookie', 'utf8').trim()
+}
 
 function api(baseUrl: string): ReturnType<typeof createTRPCClient<AppRouter>> {
   return createTRPCClient<AppRouter>({
     links: [
-      httpBatchLink({ headers: { 'content-type': 'application/json' }, url: `${baseUrl}/trpc` }),
+      httpBatchLink({
+        headers: () => ({
+          ...PROXY_HEADERS,
+          'content-type': 'application/json',
+          cookie: ownerCookie(),
+        }),
+        url: `${baseUrl}/trpc`,
+      }),
     ],
   })
 }
@@ -143,11 +167,19 @@ async function createLiveFixture(source: ReturnType<typeof api>) {
       ) && sessions.some((session) => session.sessionId === sessionId && session.status === 'live'),
     'live deterministic agent and durable shell sessions',
   )
-  await source.issues.create.mutate({
-    repoPath,
-    title: `Docker transfer sentinel ${scenario}`,
-    startNow: false,
-  })
+  // An issue's repo resolves only through a machine that reports it: the source machine is
+  // told to, and the first issue waits until it has.
+  await source.repos.add.mutate({ machineId: sourceMachine.id, path: repoPath })
+  await eventually(
+    () =>
+      source.issues.create.mutate({
+        repoPath,
+        title: `Docker transfer sentinel ${scenario}`,
+        startNow: false,
+      }),
+    Boolean,
+    'the source machine reporting the fixture repo',
+  )
   return { agentSessionId, sessionId, sourceMachine }
 }
 
@@ -160,6 +192,11 @@ async function successCase(
   let attaches = 0
   const hub = new SocketHub({
     url: 'ws://source:18787/client',
+    // Bun's WebSocket takes headers: the client socket carries the owner's sign-in.
+    makeSocket: (url) =>
+      new WebSocket(url, {
+        headers: { ...PROXY_HEADERS, cookie: ownerCookie() },
+      } as never) as never,
     viewport: { cols: 80, rows: 24, dpr: 1 },
     onError: (message) => console.error(`[transfer-fixture:native-client] ${message}`),
   })
@@ -177,45 +214,76 @@ async function successCase(
     (count) => count >= 1,
     'native client initial attach',
   )
+
+  // What the source holds before the move: workspace files the package carries, and an issue.
+  // G2 adds a file larger than the old copy's 512 MiB limit.
+  const preMoveIssueTitle = 'Written before the move'
+  const large =
+    scenario === 'g2'
+      ? `head -c ${LARGE_ARTIFACT_BYTES} /dev/urandom > "$PODIUM_STATE_DIR/artifacts/docker-large.bin"; `
+      : ''
+  connection.sendInput(
+    `mkdir -p "$PODIUM_STATE_DIR/artifacts" "$PODIUM_STATE_DIR/transcripts"; ` +
+      `printf artifact > "$PODIUM_STATE_DIR/artifacts/docker-transfer.txt"; ` +
+      `printf transcript > "$PODIUM_STATE_DIR/transcripts/docker-transfer.txt"; ` +
+      large +
+      `printf '\\nSENTINELS_READY\\n'\n`,
+  )
+  await Promise.all([
+    source.issues.create.mutate({ repoPath, title: preMoveIssueTitle, startNow: false }),
+    eventually(
+      () => evidence('source'),
+      (value) =>
+        value.sentinels.artifact &&
+        value.sentinels.transcript &&
+        (scenario !== 'g2' || value.sentinels.largeArtifactBytes === LARGE_ARTIFACT_BYTES),
+      'source files written before the move',
+      scenario === 'g2' ? LARGE_MOVE_WAIT_MS : undefined,
+    ),
+  ])
+
   const transfer = source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,
     bindHost: '0.0.0.0',
     confirmation: 'TRANSFER SERVER',
   })
+  // A move that ends before its package reaches the target says why, rather than a timeout.
+  let ended: string | undefined
+  transfer.then(
+    (answer) => {
+      ended = JSON.stringify(answer)
+    },
+    (error: unknown) => {
+      ended = String(error)
+    },
+  )
   await eventually(
-    () => existsSync('/coord/first-success-chunk-held'),
+    () => existsSync('/coord/first-success-chunk-held') || ended !== undefined,
     Boolean,
-    'initial snapshot upload hold',
+    'package upload hold',
+    scenario === 'g2' ? LARGE_MOVE_WAIT_MS : undefined,
   )
-
-  const preCopyIssueTitle = 'Concurrent write committed during initial staging'
-  connection.sendInput(
-    `mkdir -p "$PODIUM_STATE_DIR/artifacts" "$PODIUM_STATE_DIR/transcripts"; ` +
-      `printf artifact > "$PODIUM_STATE_DIR/artifacts/docker-transfer.txt"; ` +
-      `printf transcript > "$PODIUM_STATE_DIR/transcripts/docker-transfer.txt"; ` +
-      `printf '\\nSENTINELS_READY\\n'\n`,
+  assert(
+    existsSync('/coord/first-success-chunk-held'),
+    `the move ended before its package upload: ${ended}`,
   )
-  await Promise.all([
-    source.issues.create.mutate({
-      repoPath,
-      title: preCopyIssueTitle,
-      startNow: false,
-    }),
-    eventually(
-      () => evidence('source'),
-      (value) => value.sentinels.artifact && value.sentinels.transcript,
-      'concurrent source writes during initial staging',
-    ),
-  ])
-
   const started = await transfer
   const activeDuringCopy = await source.operations.active.query({ group: 'lifecycle' })
   assert(activeDuringCopy?.id === started.operationId, 'active operation id changed during copy')
   assert(
-    activeDuringCopy.steps?.some((step) => step.id === 'stage' && step.state === 'running'),
-    'generic operation did not expose the running copy step',
+    !activeDuringCopy.awaiting?.some((ask) => ask.id === 'server-move-recovery'),
+    'the live upload offered recovery',
   )
+  // The package is cut under the fence: until the move ends, the source refuses writes.
+  const fencedIssueTitle = 'Refused under the fence'
+  let fencedWriteRefused = false
+  try {
+    await source.issues.create.mutate({ repoPath, title: fencedIssueTitle, startNow: false })
+  } catch {
+    fencedWriteRefused = true
+  }
+  assert(fencedWriteRefused, 'a write landed while the package was being carried')
   writeCoord('release-stage-chunk', String(Date.now()))
   assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
   const completed = await eventually(
@@ -223,6 +291,7 @@ async function successCase(
     (history) =>
       history.some((entry) => entry.id === started.operationId && entry.state === 'done'),
     'target operation history completion',
+    scenario === 'g2' ? LARGE_MOVE_WAIT_MS : undefined,
   )
   await eventually(() => health(targetUrl), Boolean, 'promoted target health')
   const targetEvidence = await eventually(
@@ -232,9 +301,14 @@ async function successCase(
       value.config?.mode === 'server' &&
       value.sentinels.artifact &&
       value.sentinels.transcript &&
+      (scenario !== 'g2' || value.sentinels.largeArtifactBytes === LARGE_ARTIFACT_BYTES) &&
       value.issueTitles.some((title) => title.startsWith('Docker transfer sentinel ')) &&
-      value.issueTitles.includes(preCopyIssueTitle),
-    'target promotion and imported portable files',
+      value.issueTitles.includes(preMoveIssueTitle),
+    'target promotion and imported workspace files',
+  )
+  assert(
+    !targetEvidence.issueTitles.includes(fencedIssueTitle),
+    'the write refused under the fence reached the target',
   )
   if (scenario === 'g1') {
     assert(targetEvidence.config?.port === 18_787, 'target did not persist the explicit proof port')
@@ -247,10 +321,6 @@ async function successCase(
       value.connectivity?.state === 'connected',
     'source daemon reconnection',
   )
-  if (scenario === 'g2') {
-    const record = sourceEvidence.sourceJournal?.record as Record<string, unknown> | undefined
-    assert(record?.probe, 'concurrent pre-copy write did not force a final restage')
-  }
   const observerEvidence = await eventually(
     () => evidence('observer'),
     (value) =>
@@ -308,7 +378,8 @@ async function successCase(
     nativeClientAttaches: attaches,
     sourceMachineId: sourceMachine.id,
     targetMachineId: targetMachine.id,
-    importedConcurrentWrite: preCopyIssueTitle,
+    importedPreMoveWrite: preMoveIssueTitle,
+    refusedFencedWrite: fencedIssueTitle,
     activeDuringCopy,
     sourceEvidence,
     observerEvidence,
@@ -525,9 +596,9 @@ async function cancelCase(
   })
   assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
   await eventually(
-    () => existsSync('/coord/first-success-chunk-held'),
+    () => existsSync('/coord/reservation-held'),
     Boolean,
-    'held stage chunk for cancellation',
+    'held reservation for cancellation',
   )
   const active = await source.operations.active.query({ group: 'lifecycle' })
   assert(
@@ -535,7 +606,7 @@ async function cancelCase(
     'cancel did not land during the reversible stage step',
   )
   const canceling = source.operations.cancel.mutate({ id: started.operationId })
-  writeCoord('release-stage-chunk', String(Date.now()))
+  writeCoord('release-reservation', String(Date.now()))
   const canceled = await canceling
   assert(canceled.canceled, `generic cancel was refused: ${JSON.stringify(canceled)}`)
   const history = await eventually(
@@ -591,22 +662,27 @@ async function retryCase(
   return { first, failed, second, done, sourceEvidence: await waitForSourceDaemon() }
 }
 
-async function restartResumeCase(
+/**
+ * G8: the source restarts while it carries the package. Its journal says `source-fenced`, so it
+ * boots for recovery only; the recovery ask aborts the move, the target drops its stage, the
+ * source serves again, and a new move succeeds.
+ */
+async function restartRecoveryCase(
   source: ReturnType<typeof api>,
   targetMachine: Awaited<ReturnType<typeof pairFleet>>,
 ): Promise<Record<string, unknown>> {
   await createLiveFixture(source)
-  const started = await source.machines.moveServer.mutate({
+  const first = await source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,
     bindHost: '0.0.0.0',
     confirmation: 'TRANSFER SERVER',
   })
-  assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
+  assert(first.started, `server move did not start: ${JSON.stringify(first)}`)
   await eventually(
     () => existsSync('/coord/midstage-reply-held'),
     Boolean,
-    'target accepted a chunk before source restart',
+    'target accepted a package chunk before the source restart',
   )
   writeCoord('restart-source', String(Date.now()))
   await eventually(
@@ -614,18 +690,53 @@ async function restartResumeCase(
     Boolean,
     'source supervisor restart acknowledgement',
   )
-  await eventually(() => health(sourceUrl), Boolean, 'source health after mid-stage restart')
-  await eventually(
-    () => existsSync('/coord/resume-received-bytes'),
-    Boolean,
-    'target received-byte resume proof',
+  const fenced = await eventually(
+    () => evidence('source'),
+    (value) => value.sourceJournal?.state === 'source-fenced' && !value.primaryExited,
+    'source booted for recovery with a fenced journal',
   )
-  const done = await waitForTargetDone(started.operationId)
+  const asked = await eventually(
+    () => source.operations.active.query({ group: 'lifecycle' }),
+    (operation) =>
+      operation?.id === first.operationId &&
+      operation.awaiting?.some((ask) => ask.id === 'server-move-recovery')
+        ? operation
+        : undefined,
+    'recovery ask after the restart under the fence',
+  )
+  const recovered = await source.operations.settleAsk.mutate({
+    id: first.operationId,
+    actionId: 'server-move-recovery',
+  })
+  assert(recovered.handled, `recovery was refused: ${JSON.stringify(recovered)}`)
+  const sourceEvidence = await eventually(
+    () => evidence('source'),
+    (value) => value.sourceJournal?.state === 'aborted',
+    'aborted journal after recovery',
+  )
+  await eventually(
+    () => evidence('target'),
+    (value) => value.transferStages.length === 0,
+    'target stage dropped after recovery',
+  )
+  await eventually(() => health(sourceUrl), Boolean, 'source serving after recovery')
+  const second = await source.machines.moveServer.mutate({
+    targetMachineId: targetMachine.id,
+    publicUrl: targetUrl,
+    bindHost: '0.0.0.0',
+    confirmation: 'TRANSFER SERVER',
+  })
+  assert(second.started, `the move after recovery did not start: ${JSON.stringify(second)}`)
+  const done = await waitForTargetDone(second.operationId)
   return {
-    started,
+    first,
+    fenced,
+    asked,
+    recovered,
+    sourceEvidence,
+    second,
     done,
-    resumedBytes: readFileSync('/coord/resume-received-bytes', 'utf8').trim(),
-    sourceEvidence: await waitForSourceDaemon(),
+    sourceDaemon: await waitForSourceDaemon(),
   }
 }
 
@@ -680,7 +791,7 @@ const result = await (async () => {
     return lostReplyCase(source, targetMachine)
   if (scenario === 'g6') return cancelCase(source, targetMachine)
   if (scenario === 'g7') return retryCase(source, targetMachine)
-  if (scenario === 'g8') return restartResumeCase(source, targetMachine)
+  if (scenario === 'g8') return restartRecoveryCase(source, targetMachine)
   return reclaimCase(source, targetMachine)
 })()
 

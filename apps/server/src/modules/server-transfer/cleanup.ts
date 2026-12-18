@@ -41,7 +41,8 @@ export async function cleanupCanceledServerMove(
   const snapshotRoot = join(root, '.server-transfer', 'snapshots')
   const directories = [root, join(root, '.server-transfer'), snapshotRoot]
   const snapshots = join(snapshotRoot, id)
-  if (!['initial', 'final'].some((name) => packageDir === resolve(snapshots, name))) {
+  // `initial`: the record before the fence; `package`: the workspace package exported under it.
+  if (!['initial', 'package'].some((name) => packageDir === resolve(snapshots, name))) {
     return attention('The server move journal names an unexpected staging path.')
   }
   for (const directory of [...directories, snapshots]) {

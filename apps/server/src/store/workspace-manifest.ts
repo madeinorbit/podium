@@ -814,6 +814,9 @@ export const INSTALL_META_KEYS: readonly KeyPattern[] = [
   { key: 'update_signing_key_imported_v1' },
   { key: 'enrollment_ledger_imported' },
   { key: 'legacy_worktree_machine_ids_v1' },
+  // A server move to a machine applied a package's installation section to this database
+  // (POD-9043, modules/workspace-package/installation.ts): the package's digest.
+  { key: 'server_move_installation_v1' },
   // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
   // The destruction of the old plaintext keys: its state and the snapshots it scrubbed
   // (store/legacy-plaintext.ts), about the database file, not a workspace's rows.

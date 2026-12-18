@@ -1,4 +1,3 @@
-import { promoteMachineAssignment } from '../apps/server/src/transfer-machine-assignment'
 /**
  * Backend for the single-origin dev host: relay server + live agent daemon in one process.
  *
@@ -22,6 +21,7 @@ import { bootProcess } from '@podium/runtime/boot'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { applyLocalSetupDefault } from '@podium/runtime/setup'
 import { startDaemon } from '../apps/daemon/src/daemon'
+import { importServerMove } from '../apps/server/src/modules/server-transfer/target-import'
 import { startServer } from '../apps/server/src/server'
 
 await bootProcess({
@@ -42,7 +42,7 @@ await bootProcess({
       localSetupDefault: localDefault,
     })
     const daemon = await startDaemon({
-      promoteMachineAssignment,
+      importServerMove,
       serverUrl: `ws://localhost:${server.port}`,
       // Same host, same state dir, same identity file the server read.
       machineId: readOrCreateLocalMachineId(),

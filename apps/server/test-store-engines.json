@@ -81,7 +81,6 @@
     "apps/server/src/migrations/workspace-meta-split.test.ts": "Tests the SQLite migration chain (its steps, guards, ledger or pre-migration backup). Postgres has its own chain from a baseline (POD-6981), tested by its own runner tests.",
     "apps/server/src/modules/credentials/legacy-import.test.ts": "Tests the one-time import of a self-hosted SQLite install's old accounts and plaintext workspace secrets into the vault; Postgres has no legacy identity or key files (design 2.9 and credential management section 7).",
     "apps/server/src/modules/server-transfer/operation.test.ts": "Tests the server transfer of a SQLite database file; hosted Postgres has no transfer (design 2.9).",
-    "apps/server/src/modules/server-transfer/snapshot.test.ts": "Tests the SQLite snapshot a server transfer ships; hosted Postgres has no transfer (design 2.9).",
     "apps/server/src/pre-migrated-store-wiring.test.ts": "Tests the SQLite schema image fixture; the Postgres leg clones a template database instead.",
     "apps/server/src/settings-config-import.test.ts": "Tests a one-time import of legacy files into a SQLite install; a Postgres install has no legacy files (design 2.9).",
     "apps/server/src/store.legacy-worktree-machine.test.ts": "Tests the boot backfill that pins the worktree issues of a v0.1.0 SQLite database to a machine, on a file seeded as that build left it; a Postgres install starts from the baseline and has no such rows (design 2.9).",

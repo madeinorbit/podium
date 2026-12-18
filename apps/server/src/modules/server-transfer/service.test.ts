@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
 import { type MachinesDeps, MachinesService } from '../machines/service'
+import type { PackageManifest } from '../workspace-package/format'
+import type { PackageWriter } from '../workspace-package/package-io'
 import { assertWritableServerBoot, TransferJournal } from './journal'
 import { serverMoveLegs } from './legs'
 import { ServerTransferService } from './service'
@@ -23,12 +26,41 @@ let root: string
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'podium-server-transfer-'))
-  await writeFile(join(root, 'podium.db'), 'db-v1')
-  await writeFile(join(root, 'enrollment.ledger'), 'ledger-v1')
-  await writeFile(join(root, 'update-signing-key.json'), 'server-key-v1')
   await mkdir(join(root, 'transcripts'))
-  await writeFile(join(root, 'transcripts', 'session.txt'), 'transcript-v1')
 })
+
+/** The candidate's feed: an import starts a new one, never the source's (ADR 13). */
+const CANDIDATE_FEED = { feedId: 'feed-candidate', feedEpoch: 'epoch-candidate' }
+
+/**
+ * A synthetic workspace package (POD-9043): what the exporter writes, without a database. Its
+ * first part holds `content` as it is when the export runs; a part of no bytes and one larger
+ * than a chunk are there so the stream skips the one and splits the other.
+ */
+function fakePackage(order?: string[]) {
+  const state = { content: 'rows-v1', parts: [] as Buffer[], manifest: Buffer.alloc(0) }
+  const machinePackage = {
+    schemaLevel: () => 'level-1/schema-1',
+    estimateBytes: async () => 1_000,
+    sourceAvailableBytes: () => 2_000_000_000,
+    validatePollMs: 0,
+    exportPackage: async (writer: PackageWriter) => {
+      order?.push('export')
+      const parts = [Buffer.from(state.content), Buffer.alloc(0), Buffer.alloc(700_000, 7)]
+      for (const [index, bytes] of parts.entries()) await writer.writePart(index, bytes)
+      const manifest = { workspaceId: 'local', parts: parts.map((b) => ({ bytes: b.length })) }
+      const bytes = Buffer.from(JSON.stringify(manifest))
+      await writer.writeManifest(bytes)
+      state.parts = parts
+      state.manifest = bytes
+      return {
+        manifest: manifest as unknown as PackageManifest,
+        digest: createHash('sha256').update(bytes).digest('hex'),
+      }
+    },
+  }
+  return { state, machinePackage }
+}
 
 afterEach(async () => {
   await rm(root, { recursive: true, force: true })
@@ -38,6 +70,8 @@ function fakeRpc(
   options: {
     onFirstChunk?: () => Promise<void>
     validateOk?: boolean
+    /** How many validate requests answer `importing` before the proof. */
+    importing?: number
     promote?: 'ok' | 'throw' | 'throw-once' | 'throw-before-once'
     acknowledge?: 'ok' | 'throw' | 'never'
     onAcknowledge?: () => void | Promise<void>
@@ -45,7 +79,8 @@ function fakeRpc(
 ) {
   const operations: string[] = []
   const manifests = new Map<string, ServerTransferManifest>()
-  const chunks = new Map<string, Map<number, Buffer>>()
+  const chunks = new Map<string, Map<string, Buffer>>()
+  let importing = options.importing ?? 0
   const endpoints = new Map<string, { publicUrl: string; port: number }>()
   let firstChunk = true
   let promotion:
@@ -77,12 +112,12 @@ function fakeRpc(
       }
     }),
     serverTransferChunk: vi.fn(async (input) => {
-      operations.push(`chunk:${input.transferId}:${input.fileIndex}`)
-      const byFile = chunks.get(input.transferId)
-      if (!byFile) throw new Error('chunk before prepare')
-      const previous = byFile.get(input.fileIndex) ?? Buffer.alloc(0)
+      operations.push(`chunk:${input.transferId}:${input.part}`)
+      const byPart = chunks.get(input.transferId)
+      if (!byPart) throw new Error('chunk before prepare')
+      const previous = byPart.get(String(input.part)) ?? Buffer.alloc(0)
       expect(input.offset).toBe(previous.length)
-      byFile.set(input.fileIndex, Buffer.concat([previous, input.data]))
+      byPart.set(String(input.part), Buffer.concat([previous, input.data]))
       if (firstChunk && options.onFirstChunk) {
         firstChunk = false
         await options.onFirstChunk()
@@ -91,7 +126,7 @@ function fakeRpc(
         ok: true as const,
         state: 'staging' as const,
         manifestDigest: input.manifestDigest,
-        path: manifests.get(input.transferId)?.files[input.fileIndex]?.path ?? 'missing',
+        part: input.part,
         offset: input.offset,
         receivedBytes: input.data.length,
       }
@@ -106,6 +141,10 @@ function fakeRpc(
           error: { code: 'digest-mismatch', detail: 'candidate validation failed' },
         }
       }
+      if (importing > 0) {
+        importing -= 1
+        return { ok: true as const, state: 'importing' as const }
+      }
       return {
         ok: true as const,
         state: 'validated' as const,
@@ -114,9 +153,8 @@ function fakeRpc(
           transferId: input.transferId,
           manifestDigest: input.manifestDigest,
           targetMachineId,
-          feedId: manifest.sourceFeedId,
-          feedEpoch: manifest.sourceFeedEpoch,
-          schemaVersion: manifest.schemaVersion,
+          ...CANDIDATE_FEED,
+          schemaVersion: 'schema-1',
           buildVersion: 'test',
         },
       }
@@ -149,9 +187,8 @@ function fakeRpc(
           transferId: input.transferId,
           manifestDigest: input.manifestDigest,
           targetMachineId,
-          feedId: manifest.sourceFeedId,
-          feedEpoch: manifest.sourceFeedEpoch,
-          schemaVersion: manifest.schemaVersion,
+          ...CANDIDATE_FEED,
+          schemaVersion: 'schema-1',
           buildVersion: 'test',
           health: 'serving' as const,
           publicUrl: input.publicUrl,
@@ -184,7 +221,20 @@ function fakeRpc(
       }
     }),
     inspectServerTransfer: vi.fn(async (statusInput) => {
-      const manifest = statusInput.transferId ? manifests.get(statusInput.transferId) : undefined
+      if (statusInput.transferId === undefined) {
+        // The preflight: the target's free space for the bytes asked.
+        return {
+          ok: true as const,
+          state: 'idle' as const,
+          sourceConnected: true,
+          space: {
+            availableBytes: 2_000_000_000,
+            requiredBytes: statusInput.requiredBytes ?? 0,
+            sufficient: true,
+          },
+        }
+      }
+      const manifest = manifests.get(statusInput.transferId)
       if (!manifest) {
         return {
           ok: false as const,
@@ -213,9 +263,8 @@ function fakeRpc(
           transferId: promotion.transferId,
           manifestDigest: manifest.digest,
           targetMachineId: promotion.targetMachineId,
-          feedId: manifest.sourceFeedId,
-          feedEpoch: manifest.sourceFeedEpoch,
-          schemaVersion: manifest.schemaVersion,
+          ...CANDIDATE_FEED,
+          schemaVersion: 'schema-1',
           buildVersion: 'test',
           health: 'serving' as const,
           publicUrl: promotion.publicUrl,
@@ -238,7 +287,6 @@ function makeService(
     stateRoot: root,
     sourceInstanceId: 'instance-1',
     hostMachine: { id: asMachineId('source-1') },
-    sourceFeedIdentity: () => ({ feedId: 'feed-1', feedEpoch: 'epoch-1' }),
     sourceApplicationVersion: 'test',
     sourceSchemaVersion: async () => 'schema-1',
     sourceWireSchemaDigest: 'wire-1',
@@ -246,11 +294,10 @@ function makeService(
     targetState: () => ({ exists: true, online: true, capable: true, linkedHere: true }),
     localPromotedTransfer: () => undefined,
     sourceHealthy: vi.fn(async () => undefined),
-    checkpoint: vi.fn(async () => undefined),
+    machinePackage: fakePackage().machinePackage,
     fence: vi.fn(),
     releaseFence: vi.fn(),
     demoteSource: vi.fn(),
-    snapshotAvailableBytes: () => 2_000_000_000,
     uuid: () => `transfer-${++counter}`,
     ...overrides,
   }
@@ -273,39 +320,88 @@ const input = {
 const allow = { reauthorize: vi.fn() }
 
 describe('ServerTransferService final-fence flow', () => {
-  it('commits final DB and transcript bytes when the writable source changes during initial staging', async () => {
-    const fake = fakeRpc({
-      onFirstChunk: async () => {
-        await writeFile(join(root, 'podium.db'), 'db-v2')
-        await writeFile(join(root, 'transcripts', 'session.txt'), 'transcript-v2')
-      },
-    })
+  it('exports the package only once fenced and streams all of it: manifest, then every part', async () => {
+    const fake = fakeRpc({ importing: 2 })
     const order: string[] = []
+    const pkg = fakePackage(order)
     const fence = vi.fn(() => {
       order.push('fence')
     })
-    const checkpoint = vi.fn(async () => {
-      order.push(fence.mock.calls.length === 0 ? 'checkpoint:writable' : 'checkpoint:fenced')
-    })
-    const service = makeService(fake.rpc, { fence, checkpoint })
+    const service = makeService(fake.rpc, { fence, machinePackage: pkg.machinePackage })
 
-    const result = await service.transfer(input, allow)
+    const result = await service.transfer(input, {
+      reauthorize: (phase) => {
+        // The source still changes while the reservation is staged: the package is cut later.
+        if (phase === 'stage' && order.length === 0) pkg.state.content = 'rows-v2'
+      },
+    })
 
     expect(result).toMatchObject({ ok: true, state: 'committed' })
-    expect(fence).toHaveBeenCalledOnce()
-    expect(order).toEqual(['checkpoint:writable', 'fence', 'checkpoint:fenced'])
-    expect(fake.operations.filter((operation) => operation.startsWith('prepare:'))).toHaveLength(2)
-    expect(fake.operations.some((operation) => operation.startsWith('abort:'))).toBe(true)
-
-    const finalManifest = fake.manifests.get(result.transferId)
-    expect(finalManifest).toBeDefined()
-    const finalChunks = fake.chunks.get(result.transferId)
-    const dbIndex = finalManifest?.files.findIndex((entry) => entry.path === 'podium.db')
-    const transcriptIndex = finalManifest?.files.findIndex(
-      (entry) => entry.path === 'transcripts/session.txt',
+    expect(order).toEqual(['fence', 'export'])
+    // The reservation carries no package and gives way to the package's stage.
+    const prepared = vi.mocked(fake.rpc.serverTransferPrepare).mock.calls.map(([p]) => p.manifest)
+    expect(prepared).toHaveLength(2)
+    expect(prepared[0]?.package).toBeNull()
+    expect(prepared[1]?.package).toMatchObject({
+      digest: createHash('sha256').update(pkg.state.manifest).digest('hex'),
+      manifestBytes: pkg.state.manifest.length,
+      parts: 3,
+      partBytes: 'rows-v2'.length + 700_000,
+      workspaceId: 'local',
+    })
+    expect(fake.rpc.serverTransferAbort).toHaveBeenCalledWith(
+      expect.objectContaining({ transferId: prepared[0]?.transferId }),
+      TARGET,
     )
-    expect(finalChunks?.get(dbIndex ?? -1)?.toString()).toBe('db-v2')
-    expect(finalChunks?.get(transcriptIndex ?? -1)?.toString()).toBe('transcript-v2')
+    // Every byte arrived once and in order; the empty part was not sent.
+    const streamed = fake.chunks.get(result.transferId)
+    expect(streamed?.get('manifest')).toEqual(pkg.state.manifest)
+    expect(streamed?.get('0')?.toString()).toBe('rows-v2')
+    expect(streamed?.has('1')).toBe(false)
+    expect(streamed?.get('2')).toEqual(pkg.state.parts[2])
+    expect(
+      fake.operations.filter((operation) => operation === `chunk:${result.transferId}:2`),
+    ).toHaveLength(2)
+    // The import was asked about until its candidate was proven.
+    expect(fake.rpc.serverTransferValidate).toHaveBeenCalledTimes(3)
+    // Nothing of the old file copy: no database file was read or sent.
+    expect(fake.operations.some((operation) => operation.includes('podium.db'))).toBe(false)
+  })
+
+  it('refuses in preflight when the target lacks the room, naming both figures', async () => {
+    const fake = fakeRpc()
+    const fence = vi.fn()
+    fake.rpc.inspectServerTransfer = vi.fn(async (request) => ({
+      ok: true as const,
+      state: 'idle' as const,
+      sourceConnected: true,
+      space: {
+        availableBytes: 1_000,
+        requiredBytes: request.requiredBytes ?? 0,
+        sufficient: false,
+      },
+    }))
+    const service = makeService(fake.rpc, { fence })
+
+    await expect(service.transfer(input, allow)).rejects.toMatchObject({
+      code: 'disk-full',
+      message: expect.stringMatching(/1000 bytes free.*needs \d+/),
+    })
+    expect(fake.rpc.serverTransferPrepare).not.toHaveBeenCalled()
+    expect(fence).not.toHaveBeenCalled()
+  })
+
+  it('refuses in preflight when the source lacks the room for the package', async () => {
+    const fake = fakeRpc()
+    const service = makeService(fake.rpc, {
+      machinePackage: { ...fakePackage().machinePackage, sourceAvailableBytes: () => 10 },
+    })
+
+    await expect(service.transfer(input, allow)).rejects.toMatchObject({
+      code: 'disk-full',
+      message: expect.stringContaining('10 bytes free'),
+    })
+    expect(fake.rpc.serverTransferPrepare).not.toHaveBeenCalled()
   })
 
   it('reauthorizes every apply phase and safely aborts when commit authorization is revoked', async () => {
@@ -320,9 +416,11 @@ describe('ServerTransferService final-fence flow', () => {
     })
 
     expect(result).toMatchObject({ ok: false, state: 'aborted' })
-    expect(phases).toEqual(['prepare', 'stage', 'validate', 'fence', 'commit'])
+    // The reservation and the package under the fence are each authorized again.
+    expect(phases).toEqual(['prepare', 'stage', 'validate', 'fence', 'stage', 'validate', 'commit'])
     expect(releaseFence).toHaveBeenCalledOnce()
-    expect(fake.rpc.serverTransferAbort).toHaveBeenCalledOnce()
+    // The reservation gave way to the package's stage; the package's stage is dropped.
+    expect(fake.rpc.serverTransferAbort).toHaveBeenCalledTimes(2)
     expect(fake.rpc.serverTransferPromote).not.toHaveBeenCalled()
   })
 
@@ -393,6 +491,21 @@ describe('ServerTransferService final-fence flow', () => {
       state: 'committed',
     })
     expect(fake.rpc.serverTransferAcknowledge).toHaveBeenCalledOnce()
+  })
+
+  it('seals the secrets still in plain text before the fence goes up', async () => {
+    const order: string[] = []
+    const fake = fakeRpc()
+    const service = makeService(fake.rpc, {
+      sealSecrets: vi.fn(async () => {
+        order.push('seal')
+      }),
+      fence: vi.fn(() => {
+        order.push('fence')
+      }),
+    })
+    await expect(service.transfer(input, allow)).resolves.toMatchObject({ state: 'committed' })
+    expect(order).toEqual(['seal', 'fence'])
   })
 
   it('retires a committed source when target acknowledgement never settles', async () => {
@@ -470,7 +583,9 @@ describe('ServerTransferService final-fence flow', () => {
     const second = await service.transfer(input, allow)
     expect(second).toMatchObject({ ok: true, state: 'committed' })
     expect(fake.rpc.serverTransferPromote).toHaveBeenCalledOnce()
-    expect(fake.rpc.inspectServerTransfer).toHaveBeenCalledOnce()
+    // Once for the preflight (no transfer yet), once for the lost reply's proof.
+    const inspections = vi.mocked(fake.rpc.inspectServerTransfer).mock.calls
+    expect(inspections.filter(([request]) => request.transferId !== undefined)).toHaveLength(1)
     expect(demoteSource).toHaveBeenCalledOnce()
     expect(service.status()?.state).toBe('committed')
     expect(afterCommitted).toHaveBeenCalledOnce()
@@ -497,18 +612,28 @@ describe('ServerTransferService final-fence flow', () => {
     expect(demoteSource).toHaveBeenCalledOnce()
   })
 
-  it('aborts target staging without fencing when candidate validation fails', async () => {
+  it('drops the staged package and lifts the fence when the candidate fails its validation', async () => {
+    // The reservation carries nothing to validate; the package is validated under the fence.
     const fake = fakeRpc({ validateOk: false })
     const fence = vi.fn()
-    const result = await makeService(fake.rpc, { fence }).transfer(input, allow)
+    const releaseFence = vi.fn()
+    const result = await makeService(fake.rpc, { fence, releaseFence }).transfer(input, allow)
 
     expect(result).toMatchObject({
       ok: false,
       state: 'aborted',
       cleanup: { result: 'cleaned' },
     })
-    expect(fake.rpc.serverTransferAbort).toHaveBeenCalledOnce()
-    expect(fence).not.toHaveBeenCalled()
+    expect(fence).toHaveBeenCalledOnce()
+    expect(releaseFence).toHaveBeenCalledOnce()
+    expect(fake.rpc.serverTransferPromote).not.toHaveBeenCalled()
+    // The reservation gave way to the package's stage, and the package's stage is dropped.
+    const aborts = vi.mocked(fake.rpc.serverTransferAbort).mock.calls.map(([call]) => call)
+    expect(aborts).toHaveLength(2)
+    expect(aborts[1]?.transferId).not.toBe(aborts[0]?.transferId)
+    expect(aborts[1]?.transferId).toBe(
+      vi.mocked(fake.rpc.serverTransferValidate).mock.calls.at(-1)?.[0].transferId,
+    )
   })
 })
 
@@ -591,7 +716,7 @@ describe('ServerTransferService vault key hand-over', () => {
     state: () => state,
     loadedStatus: () => ({ keyPath }),
     exportDataKey: () => (state === 'ready' ? Buffer.from(dataKey) : null),
-    // The install vault's key (POD-8454): none here, so the promote carries `null`.
+    // The install vault's key (POD-8454): none here, so the validate carries `null`.
     exportInstallDataKey: () => null,
   })
   const capableTarget = () => ({
@@ -602,14 +727,16 @@ describe('ServerTransferService vault key hand-over', () => {
     vaultKeyHandover: true,
   })
 
-  /** The target opens what it was given and answers with that key's check value. */
+  /** The target's import opens what it was given and answers with that key's check value. */
   function handingOver(fake: ReturnType<typeof fakeRpc>, given?: (key: Buffer) => Buffer) {
-    const promote = fake.rpc.serverTransferPromote
-    const inputs: Parameters<ServerTransferRpc['serverTransferPromote']>[0][] = []
-    fake.rpc.serverTransferPromote = vi.fn(async (request, target) => {
+    const validate = fake.rpc.serverTransferValidate
+    const inputs: Parameters<ServerTransferRpc['serverTransferValidate']>[0][] = []
+    fake.rpc.serverTransferValidate = vi.fn(async (request, target) => {
       inputs.push(request)
-      const reply = await promote(request, target)
-      if (!reply.ok || typeof request.vaultDataKey !== 'string') return reply
+      const reply = await validate(request, target)
+      if (!reply.ok || reply.state !== 'validated' || typeof request.vaultDataKey !== 'string') {
+        return reply
+      }
       const received = Buffer.from(request.vaultDataKey, 'base64')
       return {
         ...reply,
@@ -655,7 +782,7 @@ describe('ServerTransferService vault key hand-over', () => {
     expect(await filesHolding(join(root, '.server-transfer'), installKey)).toEqual([])
   })
 
-  it('hands the data key over in promotion and deletes its own key file at finalize', async () => {
+  it('hands the data key over for the import and deletes its own key file at finalize', async () => {
     const fake = fakeRpc()
     const inputs = handingOver(fake)
     const result = await makeService(fake.rpc, {
@@ -671,7 +798,7 @@ describe('ServerTransferService vault key hand-over', () => {
     })
     expect(existsSync(keyPath)).toBe(false)
 
-    // The journal and the snapshots never held the key; the search does find a canary.
+    // The journal and the package never held the key; the search does find a canary.
     const canary = Buffer.alloc(32, 0x3c)
     await writeFile(join(root, '.server-transfer', 'canary.txt'), canary.toString('base64'))
     expect(await filesHolding(join(root, '.server-transfer'), canary)).toHaveLength(1)
@@ -732,9 +859,9 @@ describe('ServerTransferService vault key hand-over', () => {
   it('aborts on a wrong check value from a target that refused: source writable with its key, target cleaned', async () => {
     const fake = fakeRpc()
     const wrong = vaultCheckValue(Buffer.alloc(32, 0x01), 'transfer-x')
-    fake.rpc.serverTransferPromote = vi.fn(async () => ({
+    fake.rpc.serverTransferValidate = vi.fn(async () => ({
       ok: false as const,
-      state: 'validated',
+      state: 'staging',
       error: { code: 'refused', detail: 'the vault data key does not open to the check value' },
       vaultCheck: wrong,
     }))
@@ -767,7 +894,7 @@ describe('ServerTransferService vault key hand-over', () => {
     expect(existsSync(keyPath)).toBe(true)
   })
 
-  it('aborts when the promote holding the key is refused at the send; a later attach gets no key', async () => {
+  it('aborts when the validate holding the key is refused at the send; a later attach gets no key', async () => {
     // The real chain from the legs down: the server move's transport and
     // MachinesService.toMachine, with the target's daemon gone since the preflight.
     const machines = new MachinesService({
@@ -791,7 +918,7 @@ describe('ServerTransferService vault key hand-over', () => {
       sourceMachineId: () => asMachineId('source-1'),
     })
     const fake = fakeRpc()
-    fake.rpc.serverTransferPromote = vi.fn(legs.rpc.serverTransferPromote)
+    fake.rpc.serverTransferValidate = vi.fn(legs.rpc.serverTransferValidate)
     const releaseFence = vi.fn()
     const demoteSource = vi.fn()
     const service = makeService(fake.rpc, {
@@ -805,7 +932,7 @@ describe('ServerTransferService vault key hand-over', () => {
     const result = await service.transfer(input, allow)
 
     // The key was really in the request: the refusal, not an empty vault, kept it home.
-    expect(fake.rpc.serverTransferPromote).toHaveBeenCalledWith(
+    expect(fake.rpc.serverTransferValidate).toHaveBeenCalledWith(
       expect.objectContaining({ vaultDataKey: dataKey.toString('base64') }),
       input.target.machineId,
     )
@@ -829,11 +956,12 @@ describe('ServerTransferService vault key hand-over', () => {
     const got: ControlMessage[] = []
     await machines.attach(input.target.machineId, (m) => got.push(m), [])
     await machines.flushQueued(input.target.machineId)
-    expect(got.map((m) => m.type)).not.toContain('serverTransferPromoteRequest')
+    expect(got.map((m) => m.type)).not.toContain('serverTransferValidateRequest')
+    expect(fake.rpc.serverTransferPromote).not.toHaveBeenCalled()
     expect(JSON.stringify(got)).not.toContain(dataKey.toString('base64'))
   })
 
-  it('treats a promoted target with a wrong check value as uncertain and keeps the key file', async () => {
+  it('aborts before the commit when the candidate stored another key, and keeps the key file', async () => {
     const fake = fakeRpc()
     handingOver(fake, (key) => Buffer.alloc(key.length, 0x02))
     const demoteSource = vi.fn()
@@ -846,7 +974,8 @@ describe('ServerTransferService vault key hand-over', () => {
 
     const result = await service.transfer(input, allow)
 
-    expect(result).toMatchObject({ ok: false, state: 'commit-uncertain' })
+    expect(result).toMatchObject({ ok: false, state: 'aborted' })
+    expect(fake.rpc.serverTransferPromote).not.toHaveBeenCalled()
     expect(demoteSource).not.toHaveBeenCalled()
     expect(existsSync(keyPath)).toBe(true)
   })
@@ -969,9 +1098,8 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
           transferId: record.transferId,
           manifestDigest: manifest.digest,
           targetMachineId: TARGET,
-          feedId: manifest.sourceFeedId,
-          feedEpoch: manifest.sourceFeedEpoch,
-          schemaVersion: manifest.schemaVersion,
+          ...CANDIDATE_FEED,
+          schemaVersion: 'schema-1',
           buildVersion: 'test',
           health: 'serving' as const,
           publicUrl: record.publicUrl,

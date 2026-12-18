@@ -106,12 +106,23 @@ export interface DaemonOptions {
   /** Test/embedding seam; production exits so the process manager restarts the
    *  daemon — unless nothing would restart it, see {@link exitStopsServer}. */
   restartAfterUpdate?: () => void
-  /** Starts the promoted role and echoes the expected proof only after it is serving. */
-  promoteMachineAssignment?: (input: {
+  /**
+   * Imports a server move's workspace package into a candidate state folder inside the move's
+   * stage (POD-9043): the server's `importServerMove`
+   * (`apps/server/src/modules/server-transfer/target-import.ts`), injected at the entry points.
+   * The data keys are SECRET: never logged, never written anywhere but the candidate database.
+   */
+  importServerMove?: (input: {
+    candidateDir: string
+    packageDir: string
     sourceMachineId: string
     targetMachineId: string
-    requestId: string
-  }) => Promise<void>
+    transferId: string
+    vaultKeyFile: string
+    vaultDataKey: Buffer | null
+    installVaultDataKey: Buffer | null
+    progress?: () => void
+  }) => Promise<{ feedId: string; feedEpoch: string; schemaVersion: string }>
   restartAfterTransfer?: (
     expected: ServerTransferServingProof,
   ) => Promise<ServerTransferServingProof> | ServerTransferServingProof

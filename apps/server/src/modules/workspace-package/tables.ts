@@ -388,3 +388,229 @@ export function exportRuleGaps(
   }
   return gaps
 }
+
+// ---------------------------------------------------------------------------------------------
+// The installation section (POD-9043)
+// ---------------------------------------------------------------------------------------------
+
+type InstallTableName = {
+  [K in TableName]: (typeof TABLE_MANIFEST)[K]['class'] extends 'install' ? K : never
+}[TableName]
+
+/**
+ * What an identity or install table gives a SERVER MOVE TO A MACHINE beyond the workspace. The
+ * hosted service keeps people and the installation in its platform, so only the machine target
+ * accepts a section; every other import refuses a package that carries one.
+ */
+export type InstallationRule =
+  /** Its rows travel in the installation section; `keys` limits a key/value table's rows. */
+  | {
+      readonly kind: 'section'
+      readonly reason: string
+      /** For `meta` and `server_secrets`: the keys the section carries (and, at the target, owns). */
+      readonly keys?: readonly string[]
+      /** Columns holding a secret in plain text: sealed under the install vault's key for the trip. */
+      readonly sealed?: readonly string[]
+      /** Keys whose value must already be sealed at the source (an install vault envelope). */
+      readonly mustBeSealed?: readonly string[]
+    }
+  /** The workspace package carries its rows already (an identity `rows` table). */
+  | { readonly kind: 'workspace'; readonly reason: string }
+  /** Handed over beside the package, never in it. */
+  | { readonly kind: 'handed'; readonly reason: string }
+  /** The target makes its own, or it is bookkeeping of the source's database or processes. */
+  | { readonly kind: 'stays'; readonly reason: string }
+
+const SEALED_INSTALL_SECRETS = [
+  'installation.privateKey',
+  'updates.signingKey',
+  'identity.signingSecret',
+] as const
+
+/**
+ * THE INSTALLATION RULE OF EVERY IDENTITY AND INSTALL TABLE. Typed complete: a new table of
+ * either class does not compile until it is decided here (and in docs/design/workspace-package.md).
+ */
+export const INSTALLATION_RULES: Readonly<
+  Record<IdentityTableName | InstallTableName, InstallationRule>
+> = {
+  // ---- identity ----
+  identity_user: {
+    kind: 'section',
+    reason:
+      'the people who sign in to this installation; their memberships (workspace rows) name them',
+  },
+  identity_account: {
+    kind: 'section',
+    reason:
+      "each person's login methods: the password hash, so every person signs in with their old password; an OAuth link's tokens are sealed for the trip",
+    sealed: ['access_token', 'refresh_token', 'id_token'],
+  },
+  identity_session: {
+    kind: 'section',
+    reason:
+      "the client apps' sign-ins (token hashes only), so a signed-in client app stays signed in after the move",
+  },
+  identity_verification: {
+    kind: 'stays',
+    reason:
+      'short-lived e-mail verification links whose value is the live token; one pending during the move is asked for again',
+  },
+  identity_one_time_code: {
+    kind: 'section',
+    reason:
+      "the one-time codes, by hash only: among them the relocation claims the source mints for each connected browser just before the fence, with which the browser signs in at the new server's address (a cookie of the old address is not sent to the new one); a pending login code carries over with them",
+  },
+  rate_limit: {
+    kind: 'stays',
+    reason: "request budgets of the source server's endpoints; the target counts its own",
+  },
+  identity_membership: {
+    kind: 'workspace',
+    reason: "the workspace's memberships: rows of the workspace package",
+  },
+  identity_membership_event: {
+    kind: 'workspace',
+    reason: "the workspace's membership history: rows of the workspace package",
+  },
+  identity_workspace_revision: {
+    kind: 'workspace',
+    reason: "the workspace's membership revision: rows of the workspace package",
+  },
+  identity_invitation: {
+    kind: 'workspace',
+    reason: "the workspace's pending invitations: rows of the workspace package",
+  },
+  // ---- install ----
+  meta: {
+    kind: 'section',
+    reason:
+      "the Connect identity's public half (`installation_identity`, its generation advanced by one on the target so Connect tells the old server from the new); every other install key is a mark of the source database's own upgrades and boot imports, which the target's fresh database sets for itself",
+    keys: ['installation_identity'],
+  },
+  server_secrets: {
+    kind: 'section',
+    reason:
+      "the installation's own secrets and settings: the Connect identity's private key, the update signing key and its public anchor (so update checks of the new server verify with the same key), the identity signing secret (so a client app's sign-in cookie stays valid), and the Linear integration's API key; every value sealed for the trip under the install vault's key, which is handed over (the three the install vault already seals are sealed twice and opened once at the target)",
+    keys: [...SEALED_INSTALL_SECRETS, 'updates.signingKeyAnchor', 'integrations.linearApiKey'],
+    mustBeSealed: SEALED_INSTALL_SECRETS,
+    sealed: ['value'],
+  },
+  install_vault_key: {
+    kind: 'handed',
+    reason:
+      "the install vault's data key, wrapped by the SOURCE's outside key: it is handed over beside the package (the section carries its check value) and the target wraps it with its own outside key",
+  },
+  counted_limits: {
+    kind: 'stays',
+    reason: "account and pairing budgets of the source's processes; the target counts its own",
+  },
+  member_window_presence: {
+    kind: 'stays',
+    reason: "window leases of client apps connected to the source's processes",
+  },
+  workspace_state: {
+    kind: 'stays',
+    reason: "the target's lifecycle writes its own row when the import provisions the workspace",
+  },
+  workspace_usage: {
+    kind: 'stays',
+    reason: "storage readings: the target's usage.measure job measures the imported workspace",
+  },
+  workspace_upload_charges: {
+    kind: 'stays',
+    reason: "measured storage per object: the target's usage.measure job measures it again",
+  },
+  workspace_suspensions: {
+    kind: 'stays',
+    reason:
+      "suspensions the source's service set (the move's own fence among them); the import sets and lifts its own",
+  },
+  workspace_lifecycle_events: {
+    kind: 'stays',
+    reason:
+      'what the source server did to the workspace; it stays with the fenced source, and the target records the import',
+  },
+  schema_floor: {
+    kind: 'stays',
+    reason:
+      "the database file's schema floor; the target's database is migrated fresh to the same schema level",
+  },
+  jobs: {
+    kind: 'stays',
+    reason:
+      'the background queue of the source; the importer schedules the jobs the rows imply and the target seeds its own',
+  },
+  member_invites: {
+    kind: 'stays',
+    reason:
+      'legacy: pre-upgrade invitations, read once by the boot identity import of the source, which ran there',
+  },
+  user_credentials: {
+    kind: 'stays',
+    reason:
+      'legacy: pre-upgrade password hashes, read once by the boot identity import of the source, which ran there',
+  },
+  __drizzle_migrations: {
+    kind: 'stays',
+    reason: "the migration ledger of the source's database file",
+  },
+  schema_version: {
+    kind: 'stays',
+    reason: "the legacy runner's ledger of the source's database file",
+  },
+}
+
+/**
+ * THE INSTALLATION SECTION'S TABLES, in the order the target writes them: a person before their
+ * login methods, sign-ins and one-time codes, then the installation's keys.
+ */
+export const INSTALLATION_TABLES = [
+  'identity_user',
+  'identity_account',
+  'identity_session',
+  'identity_one_time_code',
+  'meta',
+  'server_secrets',
+] as const satisfies readonly (IdentityTableName | InstallTableName)[]
+export type InstallationTable = (typeof INSTALLATION_TABLES)[number]
+
+/** The rule of a section table. */
+export function sectionRule(
+  table: InstallationTable,
+): Extract<InstallationRule, { kind: 'section' }> {
+  const rule = INSTALLATION_RULES[table]
+  if (rule.kind !== 'section') throw new Error(`workspace package: ${table} is not in the section`)
+  return rule
+}
+
+/** The gaps between the installation rules and the manifest, both ways; empty when they agree. */
+export function installationRuleGaps(
+  manifest: Readonly<Record<string, ManifestEntry>> = TABLE_MANIFEST,
+): string[] {
+  const gaps: string[] = []
+  const rules = INSTALLATION_RULES as Record<string, InstallationRule | undefined>
+  for (const [name, entry] of Object.entries(manifest)) {
+    if ((entry.class === 'identity' || entry.class === 'install') && rules[name] === undefined) {
+      gaps.push(`${name}: an ${entry.class} table with no installation rule`)
+    }
+  }
+  for (const [name, rule] of Object.entries(rules)) {
+    const entry = manifest[name]
+    if (entry?.class !== 'identity' && entry?.class !== 'install') {
+      gaps.push(`${name}: an installation rule for a table the manifest classes neither`)
+      continue
+    }
+    const identity = (IDENTITY_RULES as Record<string, IdentityRule | undefined>)[name]
+    if (identity !== undefined && (identity.kind === 'rows') !== (rule?.kind === 'workspace')) {
+      gaps.push(`${name}: the workspace package and the installation section disagree`)
+    }
+  }
+  const listed = new Set<string>(INSTALLATION_TABLES)
+  for (const [name, rule] of Object.entries(rules)) {
+    if ((rule?.kind === 'section') !== listed.has(name)) {
+      gaps.push(`${name}: INSTALLATION_TABLES and the section rules disagree`)
+    }
+  }
+  return gaps
+}

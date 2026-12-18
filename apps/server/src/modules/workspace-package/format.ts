@@ -14,6 +14,12 @@
  * format version, the workspace id, the source feed identity, the rows and the content digest of
  * each table, the files per class and the vault's check value. Its own SHA-256 is the package's
  * identity: an interrupted import resumes only with the same manifest.
+ *
+ * A package written for a server move to one of the workspace's own machines (POD-9043) also
+ * carries an INSTALLATION SECTION: what a self-hosted installation needs beyond the workspace
+ * (people's logins, the update signing key, the Connect identity). Its rows are in parts of
+ * their own, which the workspace importer skips; only the machine target reads them, and every
+ * other import refuses a package that has one ({@link InstallationSection}).
  */
 
 import { createHash } from 'node:crypto'
@@ -119,6 +125,23 @@ export const TableEntry = z
   .strict()
 export type TableEntry = z.infer<typeof TableEntry>
 
+/**
+ * THE INSTALLATION SECTION (POD-9043; `tables.ts` INSTALLATION_RULES decides every identity and
+ * install table): its tables with their digests, the rows parts that hold them, and the check
+ * value of the install vault's data key, which is handed over beside the package as the
+ * workspace's is. Secrets in it are sealed under that key for the trip.
+ */
+export const InstallationSection = z
+  .object({
+    tables: z.array(TableEntry),
+    /** The rows parts that hold the section's rows; no workspace row is in them. */
+    parts: z.array(z.number().int().min(0)),
+    /** `vaultCheckValue(installDataKey, installationCheckContext(packageId))`; null without one. */
+    installVaultCheck: z.string().nullable(),
+  })
+  .strict()
+export type InstallationSection = z.infer<typeof InstallationSection>
+
 export const PackageManifest = z
   .object({
     format: z.literal(PACKAGE_FORMAT),
@@ -139,12 +162,22 @@ export const PackageManifest = z
       z.object({ files: z.number().int().min(0), bytes: z.number().int().min(0) }).strict(),
     ),
     parts: z.array(PartEntry),
+    /** Only in a package for a server move to a machine; see {@link InstallationSection}. */
+    installation: InstallationSection.optional(),
   })
   .strict()
 export type PackageManifest = z.infer<typeof PackageManifest>
 
 /** The context the vault check value is made in: one package, never reusable for another. */
 export const vaultCheckContext = (packageId: string) => `workspace-package\0${packageId}`
+
+/** The context of the install vault's check value: one package's installation section. */
+export const installationCheckContext = (packageId: string) =>
+  `workspace-package-installation\0${packageId}`
+
+/** The name a secret of the installation section is sealed under for the trip: bound to its cell. */
+export const installationSealName = (table: string, column: string, key: string) =>
+  `workspace-package-installation:${table}.${column}:${key}`
 
 export const sha256Hex = (bytes: Uint8Array | string): string =>
   createHash('sha256').update(bytes).digest('hex')
@@ -310,7 +343,8 @@ export class WorkspacePackageRefusal extends Error {
       | 'vault-key'
       | 'row-too-large'
       | 'unknown-file'
-      | 'account-missing',
+      | 'account-missing'
+      | 'installation',
     message: string,
   ) {
     super(message)

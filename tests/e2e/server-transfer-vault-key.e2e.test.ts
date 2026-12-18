@@ -6,7 +6,8 @@
  * source is a real store with a credential sealed in its vault, driven by the
  * real transfer service and the server move's own legs and transport (POD-8122);
  * the target is the real daemon transfer handlers on their own state directory
- * and key file, with the production promotion of the server assignment. Two more
+ * and key file, with the production import of the workspace package and its
+ * installation section (POD-9043): the source's database is never copied. Two more
  * machines answer the endpoint legs with the real daemon endpoint handlers, and
  * each ends connected to the new server. Only the sockets are replaced, by links
  * that parse every control message and every answer the way the wire does.
@@ -29,6 +30,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { LocalBlobStorage } from '@podium/blob-store/local'
 import { addSink, createLogger, type LogRecord } from '@podium/logger'
 import { asMachineId, firstAdminMemberId, primeFirstAdminMember, type UserId } from '@podium/model'
 import { wireSchemaDigest } from '@podium/protocol'
@@ -37,16 +39,25 @@ import { saveConfig } from '@podium/runtime/config'
 import { readWrappedInstallDataKey } from '@podium/runtime/install-vault'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { fileKeyProvider, readWrappedDataKey } from '@podium/runtime/vault-key'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DaemonContext } from '../../apps/daemon/src/control/context'
 import { serverEndpointHandlers } from '../../apps/daemon/src/control/server-endpoint'
 import { sealCredentialSecret, withSecret } from '../../apps/server/src/modules/credentials/vault'
+import { estimateWorkspaceBytes } from '../../apps/server/src/modules/server-transfer/estimate'
+import { TransferJournal } from '../../apps/server/src/modules/server-transfer/journal'
 import { serverMoveLegs } from '../../apps/server/src/modules/server-transfer/legs'
 import { ServerTransferService } from '../../apps/server/src/modules/server-transfer/service'
-import { SERVER_TRANSFER_CONFIRMATION } from '../../apps/server/src/modules/server-transfer/types'
+import { importServerMove } from '../../apps/server/src/modules/server-transfer/target-import'
+import {
+  SERVER_MOVE_STEPS,
+  SERVER_TRANSFER_CONFIRMATION,
+  type ServerMoveStep,
+  type ServerTransferInput,
+} from '../../apps/server/src/modules/server-transfer/types'
+import { exportWorkspace } from '../../apps/server/src/modules/workspace-package/exporter'
+import { buildSchemaLevel } from '../../apps/server/src/modules/workspace-package/format'
 import { SessionStore } from '../../apps/server/src/store'
 import { seedRows } from '../../apps/server/src/test-support/seed-rows'
-import { promoteMachineAssignment } from '../../apps/server/src/transfer-machine-assignment'
 
 const SOURCE = asMachineId('source-machine')
 const TARGET = asMachineId('target-machine')
@@ -189,9 +200,9 @@ function inProcessLinks(
     }) as unknown as DaemonContext
   const targetContext = {
     machineId: TARGET,
-    // The production promotion, on the installed database: it moves the
-    // server bit on a store that captures changes with no server running.
-    promoteMachineAssignment,
+    // The production import: a fresh candidate database from the package, its
+    // installation section, and the server bit moved in it (POD-9043).
+    importServerMove,
     restartAfterTransfer: async (expected: unknown) => expected,
     retireAfterTransfer: () => {},
     send: (reply: DaemonMessage) => answer(TARGET, reply),
@@ -277,13 +288,31 @@ async function openSource(): Promise<{ source: SessionStore; owner: UserId }> {
 /** Move the server from `source` to the target daemon through the real service. */
 async function moveServer(source: SessionStore, options: { loseCommitAnswerOf?: string } = {}) {
   const { serverTransferHandlers } = await import('../../apps/daemon/src/server-transfer')
-  // A bare store is provisioned with this workspace's own feed identity.
-  // Use its scoped repository, just as the running server does.
-  const readFeed = async () => {
-    const identity = await source.sync.readFeedIdentity()
-    if (!identity) throw new Error('the source workspace has no feed identity')
-    return { feedId: identity.feedId, feedEpoch: identity.epoch }
-  }
+  const links = inProcessLinks(serverTransferHandlers, options)
+  const service = serviceFor(source, links)
+  const outcome = await service.transfer(MOVE_INPUT, { reauthorize: () => {} })
+  return Object.assign(outcome, {
+    daemons: links.daemons,
+    service,
+    releaseActivation: links.releaseActivation,
+  })
+}
+
+const MOVE_INPUT: ServerTransferInput = {
+  target: { kind: 'machine', machineId: TARGET },
+  publicUrl: PUBLIC_URL,
+  bindHost: '0.0.0.0',
+  confirmation: SERVER_TRANSFER_CONFIRMATION,
+}
+
+/**
+ * The source's move service over `links`, as installation-services.ts builds it. A second one
+ * over the same state folder and links is the source's process after a crash: the target and
+ * the other machines kept running.
+ */
+function serviceFor(source: SessionStore, links: ReturnType<typeof inProcessLinks>) {
+  // The self-hosted workspace's files sit in its state folder (`file-storage.ts`).
+  const files = new LocalBlobStorage({ stateDir: sourceRoot }).forWorkspace(source.workspaceId)
   const target = () => ({
     exists: true,
     online: true,
@@ -291,12 +320,10 @@ async function moveServer(source: SessionStore, options: { loseCommitAnswerOf?: 
     linkedHere: true,
     vaultKeyHandover: true,
   })
-  const links = inProcessLinks(serverTransferHandlers, options)
-  const service = new ServerTransferService({
+  return new ServerTransferService({
     stateRoot: sourceRoot,
     sourceInstanceId: 'source-instance',
     hostMachine: { id: SOURCE },
-    sourceFeedIdentity: readFeed,
     sourceApplicationVersion: 'test',
     sourceSchemaVersion: () => source.schemaVersionForTransfer(),
     sourceWireSchemaDigest: wireSchemaDigest(),
@@ -323,25 +350,28 @@ async function moveServer(source: SessionStore, options: { loseCommitAnswerOf?: 
     },
     localPromotedTransfer: () => undefined,
     sourceHealthy: () => source.checkpointForTransfer(),
-    checkpoint: () => source.checkpointForTransfer(),
-    fence: () => {},
-    releaseFence: () => {},
+    // The same package adapter installation-services.ts supplies.
+    machinePackage: {
+      schemaLevel: () => buildSchemaLevel(),
+      estimateBytes: () => estimateWorkspaceBytes({ stateRoot: sourceRoot, files }),
+      exportPackage: async (writer) =>
+        await exportWorkspace({
+          database: source.database,
+          workspaceId: source.workspaceId,
+          files,
+          vault: { exportDataKey: () => source.vault.exportDataKey() },
+          installation: {
+            exportInstallDataKey: () => source.database.installSecrets.installVault.exportDataKey(),
+          },
+          writer,
+        }),
+      validatePollMs: 50,
+    },
+    // The export reads a fenced workspace, as the running server fences it.
+    fence: async () => await source.beginTransferFence(),
+    releaseFence: async () => await source.endTransferFence(),
     demoteSource: () => {},
     acknowledgementTimeoutMs: 5_000,
-  })
-  const outcome = await service.transfer(
-    {
-      targetMachineId: TARGET,
-      publicUrl: PUBLIC_URL,
-      bindHost: '0.0.0.0',
-      confirmation: SERVER_TRANSFER_CONFIRMATION,
-    },
-    { reauthorize: () => {} },
-  )
-  return Object.assign(outcome, {
-    daemons: links.daemons,
-    service,
-    releaseActivation: links.releaseActivation,
   })
 }
 
@@ -546,4 +576,121 @@ describe('server transfer moves the vault key', () => {
     expectOthersOnTheNewServer(outcome.daemons)
     await source.close()
   }, 120_000)
+})
+
+/** The target's move stages still on disk (each a folder named by its transfer id). */
+function targetStages(): string[] {
+  const root = join(targetRoot, '.server-transfer')
+  if (!existsSync(root)) return []
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && /^[0-9a-f-]{36}$/i.test(entry.name))
+    .filter((entry) => existsSync(join(root, entry.name, 'state.json')))
+    .map((entry) => entry.name)
+}
+
+/**
+ * A CRASH OF THE SOURCE AT EVERY STEP of the journal's own list, for the machine target
+ * (POD-9043 acceptance 4): the source process dies with the step recorded and not taken; the
+ * target and the other machines keep running. A new process over the same state folder
+ * recovers: before `promote` it aborts (the target drops its stage, nothing is installed there,
+ * the source serves its credential again); from `endpoint-commit` on it finishes the move.
+ */
+describe('a server move to a machine recovers from a crash at every step', () => {
+  afterAll(() => {
+    if (previousEnv.state === undefined) delete process.env.PODIUM_STATE_DIR
+    else process.env.PODIUM_STATE_DIR = previousEnv.state
+    if (previousEnv.keyFile === undefined) delete process.env.PODIUM_VAULT_KEY_FILE
+    else process.env.PODIUM_VAULT_KEY_FILE = previousEnv.keyFile
+    for (const dir of bases) rmSync(dir, { recursive: true, force: true })
+  })
+
+  const before: readonly ServerMoveStep[] = [
+    'open',
+    'stage',
+    'validate',
+    'probe',
+    'fence',
+    'final-stage',
+    'final-validate',
+    'promote',
+  ]
+  // The step list is the journal's own: a step added there and not here fails this line.
+  expect([...before, 'endpoint-commit', 'retire']).toEqual([...SERVER_MOVE_STEPS])
+
+  for (const step of SERVER_MOVE_STEPS) {
+    it(`a crash at step ${step}, then recovery, ends ${before.includes(step) ? 'aborted' : 'moved'}`, async () => {
+      useFreshMachines()
+      const { source, owner } = await openSource()
+      const credential = await source.credentials.insert({
+        ownerUserId: owner,
+        label: 'Moved key',
+        type: 'anthropic.api-key',
+      })
+      expect(await sealCredentialSecret(source, credential, SECRET, 0)).toBe(1)
+      const { serverTransferHandlers } = await import('../../apps/daemon/src/server-transfer')
+      const links = inProcessLinks(serverTransferHandlers)
+
+      // The source dies at the step: nothing after it runs. Its open files close, as the system
+      // closes a dead process's files; the lock file stays.
+      const dying = serviceFor(source, links)
+      void dying.transfer(
+        MOVE_INPUT,
+        { reauthorize: () => {} },
+        {
+          operationId: `op-${step}`,
+          crash: async (point) => {
+            if (point !== `step:${step}`) return
+            const lock = (dying as unknown as { lock: { handle?: { close(): Promise<void> } } })
+              .lock
+            await lock.handle?.close()
+            lock.handle = undefined
+            await new Promise<void>(() => {})
+          },
+        },
+      )
+      await vi.waitFor(
+        () =>
+          expect(
+            new TransferJournal(join(sourceRoot, '.server-transfer')).read()?.record.step,
+          ).toBe(step),
+        { timeout: 60_000, interval: 50 },
+      )
+
+      // A new process over the same state folder, the same machines.
+      const recovered = await serviceFor(source, links).recover()
+
+      if (before.includes(step)) {
+        expect(recovered).toEqual({ outcome: 'resolved-aborted' })
+        expect(new TransferJournal(join(sourceRoot, '.server-transfer')).read()?.state).toBe(
+          'aborted',
+        )
+        expect(targetStages()).toEqual([])
+        expect(existsSync(join(targetRoot, 'podium.db'))).toBe(false)
+        // The source serves again: its vault opens the credential under its own key file.
+        expect(existsSync(sourceKeyPath)).toBe(true)
+        expect(
+          await withSecret(source, credential.id, async (secret) => secret.toString('utf8')),
+        ).toBe(SECRET)
+        await source.close()
+        return
+      }
+      expect(recovered).toEqual({ outcome: 'resolved-committed' })
+      expectOthersOnTheNewServer(links.daemons)
+      await source.close()
+      const target = await SessionStore.open(
+        join(targetRoot, 'podium.db'),
+        { id: TARGET },
+        { vaultKeyFile: targetKeyPath },
+      )
+      try {
+        expect(
+          await withSecret(target, credential.id, async (secret) => secret.toString('utf8')),
+        ).toBe(SECRET)
+        expect((await target.machines.getMachine(TARGET))?.serviceAssignment?.server).toBe(true)
+        expect((await target.machines.getMachine(SOURCE))?.serviceAssignment?.server).toBe(false)
+      } finally {
+        await target.close()
+      }
+    }, 180_000)
+  }
 })

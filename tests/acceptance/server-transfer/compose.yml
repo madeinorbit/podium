@@ -7,6 +7,11 @@ x-fixture: &fixture
     # This fixture runs copied source as an installed tree. Disabling the source-only
     # update publisher avoids trying to resolve a Docker-excluded .git directory.
     PODIUM_HOME: /workspace
+    # Our own test instances report as development installs (AGENTS.md).
+    PODIUM_DEVELOPMENT: "1"
+    # The scenario client stands in for a TLS proxy in front of the servers: a sign-in from
+    # another machine is accepted over HTTPS only (POD-9081).
+    PODIUM_TRUSTED_PROXY_HOPS: "1"
 
 services:
   source:
@@ -14,6 +19,9 @@ services:
     build:
       context: ../../..
       dockerfile: tests/acceptance/server-transfer/Dockerfile
+      args:
+        BUN_VERSION: ${PODIUM_BUN_VERSION:?run through run.sh, which reads it from mise.toml}
+        RUST_VERSION: ${PODIUM_RUST_VERSION:?run through run.sh, which reads it from the podium-host crate}
     hostname: source
     command:
       - bun

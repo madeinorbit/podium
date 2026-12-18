@@ -1,18 +1,5 @@
 import { z } from 'zod'
 
-/** Files safe to move between Podium state roots. Identity and config remain local. */
-export const ServerTransferManifestEntry = z.object({
-  path: z.string().min(1).max(1024),
-  size: z
-    .number()
-    .int()
-    .nonnegative()
-    .max(512 * 1024 * 1024),
-  mode: z.number().int().min(0).max(0o777),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-})
-export type ServerTransferManifestEntry = z.infer<typeof ServerTransferManifestEntry>
-
 const transferId = z.string().uuid()
 const operationId = z.string().min(1).max(200)
 const requestId = z.string().min(1).max(200)
@@ -26,8 +13,14 @@ const vaultCheck = z.string().regex(/^[a-f0-9]{64}$/)
 export const SERVER_TRANSFER_MAX_CHUNK_BYTES = 512 * 1024
 export const SERVER_TRANSFER_CAPACITY_MARGIN = 0.1
 
-export const SERVER_TRANSFER_FORMAT_VERSION = 1
-export const SERVER_MOVE_CAPABILITY = 'server-move.v1'
+/**
+ * 2: the move carries a workspace package (POD-9043): the manifest names the package by its
+ * manifest's digest, the chunk leg carries the package's manifest and its parts, and the target
+ * imports the package into a fresh database when it validates.
+ */
+export const SERVER_TRANSFER_FORMAT_VERSION = 2
+/** v2: the move carries a workspace package (POD-9043); a v1 daemon takes only the old file copy. */
+export const SERVER_MOVE_CAPABILITY = 'server-move.v2'
 /**
  * The daemon takes the vault's data key in promotion and wraps it under its own
  * key file (credential management design §7, "Moving the server"). A source
@@ -35,7 +28,34 @@ export const SERVER_MOVE_CAPABILITY = 'server-move.v1'
  */
 export const SERVER_MOVE_VAULT_KEY_CAPABILITY = 'server-move.vault-key.v1'
 
-/** Identity-bound portable package. Its canonical digest covers every field. */
+/**
+ * THE WORKSPACE PACKAGE A MOVE CARRIES (POD-9043): its manifest (`manifest.json`, by its SHA-256,
+ * which is the package's identity) and its parts. The target learns each part's length and
+ * SHA-256 from the manifest, which goes first.
+ */
+export const ServerTransferPackage = z.object({
+  /** SHA-256 of the package's manifest bytes. */
+  digest,
+  manifestBytes: z
+    .number()
+    .int()
+    .positive()
+    .max(1024 * 1024 * 1024),
+  parts: z.number().int().nonnegative().max(10_000_000),
+  /** The sum of the parts' lengths. */
+  partBytes: z.number().int().nonnegative(),
+  workspaceId: z.string().min(1).max(200),
+})
+export type ServerTransferPackage = z.infer<typeof ServerTransferPackage>
+
+/** The part a chunk belongs to: the package's manifest, or a numbered part. */
+export const ServerTransferPart = z.union([
+  z.literal('manifest'),
+  z.number().int().nonnegative().max(10_000_000),
+])
+export type ServerTransferPart = z.infer<typeof ServerTransferPart>
+
+/** Identity-bound move manifest. Its canonical digest covers every field. */
 export const ServerTransferManifest = z.object({
   formatVersion: z.literal(SERVER_TRANSFER_FORMAT_VERSION),
   operationId,
@@ -43,18 +63,23 @@ export const ServerTransferManifest = z.object({
   sourceInstanceId: z.string().min(1).max(200),
   sourceMachineId: machineId,
   targetMachineId: machineId,
-  sourceFeedId: z.string().min(1).max(200),
-  sourceFeedEpoch: z.string().min(1).max(200),
   appVersion: z.string().min(1).max(200),
-  schemaVersion: z.string().min(1).max(200),
-  packageBytes: z
-    .number()
-    .int()
-    .nonnegative()
-    .max(512 * 1024 * 1024),
-  files: z.array(ServerTransferManifestEntry).max(20_000),
+  /** The workspace package's schema level; the target imports only its own. */
+  schemaLevel: z.string().min(1).max(400),
+  /**
+   * The package; null for the stage before the fence, which reserves the target, opens its
+   * candidate listener and checks its disk, while the source still serves.
+   */
+  package: ServerTransferPackage.nullable(),
+  /** Free bytes the target needs: the package, and the database and files it becomes. */
+  requiredBytes: z.number().int().nonnegative(),
 })
 export type ServerTransferManifest = z.infer<typeof ServerTransferManifest>
+
+/** The bytes the chunk leg carries: the package's manifest, then its parts. */
+export function serverTransferStreamBytes(manifest: ServerTransferManifest): number {
+  return manifest.package === null ? 0 : manifest.package.manifestBytes + manifest.package.partBytes
+}
 
 export const ServerTransferErrorCode = z.enum([
   'unknown-transfer',
@@ -74,6 +99,7 @@ export const ServerTransferErrorCode = z.enum([
   'invalid-request',
   'candidate-invalid',
   'identity-mismatch',
+  'import-failed',
   'timeout',
   'internal',
 ])
@@ -134,22 +160,42 @@ export const ServerTransferChunkRequestMessage = z.object({
   requestId,
   transferId,
   manifestDigest: digest,
-  path: z.string().min(1).max(1024),
+  part: ServerTransferPart,
   offset: z
     .number()
     .int()
     .nonnegative()
-    .max(512 * 1024 * 1024),
+    .max(1024 * 1024 * 1024),
   data: z.string().max(Math.ceil(SERVER_TRANSFER_MAX_CHUNK_BYTES / 3) * 4),
   expectedLength: z.number().int().positive().max(SERVER_TRANSFER_MAX_CHUNK_BYTES),
 })
 export type ServerTransferChunkRequestMessage = z.infer<typeof ServerTransferChunkRequestMessage>
 
+/**
+ * Validate: every part against the package's manifest, then the import of the package into a
+ * fresh database beside the target's live state (POD-9043). The import runs on after the answer
+ * (`importing`); the same request again answers how it stands, and `validated` once the candidate
+ * database is complete.
+ */
 export const ServerTransferValidateRequestMessage = z.object({
   type: z.literal('serverTransferValidateRequest'),
   requestId,
   transferId,
   manifestDigest: digest,
+  /**
+   * The workspace vault's data key, handed to the target in this field only, for the import;
+   * null when the source vault has none. SECRET: never logged, never written to a journal, a
+   * stage file or an error text.
+   */
+  vaultDataKey: vaultDataKey.nullable().optional(),
+  /** `vaultCheckValue(vaultDataKey, transferId)`; the target refuses a key that does not match it. */
+  vaultCheck: vaultCheck.optional(),
+  /**
+   * The install vault's data key (POD-8454): it seals the installation's own secrets, which the
+   * package's installation section carries. SECRET, as `vaultDataKey`.
+   */
+  installVaultDataKey: vaultDataKey.nullable().optional(),
+  installVaultCheck: vaultCheck.optional(),
 })
 export type ServerTransferValidateRequestMessage = z.infer<
   typeof ServerTransferValidateRequestMessage
@@ -165,22 +211,6 @@ export const ServerTransferPromoteRequestMessage = z.object({
   port: z.number().int().positive().max(65_535),
   targetMode: z.literal('server'),
   idempotencyKey: z.string().min(1).max(200),
-  /**
-   * The vault's data key, handed to the target in this field only; null when the
-   * source vault has none to give (empty, or locked). SECRET: never logged, never
-   * written to a journal, a stage file or the persisted promotion input.
-   */
-  vaultDataKey: vaultDataKey.nullable().optional(),
-  /** The source's check value for `vaultDataKey`; the target refuses a key that does not match it. */
-  vaultCheck: vaultCheck.optional(),
-  /**
-   * The install vault's data key (POD-8454): it seals the install's own secrets in
-   * `server_secrets`, wrapped by the same outside key. Null when the source has none to give.
-   * SECRET, as `vaultDataKey`.
-   */
-  installVaultDataKey: vaultDataKey.nullable().optional(),
-  /** The source's check value for `installVaultDataKey`. */
-  installVaultCheck: vaultCheck.optional(),
 })
 export type ServerTransferPromoteRequestMessage = z.infer<
   typeof ServerTransferPromoteRequestMessage
@@ -200,6 +230,8 @@ export const ServerTransferInspectRequestMessage = z.object({
   requestId,
   transferId: transferId.optional(),
   manifestDigest: digest.optional(),
+  /** Preflight: the free bytes a move would need; an idle answer carries its `space` for them. */
+  requiredBytes: z.number().int().nonnegative().optional(),
 })
 export type ServerTransferInspectRequestMessage = z.infer<
   typeof ServerTransferInspectRequestMessage
@@ -293,6 +325,8 @@ export const ServerTransferState = z.enum([
   'prepared',
   'staging',
   'idle',
+  /** Validate: the package is being imported into the candidate database. */
+  'importing',
   'validated',
   'promoting',
   'promoted',
@@ -313,7 +347,7 @@ export const ServerTransferResultMessage = z.object({
   sourceMachineId: machineId.optional(),
   publicUrl: z.string().min(1).max(2048).optional(),
   port: z.number().int().positive().max(65_535).optional(),
-  path: z.string().optional(),
+  part: ServerTransferPart.optional(),
   offset: z.number().int().nonnegative().optional(),
   receivedBytes: z.number().int().nonnegative().optional(),
   idempotent: z.boolean().optional(),
@@ -325,7 +359,7 @@ export const ServerTransferResultMessage = z.object({
   space: ServerTransferSpaceProof.optional(),
   proof: ServerTransferProof.optional(),
   servingProof: ServerTransferServingProof.optional(),
-  /** Promote: the target's check value for the data key it stored. */
+  /** Validate: the target's check value for the data key the candidate database stores. */
   vaultCheck: vaultCheck.optional(),
   errorCode: ServerTransferErrorCode.optional(),
   error: z.string().max(2_000).optional(),
@@ -333,11 +367,8 @@ export const ServerTransferResultMessage = z.object({
 export type ServerTransferResultMessage = z.infer<typeof ServerTransferResultMessage>
 
 /** Stable bytes used for manifest authentication and cross-runtime comparison. */
-export function canonicalServerTransferManifest(
-  manifest: ServerTransferManifest | ServerTransferManifestEntry[],
-): string {
-  if (Array.isArray(manifest))
-    throw new TypeError('full identity-bound server transfer manifest is required')
+export function canonicalServerTransferManifest(manifest: ServerTransferManifest): string {
+  const pkg = manifest.package
   return JSON.stringify({
     formatVersion: manifest.formatVersion,
     operationId: manifest.operationId,
@@ -345,11 +376,18 @@ export function canonicalServerTransferManifest(
     sourceInstanceId: manifest.sourceInstanceId,
     sourceMachineId: manifest.sourceMachineId,
     targetMachineId: manifest.targetMachineId,
-    sourceFeedId: manifest.sourceFeedId,
-    sourceFeedEpoch: manifest.sourceFeedEpoch,
     appVersion: manifest.appVersion,
-    schemaVersion: manifest.schemaVersion,
-    packageBytes: manifest.packageBytes,
-    files: [...manifest.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    schemaLevel: manifest.schemaLevel,
+    package:
+      pkg === null
+        ? null
+        : {
+            digest: pkg.digest,
+            manifestBytes: pkg.manifestBytes,
+            parts: pkg.parts,
+            partBytes: pkg.partBytes,
+            workspaceId: pkg.workspaceId,
+          },
+    requiredBytes: manifest.requiredBytes,
   })
 }

@@ -27,13 +27,12 @@
         "type": "serverEndpointCommitRequest",
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
-        "publicUrl": "publicUrl",
-        "targetMachineId": "targetMachineId"
+        "publicUrl": "publicUrl"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverEndpointCommitRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\",\"targetMachineId\":\"targetMachineId\"}"
+      "encoded": "{\"type\":\"serverEndpointCommitRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\"}"
     },
     {
       "schema": "ServerEndpointCommitRequestMessage",
@@ -43,12 +42,13 @@
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "publicUrl": "publicUrl",
-        "targetMachineId": "targetMachineId"
+        "targetMachineId": "targetMachineId",
+        "workspaceId": "workspaceId"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverEndpointCommitRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\",\"targetMachineId\":\"targetMachineId\"}"
+      "encoded": "{\"type\":\"serverEndpointCommitRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\",\"targetMachineId\":\"targetMachineId\",\"workspaceId\":\"workspaceId\"}"
     },
     {
       "schema": "ServerEndpointOperation",
@@ -75,15 +75,13 @@
         "type": "serverEndpointProbeRequest",
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
-        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "publicUrl": "publicUrl",
-        "reachabilityToken": "reachabilityTokenxxxxxxxxxxxxxxx",
-        "targetMachineId": "targetMachineId"
+        "reachabilityToken": "reachabilityTokenxxxxxxxxxxxxxxx"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverEndpointProbeRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\",\"targetMachineId\":\"targetMachineId\"}"
+      "encoded": "{\"type\":\"serverEndpointProbeRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\",\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\"}"
     },
     {
       "schema": "ServerEndpointProbeRequestMessage",
@@ -95,12 +93,14 @@
         "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "publicUrl": "publicUrl",
         "reachabilityToken": "reachabilityTokenxxxxxxxxxxxxxxx",
-        "targetMachineId": "targetMachineId"
+        "targetMachineId": "targetMachineId",
+        "workspaceId": "workspaceId",
+        "minDaemonWireVersion": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverEndpointProbeRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\",\"targetMachineId\":\"targetMachineId\"}"
+      "encoded": "{\"type\":\"serverEndpointProbeRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\",\"targetMachineId\":\"targetMachineId\",\"workspaceId\":\"workspaceId\",\"minDaemonWireVersion\":1}"
     },
     {
       "schema": "ServerEndpointResultMessage",
@@ -252,7 +252,7 @@
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "path": "path",
+        "part": "manifest",
         "offset": 1,
         "data": "data",
         "expectedLength": 1
@@ -260,17 +260,17 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferChunkRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"path\":\"path\",\"offset\":1,\"data\":\"data\",\"expectedLength\":1}"
+      "encoded": "{\"type\":\"serverTransferChunkRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"part\":\"manifest\",\"offset\":1,\"data\":\"data\",\"expectedLength\":1}"
     },
     {
       "schema": "ServerTransferChunkRequestMessage",
-      "variant": "full",
+      "variant": "full/arm0",
       "wire": {
         "type": "serverTransferChunkRequest",
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "path": "path",
+        "part": "manifest",
         "offset": 1,
         "data": "data",
         "expectedLength": 1
@@ -278,7 +278,25 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferChunkRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"path\":\"path\",\"offset\":1,\"data\":\"data\",\"expectedLength\":1}"
+      "encoded": "{\"type\":\"serverTransferChunkRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"part\":\"manifest\",\"offset\":1,\"data\":\"data\",\"expectedLength\":1}"
+    },
+    {
+      "schema": "ServerTransferChunkRequestMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "serverTransferChunkRequest",
+        "requestId": "requestId",
+        "transferId": "00000000-0000-4000-8000-000000000000",
+        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "part": 2,
+        "offset": 2,
+        "data": "data",
+        "expectedLength": 2
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"serverTransferChunkRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"part\":2,\"offset\":2,\"data\":\"data\",\"expectedLength\":2}"
     },
     {
       "schema": "ServerTransferErrorCode",
@@ -317,91 +335,59 @@
         "type": "serverTransferInspectRequest",
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
-        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "requiredBytes": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferInspectRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+      "encoded": "{\"type\":\"serverTransferInspectRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"requiredBytes\":1}"
     },
     {
       "schema": "ServerTransferManifest",
       "variant": "minimal",
       "wire": {
-        "formatVersion": 1,
+        "formatVersion": 2,
         "operationId": "operationId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "sourceInstanceId": "sourceInstanceId",
         "sourceMachineId": "sourceMachineId",
         "targetMachineId": "targetMachineId",
-        "sourceFeedId": "sourceFeedId",
-        "sourceFeedEpoch": "sourceFeedEpoch",
         "appVersion": "appVersion",
-        "schemaVersion": "schemaVersion",
-        "packageBytes": 1,
-        "files": []
+        "schemaLevel": "schemaLevel",
+        "package": null,
+        "requiredBytes": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"formatVersion\":1,\"operationId\":\"operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"sourceInstanceId\",\"sourceMachineId\":\"sourceMachineId\",\"targetMachineId\":\"targetMachineId\",\"sourceFeedId\":\"sourceFeedId\",\"sourceFeedEpoch\":\"sourceFeedEpoch\",\"appVersion\":\"appVersion\",\"schemaVersion\":\"schemaVersion\",\"packageBytes\":1,\"files\":[]}"
+      "encoded": "{\"formatVersion\":2,\"operationId\":\"operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"sourceInstanceId\",\"sourceMachineId\":\"sourceMachineId\",\"targetMachineId\":\"targetMachineId\",\"appVersion\":\"appVersion\",\"schemaLevel\":\"schemaLevel\",\"package\":null,\"requiredBytes\":1}"
     },
     {
       "schema": "ServerTransferManifest",
       "variant": "full",
       "wire": {
-        "formatVersion": 1,
+        "formatVersion": 2,
         "operationId": "operationId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "sourceInstanceId": "sourceInstanceId",
         "sourceMachineId": "sourceMachineId",
         "targetMachineId": "targetMachineId",
-        "sourceFeedId": "sourceFeedId",
-        "sourceFeedEpoch": "sourceFeedEpoch",
         "appVersion": "appVersion",
-        "schemaVersion": "schemaVersion",
-        "packageBytes": 1,
-        "files": [
-          {
-            "path": "files[0].path",
-            "size": 1,
-            "mode": 1,
-            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          }
-        ]
+        "schemaLevel": "schemaLevel",
+        "package": {
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "manifestBytes": 1,
+          "parts": 1,
+          "partBytes": 1,
+          "workspaceId": "package.workspaceId"
+        },
+        "requiredBytes": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"formatVersion\":1,\"operationId\":\"operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"sourceInstanceId\",\"sourceMachineId\":\"sourceMachineId\",\"targetMachineId\":\"targetMachineId\",\"sourceFeedId\":\"sourceFeedId\",\"sourceFeedEpoch\":\"sourceFeedEpoch\",\"appVersion\":\"appVersion\",\"schemaVersion\":\"schemaVersion\",\"packageBytes\":1,\"files\":[{\"path\":\"files[0].path\",\"size\":1,\"mode\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}"
-    },
-    {
-      "schema": "ServerTransferManifestEntry",
-      "variant": "minimal",
-      "wire": {
-        "path": "path",
-        "size": 1,
-        "mode": 1,
-        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"path\":\"path\",\"size\":1,\"mode\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
-    },
-    {
-      "schema": "ServerTransferManifestEntry",
-      "variant": "full",
-      "wire": {
-        "path": "path",
-        "size": 1,
-        "mode": 1,
-        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"path\":\"path\",\"size\":1,\"mode\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+      "encoded": "{\"formatVersion\":2,\"operationId\":\"operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"sourceInstanceId\",\"sourceMachineId\":\"sourceMachineId\",\"targetMachineId\":\"targetMachineId\",\"appVersion\":\"appVersion\",\"schemaLevel\":\"schemaLevel\",\"package\":{\"digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"manifestBytes\":1,\"parts\":1,\"partBytes\":1,\"workspaceId\":\"package.workspaceId\"},\"requiredBytes\":1}"
     },
     {
       "schema": "ServerTransferOperation",
@@ -422,6 +408,63 @@
       "encoded": "\"prepare\""
     },
     {
+      "schema": "ServerTransferPackage",
+      "variant": "minimal",
+      "wire": {
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "manifestBytes": 1,
+        "parts": 1,
+        "partBytes": 1,
+        "workspaceId": "workspaceId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"manifestBytes\":1,\"parts\":1,\"partBytes\":1,\"workspaceId\":\"workspaceId\"}"
+    },
+    {
+      "schema": "ServerTransferPackage",
+      "variant": "full",
+      "wire": {
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "manifestBytes": 1,
+        "parts": 1,
+        "partBytes": 1,
+        "workspaceId": "workspaceId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"manifestBytes\":1,\"parts\":1,\"partBytes\":1,\"workspaceId\":\"workspaceId\"}"
+    },
+    {
+      "schema": "ServerTransferPart",
+      "variant": "minimal",
+      "wire": "manifest",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"manifest\""
+    },
+    {
+      "schema": "ServerTransferPart",
+      "variant": "full/arm0",
+      "wire": "manifest",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"manifest\""
+    },
+    {
+      "schema": "ServerTransferPart",
+      "variant": "full/arm1",
+      "wire": 2,
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "2"
+    },
+    {
       "schema": "ServerTransferPrepareRequestMessage",
       "variant": "minimal",
       "wire": {
@@ -429,18 +472,16 @@
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "manifest": {
-          "formatVersion": 1,
+          "formatVersion": 2,
           "operationId": "manifest.operationId",
           "transferId": "00000000-0000-4000-8000-000000000000",
           "sourceInstanceId": "manifest.sourceInstanceId",
           "sourceMachineId": "manifest.sourceMachineId",
           "targetMachineId": "manifest.targetMachineId",
-          "sourceFeedId": "manifest.sourceFeedId",
-          "sourceFeedEpoch": "manifest.sourceFeedEpoch",
           "appVersion": "manifest.appVersion",
-          "schemaVersion": "manifest.schemaVersion",
-          "packageBytes": 1,
-          "files": []
+          "schemaLevel": "manifest.schemaLevel",
+          "package": null,
+          "requiredBytes": 1
         },
         "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "publicUrl": "publicUrl",
@@ -451,7 +492,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferPrepareRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifest\":{\"formatVersion\":1,\"operationId\":\"manifest.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"manifest.sourceInstanceId\",\"sourceMachineId\":\"manifest.sourceMachineId\",\"targetMachineId\":\"manifest.targetMachineId\",\"sourceFeedId\":\"manifest.sourceFeedId\",\"sourceFeedEpoch\":\"manifest.sourceFeedEpoch\",\"appVersion\":\"manifest.appVersion\",\"schemaVersion\":\"manifest.schemaVersion\",\"packageBytes\":1,\"files\":[]},\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\"}"
+      "encoded": "{\"type\":\"serverTransferPrepareRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifest\":{\"formatVersion\":2,\"operationId\":\"manifest.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"manifest.sourceInstanceId\",\"sourceMachineId\":\"manifest.sourceMachineId\",\"targetMachineId\":\"manifest.targetMachineId\",\"appVersion\":\"manifest.appVersion\",\"schemaLevel\":\"manifest.schemaLevel\",\"package\":null,\"requiredBytes\":1},\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\"}"
     },
     {
       "schema": "ServerTransferPrepareRequestMessage",
@@ -461,25 +502,22 @@
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "manifest": {
-          "formatVersion": 1,
+          "formatVersion": 2,
           "operationId": "manifest.operationId",
           "transferId": "00000000-0000-4000-8000-000000000000",
           "sourceInstanceId": "manifest.sourceInstanceId",
           "sourceMachineId": "manifest.sourceMachineId",
           "targetMachineId": "manifest.targetMachineId",
-          "sourceFeedId": "manifest.sourceFeedId",
-          "sourceFeedEpoch": "manifest.sourceFeedEpoch",
           "appVersion": "manifest.appVersion",
-          "schemaVersion": "manifest.schemaVersion",
-          "packageBytes": 1,
-          "files": [
-            {
-              "path": "manifest.files[0].path",
-              "size": 1,
-              "mode": 1,
-              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            }
-          ]
+          "schemaLevel": "manifest.schemaLevel",
+          "package": {
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "manifestBytes": 1,
+            "parts": 1,
+            "partBytes": 1,
+            "workspaceId": "manifest.package.workspaceId"
+          },
+          "requiredBytes": 1
         },
         "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "publicUrl": "publicUrl",
@@ -490,7 +528,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferPrepareRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifest\":{\"formatVersion\":1,\"operationId\":\"manifest.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"manifest.sourceInstanceId\",\"sourceMachineId\":\"manifest.sourceMachineId\",\"targetMachineId\":\"manifest.targetMachineId\",\"sourceFeedId\":\"manifest.sourceFeedId\",\"sourceFeedEpoch\":\"manifest.sourceFeedEpoch\",\"appVersion\":\"manifest.appVersion\",\"schemaVersion\":\"manifest.schemaVersion\",\"packageBytes\":1,\"files\":[{\"path\":\"manifest.files[0].path\",\"size\":1,\"mode\":1,\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]},\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\"}"
+      "encoded": "{\"type\":\"serverTransferPrepareRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifest\":{\"formatVersion\":2,\"operationId\":\"manifest.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"sourceInstanceId\":\"manifest.sourceInstanceId\",\"sourceMachineId\":\"manifest.sourceMachineId\",\"targetMachineId\":\"manifest.targetMachineId\",\"appVersion\":\"manifest.appVersion\",\"schemaLevel\":\"manifest.schemaLevel\",\"package\":{\"digest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"manifestBytes\":1,\"parts\":1,\"partBytes\":1,\"workspaceId\":\"manifest.package.workspaceId\"},\"requiredBytes\":1},\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"reachabilityToken\":\"reachabilityTokenxxxxxxxxxxxxxxx\"}"
     },
     {
       "schema": "ServerTransferPromoteRequestMessage",
@@ -523,16 +561,12 @@
         "bindHost": "127.0.0.1",
         "port": 1,
         "targetMode": "server",
-        "idempotencyKey": "idempotencyKey",
-        "vaultDataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "vaultCheck": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "installVaultDataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-        "installVaultCheck": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "idempotencyKey": "idempotencyKey"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferPromoteRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"targetMode\":\"server\",\"idempotencyKey\":\"idempotencyKey\",\"vaultDataKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"vaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installVaultDataKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"installVaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+      "encoded": "{\"type\":\"serverTransferPromoteRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"publicUrl\":\"publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"targetMode\":\"server\",\"idempotencyKey\":\"idempotencyKey\"}"
     },
     {
       "schema": "ServerTransferProof",
@@ -587,7 +621,7 @@
     },
     {
       "schema": "ServerTransferResultMessage",
-      "variant": "full",
+      "variant": "full/arm0",
       "wire": {
         "type": "serverTransferResult",
         "requestId": "requestId",
@@ -599,7 +633,7 @@
         "sourceMachineId": "sourceMachineId",
         "publicUrl": "publicUrl",
         "port": 1,
-        "path": "path",
+        "part": "manifest",
         "offset": 1,
         "receivedBytes": 1,
         "idempotent": true,
@@ -644,7 +678,68 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferResult\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"operation\":\"prepare\",\"ok\":true,\"state\":\"prepared\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sourceMachineId\":\"sourceMachineId\",\"publicUrl\":\"publicUrl\",\"port\":1,\"path\":\"path\",\"offset\":1,\"receivedBytes\":1,\"idempotent\":true,\"cleaned\":true,\"acknowledged\":true,\"targetCapability\":\"server-only\",\"buildVersion\":\"buildVersion\",\"wireSchemaDigest\":\"wireSchemaDigest\",\"space\":{\"availableBytes\":1,\"requiredBytes\":1,\"sufficient\":true},\"proof\":{\"operationId\":\"proof.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"targetMachineId\":\"proof.targetMachineId\",\"feedId\":\"proof.feedId\",\"feedEpoch\":\"proof.feedEpoch\",\"schemaVersion\":\"proof.schemaVersion\",\"buildVersion\":\"proof.buildVersion\"},\"servingProof\":{\"operationId\":\"servingProof.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"targetMachineId\":\"servingProof.targetMachineId\",\"feedId\":\"servingProof.feedId\",\"feedEpoch\":\"servingProof.feedEpoch\",\"schemaVersion\":\"servingProof.schemaVersion\",\"buildVersion\":\"servingProof.buildVersion\",\"publicUrl\":\"servingProof.publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"health\":\"serving\"},\"vaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"errorCode\":\"unknown-transfer\",\"error\":\"error\"}"
+      "encoded": "{\"type\":\"serverTransferResult\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"operation\":\"prepare\",\"ok\":true,\"state\":\"prepared\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sourceMachineId\":\"sourceMachineId\",\"publicUrl\":\"publicUrl\",\"port\":1,\"part\":\"manifest\",\"offset\":1,\"receivedBytes\":1,\"idempotent\":true,\"cleaned\":true,\"acknowledged\":true,\"targetCapability\":\"server-only\",\"buildVersion\":\"buildVersion\",\"wireSchemaDigest\":\"wireSchemaDigest\",\"space\":{\"availableBytes\":1,\"requiredBytes\":1,\"sufficient\":true},\"proof\":{\"operationId\":\"proof.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"targetMachineId\":\"proof.targetMachineId\",\"feedId\":\"proof.feedId\",\"feedEpoch\":\"proof.feedEpoch\",\"schemaVersion\":\"proof.schemaVersion\",\"buildVersion\":\"proof.buildVersion\"},\"servingProof\":{\"operationId\":\"servingProof.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"targetMachineId\":\"servingProof.targetMachineId\",\"feedId\":\"servingProof.feedId\",\"feedEpoch\":\"servingProof.feedEpoch\",\"schemaVersion\":\"servingProof.schemaVersion\",\"buildVersion\":\"servingProof.buildVersion\",\"publicUrl\":\"servingProof.publicUrl\",\"bindHost\":\"127.0.0.1\",\"port\":1,\"health\":\"serving\"},\"vaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"errorCode\":\"unknown-transfer\",\"error\":\"error\"}"
+    },
+    {
+      "schema": "ServerTransferResultMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "serverTransferResult",
+        "requestId": "requestId",
+        "transferId": "00000000-0000-4000-8000-000000000000",
+        "operation": "chunk",
+        "ok": false,
+        "state": "staging",
+        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sourceMachineId": "sourceMachineId",
+        "publicUrl": "publicUrl",
+        "port": 2,
+        "part": 2,
+        "offset": 2,
+        "receivedBytes": 2,
+        "idempotent": false,
+        "cleaned": false,
+        "acknowledged": false,
+        "targetCapability": "server-only",
+        "buildVersion": "buildVersion",
+        "wireSchemaDigest": "wireSchemaDigest",
+        "space": {
+          "availableBytes": 2,
+          "requiredBytes": 2,
+          "sufficient": false
+        },
+        "proof": {
+          "operationId": "proof.operationId",
+          "transferId": "00000000-0000-4000-8000-000000000000",
+          "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "targetMachineId": "proof.targetMachineId",
+          "feedId": "proof.feedId",
+          "feedEpoch": "proof.feedEpoch",
+          "schemaVersion": "proof.schemaVersion",
+          "buildVersion": "proof.buildVersion"
+        },
+        "servingProof": {
+          "operationId": "servingProof.operationId",
+          "transferId": "00000000-0000-4000-8000-000000000000",
+          "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "targetMachineId": "servingProof.targetMachineId",
+          "feedId": "servingProof.feedId",
+          "feedEpoch": "servingProof.feedEpoch",
+          "schemaVersion": "servingProof.schemaVersion",
+          "buildVersion": "servingProof.buildVersion",
+          "publicUrl": "servingProof.publicUrl",
+          "bindHost": "0.0.0.0",
+          "port": 2,
+          "health": "serving"
+        },
+        "vaultCheck": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "errorCode": "conflicting-digest",
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"serverTransferResult\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"operation\":\"chunk\",\"ok\":false,\"state\":\"staging\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sourceMachineId\":\"sourceMachineId\",\"publicUrl\":\"publicUrl\",\"port\":2,\"part\":2,\"offset\":2,\"receivedBytes\":2,\"idempotent\":false,\"cleaned\":false,\"acknowledged\":false,\"targetCapability\":\"server-only\",\"buildVersion\":\"buildVersion\",\"wireSchemaDigest\":\"wireSchemaDigest\",\"space\":{\"availableBytes\":2,\"requiredBytes\":2,\"sufficient\":false},\"proof\":{\"operationId\":\"proof.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"targetMachineId\":\"proof.targetMachineId\",\"feedId\":\"proof.feedId\",\"feedEpoch\":\"proof.feedEpoch\",\"schemaVersion\":\"proof.schemaVersion\",\"buildVersion\":\"proof.buildVersion\"},\"servingProof\":{\"operationId\":\"servingProof.operationId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"targetMachineId\":\"servingProof.targetMachineId\",\"feedId\":\"servingProof.feedId\",\"feedEpoch\":\"servingProof.feedEpoch\",\"schemaVersion\":\"servingProof.schemaVersion\",\"buildVersion\":\"servingProof.buildVersion\",\"publicUrl\":\"servingProof.publicUrl\",\"bindHost\":\"0.0.0.0\",\"port\":2,\"health\":\"serving\"},\"vaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"errorCode\":\"conflicting-digest\",\"error\":\"error\"}"
     },
     {
       "schema": "ServerTransferServingProof",
@@ -773,12 +868,16 @@
         "type": "serverTransferValidateRequest",
         "requestId": "requestId",
         "transferId": "00000000-0000-4000-8000-000000000000",
-        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "manifestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "vaultDataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "vaultCheck": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "installVaultDataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "installVaultCheck": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverTransferValidateRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
+      "encoded": "{\"type\":\"serverTransferValidateRequest\",\"requestId\":\"requestId\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"manifestDigest\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"vaultDataKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"vaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"installVaultDataKey\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\",\"installVaultCheck\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
     }
   ]
 }

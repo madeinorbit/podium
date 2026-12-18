@@ -17,18 +17,22 @@ const TRANSFER = '00000000-0000-4000-8000-000000000002'
 const DIGEST = 'a'.repeat(64)
 
 const manifest = (overrides: Partial<ServerTransferManifest> = {}): ServerTransferManifest => ({
-  formatVersion: 1,
+  formatVersion: 2,
   operationId: 'operation-1',
   transferId: TRANSFER,
   sourceInstanceId: 'source-instance',
   sourceMachineId: SOURCE,
   targetMachineId: TARGET,
-  sourceFeedId: 'feed-1',
-  sourceFeedEpoch: 'epoch-1',
   appVersion: 'test',
-  schemaVersion: 'schema-1',
-  packageBytes: 4,
-  files: [{ path: 'podium.db', size: 4, mode: 0o600, sha256: 'b'.repeat(64) }],
+  schemaLevel: 'level-1/schema-1',
+  package: {
+    digest: 'b'.repeat(64),
+    manifestBytes: 2,
+    parts: 1,
+    partBytes: 2,
+    workspaceId: 'local',
+  },
+  requiredBytes: 4,
   digest: DIGEST,
   ...overrides,
 })
@@ -41,7 +45,6 @@ const prepareInput = (m: ServerTransferManifest) => ({
   bindHost: '0.0.0.0' as const,
   port: 443,
   reachabilityToken: 'r'.repeat(64),
-  packageLimits: { totalBytes: 4, maxChunkBytes: SERVER_TRANSFER_MAX_CHUNK_BYTES },
 })
 
 /**
@@ -118,7 +121,7 @@ describe('the target legs', () => {
                 ok: true,
                 state: 'staging',
                 manifestDigest: DIGEST,
-                path: frame.path,
+                part: frame.part,
                 offset: frame.offset,
                 receivedBytes: frame.expectedLength,
               })(frame)
@@ -132,14 +135,14 @@ describe('the target legs', () => {
         {
           transferId: TRANSFER,
           manifestDigest: DIGEST,
-          fileIndex: 0,
+          part: 'manifest',
           offset: 0,
           expectedLength: 4,
           data: Buffer.from('db-1'),
         },
         TARGET,
       ),
-    ).resolves.toMatchObject({ ok: true, path: 'podium.db', offset: 0, receivedBytes: 4 })
+    ).resolves.toMatchObject({ ok: true, part: 'manifest', offset: 0, receivedBytes: 4 })
     expect(h.sent.map(({ machineId, frame }) => [machineId, frame.type])).toEqual([
       [TARGET, 'serverTransferPrepareRequest'],
       [TARGET, 'serverTransferChunkRequest'],
@@ -151,7 +154,7 @@ describe('the target legs', () => {
         {
           transferId: TRANSFER,
           manifestDigest: DIGEST,
-          fileIndex: 0,
+          part: 'manifest',
           offset: 4,
           expectedLength: SERVER_TRANSFER_MAX_CHUNK_BYTES + 1,
           data: Buffer.alloc(SERVER_TRANSFER_MAX_CHUNK_BYTES + 1),
@@ -185,7 +188,7 @@ describe('the target legs', () => {
         {
           transferId: TRANSFER,
           manifestDigest: DIGEST,
-          fileIndex: 0,
+          part: 'manifest',
           offset: 0,
           expectedLength: 4,
           data: Buffer.from('db-1'),

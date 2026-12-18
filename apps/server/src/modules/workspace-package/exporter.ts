@@ -21,13 +21,26 @@
  *
  * SECRETS. The vault data key never travels; the manifest carries its check value for this
  * package only. A row that still holds a secret in plain text is refused (`PLAINTEXT_CHECKS`).
+ *
+ * THE INSTALLATION SECTION (POD-9043), only when asked for (a server move to a machine): after
+ * the workspace's rows, in rows parts of its own, the tables `INSTALLATION_RULES` puts in the
+ * section, read whole (people, their logins and sign-ins, the installation's keys). The install
+ * vault's data key does not travel in it either: the section carries its check value, and a
+ * plain-text secret of a login is sealed under that key for the trip.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import type { BlobKey, BlobStore } from '@podium/blob-store'
 import type { WorkspaceId } from '@podium/model'
+import { isSealedInstallValue, sealInstallValue } from '@podium/runtime/install-vault'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import type { StoreDatabase } from '../../store'
-import { PACKAGE_PAGE, tablePlan, WorkspacePackageStatements } from '../../store/workspace-package'
+import {
+  installationSectionPage,
+  PACKAGE_PAGE,
+  sectionPlan,
+  tablePlan,
+  WorkspacePackageStatements,
+} from '../../store/workspace-package'
 import {
   buildSchemaLevel,
   type Carried,
@@ -36,6 +49,9 @@ import {
   FILE_CLASSES,
   type FileClass,
   fileClassOf,
+  type InstallationSection,
+  installationCheckContext,
+  installationSealName,
   MAX_PART_BYTES,
   PACKAGE_FORMAT,
   PACKAGE_FORMAT_VERSION,
@@ -49,7 +65,14 @@ import {
   WorkspacePackageRefusal,
 } from './format'
 import type { PackageWriter } from './package-io'
-import { AUTOINC_TABLES, exportedTables, leftOut, PLAINTEXT_CHECKS } from './tables'
+import {
+  AUTOINC_TABLES,
+  exportedTables,
+  INSTALLATION_TABLES,
+  leftOut,
+  PLAINTEXT_CHECKS,
+  sectionRule,
+} from './tables'
 
 export interface ExportProgress {
   readonly phase: 'rows' | 'files' | 'done'
@@ -74,6 +97,12 @@ export interface ExportOptions {
   readonly now?: () => number
   /** Tests: the size a part is closed at (default {@link PART_BYTES}, at most {@link MAX_PART_BYTES}). */
   readonly partBytes?: number
+  /**
+   * A server move to a machine (POD-9043): write the installation section too. The install
+   * vault's data key is read for its check value and to seal a login's plain-text secret; the
+   * caller wipes nothing (the key is wiped here).
+   */
+  readonly installation?: { exportInstallDataKey(): Buffer | null }
 }
 
 export interface ExportResult {
@@ -202,6 +231,31 @@ export async function exportWorkspace(options: ExportOptions): Promise<ExportRes
     },
   )
 
+  // THE INSTALLATION SECTION, in parts of its own (a server move to a machine).
+  let installation: InstallationSection | undefined
+  if (options.installation !== undefined) {
+    current = undefined
+    await sink.flush()
+    const first = sink.entries.length
+    const key = options.installation.exportInstallDataKey()
+    try {
+      const sectionTables: TableEntry[] = []
+      for (const table of INSTALLATION_TABLES) {
+        current = table
+        sectionTables.push(await exportSectionTable(database, sink, table, key))
+      }
+      await sink.flush()
+      installation = {
+        tables: sectionTables,
+        parts: sink.entries.slice(first).map((entry) => entry.index),
+        installVaultCheck:
+          key === null ? null : vaultCheckValue(key, installationCheckContext(packageId)),
+      }
+    } finally {
+      key?.fill(0)
+    }
+  }
+
   // The vault's check value: the key itself never leaves.
   let vaultCheck: string | null = null
   if (hasVaultKey) {
@@ -248,6 +302,7 @@ export async function exportWorkspace(options: ExportOptions): Promise<ExportRes
     tables,
     files: fileCounts,
     parts: sink.entries,
+    ...(installation === undefined ? {} : { installation }),
   }
   const bytes = encoder.encode(JSON.stringify(manifest))
   await writer.writeManifest(bytes)
@@ -318,6 +373,63 @@ async function exportTable(
     rows: digest.rows,
     digest: digest.hex(),
     ...(ids === undefined ? {} : { ids: { min: Number(ids.min), max: Number(ids.max) } }),
+  }
+}
+
+/**
+ * One table of the installation section into the sink, whole, by keyset pages; its entry. A
+ * secret of the section's `sealed` columns is sealed under the install vault's key, bound to its
+ * cell; a `mustBeSealed` key still in plain text is refused, naming the key, never the value.
+ */
+async function exportSectionTable(
+  database: StoreDatabase,
+  sink: PartSink,
+  table: (typeof INSTALLATION_TABLES)[number],
+  installKey: Buffer | null,
+): Promise<TableEntry> {
+  const plan = sectionPlan(table)
+  const rule = sectionRule(table)
+  const [keyColumn = 'id'] = plan.key
+  const digest = new TableDigest()
+  let after: unknown
+  for (;;) {
+    const page = await installationSectionPage(database.queries.db, table, after, rule.keys)
+    for (const read of page) {
+      const row: Record<string, unknown> = { ...read }
+      const name = String(row[keyColumn])
+      if (rule.mustBeSealed?.includes(name) && !isSealedInstallValue(String(row.value))) {
+        throw new WorkspacePackageRefusal(
+          'installation',
+          `the install secret '${name}' is stored in plain text; the job secrets.seal seals it before a server move`,
+        )
+      }
+      for (const column of rule.sealed ?? []) {
+        const value = row[column]
+        if (value === null || value === undefined) continue
+        if (installKey === null) {
+          throw new WorkspacePackageRefusal(
+            'installation',
+            `${table}.${column} of ${name} holds a secret and this server's install vault has no key to seal it with`,
+          )
+        }
+        row[column] = sealInstallValue(
+          installKey,
+          installationSealName(table, column, name),
+          String(value),
+        )
+      }
+      const values = encodeRow(table, plan.columns, row)
+      digest.add(values)
+      await sink.record(['r', table, values], () => `a row of ${table}`)
+    }
+    if (page.length < PACKAGE_PAGE) break
+    after = (page.at(-1) as Record<string, unknown>)[keyColumn]
+  }
+  return {
+    name: table,
+    columns: plan.columns.map((column) => ({ name: column.name, carrier: column.carrier })),
+    rows: digest.rows,
+    digest: digest.hex(),
   }
 }
 

@@ -16,6 +16,9 @@ import {
   EXPORT_RULES,
   exportedTables,
   exportRuleGaps,
+  INSTALLATION_RULES,
+  INSTALLATION_TABLES,
+  installationRuleGaps,
   RESET_COLUMNS,
 } from './tables'
 
@@ -87,6 +90,62 @@ describe('the export rules', () => {
         expect(tablePlan(table).columns.map((c) => c.name)).toContain(column)
       }
     }
+  })
+})
+
+describe('the installation section (POD-9043)', () => {
+  it('decides every identity and install table of the manifest, with a reason', () => {
+    expect(installationRuleGaps()).toEqual([])
+    for (const [name, rule] of Object.entries(INSTALLATION_RULES)) {
+      expect(rule.reason.length, name).toBeGreaterThan(20)
+    }
+  })
+
+  it('fail by name on a new identity or install table without a decision', () => {
+    const manifest = {
+      ...TABLE_MANIFEST,
+      brand_new_logins: { ...TABLE_MANIFEST.identity_user, class: 'identity' },
+      brand_new_settings: { ...TABLE_MANIFEST.meta, class: 'install' },
+    } as typeof TABLE_MANIFEST
+    expect(installationRuleGaps(manifest)).toEqual([
+      'brand_new_logins: an identity table with no installation rule',
+      'brand_new_settings: an install table with no installation rule',
+    ])
+  })
+
+  it('fail by name on a decision for a table the manifest no longer has', () => {
+    const { rate_limit: _gone, ...rest } = TABLE_MANIFEST
+    expect(installationRuleGaps(rest as typeof TABLE_MANIFEST)).toContain(
+      'rate_limit: an installation rule for a table the manifest classes neither',
+    )
+  })
+
+  it('carry the logins, the sign-ins, the relocation codes and the installation keys', () => {
+    expect([...INSTALLATION_TABLES].sort()).toEqual(
+      [
+        'identity_account',
+        'identity_one_time_code',
+        'identity_session',
+        'identity_user',
+        'meta',
+        'server_secrets',
+      ].sort(),
+    )
+    const secrets = INSTALLATION_RULES.server_secrets
+    expect(secrets.kind).toBe('section')
+    if (secrets.kind !== 'section') return
+    expect(secrets.keys).toEqual(
+      expect.arrayContaining([
+        'installation.privateKey',
+        'updates.signingKey',
+        'updates.signingKeyAnchor',
+        'identity.signingSecret',
+      ]),
+    )
+    expect(secrets.sealed).toEqual(['value'])
+    expect(INSTALLATION_RULES.install_vault_key.kind).toBe('handed')
+    const meta = INSTALLATION_RULES.meta
+    expect(meta.kind === 'section' ? meta.keys : undefined).toEqual(['installation_identity'])
   })
 })
 

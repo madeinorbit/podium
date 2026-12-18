@@ -384,7 +384,6 @@ async function rig(
       stateRoot: root,
       sourceInstanceId: 'instance-1',
       hostMachine: { id: SOURCE },
-      sourceFeedIdentity: () => ({ feedId: 'feed-1', feedEpoch: 'epoch-1' }),
       sourceApplicationVersion: 'test',
       sourceSchemaVersion: async () => 'schema-1',
       sourceWireSchemaDigest: 'wire-1',
@@ -398,7 +397,13 @@ async function rig(
       }),
       localPromotedTransfer: () => undefined,
       sourceHealthy: async () => {},
-      checkpoint: async () => {},
+      machinePackage: {
+        schemaLevel: () => buildSchemaLevel(),
+        estimateBytes: async () => 0,
+        exportPackage: async () => {
+          throw new Error('a move to a machine is not part of this test')
+        },
+      },
       fence,
       releaseFence,
       demoteSource,

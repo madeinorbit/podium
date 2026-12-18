@@ -45,10 +45,10 @@ async function loadHost(): Promise<HostModules> {
       await serverProcess.startServerProcess({ ...opts, machineChild: 'child' }),
     isAddressInUseError: serverProcess.isAddressInUseError,
     startDaemon: async (opts) => {
-      const { promoteMachineAssignment } = await import(
-        '../apps/server/src/transfer-machine-assignment'
+      const { importServerMove } = await import(
+        '../apps/server/src/modules/server-transfer/target-import'
       )
-      return daemon.startDaemon({ ...opts, promoteMachineAssignment })
+      return daemon.startDaemon({ ...opts, importServerMove })
     },
   }
 }

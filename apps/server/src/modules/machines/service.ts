@@ -137,12 +137,15 @@ function carriesAccessSecret(message: ControlMessage): boolean {
   return access?.delivery.kind === 'env'
 }
 
-/** A server-transfer promote frame that holds the vault's data key (credential management §7). */
+/**
+ * A server-move validate frame that holds a vault's data key (credential management §7): the
+ * workspace vault's or the install vault's, handed to the target for its import (POD-9043).
+ */
 function carriesVaultKey(message: ControlMessage): boolean {
   return (
-    message.type === 'serverTransferPromoteRequest' &&
-    message.vaultDataKey !== undefined &&
-    message.vaultDataKey !== null
+    message.type === 'serverTransferValidateRequest' &&
+    ((message.vaultDataKey !== undefined && message.vaultDataKey !== null) ||
+      (message.installVaultDataKey !== undefined && message.installVaultDataKey !== null))
   )
 }
 
@@ -162,7 +165,7 @@ function carriesRepoRoot(message: ControlMessage): boolean {
 /**
  * A frame that may go only over a link the server judged safe, so its send
  * reads the link's kind first (credential management §7, §8; POD-7484): an
- * access with a secret, a server promotion. A login file travels in a secret
+ * access with a secret, a server move's vault keys. A login file travels in a secret
  * machine query, which the query service judges (POD-8027).
  */
 function judgedAtSend(message: ControlMessage): boolean {
@@ -1383,19 +1386,16 @@ export class MachinesService extends MachineReads {
         throw new RefusedSendError(`refusing to send a credential to ${machineId}: ${unsafe}`)
       }
     }
-    // A SERVER PROMOTION IS NEVER QUEUED either (credential management §7). The
-    // transfer checked the target before committing, but the RPC awaits before it
-    // sends. A parked promote would reach whatever daemon attaches next, after the
-    // transfer timed out as uncertain or was aborted (and ahead of the abort
-    // queued behind it), with the vault key when it holds one. The key also needs
-    // a link that is not plain. The capability that matters (taking the key) is
-    // the transfer's own preflight, so only the live link is judged here.
-    if (msg.type === 'serverTransferPromoteRequest') {
-      const unsafe = carriesVaultKey(msg) ? this.linkUnsafe(machineId, kind) : undefined
+    // A SERVER MOVE'S VAULT KEYS NEED A LINK THAT IS NOT PLAIN (credential
+    // management §7). The validate frame hands the target the vault keys for its
+    // import (POD-9043). Neither it nor the promote is ever queued (offline-frames:
+    // a parked frame would reach whatever daemon attaches next, after the move gave
+    // up on it); the live link is judged here. The capability that matters (taking
+    // the keys) is the move's own preflight.
+    if (carriesVaultKey(msg)) {
+      const unsafe = this.linkUnsafe(machineId, kind)
       if (unsafe) {
-        throw new RefusedSendError(
-          `refusing to send the server promotion to ${machineId}: ${unsafe}`,
-        )
+        throw new RefusedSendError(`refusing to send the vault keys to ${machineId}: ${unsafe}`)
       }
     }
     // Keep target and origin together: aggregate task timings cannot distinguish

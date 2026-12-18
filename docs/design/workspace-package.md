@@ -2,9 +2,11 @@
 
 A workspace can be written out of one server's database as a **package** of rows and files,
 and read into another server's database. Both servers can be SQLite or Postgres, in any of the
-four pairings. This is the bottom layer of moving a workspace between servers (POD-9038). Moving
-the package between hosts, grants, HTTP routes and the move driver are later tasks. Today the
-only callers are the tests and a development CLI (`apps/server/scripts/workspace-package.ts`).
+four pairings. This is the bottom layer of moving a workspace between servers (POD-9038). A
+server move uses it for both of its targets: to Podium Cloud (`hosted-target.ts`, POD-9041) and
+to one of the workspace's own machines (`machine-target.ts`, POD-9043; see "A server move to a
+machine" below). The tests and a development CLI (`apps/server/scripts/workspace-package.ts`)
+call it too.
 
 The code is in `apps/server/src/modules/workspace-package/`:
 
@@ -13,7 +15,8 @@ The code is in `apps/server/src/modules/workspace-package/`:
 | `format.ts` | The manifest, the records, how values are carried, digests |
 | `tables.ts` | The export rule of every workspace and identity table; auto-numbered ids; reset columns; secret checks |
 | `exporter.ts` | `exportWorkspace` |
-| `importer.ts` | `importPackage`, `abortImport`, `readManifest` |
+| `importer.ts` | `importPackage`, `abortImport`, `readManifest`, `refuseInstallationSection` |
+| `installation.ts` | `importInstallationSection`: the installation section, applied by a move to a machine |
 | `package-io.ts`, `directory.ts` | Where a package lives: memory (tests) or a directory |
 | `../../store/workspace-package.ts` | The statements: page reads, batch inserts, self-references, id blocks, implied jobs |
 
@@ -82,7 +85,7 @@ and compute it on the target in any order. It is the same on either engine for t
 | `live` | The source's running processes; meaningless elsewhere | `machine_links` |
 | `rebuilt` | Derived; rebuilt on the target | `transcript_fts_keys` |
 | identity `rows` | The workspace's memberships, their history, revision and invitations | `identity_membership`, `identity_membership_event`, `identity_workspace_revision`, `identity_invitation` |
-| identity `stays` | A person's login, across workspaces | `identity_user`, `identity_account`, `identity_session`, `identity_verification`, `identity_one_time_code`, `rate_limit` |
+| identity `stays` | A person's login, across workspaces: not a workspace's row (a move to a machine carries some of them in the installation section, below) | `identity_user`, `identity_account`, `identity_session`, `identity_verification`, `identity_one_time_code`, `rate_limit` |
 
 Tables of class `install`, `transient` or `derived`, and tables of origin `legacy`, are never
 exported. If the exporter meets a table the manifest marks `planned` or `workspaceColumnPending`,
@@ -131,6 +134,69 @@ checks the key again, wraps it with this server's vault key provider and stores 
 A secret never reaches a command row, a journal, a log, argv or an error text. Refusals name
 rows and columns, never values. The development CLI reads and writes the data key through a file
 (mode 0600), never argv.
+
+## The installation section (POD-9043)
+
+A server move to one of the workspace's own machines moves a self-hosted installation, not only
+its workspace. What the installation needs beyond the workspace travels as a small, explicit
+**installation section** of the package: the manifest's `installation` field names its tables
+(with their digests), its parts and the install vault's check value. Its rows are `r` records
+in parts of their own, after the workspace's rows.
+
+**Only a move to a machine reads it.** `importPackage` refuses a package that carries a section
+(`installation`) unless its caller passes `installation: 'applied'`, which only the machine
+target's import does (`modules/server-transfer/target-import.ts`). Every other import, the
+hosted import included, refuses it before it writes anything. The hosted import's `begin` route
+refuses it earlier still, before it opens anything (`refuseInstallationSection`, POD-9040). The exporter writes a section only when its
+caller asks for one, and only from a SQLite server.
+
+**Secrets in the section are sealed to the target as the vault key is.** Each secret value is
+sealed for the trip under the install vault's data key, bound to its table, column and row
+(`installationSealName`). The install vault's data key does not travel in the package; it is
+handed over beside it, with the move's other keys, and the section carries only its check value
+(`vaultCheckValue(key, "workspace-package-installation\0" + packageId)`). The target opens the
+sealed values with the handed key, stores the key wrapped by its own outside key file, and reads
+it back before it lifts anything. The exporter refuses an install secret the install vault has
+not sealed yet (the job `secrets.seal` seals it), naming the key, never the value.
+
+**Applying it** (`importInstallationSection`) happens on the target's fresh database, offline,
+before the workspace is imported (a membership names a person, so people come first). It checks
+every row against its table's digest and the handed key against the check value, then in ONE
+transaction: writes the people, their logins, sign-ins and one-time codes; replaces the fresh
+database's own `meta` and `server_secrets` keys that the section owns; stores the install vault's
+data key; reads every table back; advances the Connect identity's generation by one (so Connect
+tells the new server from the fenced old one); and marks the database with the package's digest
+(`meta` key `server_move_installation_v1`), so a repeat is a no-op. A database that already holds
+people, or another package's section, is refused.
+
+### Every identity and install table, decided
+
+`tables.ts` (`INSTALLATION_RULES`) holds one rule per identity and install table of the manifest.
+It is typed complete: a new table of either class does not compile until it is decided, and
+`tables.test.ts` checks both directions against the manifest.
+
+| Table | Rule | Why |
+|---|---|---|
+| `identity_user` | section | The people who sign in to this installation; their memberships (workspace rows) name them |
+| `identity_account` | section; `access_token`, `refresh_token`, `id_token` sealed | Each person's login methods: the password hash, so every person signs in with their old password; an OAuth link's tokens are sealed for the trip |
+| `identity_session` | section | The client apps' sign-ins (token hashes only), so a signed-in client app stays signed in |
+| `identity_one_time_code` | section | One-time codes, by hash only: among them the relocation claims the source mints for each connected browser just before the fence, with which the browser signs in at the new server's address (a cookie of the old address is not sent to the new one) |
+| `identity_verification` | stays | Short-lived e-mail verification links whose value is the live token; one pending during the move is asked for again |
+| `rate_limit` | stays | Request budgets of the source server's endpoints; the target counts its own |
+| `identity_membership`, `identity_membership_event`, `identity_workspace_revision`, `identity_invitation` | workspace | The workspace's own rows: in the package's workspace part |
+| `meta` | section, key `installation_identity` only | The Connect identity's public half, its generation advanced by one on the target. Every other key marks the source database's own upgrades and boot imports, which the target's fresh database sets for itself |
+| `server_secrets` | section, keys `installation.privateKey`, `updates.signingKey`, `identity.signingSecret`, `updates.signingKeyAnchor`, `integrations.linearApiKey`; every value sealed | The Connect identity's private key; the update signing key and its public anchor, so update checks of the new server verify with the same key; the identity signing secret, so a client app's sign-in cookie stays valid; the Linear integration's key, a setting. The three the install vault seals are sealed twice and opened once |
+| `install_vault_key` | handed | The install vault's data key, wrapped by the source's outside key: handed over beside the package and wrapped again by the target's |
+| `counted_limits` | stays | Account and pairing budgets of the source's processes |
+| `member_window_presence` | stays | Window leases of client apps connected to the source's processes |
+| `workspace_state` | stays | The target's lifecycle writes its own row when the import provisions the workspace |
+| `workspace_usage`, `workspace_upload_charges` | stays | Storage readings: the target's `usage.measure` job measures the imported workspace again |
+| `workspace_suspensions` | stays | Suspensions the source's service set (the move's own fence among them); the import sets and lifts its own |
+| `workspace_lifecycle_events` | stays | What the source server did to the workspace; the target records the import |
+| `schema_floor` | stays | The database file's schema floor; the target's database is migrated fresh to the same schema level |
+| `jobs` | stays | The source's background queue; the importer schedules the jobs the rows imply and the target seeds its own |
+| `member_invites`, `user_credentials` | stays | Legacy rows read once by the source's boot identity import, which ran there |
+| `__drizzle_migrations`, `schema_version` | stays | The migration ledgers of the source's database file |
 
 ## Export
 
@@ -316,6 +382,34 @@ Every refusal is a `WorkspacePackageRefusal` with a code. A refused import write
 | `vault-key` | No key, or a key whose check value differs |
 | `account-missing` | A membership names an account the target lacks (SQLite) |
 | `incomplete` / `verify` | Finish found parts missing, or rows or files that differ (naming the table and the columns) |
+| `installation` | The package carries an installation section and the import is not a move to a machine; or, applying a section: none in the package, a database that already holds people, an install secret still in plain text at export |
+
+## A server move to a machine (POD-9043)
+
+A self-hosted server moves to one of the workspace's machines with the same package as a move to
+Podium Cloud. No path copies `podium.db`, and no fixed size limit applies: the preflight checks
+free space against the workspace's measured size.
+
+| Step | Source (`machine-target.ts`) | Target's daemon (`apps/daemon/src/server-transfer.ts`) |
+|---|---|---|
+| preflight | Measures the workspace (`estimate.ts`: the database file and the file store's listing). Refuses when the source lacks room for the package, or the target (asked with the inspect leg) lacks room for the package and the server it becomes; both figures are named | Answers its free space for the bytes asked |
+| stage | Prepares a RESERVATION: a move manifest with no package | Takes the lock, refuses too little space (both figures), opens the candidate listener every machine probes |
+| final-stage (fenced) | Exports the package with its installation section, aborts the reservation, and prepares the package's stage under a new transfer id (as a changed copy always did); streams the package's manifest, then every part, over the chunk leg | Writes the stream in order; a part of no bytes is made, not sent; a chunk sent again is compared |
+| final-validate | Sends the workspace and install vault keys in the validate request; asks again while the answer is `importing` | Checks the keys against their check values, then runs the server's `importServerMove` (`modules/server-transfer/target-import.ts`), injected at the entry points: a fresh database at this build's schema level (migrating it seeds the self-hosted workspace; `clearSeededWorkspace` removes those rows on the offline file so the package's workspace takes the free id), the installation section, the workspace and its files into a candidate folder inside the stage, the server assignment moved to this machine. A refusal is reported before the commit, and the move aborts |
+| promote | Sends no keys | Lists the candidate's files once, then moves each into the state folder, a live original moved aside into the stage first; renames only, each safe to repeat. Then the config, the restart into a server and the serving proof |
+
+The move's wire is version 2 (`SERVER_TRANSFER_FORMAT_VERSION`, daemon capability
+`server-move.v2`): the manifest names the package by its manifest's digest and length, its parts'
+count and length, the workspace and the free space the target needs; a chunk names its part
+(`manifest` or an index). The proof's feed identity is the candidate's own.
+
+**Client apps after the move.** Every client app keeps its sign-in: the people, their sign-ins
+and the identity signing secret travel, and a browser connected at the fence gets its relocation
+claim as before. Every client app reloads from the start: an imported workspace has a new feed
+identity (ADR 13), so a client app's old log position is not continued. That is expected.
+
+**What stays on the source**: the tables decided `stays` above, the source's own key file, and
+its logs, journals and backups.
 
 ## Development CLI
 
@@ -338,3 +432,7 @@ server's typecheck covers the file.
 | Refusals; nothing written | "a refused import writes nothing" |
 | A 2,000,000-row table in fixed batches, heap flat; a reference-size SQLite → Postgres import timed | "at scale" (`PODIUM_PACKAGE_SCALE=1`, Postgres leg; the reference size also `PODIUM_PACKAGE_REFERENCE=1`, about 5 GB of disk); the times are in `docs/measurements/pod-6959-workspace-upgrade.md` |
 | Coverage of tables, identity tables, auto-numbered ids and job kinds | `tables.test.ts` |
+| Server move to a machine: every sign-in, the update signing key, the Connect identity and the install secrets kept; a rerun changes nothing; a wrong install key refused; a package with an installation section refused by the hosted import | `modules/server-transfer/target-import.test.ts` |
+| Server move to a machine, in process with the real daemon handlers: the vault keys move and no copy of them is left; a crash of the source at every step, then recovery | `tests/e2e/server-transfer-vault-key.e2e.test.ts` |
+| The target daemon: the stream, the import, both vault keys, promotion and a crash at each of its points | `apps/daemon/src/server-transfer.test.ts` |
+| Real processes in containers, including a package over 512 MiB (G2) and a source restart under the fence (G8) | `tests/acceptance/server-transfer` (`PODIUM_DOCKER_TRANSFER=1`) |

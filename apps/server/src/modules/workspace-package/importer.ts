@@ -23,6 +23,11 @@
  * ABORT removes everything the import wrote with the workspace purge's statements, files
  * included, and frees the id (`abortImport`).
  *
+ * THE INSTALLATION SECTION (POD-9043) is not the workspace's: a package that carries one is
+ * refused ({@link refuseInstallationSection}) unless the caller is the server move to a machine,
+ * which applies the section first (`installation.ts`) and passes `installation: 'applied'`; its
+ * parts are then passed over here.
+ *
  * Memory: one part (at most 16 MiB) and one batch; the progress row holds two digests a table.
  */
 import { createHash } from 'node:crypto'
@@ -76,6 +81,7 @@ import {
   AUTOINC_TABLES,
   type AutoincTable,
   exportedTables,
+  INSTALLATION_TABLES,
   leftOut,
   RESET_COLUMNS,
 } from './tables'
@@ -128,6 +134,11 @@ export interface ImportOptions {
   readonly by?: string
   /** `full` reads every part before beginning (the default); `sizes` checks only presence. */
   readonly check?: 'full' | 'sizes'
+  /**
+   * A package with an installation section is refused unless the caller applied the section
+   * (the server move to a machine, `installation.ts`): then its parts are passed over.
+   */
+  readonly installation?: 'applied'
   readonly progress?: (progress: ImportProgress) => void
   /** Tests: called at points of a part; a throw is a crash there. */
   readonly hooks?: {
@@ -217,11 +228,38 @@ export async function readManifest(
       'the package carries other tables than this server exports at its schema level',
     )
   }
+  const section = manifest.installation
+  if (section !== undefined) {
+    const sectionNamed = section.tables.map((table) => table.name)
+    if (
+      sectionNamed.length !== INSTALLATION_TABLES.length ||
+      sectionNamed.some((name, i) => name !== INSTALLATION_TABLES[i]) ||
+      section.parts.some((index) => manifest.parts[index]?.kind !== 'rows')
+    ) {
+      throw new WorkspacePackageRefusal(
+        'format',
+        "the package's installation section names other tables or parts than this server writes",
+      )
+    }
+  }
   return { manifest, digest: sha256Hex(bytes) }
 }
 
+/**
+ * REFUSE AN INSTALLATION SECTION (POD-9043): people's logins and a self-hosted server's keys are
+ * not a workspace's. Every import but the server move to a machine refuses a package that carries
+ * one, before anything is written; the hosted import routes call this at `begin`.
+ */
+export function refuseInstallationSection(manifest: PackageManifest): void {
+  if (manifest.installation === undefined) return
+  throw new WorkspacePackageRefusal(
+    'installation',
+    "the package carries an installation section (people's logins and the server's own keys); only a server move to one of the workspace's machines reads it, and this import does not",
+  )
+}
+
 /** Part `entry`'s bytes, refused when missing, of another length or another digest. */
-async function readPart(reader: PackageReader, entry: PartEntry): Promise<Uint8Array> {
+export async function readPart(reader: PackageReader, entry: PartEntry): Promise<Uint8Array> {
   const bytes = await reader.readPart(entry.index)
   if (bytes === undefined) {
     throw new WorkspacePackageRefusal(
@@ -287,6 +325,8 @@ class Import {
   readonly workspaceId: WorkspaceId
   private readonly now: () => number
   private readonly by: string
+  /** The installation section's parts: passed over (the caller applied them). */
+  private readonly sectionParts: ReadonlySet<number>
   rows = 0
   bytes = 0
 
@@ -298,6 +338,7 @@ class Import {
     this.workspaceId = options.workspaceId ?? (manifest.workspaceId as WorkspaceId)
     this.now = options.now ?? Date.now
     this.by = options.by ?? 'workspace-package'
+    this.sectionParts = new Set(manifest.installation?.parts ?? [])
   }
 
   private get lifecycle() {
@@ -388,7 +429,7 @@ class Import {
     const keyOf = (values: readonly Carried[]) => JSON.stringify(keyAt.map((i) => values[i]))
     const written = new Map<string, Carried[]>()
     for (const entry of this.manifest.parts) {
-      if (entry.kind !== 'rows') continue
+      if (entry.kind !== 'rows' || this.sectionParts.has(entry.index)) continue
       for (const record of recordsOf(
         await readPart(this.options.reader, entry),
       ) as Iterable<RowsRecord>) {
@@ -477,9 +518,13 @@ class Import {
     return [...ids]
   }
 
-  /** One rows part, in one system write with the progress row. */
+  /**
+   * One rows part, in one system write with the progress row. A part of the installation section
+   * writes no row: only the progress row moves past it.
+   */
   private async rowsPart(state: ImportState, entry: PartEntry): Promise<ImportState> {
-    const bytes = await readPart(this.options.reader, entry)
+    const section = this.sectionParts.has(entry.index)
+    const bytes = section ? new Uint8Array(0) : await readPart(this.options.reader, entry)
     const next: ImportState = structuredClone(state)
     const digests = new Map<string, { p: TableDigest; t: TableDigest }>()
     const digestOf = (table: string) => {
@@ -779,6 +824,7 @@ async function digestStored(
 /** Steps 1 to 4: check, begin or resume, every part, finish. */
 export async function importPackage(options: ImportOptions): Promise<ImportResult> {
   const { manifest, digest } = await readManifest(options.reader)
+  if (options.installation !== 'applied') refuseInstallationSection(manifest)
   const run = new Import(options, manifest, digest)
   const target = run.workspaceId
   options.progress?.({ phase: 'check', part: 0, parts: manifest.parts.length, rows: 0, bytes: 0 })

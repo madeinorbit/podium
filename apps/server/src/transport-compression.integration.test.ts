@@ -398,7 +398,7 @@ describe('transport compression on real Bun wires', () => {
       requestId: 'text-proof',
       transferId: randomUUID(),
       manifestDigest: '0'.repeat(64),
-      path: 'transport-proof.txt',
+      part: 0,
       offset: 0,
       data: LARGE_TEXT,
       expectedLength: Buffer.byteLength(LARGE_TEXT),

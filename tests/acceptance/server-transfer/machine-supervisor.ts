@@ -5,11 +5,24 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { asMachineId, asUserId } from '@podium/model'
 import { saveConfig } from '@podium/runtime/config'
+import { resolveInstanceId } from '@podium/runtime/instance'
 import { applyMode } from '@podium/runtime/setup'
+import { prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
+import { installSecretsAt, readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
+import { resolveVaultKeyPath } from '@podium/runtime/vault-key'
+import { completePreauthorizedSetup } from '../../../apps/server/src/setup-enrollment'
+import { openTestStore } from '../../../apps/server/src/test-support/open-test-store'
+import {
+  cookieOf,
+  httpsFacts,
+  openTestIdentity,
+} from '../../../apps/server/src/test-support/test-identity'
 
 type Role = 'source' | 'target' | 'observer'
 
@@ -29,6 +42,7 @@ interface ProcessEvidence {
     artifact: boolean
     transcript: boolean
     agentAfterTransfer: boolean
+    largeArtifactBytes: number | null
   }
   processes: string[]
   recordedAt: string
@@ -55,6 +69,52 @@ if (!existsSync(join(repoRoot, '.git'))) {
   const init = Bun.spawnSync(['git', 'init', '-q', repoRoot])
   if (init.exitCode !== 0) throw new Error(`git init failed: ${init.stderr.toString()}`)
   writeFileSync(join(repoRoot, 'README.md'), 'disposable server-transfer fixture\n')
+}
+
+/**
+ * THE SOURCE'S OWNER, signed in (POD-9081). A server with no login password serves only its
+ * own machine, and the scenario client is another container: the source gets an owner with a
+ * password before its first boot, and the scenario reads that owner's sign-in cookie from
+ * `/coord/owner-cookie`. The target serves the same sign-in after the move (the package's
+ * installation section carries it).
+ */
+async function seedSourceOwner(): Promise<void> {
+  const cookiePath = join(coordRoot, 'owner-cookie')
+  if (existsSync(cookiePath)) return
+  const request = prepareSetupEnrollment(true, true, stateRoot)
+  const store = await openTestStore(join(stateRoot, 'podium.db'), asMachineId(request.machineId))
+  try {
+    const installation = await store.secrets.installationIdentity()
+    // Before the first boot there is no vault key yet: create it where the server will look.
+    readOrCreateUpdateSigningKey(stateRoot, {
+      allowCreate: true,
+      secrets: installSecretsAt(resolveVaultKeyPath(process.env, resolveInstanceId(process.env))),
+    })
+    const identity = await openTestIdentity(store)
+    await completePreauthorizedSetup(
+      store,
+      identity.credentials,
+      installation.installationId,
+      request,
+    )
+    const owner = (await store.users.list()).find((member) => member.role === 'admin')
+    if (!owner) throw new Error('source setup created no owner')
+    await identity.credentials.setEmail(asUserId(owner.id), 'owner@example.test')
+    await identity.credentials.setPassword(asUserId(owner.id), 'transfer-owner-password')
+    // A sign-in from another machine needs HTTPS: the scenario stands in for the TLS proxy
+    // (compose.yml), so the cookie is the HTTPS variant.
+    const cookie = cookieOf(
+      await identity.signIn(
+        { email: 'owner@example.test', password: 'transfer-owner-password' },
+        httpsFacts(),
+      ),
+    )
+    const temp = `${cookiePath}.${process.pid}.tmp`
+    writeFileSync(temp, `${cookie}\n`)
+    renameSync(temp, cookiePath)
+  } finally {
+    await store.close()
+  }
 }
 
 function readJson(path: string): Record<string, unknown> | null {
@@ -106,6 +166,15 @@ function processLines(): string[] {
     )
 }
 
+/** A file's size, or null when it is not there. */
+function sizeOf(path: string): number | null {
+  try {
+    return statSync(path).size
+  } catch {
+    return null
+  }
+}
+
 let primary: ReturnType<typeof Bun.spawn> | undefined
 let primaryExited = false
 
@@ -135,6 +204,7 @@ async function writeEvidence(): Promise<void> {
       artifact: existsSync(join(stateRoot, 'artifacts', 'docker-transfer.txt')),
       transcript: existsSync(join(stateRoot, 'transcripts', 'docker-transfer.txt')),
       agentAfterTransfer: existsSync(join(stateRoot, 'agent-after-transfer.txt')),
+      largeArtifactBytes: sizeOf(join(stateRoot, 'artifacts', 'docker-large.bin')),
     },
     processes: processLines(),
     recordedAt: new Date().toISOString(),
@@ -168,6 +238,8 @@ if (role === 'target' || role === 'observer') {
     pairCode: await waitForPairCode(),
   })
 }
+
+if (role === 'source') await seedSourceOwner()
 
 const evidenceTimer = setInterval(() => void writeEvidence(), 100)
 evidenceTimer.unref()

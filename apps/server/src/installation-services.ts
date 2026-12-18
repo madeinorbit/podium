@@ -34,6 +34,7 @@ import type { MachinesService } from './modules/machines/service'
 import type { TranscriptLake } from './modules/memory/lake'
 import type { OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
+import { estimateWorkspaceBytes } from './modules/server-transfer/estimate'
 import { hostedImportClient } from './modules/server-transfer/hosted-client'
 import { hostedMoveCredentials } from './modules/server-transfer/hosted-grant'
 import { hostedTarget } from './modules/server-transfer/hosted-target'
@@ -48,7 +49,6 @@ import {
   ServerTransferService,
   type ServerTransferTargetState,
 } from './modules/server-transfer/service'
-import { portableStateBytes } from './modules/server-transfer/snapshot'
 import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { updateOperationKind } from './modules/updates/operation'
@@ -70,8 +70,6 @@ export interface InstallationServiceParts {
   readonly instanceId: string
   /** This binary's version label, the move's source version. */
   readonly targetVersion: (() => string | undefined) | undefined
-  /** The feed identity the target continues from. */
-  feedIdentity(): Promise<{ readonly feedId: string; readonly epoch: string }>
   readonly machines: MachinesService
   /** The move's ten legs on its own transport (POD-8122), built by the machine process. */
   readonly serverMoveLegs: ServerMoveLegs
@@ -150,6 +148,8 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       resume: async () => await parts.transcriptLake.resumeMirroring(),
     },
     portable: parts.portableStateFence,
+    // In a machine child the owner's writers are fenced first (its worker, its portable fence,
+    // its connection), then this process's connection; release in reverse (transfer-store-control.ts).
     store: {
       begin: async () => await transferStore.beginTransferFence(),
       end: async () => await transferStore.endTransferFence(),
@@ -159,10 +159,6 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     stateRoot: stateDir(),
     sourceInstanceId: parts.instanceId,
     hostMachine: store.hostMachine,
-    sourceFeedIdentity: async () => {
-      const identity = await parts.feedIdentity()
-      return { feedId: identity.feedId, feedEpoch: identity.epoch }
-    },
     sourceApplicationVersion: parts.targetVersion?.() ?? 'dev',
     sourceSchemaVersion: () => transferStore.schemaVersionForTransfer(),
     sourceWireSchemaDigest: wireSchemaDigest(),
@@ -245,6 +241,27 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     },
     sourceHealthy: () => transferStore.checkpointForTransfer(),
     checkpoint: () => transferStore.checkpointForTransfer(),
+    // A move to a machine (POD-9043): the workspace package with its installation section,
+    // exported from the fenced source and streamed over the move's chunk leg.
+    machinePackage: {
+      schemaLevel: () => buildSchemaLevel(),
+      estimateBytes: () => estimateWorkspaceBytes({ stateRoot: stateDir(), files: parts.files }),
+      exportPackage: async (writer) =>
+        await exportWorkspace({
+          database: store.database,
+          workspaceId: store.workspaceId,
+          files: parts.files,
+          vault: { exportDataKey: () => store.vault.exportDataKey() },
+          installation: {
+            exportInstallDataKey: () => store.database.installSecrets.installVault.exportDataKey(),
+          },
+          writer,
+        }),
+    },
+    sealSecrets: async () => {
+      await store.secrets.sealInPlace()
+      await store.database.sealInstallSecrets()
+    },
     fence: async () => await sourceFence.fence(),
     releaseFence: async () => {
       await sourceFence.releaseFence()
@@ -272,7 +289,8 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           client: (origin) => hostedImportClient(origin),
           sourceHealthy: () => transferStore.checkpointForTransfer(),
           schemaLevel: () => buildSchemaLevel(),
-          estimateBytes: () => portableStateBytes(stateDir()),
+          estimateBytes: () =>
+            estimateWorkspaceBytes({ stateRoot: stateDir(), files: parts.files }),
           figures: async () => ({
             members: (await store.users.list()).length,
             machines: (await machines.listMachines()).filter((machine) => !machine.revokedAt)

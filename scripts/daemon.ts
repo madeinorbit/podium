@@ -1,4 +1,4 @@
-import { promoteMachineAssignment } from '../apps/server/src/transfer-machine-assignment'
+import { importServerMove } from '../apps/server/src/modules/server-transfer/target-import'
 /**
  * Live agent daemon process (split deployment): owns ALL per-agent work — podium-host
  * PTY attach, transcript tailing, agent-state observation, discovery scans, host metrics.
@@ -46,7 +46,7 @@ await bootProcess({
   name: 'daemon',
   start: () =>
     startDaemon({
-      promoteMachineAssignment,
+      importServerMove,
       serverUrl: `ws://${host}:${port}`,
       // Same host, same state dir, same identity file the server read: this daemon
       // attaches AS this host rather than as a constant that stood for it.

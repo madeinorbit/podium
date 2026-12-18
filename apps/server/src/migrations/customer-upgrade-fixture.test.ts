@@ -36,7 +36,6 @@ import {
 } from '../../../../packages/runtime/src/fixtures/customer-upgrade'
 import { LEDGER_IMPORT_MARKER, RETIRED_MEMBER_MAPPING } from '../enrollment-ledger-import'
 import { makeFeedVisibility } from '../feed-visibility'
-import { createPortableSnapshot } from '../modules/server-transfer/snapshot'
 import {
   insertFixtureRow as insert,
   type FixtureRow as Row,
@@ -44,6 +43,7 @@ import {
 } from '../test-support/customer-upgrade-database'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreRecords } from '../test-support/record-writer'
+import { moveToCandidate } from '../test-support/server-move'
 import { retainedSnapshotPaths } from './backup'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
@@ -425,33 +425,29 @@ describe('customer upgrade fixture: server', () => {
     })
   })
 
-  it('M1: the transfer snapshot builds from the upgraded state without the ledger', async () => {
+  it('M1: the server move package builds from the upgraded state; the ledger stays behind', async () => {
     const root = customerState()
     await upgrade(root)
-    writeFileSync(join(root, 'update-signing-key.json'), '{}')
     mkdirSync(join(root, 'transcripts'), { recursive: true })
-    const { epoch } = withDb(root, (db) => ({ epoch: feedEpoch(db) ?? '' }))
-    const packageDir = join(root, 'transfer-package')
-    const snapshot = await createPortableSnapshot({
-      stateRoot: root,
-      packageDir,
-      operationId: 'op-1',
-      transferId: 'transfer-1',
-      sourceInstanceId: 'instance-1',
-      sourceMachineId: HOST,
-      targetMachineId: asMachineId('machine-laptop-live'),
-      sourceFeedId: 'feed-1',
-      sourceFeedEpoch: epoch,
-      sourceApplicationVersion: 'fixture',
-      sourceSchemaVersion: DRIZZLE_MIGRATIONS.filter(
-        (m) => !m.sql.startsWith('-- after-local-identity-import'),
-      ).at(-1)!.name,
-      checkpoint: () => {},
-    })
-    const paths = snapshot.files.map((entry) => entry.path)
-    expect(paths).toContain('podium.db')
-    expect(paths.some((path) => path.includes('enrollment.ledger'))).toBe(false)
-    expect(existsSync(join(packageDir, 'podium.db'))).toBe(true)
+    const before = withDb(root, (db) => machines(db).map((m) => m.id))
+    const away = mkdtempSync(join(tmpdir(), 'podium-customer-move-'))
+    roots.push(away)
+    const store = await openTestStore(join(root, 'podium.db'), HOST)
+    try {
+      const moved = await moveToCandidate({
+        source: store,
+        sourceStateDir: root,
+        directory: away,
+        targetKeyFile: join(away, 'target-vault.key'),
+      })
+      expect(moved.manifest.installation).toBeDefined()
+      expect(existsSync(join(moved.candidateDir, 'enrollment.ledger'))).toBe(false)
+      expect(withDb(moved.candidateDir, (db) => machines(db).map((m) => m.id))).toEqual(
+        expect.arrayContaining(before),
+      )
+    } finally {
+      await store.close()
+    }
   })
 })
 

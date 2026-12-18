@@ -171,7 +171,7 @@ The public claim discipline: the sealed row can never be rewritten on the source
 
 ## 5. Coordinator handoff across machines
 
-The operation row lives in `podium.db`, which is `ROOT_FILES[0]` of the portable payload (`snapshot.ts:13`). The final snapshot is cut after the fence; whatever the sealed row says is what the target inherits: `fence: running`, `cutover: pending` — the truthful pre-cutover shape.
+The operation row lives in `podium.db`, the database file of the portable payload (a file copy then; the workspace package since POD-9043). The final snapshot is cut after the fence; whatever the sealed row says is what the target inherits: `fence: running`, `cutover: pending` — the truthful pre-cutover shape.
 
 **Parent-owned runtime topology.** Every managed machine has one long-lived Podium parent; systemd or detached persistence owns only that parent, never server or daemon peer units. Promotion asks the target parent to add and health-prove a server while retaining the remote daemon carrying the promote reply. Acknowledgement asks that parent to remove the retained daemon. Source retirement asks the source parent to remove the server and restart the daemon so it re-reads the durable remote-server config. These are health-gated parent control-channel transactions; transfer code never enables, disables, or restarts per-role systemd services. A no-parent fallback exists only for legacy foreground or desktop launches during migration.
 

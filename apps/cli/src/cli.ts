@@ -21,6 +21,7 @@ import {
   type FeatureId,
   resolveFeatureState,
   SERVER_MOVE_CAPABILITY,
+  SERVER_MOVE_VAULT_KEY_CAPABILITY,
   wireSchemaDigest,
 } from '@podium/protocol'
 import {
@@ -2198,8 +2199,12 @@ export async function main(
       }
       const desktopManaged = process.env.PODIUM_DESKTOP_SUPERVISED === '1'
       const installedPayload = compiled || process.env.PODIUM_HOME !== undefined
+      // The supervisor's report stands for the machine (presence `supervisor`), so it names
+      // what this machine's daemon does in a server move: take the package, and take over the
+      // key to the stored credentials (apps/daemon/src/build-report.ts lists the same two).
       const deliveryCaps = [
         SERVER_MOVE_CAPABILITY,
+        SERVER_MOVE_VAULT_KEY_CAPABILITY,
         ...(installedPayload ? ['update.delivery.feed'] : []),
       ]
       const machineServerUrl = (): string => {

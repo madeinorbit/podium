@@ -560,7 +560,12 @@ async function transferDiagnostics(specs: InstanceSpec[], marker: string): Promi
       api.operations.history.query({ kind: 'server-move', limit: 3 }),
       api.machines.list.query(),
     ])
-    sections.push(`operation active/history and machines:\n${bounded(results)}`)
+    // Each answer is bounded on its own: the machine list alone fills the bound, and a
+    // combined tail would cut the move's operation, the one answer that says what failed.
+    const [active, history, machines] = results
+    sections.push(`operation active:\n${bounded(active)}`)
+    sections.push(`operation history:\n${bounded(history)}`)
+    sections.push(`machines:\n${bounded(machines)}`)
   }
   return sections.join('\n')
 }
@@ -1871,7 +1876,9 @@ exec "$CANARY_REAL_CLI" "$@"
         ).toBe(0)
       }
       const sourceApi = trpc(source)
-      const targetApi = trpc(target)
+      // The target serves the source's moved sign-ins (the package's installation section): the
+      // owner's browser cookie from the source signs in there unchanged.
+      const targetApi = trpc(target, ownerCookies.get(source.stateDir))
       const publicUrl = `http://127.0.0.1:${target.port}`
       const sourceUrl = `ws://127.0.0.1:${source.port}`
       const marker = join(TEST_ROOT, `${label}-fault`)
@@ -2029,10 +2036,21 @@ exec "$CANARY_REAL_CLI" "$@"
           120_000,
         )
         const assertTopology = async (targetAgentState: 'stopped' | 'available') => {
+          // What the wait saw last, for its timeout's message.
+          let seen: unknown
           await waitForTransfer(
             async () => {
               try {
                 const rows = await targetApi.machines.list.query()
+                seen = {
+                  connectivity: specs.map((spec) => read(spec, 'machine.json').connectivity),
+                  rows: rows.map((row) => ({
+                    id: row.id,
+                    online: row.online,
+                    presenceSource: row.presenceSource,
+                    agentExecution: row.services?.agentExecution.state,
+                  })),
+                }
                 return (
                   // Presence can still describe the pre-restart process during
                   // its grace period. Wait for the actual durable endpoint
@@ -2054,13 +2072,18 @@ exec "$CANARY_REAL_CLI" "$@"
                   rows.find((row) => row.id === sourceId)?.services?.agentExecution.state ===
                     'available'
                 )
-              } catch {
+              } catch (error) {
+                seen = { error: String(error) }
                 return false
               }
             },
             `${label} rebound supervisor planes`,
             120_000,
-          )
+          ).catch((error: unknown) => {
+            throw new Error(
+              `${String(error)}; expected target agents ${targetAgentState}; ids source=${sourceId} target=${targetId} observer=${observerId}; last seen ${JSON.stringify(seen)}`,
+            )
+          })
           expect(read(source, 'machine.json').supervisor.assignment).toEqual({
             server: false,
             agentExecution: true,

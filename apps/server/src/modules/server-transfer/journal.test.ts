@@ -149,18 +149,16 @@ describe('TransferJournal', () => {
   it('resumes a pre-fence journal only for an exact active operation identity', async () => {
     const { root, journal, record } = await fixture()
     record.manifest = {
-      formatVersion: 1,
+      formatVersion: 2,
       operationId: record.operationId,
       transferId: record.transferId,
       sourceInstanceId: record.sourceInstanceId,
       sourceMachineId: record.sourceMachineId,
       targetMachineId: record.targetMachineId ?? asMachineId('target'),
-      sourceFeedId: 'feed-1',
-      sourceFeedEpoch: 'epoch-1',
       appVersion: 'test',
-      schemaVersion: 'schema-1',
-      packageBytes: 0,
-      files: [],
+      schemaLevel: 'level-1/schema-1',
+      package: null,
+      requiredBytes: 0,
       digest: 'a'.repeat(64),
     }
     journal.begin(record)
