@@ -94,6 +94,8 @@ export const HistoryReveal = observer(function HistoryReveal({
     perRow: 2,
     /** Rows waiting for an image to load: their deadline. */
     waiting: new Map<string, number>(),
+    /** Rows the current slice measures; the others are context. */
+    measure: new Set<string>(),
   })
   // Read here so the component re-renders, and pumps, when they change.
   const renderStart = presentation.renderStart
@@ -137,13 +139,24 @@ export const HistoryReveal = observer(function HistoryReveal({
       if (shown.current.length) setSlice([])
       return
     }
+    // Each measured row is laid out between the rows it sits between in the
+    // feed: sibling rules (the seam after a prompt, runs of work lines) then
+    // give it the height it will have there.
+    const measure = new Set([...waiting, ...next].map((item) => item.key))
+    st.measure = measure
+    const rendered = list.filter(
+      (item, at) =>
+        measure.has(item.key) ||
+        measure.has(list[at - 1]?.key ?? '') ||
+        measure.has(list[at + 1]?.key ?? ''),
+    )
     // The feed's column: its width, and the scroller's reading-measure padding.
     const style = getComputedStyle(scroll)
     container.style.width = `${scroll.clientWidth}px`
     container.style.paddingLeft = style.paddingLeft
     container.style.paddingRight = style.paddingRight
     const started = performance.now()
-    flushSync(() => setSlice([...waiting, ...next]))
+    flushSync(() => setSlice(rendered))
     if (next.length) {
       const spent = (performance.now() - started) / next.length
       st.perRow = st.perRow * 0.6 + spent * 0.4
@@ -166,7 +179,7 @@ export const HistoryReveal = observer(function HistoryReveal({
     const st = state.current
     const now = performance.now()
     for (const item of slice) {
-      if (isPrepared(item)) continue
+      if (!st.measure.has(item.key) || isPrepared(item)) continue
       const node = nodes.current.get(item.key)
       if (!node) continue
       reserveImageBoxes(node)
@@ -321,6 +334,7 @@ export const HistoryReveal = observer(function HistoryReveal({
               if (node) nodes.current.set(item.key, node)
               else nodes.current.delete(item.key)
             }}
+            data-transcript-row={item.key}
             style={TRANSCRIPT_ROW_STYLE}
           >
             {item.element}

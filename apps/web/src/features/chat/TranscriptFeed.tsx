@@ -747,9 +747,17 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   const searchMatches = useMemo(() => new Set(search.matches), [search.matches])
   // Recomputed with the rows rather than on a clock: "Today" only goes stale at
   // midnight, and by the time it does the next row to land refreshes it.
+  // The feed's first row is laid out against the loaded row above it, a shell
+  // or a row being prepared: its day mark, seam and turn air then stay the same
+  // when older rows enter above it (POD-9018).
+  const paged = presentation instanceof ConversationPresentation ? presentation : undefined
+  const feedContext: ListContext = {
+    above: paged?.rowBefore(feedRows[0]?.index),
+    top: !moreAbove,
+  }
   const dayMarks = useMemo(
-    () => dayMarksByPosition(feedRows, new Date(), ({ row }) => rowTimestamp(row)),
-    [feedRows],
+    () => marksAfter(feedContext.above, feedRows),
+    [feedContext.above, feedRows],
   )
   const previousFolds = useRef(NO_FOLDS)
   useLayoutEffect(() => {
@@ -774,6 +782,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     list: readonly RenderableRow[],
     pos: number,
     marks: ReadonlyMap<number, string>,
+    context: ListContext,
     rowFolds: TurnFolds,
     shape: ReturnType<typeof foldLayout>,
     arrived: boolean,
@@ -785,9 +794,9 @@ export const TranscriptFeed = observer(function TranscriptFeed(
         props={props}
         template={row}
         index={index}
-        first={pos === 0}
+        first={pos === 0 && context.top}
         last={list === feedRows && pos === props.rows.length - 1}
-        previous={list[pos - 1]?.row}
+        previous={pos > 0 ? list[pos - 1]!.row : context.above}
         arrived={arrived}
         dayMark={marks.get(pos)}
         searchMatches={searchMatches}
@@ -803,10 +812,14 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   }
   // Older rows waiting above the window are rendered and measured off-screen
   // in small slices, then enter the feed as shells of known height.
-  const preparing = presentation?.preparingRows ?? NO_ROWS
+  const preparing = paged?.preparingRows ?? NO_ROWS
+  const prepContext: ListContext = {
+    above: paged?.rowBefore(preparing[0]?.index),
+    top: preparing[0]?.index === 0 && !paged?.olderExists,
+  }
   const prepMarks = useMemo(
-    () => dayMarksByPosition(preparing, new Date(), ({ row }) => rowTimestamp(row)),
-    [preparing],
+    () => marksAfter(prepContext.above, preparing),
+    [prepContext.above, preparing],
   )
   const prepShape =
     folds === baseFolds
@@ -814,10 +827,17 @@ export const TranscriptFeed = observer(function TranscriptFeed(
       : foldLayout(baseFolds, foldState, [search.activeRow, revealedRow], expandRuns)
   const prepItems: PrepItem[] = preparing.map(({ row, index }, pos) => ({
     key: windowKeyOf(row, baseFolds),
-    geometryKey: geometryKeyAt(preparing, pos, prepMarks, prepShape, isOperatorPromptRow),
+    geometryKey: geometryKeyAt(
+      preparing,
+      pos,
+      prepMarks,
+      prepContext,
+      prepShape,
+      isOperatorPromptRow,
+    ),
     index,
-    prompt: presentation?.isPromptRow(row) ?? false,
-    element: feedRow(preparing, pos, prepMarks, baseFolds, prepShape, false, false),
+    prompt: paged?.isPromptRow(row) ?? false,
+    element: feedRow(preparing, pos, prepMarks, prepContext, baseFolds, prepShape, false, false),
   }))
   const feed = (
     <div
@@ -945,13 +965,21 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               window={windowing}
               rowKey={windowKeys[pos]!}
               index={index}
-              geometryKey={geometryKeyAt(feedRows, pos, dayMarks, foldShape, isOperatorPromptRow)}
+              geometryKey={geometryKeyAt(
+                feedRows,
+                pos,
+                dayMarks,
+                feedContext,
+                foldShape,
+                isOperatorPromptRow,
+              )}
             >
               {(remounted) =>
                 feedRow(
                   feedRows,
                   pos,
                   dayMarks,
+                  feedContext,
                   folds,
                   foldShape,
                   !remounted && arriving.has(rowIdentity(row)),
@@ -1107,9 +1135,9 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           </Observer>
         </div>
       </div>
-      {presentation instanceof ConversationPresentation && (
+      {paged && (
         <HistoryReveal
-          presentation={presentation}
+          presentation={paged}
           windowing={windowing}
           scroller={windowScroller}
           items={prepItems}
@@ -1128,18 +1156,37 @@ function windowKeyOf(row: ChatRow, folds: TurnFolds): string {
     ? `turn:${fold.key}`
     : rowIdentity(row)
 }
+/** What a list of rows is laid out against: the loaded row above its first
+ *  row, and whether that first row opens the transcript. */
+interface ListContext {
+  above: ChatRow | undefined
+  top: boolean
+}
+/** Day marks by position in `list`, judged against the row above it. */
+function marksAfter(
+  above: ChatRow | undefined,
+  list: readonly RenderableRow[],
+): ReadonlyMap<number, string> {
+  const now = new Date()
+  if (!above) return dayMarksByPosition(list, now, ({ row }) => rowTimestamp(row))
+  const marks = dayMarksByPosition([above, ...list.map(({ row }) => row)], now, rowTimestamp)
+  return new Map([...marks].filter(([at]) => at > 0).map(([at, mark]) => [at - 1, mark]))
+}
 /** What a row's height depends on beyond its own content: its day mark, its
  *  seam with the row above, and its fold state. */
 function geometryKeyAt(
   list: readonly RenderableRow[],
   pos: number,
   marks: ReadonlyMap<number, string>,
+  context: ListContext,
   shape: ReturnType<typeof foldLayout>,
   isPrompt: (row: ChatRow) => boolean,
 ): string {
   const { row, index } = list[pos]!
   const line = shape.lines.get(index)
-  return `${marks.get(pos) ?? ''}:${pos > 0 && isPrompt(row) ? 'open' : turnPosition(row)}:${processPosition(row, list[pos - 1]?.row)}:${shape.hidden.has(index)}:${line?.open}:${line?.fold.key ?? ''}`
+  const previous = pos > 0 ? list[pos - 1]!.row : context.above
+  const opens = (pos > 0 || !context.top) && isPrompt(row)
+  return `${marks.get(pos) ?? ''}:${opens ? 'open' : turnPosition(row)}:${processPosition(row, previous)}:${shape.hidden.has(index)}:${line?.open}:${line?.fold.key ?? ''}`
 }
 
 const TurnFeedRow = observer(function TurnFeedRow({
@@ -1297,9 +1344,9 @@ const TranscriptRow = observer(function TranscriptRow({
   const row = base
 
   // An operator prompt opens an exchange — except at the very top of the
-  // mounted window, where the air would only pad the scrollport (and
-  // where the row is often the sticky continuation of an exchange whose
-  // opening is scrolled away above).
+  // transcript, where the air would only pad the scrollport. While older rows
+  // exist above, the first row keeps its air, so its height does not change
+  // when they enter (POD-9018).
   const turn: TurnPosition | undefined =
     !first && isOperatorPromptRow(displayRow) ? 'open' : turnPosition(displayRow)
   const process = processPosition(displayRow, previous)

@@ -247,6 +247,18 @@ export class ConversationPresentation {
   isPromptRow(row: ChatRow): boolean {
     return this.isPrompt(row)
   }
+  /** The loaded row above `index`, rendered: the context a list's first row
+   * is laid out against, so it keeps one height in and out of the window. */
+  rowBefore(index: number | undefined): ChatRow | undefined {
+    if (!this.computeReady || index === undefined || index <= 0) return undefined
+    const row = this.graph!.structuralRow(this.graph!.rowIds[index - 1]!)
+    return row ? this.renderedRow(row).value?.row : undefined
+  }
+  /** The log holds older items not loaded yet. */
+  get olderExists(): boolean {
+    const log = this.log
+    return !!log && log.hasMoreOlder && log.head !== undefined
+  }
   /** Indexed boundary lookup also works for a search result outside the window. */
   turnBoundaryAt(index: number): number {
     const prompt = this.graph?.operatorBefore(index, false)
