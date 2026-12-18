@@ -196,6 +196,15 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         status = await client.status(grant())
       } catch (error) {
         if (error instanceof HostedRefusal && error.finished) return { kind: 'promoted' }
+        // The owner cancelled the move on the account page (or the grant expired) while the
+        // hosted side imported: it keeps nothing, as `inspect` reads the same answer (POD-9044).
+        if (error instanceof HostedRefusal && error.grantGone) {
+          return {
+            kind: 'not-begun',
+            code: TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+            message: `Podium Cloud aborted the import: ${error.message}`,
+          }
+        }
         throw error
       }
       if (status.state === 'finished') return { kind: 'promoted' }

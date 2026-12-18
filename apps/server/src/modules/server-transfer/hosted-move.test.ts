@@ -690,6 +690,25 @@ describe('server move to Podium Cloud', () => {
     expectAborted(r, { grantKept: false })
   })
 
+  it('aborts when the owner cancels the move at the hosted side while it imports (POD-9044)', async () => {
+    const r = await rig()
+    // The import is running when the owner cancels it on the account page: the grant is revoked,
+    // and the next status poll is refused as a grant the hosted side no longer knows.
+    vi.spyOn(r.cloud as unknown as { runImport(): Promise<void> }, 'runImport').mockImplementation(
+      async () => {
+        r.cloud.grantKnown = false
+        r.cloud.parts.clear()
+        r.cloud.vaultKey = null
+      },
+    )
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
+    expect(outcome.error?.message).toContain('aborted')
+    const entry = new TransferJournal(join(root, '.server-transfer')).read()
+    expect(entry?.state).toBe('aborted')
+    expectAborted(r, { grantKept: false })
+  })
+
   it('aborts on a part a front refuses for its size, once, and discards the claims after the fence (POD-9044)', async () => {
     const r = await rig({ frontLimit: PART / 2 })
     // The relocation claims are rows: a discard under the fence is refused, as the database does.
