@@ -184,6 +184,11 @@ try {
   event('outcome', { outcome, notice: notice?.trim().slice(0, 400) ?? null })
   save()
   if (outcome === 'timeout') process.exitCode = 1
+} catch (error) {
+  // What each open screen showed when the driver gave up.
+  for (const [index, open] of context.pages().entries()) await screenshot(open, `failed-page-${index}`)
+  event('driver failed', { error: String((error as Error)?.message ?? error).slice(0, 600) })
+  process.exitCode = 1
 } finally {
   save()
   await browser.close()
