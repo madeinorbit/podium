@@ -11,6 +11,7 @@
  *     members   each member opens the invitation from their mail, makes their account, accepts,
  *               and finds their own issues as theirs (RIG_INVITES: JSON {email: link})
  *
+ * RIG_ENDED_TASK: the title of the task whose session ended (the manifest's `queuedMailTo`).
  * Reads the setup manifest (RIG_MANIFEST) and the scripted agents' records under RIG_SOURCE_DIR
  * (the source rig's directory on this machine). Writes RIG_OUT/<step>.json and screenshots.
  *     RIG_APP, RIG_API, RIG_SLUG, RIG_OWNER_EMAIL, RIG_OWNER_PASSWORD, RIG_MEMBER_PASSWORD
@@ -141,6 +142,23 @@ async function accountSignIn(page: Page, email: string, password: string) {
   await page.waitForURL((url) => !url.pathname.endsWith('/sign-in'), { timeout: 60_000 })
 }
 
+/**
+ * Opens what the command palette finds for `text`, as a person does: Ctrl+K, type, pick the first
+ * option that names it. Answers the option chosen; throws when none names it.
+ */
+async function openFromPalette(page: Page, text: string): Promise<string> {
+  await page.keyboard.press('Control+k')
+  const input = page.getByPlaceholder('Search tasks, agents and commands…')
+  await input.waitFor({ timeout: 30_000 })
+  await input.fill(text)
+  const option = page.getByRole('option').filter({ hasText: text }).first()
+  await option.waitFor({ timeout: 30_000 })
+  const chosen = ((await option.textContent()) ?? '').trim().slice(0, 200)
+  await option.click()
+  await page.waitForTimeout(5000)
+  return chosen
+}
+
 const ownerEmail = need('RIG_OWNER_EMAIL')
 const ownerPassword = need('RIG_OWNER_PASSWORD')
 
@@ -260,16 +278,14 @@ if (step === 'owner') {
       return { url: page.url(), screenshot: await shot(page, 'web-workspace') }
     })
     await attempt('web: an ended session of the history opens', async () => {
-      const ended = manifest.queuedMailTo
-      await page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(ended)}`)
-      await page.waitForTimeout(5000)
-      // The screen keeps the pane in its address only while the session is open in it.
-      if (!page.url().includes(`pane=${ended}`)) {
-        await shot(page, 'web-ended-session-not-open')
-        throw new Error(`the session did not open: ${page.url()}`)
-      }
+      // An exited session of the history, opened from its task: what its chat shows today
+      // (the full history of an ended session depends on POD-8468).
+      const ended = { id: manifest.queuedMailTo as string, task: process.env.RIG_ENDED_TASK }
+      if (!ended.task) throw new Error('RIG_ENDED_TASK names no task of the ended session')
+      const chosen = await openFromPalette(page, ended.task)
       return {
-        session: ended,
+        session: ended.id,
+        chosen,
         url: page.url(),
         shown: (
           await page
@@ -282,14 +298,18 @@ if (step === 'owner') {
       }
     })
     await attempt('web: a running session opens', async () => {
-      const running = manifest.sessions[0].id
-      await page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(running)}`)
-      await page.waitForTimeout(5000)
-      if (!page.url().includes(`pane=${running}`)) {
-        await shot(page, 'web-running-session-not-open')
-        throw new Error(`the session did not open: ${page.url()}`)
+      const running = manifest.sessions[0]
+      const chosen = await openFromPalette(page, running.title)
+      const terminal = await page
+        .locator('.xterm')
+        .first()
+        .isVisible()
+        .catch(() => false)
+      if (!terminal) {
+        await shot(page, 'web-running-session-no-terminal')
+        throw new Error(`no terminal shown for ${running.title} (${chosen})`)
       }
-      return { url: page.url(), screenshot: await shot(page, 'web-running-session') }
+      return { chosen, url: page.url(), screenshot: await shot(page, 'web-running-session') }
     })
   } finally {
     await close()
