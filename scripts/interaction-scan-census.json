@@ -139,16 +139,16 @@
       "file": "apps/mobile/src/components/InboxSessionRow.tsx",
       "holder": "NeedsYouCard/NeedsYouCard/fromTranscript",
       "rule": "reader-summary",
-      "tokens": "72bab457068189531ee4b1b4bc31c2cf73ee96d3c38017cfe52e7c025e3fdebe",
+      "tokens": "be3dcc8ad2af07661bf2a9bbfce9d5081a839d2c62c980b70f1abd94edabe887",
       "gate": [],
       "origin": [
         "f8b028406c7c196403d1a0bce7e9d95aedb0b5b7984ed03cb8f07aca4f9eb256"
       ],
-      "fingerprint": "fbb81c048dc7d4c3a77d9088398764f2ebf77636ecaccb8ab9a6e08e4f89c47d",
+      "fingerprint": "7de3714cb8ce43dcb610adf9339fc9f8b4017e3fa619d21fa9680982e6d6e1f3",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of NeedsYouCard/fromTranscript",
+      "trigger": "Invocation of NeedsYouCard/NeedsYouCard/fromTranscript",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
@@ -10353,13 +10353,13 @@
       "file": "packages/client-core/src/conversation/transcript-log.ts",
       "holder": "TranscriptLog/applyFrame",
       "rule": "loop:for-of",
-      "tokens": "a4edf0a1fb15d1242d37d4f783cc74e35276f87c63df1b45e63a8404ec19e64a",
+      "tokens": "6cf87a5fa5bbc4c006da195ddd1d4d525be98721ee95458c81b9f3eeaea50c8d",
       "gate": [],
       "origin": [
         "65b9644711ffb7f3e0a7f6af3e24b8adf79d6b8533a6e996c3ef54c25e511e5b",
         "bc75ac1357e9472c9fe2d1f0e9649508a89ccb619de2620738d3b0b79e403a2a"
       ],
-      "fingerprint": "3b0ebb17b8b16b96ab679d160dfd37a3ce12b5ec94b194a9a50e623391726fff",
+      "fingerprint": "a9913cd3f5c175efd43637c6b962179e968c5ce6f0db147f48c8f39fad61bc24",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5629",
@@ -10432,7 +10432,7 @@
       "file": "packages/client-core/src/conversation/transcript-log.ts",
       "holder": "TranscriptLog/merge/bounded",
       "rule": "helper-consumer",
-      "tokens": "12862e0ac72c76c1fae271e057264c6f4de16cec95b0a71f246504a46b6cbe7f",
+      "tokens": "7885d2c1b30225070303bf8432e7ce76ed3210c1a4f9115120e86d58f48ec607",
       "gate": [
         "exit:then:710e5dcb43ddd346f8ec70a0b8535caaf905d83eb941188b77a28d35d5d651f3",
         "then:2628b3194dd7b56ae1d75a01a5923ea1b5f4270655e285a7936877596729daf7"
@@ -10440,7 +10440,7 @@
       "origin": [
         "680c523382e0416c93bc6170515617cdd3d6418ee4bf033d7d20f46c1e654063"
       ],
-      "fingerprint": "c062d0956250ab8c906beb46993213bf3e3fbea526ff4b41c70b6987bdb0949d",
+      "fingerprint": "286cce4d465c0a0bcb10d1a5b75fd8a18dfc908f04cb3cce560c1e6d692fadf2",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5621",
@@ -10556,47 +10556,6 @@
       "bound": "Frame/page entries plus affected insertion or trim suffix; prefix ranks shift without reading retained IDs. Replica cache output is capped at 200 items. Authoritative resets and explicitly demanded full snapshots still materialize their window.",
       "reason": "The source action maintains keyed raw items, relative ranks and facts. Stream, append, retained read and prepend counters are equal at 256/1024 retained items; native array shifts are outside those counters. Worker and phone shaping remain separate required work.",
       "guard": "conversation/transcript-log.incremental.test.ts measures ingress at 1x/4x and preserves immutable snapshots/cache behavior; transcript-log.test.ts, transcript-log.facts.test.ts and model-observation.test.ts preserve paging/reset/source facts/optimistic reconciliation."
-    },
-    {
-      "file": "packages/client-core/src/conversation/transcript-log.ts",
-      "holder": "continuesStored",
-      "rule": "consume:some",
-      "tokens": "25dbd042a599e480e39be93eaafdfa271e8dc1c0a20dc00d47a2fdc37f7d3076",
-      "gate": [
-        "||:5d2f098af2a49949ea47cd1995ace016f9748b9b92eebaf4f7d6775c60d5e819"
-      ],
-      "origin": [
-        "747057d166ba4c62967667709bda750ee2cb6553f51bd9427c7ec545495fb916"
-      ],
-      "fingerprint": "e05231393680a865049acf3bcc365cce8a966993f4883e2971b7870882f68481",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-5801",
-      "trigger": "Reopening a chat that was painted from the device.",
-      "bound": "The reopen delta page only: at most initialLimit (200) items, once per reopen, plus two cursor decodes.",
-      "reason": "Checks that the server's \"after\" page continues the stored run before merging it; anything else falls back to the newest-window read.",
-      "guard": "transcript-log.stored.test.ts: the delta is merged when it continues the stored run and falls back when the reader lost the anchor."
-    },
-    {
-      "file": "packages/client-core/src/conversation/transcript-log.ts",
-      "holder": "continuesStored/to",
-      "rule": "helper-consumer",
-      "tokens": "dafa197fec00bde80af7bba22a8468d57a9b7efa2d61906f1d5cdedfd78918ad",
-      "gate": [
-        "exit:then:e57ebdd0924e3ef3c3f1c35b0b8b4822cb36d531b015ca0154323f557a23d765",
-        "exit:then:dc48091ffef4995634cdf8c5f2ff9d5496faa5d1fc298c5d45d284198f5bd95c"
-      ],
-      "origin": [
-        "747057d166ba4c62967667709bda750ee2cb6553f51bd9427c7ec545495fb916"
-      ],
-      "fingerprint": "3bd75a24ca10c94df50a99999fa820b98d0dac02d9c7493acb9835e842bd8ca5",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-5801",
-      "trigger": "Reopening a chat that was painted from the device.",
-      "bound": "The reopen delta page only: at most initialLimit (200) items, once per reopen, plus two cursor decodes.",
-      "reason": "Checks that the server's \"after\" page continues the stored run before merging it; anything else falls back to the newest-window read.",
-      "guard": "transcript-log.stored.test.ts: the delta is merged when it continues the stored run and falls back when the reader lost the anchor."
     },
     {
       "file": "packages/client-core/src/ui/ui-store.ts",
@@ -13092,9 +13051,9 @@
       "tokens": "0e6b4475b8e84ff359793d100ebba68c4fc98f69c3f57d7bdfd2117aced6e102",
       "gate": [],
       "origin": [
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
       ],
-      "fingerprint": "c8125147322f435735dbd306fe50e6518b3c9988f2d2529008bd5a73e19b1e65",
+      "fingerprint": "5824dff7edaf25488a0a4291308548c09fc312f554abaa6005e554cdeefcdba3",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -13274,7 +13233,7 @@
       "file": "packages/client-core/src/transcript/merge.ts",
       "holder": "mergeIndexedTranscriptFrame/insertion",
       "rule": "helper-consumer",
-      "tokens": "723aa6ab5c5862000c2d56f61c6ff42b8be13e105dc1a8c34bee59fc2ed77226",
+      "tokens": "f0a159d50cd91566c852dae36db1f732caf3fccc6e205fac321bbcc2f819408c",
       "gate": [
         "exit:then:c546fb74cd86382333764028e1f0ecb39ba4fb84996721e3d7f46879041f9e2e",
         "exit:then:1778a6c19b7c9ad65bb3cbf9964d6aa158245af485e01d2a157b96f16fab4af6"
@@ -13282,7 +13241,7 @@
       "origin": [
         "e4d2b95e0f4ca8c0dd7dd2caed6a45282fda7568d01058c31e59183b18a64ed1"
       ],
-      "fingerprint": "21f948c9a12e20c44f051a18b28e2fea2cc0329e8fef3f601723f3a0b8321ecb",
+      "fingerprint": "ef771a38b5ad658d3456be1998e17fe2deeaa1b7c07a95225954f178e971c064",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -13353,12 +13312,12 @@
       "file": "packages/client-core/src/transcript/merge.ts",
       "holder": "mergeTranscriptFrame",
       "rule": "helper-consumer",
-      "tokens": "2d09eddf3f72bd2a0c023279d48f8ed1cd350b74f3006794a433f9223e893175",
+      "tokens": "fd1742924356b45e0689920855bdf137ea41755e981cf0cd91a8ea4c900408b4",
       "gate": [],
       "origin": [
         "680c523382e0416c93bc6170515617cdd3d6418ee4bf033d7d20f46c1e654063"
       ],
-      "fingerprint": "b389e2dec6cfed8f5e20bbd6ce3b0d938e1d30e73ef4ffc68d8844d536f9a6e1",
+      "fingerprint": "e9aaf17bab09a730c9a8588d82aec3f2b5ff9147a368dfd642d2e0f0c9df1d48",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -13371,13 +13330,13 @@
       "file": "packages/client-core/src/transcript/merge.ts",
       "holder": "mergeTranscriptFrame",
       "rule": "helper-consumer",
-      "tokens": "2d09eddf3f72bd2a0c023279d48f8ed1cd350b74f3006794a433f9223e893175",
+      "tokens": "fd1742924356b45e0689920855bdf137ea41755e981cf0cd91a8ea4c900408b4",
       "gate": [],
       "origin": [
         "24c6a7eaf0ad5c7eb9c233ae43c094ade0950644d8c8b87a1745b5b62a939983",
         "993102166bcdcf6a93e640c06a5b2fa90c2bd6952eb4ece6b2419ca50174afe9"
       ],
-      "fingerprint": "bce7eb0e440fd987f4141718f918c0475578ecd859c801091b1a6054d3803582",
+      "fingerprint": "c0e6d7f409390e06f0dea431e3263e2fb524b13a602a15f4a959efe3a9695969",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -13388,51 +13347,35 @@
     },
     {
       "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "mergeTranscriptFrame",
-      "rule": "helper-consumer",
-      "tokens": "2d09eddf3f72bd2a0c023279d48f8ed1cd350b74f3006794a433f9223e893175",
-      "gate": [],
-      "origin": [
-        "2a91c8b6b400d6103b6142ca70bf5e975ce1d7943538cde0ae6e58815ddc3d86",
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
+      "holder": "reconcileNewestPage/ids",
+      "rule": "consume:map",
+      "tokens": "86ef4d0d9456525a6f34888c766ea84fe0ee6eefafd881530dab32a7a05f5fb0",
+      "gate": [
+        "exit:then:d7a0a230a73b6a35eb8483577e8acafaa9c9f15b96910d756687c66165bc3861",
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a"
       ],
-      "fingerprint": "e813c69cac4bfe2ce3588024f61eec61eccd6cb37415d95651a93a2ffc2d4960",
+      "origin": [
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
+      ],
+      "fingerprint": "e7b6e30fc4bc037c71290c52696b575c67abf573991a31b9e425cc8886f96409",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of mergeTranscriptFrame",
+      "trigger": "Invocation of reconcileNewestPage/ids",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "reason": "consume:map carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/transcript/merge.ts",
       "holder": "mergeTranscriptFrame",
       "rule": "reader-summary",
-      "tokens": "325b1e4599f88185a7c707dba8735eaa662fd205a8fe14fb12580babcb129f09",
+      "tokens": "ae97a131f488a2b12da83d2e98fe49652ec927ce2fc66f5732cdd31b88d697de",
       "gate": [],
       "origin": [
         "993102166bcdcf6a93e640c06a5b2fa90c2bd6952eb4ece6b2419ca50174afe9"
       ],
-      "fingerprint": "2efe2d5e294203f113fb3adbb53cb101986686bcbf1c43a7a943ca6b3ff20c28",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of mergeTranscriptFrame",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "mergeTranscriptFrame",
-      "rule": "reader-summary",
-      "tokens": "325b1e4599f88185a7c707dba8735eaa662fd205a8fe14fb12580babcb129f09",
-      "gate": [],
-      "origin": [
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
-      ],
-      "fingerprint": "a2f448dba1f255c23ea457b1c2e6fc56efac7d54371f9838e9c8651b927cce5b",
+      "fingerprint": "ac08c58f56df3c4bfcb54043ecada9728eae7841cf82c2377cf947807a0dbd1c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -13520,148 +13463,146 @@
     },
     {
       "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot",
-      "rule": "helper-consumer",
-      "tokens": "1fa62206edcf60a9ffae348edc9b318dab491fc4f5bce4f8ea3749a07917653d",
+      "holder": "reconcileNewestPage/ids",
+      "rule": "materialize:Set",
+      "tokens": "e6fd5bb3ee6acd9b442fad607d92ed903701e6f03b143cee6f9d96c95486c63e",
       "gate": [
-        "exit:then:47dbc1a74542b2b05cfd0fe2a774d321566af4a8ce53a99809a340d7314b50df",
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55",
-        "else:618a29be6fdcf4a03f921706bd7e0b947659dbd12bcaba323f2e052d7b46116a"
+        "exit:then:d7a0a230a73b6a35eb8483577e8acafaa9c9f15b96910d756687c66165bc3861",
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a"
       ],
       "origin": [
-        "2a91c8b6b400d6103b6142ca70bf5e975ce1d7943538cde0ae6e58815ddc3d86",
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
       ],
-      "fingerprint": "1586aa4937a5f12997bf5f68dead01cde33a077263d38c7c9c55f62d542b2950",
+      "fingerprint": "dd651e84f90a9d09a5d56fec9e6ff738792d7af775b62c9dc452c4533d8403ca",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot",
+      "trigger": "Invocation of reconcileNewestPage/ids",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "materialize:Set carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/transcript/merge.ts",
+      "holder": "reconcileNewestPage",
+      "rule": "spread",
+      "tokens": "dfa1b525b0b34de1b23579406eb8b231c382ff6e4c59ee0bac59cb26d76e3adf",
+      "gate": [
+        "exit:then:d7a0a230a73b6a35eb8483577e8acafaa9c9f15b96910d756687c66165bc3861",
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a",
+        "else:5eb421b2f540202515a94ad955af0123e98bbea559ac35373bad55c7407e621f"
+      ],
+      "origin": [
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
+      ],
+      "fingerprint": "3ab924807907dfeb16549e5c1876605e73e580bb1e31a14f9da0d837f29ad899",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of reconcileNewestPage",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/transcript/merge.ts",
+      "holder": "reconcileNewestPage/newer",
+      "rule": "consume:filter",
+      "tokens": "f20f0e87c8d30531c4c7375674db6dca9087bc5bf211c1bc5cb7b6eaee652a28",
+      "gate": [
+        "exit:then:d7a0a230a73b6a35eb8483577e8acafaa9c9f15b96910d756687c66165bc3861",
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a"
+      ],
+      "origin": [
+        "9e0c999329b4a72cd8c986743dd7534beb7ec5179204a73b152677c08f1c7b98"
+      ],
+      "fingerprint": "5d7d7a7523762001bf64d630aa85217bcecbb363aa58300ec6c150d3d3b4e02a",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of reconcileNewestPage/newer",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "consume:filter carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/transcript/merge.ts",
+      "holder": "reconcileNewestPage",
+      "rule": "loop:for-of",
+      "tokens": "bd3a95c3e5adf0d64e45ac9485b7d8968b0bf65f9cc64deb7c4d7f7b2e3de8c1",
+      "gate": [
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a"
+      ],
+      "origin": [
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
+      ],
+      "fingerprint": "de90c09e5e8e0960f5b4df6f22832d88a00b8f141a898ca724134c2728d69077",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of reconcileNewestPage",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/transcript/merge.ts",
+      "holder": "reconcileNewestPage",
+      "rule": "spread",
+      "tokens": "a3455569af54706861fb2644c87effdacbc375667cdd59569823f779cf8eb3ae",
+      "gate": [
+        "exit:then:d7a0a230a73b6a35eb8483577e8acafaa9c9f15b96910d756687c66165bc3861",
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a",
+        "else:5eb421b2f540202515a94ad955af0123e98bbea559ac35373bad55c7407e621f"
+      ],
+      "origin": [
+        "9e0c999329b4a72cd8c986743dd7534beb7ec5179204a73b152677c08f1c7b98"
+      ],
+      "fingerprint": "311dbe104ddf71aadc6a26461243e302f483c884ea142c581ee90f64e3eee980",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of reconcileNewestPage",
+      "bound": "No proven named-demand or cardinality cap for this collection path.",
+      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
+      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "packages/client-core/src/transcript/merge.ts",
+      "holder": "reconcileNewestPage/unique",
+      "rule": "helper-consumer",
+      "tokens": "c6a2fb40f04b0da7ce582f1675bf3663755200638b4133f41f94bdb863de8139",
+      "gate": [
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a"
+      ],
+      "origin": [
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
+      ],
+      "fingerprint": "731e5ad8677f6236bc0b12289a238b5b4079eca84b172c3f4fac42ee8ed01a4b",
+      "count": 1,
+      "classification": "REQUIRED REPAIR",
+      "owner": "POD-5530",
+      "trigger": "Invocation of reconcileNewestPage/unique",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot",
+      "holder": "reconcileNewestPage/unique",
       "rule": "reader-summary",
-      "tokens": "f571a5c1ef01fb20a8690990ea9cb82de0e367cfa28124e88c37442c2e746199",
+      "tokens": "e3cf0afc4ad9c2f89e849ca6231579a0442da3a9bc0e620112366612b155777e",
       "gate": [
-        "exit:then:47dbc1a74542b2b05cfd0fe2a774d321566af4a8ce53a99809a340d7314b50df",
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55",
-        "else:618a29be6fdcf4a03f921706bd7e0b947659dbd12bcaba323f2e052d7b46116a"
+        "exit:then:3e6fdd9b2ab033fe67ac5307e578f3e0e7eb584c8878520fe3cc6c2bdcce4c9a"
       ],
       "origin": [
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
+        "34c80961bce74dfe2399425d651a7ead0fb60d8f9fcf813d326c7e5c4f418958"
       ],
-      "fingerprint": "4f1efbcb010d500ba706c5bd581e99a0a2b021e52ece3f2759f96b0bf08a4213",
+      "fingerprint": "e59ee5751692a62a2427481d6cf3e99d09629156149b8eecf53ae0efa6c80414",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot/newerHeld",
-      "rule": "consume:slice",
-      "tokens": "8bf07caa6bc41f90885dcb4db2e4de6820935dce50c64aeed64bc0f87bf290c8",
-      "gate": [
-        "exit:then:47dbc1a74542b2b05cfd0fe2a774d321566af4a8ce53a99809a340d7314b50df",
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55"
-      ],
-      "origin": [
-        "2a91c8b6b400d6103b6142ca70bf5e975ce1d7943538cde0ae6e58815ddc3d86"
-      ],
-      "fingerprint": "fe9c5fefae945a9cd321d04671eafc528b15761c7f163262c2546eb32f93d540",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot/newerHeld",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:slice carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot/tail",
-      "rule": "consume:find",
-      "tokens": "a9792a1ee6e7310aae4459b3661cd0fd57025679b37962db356d534d534013ba",
-      "gate": [
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55",
-        "else:9b2a9587bd35153d4df4d222ded8b6597048e516f096bd85e1b0ec71df44180b"
-      ],
-      "origin": [
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
-      ],
-      "fingerprint": "1240356b5cf387e99f0d03ec4911143277d97fac3385988434d420cc2f7ed367",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot/tail",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:find carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot/tailIndex",
-      "rule": "consume:findIndex",
-      "tokens": "00a5fb3dbce3c85885671d2c35d374b55e4bc8598c5c7bd082446e7d725e6eb8",
-      "gate": [
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55",
-        "else:f87679fa8854512db926dfcf3ccfbe4f00183c69f65b575b79387829ad038f16"
-      ],
-      "origin": [
-        "2a91c8b6b400d6103b6142ca70bf5e975ce1d7943538cde0ae6e58815ddc3d86"
-      ],
-      "fingerprint": "0aa48a5385b3b5f1d305eb7d257fb458a261fafa42b573ef7a50215a10f4be7c",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot/tailIndex",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:findIndex carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot/unique",
-      "rule": "helper-consumer",
-      "tokens": "d5495633b1c4aae3263b0c570a9ba37c5d1dab908ea160badd6f0b77b2f6f3d4",
-      "gate": [
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55"
-      ],
-      "origin": [
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
-      ],
-      "fingerprint": "6e792a36ecaa238b45320269919f02a0b8de9bc74413684396b0eaf05fdcd7f5",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot/unique",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/transcript/merge.ts",
-      "holder": "reconcileTranscriptSnapshot/unique",
-      "rule": "reader-summary",
-      "tokens": "c79cc332b07b0c504c4200d1c340bcdb3bfba4cbb46fbd0e90dde7af71193eaa",
-      "gate": [
-        "exit:then:be374eca9acf0ce7e497d93db9a87f9d927d882ec9997cef1a44ef9452415f55"
-      ],
-      "origin": [
-        "502ba255ae3105e675767ca4fc2d26bdb9f625dd521afc462daff7779a661ff0"
-      ],
-      "fingerprint": "371f11730c5511cc3ee1f7fff486389385fb7e6fce546ed4115c471417103787",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of reconcileTranscriptSnapshot/unique",
+      "trigger": "Invocation of reconcileNewestPage/unique",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
@@ -16789,103 +16730,24 @@
       "guard": "cost.test.ts compares window ranks with the existing sheet; task-cost-view.test.ts traps all-time model reads and verifies pool visibility before ranking."
     },
     {
-      "file": "packages/client-core/src/values/cursor-order.ts",
-      "holder": "cursorInsertionIndex",
+      "file": "packages/client-core/src/transcript/merge.ts",
+      "holder": "seqInsertionIndex",
       "rule": "loop",
-      "tokens": "63f89e26a9279b5f14450f714338a8b541e00901c265dcc185617afe9be77bc0",
+      "tokens": "4f6fe37bca3bffe8d5d34f91974909f08fc235834e2285073fcc2aa631319596",
       "gate": [
-        "exit:then:48688919829472e1b9e0ea7b3bb302821ef60a7d46a3f5c473e130f5646e4a7c"
+        "exit:then:dfb723ba237b52d4f15ab3b82e077a0aa2a3f59057ee21007fd3fc1bd37719f8"
       ],
       "origin": [
-        "4ecfdbce0a20c4d2b8b2eaea33720f2ce99d9740e1ae6227af46b00206265a46"
+        "1af2b5c831fb779fc8a6d71cfdf3400a02cf5557fde4eb8fb8e347ddb20946a1"
       ],
-      "fingerprint": "791608aa4f76ad615aecb3e8d6d76efca95978d135f626a156e2641077e016c3",
+      "fingerprint": "627251187bb02aa873fbe6cf87d51b1681197c60c5ae09150d6d874c3f49e735",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of cursorInsertionIndex",
+      "trigger": "Invocation of seqInsertionIndex",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "loop carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/cursor-order.ts",
-      "holder": "cursorInsertionIndex/other",
-      "rule": "helper-consumer",
-      "tokens": "0714cb43b495410563e6fd9dd7b7f942797471454da663ac5711b092640be7ec",
-      "gate": [
-        "exit:then:48688919829472e1b9e0ea7b3bb302821ef60a7d46a3f5c473e130f5646e4a7c",
-        "loop:0116553880cd273cff14407be8a201815b6fca7190084aafb293f8d5bd6d5bb5"
-      ],
-      "origin": [
-        "4ecfdbce0a20c4d2b8b2eaea33720f2ce99d9740e1ae6227af46b00206265a46"
-      ],
-      "fingerprint": "d38894419f9faef8c9461868196f3cc74b14b04d2c4f472155f44df6c1f3f754",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of cursorInsertionIndex/other",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/cursor-order.ts",
-      "holder": "decodeCursorPosition/json",
-      "rule": "helper-consumer",
-      "tokens": "ffee997a9b1f1403a608e08bfbe1abf637a5e3c9a0db5b1c8692e49225f1d92c",
-      "gate": [
-        "exit:then:3cbe30c61a506bba08b02e351a61f08bce799636f9f42732fb7df28da36e0240"
-      ],
-      "origin": [
-        "4ecfdbce0a20c4d2b8b2eaea33720f2ce99d9740e1ae6227af46b00206265a46"
-      ],
-      "fingerprint": "2814e1c47b417f3f7749832f23298c411b55710b2e6b8b7f7e349c58a35610d3",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of decodeCursorPosition/json",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/cursor-order.ts",
-      "holder": "insertInCursorOrder/at",
-      "rule": "helper-consumer",
-      "tokens": "9320ac8e980cde3954b38a490212c50771d03491806b987a197dc79294d4ad98",
-      "gate": [],
-      "origin": [
-        "316a85133df3ce3269597e627a7996fe09a58ee78680035f78bec9b66fda22f9"
-      ],
-      "fingerprint": "eead9f24c85ba226101b88354bcf046385fd75a9d3ab4c38895cf25b3b83224f",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of insertInCursorOrder/at",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-core/src/values/cursor-order.ts",
-      "holder": "decodeCursorPosition/json",
-      "rule": "helper-consumer",
-      "tokens": "ffee997a9b1f1403a608e08bfbe1abf637a5e3c9a0db5b1c8692e49225f1d92c",
-      "gate": [
-        "exit:then:3cbe30c61a506bba08b02e351a61f08bce799636f9f42732fb7df28da36e0240"
-      ],
-      "origin": [
-        "747057d166ba4c62967667709bda750ee2cb6553f51bd9427c7ec545495fb916"
-      ],
-      "fingerprint": "0588a9ed61622d4f0fbd6aa6fa4e85bdd2a964475d96d36481d7abc29b40f5b0",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-5801",
-      "trigger": "Reopening a chat that was painted from the device.",
-      "bound": "The reopen delta page only: at most initialLimit (200) items, once per reopen, plus two cursor decodes.",
-      "reason": "Checks that the server's \"after\" page continues the stored run before merging it; anything else falls back to the newest-window read.",
-      "guard": "transcript-log.stored.test.ts: the delta is merged when it continues the stored run and falls back when the reader lost the anchor."
     },
     {
       "file": "packages/client-core/src/values/dock-panel.ts",
@@ -35640,7 +35502,7 @@
       "file": "apps/web/src/features/chat/ChatView.tsx",
       "holder": "ChatView/conversation",
       "rule": "reader-summary",
-      "tokens": "5f64adef022a23e5d5fae2d7d94825269c14760f95a85c2f9be7aa01dacaf26f",
+      "tokens": "51ea68e2d34744aa388bb1d704845e23fe85824330dda8191be282ee3da74974",
       "gate": [],
       "origin": [
         "08af3cf92c18b1c02f1ea5f40f9938e2e985821524bf83fa8ea136ee698231ca",
@@ -35656,11 +35518,11 @@
         "b4467a88b7ea9a1f281eae5d6741160ff66173676b5bec163d7fa7cc324314e3",
         "f72deb4bd8f36aeaebc1ecc041bfa3f0fa131b4d65e7892db8e393796a528eec"
       ],
-      "fingerprint": "6fe91435933658d56214b2bb5d82aa0c41493f2ca0b721bd9176e8cefcf79752",
+      "fingerprint": "40850b173ed51d352077e40902b8b96ba58c64b17d494ebbb92a1bb96050227b",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of ChatView/chat",
+      "trigger": "Invocation of ChatView/conversation",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: 19d2f544ef62ed90bb4cf8fc6ac38d7dbaae72e22d2958a569ca426bd3419966. POD-6069: First acquisition uses the shared startup read; the imported hook body changed, with the same collection origins, gates and multiplicity. Predecessor: e366b9da4c906258720a0980fb02b686abca73f7a78a75c190d6f192e9029327. POD-2257: The imported conversation factory now seeds native first prompts for record handoff; acquisition, collection origins, gates and multiplicity are unchanged. Predecessor: 9dc3d72eadc6d5f4bc4aa27a0f56a69bdaf9b50318a2af25221174410cd1901c. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 091512487a789ec6fee45a500c4ac9f39195912fcc78144ba7acc6bdbc5b177d. POD-6682 moved the command or transport home; its collection strategy is unchanged. Removal updates source evidence only; predecessor f7185b374d0af0800b8b725188c258f6750ad4b4df769a900ff3b4113fffabf2. Predecessor: 979ca0cc452f88fa271a4c94f4ec4ce8d97c10c32c64ad35816946c292733e9b. POD-8253 removes the internal headless session path; this retained scan keeps its collection demand and classification.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
@@ -35669,12 +35531,12 @@
       "file": "apps/web/src/features/chat/ChatView.tsx",
       "holder": "ConversationChatView/ConversationChatView/chat",
       "rule": "reader-summary",
-      "tokens": "44d609cb017de97ceb3efee465dc674b541108e0b12ee4e2e6bc98386de546e8",
+      "tokens": "a267f2d7a2e840d4b61b56abb164a511c6bad4727709c1de75b91d719ede9aa0",
       "gate": [],
       "origin": [
         "44118f193af3e5c903b1faaf2c4b518e087eb8281e12e9360f6ee2c7b8e3f93b"
       ],
-      "fingerprint": "5e208bcb5c0369632ff1ce614229b137e086d16b1d9af4f9b8f6cc02481bbda3",
+      "fingerprint": "50913a7e44ce6d6108c989a7958bac9a2fc3c22143a247235996edbe6654e3cf",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -35803,12 +35665,12 @@
       "rule": "reader-summary",
       "tokens": "73ef294c6129cac466f29d0b83fe0f8f577a66cc1f1ed432e11b5df65511ac7f",
       "gate": [
-        "??:d3b4c5258126cf6f8c1726863323297f99455e09815415a2f82f4b10861cbdbd"
+        "??:d80c081dc4d70b8a85a3c6f6335e12ffddb1fc21fd6bc982ef124d9b4f067c60"
       ],
       "origin": [
         "571d643e56951ba67e1dccf71daf6c377a3fd78430a5ab217513636e377b9891"
       ],
-      "fingerprint": "d0dc69ceb50a349bb645bfc22bd11ec1b84356d07381a5bf223b8a023f180086",
+      "fingerprint": "4e153188439e1b9a3bc52891bbca002573048c3734cac06da5147627c35c6ba2",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5872",
@@ -35821,12 +35683,12 @@
       "file": "apps/web/src/features/chat/use-conversation.ts",
       "holder": "createWebConversation/sends/records/subscribe/callback/reaction:callback",
       "rule": "consume:map",
-      "tokens": "dbacde1217a38c029e5e5c4e22d4f2c249c49314f348eafb5c94c456e8b04a03",
+      "tokens": "7a15648e19b83a5a96f252ad0e816a69a43498ce416944fdd7cb15f01dce61f0",
       "gate": [],
       "origin": [
         "237716a431f264a10102d3c70e82cd783ef11ce2f82526bcb0e1e9d521a0972f"
       ],
-      "fingerprint": "939c399c63e4b0fd155b79f1426d1d5be95666823df22986895df763b76b79da",
+      "fingerprint": "c87e8cbd55d5b9874c0076e73f3078dcd4182a2556622521e7f6cc8c9faa4f35",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5872",
@@ -35857,12 +35719,12 @@
       "file": "apps/web/src/features/chat/use-conversation.ts",
       "holder": "useConversation/conversation/useOwnedConversation:callback",
       "rule": "reader-summary",
-      "tokens": "04f2f800032d404cb0d9a5d0f2507032274a009022a66b316712b567e9bc8e2d",
+      "tokens": "dce6899daa342873da34f6728acbf5d57c73f1793c94310ce2b2169ee8e98db8",
       "gate": [],
       "origin": [
         "b279be7dc67d756b5fbf2245dde03c772c01716513259bdacfbb0774291eb296"
       ],
-      "fingerprint": "4be963ace7a537c2e6987ce84763c72f712b709a4a61e2fa59222caded8d40e0",
+      "fingerprint": "ae63ab2df231c25e361ab2675c74ba29c612d5e114958d31f5ee9a552dc13768",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -36177,7 +36039,7 @@
       "file": "apps/mobile/src/components/SessionConversation.tsx",
       "holder": "SessionConversation/view",
       "rule": "reader-summary",
-      "tokens": "635b301253c2a01e04def4f507d2383ece3ce2feb12f5396c62584caca88aeeb",
+      "tokens": "17f6b4c40aa4cfab475fd194112be55fcc459018abc53b7faa96bf96f133dde3",
       "gate": [],
       "origin": [
         "01bc046016bbf377e496d465d36912b2c2924960776bceb066e614ab61d89d66",
@@ -36192,7 +36054,7 @@
         "ed798476af292488bc9fd30f60f85ef0d4dcbbe684e34615c39abe7718e65e56",
         "f83b9e24b8214e18c8e730dcc5462fa189afecadbb46197db8f288a8389b301f"
       ],
-      "fingerprint": "17f34d0ffb2d00b2febf4c5c8cf7dde2e540d526a7cbb96bb46f12b3b851faca",
+      "fingerprint": "1252a35303fac713185874a211453f9dc2827c60e8c342b213b78b413d306aff",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2392",
@@ -40460,7 +40322,7 @@
       "file": "apps/mobile/src/components/task-detail/TaskOfferSummary.tsx",
       "holder": "SessionSummary/SessionSummary/conversation",
       "rule": "reader-summary",
-      "tokens": "24e316887f2dc404aea9426feaa56a3d96ea8d6f38991815c39d78b9f376b1eb",
+      "tokens": "75106925176c97dc1617837af8974239c532f1d42fa6f6ed58e6e05565722cd7",
       "gate": [],
       "origin": [
         "01bc046016bbf377e496d465d36912b2c2924960776bceb066e614ab61d89d66",
@@ -40475,7 +40337,7 @@
         "ed798476af292488bc9fd30f60f85ef0d4dcbbe684e34615c39abe7718e65e56",
         "f83b9e24b8214e18c8e730dcc5462fa189afecadbb46197db8f288a8389b301f"
       ],
-      "fingerprint": "a0fae29e326373a99a9ec3c72772df2e8d8e45f4bc7da4d70d4685663f4d6283",
+      "fingerprint": "025e66a66f58645a89ef90f96888a0ea7e346e2de5a679ec849c16133f1d2bf6",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-2392",
@@ -42828,6 +42690,333 @@
       "bound": "One newest buffered diagnostic record: at most 2048 code units each for message and error message, 4096 for stack, 256 for source/reason, and three named serialized-error fields. No model or pool collection is traversed.",
       "reason": "Preserve the newest crash and its first stack frames under the browser keepalive byte limit. These are bounded strings and a fixed error shape, not issue/session/message history.",
       "guard": "apps/mobile/src/lib/logging.test.ts: Unicode unload regression proves the newest crash and stack survive, older records are counted as dropped, and the request fits keepalive. The exact fingerprint guards each literal bound."
+    },
+    {
+      "file": "packages/client-core/src/conversation/transcript-log.ts",
+      "holder": "firstAnchor",
+      "rule": "loop:for-of",
+      "tokens": "6ff684f302bfcee9ea750d068203bd6a46fb6c8efeb00ef5cefb2d6206cf1c5c",
+      "gate": [],
+      "origin": [
+        "89fbc24c89fa42ef58e6421376d7eb59dc849c49f5825c4f6ce435018b72b1b5"
+      ],
+      "fingerprint": "e9c4ef08a4c7f1f4dd8e082e33ee160610a1a6acf6a4ab6ace7d5aaeb94dd06d",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9057",
+      "trigger": "Applying a stored page, older page or page head to an addressed conversation.",
+      "bound": "One pass over the supplied page or window items until the first item carrying a seq or cursor; stops at that first anchor and reads no catalogue.",
+      "reason": "Returns the page anchor of the first item that has one (the server seq or saved cursor); local per-page work introduced with live-follow page anchors.",
+      "guard": "conversation/transcript-log.test.ts, transcript-log.stored.test.ts and transcript-log.facts.test.ts cover paging, saved-page seeding and anchors."
+    },
+    {
+      "file": "packages/client-core/src/conversation/transcript-log.ts",
+      "holder": "TranscriptLog/boundFollowingWindow/head",
+      "rule": "reader-summary",
+      "tokens": "b37c689a74406d8e06ff43c467dcc6012c00a430686c217cec393e5488536baa",
+      "gate": [
+        "exit:then:60cae70ef337faed67a87cc58e877f0bbcd1944c97f613dd68a9cabe3ce6fffd",
+        "exit:then:d59720cbd2484aec41113428fb4d2bd12de587a465329f96676ab9784a148aaf",
+        "then:4f587f78f2b3fe953d97c09b657f5cdbe9653303788edde8125a01783074a91a"
+      ],
+      "origin": [
+        "5faf488eafb9a7d64cb052b86063c5ddc4aaf4e8ddb687600820b7dadd5b8c47"
+      ],
+      "fingerprint": "d5013b0883d91f64394e87b92719af809111a3215edc38b4b925994c76e64d4e",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9057",
+      "trigger": "Applying an authority page, reset, older page or followed items when a following window exceeds its limit.",
+      "bound": "Constant work: reads tail[0] of the already trimmed window once to derive its page anchor; does not scan the retained window.",
+      "reason": "Computes the page head from the first retained item (server seq or saved cursor) after trimming; local work on the bounded following window.",
+      "guard": "conversation/transcript-log.test.ts and transcript-log.incremental.test.ts preserve paging, trim and anchor behavior."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages",
+      "rule": "loop:for-of",
+      "tokens": "8d5e9bd1a1a9fa8b2409c8a218729fc7c0106779af6a5aff5b0f9f20b2809165",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "16ddf89671f91bdc7970f1cc13e7066d5b2ba77c569defdb67107da2375e356e",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages",
+      "rule": "loop:for-of",
+      "tokens": "81ea1c847ff0ca49b0a6bfe892e22165022a17b016ff9de1053a3257d799b546",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "2136c80511741366b42cca0f2c7303395ea58c95f6d00602c330bbf4962611b4",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages",
+      "rule": "reader-summary",
+      "tokens": "eac489ad19a2a81e848393c444c7abc975fb0ae2767799eac140b092dfe3db2f",
+      "gate": [
+        "then:0da36fa62866c6343bc8ac75103411ad59e39f75aeb7703191005391ebe272a5"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "5e14c334e7993f592303791593bab455203e42dea4b68c87f4481a577922a6fc",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages",
+      "rule": "consume:some",
+      "tokens": "10943fa52b4edd0bfeaebea6dc423fe6b5f998c98f17eaa9056b8b26af4314bf",
+      "gate": [
+        "then:0da36fa62866c6343bc8ac75103411ad59e39f75aeb7703191005391ebe272a5",
+        "&&:174d909e31c8e6015c73848c74f9235d993f9b38ef30a9fe9d0760229ee1618a"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "829c331c7f40c2fd33a5dc59e7aeef9512c3596a1de64b524db087cd57062c84",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages",
+      "rule": "reader-summary",
+      "tokens": "8a8cd790fdfddbb74523a3a580aff69c43107ffdc39552dd12821cfc843c71bd",
+      "gate": [
+        "then:0da36fa62866c6343bc8ac75103411ad59e39f75aeb7703191005391ebe272a5"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "bb980fc7101e0511f0b8183646a2c4dcb7ea1333a42bd3877191dbfae660c78a",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/attachment",
+      "rule": "helper-consumer",
+      "tokens": "fd87b19923faca7cf7d4550aa52b03e0ae9ba107c1687fbc39ba015ba8684fa0",
+      "gate": [
+        "then:865e5b7c327d4e7b4f910d9932449948c275b6253cd436baeb9dae7b572fca85"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "2686ab5a1dc525d005f7836bd95355d27bd65cb4c369aaf90ac742c0cfb07c6d",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/attachment",
+      "rule": "reader-summary",
+      "tokens": "067f3c63ee395f9fdd059d816752d51b906fea132fbf94ff91c8c06fba490e41",
+      "gate": [
+        "then:865e5b7c327d4e7b4f910d9932449948c275b6253cd436baeb9dae7b572fca85"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "5eb193d1828fe60f175dbf7b9b15e0ca8c26977653cc5baeb144ac1269aee2ce",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/attachment",
+      "rule": "reader-summary",
+      "tokens": "01ea2c543ad035697ab25e9af09f45c2a37acf73972060a21cf4ed88fce67e01",
+      "gate": [
+        "then:865e5b7c327d4e7b4f910d9932449948c275b6253cd436baeb9dae7b572fca85"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "ddf4eba0a4645bc40796c7fbbc3bc5544b5933c74870126930322f2ec6946e66",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/attachment/callback/at",
+      "rule": "consume:findIndex",
+      "tokens": "b3eebd372e1e15fb6550ded7469dd68c61380fb75b449849673788393497e5b7",
+      "gate": [
+        "else:865e5b7c327d4e7b4f910d9932449948c275b6253cd436baeb9dae7b572fca85"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "1f0532e88646c6383f047e028c9f63d138bb892801dcd317ff626486e260348c",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/attachments",
+      "rule": "spread",
+      "tokens": "6705aebe4f5c0121f9fd7411b42eac1a06eae9481f07b319ae67e03d03ed6f83",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "d096130b708120d9e32d4233bc2cd50d3c19a6bb70ee86509ca2e8cac6713e8a",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/path",
+      "rule": "reader-summary",
+      "tokens": "b6945575dcbaacfcb95094dee72f7aa2d2fc68c247120401107a06075c0cf16c",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "44c56cb56abfaa6a32885bdba8969fe29c6efef4549d39d9c1f8bb09d8e05a90",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/paths",
+      "rule": "spread",
+      "tokens": "836a3ae1f82d3dcd92665a6ffc8a75047a70e4c8a787c570f41a2f8c2b117a37",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "61fb2e62f87780fee2006add770be435563a06def07a0f8b752e3ecc48bb6351",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/rest",
+      "rule": "consume:filter",
+      "tokens": "f224dadec15d780947320904571b67691773c84b9b088eaea93e2ee31a58d06e",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "151fe1427bb735de39cccb18b6fc242f839d64f6e6af7300e4f5ae45dc74741c",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/takeAttachment/callback/at",
+      "rule": "consume:findIndex",
+      "tokens": "66757745893475cc2bdc1c31b9e3aa8331f9e8ba89e033ae6ff4485e7cc0f3f0",
+      "gate": [
+        "exit:then:f4756c0bf34c8698bca3afa864457a5271cd9b7f452affc1a8c9f60579a6c064"
+      ],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "5a01019db4158256a4b6f0647fe2b8d863af3add33a871d0983f65a540224c3c",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
+    },
+    {
+      "file": "packages/client-core/src/values/chat-images.ts",
+      "holder": "planItemImages/takePath/callback/at",
+      "rule": "consume:findIndex",
+      "tokens": "6d8e166c73c2e85dda303a89162dbadcaf04ec5390a48770f410fd7e042f4916",
+      "gate": [],
+      "origin": [
+        "634bc24b5c2fb496b960a9f0f6d99aa13e7e7a1407ade2b07e2db733df1566ec"
+      ],
+      "fingerprint": "fcbebf0d0c934ce2313cce7aa1c94119a3aa82c66112e4df840a72aceb350ffb",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9064",
+      "trigger": "Planning one conversation item's images and files for display.",
+      "bound": "Only the addressed item's own tags, paths and attachments, already held with the row; each list is bounded by that item's content and no conversation, session or catalogue collection is read.",
+      "reason": "planItemImages dedupes one item's stored images by hash/path and pairs inline images with that item's paths and attachments so each picture shows once; it is local per-row work, not a screen or catalogue reader.",
+      "guard": "chat-images.test.ts preserves once-only images, inline pairing, unavailable notices and untouched files and paths."
     }
   ]
 }
