@@ -28,6 +28,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { userCommandPrincipal } from './command-principal'
+import { liveDial } from './test-support/live-dial'
 import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
 import {
   MEMBERS,
@@ -272,7 +273,7 @@ describe('workflow views keep sessions private, including from admins', () => {
 it('filters machine.processes for a real admin socket using production session visibility', async () => {
   const { cookie } = await f.as('alice')
   const ws = new WebSocket(
-    `${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+    liveDial(`${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),
     {
       headers: { cookie },
     },

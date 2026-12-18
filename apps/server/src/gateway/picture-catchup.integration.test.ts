@@ -48,6 +48,7 @@ import { startServer } from '../server'
 import { loginTestClient } from '../test-support/client-auth'
 import { followed } from '../test-support/followed-fields'
 import { attachHostDaemon } from '../test-support/host-daemon'
+import { liveDial } from '../test-support/live-dial'
 import { IN_PROCESS_DAEMON_LINK } from './daemon-link-kind'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR
@@ -68,7 +69,7 @@ async function connectViewer(
   cookieHeader: string,
   sessionId: SessionId,
 ): Promise<Viewer> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/client?cap=sync.http.v1`, {
+  const ws = new WebSocket(liveDial(`ws://127.0.0.1:${port}/client?cap=sync.http.v1`), {
     headers: { Cookie: cookieHeader },
   })
   const payloads: string[] = []

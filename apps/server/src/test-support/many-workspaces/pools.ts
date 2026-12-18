@@ -51,6 +51,7 @@ import { DEFAULT_WORKER_STOP_GRACE_MS } from '../../stop-grace'
 import type { WakeUpSignal } from '../../store/workspace-wake-up'
 import { WORKSPACE_ID_HEADER } from '../../workspace-edge'
 import { fixtureInventory } from '../daemon-inventory'
+import { liveDial } from '../live-dial'
 import { connectPgTest, type PgTestClient } from '../pg-test-database'
 import type { HarnessProcess } from './cluster'
 import { CALLER_HEADER, callerAddressOf, type WorkspaceDriver } from './driver'
@@ -487,7 +488,7 @@ export class LedgerFeed {
   async connect(timeoutMs = 20_000): Promise<void> {
     const before = this.resumes.length
     const socket = new WebSocket(
-      `${this.deps.routerUrl().replace(/^http/, 'ws')}/feed?cap=${CAP_SYNC_HTTP_V1}`,
+      liveDial(`${this.deps.routerUrl().replace(/^http/, 'ws')}/feed?cap=${CAP_SYNC_HTTP_V1}`),
       {
         headers: {
           [WORKSPACE_ID_HEADER]: this.deps.workspace.id,

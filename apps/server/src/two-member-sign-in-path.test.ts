@@ -18,6 +18,7 @@ import {
 } from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { liveDial } from './test-support/live-dial'
 import { SYNC_WIRE_HEADERS } from './test-support/sync-wire-header'
 import {
   MEMBERS,
@@ -56,7 +57,7 @@ const openSocket = async (
 ): Promise<{ outcome: 'open' | number; ws?: WebSocket; closed: () => boolean }> => {
   const url = `ws://127.0.0.1:${f.handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1${query}`
   return await new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers })
+    const ws = new WebSocket(liveDial(url), { headers })
     let closed = false
     ws.on('close', () => {
       closed = true

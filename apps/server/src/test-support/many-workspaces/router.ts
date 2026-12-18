@@ -51,6 +51,7 @@ import {
   serveNative,
 } from '../../gateway/native-socket'
 import { WORKSPACE_HEADER, WORKSPACE_ID_HEADER, WORKSPACE_QUERY } from '../../workspace-edge'
+import { liveDial } from '../live-dial'
 
 const LIVE_PATHS = ['/daemon', '/machine', '/client']
 const isLivePath = (path: string) =>
@@ -514,7 +515,10 @@ export class TestRouter {
         forwarded[name] = value
       }
     }
-    const upstream = new WebSocket(upstreamUrl, { headers: forwarded, perMessageDeflate: false })
+    const upstream = new WebSocket(liveDial(upstreamUrl), {
+      headers: forwarded,
+      perMessageDeflate: false,
+    })
     const pending: SocketData['pending'] = []
     const data: SocketData = {
       upstream,

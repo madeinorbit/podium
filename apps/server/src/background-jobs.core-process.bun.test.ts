@@ -42,6 +42,7 @@ import {
 } from './test-support/core-test-job-kinds'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -142,7 +143,7 @@ test.each([
 
 /** A device: one `/feed` socket on a Sync process and the rows it received. */
 async function openDevice(route: CoreTestRoute) {
-  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.feedSocketUrl), { headers: route.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
@@ -1026,7 +1027,7 @@ test.each([
 /** A real daemon report enters whichever serving process owns the machine socket. */
 async function openAttentionDevice(route: CoreTestRoute) {
   // Presence is on the request socket. Saved data has its separate Sync socket.
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')

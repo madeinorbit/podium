@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import WebSocket from 'ws'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { liveDial } from '../test-support/live-dial'
 import { seedSessionRow } from '../test-support/session-row-seed'
 import { SYNC_WIRE_HEADERS, withSyncWire } from '../test-support/sync-wire-header'
 
@@ -536,7 +537,7 @@ it(
         websocket: { message() {} },
       })
       const origin = `http://127.0.0.1:${server.port}`
-      socket = new WebSocket(`${origin.replace('http:', 'ws:')}/ping`)
+      socket = new WebSocket(liveDial(`${origin.replace('http:', 'ws:')}/ping`))
       await new Promise<void>((resolve, reject) => {
         socket!.once('open', resolve)
         socket!.once('error', reject)

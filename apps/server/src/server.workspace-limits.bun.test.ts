@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import WebSocket from 'ws'
+import { liveDial } from './test-support/live-dial'
 import type { HoldReason, Hosted, HostRefusal, WorkspaceHost } from './workspace-host'
 
 const { startServer } = await import('./server')
@@ -398,7 +399,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       headers: Record<string, string>,
     ): Promise<{ rejected: string | undefined; code: number }> {
       return await withData(asWorkspaceId(headers['Podium-Workspace-Id'] as string), async () => {
-        const socket = new WebSocket(`ws://127.0.0.1:${server.port}/daemon`, { headers })
+        const socket = new WebSocket(liveDial(`ws://127.0.0.1:${server.port}/daemon`), { headers })
         let rejected: string | undefined
         socket.on('message', (raw) => {
           const frame = JSON.parse(raw.toString()) as { type?: string; reason?: string }

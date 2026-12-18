@@ -60,6 +60,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import type { AppRouter } from '../router'
 import { loginTestClient } from '../test-support/client-auth'
+import { liveDial } from '../test-support/live-dial'
 import { startSyncWorkerTestServer } from '../test-support/sync-worker-server'
 
 const CLIENT_PASSWORD = 'wire-window-client-password'
@@ -133,7 +134,7 @@ describe('the wire window, over real sockets', () => {
    */
   async function connect(hello: Record<string, unknown>, path: '/feed' | '/client' = '/feed') {
     const frames: ServerMessage[] = []
-    const ws = new WebSocket(`ws://127.0.0.1:${handle.port}${path}?cap=sync.http.v1`, {
+    const ws = new WebSocket(liveDial(`ws://127.0.0.1:${handle.port}${path}?cap=sync.http.v1`), {
       headers: { ...TRPC_REQUEST_HEADERS, Cookie: cookieHeader },
     })
     ws.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))

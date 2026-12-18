@@ -24,6 +24,7 @@ import {
   serveNative,
   type WsHandle,
 } from './live/gateway/ws-server'
+import { liveDial } from './test-support/live-dial'
 import { HostRefusal } from './workspace-host'
 
 const WORKSPACE = asWorkspaceId('ws_suspended_link')
@@ -103,7 +104,7 @@ const hello = (credential: unknown) => ({
 
 /** A socket, the frames it got, and how it ended. */
 function dial(url: string) {
-  const ws = new WebSocket(url)
+  const ws = new WebSocket(liveDial(url))
   const frames: Record<string, unknown>[] = []
   const waiting: (() => void)[] = []
   ws.on('message', (raw) => {

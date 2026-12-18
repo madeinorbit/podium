@@ -41,6 +41,7 @@ import {
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { ON_DEMAND_WORKSPACES_ENV } from './test-support/core-test-on-demand'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { liveDial } from './test-support/live-dial'
 import { reportInventoryOverSocket } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
@@ -509,7 +510,7 @@ async function upgradeAnswer(
   url: string,
   headers: Readonly<Record<string, string>>,
 ): Promise<{ status: number; body: string } | 'open'> {
-  const socket = new WebSocket(url, { headers: { ...headers } })
+  const socket = new WebSocket(liveDial(url), { headers: { ...headers } })
   return await new Promise((resolve) => {
     socket.on('unexpected-response', (_request, response) => {
       let body = ''

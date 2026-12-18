@@ -59,6 +59,7 @@ import { TerminalInputQueue } from '../../../../../packages/client-core/src/sock
 import type { AppRouter } from '../../router'
 import { WORKSPACE_ID_HEADER, WORKSPACE_QUERY } from '../../workspace-edge'
 import { fixtureInventory } from '../daemon-inventory'
+import { liveDial } from '../live-dial'
 import { inventoryValueItems } from '../machine-reports'
 import { SYNC_WIRE_HEADERS } from '../sync-wire-header'
 import { markersIn, type ProvisionedWorkspace } from './provision'
@@ -278,7 +279,7 @@ export class FakeDaemon {
   private async dial(options: DialerDeps): Promise<{ socket: WebSocket; rest: string[] }> {
     const dialer = createHandshakeDialer({ ...options, peerRole: 'machine' })
     const hello = dialer.hello()
-    const socket = new WebSocket(wsUrl(this.routerUrl(), '/daemon'), {
+    const socket = new WebSocket(liveDial(wsUrl(this.routerUrl(), '/daemon')), {
       headers: {
         [WORKSPACE_ID_HEADER]: this.workspace.id,
         [CALLER_HEADER]: this.caller,
@@ -935,7 +936,7 @@ export class FakeClient {
 
   private async openOnce(path: string, log: FrameLog<Frame>, caps: string[]): Promise<WebSocket> {
     const base = path === '/feed' && this.feedUrl ? this.feedUrl() : this.routerUrl()
-    const socket = new WebSocket(wsUrl(base, `${path}?cap=${CAP_SYNC_HTTP_V1}`), {
+    const socket = new WebSocket(liveDial(wsUrl(base, `${path}?cap=${CAP_SYNC_HTTP_V1}`)), {
       headers: this.headers(),
       perMessageDeflate: false,
     })

@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ConnectionFacts } from '@podium/identity'
 import { afterEach, describe, expect, it } from 'vitest'
+import { liveDial } from '../test-support/live-dial'
 import {
   CHILD_PIPE_FORWARDED_HEADERS,
   type ChildPipe,
@@ -193,7 +194,7 @@ function openClient(
   main: Main,
   headers: Record<string, string> = {},
 ): Promise<{ socket: WebSocket; frames: (string | ArrayBuffer)[] }> {
-  const socket = new WebSocket(`ws://127.0.0.1:${main.port}/feed?v=9&cap=sync.http.v1`, {
+  const socket = new WebSocket(liveDial(`ws://127.0.0.1:${main.port}/feed?v=9&cap=sync.http.v1`), {
     headers: { cookie: 'session=a', origin: 'http://127.0.0.1', ...headers },
   } as never)
   socket.binaryType = 'arraybuffer'

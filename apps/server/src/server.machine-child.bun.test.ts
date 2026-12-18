@@ -55,6 +55,7 @@ import { readOrCreateDevArtifactToken } from './modules/updates/signing-key'
 import { type ServerHandle, startServer } from './server'
 import { DATABASE_URL_ENV, storeLocation } from './store'
 import { openFeedClient } from './test-support/core-test-cluster'
+import { liveDial } from './test-support/live-dial'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 
 async function until(what: string, check: () => boolean | Promise<boolean>): Promise<void> {
@@ -80,7 +81,7 @@ async function upgradeAnswer(
   url: string,
   headers: Readonly<Record<string, string>>,
 ): Promise<{ status: number } | 'open'> {
-  const socket = new WebSocket(url, { headers: { ...headers } })
+  const socket = new WebSocket(liveDial(url), { headers: { ...headers } })
   return await new Promise((resolve) => {
     socket.on('unexpected-response', (_request, response) => {
       response.resume()
@@ -237,7 +238,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         credential: { kind: 'machineToken', token, machineHint: machineId },
         claims: { machineId, hostname: 'joiner.example.test' },
       })
-      const socket = new WebSocket(`ws://127.0.0.1:${server.port}/daemon`)
+      const socket = new WebSocket(liveDial(`ws://127.0.0.1:${server.port}/daemon`))
       try {
         await new Promise<void>((resolve, reject) => {
           const timer = setTimeout(() => reject(new Error('daemon handshake timed out')), 15_000)
@@ -555,7 +556,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
         caps: ['update.delivery.feed'],
         build: { appVersion: '0.1.0', installKind: 'installed' },
       })
-      const socket = new WebSocket(`ws://127.0.0.1:${server.port}/daemon`)
+      const socket = new WebSocket(liveDial(`ws://127.0.0.1:${server.port}/daemon`))
       consumer = socket
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('consumer handshake timed out')), 15_000)

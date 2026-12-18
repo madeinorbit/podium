@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import WebSocket, { WebSocketServer } from 'ws'
+import { liveDial } from './test-support/live-dial'
 import { TestRouter } from './test-support/many-workspaces/router'
 
 test.each([
@@ -38,7 +39,9 @@ test.each([
     router.listen()
     router.pin('ws', 'first')
     const dial = async () => {
-      const socket = new WebSocket(`${router.url.replace('http:', 'ws:')}/daemon?workspace=ws`)
+      const socket = new WebSocket(
+        liveDial(`${router.url.replace('http:', 'ws:')}/daemon?workspace=ws`),
+      )
       const [code, why] = await once(socket, 'close')
       return { code, reason: why.toString() }
     }
@@ -89,7 +92,9 @@ test.each([
     })
     router.listen()
     const dial = async () => {
-      const socket = new WebSocket(`${router.url.replace('http:', 'ws:')}/client?workspace=ws`)
+      const socket = new WebSocket(
+        liveDial(`${router.url.replace('http:', 'ws:')}/client?workspace=ws`),
+      )
       const [code, why] = await once(socket, 'close')
       return { code, reason: why.toString() }
     }

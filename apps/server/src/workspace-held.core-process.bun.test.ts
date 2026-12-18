@@ -51,6 +51,7 @@ import {
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
@@ -268,7 +269,7 @@ async function clientDial(
   cookie: string,
 ): Promise<{ open: WebSocket } | { closed: { code: number; reason: string } }> {
   const route = cluster.routeIn(index, A, cookie)
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   return await new Promise((resolve, reject) => {
     socket.once('close', (code, reason) => resolve({ closed: { code, reason: reason.toString() } }))
     socket.once('error', reject)

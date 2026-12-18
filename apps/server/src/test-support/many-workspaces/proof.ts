@@ -43,6 +43,7 @@ import { CAP_SYNC_HTTP_V1 } from '@podium/protocol'
 import { mintSigningKeyPair } from '@podium/runtime/signing'
 import WebSocket from 'ws'
 import { WORKSPACE_ID_HEADER } from '../../workspace-edge'
+import { liveDial } from '../live-dial'
 import { type AuditRow, DatabaseAudit, liveIntervals, overlaps } from './audit'
 import { Cluster, type HarnessDatabase, type HarnessProcess, startDatabase } from './cluster'
 import { CALLER_HEADER, type CallOutcome, FakeClient, FakeDaemon, WorkspaceDriver } from './driver'
@@ -1465,7 +1466,7 @@ async function scenarioK(rig: Rig): Promise<void> {
       }
       silent.push(entry)
       const socket = new WebSocket(
-        `${rig.router.url.replace(/^http/, 'ws')}/client?cap=${CAP_SYNC_HTTP_V1}`,
+        liveDial(`${rig.router.url.replace(/^http/, 'ws')}/client?cap=${CAP_SYNC_HTTP_V1}`),
         {
           headers: {
             [WORKSPACE_ID_HEADER]: A.workspace.id,

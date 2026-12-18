@@ -33,12 +33,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { MACHINE_PRESENCE_GRACE_MS } from './modules/machines/service'
 import { startServer } from './test-support/enrolled-server'
+import { liveDial } from './test-support/live-dial'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR
 
 /** One real daemon handshake over a real socket; resolves when the link is up. */
 async function connectDaemon(port: number, stateDir: string, token: string): Promise<WebSocket> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/daemon`)
+  const ws = new WebSocket(liveDial(`ws://127.0.0.1:${port}/daemon`))
   const dialer = createHandshakeDialer({
     peerRole: 'machine',
     credential: { kind: 'machineToken', token, machineHint: readOrCreateLocalMachineId(stateDir) },

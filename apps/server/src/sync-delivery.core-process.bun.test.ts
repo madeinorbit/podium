@@ -34,6 +34,7 @@ import {
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
+import { liveDial } from './test-support/live-dial'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -51,7 +52,7 @@ async function openDevice(
   cursor?: FeedCursorField,
   headers: Readonly<Record<string, string>> = route.clientHeaders,
 ) {
-  const socket = new WebSocket(route.feedSocketUrl, { headers })
+  const socket = new WebSocket(liveDial(route.feedSocketUrl), { headers })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
@@ -110,7 +111,7 @@ const helloOf = (cursor?: FeedCursorField) => ({
 
 /** A member's request socket (`/client`): welcomed, and closed when their access ends. */
 async function openRequestSocket(route: CoreTestRoute, headers: Readonly<Record<string, string>>) {
-  const socket = new WebSocket(route.clientSocketUrl, { headers })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')

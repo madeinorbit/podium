@@ -21,6 +21,7 @@ import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gatewa
 import { type ServerHandle, startServer } from './server'
 import { DATABASE_URL_ENV } from './store'
 import { openFeedClient } from './test-support/core-test-cluster'
+import { liveDial } from './test-support/live-dial'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 
 async function until(what: string, check: () => boolean | Promise<boolean>): Promise<void> {
@@ -36,7 +37,7 @@ async function upgradeAnswer(
   url: string,
   headers: Readonly<Record<string, string>>,
 ): Promise<{ status: number; body: string } | 'open'> {
-  const socket = new WebSocket(url, { headers: { ...headers } })
+  const socket = new WebSocket(liveDial(url), { headers: { ...headers } })
   return await new Promise((resolve) => {
     socket.on('unexpected-response', (_request, response) => {
       let body = ''

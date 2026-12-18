@@ -30,6 +30,7 @@ import { WebSocket } from 'ws'
 import { memberCredentials } from './identity/member-credentials'
 import type { AppRouter } from './router'
 import { startServer } from './server'
+import { liveDial } from './test-support/live-dial'
 
 /** The page's origin. Nothing listens there; only the header matters. */
 const APP_ORIGIN = 'https://app.localtest.me'
@@ -67,7 +68,7 @@ describe('a same-site app host talking to an API on another host', () => {
   const socket = (origin: string, withCookie: boolean): Promise<'open' | 'rejected'> =>
     new Promise((resolve) => {
       const ws = new WebSocket(
-        `ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+        liveDial(`ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),
         {
           headers: {
             host: 'api.localtest.me',

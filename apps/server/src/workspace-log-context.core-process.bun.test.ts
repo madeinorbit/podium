@@ -39,6 +39,7 @@ import {
   ON_DEMAND_IDLE_DROP_MS_ENV,
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
+import { liveDial } from './test-support/live-dial'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -117,7 +118,7 @@ async function linkIn(cluster: Cluster, workspaceId: string, reuse?: CoreTestDae
 /** A client app's request socket to `workspaceId` on M, said hello and welcomed. */
 async function clientIn(cluster: Cluster, workspaceId: string, cookie: string) {
   const route = cluster.routeIn(M, workspaceId, cookie)
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   const frames: { type: string }[] = []
   const closed = new Promise<number>((resolve) => socket.once('close', (code) => resolve(code)))
   socket.on('message', (raw, isBinary) => {

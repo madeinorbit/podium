@@ -11,6 +11,7 @@ import {
 import WebSocket from 'ws'
 import { fetchCoreDiagnostics, startCoreTestCluster } from './test-support/core-test-cluster'
 import { ON_DEMAND_WORKSPACES_ENV } from './test-support/core-test-on-demand'
+import { liveDial } from './test-support/live-dial'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 const A = 'ws_sign_in_a'
@@ -91,7 +92,7 @@ async function apiHasNoRegistry(cluster: Cluster) {
 
 async function client(cluster: Cluster, workspace: string, cookie: string) {
   const route = cluster.routeIn(M, workspace, cookie)
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   const frames: { type: string }[] = []
   let end: { code: number; reason: string } | undefined
   socket.on('message', (raw, binary) => {

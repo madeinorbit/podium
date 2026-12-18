@@ -15,6 +15,7 @@ import {
   SocketHub,
   type WebSocketLike,
 } from '../../../packages/client-core/src/socket-transport/socket-hub'
+import { liveDial } from './test-support/live-dial'
 import { CALLER_HEADER } from './test-support/many-workspaces/driver'
 import { startRig, stopRig } from './test-support/many-workspaces/proof'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
@@ -51,7 +52,7 @@ test('input survives deploy, client-before-daemon reconnect and machine death wi
       const hub = new SocketHub({
         url: `${rig.router.url.replace(/^http/, 'ws')}/client?cap=${CAP_SYNC_HTTP_V1}`,
         makeSocket: (url) => {
-          const socket = new WebSocket(url, {
+          const socket = new WebSocket(liveDial(url), {
             headers: {
               [WORKSPACE_ID_HEADER]: driver.workspace.id,
               cookie: client.cookie,

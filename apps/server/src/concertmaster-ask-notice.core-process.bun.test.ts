@@ -22,6 +22,7 @@ import { concertmasterAskAttention } from './modules/concertmaster/reactions'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
+import { liveDial } from './test-support/live-dial'
 
 const API = 0
 const WORKER = 1
@@ -51,10 +52,12 @@ const HELLO = JSON.stringify({
  * frame it received, in order.
  */
 async function openDevice(serving: CoreTestRoute, feed: CoreTestRoute) {
-  const request = new WebSocket(serving.clientSocketUrl, { headers: serving.clientHeaders })
+  const request = new WebSocket(liveDial(serving.clientSocketUrl), {
+    headers: serving.clientHeaders,
+  })
   await once(request, 'open')
   request.send(HELLO)
-  const socket = new WebSocket(feed.feedSocketUrl, { headers: feed.clientHeaders })
+  const socket = new WebSocket(liveDial(feed.feedSocketUrl), { headers: feed.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')

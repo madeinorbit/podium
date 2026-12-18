@@ -19,6 +19,7 @@ import { localRefreshOf } from './modules/local-refresh'
 import { sha256 } from './modules/machines/enrollment'
 import { SessionAuthz } from './modules/sessions/session-authz'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
+import { liveDial } from './test-support/live-dial'
 import { seedSessionRow } from './test-support/session-row-seed'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
 
@@ -50,7 +51,7 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
   })
   registry.gateway.detachDaemon(machineId)
   const attached = vi.spyOn(registry.gateway, 'attachDaemon')
-  const ws = new WebSocket(`ws://127.0.0.1:${f.handle.port}/daemon`)
+  const ws = new WebSocket(liveDial(`ws://127.0.0.1:${f.handle.port}/daemon`))
   sockets.push(ws)
   const pending = new Map<string, (result: RelayResult) => void>()
   const dialer = createHandshakeDialer({

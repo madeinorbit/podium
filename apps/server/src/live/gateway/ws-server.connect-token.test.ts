@@ -20,6 +20,8 @@ import { bindToRegistry, registryHosts } from '../../test-support/ws-binding'
 import { SessionRegistry } from '../relay'
 import { attachWebSockets, type WsHandle } from './ws-server'
 
+type SocketData = WsHandle['websocket']['data']
+
 const KEYS = { current: 'k'.repeat(48) }
 const MACHINE = asMachineId('token-machine')
 let store: SessionStore | undefined
@@ -80,7 +82,7 @@ async function start(gate: (workspaceId: string) => ConnectGate) {
 }
 
 const required = (now: () => number) => (_workspaceId: string) =>
-  createConnectGate({ keys: KEYS, slot: 'm1', mode: 'required', edition: 'hosted', now })
+  createConnectGate({ keys: KEYS, slot: 'm1', edition: 'hosted', now })
 
 describe('the connect token of a live dial (acceptance 5)', () => {
   const NOW = 1_800_000_000_000
@@ -100,6 +102,7 @@ describe('the connect token of a live dial (acceptance 5)', () => {
     ).token
 
   type Use = 'client' | 'daemon' | 'machine'
+  const USES = ['daemon', 'machine', 'client'] as const
   const other = (use: Use): Use => (use === 'client' ? 'daemon' : 'client')
   it.each([
     ['no token', (_id: string, _use: Use) => ''],
@@ -111,11 +114,13 @@ describe('the connect token of a live dial (acceptance 5)', () => {
     ],
     ['a token for another use', (id: string, use: Use) => `&t=${token(id, { use: other(use) })}`],
     ['a forged token', (id: string, use: Use) => `&t=${token(id, { use }).slice(0, -2)}xx`],
-  ])('refuses a dial with %s before any binding, load or statement', async (_name, query) => {
+  ])('refuses a dial with %s before any binding, load or statement', async (name, query) => {
     const { dial, workspaceId, bind, liveAcquire, dataAcquire, statements, upgrade } = await start(
       required(() => NOW),
     )
-    for (const use of ['daemon', 'machine', 'client'] as const) {
+    // A `/client` socket without a token is told to reload instead (tested below).
+    const uses = name === 'no token' ? (['daemon', 'machine'] as const) : USES
+    for (const use of uses) {
       const response = await dial(`/${use}?workspace=${workspaceId}${query(workspaceId, use)}`)
       expect(response).toBeInstanceOf(Response)
       expect(response?.status).toBe(401)
@@ -135,22 +140,37 @@ describe('the connect token of a live dial (acceptance 5)', () => {
     expect(bind).toHaveBeenCalledTimes(1)
   })
 
-  it('a self-hosted process in `checked` mode lets a dial without a token on, but not a bad one', async () => {
-    const { dial, workspaceId, bind } = await start(() =>
-      createConnectGate({
-        keys: KEYS,
-        slot: 'm1',
-        mode: 'checked',
-        edition: 'hosted',
-        now: () => NOW,
-      }),
+  it('a client app from before the directory is told to reload on an open socket, with no lookup', async () => {
+    const { dial, workspaceId, bind, dataAcquire, liveAcquire, statements, upgrade } = await start(
+      required(() => NOW),
     )
-    expect((await dial(`/daemon?workspace=${workspaceId}`))?.status).not.toBe(401)
-    expect(bind).toHaveBeenCalledTimes(1)
-    const bad = await dial(
-      `/daemon?workspace=${workspaceId}&t=${token(workspaceId, { slot: 'm9' })}`,
+    const response = await dial(`/client?workspace=${workspaceId}`)
+    expect(response).toBeUndefined()
+    expect(upgrade).toHaveBeenCalledTimes(1)
+    const data = (upgrade.mock.calls[0] as unknown as [Request, { data: SocketData }])[1].data
+    expect(data.outdated).toMatchObject({
+      type: 'peerHelloRejected',
+      reason: 'unsupported-version',
+    })
+    expect(bind).not.toHaveBeenCalled()
+    expect(dataAcquire).not.toHaveBeenCalled()
+    expect(liveAcquire).not.toHaveBeenCalled()
+    expect(statements).toEqual([])
+  })
+
+  it('outside a socket upgrade the same dial answers 426 client_update_required', () => {
+    const gate = required(() => NOW)('ws_x')
+    const answer = gate.check(
+      new Request('https://podium.example/client?workspace=ws_x'),
+      '/client',
+    )
+    expect(answer?.status).toBe(426)
+    const bad = gate.check(
+      new Request(
+        `https://podium.example/client?workspace=ws_x&t=${token('ws_x', { use: 'client', slot: 'm9' })}`,
+      ),
+      '/client',
     )
     expect(bad?.status).toBe(401)
-    expect(bind).toHaveBeenCalledTimes(1)
   })
 })

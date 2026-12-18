@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { startServer } from './server'
+import { liveDial } from './test-support/live-dial'
 import { cookieOf } from './test-support/test-identity'
 
 // End-to-end over the REAL wiring (docs/spec/oplog-read-path.md §5): a booted
@@ -51,7 +52,7 @@ describe('metadata oplog e2e (live server)', () => {
 
   function connect(caps?: string[]): { inbox: ServerMessage[]; ready: Promise<void> } {
     const ws = new WebSocket(
-      `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+      liveDial(`ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),
       { headers: { Cookie: cookie } },
     )
     sockets.push(ws)

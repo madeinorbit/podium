@@ -35,6 +35,7 @@ import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
 import type { CoreSavedReadingsOp } from './core-test-saved-readings'
 import type { CoreSettingsOp } from './core-test-settings'
+import { liveDial } from './live-dial'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -492,7 +493,7 @@ async function openDaemonSocket(
 ) {
   const dialer = createHandshakeDialer({ ...options, peerRole: 'machine' })
   const hello = dialer.hello()
-  const socket = new WebSocket(route.daemonSocketUrl, {
+  const socket = new WebSocket(liveDial(route.daemonSocketUrl), {
     headers: { ...routedHeaders(route.workspaceId), ...headers },
   })
   socket.once('open', () => socket.send(JSON.stringify(hello)))
@@ -1802,7 +1803,7 @@ export async function openFeedClient(
     caps?: readonly string[]
   } = {},
 ): Promise<FeedTestClient> {
-  const socket = new WebSocket(url, { headers: { ...headers } })
+  const socket = new WebSocket(liveDial(url), { headers: { ...headers } })
   const frames: { type: string; [key: string]: unknown }[] = []
   const waiters = new Set<() => void>()
   let closedWith: { code: number; at: number; reason: string } | undefined

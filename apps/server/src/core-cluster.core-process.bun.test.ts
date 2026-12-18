@@ -10,6 +10,7 @@ import {
 } from '@podium/protocol'
 import WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { liveDial } from './test-support/live-dial'
 
 async function waitForFrame(socket: WebSocket, matches: (frame: ServerMessage) => boolean) {
   for await (const [raw] of on(socket, 'message', { signal: AbortSignal.timeout(5000) })) {
@@ -50,7 +51,7 @@ test.each([
       (await cluster.client(reader).agentProfiles.list.query()).find(({ id }) => id === profile.id)
     expect(await readProfile()).toBeUndefined()
 
-    const socket = new WebSocket(writerRoute.feedSocketUrl, {
+    const socket = new WebSocket(liveDial(writerRoute.feedSocketUrl), {
       headers: writerRoute.clientHeaders,
     })
     try {

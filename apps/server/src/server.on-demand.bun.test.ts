@@ -39,6 +39,7 @@ import { appRouter } from './router'
 import { serverCapabilities } from './server-mode'
 import { memberFacts } from './store/fixtures/test-support'
 import { issueRowFixture } from './test-support/issue-row'
+import { liveDial } from './test-support/live-dial'
 import { requestPartsOf } from './test-support/request-parts'
 import { seedRows } from './test-support/seed-rows'
 import { seedSessionRow } from './test-support/session-row-seed'
@@ -520,7 +521,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         path: '/daemon' | '/machine' | '/client',
         frame: unknown,
       ): Promise<{ frames: string[]; code: number; body?: string }> => {
-        const socket = new WebSocket(`ws://127.0.0.1:${server.port}${path}`, {
+        const socket = new WebSocket(liveDial(`ws://127.0.0.1:${server.port}${path}`), {
           headers: proxied(A),
         })
         const frames: string[] = []

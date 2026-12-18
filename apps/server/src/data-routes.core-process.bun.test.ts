@@ -27,6 +27,7 @@ import {
   type CoreWorkspaceHosts,
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
+import { liveDial } from './test-support/live-dial'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 const A = 'ws_data_routes_a'
@@ -103,7 +104,7 @@ async function send(
 /** A client socket of `workspace` on M, past its welcome: the workspace is live on M meanwhile. */
 async function client(cluster: Cluster, workspace: string, cookie: string) {
   const route = cluster.routeIn(M, workspace, cookie)
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   const frames: { type: string }[] = []
   socket.on('message', (raw, binary) => {
     if (!binary) frames.push(JSON.parse(raw.toString()))

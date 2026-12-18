@@ -54,6 +54,7 @@ import {
 } from '../api-alone'
 import { type ApiAloneCase, type ApiAloneFixtures, WAIT_RECORDS } from '../api-alone-inputs'
 import type { CoreTestRoute } from '../core-test-cluster'
+import { liveDial } from '../live-dial'
 import { recordSurfaceInput } from './record-inputs'
 
 /** Rows the surface run does not send on this deployment, each with why and what covers it. */
@@ -798,7 +799,7 @@ const SOCKET_PATHS: Readonly<Record<string, string>> = {
 /** A socket dial's answer: `101 open`, or the HTTP refusal (status and body), or `0` and why. */
 async function dial(url: string, headers: Record<string, string>): Promise<ApiAloneAnswer> {
   return await new Promise<ApiAloneAnswer>((resolve) => {
-    const socket = new WebSocket(url, { headers, perMessageDeflate: false })
+    const socket = new WebSocket(liveDial(url), { headers, perMessageDeflate: false })
     const timer = setTimeout(() => {
       socket.terminate()
       resolve({ status: 0, body: 'no answer within 10 s' })

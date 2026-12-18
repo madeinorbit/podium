@@ -10,6 +10,7 @@ import { CLIENT_WIRE_VERSION, SESSION_COOKIE } from '@podium/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { CARRY_REPEAT_MS, openCarriedAnswer, sealCarriedAnswer } from './sign-in-carry-over'
+import { liveDial } from './test-support/live-dial'
 import {
   ALICE,
   BOB,
@@ -45,7 +46,7 @@ const openSocket = async (
 ): Promise<{ outcome: 'open' | number; ws?: WebSocket; closed: () => boolean }> => {
   const url = `ws://127.0.0.1:${instance.handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`
   return await new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers: { cookie } })
+    const ws = new WebSocket(liveDial(url), { headers: { cookie } })
     let closed = false
     ws.on('close', () => {
       closed = true

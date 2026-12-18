@@ -15,6 +15,7 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
+  CLIENT_UPDATE_REQUIRED,
   CONNECT_TOKEN_INVALID,
   CONNECT_TOKEN_LIFE_MS,
   CONNECT_TOKEN_QUERY,
@@ -22,6 +23,7 @@ import {
   LIVE_PATH_PREFIXES,
   LIVE_USES,
   type LiveUse,
+  type PeerHelloRejected,
 } from '@podium/protocol'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { ServerMode } from '../server-mode'
@@ -188,21 +190,11 @@ export function useOfLivePath(path: string): LiveUse | undefined {
   return undefined
 }
 
-/**
- * How a machine process treats a dial's token.
- * - `required`: a live dial without a valid token is refused.
- * - `checked`: a token present must be valid; a dial without one passes. The self-hosted default
- *   until the release that bumps the client and daemon wire versions (design section 9) flips it
- *   to `required`, so client apps and daemons that resolve first land with it.
- */
-export type ConnectTokenMode = 'required' | 'checked'
-
 /** What the gate needs to know of its process. */
 export interface ConnectGateOptions {
   readonly keys: ConnectKeys
   /** This process's own slot. */
   readonly slot: string
-  readonly mode: ConnectTokenMode
   /** The process's edition: which workspace a dial selects. */
   readonly edition: ServerMode
   readonly now?: () => number
@@ -224,6 +216,12 @@ export interface ConnectGate {
    * ({@link helloPredatesDirectory}), or the socket is refused.
    */
   legacyDial(request: Request, path: string): boolean
+  /**
+   * A `/client` dial without a token, from a client app that predates the directory: the
+   * workspace it names, so ws-server can tell it to reload on an open socket (a browser never
+   * reads a 426). Undefined for any other dial, or one that names no single workspace.
+   */
+  tokenlessClient(request: Request, path: string): string | undefined
 }
 
 /** The workspace a dial selects, by id, or undefined when it names none or several. */
@@ -260,6 +258,33 @@ export function helloPredatesDirectory(first: string | Buffer): boolean {
   return typeof v !== 'number' || v < FIRST_DIRECTORY_DAEMON_WIRE_VERSION
 }
 
+/** A client app's dial from before the directory, outside a browser socket: update and reload. */
+export function clientUpdateRequired(): Response {
+  return new Response(
+    JSON.stringify({
+      error: CLIENT_UPDATE_REQUIRED,
+      message: 'This app is older than the server: reload it to update.',
+    }),
+    { status: 426, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } },
+  )
+}
+
+/**
+ * The one frame of a browser socket from a client app before the directory (POD-7841's path): a
+ * version refusal, which makes the app re-check `/version` and reload onto the served build.
+ */
+export function tokenlessClientRejection(support: {
+  readonly wire: number
+  readonly min: number
+}): PeerHelloRejected {
+  return {
+    type: 'peerHelloRejected',
+    reason: 'unsupported-version',
+    message: 'this app is older than the server: reload it to update',
+    support: { wire: support.wire, min: support.min },
+  }
+}
+
 /** The one answer of every refused dial. */
 export function connectTokenRefusal(): Response {
   return new Response(
@@ -283,7 +308,13 @@ export function createConnectGate(options: ConnectGateOptions): ConnectGate {
         return connectTokenRefusal()
       }
       if (tokens.length === 0) {
-        if (options.mode !== 'required' || legacyDaemonPath(use, options.edition)) return undefined
+        if (legacyDaemonPath(use, options.edition)) return undefined
+        // A client app from before the directory: told to update, not refused (an invalid token
+        // is still 401). A browser's socket learns it from ws-server's frame instead.
+        if (use === 'client') {
+          options.onRefused?.('missing', path)
+          return clientUpdateRequired()
+        }
         return refuse('missing')
       }
       if (tokens.length > 1) return refuse('malformed')
@@ -295,10 +326,14 @@ export function createConnectGate(options: ConnectGateOptions): ConnectGate {
         return refuse('use')
       return undefined
     },
+    tokenlessClient(request, path) {
+      if (path !== '/client' || new URL(request.url).searchParams.has(CONNECT_TOKEN_QUERY))
+        return undefined
+      return dialWorkspace(request, options.edition)
+    },
     legacyDial(request, path) {
       const use = useOfLivePath(path)
       return (
-        options.mode === 'required' &&
         use !== undefined &&
         legacyDaemonPath(use, options.edition) &&
         !new URL(request.url).searchParams.has(CONNECT_TOKEN_QUERY)

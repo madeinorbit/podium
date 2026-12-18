@@ -12,6 +12,7 @@ import {
 } from '../modules/updates/wave'
 import { reportInventoryToServer } from '../test-support/daemon-inventory'
 import { startServer } from '../test-support/enrolled-server'
+import { liveDial } from '../test-support/live-dial'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR
 const priorAppVersion = process.env.PODIUM_APP_VERSION
@@ -45,7 +46,9 @@ describe('machine build report over a live daemon socket', () => {
     build?: PeerBuild,
     options: { endpoint?: 'daemon' | 'machine'; caps?: string[] } = {},
   ): Promise<WebSocket> {
-    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/${options.endpoint ?? 'daemon'}`)
+    const ws = new WebSocket(
+      liveDial(`ws://127.0.0.1:${server.port}/${options.endpoint ?? 'daemon'}`),
+    )
     const dialer = createHandshakeDialer({
       peerRole: 'machine',
       credential: {

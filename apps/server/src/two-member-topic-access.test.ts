@@ -31,6 +31,7 @@ import { asMachineId, type MachineId } from '@podium/model'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { liveDial } from './test-support/live-dial'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
 
 /** No checkouts: nothing but the access row moves when `use` is given or taken. */
@@ -112,7 +113,7 @@ beforeAll(async () => {
   const makeSocket = (url: string): WebSocketLike => {
     const path: Path = new URL(url).pathname === '/feed' ? 'feed' : 'client'
     sockets[path] += 1
-    const ws = new WebSocket(url, { headers: { cookie } })
+    const ws = new WebSocket(liveDial(url), { headers: { cookie } })
     const socket: WebSocketLike = {
       get binaryType() {
         return ws.binaryType === 'arraybuffer' ? 'arraybuffer' : 'blob'

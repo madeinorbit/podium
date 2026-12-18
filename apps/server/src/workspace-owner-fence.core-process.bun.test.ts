@@ -33,6 +33,7 @@ import {
   ON_DEMAND_RECHECK_LIMIT_MS_ENV,
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
+import { liveDial } from './test-support/live-dial'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -121,7 +122,7 @@ async function clientDial(
   cookie: string,
 ): Promise<{ open: Client } | { closed: { code: number; reason: string } }> {
   const route = cluster.routeIn(index, A, cookie)
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   const frames: { type: string }[] = []
   let welcomed = false
   const closed = new Promise<{ code: number; reason: string }>((resolve) =>

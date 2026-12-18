@@ -83,6 +83,7 @@ import { syncFeedPrincipal } from '../sync/route-support'
 import { worldSnapshot } from './bootstrap-snapshot'
 import { storeChatItems } from './chat-items'
 import { attachDaemonWithInventory } from './daemon-inventory'
+import { liveDial } from './live-dial'
 import { reportToServer } from './machine-reports'
 import { SYNC_WIRE_HEADERS } from './sync-wire-header'
 
@@ -559,7 +560,9 @@ export async function startTwoMemberInstance(
       let closed = false
       const open = async (path: '/client' | '/feed') => {
         const ws = new WebSocket(
-          `ws://127.0.0.1:${handle.port}${path}?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+          liveDial(
+            `ws://127.0.0.1:${handle.port}${path}?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+          ),
           { headers: { cookie } },
         )
         sockets.push(ws)

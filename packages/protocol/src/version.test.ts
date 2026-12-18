@@ -32,7 +32,7 @@ describe('version support classification', () => {
     expect(versionSupport(8)).toBe('ok')
   })
   it('keeps the daemon floor low enough for a wire-4 daemon to link and be updated', () => {
-    expect([MIN_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION]).toEqual([3, 5])
+    expect([MIN_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION]).toEqual([3, 6])
     const deployed = { min: 3, max: 4 }
     expect(versionSupport(deployed, DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION)).toBe('ok')
   })

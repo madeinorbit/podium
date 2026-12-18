@@ -13,6 +13,7 @@ import {
 } from './live/gateway/ws-server'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
+import { liveDial } from './test-support/live-dial'
 import { openTestStore } from './test-support/open-test-store'
 import { nameSessionRow } from './test-support/session-name'
 import { testWorkspaceId } from './test-support/workspace-binding'
@@ -103,7 +104,7 @@ async function startNotReady() {
 
 function attempt(url: string, headers?: Record<string, string>): Promise<'open' | 'rejected'> {
   return new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers })
+    const ws = new WebSocket(liveDial(url), { headers })
     ws.on('open', () => {
       ws.close()
       resolve('open')
@@ -161,7 +162,7 @@ async function until(check: () => boolean, timeoutMs = 5_000): Promise<void> {
 
 async function connectDeltaClient(url: string) {
   const frames: string[] = []
-  const ws = new WebSocket(url)
+  const ws = new WebSocket(liveDial(url))
   ws.on('message', (raw) => frames.push(raw.toString()))
   await new Promise<void>((resolve, reject) => {
     ws.on('open', () => {
@@ -236,7 +237,7 @@ describe('/client WS auth gate', () => {
 
   test('remote revocation closes sockets carrying that one credential, saying why (POD-6910)', async () => {
     const url = await start(() => true, 'mobile-session-hash')
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(liveDial(url))
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
       socket.once('error', reject)
@@ -254,7 +255,7 @@ describe('/client WS auth gate', () => {
 
   test('a removed member’s socket closes with access_ended through its connection (POD-6910)', async () => {
     const url = await start(() => true, 'member-session-hash')
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(liveDial(url))
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
       socket.once('error', reject)
@@ -298,7 +299,7 @@ describe('/client WS auth gate', () => {
         },
       }),
     )
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(liveDial(url))
     const closed = new Promise<{ code: number; reason: string }>((resolve) =>
       socket.once('close', (code, reason) => resolve({ code, reason: reason.toString() })),
     )
@@ -344,7 +345,7 @@ describe('/client WS auth gate', () => {
       }),
       () => now,
     )
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(liveDial(url))
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
       socket.once('error', reject)
@@ -384,7 +385,7 @@ describe('/client WS auth gate', () => {
         },
       }),
     )
-    const socket = new WebSocket(url)
+    const socket = new WebSocket(liveDial(url))
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve)
       socket.once('error', reject)
@@ -569,7 +570,7 @@ describe('the socket limits of one workspace (POD-8093)', () => {
 
   /** A socket and how it ended: its close code and reason, and whether it ever opened. */
   function dial(url: string, firstFrame?: unknown) {
-    const ws = new WebSocket(url)
+    const ws = new WebSocket(liveDial(url))
     const frames: string[] = []
     ws.on('message', (raw) => frames.push(raw.toString()))
     const opened = new Promise<boolean>((resolve) => {

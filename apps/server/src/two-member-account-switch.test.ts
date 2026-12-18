@@ -22,6 +22,7 @@ import {
 } from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
+import { liveDial } from './test-support/live-dial'
 import {
   MEMBERS,
   startTwoMemberInstance,
@@ -58,7 +59,7 @@ const openSocket = async (query: string): Promise<'open' | number> => {
   const bob = await f.as('bob')
   const url = `ws://127.0.0.1:${f.handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1${query}`
   return await new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers: { cookie: bob.cookie } })
+    const ws = new WebSocket(liveDial(url), { headers: { cookie: bob.cookie } })
     ws.on('open', () => {
       ws.close()
       resolve('open')

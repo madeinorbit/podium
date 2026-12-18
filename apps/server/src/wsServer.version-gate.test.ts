@@ -10,6 +10,7 @@ import {
 } from './live/gateway/ws-server'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
+import { liveDial } from './test-support/live-dial'
 import { openTestStore } from './test-support/open-test-store'
 import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
@@ -56,7 +57,7 @@ function attempt(url: string): Promise<'open' | 'rejected'> {
   return new Promise((resolve) => {
     const target = new URL(url)
     if (target.pathname === '/client') target.searchParams.append('cap', 'sync.http.v1')
-    const ws = new WebSocket(target)
+    const ws = new WebSocket(liveDial(target))
     ws.on('open', () => {
       ws.close()
       resolve('open')
@@ -72,7 +73,9 @@ describe('WS version gate (?v with ?pv alias)', () => {
     // only frame is the handshake rejection, which an old build cannot parse:
     // it counts a refused frame, re-checks /version and reloads.
     const base = await start({ outdatedClientLingerMs: 50 })
-    const ws = new WebSocket(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`)
+    const ws = new WebSocket(
+      liveDial(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`),
+    )
     const frames: unknown[] = []
     ws.on('message', (data) => frames.push(JSON.parse(String(data))))
     const closed = await new Promise<{ code: number; reason: string }>((resolve, reject) => {
@@ -95,7 +98,9 @@ describe('WS version gate (?v with ?pv alias)', () => {
     // then a 1006 close with no frame: the origin had closed in the same tick
     // as the upgrade, and the frame that makes the tab reload never arrived.
     const base = await start({ outdatedClientLingerMs: 60_000 })
-    const ws = new WebSocket(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`)
+    const ws = new WebSocket(
+      liveDial(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`),
+    )
     const firstFrame = await new Promise<unknown>((resolve, reject) => {
       ws.once('message', (data) => resolve(JSON.parse(String(data))))
       ws.on('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)))

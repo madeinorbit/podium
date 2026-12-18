@@ -4963,6 +4963,7 @@
         "src/test-support/lake-backends.ts",
         "src/test-support/legacy-client-session.ts",
         "src/test-support/legacy-key-credential.ts",
+        "src/test-support/live-dial.ts",
         "src/test-support/local-refresh.ts",
         "src/test-support/logged-rows.ts",
         "src/test-support/machine-command-end.ts",

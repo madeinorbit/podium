@@ -77,6 +77,11 @@ for (const key of Object.keys(process.env)) {
   }
 }
 process.env.PODIUM_NO_RELAY = '1'
+// ONE CONNECT KEY FOR EVERY SERVER A TEST STARTS (POD-9106): a self-hosted server signs and
+// checks live dials' connect tokens with it, and test-support/live-dial.ts mints a dial's token
+// with the same key, in this process and in every server process a test spawns. A fixed test
+// value, never a live one; a suite that sets its own keeps it.
+process.env.PODIUM_LIVE_CONNECT_KEY ??= 'podium-test-live-connect-key-not-a-secret-0001'
 
 // A live Podium session may prepend helper shims below ~/.podium to PATH. Even when tests use
 // an isolated PODIUM_STATE_DIR, every child command lookup would still stat that live tree.

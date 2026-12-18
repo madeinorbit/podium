@@ -265,6 +265,11 @@ each fragment of text in progress. The server still links a wire-3 or wire-4 dae
 self-hosted install so it can be sent its update; until it updates, the frames it sends in
 the old shape are dropped. A hosted server links only the current daemon wire and answers
 an older daemon with 426 and a link to the installer.
+Daemon wire 6 (POD-9106) is the live directory: a daemon asks the server where its workspace
+is live and dials that process with a short-lived connect token. A self-hosted server still
+admits an older daemon's dial without a token, so its update reaches it, until 2027-06. A
+hosted server tells such a daemon to update, and it is updated by hand (`podium update`).
+From daemon wire 6 on, the directory also hands a daemon below the floor its update grant.
 
 Wire 7 (POD-7979) kept the floor at 6. It added one refusal a wire-7 app can read: a catch-up
 longer than the server's bound is refused as `gap-too-large`, and a wire-6 app is told

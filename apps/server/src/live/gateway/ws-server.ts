@@ -43,6 +43,7 @@ import { ClientRateGuard } from '../../gateway/client-rate-guard'
 import {
   admitClientUpgrade,
   bindingOf,
+  CLIENT_WIRE_SUPPORT,
   daemonWireSupportForMode,
   type HeldRole,
   isAllowedWsOrigin,
@@ -83,7 +84,11 @@ import {
   type SweepTimers,
 } from '../../gateway/plane-liveness'
 import { DAEMON_MESSAGE_BYTES, refuseOversizedMessage } from '../../gateway/socket-limits'
-import { type ConnectGate, helloPredatesDirectory } from '../../live-directory/connect-token'
+import {
+  type ConnectGate,
+  helloPredatesDirectory,
+  tokenlessClientRejection,
+} from '../../live-directory/connect-token'
 import { runWithQueryRoute } from '../../store/executor/query-tags'
 import { measureWorkspaceLoop, recordWorkspaceEntry } from '../../workspace-activity'
 import type { DataComposition } from '../../workspace-composition'
@@ -1102,6 +1107,22 @@ export function attachWebSockets(
       const pathname = routedPath(request)
       // A LIVE DIAL'S CONNECT TOKEN (POD-9106): checked before anything else, so a dial without
       // a valid one costs no workspace lookup and no load.
+      // A browser's `/client` socket without one is a client app from before the directory: its
+      // one frame tells it to reload (POD-7841's path; a browser never reads a 426). No lookup.
+      const tokenlessClient = deps.connectGate?.tokenlessClient(request, pathname)
+      if (
+        tokenlessClient !== undefined &&
+        request.headers.get('upgrade')?.toLowerCase() === 'websocket'
+      ) {
+        const origin = originRefusal(request, deps)
+        if (origin) return origin
+        return upgradeOr400(server, request, {
+          kind: 'client',
+          url: request.url,
+          workspaceId: tokenlessClient as WorkspaceId,
+          outdated: tokenlessClientRejection(CLIENT_WIRE_SUPPORT),
+        })
+      }
       const tokenRefusal = deps.connectGate?.check(request, pathname)
       if (tokenRefusal) return tokenRefusal
       if (

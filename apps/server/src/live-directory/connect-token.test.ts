@@ -58,7 +58,7 @@ describe('mint and read', () => {
 
 describe('a pairing token', () => {
   it('opens /machine only', () => {
-    const gate = createConnectGate({ keys: KEYS, slot: 'm1', mode: 'required', edition: 'hosted' })
+    const gate = createConnectGate({ keys: KEYS, slot: 'm1', edition: 'hosted' })
     const dial = (path: string, use: 'machine' | 'daemon') => {
       const { token } = mintConnectToken(
         KEYS,
@@ -78,14 +78,14 @@ describe('a pairing token', () => {
 describe('a self-hosted daemon from before the directory (LEGACY, design section 9)', () => {
   it('dials /daemon and /machine without a token, marked for its hello check; nothing else does', () => {
     const gate = (edition: 'self-hosted' | 'hosted') =>
-      createConnectGate({ keys: KEYS, slot: 'local', mode: 'required', edition })
+      createConnectGate({ keys: KEYS, slot: 'local', edition })
     const at = (path: string) => new Request(`https://podium.example${path}`)
     for (const path of ['/daemon', '/machine']) {
       expect(gate('self-hosted').check(at(path), path)).toBeUndefined()
       expect(gate('self-hosted').legacyDial(at(path), path)).toBe(true)
       expect(gate('hosted').check(at(path), path)?.status).toBe(401)
     }
-    expect(gate('self-hosted').check(at('/client'), '/client')?.status).toBe(401)
+    expect(gate('self-hosted').check(at('/client'), '/client')?.status).toBe(426)
     expect(gate('self-hosted').legacyDial(at('/client'), '/client')).toBe(false)
     const { token } = mintConnectToken(
       KEYS,
@@ -133,8 +133,9 @@ describe('the live paths', () => {
   })
 
   it('the gate passes every path that is not live', () => {
-    const gate = createConnectGate({ keys: KEYS, slot: 'm1', mode: 'required', edition: 'hosted' })
+    const gate = createConnectGate({ keys: KEYS, slot: 'm1', edition: 'hosted' })
     expect(gate.check(new Request('https://podium.example/trpc/x'), '/trpc/x')).toBeUndefined()
-    expect(gate.check(new Request('https://podium.example/client'), '/client')?.status).toBe(401)
+    expect(gate.check(new Request('https://podium.example/client'), '/client')?.status).toBe(426)
+    expect(gate.check(new Request('https://podium.example/daemon'), '/daemon')?.status).toBe(401)
   })
 })

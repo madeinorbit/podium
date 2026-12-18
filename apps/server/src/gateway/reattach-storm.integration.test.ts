@@ -60,6 +60,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { startServer } from '../server'
 import { attachHostDaemon } from '../test-support/host-daemon'
+import { liveDial } from '../test-support/live-dial'
 
 const SESSIONS = 40
 const ROUNDS = 6
@@ -142,7 +143,7 @@ describe('a daemon reattach storm', () => {
     const closedWith = new Map<WebSocket, number>()
     const open = async (path: '/client' | '/feed') => {
       const socket = new WebSocket(
-        `ws://127.0.0.1:${port}${path}?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+        liveDial(`ws://127.0.0.1:${port}${path}?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),
       )
       socket.on('message', (raw) => {
         const message = JSON.parse(raw.toString()) as ServerMessage
@@ -213,7 +214,7 @@ describe('a daemon reattach storm', () => {
 
   it('sends negotiated PTY output through Bun as a binary WebSocket message', async () => {
     const ws = new WebSocket(
-      `ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+      liveDial(`ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),
     )
     await new Promise<void>((resolve, reject) => {
       ws.once('open', () => resolve())
@@ -284,7 +285,7 @@ describe('a daemon reattach storm', () => {
 
   it('closes only a client connection that sends unnegotiated binary', async () => {
     const ws = new WebSocket(
-      `ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+      liveDial(`ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),
     )
     await new Promise<void>((resolve, reject) => {
       ws.once('open', () => resolve())

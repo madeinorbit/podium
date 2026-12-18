@@ -12,6 +12,7 @@ import { CLIENT_WIRE_VERSION, SECURE_DEVICE_SIGN_IN_COOKIE } from '@podium/proto
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { liveDial } from './test-support/live-dial'
 import { countStatements } from './test-support/statement-count'
 import {
   ALICE,
@@ -45,7 +46,7 @@ async function observed(i: UpgradedInstance, ask: () => Promise<Answer>) {
 const socketOutcome = async (i: UpgradedInstance, cookie: string): Promise<'open' | number> => {
   const url = `ws://127.0.0.1:${i.handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`
   return await new Promise((resolve) => {
-    const ws = new WebSocket(url, { headers: { cookie } })
+    const ws = new WebSocket(liveDial(url), { headers: { cookie } })
     ws.on('open', () => {
       resolve('open')
       ws.close()

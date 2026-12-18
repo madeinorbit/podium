@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runDrizzleMigrations } from './migrations'
 import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
 import { startServer } from './server'
+import { liveDial } from './test-support/live-dial'
 
 /**
  * OPEN MODE IS A POLICY ON A MEMBER (A2, spec §8 "Open mode as a policy").
@@ -186,7 +187,9 @@ describe('open mode acts as the sole active member', () => {
     // above said it was authed.
     const opened = await new Promise<boolean>((resolve) => {
       const socket = new WebSocket(
-        `ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+        liveDial(
+          `ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+        ),
       )
       socket.onopen = () => {
         socket.close()

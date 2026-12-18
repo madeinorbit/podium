@@ -73,8 +73,6 @@ export function liveDirectoryParts(input: {
       ? createConnectGate({
           keys,
           slot: ownSlot,
-          // Hosted: required. Self-hosted: checked until the release that bumps the wire versions.
-          mode: hosted ? 'required' : 'checked',
           edition: input.mode,
           onRefused: (reason, path) =>
             log.info('a live dial was refused its connect token', { reason, path }),

@@ -78,6 +78,7 @@ import {
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
@@ -283,7 +284,7 @@ interface ClientFrame {
 /** A client app's request socket to workspace `workspaceId` on process `index`, said hello. */
 async function clientIn(cluster: Cluster, index: number, workspaceId: string, cookie: string) {
   const route = cluster.routeIn(index, workspaceId, cookie)
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.clientSocketUrl), { headers: route.clientHeaders })
   const frames: ClientFrame[] = []
   const output = new Map<string, string>()
   let closed: { code: number; reason: string } | undefined
@@ -351,7 +352,7 @@ async function desktopDial(
   const route = cluster.routeIn(index, workspaceId)
   const view = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
   const url = `${route.httpUrl.replace(/^http/, 'ws')}/desktop-stream/view/${view}/session/${sessionId}/api/websockets`
-  const socket = new WebSocket(url, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(url), { headers: route.clientHeaders })
   return await new Promise<number>((resolve) => {
     socket.once('open', () => {
       socket.terminate()

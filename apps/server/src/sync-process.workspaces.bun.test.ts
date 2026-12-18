@@ -36,6 +36,7 @@ import { StoreDatabase } from './store'
 import { probeStatements } from './store/executor/statement-probe'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
+import { liveDial } from './test-support/live-dial'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import {
   type TestRecordWritingStores,
@@ -873,13 +874,16 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     const sockets: WebSocket[] = []
     try {
       for (const id of [...realIds, ...fakeIds]) {
-        const socket = new WebSocket(`ws://127.0.0.1:${scale.port}/feed?cap=sync.http.v1`, {
-          headers: {
-            [WORKSPACE_ID_HEADER]: id,
-            'x-forwarded-proto': 'https',
-            cookie: cookies.get(real.has(id) ? id : ALPHA) as string,
+        const socket = new WebSocket(
+          liveDial(`ws://127.0.0.1:${scale.port}/feed?cap=sync.http.v1`),
+          {
+            headers: {
+              [WORKSPACE_ID_HEADER]: id,
+              'x-forwarded-proto': 'https',
+              cookie: cookies.get(real.has(id) ? id : ALPHA) as string,
+            },
           },
-        })
+        )
         sockets.push(socket)
         await once(socket, 'open', { signal: AbortSignal.timeout(10_000) })
       }

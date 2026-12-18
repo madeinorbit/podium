@@ -137,6 +137,9 @@ export const WireVersionOffer = z.union([z.number().int(), WireVersionRange])
 export type WireVersionRange = z.infer<typeof WireVersionRange>
 export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 
+// Wire 6 is the live directory (POD-9106): a daemon asks `GET /live/where` where its workspace
+// is live and dials that process with a connect token (FIRST_DIRECTORY_DAEMON_WIRE_VERSION). A
+// self-hosted server still admits an older daemon's tokenless dial so it can be updated.
 // Wire 5 is the transcript set (POD-7320): a runtime event's text fragment
 // (`delta`) carries a required `offset` (POD-9051), and transcript items may be
 // `thinking`. Wire 4 identified builds serving the hosted machine value-report
@@ -144,7 +147,7 @@ export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 // can be sent its update; its frames that no longer parse are dropped, never
 // translated. Hosted admission requires the current wire and tells an older
 // daemon to update with a 426 that links the installer.
-export const DAEMON_WIRE_VERSION = 5
+export const DAEMON_WIRE_VERSION = 6
 export const MIN_DAEMON_WIRE_VERSION = 3
 
 export function versionSupport(

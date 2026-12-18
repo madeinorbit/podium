@@ -13,6 +13,7 @@ import {
 } from './live/gateway/ws-server'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
+import { liveDial } from './test-support/live-dial'
 import { openTestStore } from './test-support/open-test-store'
 import { bindToRegistry, registryHosts } from './test-support/ws-binding'
 
@@ -166,7 +167,7 @@ describe('the CSWSH guard on the real upgrade path', () => {
         endpoint.searchParams.set('v', String(CLIENT_WIRE_VERSION))
         endpoint.searchParams.set('cap', CAP_SYNC_HTTP_V1)
       }
-      const ws = new WebSocket(endpoint, {
+      const ws = new WebSocket(liveDial(endpoint), {
         headers: { host: 'podium.example.com', ...(origin ? { origin } : {}) },
       })
       ws.on('open', () => {

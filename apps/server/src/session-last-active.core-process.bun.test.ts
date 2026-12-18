@@ -23,6 +23,7 @@ import {
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory } from './test-support/machine-reports'
 
 async function until(what: string, done: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
@@ -63,7 +64,7 @@ function daemonOn(socket: WebSocket) {
 
 /** A client app: one `/feed` socket and the session changes it received. */
 async function openClientApp(route: CoreTestRoute) {
-  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(liveDial(route.feedSocketUrl), { headers: route.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')

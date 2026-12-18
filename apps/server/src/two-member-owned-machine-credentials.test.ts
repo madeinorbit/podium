@@ -37,6 +37,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
 import { LOGIN_COPY, loginCopyKey } from './modules/machines/login-copy-refs'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
+import { liveDial } from './test-support/live-dial'
 import {
   MEMBERS,
   type MemberName,
@@ -161,7 +162,7 @@ async function pairMachine(
     copyAgentCredentials: true,
     ...options,
   })) as { code: string }
-  const ws = new WebSocket(`ws://127.0.0.1:${f.handle.port}/daemon`)
+  const ws = new WebSocket(liveDial(`ws://127.0.0.1:${f.handle.port}/daemon`))
   const machine: FakeMachine & { ws: WebSocket } = {
     id: asMachineId(name),
     login: undefined,

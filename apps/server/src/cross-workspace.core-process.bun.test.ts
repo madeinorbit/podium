@@ -45,6 +45,7 @@ import { composeWorkspaceLedger } from './ledger-composition'
 import { StoreDatabase, storeWakeUpOptions } from './store'
 import { pairingCodeHash } from './store/machine-pairing-codes'
 import { issueRowFixture } from './test-support/issue-row'
+import { liveDial } from './test-support/live-dial'
 import {
   Cluster,
   type HarnessDatabase,
@@ -466,7 +467,7 @@ async function dialNaming(
   cookie: string = client.cookie,
 ): Promise<{ admitted: boolean; answer: string; text: string }> {
   const url = `${live().router.url.replace(/^http/, 'ws')}${path}?cap=${CAP_SYNC_HTTP_V1}`
-  const socket = new WebSocket(url, {
+  const socket = new WebSocket(liveDial(url), {
     headers: {
       [WORKSPACE_ID_HEADER]: selector,
       cookie,

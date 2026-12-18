@@ -201,13 +201,18 @@ export const LiveWhereUpdateRequired = z
 export type LiveWhereUpdateRequired = z.infer<typeof LiveWhereUpdateRequired>
 
 /**
- * THE FIRST DAEMON WIRE VERSION THAT DIALS THROUGH THE DIRECTORY. A self-hosted machine process
- * admits a `/daemon` or `/machine` dial without a connect token when its `v` is below this: a
- * daemon from before the directory, on its update path (design section 9, decision 2). The
- * coordinator sets it to the daemon wire version of the release that carries the directory, in
- * the same commit as that bump (today's DAEMON_WIRE_VERSION is 5).
+ * THE FIRST DAEMON WIRE VERSION THAT DIALS THROUGH THE DIRECTORY (daemon wire 6). A self-hosted
+ * machine process admits a `/daemon` or `/machine` dial without a connect token only when its
+ * hello offers a version below this: a daemon from before the directory, on its update path
+ * (design section 9, decision 2). Fixed at 6 when later bumps move DAEMON_WIRE_VERSION.
  */
 export const FIRST_DIRECTORY_DAEMON_WIRE_VERSION = 6
+
+/**
+ * The `426` body `{error}` of a `/client` dial without a connect token: a client app from before
+ * the directory, told to reload. A browser's socket gets a version refusal frame instead.
+ */
+export const CLIENT_UPDATE_REQUIRED = 'client_update_required'
 
 /** The `503` body `{error}` of a dial whose workspace's holder does not answer (section 6). */
 export const WORKSPACE_HOLDER_UNREACHABLE = 'workspace_holder_unreachable'

@@ -13,6 +13,7 @@ import type { SessionId } from '@podium/model'
 import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
+import { liveDial } from './test-support/live-dial'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
 
 type FeedFrame = Extract<ServerMessage, { type: `activityFeed${string}` }>
@@ -30,7 +31,7 @@ async function connect(cookie: string) {
   const frames: FeedFrame[] = []
   const url = new URL('/client?cap=sync.http.v1', f.origin)
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
-  const ws = new WebSocket(url, { headers: { Cookie: cookie } })
+  const ws = new WebSocket(liveDial(url), { headers: { Cookie: cookie } })
   let welcomed: () => void = () => {}
   const welcome = new Promise<void>((resolve) => {
     welcomed = resolve
