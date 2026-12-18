@@ -7,6 +7,16 @@ import { flushSync } from 'react-dom'
  * are never estimated or evicted: paging must not change the scrollbar's scale.
  * The inert text in a shell preserves native Find without retaining rich DOM. */
 const BUFFER = 3
+/** An open draws rich content only for the newest rows that fill this many
+ * viewports before its first paint, so an open is not one long task (POD-9124).
+ * Its older rows stay unmeasured, out of flow, until the reader comes within
+ * NEAR viewports of them; they then join a batch per task, like a page of older
+ * history. Nothing grows by itself after the open, so the scrollbar holds still. */
+const OPEN_FILL = 2
+const NEAR = 0.75
+const OPEN_BATCH = 8
+/** Time budget of one backfill task; its batch size adapts toward it. */
+const BACKFILL_BUDGET_MS = 8
 const layoutUnits = new WeakMap<Document, number>()
 // Client rects lose subpixel precision at million-pixel document coordinates.
 // The shell has no padding/border, so its resolved CSS height is its flow size.
@@ -37,6 +47,9 @@ interface Entry {
   nativeProxy: boolean
   revealing: boolean
   operator: boolean
+  /** Not measured yet: an open deferred it. It stays out of flow (height 0)
+   * until the reader comes near it, or a reveal, Find or Select All mounts it. */
+  deferred: boolean
 }
 function boundary(
   keys: readonly string[],
@@ -56,6 +69,10 @@ function boundary(
 }
 interface TranscriptWindow {
   register: (key: string, entry: Entry) => () => void
+  /** Whether a row draws its rich content on its first render. */
+  opensMounted: (key: string) => boolean
+  /** A deferred row was measured; continue filling the open. */
+  settled: () => void
   refresh: () => void
   schedule: () => void
   remeasure: (key: string) => void
@@ -66,6 +83,8 @@ export function useTranscriptWindow(
   keys: readonly string[],
   scrollRef: RefObject<HTMLDivElement | null>,
   layoutKey = '',
+  /** Rows mounted rich at an open before filling; 0 mounts every row. */
+  openRows = 0,
 ): TranscriptWindow {
   const entries = useRef(new Map<string, Entry>())
   const ordered = useRef<readonly string[]>(keys)
@@ -76,13 +95,41 @@ export function useTranscriptWindow(
   const selectingAll = useRef(false)
   const armingSelectAll = useRef(false)
   const nativeFinding = useRef(false)
+  const backfillTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const fillQueued = useRef(false)
+  const filling = useRef(false)
+  const fillRound = useRef(0)
+  const backfillBatch = useRef(OPEN_BATCH)
+  // An open is a key list of which (almost) nothing is registered yet. Only
+  // its newest rows mount rich; paging and arrivals keep measuring new rows
+  // before paint, since the reader is looking at them.
+  const openTail = useMemo(() => {
+    if (openRows <= 0 || keys.length <= openRows) return null
+    let known = 0
+    for (const key of keys) if (entries.current.has(key) && ++known >= openRows) return null
+    return new Set(keys.slice(-openRows))
+  }, [keys, openRows])
+  const opening = useRef(openTail)
+  opening.current = openTail
+  const opensMounted = useCallback(
+    (key: string) => !opening.current || opening.current.has(key) || entries.current.has(key),
+    [],
+  )
   const register = useCallback((key: string, entry: Entry) => {
     entries.current.set(key, entry)
-    mounted.current.add(key)
+    if (entry.mounted) mounted.current.add(key)
     return () => {
       entries.current.delete(key)
       mounted.current.delete(key)
     }
+  }, [])
+  const backfillStep = useRef<() => void>(() => {})
+  const kickBackfill = useCallback(() => {
+    if (backfillTimer.current !== null) return
+    backfillTimer.current = setTimeout(() => {
+      backfillTimer.current = null
+      backfillStep.current()
+    }, 0)
   }, [])
   const beginFind = useCallback(() => {
     const scroll = scrollRef.current
@@ -167,9 +214,16 @@ export function useTranscriptWindow(
       const end = b ? list.indexOf(b) : list.length - 1
       for (let i = Math.max(0, start); i <= end; i++) if (list[i]) next.add(list[i]!)
     }
+    let deferred = false
     for (const key of new Set([...mounted.current, ...next])) {
       const entry = entries.current.get(key)
       if (!entry) continue
+      // A deferred row has no height to fold to yet; the backfill mounts it,
+      // those nearest the viewport first.
+      if (entry.deferred && !entry.mounted) {
+        deferred = true
+        continue
+      }
       if (
         entry.mounted &&
         entry.height <= 0 &&
@@ -188,7 +242,88 @@ export function useTranscriptWindow(
       else mounted.current.delete(key)
       entry.publish(show)
     }
-  }, [scrollRef])
+    if (deferred) kickBackfill()
+  }, [scrollRef, kickBackfill])
+  /** Deferred rows not mounted yet, in list order. */
+  const pendingRows = useCallback(() => {
+    const list = ordered.current
+    const pending: string[] = []
+    for (const key of list) {
+      const entry = entries.current.get(key)
+      if (entry?.deferred && !entry.mounted) pending.push(key)
+    }
+    return pending
+  }, [])
+  const mountRows = useCallback((rows: readonly string[]) => {
+    for (const key of rows) {
+      const entry = entries.current.get(key)
+      if (!entry) continue
+      entry.mounted = true
+      mounted.current.add(key)
+      entry.publish(true)
+    }
+  }, [])
+  // Before the first paint: grow the open's rich tail until it fills the
+  // viewport with room to spare. Each round is one small commit whose rows
+  // report back through `settled`.
+  const fillOpen = useCallback(() => {
+    fillQueued.current = false
+    const pending = pendingRows()
+    if (!pending.length) return
+    const scroll = scrollRef.current
+    // A hidden scroller has no viewport to fill: measure every row as before.
+    if (!scroll || scroll.clientHeight <= 0) {
+      mountRows(pending)
+      return
+    }
+    let height = 0
+    const list = ordered.current
+    for (let i = list.length - 1; i >= 0; i--) {
+      const entry = entries.current.get(list[i] ?? '')
+      if (!entry) continue
+      if (entry.deferred) break
+      height += entry.height
+    }
+    // Rounds double, so a tail of folded (zero-height) rows still fills in a
+    // few commits.
+    if (height < scroll.clientHeight * OPEN_FILL)
+      mountRows(pending.slice(-(OPEN_BATCH << Math.min(fillRound.current++, 4))))
+    else filling.current = false
+  }, [scrollRef, pendingRows, mountRows])
+  const settled = useCallback(() => {
+    if (fillQueued.current || !filling.current) return
+    fillQueued.current = true
+    queueMicrotask(fillOpen)
+  }, [fillOpen])
+  // After the first paint: once the reader comes near deferred rows, measure
+  // them a batch per task, nearest first, and fold each batch straight back to
+  // exact shells. Rows the reader is not near stay deferred.
+  backfillStep.current = () => {
+    const scroll = scrollRef.current
+    const pending = pendingRows()
+    if (!pending.length) return
+    if (!scroll || scroll.clientHeight <= 0) return
+    const viewport = scroll.getBoundingClientRect()
+    const margin = scroll.clientHeight * NEAR
+    const list = ordered.current
+    const first = boundary(list, entries.current, viewport.top - margin, true)
+    const last = boundary(list, entries.current, viewport.bottom + margin, false)
+    const near = new Set(list.slice(first, last))
+    const reachable = pending.filter((key) => near.has(key))
+    if (!reachable.length) return
+    const batch = backfillBatch.current
+    const chosen = reachable.slice(-batch)
+    const started = performance.now()
+    flushSync(() => mountRows(chosen))
+    flushSync(refresh)
+    operators.current = list.filter((key) => entries.current.get(key)?.operator)
+    const spent = performance.now() - started
+    backfillBatch.current = Math.max(
+      OPEN_BATCH,
+      Math.min(64, Math.round((batch * BACKFILL_BUDGET_MS) / Math.max(spent, 1))),
+    )
+    if (reachable.length > chosen.length) kickBackfill()
+  }
   const schedule = useCallback(() => {
     if (frame.current !== null) return
     frame.current = requestAnimationFrame(() => {
@@ -234,7 +369,14 @@ export function useTranscriptWindow(
     // using the old scrollTop, then paints shells at the corrected position.
     scrollRef.current?.dispatchEvent(new Event('podium-transcript-layout'))
     refresh()
-  }, [keys, refresh, layoutKey, schedule, scrollRef])
+    if (openTail) {
+      // The first round runs in this commit, so a hidden scroller (or a tail
+      // short of the viewport) has its rows before anyone reads the DOM.
+      filling.current = true
+      fillRound.current = 0
+      fillOpen()
+    }
+  }, [keys, refresh, layoutKey, schedule, scrollRef, openTail, fillOpen])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return
@@ -376,11 +518,13 @@ export function useTranscriptWindow(
       document.removeEventListener('keyup', findKeyUp)
       if (frame.current !== null) cancelAnimationFrame(frame.current)
       frame.current = null
+      if (backfillTimer.current !== null) clearTimeout(backfillTimer.current)
+      backfillTimer.current = null
     }
   }, [refresh, schedule, scrollRef, beginFind])
   return useMemo(
-    () => ({ register, refresh, schedule, remeasure, beginFind }),
-    [register, refresh, schedule, remeasure, beginFind],
+    () => ({ register, opensMounted, settled, refresh, schedule, remeasure, beginFind }),
+    [register, opensMounted, settled, refresh, schedule, remeasure, beginFind],
   )
 }
 
@@ -401,10 +545,10 @@ export function TranscriptWindowRow({
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
   const proxy = useRef<HTMLDivElement | null>(null)
-  const [mounted, setMounted] = useState(true)
+  const [mounted, setMounted] = useState(() => windowing.opensMounted(rowKey))
   const [finding, setFinding] = useState(false)
   const entry = useRef<Entry | null>(null)
-  const wasMounted = useRef(true)
+  const wasMounted = useRef(mounted)
   const remounted = useRef(false)
   const previousGeometryKey = useRef(geometryKey)
   if (mounted && !wasMounted.current) remounted.current = true
@@ -412,10 +556,11 @@ export function TranscriptWindowRow({
     setMounted(show)
     if (found !== undefined) setFinding(found)
   }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an entry is created once per row; later mount changes go through publish.
   useLayoutEffect(() => {
     const value: Entry = {
       node: ref.current!,
-      mounted: true,
+      mounted,
       height: 0,
       text: '',
       publish,
@@ -423,6 +568,7 @@ export function TranscriptWindowRow({
       nativeProxy: false,
       revealing: false,
       operator: Boolean(ref.current!.querySelector('[data-operator-prompt="true"]')),
+      deferred: !mounted,
     }
     entry.current = value
     return windowing.register(rowKey, value)
@@ -440,6 +586,14 @@ export function TranscriptWindowRow({
       return
     }
     entry.current.height = measuredHeight(ref.current!)
+    if (entry.current.deferred) {
+      // Its first rich render: what an open deferred is known only now.
+      entry.current.deferred = false
+      entry.current.operator = Boolean(
+        entry.current.node.querySelector('[data-operator-prompt="true"]'),
+      )
+      windowing.settled()
+    }
     if (!wasMounted.current) windowing.schedule()
     wasMounted.current = mounted
   }, [mounted, children, windowing])
@@ -542,7 +696,7 @@ export function TranscriptWindowRow({
         flexShrink: 0,
         display: 'flow-root',
         position: 'relative',
-        height: mounted ? undefined : entry.current?.height,
+        height: mounted ? undefined : (entry.current?.height ?? 0),
         minWidth: 0,
       }}
     >
@@ -565,7 +719,7 @@ export function TranscriptWindowRow({
           {entry.current?.text}
         </div>
       )}
-      {!mounted && (
+      {!mounted && entry.current && !entry.current.deferred && (
         <button
           data-pressable
           type="button"

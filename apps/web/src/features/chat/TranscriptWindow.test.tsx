@@ -7,10 +7,10 @@ import { TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
 let host: HTMLDivElement, root: Root, top = 0
 let frames: FrameRequestCallback[], rowHeight = 80
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose' }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', open = 0 }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; open?: number }) {
   const scroll = useRef<HTMLDivElement | null>(null)
   const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
-  const windowing = useTranscriptWindow(keys, scroll, mode)
+  const windowing = useTranscriptWindow(keys, scroll, mode, open)
   return <div ref={scroll} data-scroller>
     {keys.map((key, index) => <TranscriptWindowRow key={key} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
       {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button></div>}
@@ -231,4 +231,64 @@ it('leaves app-handled Find in the buffer and releases an empty native Find on E
   act(() => document.body.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true })))
   paint()
   expect(host.querySelectorAll('[data-message]').length).toBeLessThan(25)
+})
+
+const rich = (index: number) => host.querySelector(`[data-transcript-row="row-${index}"] [data-message]`)
+const shell = (index: number) => host.querySelector<HTMLElement>(`[data-transcript-row="row-${index}"]`)!
+
+it('opens with only its newest rows rich and leaves older rows unmeasured until the reader nears them', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  top = 1000 * 80 - 400 // an open lands at the tail
+  act(() => root.render(<Fixture key="open" open={16} />))
+  // One small commit: the 16 newest rows; the rest deferred out of flow.
+  expect(host.querySelectorAll('[data-message]').length).toBe(16)
+  expect(rich(999)).not.toBeNull()
+  expect(rich(984)).not.toBeNull()
+  expect(rich(983)).toBeNull()
+  expect(shell(983).style.height).toBe('0px')
+  expect(shell(983).querySelector('button')).toBeNull()
+  // Nothing grows by itself after the open: the scrollbar holds still.
+  act(() => vi.runAllTimers())
+  paint()
+  act(() => vi.runAllTimers())
+  expect(shell(983).style.height).toBe('0px')
+  expect(rich(983)).toBeNull()
+  // Coming near them draws, measures and folds them to exact shells.
+  scroll(1000 * 80 - 400 - 1600)
+  act(() => vi.runAllTimers())
+  paint()
+  expect(rich(975)).not.toBeNull()
+  expect(rich(0)).toBeNull()
+  expect(shell(0).style.height).toBe('0px')
+  scroll(1000 * 80 - 400)
+  act(() => vi.runAllTimers())
+  paint()
+  expect(shell(975).style.height).toBe('80px')
+  expect(shell(975).querySelector('[hidden="until-found"]')?.textContent).toContain('row-975 retained prose')
+})
+
+it('grows the open tail before the first paint until it fills the viewport', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  rowHeight = 10
+  top = 1000 * 10 - 400
+  await act(async () => root.render(<Fixture key="open" open={16} />))
+  // 800px (2 viewports) of 10px rows: rounds of 8, 16, 32 and 64 rows.
+  expect(rich(864)).not.toBeNull()
+  expect(rich(863)).toBeNull()
+  expect(shell(863).hasAttribute('data-transcript-placeholder')).toBe(true)
+})
+
+it('measures every row at once when the open has no viewport', () => {
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0)
+  act(() => root.render(<Fixture key="open" open={16} />))
+  expect(host.querySelectorAll('[data-transcript-placeholder]').length).toBe(0)
+  expect(rich(0)).not.toBeNull()
+})
+
+it('gives Select All every row of an open, deferred ones included', () => {
+  top = 1000 * 80 - 400
+  act(() => root.render(<Fixture key="open" open={16} />))
+  act(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true })))
+  expect(rich(0)).not.toBeNull()
+  expect(rich(500)).not.toBeNull()
 })
