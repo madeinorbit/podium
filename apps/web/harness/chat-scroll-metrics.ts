@@ -430,6 +430,9 @@ const SCROLL_KEYS = new Set(Object.keys(KEY_DIRECTION))
  *  (touch slop), CSS px, measured with the self-check's injections on the Pixel
  *  emulation: every stroke's plain value was off by exactly this much. */
 export const TOUCH_SLOP_PX = 9.2
+/** A touch stroke that starts this soon after the previous one lifted may still
+ *  carry that stroke's fling (Chromium fling on the Pixel emulation). */
+const FLING_CARRY_MS = 300
 
 export interface PlainGesture {
   /** First and last frame index of the gesture. */
@@ -488,6 +491,20 @@ export function plainGestures(timeline: Timeline, derived = deriveFrames(timelin
         gesture.why = 'pointer drag'
         return
       }
+      // A stroke that starts while the previous stroke's fling still scrolls
+      // the page: the compositor's scroll is not the finger's travel.
+      const firstTouch = inputs.find((entry) => entry.type === 'touchstart')
+      const priorLift = firstTouch
+        ? timeline.inputs.findLast(
+            (entry) =>
+              (entry.type === 'touchend' || entry.type === 'touchcancel') &&
+              entry.t <= firstTouch.t,
+          )
+        : undefined
+      if (firstTouch && priorLift && firstTouch.t - priorLift.t < FLING_CARRY_MS) {
+        gesture.why = 'fling carry-over'
+        return
+      }
       let finger: number | null = null
       let travel = 0
       let lifted: number | null = null
@@ -503,11 +520,11 @@ export function plainGestures(timeline: Timeline, derived = deriveFrames(timelin
       // slop, and never applies that first stretch of travel.
       if (travel !== 0)
         reader += travel - Math.sign(travel) * Math.min(Math.abs(travel), TOUCH_SLOP_PX)
-      // Scroll after the finger lifted is a fling, of no recorded distance.
-      if (
-        lifted !== null &&
-        dys.some((frame) => frame.t > lifted! + 50 && Math.abs(frame.browser) >= DEADBAND_PX)
-      ) {
+      // Scroll after the finger lifted is a fling, of no recorded distance. The
+      // first frame after the lift may still paint the last move; a later one
+      // that scrolls is the fling, which starts at the lift.
+      const afterLift = lifted === null ? [] : dys.filter((frame) => frame.t > lifted!)
+      if (afterLift.slice(1).some((frame) => Math.abs(frame.browser) >= DEADBAND_PX)) {
         gesture.why = 'fling'
         return
       }
