@@ -33,6 +33,18 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
       'the column plan of each table, derived from the compiled schema alone; the same for every workspace, never database data',
   },
   {
+    file: 'store/workspace-package.ts',
+    name: 'sqliteTables',
+    reason:
+      'the SQLite twins of the installation-section tables, read once from the compiled schema; the same for every workspace, never database data',
+  },
+  {
+    file: 'store/workspace-package.ts',
+    name: 'sectionPlans',
+    reason:
+      'the column plan of each installation-section table, derived from the compiled schema alone; the same for every workspace, never database data',
+  },
+  {
     file: 'modules/derived-family.ts',
     name: 'SERVED_QUERIES',
     reason:
