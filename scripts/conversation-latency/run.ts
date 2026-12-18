@@ -514,6 +514,7 @@ async function newClient(
   ])
   await context.addInitScript(installLatencyProbe)
   const page = await context.newPage()
+  await deferUpdateOffers(page)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(`page: ${error.message}`))
   if (surface === 'phone') {
@@ -570,25 +571,47 @@ async function preferChat(rig: Rig): Promise<void> {
 
 /** The app is up and lists the seeded sessions' tasks. */
 async function appReady(page: Page, surface: Surface, fixture: ChatFixture): Promise<void> {
-  const first = fixture.sessions[0]!.title
-  if (surface === 'phone') {
-    // With no machine online the phone first says so; reading stays possible.
-    const review = page.getByRole('button', { name: 'Review work' })
-    await page
-      .getByText(first, { exact: true })
-      .first()
-      .or(review)
-      .first()
-      .waitFor({ state: 'visible', timeout: 120_000 })
-    if (await review.isVisible()) await review.click()
-  }
-  await page
-    .getByText(first, { exact: true })
-    .first()
-    .waitFor({ state: 'visible', timeout: 120_000 })
+  await passGates(page, fixture.sessions[0]!.title)
   void surface
   // Let the first sync settle before the first measured tap.
   await page.waitForTimeout(1500)
+}
+
+/**
+ * Get past what stands between a fresh client app and its task list, as a person would: the
+ * phone's "no agent machine" notice (Review work) and its one-time agent setup, which the fake
+ * machine answers with no agents (Install 0 and continue). Resolves once `title` shows.
+ */
+async function passGates(page: Page, title: string): Promise<string[]> {
+  const passed: string[] = []
+  const target = page.getByText(title, { exact: true }).first()
+  const gates = [
+    page.getByRole('button', { name: 'Review work' }),
+    page.getByRole('button', { name: /^Install \d+ and continue$/ }),
+  ]
+  const deadline = Date.now() + 120_000
+  while (Date.now() < deadline) {
+    if (await target.isVisible().catch(() => false)) return passed
+    for (const gate of gates) {
+      if (await gate.isVisible().catch(() => false)) {
+        passed.push(String(await gate.textContent().catch(() => '?')))
+        await gate.click({ timeout: 10_000 }).catch(() => {})
+      }
+    }
+    await page.waitForTimeout(250)
+  }
+  await target.waitFor({ state: 'visible', timeout: 1000 })
+  return passed
+}
+
+/** The web app's update offer covers the transcript: put it off, as the browser tests do. */
+async function deferUpdateOffers(page: Page): Promise<void> {
+  await page.addLocatorHandler(
+    page.getByRole('dialog', { name: 'Podium update', exact: true }),
+    async (dialog) => {
+      await dialog.getByRole('button', { name: 'Later', exact: true }).click()
+    },
+  )
 }
 
 /** Tap the session's task in the list: the clock starts at the pointer going down. */
@@ -719,6 +742,9 @@ async function measureF1(
 /** Items after the seeded ones, as the agent goes on: whole turns, numbered on. */
 class LiveTurns {
   private next: number
+  /** The marker of the newest marked item sent so far (empty before the first). */
+  lastMarked = ''
+
   constructor(
     private readonly tag: string,
     start: number,
@@ -737,8 +763,10 @@ class LiveTurns {
       const n = this.next++
       const item = chatItem(this.tag, n, new Date().toISOString())
       const sentAt = daemon.emit(sessionId, item)
-      if (n % ITEMS_PER_TURN !== 2 && n % ITEMS_PER_TURN !== 3)
-        return { marker: chatMarker(this.tag, n), sentAt }
+      if (n % ITEMS_PER_TURN !== 2 && n % ITEMS_PER_TURN !== 3) {
+        this.lastMarked = chatMarker(this.tag, n)
+        return { marker: this.lastMarked, sentAt }
+      }
     }
   }
   emitTurns(daemon: FakeDaemon, sessionId: string, items: number): string {
@@ -748,6 +776,7 @@ class LiveTurns {
       daemon.emit(sessionId, chatItem(this.tag, n, new Date().toISOString()))
       if (n % ITEMS_PER_TURN !== 2 && n % ITEMS_PER_TURN !== 3) marker = chatMarker(this.tag, n)
     }
+    if (marker) this.lastMarked = marker
     return marker
   }
 }
@@ -1331,6 +1360,7 @@ async function probe(root: string): Promise<void> {
         },
       ])
       await page.context().addInitScript(installLatencyProbe)
+      await deferUpdateOffers(page)
       const errors: string[] = []
       page.on('pageerror', (e) => errors.push(e.message))
       page.on('console', (m) => {
@@ -1341,12 +1371,7 @@ async function probe(root: string): Promise<void> {
       })
       await page.waitForTimeout(8000)
       await page.screenshot({ path: join(out, `${surface}-home.png`) })
-      const review = page.getByRole('button', { name: 'Review work' })
-      if (await review.isVisible().catch(() => false)) {
-        await review.click()
-        await page.waitForTimeout(4000)
-        await page.screenshot({ path: join(out, `${surface}-reviewed.png`) })
-      }
+      const gates = await passGates(page, live.title).catch((e) => [`failed: ${String(e)}`])
       const titleVisible = await page
         .getByText(live.title, { exact: true })
         .first()
@@ -1361,7 +1386,7 @@ async function probe(root: string): Promise<void> {
           ),
         ).slice(0, 200),
       )
-      const s = { titleVisible, testIds, url: page.url(), errors: [] as string[] } as Record<
+      const s = { gates, titleVisible, testIds, url: page.url(), errors: [] as string[] } as Record<
         string,
         unknown
       >
@@ -1411,6 +1436,7 @@ async function probe(root: string): Promise<void> {
       info[surface] = s
       await page.context().close()
     }
+    info.flows = await probeFlows(rig)
   } finally {
     daemon.close()
     await browser.close()
@@ -1419,6 +1445,68 @@ async function probe(root: string): Promise<void> {
     writeFileSync(join(out, 'probe.json'), JSON.stringify(info, null, 2))
     console.log(JSON.stringify(info, null, 2))
   }
+}
+
+/** A few samples of every flow on both surfaces, through the measuring code itself. */
+async function probeFlows(rig: Rig): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {}
+  const small = sessionsOf(rig.fixture, 2000)
+  const big = sessionsOf(rig.fixture, 20_000)
+  const at = (flow: Flow, surface: Surface, size: number) =>
+    cell({ flow, surface, size, machine: 'on', link: 'good', engine: 'sqlite' })
+  const step = async (name: string, body: (collected: Collected) => Promise<void>) => {
+    const collected: Collected = {}
+    const started = Date.now()
+    try {
+      await body(collected)
+    } catch (error) {
+      out[`${name}.error`] = String(error).slice(0, 2000)
+    }
+    out[name] = {
+      seconds: Math.round((Date.now() - started) / 1000),
+      cells: Object.values(collected).map((r) => ({
+        id: r.cell.id,
+        samples: r.samples.map((v) => Math.round(v)),
+        failed: r.failed,
+        failures: r.failures,
+        reconnect: r.reconnect?.map((v) => Math.round(v)),
+        extra: r.extra,
+      })),
+    }
+    log(`probe ${name}: ${JSON.stringify(out[name])}`)
+  }
+  // One live session for both surfaces: its items go on numbering where the last step stopped.
+  const liveSession = small[1]!
+  const turns = new LiveTurns(liveSession.tag, liveSession.size)
+  let newest = liveSession.newestMarker
+  for (const surface of ['web', 'phone'] as const) {
+    await step(`${surface}.F1-2000`, (c) =>
+      measureF1(rig, [at('F1-unseen', surface, 2000), at('F1-seen', surface, 2000)], 3, c),
+    )
+    await step(`${surface}.F1-20000`, (c) =>
+      measureF1(rig, [at('F1-unseen', surface, 20_000), at('F1-seen', surface, 20_000)], 2, c),
+    )
+    await step(`${surface}.F3`, (c) =>
+      measureF3(rig, at('F3', surface, 2000), liveSession, turns, newest, 4, c),
+    )
+    newest = turns.lastMarked
+    await step(`${surface}.F6`, (c) =>
+      measureF6(rig, at('F6', surface, 2000), liveSession, turns, newest, 2, c),
+    )
+    newest = turns.lastMarked
+    if (surface === 'web')
+      await step(`${surface}.F5-packed`, (c) =>
+        measureF5(rig, at('F5', surface, 20_000), big[0]!, 6, c),
+      )
+  }
+  out.costs = summarizeCosts()
+  return out
+}
+
+function summarizeCosts(): { frames: number; p50: number; p95: number; max: number } {
+  const sorted = [...costs].sort((a, b) => a - b)
+  const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))] ?? 0
+  return { frames: sorted.length, p50: q(0.5), p95: q(0.95), max: sorted.at(-1) ?? 0 }
 }
 
 // ---------------------------------------------------------------------------------------------

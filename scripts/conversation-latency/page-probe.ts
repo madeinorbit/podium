@@ -85,7 +85,12 @@ export function installLatencyProbe(): void {
     }
     return undefined
   }
+  /** The element last found per marker: re-checked first, so a found row costs no search. */
+  const lastFound = new Map<string, Element>()
   const findMarker = (marker: string): Element | undefined => {
+    const cached = lastFound.get(marker)
+    if (cached?.isConnected && visibleRect(cached) && cached.textContent?.includes(marker))
+      return cached
     const found = document.evaluate(
       `//text()[contains(., ${JSON.stringify(marker)})]`,
       document.body,
@@ -96,7 +101,10 @@ export function installLatencyProbe(): void {
     // A kept-mounted hidden panel can hold the same text: the first one on screen counts.
     for (let i = 0; i < found.snapshotLength; i++) {
       const el = found.snapshotItem(i)?.parentElement
-      if (el && visibleRect(el)) return el
+      if (el && visibleRect(el)) {
+        lastFound.set(marker, el)
+        return el
+      }
     }
     return undefined
   }
@@ -123,6 +131,8 @@ export function installLatencyProbe(): void {
     return false
   }
 
+  /** The transcript scroller last measured in: paging keeps it after the marker row unmounts. */
+  let lastScroller: HTMLElement | undefined
   let current: Promise<WatchResult> | undefined
   const watch = (spec: WatchSpec): void => {
     current = new Promise<WatchResult>((resolve) => {
@@ -139,16 +149,23 @@ export function installLatencyProbe(): void {
         resolve(result)
       }
       if (spec.pageUp) {
-        const el = findMarker(spec.marker)
-        const scroller = el && scrollerOf(el)
-        if (!el || !scroller) {
+        const kept =
+          lastScroller?.isConnected && visibleRect(lastScroller) ? lastScroller : undefined
+        const el = kept ? undefined : findMarker(spec.marker)
+        const scroller = kept ?? (el ? scrollerOf(el) : undefined)
+        if (!scroller) {
           finish({ ok: false, reason: 'pageUp: no marker or scroller', startedAt, frames })
           return
         }
+        lastScroller = scroller
         // The row at the top edge before the gesture (a web row's shell outlives its content).
         const box = scroller.getBoundingClientRect()
         const leaf = document.elementFromPoint(box.left + box.width / 2, box.top + 4)
         const hit = leaf && scroller.contains(leaf) && leaf !== scroller ? leaf : el
+        if (!hit) {
+          finish({ ok: false, reason: 'pageUp: nothing at the top edge', startedAt, frames })
+          return
+        }
         const top = hit.closest('[data-transcript-row]') ?? hit
         anchor = {
           el: top,
@@ -187,6 +204,7 @@ export function installLatencyProbe(): void {
           } else {
             const el = findMarker(spec.marker)
             const scroller = el && scrollerOf(el)
+            if (scroller) lastScroller = scroller
             const r = el && visibleRect(el)
             if (el && r) {
               const box = scroller
