@@ -902,8 +902,27 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.transcriptDelta',
+    name: 'frame.transcriptItems',
     schema: ServerMessage,
+    value: {
+      type: 'transcriptItems',
+      sessionId: 'sess-1',
+      items: [{ ...TRANSCRIPT_ITEM_MINIMAL, seq: 4, rev: 9 }],
+    },
+  },
+  {
+    name: 'frame.transcriptFollowing',
+    schema: ServerMessage,
+    value: { type: 'transcriptFollowing', sessionId: 'sess-1', rev: 9 },
+  },
+  {
+    name: 'frame.transcriptReread',
+    schema: ServerMessage,
+    value: { type: 'transcriptReread', sessionId: 'sess-1' },
+  },
+  {
+    name: 'frame.transcriptDelta',
+    schema: DaemonMessage,
     value: {
       type: 'transcriptDelta',
       sessionId: 'sess-1',
@@ -1030,7 +1049,7 @@ export const WIRE_FIXTURES: WireFixture[] = [
   {
     name: 'frame.transcriptSubscribe',
     schema: ClientMessage,
-    value: { type: 'transcriptSubscribe', sessionId: 'sess-1', since: 'cur-1' },
+    value: { type: 'transcriptSubscribe', sessionId: 'sess-1', fromRev: 9 },
   },
   {
     name: 'frame.updateGrant',

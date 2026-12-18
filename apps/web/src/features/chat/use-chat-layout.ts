@@ -1,10 +1,9 @@
 import { useHttpOrigin, useRequestClient, useUi } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import { matchesQuestionInteraction } from '@podium/client-core/values'
-import { isMachineOfflineForLiveTerminal, type SessionId } from '@podium/model/browser'
+import type { SessionId } from '@podium/model/browser'
 import type { RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { usePoolMachine } from '@/app/header-data'
 import type { Trpc } from '@/app/trpc'
 import type { MediaLightboxItem } from '@/components/MediaLightbox'
 import { useIsMobile } from '@/lib/hooks/use-is-mobile'
@@ -135,21 +134,6 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     scrollToBlock: scroll.scrollToBlock,
     clear: view.clearTranscriptReveal,
   })
-  // Unknown presence does not count as a reconnect. Losing the selected
-  // machine or hiding the pane also does not fabricate an online transition.
-  const machineId = active ? view.session?.machineId : undefined
-  const presenceMachine = usePoolMachine(machineId)
-  const presenceOnline = presenceMachine
-    ? !isMachineOfflineForLiveTerminal(presenceMachine)
-    : undefined
-  const previousPresenceOnline = useRef(presenceOnline)
-  useEffect(() => {
-    const previous = previousPresenceOnline.current
-    previousPresenceOnline.current = presenceOnline
-    if (previous === false && presenceOnline === true && log.initialLoaded)
-      void log.refresh({ disclose: true }).catch(() => {})
-  }, [presenceOnline, log])
-
   const attachments = useAttachments({ sessionId, trpc })
   const sends = conversation.sends
   const setDraft = view.setDraft

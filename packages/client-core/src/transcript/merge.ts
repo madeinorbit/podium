@@ -1,5 +1,4 @@
 import type { TranscriptItem } from '@podium/model'
-import { cursorInsertionIndex } from '../values/cursor-order'
 
 function sameValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true
@@ -37,9 +36,36 @@ export function sameTranscriptItems(
 }
 
 /**
- * Merge by stable item id, replacing growing content in place. Cursors are
- * position anchors only: they order unseen items and never identify a row.
- * An identical frame preserves the held array to avoid re-rendering.
+ * WHERE A NEW ITEM GOES (POD-9057): by its `seq`, the place the server's item store gave it, or
+ * -1 for "append" (the live tail, and an item without a seq). Scans from the tail and stops at
+ * the first held item with a lower seq, so an ordinary append costs one comparison. Held items
+ * without a seq (saved on the device before this order) are passed over.
+ */
+export function seqInsertionIndex(list: readonly TranscriptItem[], item: TranscriptItem): number {
+  const seq = item.seq
+  if (seq === undefined) return -1
+  let insertAt = -1
+  for (let index = list.length - 1; index >= 0; index--) {
+    const other = list[index]?.seq
+    if (other === undefined) continue
+    if (other < seq) return insertAt
+    insertAt = index
+  }
+  return insertAt
+}
+
+/**
+ * The key a conversation item is held under: its id, or its cursor when it has no id, as the
+ * server's item store keys it (POD-9057). An item without an id takes its cursor as its id.
+ */
+export function keyedTranscriptItem(item: TranscriptItem): TranscriptItem {
+  return item.id === '' && item.cursor ? { ...item, id: item.cursor } : item
+}
+
+/**
+ * Merge by stable item id, replacing changed content in place. New items are placed by their
+ * `seq` ({@link seqInsertionIndex}). An identical frame preserves the held array to avoid
+ * re-rendering.
  */
 export function mergeTranscriptFrame(
   held: readonly TranscriptItem[],
@@ -79,7 +105,7 @@ export function mergeIndexedTranscriptFrame(
   if (!next && additions.size === 0) return held as TranscriptItem[]
   const merged = next ?? [...held]
   for (const item of additions.values()) {
-    const insertion = cursorInsertionIndex(merged, item)
+    const insertion = seqInsertionIndex(merged, item)
     if (insertion < 0) {
       positions.set(item.id, merged.length)
       merged.push(item)
@@ -95,26 +121,25 @@ export function mergeIndexedTranscriptFrame(
 }
 
 /**
- * Reconcile a newest-window read without dropping live items beyond its tail.
- * Resolve the paging cursor inside the snapshot, then match that item's id in
- * the held window. A changed cursor must not make the same row a replacement
- * conversation. An empty read preserves the window; an unknown tail replaces it.
+ * A NEWEST PAGE OVER THE HELD WINDOW (POD-9057): the page replaces it, but a held item placed
+ * after the page's newest (its seq is higher: it came on the follow while the page was read) is
+ * kept after it. An empty page keeps the window. Held items without a seq go: they were saved on
+ * the device before items carried one, and the page has them.
  */
-export function reconcileTranscriptSnapshot(
+export function reconcileNewestPage(
   held: readonly TranscriptItem[],
-  snapshot: readonly TranscriptItem[],
-  snapshotTail: string | undefined,
+  page: readonly TranscriptItem[],
 ): TranscriptItem[] {
-  if (snapshot.length === 0) return held as TranscriptItem[]
-  const tail =
-    snapshotTail === undefined
-      ? snapshot.at(-1)
-      : snapshot.find((item) => item.cursor === snapshotTail)
-  const tailIndex = tail === undefined ? -1 : held.findIndex((item) => item.id === tail.id)
-  const unique = dedupeTranscriptItems(snapshot)
-  if (tailIndex < 0) return unique
-  const newerHeld = held.slice(tailIndex + 1)
-  return newerHeld.length === 0 ? unique : mergeTranscriptFrame(unique, newerHeld)
+  if (page.length === 0) return held as TranscriptItem[]
+  const unique = dedupeTranscriptItems(page)
+  let top: number | undefined
+  for (const item of unique) if (item.seq !== undefined && (top === undefined || item.seq > top)) top = item.seq
+  if (top === undefined) return unique
+  const ids = new Set(unique.map((item) => item.id))
+  const newer = held.filter(
+    (item) => item.seq !== undefined && item.seq > (top as number) && !ids.has(item.id),
+  )
+  return newer.length === 0 ? unique : [...unique, ...newer]
 }
 
 /** First occurrence wins, preserving page order. Identity is always item.id. */

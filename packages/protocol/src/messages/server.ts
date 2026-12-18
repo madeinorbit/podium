@@ -38,7 +38,12 @@ import {
   TerminalOutcomeMessage,
   WelcomeMessage,
 } from './terminal'
-import { TranscriptDeltaMessage, TurnPreviewMessage } from './transcript'
+import {
+  TranscriptFollowingMessage,
+  TranscriptItemsMessage,
+  TranscriptRereadMessage,
+  TurnPreviewMessage,
+} from './transcript'
 
 // ---- Server -> browser client ----
 export const SessionDraftChangedMessage = z.object({
@@ -69,7 +74,9 @@ export const ServerMessage = z.discriminatedUnion('type', [
   PongMessage,
   RateLimitedMessage,
   AttentionEventMessage,
-  TranscriptDeltaMessage,
+  TranscriptItemsMessage,
+  TranscriptFollowingMessage,
+  TranscriptRereadMessage,
   TurnPreviewMessage,
   FeedDeltaMessage,
   FeedRescopeMessage,

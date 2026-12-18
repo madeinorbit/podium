@@ -94,6 +94,7 @@ import { SessionTeardown } from './session-teardown'
 import { AutoContinueSettingsRefresh } from './settings-refresh'
 import { sessionSnapshot } from './snapshot-query'
 import { TurnPreviewAccumulator } from './turn-preview'
+import { followedItems, TranscriptFollows } from './transcript-follows'
 import { turnPreviewEnabled } from './turn-preview-flag'
 import { SessionView } from './view'
 import { SessionWorkspace } from './workspace'
@@ -398,7 +399,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
   })
   // Which parked sessions stay in memory (POD-6160): those an operation leases
-  // or a client views; every other stopped session is its row.
+  // or a client's terminal views; every other stopped session is its row. A
+  // client that follows the conversation does not count: following reads the
+  // item store, never the session (POD-9057).
   bag.residency = new SessionResidency({
     sessions: bag.sessions,
     store,
@@ -407,7 +410,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     settled: (sessionId) => bag.repository.settled(sessionId),
     viewed: (sessionId) => {
       for (const client of bag.clients.values()) {
-        if (client.attached.has(sessionId) || client.transcriptSubs.has(sessionId)) return true
+        if (client.attached.has(sessionId)) return true
       }
       return false
     },
@@ -803,9 +806,23 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     bag.state.setDraft(input, fromClientId)
   bag.draftRevision = (sessionId: SessionId) => bag.state.draftRevision(sessionId)
   bag.inbox = inbox
+  // THE FOLLOW LIST (POD-9057): a client app follows a conversation from a rev of the item
+  // store, read from the store; the session is never loaded for it.
+  bag.transcriptFollows = new TranscriptFollows({
+    items: store.chatItems,
+    machineOf: async (sessionId) => {
+      const row = await store.sessions.loadSession(sessionId)
+      return row && !row.deletedAt ? row.machineId : undefined
+    },
+    toMachine: (machineId, message) => {
+      void bag.toMachine(machineId, message)
+    },
+    fineWatch: turnPreviewEnabled(),
+  })
   bag.clientControl = new SessionClientControl({
     sessions: bag.sessions,
     residency: bag.residency,
+    follows: bag.transcriptFollows,
     ensureTranscript: (session) => bag.repository.ensureTranscript(session),
     state: bag.state,
     inbox,
@@ -1097,15 +1114,21 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.runtimeGateway = new SessionRuntimeGateway({ events: runtimeEventGate })
   // ONE ITEM PATH (POD-9055). A finished item reaches the server only as a runtime event, and
   // what the gate accepted into the session's item store is what everything else hears: the
-  // session's buffer and its subscribed clients take every item stored new or changed, and the
+  // session's buffer and its followers take every item stored new or changed, and the
   // bus's `transcript.delta` (delivery echoes, interrupt markers, murmur labels) every item
   // stored new. An item the store already held the same is told to no one.
   //
   // ONE FOLD PER SLICE (POD-7429). The gateway hands the complete items one
   // ingress transaction committed together; merging them into the buffer at
   // once replaces one full merge and sort per item.
+  //
+  // FOLLOWERS FIRST (POD-9057): the slice's items, stamped with their seq and rev, go to the
+  // session's followers before anything else runs, from the follow list: the session is not
+  // loaded for them. The gateway awaits each slice's listeners before the session's next slice,
+  // so a session's pushes go out in commit order.
   bag.runtimeGateway.onEvents(
     async (...[sessionId, events, positions]: Parameters<RuntimeEventBatchListener>) => {
+      bag.transcriptFollows.publish(sessionId, followedItems(events, positions))
       const { shown, added } = acceptedTranscriptItems(events, positions)
       if (shown.length === 0) return
       // A question's options are read from the store: its synthesis runs again once its item is
@@ -1130,8 +1153,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
    * deferred activation here. This is that activation: one listener on the
    * gateway's already-fanned-out stream, folding the in-progress turn and
    * publishing coalesced snapshots to whoever has the chat open. The daemon side
-   * of the activation is the `runtimeWatch` frame the terminal sends when its
-   * subscriber count crosses zero.
+   * of the activation is the `runtimeWatch` frame the follow list sends when a
+   * session's follower count crosses zero (POD-9057).
    *
    * The listener takes the WHOLE stream, coarse arms included, because two of
    * the three things the fold reacts to are coarse: the complete item that
@@ -1144,7 +1167,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
    */
   if (turnPreviewEnabled()) {
     const previews = new TurnPreviewAccumulator({
-      publish: (sessionId, frame) => bag.sessions.get(sessionId)?.terminal.applyTurnPreview(frame),
+      // To the session's followers, from the follow list (POD-9057): the session need not be in
+      // memory.
+      publish: (sessionId, frame) => bag.transcriptFollows.publishPreview(sessionId, frame),
       now: () => bag.now(),
       // A snapshot for a turn this process never saw start (POD-9051).
       readCheckpoint: (sessionId) => store.events.runtimeEventCheckpoint(sessionId),
@@ -1177,6 +1202,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
   })
   bag.daemonLifecycle = new SessionDaemonLifecycle({
+    transcriptFollows: bag.transcriptFollows,
     savedReadings: deps.savedReadings,
     markOfferInputSeen: async (sessionId, at) =>
       await store.sessions.markOfferInputSeen(bag.deps.writers.daemon, sessionId, at),

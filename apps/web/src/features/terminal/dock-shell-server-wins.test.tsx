@@ -38,7 +38,7 @@ let storeSessions: SessionMeta[] = []
 const dockShells: Record<string, SessionId> = {}
 
 const mockState = {
-  hub: { subscribeTranscript: () => () => {} },
+  hub: { followTranscript: () => ({ refollow() {}, close() {} }) },
   trpc: {
     sessions: {
       create: { mutate: vi.fn(async () => ({ sessionId: asSessionId('unused') })) },

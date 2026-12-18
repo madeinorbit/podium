@@ -184,12 +184,10 @@ describe('phone composer draft isolation', () => {
         transcript: transcriptRenders.count,
       }
       await act(async () =>
-        fixture.emit(
-          'transcriptDelta',
-          session.sessionId,
-          [{ id: 'stream', role: 'assistant', text: `token ${token}`, cursor: 'stream' }],
-          { reset: false },
-        ),
+        fixture.emit('transcriptFollow', session.sessionId, {
+          kind: 'items',
+          items: [{ id: 'stream', role: 'assistant', text: `token ${token}`, cursor: 'stream' }],
+        }),
       )
       await waitFor(() =>
         expect(screen.getByTestId('stream-text').textContent).toBe(`token ${token}`),

@@ -580,6 +580,44 @@ export class ChatItemsRepository {
     return await this.page('since', sessionId, rev, limit)
   }
 
+  /**
+   * WHAT A FOLLOW CATCHES UP ON (POD-9057): up to `limit` rows new or changed since `rev`, in rev
+   * order, with the head rev read in the same statement, so every item up to the head is either
+   * here or above `limit`. Never reads a pack file: `packedAbove` says a pack holds a rev above
+   * `rev` (the session's items moved into packs since), which a follow does not catch up on.
+   * One statement; a session with packs takes a second, a read of its few `chat_packs` rows.
+   */
+  async follow(
+    sessionId: SessionId,
+    rev: number,
+    limit: number,
+  ): Promise<{ head: number; items: readonly StoredChatItem[]; packedAbove: boolean }> {
+    const bounded = Math.max(0, Math.min(CHAT_ITEMS_PAGE_MAX, Math.floor(limit)))
+    const rows = (await pageRows(this.db, 'since').all({
+      sessionId,
+      at: rev,
+      limit: bounded,
+    })) as unknown as PageRow[]
+    let head = 0
+    let packCount = 0
+    const out: StoredChatItem[] = []
+    for (const row of rows) {
+      if (row.key === null) {
+        head = Number(row.rev ?? 0)
+        packCount = Number(row.seq ?? 0)
+        continue
+      }
+      const item = (
+        typeof row.body === 'string' ? JSON.parse(row.body) : row.body
+      ) as TranscriptItem
+      out.push({ seq: Number(row.seq), rev: Number(row.rev), key: row.key, item })
+    }
+    out.sort((a, b) => a.rev - b.rev)
+    const packedAbove =
+      packCount > 0 && this.packs !== undefined && (await this.packs.since(sessionId, rev)).length > 0
+    return { head, items: out, packedAbove }
+  }
+
   private async page(
     shape: ChatItemsPageShape,
     sessionId: SessionId,

@@ -65,7 +65,7 @@ function fixture({ initialRecords = [] as MessageRecordWire[] } = {}) {
   const runtime = fixtureRoot({
     drafts,
     access: {
-      hub: { subscribeTranscript: () => () => {} },
+      hub: { followTranscript: () => ({ refollow() {}, close() {} }) },
       trpc: {
         sessions: { transcriptRead: { query: async () => ({ items: [], hasMore: false }) } },
         messages: { cancel: { mutate: cancel }, records: { query: lookup } },

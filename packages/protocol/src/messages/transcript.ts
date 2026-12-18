@@ -2,31 +2,46 @@ import { boundedArray, SessionIdField, TranscriptItem, WIRE_FRAME_LIST_MAX } fro
 import { z } from 'zod'
 
 // TranscriptItem (and TranscriptRole / TranscriptTag) live in @podium/model
-// (POD-300). What stays here is the FRAMES: the delta stream and subscribe /
-// unsubscribe. The cursor-based read, the transcript-mirror pull and the context
-// read of a transcript on disk are machine queries (POD-8163, `machine-queries.ts`).
+// (POD-300). What stays here is the FRAMES: the daemon's delta stream, and a
+// client app's follow of a conversation from a position in the server's item
+// store (POD-9057). The cursor-based read, the transcript-mirror pull and the
+// context read of a transcript on disk are machine queries (POD-8163,
+// `machine-queries.ts`).
 
-// daemon -> server AND server -> client (identical shape). Streams newly-tailed
-// transcript items as they arrive. `tail` is the cursor of the last item in this
-// batch (the resume point for a late subscribe). `reset` replaces the client's
-// buffer (the tailer switched files, e.g. resume rolled into a fresh transcript).
+// daemon -> server. Streams newly-tailed transcript items as they arrive. `tail`
+// is the cursor of the last item in this batch. `reset` replaces the buffer (the
+// tailer switched files, e.g. resume rolled into a fresh transcript). A client app
+// never receives it: it follows the server's item store (POD-9057).
 export const TranscriptDeltaMessage = z.object({
   type: z.literal('transcriptDelta'),
   sessionId: SessionIdField,
-  // A late subscription can replay the entire server window in one frame.
   items: boundedArray(TranscriptItem, 12_000),
   tail: z.string().max(4096).optional(),
   reset: z.boolean().optional(),
 })
 export type TranscriptDeltaMessage = z.infer<typeof TranscriptDeltaMessage>
 
-// client -> server. `since` is the cursor of the last item the client already
-// holds; the server streams only items after it (omitted = stream from the live
-// tail / send what the server buffers).
+/**
+ * The most items one {@link TranscriptItemsMessage} carries, and how far behind a follow may
+ * start before the server asks the client app to read again ({@link TranscriptRereadMessage}).
+ */
+export const TRANSCRIPT_FOLLOW_MAX_ITEMS = 500
+/** The most bytes one {@link TranscriptItemsMessage} is, JSON-encoded. */
+export const TRANSCRIPT_FOLLOW_FRAME_BYTES = 1024 * 1024
+
+/**
+ * client -> server: FOLLOW A CONVERSATION FROM A POSITION (POD-9057).
+ *
+ * `fromRev` is the session's rev the client app holds: the `rev` of the newest page it read,
+ * or the last `transcriptFollowing` it received. The server sends every item new or changed
+ * since (`transcriptItems`), then `transcriptFollowing`, then the in-progress turn
+ * (`turnPreview`), then each item as it is stored. Sent again for a session already followed,
+ * it starts over from the new `fromRev`.
+ */
 export const TranscriptSubscribeMessage = z.object({
   type: z.literal('transcriptSubscribe'),
   sessionId: SessionIdField,
-  since: z.string().max(4096).optional(),
+  fromRev: z.number().int().nonnegative(),
 })
 export type TranscriptSubscribeMessage = z.infer<typeof TranscriptSubscribeMessage>
 
@@ -35,6 +50,38 @@ export const TranscriptUnsubscribeMessage = z.object({
   sessionId: SessionIdField,
 })
 export type TranscriptUnsubscribeMessage = z.infer<typeof TranscriptUnsubscribeMessage>
+
+/**
+ * server -> client: items of a followed conversation, each stamped with its `seq` (its place
+ * on screen) and `rev` (when it was last stored). A catch-up after `transcriptSubscribe` is in
+ * rev order and may skip revs (a changed item keeps only its newest rev); a push after
+ * `transcriptFollowing` takes the revs that follow the last one sent. At most
+ * {@link TRANSCRIPT_FOLLOW_MAX_ITEMS} items and {@link TRANSCRIPT_FOLLOW_FRAME_BYTES} bytes.
+ */
+export const TranscriptItemsMessage = z.object({
+  type: z.literal('transcriptItems'),
+  sessionId: SessionIdField,
+  items: boundedArray(TranscriptItem, TRANSCRIPT_FOLLOW_MAX_ITEMS),
+})
+export type TranscriptItemsMessage = z.infer<typeof TranscriptItemsMessage>
+
+/** server -> client: the catch-up is complete; the client app holds everything up to `rev`,
+ *  and what follows is pushed as it is stored. */
+export const TranscriptFollowingMessage = z.object({
+  type: z.literal('transcriptFollowing'),
+  sessionId: SessionIdField,
+  rev: z.number().int().nonnegative(),
+})
+export type TranscriptFollowingMessage = z.infer<typeof TranscriptFollowingMessage>
+
+/** server -> client: the follow is too far behind to catch up item by item (more than
+ *  {@link TRANSCRIPT_FOLLOW_MAX_ITEMS} items, or items moved into packs). The client app reads
+ *  the newest page and follows from its `rev`. */
+export const TranscriptRereadMessage = z.object({
+  type: z.literal('transcriptReread'),
+  sessionId: SessionIdField,
+})
+export type TranscriptRereadMessage = z.infer<typeof TranscriptRereadMessage>
 
 // ---------------------------------------------------------------------------
 // The turn preview — the in-progress half of a turn (POD-2293)

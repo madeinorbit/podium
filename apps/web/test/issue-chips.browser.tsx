@@ -64,7 +64,7 @@ let pool: ReturnType<typeof useWorklistPool> = null
 let open: ((value: boolean) => void) | undefined
 const failures: string[] = []
 const transcriptListeners = new Set<
-  Parameters<ClientRuntime['services']['connection']['hub']['subscribeTranscript']>[2]
+  Parameters<ClientRuntime['services']['connection']['hub']['followTranscript']>[2]
 >()
 
 function Fixture() {
@@ -116,11 +116,14 @@ root.render(
     attachRuntime={(owner) => {
       // Feed synthetic deltas through the real transcript controller and
       // compute worker without connecting this fixture to a server.
-      owner.services.connection.hub.subscribeTranscript = (id, _since, listener) => {
+      owner.services.connection.hub.followTranscript = (id, _fromRev, listener) => {
         if (id !== sessionId) throw new Error('Unexpected fixture transcript')
         transcriptListeners.add(listener)
-        return () => {
-          transcriptListeners.delete(listener)
+        return {
+          refollow() {},
+          close() {
+            transcriptListeners.delete(listener)
+          },
         }
       }
       return attachWorklistPool(owner, (error) => failures.push(error.message))
@@ -162,7 +165,7 @@ const proof = {
       ? { id: `message-${items.length}`, cursor: `cursor-${items.length}`, role: 'assistant', text }
       : { ...previous, text }
     items = append ? [...items, next] : [...items.slice(0, -1), next]
-    for (const listener of transcriptListeners) listener([next], { reset: false })
+    for (const listener of transcriptListeners) listener({ kind: 'items', items: [next] })
     return next.id
   },
 }

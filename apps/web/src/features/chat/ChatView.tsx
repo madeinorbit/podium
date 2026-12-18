@@ -236,6 +236,7 @@ export const ScopedChatComposer = observer(function ScopedChatComposer({
         turnError={chat.view.turnError}
         transcriptFreshness={chat.view.transcriptFreshness}
         offlineAsOf={chat.view.offlineAsOf}
+        behindSince={chat.view.behindSince}
         autoFocusKey={composerKey}
         tipAnchor={askAnythingAnchor(sessionId)}
         transcriptSettled={chat.view.phase !== 'loading'}

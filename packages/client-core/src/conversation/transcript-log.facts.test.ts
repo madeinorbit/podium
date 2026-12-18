@@ -21,7 +21,7 @@ const row = (
   role: TranscriptItem['role'],
   offset: number,
   extra: Partial<TranscriptItem> = {},
-): TranscriptItem => ({ id, role, cursor: cursor(offset), text: id, ...extra })
+): TranscriptItem => ({ id, role, cursor: cursor(offset), seq: offset, text: id, ...extra })
 const ask = (id: string, offset: number, answered = false) =>
   row(id, 'tool', offset, {
     text: '',
@@ -38,13 +38,16 @@ async function fixture(
   collapseMachineContext = false,
 ) {
   let page: TranscriptPage = { items, head: 'head', tail: items.at(-1)?.cursor, hasMore: true }
-  let listener: Parameters<TranscriptSource['subscribe']>[2] | undefined
+  let listener: Parameters<TranscriptSource['follow']>[2] | undefined
   const source: TranscriptSource = {
     read: async () => page,
-    subscribe: (_id, _since, next) => {
+    follow: (_id, _fromRev, next) => {
       listener = next
-      return () => {
-        listener = undefined
+      return {
+        refollow() {},
+        close() {
+          listener = undefined
+        },
       }
     },
   }
@@ -53,14 +56,15 @@ async function fixture(
     source,
     initialLimit,
     retainHistory: () => retainHistory,
-    visible: () => false,
     questions,
     collapseMachineContext,
   })
   await controller.start()
   return {
     controller,
-    emit: (next: TranscriptItem[], reset = false) => listener?.(next, { reset }),
+    // A reset is the conversation's own clear; everything else arrives on the follow.
+    emit: (next: TranscriptItem[], reset = false) =>
+      reset ? controller.merge(next, { reset: true }) : listener?.({ kind: 'items', items: next }),
     page: (next: TranscriptPage) => {
       page = next
     },
@@ -560,11 +564,10 @@ describe('latest handoff pair (POD-5652)', () => {
       sessionId: asSessionId('facts'),
       source: {
         read: async () => page,
-        subscribe: () => () => {},
+        follow: () => ({ refollow() {}, close() {} }),
       },
       initialLimit: 8,
       retainHistory: () => retain,
-      visible: () => false,
     })
     try {
       await log.start()

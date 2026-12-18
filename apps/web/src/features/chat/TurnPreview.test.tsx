@@ -72,7 +72,8 @@ const frame = (over: Partial<TurnPreviewMessage> = {}): TurnPreviewMessage => ({
 })
 
 function createConversation(hub: unknown, sessionId = SESSION) {
-  let intake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+  // The conversation's follow (POD-9057): items arrive as `items` events.
+  let intake: ((event: { kind: 'items'; items: TranscriptItem[] }) => void) | undefined
   const drafts = new DraftStore({
     storage: { get: () => null, set: () => {} },
     hub: {
@@ -104,10 +105,13 @@ function createConversation(hub: unknown, sessionId = SESSION) {
     transcript: {
       source: {
         read: async () => ({ items: [], hasMore: false }),
-        subscribe: (_id: unknown, _since: unknown, listener: typeof intake) => {
+        follow: (_id: unknown, _fromRev: unknown, listener: typeof intake) => {
           intake = listener
-          return () => {
-            intake = undefined
+          return {
+            refollow() {},
+            close() {
+              intake = undefined
+            },
           }
         },
       } as never,
@@ -118,7 +122,7 @@ function createConversation(hub: unknown, sessionId = SESSION) {
     conversation,
     drafts,
     /** Finished items reach the window as the live transcript delivers them. */
-    deliver: (items: TranscriptItem[]) => act(() => intake?.(items, { reset: false })),
+    deliver: (items: TranscriptItem[]) => act(() => intake?.({ kind: 'items', items })),
   }
 }
 

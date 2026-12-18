@@ -51,7 +51,7 @@ vi.mock('@/lib/voice', () => ({
 }))
 
 let storeSessions: SessionView[] = []
-const fakeHub = { subscribeTranscript: (): (() => void) => () => {} }
+const fakeHub = { followTranscript: () => ({ refollow() {}, close() {} }) }
 const fakeTrpc = {
   settings: {
     get: { query: vi.fn(async () => ({ roles: { coding: { startScreen: 'native' as const } } })) },

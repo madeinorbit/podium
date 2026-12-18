@@ -56,7 +56,10 @@ const f = vi.hoisted(() => ({
   configure: vi.fn(async () => ({ ok: true })),
   resolveShell: vi.fn(async () => ({ sessionId: 'pane-19' })),
   transcriptRead: vi.fn(async (_input: unknown) => ({ items: [], hasMore: false })),
-  transcript: vi.fn((_session: unknown, _since?: unknown, _listener?: unknown) => () => {}),
+  transcript: vi.fn((_session: unknown, _fromRev?: unknown, _listener?: unknown) => ({
+    refollow() {},
+    close() {},
+  })),
   confirm: vi.fn(async () => true),
 }))
 const paneDrafts = new DraftStore({
@@ -238,7 +241,7 @@ beforeEach(() => {
     replica: f.owner,
     selectedIssueId: null,
     uiState: { get: () => null, set: vi.fn(), subscribe: () => () => {} },
-    hub: { subscribeTranscript: f.transcript },
+    hub: { followTranscript: f.transcript },
     trpc: {
       settings: { get: { query: async () => ({ roles: { coding: { startScreen: 'chat' } } }) } },
       sessions: { configure: { mutate: f.configure }, transcriptRead: { query: f.transcriptRead } },

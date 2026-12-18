@@ -3,11 +3,13 @@ import type { SessionId, TranscriptItem } from '@podium/model'
 export {
   dedupeTranscriptItems,
   freshOlderTranscriptPage,
+  keyedTranscriptItem,
   mergeTranscriptFrame,
   prependTranscriptItems,
-  reconcileTranscriptSnapshot,
+  reconcileNewestPage,
   sameTranscriptItem,
   sameTranscriptItems,
+  seqInsertionIndex,
 } from './merge'
 
 export type TranscriptFreshness = 'checking' | 'rendering' | 'saved' | null
@@ -33,13 +35,33 @@ export interface TranscriptReadRequest {
   limit: number
 }
 
+/**
+ * One event of a followed conversation (POD-9057). `subscribing`: a follow is being sent (what
+ * comes next is a catch-up). `items`: items stamped with their `seq` and `rev`. `following`:
+ * the catch-up is done and everything up to `rev` was sent. `reread`: too far behind; read the
+ * newest page and follow from its rev.
+ */
+export type TranscriptFollowEvent =
+  | { kind: 'subscribing' }
+  | { kind: 'items'; items: TranscriptItem[] }
+  | { kind: 'following'; rev: number }
+  | { kind: 'reread' }
+
+/** A follow held open by {@link TranscriptSource.follow}. */
+export interface TranscriptFollow {
+  /** Follow again now, from the rev the observer holds. */
+  refollow(): void
+  close(): void
+}
+
 export interface TranscriptSource {
   read(request: TranscriptReadRequest): Promise<TranscriptPage>
-  subscribe(
+  /** Follow the conversation from `fromRev()`, asked again on each follow (a reconnect). */
+  follow(
     sessionId: SessionId,
-    since: string | undefined,
-    listener: (items: TranscriptItem[], meta: { reset: boolean }) => void,
-  ): () => void
+    fromRev: () => number,
+    listener: (event: TranscriptFollowEvent) => void,
+  ): TranscriptFollow
 }
 
 export interface TranscriptCacheEntry {
@@ -94,9 +116,6 @@ export interface TranscriptSourceOptions {
   connection?: TranscriptConnection
   initialLimit?: number
   pageLimit?: number
-  /** Whether the reader can see the transcript now. The live heartbeat skips
-   *  a tick nobody would see; absent means always visible. */
-  visible?: () => boolean
   /** Keep the loaded prefix during newest reads while a host is reading history.
    * An explicit source reset always replaces the transcript. */
   retainHistory?: () => boolean
@@ -107,40 +126,9 @@ export interface TranscriptSourceOptions {
   questions?: readonly ('userEcho' | 'latestRecordedAt')[]
 }
 
-/**
- * What the session row says about activity the transcript should be recording
- * — see {@link TranscriptLog.observeActivity}.
- */
-export interface TranscriptActivity {
-  /** A fingerprint of the row fields that move when the agent does anything;
-   *  {@link transcriptActivitySignal} is the one every host uses. */
-  signal: string
-  /** The session has a process that can append to the transcript. */
-  live: boolean
-}
-
-/** Trailing settle coalesces activity and phase changes before a re-read.
- *  While a turn runs, the session's activity reading (the activity feed, or
- *  its `session.activity` reading) moves at most once a minute, the daemon's
- *  gap; the record's `lastActiveAt` may stand still for the whole turn
- *  (POD-8048). */
-export const TRANSCRIPT_ACTIVITY_SETTLE_MS = 400
-/** The floor under a live transcript: one newest-item probe, escalating to a
- *  full reconcile only when the tail differs [POD-701]. This six-second probe
- *  heals a dropped stream frame between the minute-spaced activity signals. */
-export const TRANSCRIPT_LIVE_HEARTBEAT_MS = 6_000
-
-/** The session fields that advance on exactly the activity a transcript
- *  records: its activity time (`sessionActivityAt`, the newer of the record
- *  and the reading, POD-8048), its phase and its busy reading. */
-export function transcriptActivitySignal(session: {
-  lastActiveAt?: string | null
-  activityAt?: string
-  busy?: boolean | null
-  agentState?: { phase?: string; since?: string } | null
-}): string {
-  return `${session.activityAt ?? session.lastActiveAt ?? ''}|${session.agentState?.phase ?? ''}|${session.agentState?.since ?? ''}|${session.busy ?? ''}`
-}
+/** How long the live connection is down, with the chat open, before the chat says it is behind
+ *  (POD-9057). */
+export const TRANSCRIPT_BEHIND_AFTER_MS = 5_000
 
 export interface TranscriptState {
   sessionId: SessionId
@@ -157,6 +145,9 @@ export interface TranscriptState {
   subscriptionHealthy: boolean
   freshness: TranscriptFreshness
   offlineAsOf: number | null
+  /** When the live connection went down, once it has been down {@link TRANSCRIPT_BEHIND_AFTER_MS}
+   *  with the chat open; null again when the follow is caught up (POD-9057). */
+  behindSince: number | null
 }
 
 export interface TranscriptRefreshOptions {

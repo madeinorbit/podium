@@ -23,7 +23,7 @@ it('bounds stream, append, retained read and prepend producer work at 1x/4x hist
     const changes: TranscriptChange[] = []
     const log = new TranscriptLog({
       sessionId: asSessionId('incremental-work'),
-      source: { read: async () => page, subscribe: () => () => {} },
+      source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
       cache: { ...fakeTranscriptCache(), write },
       retainHistory: () => true,
       onChange: change => changes.push(change),
@@ -70,7 +70,7 @@ it('keeps old snapshots immutable and preserves keyed facts across prefix and cu
   let page: TranscriptPage = { items: [item(-2, 'user'), item(-1)], head: 'older', hasMore: false }
   const log = new TranscriptLog({
     sessionId: asSessionId('incremental-snapshots'),
-    source: { read: async () => page, subscribe: () => () => {} },
+    source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
     cache: fakeTranscriptCache({ items: [item(0, 'user'), item(2)], savedAt: 1 }),
     retainHistory: () => true,
   })
@@ -107,7 +107,10 @@ it('hands the device store the whole held window, read when the write lands', as
   const windows: (() => readonly TranscriptItem[])[] = []
   const log = new TranscriptLog({
     sessionId: asSessionId('cache-contract'),
-    source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+    source: {
+        read: async () => ({ items: [], hasMore: false }),
+        follow: () => ({ refollow() {}, close() {} }),
+      },
     cache: { ...cache, write: (_id, window) => void windows.push(window) },
     retainHistory: () => true,
   })

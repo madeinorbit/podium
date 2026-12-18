@@ -84,6 +84,7 @@ export const ChatComposer = observer(function ChatComposer({
   turnError,
   transcriptFreshness,
   offlineAsOf,
+  behindSince = null,
   autoFocusKey,
   tipAnchor,
   transcriptSettled,
@@ -129,6 +130,8 @@ export const ChatComposer = observer(function ChatComposer({
   /** Whether the visible transcript is being checked, rendered, or remains saved-only. */
   transcriptFreshness: TranscriptFreshness
   offlineAsOf: number | null
+  /** The live connection went down at this time and the chat has not caught up (POD-9057). */
+  behindSince?: number | null
 
   /** Re-focus on a session switch — the mobile AgentPanel reuses one instance. */
   autoFocusKey: string
@@ -531,7 +534,10 @@ export const ChatComposer = observer(function ChatComposer({
       </div>
       {(stop || interruptError) && <InterruptNotice session={stop} error={interruptError} />}
       {!replying && posture && <PostureNotices session={posture} />}
-      {(turnError !== null || transcriptFreshness !== null || offlineAsOf !== null) && (
+      {(turnError !== null ||
+        transcriptFreshness !== null ||
+        offlineAsOf !== null ||
+        behindSince !== null) && (
         <div className="composer-notices">
           {turnError !== null && (
             <div
@@ -557,6 +563,13 @@ export const ChatComposer = observer(function ChatComposer({
                   <span>showing previous messages</span>
                 </>
               )}
+            </div>
+          )}
+          {behindSince !== null && (
+            <div className="composer-notice" data-notice="behind" role="status">
+              <CloudOff size={12} aria-hidden="true" />
+              <strong>Behind</strong>
+              <span>since {new Date(behindSince).toLocaleTimeString()}</span>
             </div>
           )}
           {offlineAsOf !== null && (

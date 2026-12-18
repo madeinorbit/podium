@@ -1,3 +1,4 @@
+import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import type { SessionView, SessionViewInput } from '@podium/client-core/session-values'
 import { asMachineId, asSessionId, type SessionId, type TranscriptItem } from '@podium/model'
 import { waitFor } from '@testing-library/react'
@@ -20,13 +21,25 @@ import { setFakeStore } from './test-support/fake-store-handle'
 // drops and clears when it returns without any re-read.
 // ---------------------------------------------------------------------------
 
-type DeltaCb = (items: TranscriptItem[], meta: { reset: boolean }) => void
+type DeltaCb = (items: TranscriptItem[], meta?: { reset: boolean }) => void
 
 const fakeHub = {
-  subscribes: [] as Array<{ sessionId: SessionId; since: string | undefined; cb: DeltaCb }>,
-  subscribeTranscript(sessionId: SessionId, since: string | undefined, cb: DeltaCb): () => void {
-    this.subscribes.push({ sessionId, since, cb })
-    return () => {}
+  subscribes: [] as Array<{ sessionId: SessionId; fromRev: number; cb: DeltaCb }>,
+  refollows: [] as Array<{ sessionId: SessionId; fromRev: number }>,
+  // The conversation follows from a rev (POD-9057); a test pushes items as the follow would.
+  followTranscript(
+    sessionId: SessionId,
+    fromRev: () => number,
+    listener: (event: TranscriptFollowEvent) => void,
+  ): { refollow(): void; close(): void } {
+    // A reset is what the server now says as `transcriptReread`.
+    const cb: DeltaCb = (items, meta) =>
+      listener(meta?.reset ? { kind: 'reread' } : { kind: 'items', items })
+    this.subscribes.push({ sessionId, fromRev: fromRev(), cb })
+    return {
+      refollow: () => this.refollows.push({ sessionId, fromRev: fromRev() }),
+      close() {},
+    }
   },
 }
 
@@ -128,6 +141,7 @@ let root: Root
 beforeEach(() => {
   reads.length = 0
   fakeHub.subscribes.length = 0
+  fakeHub.refollows.length = 0
   storeSessions = [meta({})]
   storeMachines = []
   container = document.createElement('div')

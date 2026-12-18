@@ -114,7 +114,8 @@ export const SESSION_QUERIES = {
       ),
   ),
   /** Authorized chat window: a page of the session's stored items, whatever state its machine
-   * is in (POD-9056). Paging anchors are opaque. */
+   * is in (POD-9056). Paging anchors are opaque. Each item carries its seq and rev, which the
+   * client app places and follows by (POD-9057). */
   transcriptRead: q(
     z.object({
       sessionId: SessionIdField,
@@ -124,10 +125,11 @@ export const SESSION_QUERIES = {
     }),
     async (s, input) => {
       await assertMayReadSession(s, input.sessionId)
-      return await s.services.transcripts.read(input, {
-        kind: 'user',
-        id: asUserId(s.caller.userId),
-      })
+      return await s.services.transcripts.read(
+        input,
+        { kind: 'user', id: asUserId(s.caller.userId) },
+        { positions: true },
+      )
     },
   ),
   /** Read toolkit tiers 1–2 (#237): structured status (phase,

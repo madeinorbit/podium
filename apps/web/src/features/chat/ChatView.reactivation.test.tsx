@@ -9,6 +9,7 @@
  * re-activation re-read was skipped entirely while the first read was still
  * pending, holding every heal closed until the stale read resolved.
  */
+import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import {
   asSessionId,
   type SessionId,
@@ -21,7 +22,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import './test-support/client-core-mock'
 
-type DeltaCb = (items: TranscriptItem[], meta: { reset: boolean }) => void
+type DeltaCb = (items: TranscriptItem[], meta?: { reset: boolean }) => void
 
 interface ReadCall {
   input: { sessionId: SessionId; anchor?: string; direction: 'before' | 'after'; limit: number }
@@ -29,10 +30,22 @@ interface ReadCall {
 }
 
 const fakeHub = {
-  subscribes: [] as Array<{ sessionId: SessionId; since: string | undefined; cb: DeltaCb }>,
-  subscribeTranscript(sessionId: SessionId, since: string | undefined, cb: DeltaCb): () => void {
-    this.subscribes.push({ sessionId, since, cb })
-    return () => {}
+  subscribes: [] as Array<{ sessionId: SessionId; fromRev: number; cb: DeltaCb }>,
+  refollows: [] as Array<{ sessionId: SessionId; fromRev: number }>,
+  // The conversation follows from a rev (POD-9057); a test pushes items as the follow would.
+  followTranscript(
+    sessionId: SessionId,
+    fromRev: () => number,
+    listener: (event: TranscriptFollowEvent) => void,
+  ): { refollow(): void; close(): void } {
+    // A reset is what the server now says as `transcriptReread`.
+    const cb: DeltaCb = (items, meta) =>
+      listener(meta?.reset ? { kind: 'reread' } : { kind: 'items', items })
+    this.subscribes.push({ sessionId, fromRev: fromRev(), cb })
+    return {
+      refollow: () => this.refollows.push({ sessionId, fromRev: fromRev() }),
+      close() {},
+    }
   },
 }
 
@@ -167,6 +180,7 @@ let root: Root
 beforeEach(() => {
   reads.length = 0
   fakeHub.subscribes.length = 0
+  fakeHub.refollows.length = 0
   storeSessions = [meta({})]
   storeDrafts = {}
   fakeUiValues.clear()
@@ -223,17 +237,24 @@ describe('POD-4719 warm re-activation keeps the transcript', () => {
     expect(fakeHub.subscribes).toHaveLength(0)
 
     await act(async () => {
-      reads[0]?.resolve({ items: BOUND_TURNS(), head: 'c-u1', tail: 'c-a1', hasMore: false })
+      reads[0]?.resolve({
+        items: BOUND_TURNS(),
+        head: 'c-u1',
+        tail: 'c-a1',
+        hasMore: false,
+        rev: 2,
+      })
     })
     await flush()
     expect(reads).toHaveLength(1)
     expect(markersPresent()).toBe(true)
-    expect(fakeHub.subscribes.map(({ sessionId, since }) => ({ sessionId, since }))).toEqual([
-      { sessionId: asSessionId('s1'), since: 'c-a1' },
+    // The follow starts at the page's rev (POD-9057).
+    expect(fakeHub.subscribes.map(({ sessionId, fromRev }) => ({ sessionId, fromRev }))).toEqual([
+      { sessionId: asSessionId('s1'), fromRev: 2 },
     ])
   })
 
-  it('a same-content re-read after a warm toggle does not blank rendered turns', async () => {
+  it('a warm toggle follows again from the held rev instead of reading, and keeps the turns', async () => {
     act(() => {
       root.render(
         <ChatView sessionId={asSessionId('s1')} active={true} deferInitialTranscript={false} />,
@@ -242,7 +263,13 @@ describe('POD-4719 warm re-activation keeps the transcript', () => {
     await flush()
     expect(reads).toHaveLength(1)
     await act(async () => {
-      reads[0]?.resolve({ items: BOUND_TURNS(), head: 'c-u1', tail: 'c-a1', hasMore: false })
+      reads[0]?.resolve({
+        items: BOUND_TURNS(),
+        head: 'c-u1',
+        tail: 'c-a1',
+        hasMore: false,
+        rev: 2,
+      })
     })
     await flush()
     expect(markersPresent()).toBe(true)
@@ -255,25 +282,16 @@ describe('POD-4719 warm re-activation keeps the transcript', () => {
     })
     await flush()
 
-    // Back to chat: the re-read resolves the SAME rows (fresh objects, same
-    // identity). The previously rendered turns must stay on screen — before
-    // the fix the dropped graph never recomputed and the feed went blank.
+    // Back to chat: what changed while away comes as the follow's catch-up from the held rev
+    // (POD-9057); the view reads nothing and the rendered turns stay.
     act(() => {
       root.render(
         <ChatView sessionId={asSessionId('s1')} active={true} deferInitialTranscript={false} />,
       )
     })
     await flush()
-    expect(reads.length).toBeGreaterThanOrEqual(2)
-    await act(async () => {
-      reads[reads.length - 1]?.resolve({
-        items: BOUND_TURNS(),
-        head: 'c-u1',
-        tail: 'c-a1',
-        hasMore: false,
-      })
-    })
-    await flush()
+    expect(reads).toHaveLength(1)
+    expect(fakeHub.refollows).toEqual([{ sessionId: asSessionId('s1'), fromRev: 2 }])
     expect(markersPresent()).toBe(true)
     expect(container.querySelector('[data-testid="transcript-empty-state"]')).toBeNull()
   })

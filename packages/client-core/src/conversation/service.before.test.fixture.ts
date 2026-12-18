@@ -1,11 +1,11 @@
 import type { SessionId, SessionOffer } from '@podium/model'
 import type { TurnPreviewItem, TurnPreviewMessage } from '@podium/protocol'
-import { action, computed, makeObservable, observable, observableRef, reaction } from 'mobx'
+import { action, computed, makeObservable, observable, observableRef } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
 
 /** The failure shape the old request read served; frozen with this fixture. */
 
-import { type TranscriptConnection, transcriptActivitySignal } from '../transcript/contracts'
+import type { TranscriptConnection } from '../transcript/contracts'
 import { type ConversationContext, nativeSessionCanInterrupt } from './contracts'
 import type { DraftStore } from './draft-store'
 import {
@@ -90,7 +90,7 @@ export class Conversation {
       sessionId: options.sessionId,
       connection: options.connection,
       questions: ['userEcho', 'latestRecordedAt'],
-      enqueueFrame: (items, meta) => this.frames.enqueue(() => this.transcript.merge(items, meta)),
+      enqueueFrame: (work) => this.frames.enqueue(work),
       onChange: (change) => this.transcriptChanged(change),
     })
     this.graph = new TranscriptGraph(this.transcript.items)
@@ -155,22 +155,6 @@ export class Conversation {
           this.clearPreview()
         }),
       )
-    this.stops.push(
-      reaction(
-        () => {
-          const session = this.options.readSession?.()
-          return {
-            signal: transcriptActivitySignal(session ?? {}),
-            live: nativeSessionCanInterrupt(session?.status),
-          }
-        },
-        (activity) => this.transcript.observeActivity(activity),
-        {
-          fireImmediately: true,
-          equals: (left, right) => left.signal === right.signal && left.live === right.live,
-        },
-      ),
-    )
     this.sends.start()
     this.startPromise = this.transcript.start()
     return this.startPromise

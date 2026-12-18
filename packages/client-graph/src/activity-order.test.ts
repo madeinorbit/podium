@@ -13,7 +13,6 @@
 import '@podium/client-graph/synced-models'
 import { compareRecency } from '@podium/client-core/focus'
 import { type SessionView, sessionActivityAt } from '@podium/client-core/session-values'
-import { transcriptActivitySignal } from '@podium/client-core/transcript'
 import { pickPaneSession, repoUsageAt } from '@podium/client-core/values'
 import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
@@ -254,27 +253,6 @@ describe('M3, M4: usage and shown ages read the activity time', () => {
       expect(seen.get().age).toBe(RECORD.A)
       expect(sessionActivityAt({ lastActiveAt: RECORD.B })).toBe(RECORD.B)
       seen.stop()
-    } finally {
-      pool.dispose()
-    }
-  })
-})
-
-describe('M5: the transcript refresh key moves with the reading during a turn (6)', () => {
-  it('a reading that moves while the record stands still changes the key', () => {
-    const { pool, feed } = world()
-    try {
-      const model = pool.sessionObject('A')
-      const keys = watch(() => transcriptActivitySignal(model))
-      const first = keys.get()
-      feed({ kind: 'snapshot', entries: [entry('A', T0 + 60_000)] })
-      const second = keys.get()
-      feed({ kind: 'update', changed: [entry('A', T0 + 120_000)], removed: [] })
-      expect(new Set([first, second, keys.get()]).size).toBe(3)
-      expect((pool.tables.session.get('A') as { lastActiveAt?: string }).lastActiveAt).toBe(
-        RECORD.A,
-      )
-      keys.stop()
     } finally {
       pool.dispose()
     }

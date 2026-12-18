@@ -1,3 +1,4 @@
+import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import {
   asSessionId,
   type SessionId,
@@ -18,13 +19,45 @@ import { outboxChatSendActions } from './test-support/outbox-chat-send'
 // notice; a successful read writes through into the replica and clears it.
 // ---------------------------------------------------------------------------
 
-type DeltaCb = (items: TranscriptItem[], meta: { reset: boolean }) => void
+type DeltaCb = (items: TranscriptItem[], meta?: { reset: boolean }) => void
 
 const fakeHub = {
-  subscribes: [] as Array<{ sessionId: SessionId; since: string | undefined; cb: DeltaCb }>,
-  subscribeTranscript(sessionId: SessionId, since: string | undefined, cb: DeltaCb): () => void {
-    this.subscribes.push({ sessionId, since, cb })
-    return () => {}
+  subscribes: [] as Array<{
+    sessionId: SessionId
+    fromRev: number
+    cb: DeltaCb
+    listener: (event: TranscriptFollowEvent) => void
+  }>,
+  refollows: [] as Array<{ sessionId: SessionId; fromRev: number }>,
+  // The conversation follows from a rev (POD-9057); a test pushes items as the follow would.
+  followTranscript(
+    sessionId: SessionId,
+    fromRev: () => number,
+    listener: (event: TranscriptFollowEvent) => void,
+  ): { refollow(): void; close(): void } {
+    // A reset is what the server now says as `transcriptReread`.
+    const cb: DeltaCb = (items, meta) =>
+      listener(meta?.reset ? { kind: 'reread' } : { kind: 'items', items })
+    this.subscribes.push({ sessionId, fromRev: fromRev(), cb, listener })
+    return {
+      refollow: () => this.refollows.push({ sessionId, fromRev: fromRev() }),
+      close() {},
+    }
+  },
+  // The live link (POD-9057 "behind since"): a test takes it down and brings it back.
+  health: 'connected' as 'connected' | 'down',
+  healthListeners: new Set<(health: { status: string }) => void>(),
+  connectionHealth() {
+    return { status: this.health }
+  },
+  on(kind: string, listener: (health: { status: string }) => void): () => void {
+    if (kind !== 'connectionHealth') return () => {}
+    this.healthListeners.add(listener)
+    return () => this.healthListeners.delete(listener)
+  },
+  setHealth(status: 'connected' | 'down') {
+    this.health = status
+    for (const listener of [...this.healthListeners]) listener({ status })
   },
 }
 
@@ -137,6 +170,9 @@ let root: Root
 beforeEach(() => {
   reads.length = 0
   fakeHub.subscribes.length = 0
+  fakeHub.refollows.length = 0
+  fakeHub.health = 'connected'
+  fakeHub.healthListeners.clear()
   fakeReplica.windows.clear()
   fakeReplica.puts.length = 0
   storeSessions = [meta({})]
@@ -401,5 +437,52 @@ describe('ChatView cache-first transcript', () => {
     })
     await flush()
     expect(reads.length).toBeGreaterThan(before)
+  })
+})
+
+describe('ChatView "behind since" (POD-9057)', () => {
+  it('says the chat is behind once the link is down 5 s, outside the list, and clears on following', async () => {
+    act(() => {
+      root.render(<ChatView sessionId={asSessionId('s1')} />)
+    })
+    await readIssued()
+    await act(async () => {
+      reads[0]?.resolve({
+        items: [item('a', 'c1', 'held')],
+        head: 'c1',
+        tail: 'c1',
+        hasMore: false,
+        rev: 1,
+      } as never)
+    })
+    await flush()
+    const follow = fakeHub.subscribes.at(-1)
+    expect(follow?.fromRev).toBe(1)
+    const behind = () => container.querySelector('[data-notice="behind"]')
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms)
+      })
+    }
+    vi.useFakeTimers()
+    try {
+      act(() => fakeHub.setHealth('down'))
+      await advance(4_999)
+      expect(behind()).toBeNull()
+      await advance(1)
+      expect(behind()?.textContent).toContain('Behind')
+      expect(behind()?.textContent).toContain('since')
+      // Not inside the scrolling list: it sits with the composer's notices.
+      expect(behind()?.closest('.composer-notices')).not.toBeNull()
+      // The link is back: still behind until the follow has caught up.
+      act(() => fakeHub.setHealth('connected'))
+      await advance(50)
+      expect(behind()).not.toBeNull()
+      act(() => follow?.listener({ kind: 'following', rev: 1 }))
+      await advance(50)
+      expect(behind()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

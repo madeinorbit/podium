@@ -1,36 +1,29 @@
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { action, observable, observableRef } from 'mobx'
 import type {
-  TranscriptActivity,
   TranscriptCacheEntry,
   TranscriptCacheWriteOptions,
+  TranscriptFollow,
+  TranscriptFollowEvent,
   TranscriptFreshness,
   TranscriptPage,
-  TranscriptReadRequest,
   TranscriptRefreshOptions,
   TranscriptSourceOptions,
   TranscriptState,
 } from '../transcript/contracts'
+import { TRANSCRIPT_BEHIND_AFTER_MS } from '../transcript/contracts'
 import {
-  TRANSCRIPT_ACTIVITY_SETTLE_MS,
-  TRANSCRIPT_LIVE_HEARTBEAT_MS,
-} from '../transcript/contracts'
-import {
-  dedupeTranscriptItems,
   freshOlderTranscriptPage,
+  keyedTranscriptItem,
   LatestTranscriptId,
   mergeTranscriptFrame,
-  reconcileTranscriptSnapshot,
+  reconcileNewestPage,
   sameTranscriptItem,
   sameTranscriptItems,
+  seqInsertionIndex,
 } from '../transcript/merge'
 import { isAskUserQuestion } from '../values/ask-question'
 import { messageContextOf, transcriptActivityFacts } from '../values/chat'
-import {
-  compareCursorPositions,
-  cursorInsertionIndex,
-  decodeCursorPosition,
-} from '../values/cursor-order'
 import type { HandoffTranscriptPair } from '../values/handoff'
 import { freezePlain } from './frozen'
 import type { TranscriptGraphChange, TranscriptGraphInsertion } from './transcript-graph'
@@ -43,8 +36,9 @@ export interface TranscriptChange extends TranscriptGraphChange {
 }
 
 export interface TranscriptLogOptions extends TranscriptSourceOptions {
-  /** The conversation owns real-time scheduling; a standalone log merges immediately. */
-  enqueueFrame?: (items: TranscriptItem[], meta: { reset: boolean }) => void
+  /** The conversation owns real-time scheduling: each event of the follow runs as one queued
+   *  piece of work. A standalone log applies them at once. */
+  enqueueFrame?: (work: () => void) => void
   onChange?: (change: TranscriptChange) => void
   /** Machine-authored context blocks are not operator prompts. */
   collapseMachineContext?: boolean
@@ -79,6 +73,9 @@ export class TranscriptLog {
    *  hold back a loading placeholder that stored history would replace. */
   @observable accessor storedSettled = true
   @observable accessor offlineAsOf: number | null = null
+  /** When the live connection went down, once it has been down for
+   *  {@link TRANSCRIPT_BEHIND_AFTER_MS} with the chat open; null once the follow caught up. */
+  @observable accessor behindSince: number | null = null
   private readonly initialLimit: number
   private readonly pageLimit: number
   private started = false
@@ -86,22 +83,26 @@ export class TranscriptLog {
   private generation = 0
   private readSerial = 0
   private windowEpoch = 0
-  private unsubscribeTranscript: (() => void) | null = null
+  /**
+   * THE FOLLOW (POD-9057). `heldRev` is the one position this log holds: the session's rev in
+   * the server's item store, set by a newest page and by `transcriptFollowing`, and moved by each
+   * push that takes the next rev. Undefined before the first page.
+   */
+  private followHandle: TranscriptFollow | null = null
+  private heldRev: number | undefined
+  /** A catch-up is running: its items come in rev order with gaps, so no gap is looked for. */
+  private catchingUp = true
   private unsubscribeConnection: (() => void) | null = null
   private lastConnected: boolean | null = null
-  private activity: TranscriptActivity | null = null
-  /** The row signal as of the last read that made this window current. */
-  private reconciledSignal: string | null = null
+  /** When the live connection went down; null while it is up. */
+  private downAt: number | null = null
+  private behindTimer: ReturnType<typeof setTimeout> | null = null
   /** Older pages are loaded; a newest-window read would drop them. */
   private pagedBack = false
-  private settleTimer: ReturnType<typeof setTimeout> | null = null
-  private heartbeat: ReturnType<typeof setInterval> | null = null
-  private probing: Promise<boolean> | null = null
   /** The device's stored page (POD-5801): requested at construction, painted when
    *  it lands if nothing newer is held, and the offline fallback after that. */
   private storedRead: Promise<void> | undefined
   private stored: TranscriptCacheEntry | undefined
-  private seededFromStore = false
   private releaseStored: (() => void) | undefined
   private readonly itemPositions = new Map<string, number>()
   private readonly userItems = new LatestTranscriptId((id) => this.position(id) ?? -1)
@@ -169,14 +170,13 @@ export class TranscriptLog {
     this.stored = entry
     // Memory or the server got here first; the stored page is only the fallback.
     if (this.initialLoaded || this.orderedItems.length > 0) return
-    this.seededFromStore = true
     // Paging back is offered from the seed only when the device holds older
     // messages; otherwise the server's read supplies the anchor, as before.
     this.patch({
       items: entry.items,
       freshness: 'checking',
       ...(entry.hasOlder
-        ? { head: entry.items.find((item) => item.cursor)?.cursor, hasMoreOlder: true }
+        ? { head: firstAnchor(entry.items), hasMoreOlder: true }
         : {}),
     })
   }
@@ -300,26 +300,30 @@ export class TranscriptLog {
     const connection = this.options.connection
     if (connection) {
       this.lastConnected = connection.connected()
+      if (!this.lastConnected) this.connectionDown()
       this.unsubscribeConnection = connection.subscribe((connected) => {
         const reconnected = connected && this.lastConnected === false
         this.lastConnected = connected
-        if (reconnected) void this.refresh({ disclose: true }).catch(() => {})
+        if (!connected) {
+          this.connectionDown()
+          return
+        }
+        this.connectionUp()
+        // The hub follows again from the held rev on its own; only a log that never read its
+        // first page reads it now.
+        if (reconnected && this.heldRev === undefined) void this.refresh().catch(() => {})
       })
     }
-    this.syncHeartbeat()
     const generation = this.generation
     if (this.storedRead) {
       await this.awaitStored()
       if (this.disposed || !this.started || generation !== this.generation) return
     }
-    // Reopened from the device: ask only for what came after it.
-    const anchor = this.seededFromStore ? this.storedAnchor() : undefined
+    // The device's saved items are on screen already; the newest page replaces them, and the
+    // follow starts at its rev (POD-9057).
     const serial = ++this.readSerial
-    const initialRefresh = anchor
-      ? this.readAfterStored(anchor, serial)
-      : this.readNewest({}, serial)
     try {
-      await initialRefresh
+      await this.readNewest({}, serial)
     } catch {
       if (!this.accepts(generation, serial)) return
       const fallback = this.stored
@@ -331,7 +335,6 @@ export class TranscriptLog {
         freshness: this.orderedItems.length > 0 || fallback ? 'saved' : null,
         offlineAsOf: fallback?.savedAt ?? null,
       })
-      this.attachSubscription(undefined)
     }
   }
 
@@ -341,107 +344,55 @@ export class TranscriptLog {
   }
 
   /**
-   * Where a reopened chat's delta starts: the stored message BEFORE the newest
-   * one. The newest may have been saved mid-stream (it is written on a throttle
-   * and again when it freezes), so it is read again rather than trusted.
+   * Follow again from the held rev (a view that becomes active again): what changed while it
+   * was away arrives as a catch-up. Before the first page, that page is read again, superseding
+   * one still in flight.
    */
-  private storedAnchor(): { index: number; cursor: string } | undefined {
-    for (let index = this.orderedItems.length - 2; index >= 0; index--) {
-      const cursor = this.orderedItems[index]!.cursor
-      if (cursor) return { index, cursor }
+  refollow(): void {
+    if (this.disposed || !this.started) return
+    if (this.heldRev === undefined || !this.followHandle) {
+      void this.refresh().catch(() => {})
+      return
     }
-    return undefined
+    this.catchingUp = true
+    this.followHandle.refollow()
   }
 
-  /**
-   * THE REOPEN DELTA (POD-5801): the messages after the stored ones, through the
-   * same authority read with `direction: 'after'`.
-   *
-   * Only a page that provably continues the stored run is merged. A reader that
-   * cannot find the anchor answers with the transcript's OLDEST page, and
-   * appending that would put ancient messages under the stored ones — so the
-   * page must start with the stored message after the anchor, or with an item
-   * the cursor order places after the anchor in the same file. Anything else (a
-   * reset, more than one page of news, a different file) falls back to the
-   * newest-window read every chat used before, which reconciles from scratch.
-   */
-  private async readAfterStored(
-    anchor: { index: number; cursor: string },
-    serial: number,
-  ): Promise<boolean> {
-    const generation = this.generation
-    const signal = this.activity?.signal
-    const page = await this.readOrSaved(generation, serial, {
-      sessionId: this.options.sessionId,
-      anchor: anchor.cursor,
-      direction: 'after',
-      limit: this.initialLimit,
-    })
-    if (!this.accepts(generation, serial)) return false
-    const kept = this.orderedItems.slice(0, anchor.index + 1)
-    if (
-      page.reset ||
-      page.hasMore ||
-      !continuesStored(kept[anchor.index]!, this.orderedItems[anchor.index + 1], page.items)
-    ) {
-      return this.readNewest({}, serial)
-    }
-    this.reconciledSignal = signal ?? this.activity?.signal ?? null
-    const merged = dedupeTranscriptItems([...kept, ...page.items])
-    const bounded = this.boundFollowingWindow(merged)
-    const items = sameTranscriptItems(this.orderedItems, bounded.items)
-      ? this.orderedItems
-      : bounded.items
-    this.patch({
-      items,
-      tail: items.at(-1)?.cursor ?? this.tail,
-      // The delta says nothing about older history: one page back asks.
-      head: this.head ?? items.find((item) => item.cursor)?.cursor,
-      hasMoreOlder: true,
-      initialLoaded: true,
-      subscriptionHealthy: true,
-      freshness: this.freshness === null ? null : 'rendering',
-      offlineAsOf: null,
-      ...bounded.paging,
-    })
-    this.writeCache()
-    this.attachSubscription(items.at(-1)?.cursor ?? anchor.cursor)
-    this.scheduleSettle()
-    return true
+  /** The live connection went down: the chat says it is behind once it stays down. */
+  private connectionDown(): void {
+    this.downAt ??= Date.now()
+    if (this.behindTimer !== null) return
+    this.behindTimer = setTimeout(() => {
+      this.behindTimer = null
+      if (this.disposed || !this.started || this.downAt === null) return
+      this.patch({ behindSince: this.downAt })
+    }, TRANSCRIPT_BEHIND_AFTER_MS)
   }
 
-  private async readOrSaved(
-    generation: number,
-    serial: number,
-    request: TranscriptReadRequest,
-  ): Promise<TranscriptPage> {
-    try {
-      return await this.options.source.read(request)
-    } catch (error) {
-      if (this.accepts(generation, serial) && this.orderedItems.length > 0) {
-        this.patch({ freshness: 'saved' })
-      }
-      throw error
-    }
+  /** The live connection is back: "behind" stays until the follow has caught up. */
+  private connectionUp(): void {
+    this.downAt = null
+    this.clearBehindTimer()
+  }
+
+  private clearBehindTimer(): void {
+    if (this.behindTimer === null) return
+    clearTimeout(this.behindTimer)
+    this.behindTimer = null
   }
 
   private async readNewest(options: TranscriptRefreshOptions, serial: number): Promise<boolean> {
     if (this.disposed) return false
     const generation = this.generation
-    // Stamped as of the read's START: activity that lands while it is in
-    // flight may not be in it, and must still earn its own reconcile. A read
-    // that began before any row was observed (a host that starts the
-    // controller first) takes the row as of its completion instead, rather
-    // than paying a second read on every mount.
-    const signal = this.activity?.signal
     if (options.disclose && this.orderedItems.length > 0) this.patch({ freshness: 'checking' })
     try {
-      const page = await this.options.source.read({
+      const read = await this.options.source.read({
         sessionId: this.options.sessionId,
         direction: 'before',
         limit: this.initialLimit,
       })
       if (!this.accepts(generation, serial)) return false
+      const page: TranscriptPage = { ...read, items: read.items.map(keyedTranscriptItem) }
       const boundary = this.options.retainFrom?.()
       const retainsBoundary =
         boundary !== undefined &&
@@ -452,7 +403,6 @@ export class TranscriptLog {
         this.orderedItems.length > 0 &&
         ((this.initialLoaded && this.options.retainHistory?.() === true) || retainsBoundary)
       if (!retainHistory) this.windowEpoch += 1
-      this.reconciledSignal = signal ?? this.activity?.signal ?? null
       if (!retainHistory) this.pagedBack = false
       const status: Partial<TranscriptState> = {
         head: retainHistory ? (this.head ?? page.head) : page.head,
@@ -469,7 +419,7 @@ export class TranscriptLog {
       } else {
         const reconciled = page.reset
           ? mergeTranscriptFrame([], page.items)
-          : reconcileTranscriptSnapshot(this.orderedItems, page.items, page.items.at(-1)?.cursor)
+          : reconcileNewestPage(this.orderedItems, page.items)
         const bounded = this.boundFollowingWindow(reconciled)
         const items = sameTranscriptItems(this.orderedItems, bounded.items)
           ? this.orderedItems
@@ -477,13 +427,10 @@ export class TranscriptLog {
         this.patch({ items, ...status, ...bounded.paging })
         if (items.length > 0 || page.reset) this.writeCache({ replace: page.reset === true })
       }
-      // Stream catch-up anchors on the newest NATIVE item cursor (POD-4300:
-      // page head/tail live in history-cursor space and never match the
-      // server's replay buffer). An empty page has no native cursor, so fall
-      // back to the read's tail — the live edge the authority reported — or
-      // the subscription joins silently and misses the read→subscribe gap.
-      this.attachSubscription(page.items.at(-1)?.cursor ?? page.tail)
-      this.scheduleSettle()
+      // The page is complete up to its rev: the follow starts there (POD-9057). What was stored
+      // while the page was read, or changed since, arrives as the follow's catch-up.
+      this.heldRev = page.rev ?? 0
+      this.startFollow()
       return true
     } catch (error) {
       if (this.accepts(generation, serial) && this.orderedItems.length > 0) {
@@ -491,38 +438,6 @@ export class TranscriptLog {
       }
       throw error
     }
-  }
-
-  async probe(options: TranscriptRefreshOptions = {}): Promise<boolean> {
-    if (this.disposed) return false
-    const generation = this.generation
-    const serial = ++this.readSerial
-    if (options.disclose && this.orderedItems.length > 0) this.patch({ freshness: 'checking' })
-    let page: TranscriptPage
-    try {
-      page = await this.options.source.read({
-        sessionId: this.options.sessionId,
-        direction: 'before',
-        limit: 1,
-      })
-    } catch (error) {
-      if (this.accepts(generation, serial) && this.orderedItems.length > 0) {
-        this.patch({ freshness: 'saved' })
-      }
-      throw error
-    }
-    if (!this.accepts(generation, serial)) return false
-    const remote = page.items.at(-1)
-    if (!remote) {
-      if (this.orderedItems.length > 0) this.patch({ freshness: 'saved' })
-      return true
-    }
-    const held = this.byId.get(remote.id)
-    if (held && sameTranscriptItem(held, remote)) {
-      if (this.freshness !== null) this.patch({ freshness: null })
-      return true
-    }
-    return this.refresh({ disclose: true })
   }
 
   async loadOlder(): Promise<boolean> {
@@ -547,7 +462,7 @@ export class TranscriptLog {
         if (fresh.length > 0) {
           this.pagedBack = true
           this.prepend(fresh, {
-            head: fresh.find((item) => item.cursor)?.cursor ?? this.head,
+            head: firstAnchor(fresh) ?? this.head,
             hasMoreOlder: true,
           })
           return true
@@ -573,7 +488,7 @@ export class TranscriptLog {
       }
       const fresh = freshOlderTranscriptPage(page.items, this.orderedItems, this.itemPositions)
       if (fresh.length > 0) this.pagedBack = true
-      const head = page.head ?? fresh[0]?.cursor ?? anchor
+      const head = page.head ?? firstAnchor(fresh) ?? anchor
       const status = {
         head,
         hasMoreOlder: page.items.length > 0 && fresh.length === 0 ? false : page.hasMore,
@@ -596,12 +511,13 @@ export class TranscriptLog {
     this.started = false
     this.generation += 1
     this.readSerial += 1
-    this.unsubscribeTranscript?.()
+    this.followHandle?.close()
     this.unsubscribeConnection?.()
-    this.unsubscribeTranscript = null
+    this.followHandle = null
     this.unsubscribeConnection = null
-    this.clearSettle()
-    this.syncHeartbeat()
+    this.catchingUp = true
+    this.downAt = null
+    this.clearBehindTimer()
   }
 
   dispose(): void {
@@ -612,104 +528,71 @@ export class TranscriptLog {
     this.releaseStored = undefined
   }
 
-  /**
-   * THE FEED MUST NOT GO QUIET [POD-701, POD-4643].
-   *
-   * The live stream is lossy by contract: a frame dropped on a reconnect, a
-   * tailer that re-seeded without announcing it, or a server that never
-   * forwarded an item (the acceptance run's gate rejected grok's final answer
-   * after a daemon restart) leaves the window showing nothing new while the
-   * session row visibly moves. The desktop chat has always reconciled against
-   * the row and a heartbeat; the phone relied on the stream alone and sat on
-   * "waiting its turn" until a reload. Both read through here now.
-   *
-   *   the ROW       when `signal` moves and settles, re-read the newest window.
-   *   a HEARTBEAT   while `live`, probe the newest item every few seconds, for
-   *                 activity that moves nothing on the row (a row stuck on
-   *                 Working is exactly that).
-   *
-   * Both reconcile rather than replace, so a read that finds nothing new costs
-   * one query and no render. Hosts with an explicit retention policy can keep
-   * reconciling after paging: reading preserves history, following permits
-   * trimming. Legacy hosts stand down while paged back. An unchanged signal
-   * costs nothing.
-   */
-  observeActivity(activity: TranscriptActivity): void {
-    this.activity = activity
-    this.syncHeartbeat()
-    this.scheduleSettle()
-  }
-
-  private scheduleSettle(): void {
-    const signal = this.activity?.signal
-    if (
-      signal === undefined ||
-      !this.started ||
-      this.disposed ||
-      !this.initialLoaded ||
-      (this.pagedBack && !this.options.retainHistory) ||
-      signal === this.reconciledSignal
-    ) {
-      this.clearSettle()
-      return
-    }
-    this.clearSettle()
-    this.settleTimer = setTimeout(() => {
-      this.settleTimer = null
-      if (
-        (this.pagedBack && !this.options.retainHistory) ||
-        this.activity?.signal === this.reconciledSignal
-      )
-        return
-      void this.refresh().catch(() => {})
-    }, TRANSCRIPT_ACTIVITY_SETTLE_MS)
-  }
-
-  private clearSettle(): void {
-    if (this.settleTimer === null) return
-    clearTimeout(this.settleTimer)
-    this.settleTimer = null
-  }
-
-  private syncHeartbeat(): void {
-    const wanted = this.started && !this.disposed && this.activity?.live === true
-    if (wanted && this.heartbeat === null) {
-      this.heartbeat = setInterval(() => this.beat(), TRANSCRIPT_LIVE_HEARTBEAT_MS)
-    } else if (!wanted && this.heartbeat !== null) {
-      clearInterval(this.heartbeat)
-      this.heartbeat = null
-    }
-  }
-
-  private beat(): void {
-    if (!this.initialLoaded || (this.pagedBack && !this.options.retainHistory) || this.probing)
-      return
-    if (this.options.visible && !this.options.visible()) return
-    const probing = this.probe().catch(() => false)
-    this.probing = probing
-    void probing.finally(() => {
-      if (this.probing === probing) this.probing = null
-    })
-  }
-
   private accepts(generation: number, serial: number): boolean {
     return !this.disposed && generation === this.generation && serial === this.readSerial
   }
 
-  private attachSubscription(since: string | undefined): void {
-    if (this.disposed) return
-    // A refresh reconciles the held window but does not replace an intact live
-    // stream. Keeping one subscription avoids duplicate listeners on warm
-    // activation; stop/reset ownership still invalidates reads independently.
-    if (this.unsubscribeTranscript) return
-    this.unsubscribeTranscript = this.options.source.subscribe(
+  /** Follow from the held rev: a first follow, or again from a new page's rev. */
+  private startFollow(): void {
+    if (this.disposed || !this.started) return
+    this.catchingUp = true
+    if (this.followHandle) {
+      this.followHandle.refollow()
+      return
+    }
+    this.followHandle = this.options.source.follow(
       this.options.sessionId,
-      since,
-      (frame, meta) => {
-        if (this.options.enqueueFrame) this.options.enqueueFrame(frame, meta)
-        else this.merge(frame, meta)
+      () => this.heldRev ?? 0,
+      (event) => {
+        if (this.options.enqueueFrame) this.options.enqueueFrame(() => this.onFollow(event))
+        else this.onFollow(event)
       },
     )
+  }
+
+  /**
+   * ONE EVENT OF THE FOLLOW (POD-9057). Items are placed by seq and replace by key; a held item
+   * never goes back to an older rev. After `following`, a pushed item takes the rev after the
+   * held one; one further on means something was missed, and the log follows again from the rev
+   * it holds.
+   */
+  @action private onFollow(event: TranscriptFollowEvent): void {
+    if (this.disposed || !this.started) return
+    switch (event.kind) {
+      case 'subscribing':
+        this.catchingUp = true
+        return
+      case 'following':
+        this.heldRev = event.rev
+        this.catchingUp = false
+        this.patch({
+          subscriptionHealthy: true,
+          behindSince: null,
+          ...(this.freshness === 'checking' ? { freshness: 'rendering' as const } : {}),
+        })
+        return
+      case 'reread':
+        void this.refresh().catch(() => {})
+        return
+      case 'items': {
+        const items = event.items.map(keyedTranscriptItem)
+        if (!this.catchingUp && this.heldRev !== undefined) {
+          let gap = false
+          for (const item of items) {
+            const rev = item.rev
+            if (rev === undefined || rev <= this.heldRev) continue
+            if (rev === this.heldRev + 1 && !gap) this.heldRev = rev
+            else gap = true
+          }
+          if (gap) {
+            this.catchingUp = true
+            this.followHandle?.refollow()
+          }
+        }
+        this.applyFrame(items)
+        return
+      }
+    }
   }
 
   @action merge(frame: TranscriptItem[], meta: { reset: boolean } = { reset: false }): void {
@@ -745,13 +628,20 @@ export class TranscriptLog {
     const insertions: TranscriptGraphInsertion[] = []
     // The source action owns mutable order; immutable array snapshots are
     // materialized only by a reader that actually requests the whole window.
+    // The lowest seq held: an item placed below it while older items are not loaded is outside
+    // the window, and the page that loads them reads it from the store.
+    const lowest = this.hasMoreOlder ? this.orderedItems.find((held) => held.seq !== undefined)?.seq : undefined
     for (const item of new Map(frame.map((item) => [item.id, item])).values()) {
       const position = this.position(item.id)
       if (position !== undefined) {
-        if (sameTranscriptItem(this.orderedItems[position]!, item)) continue
+        const held = this.orderedItems[position]!
+        if (sameTranscriptItem(held, item)) continue
+        // Never back to an older version: a push read before a newer page arrives after it.
+        if (held.rev !== undefined && item.rev !== undefined && item.rev < held.rev) continue
         this.orderedItems[position] = item
       } else {
-        const insertion = cursorInsertionIndex(this.orderedItems, item)
+        if (lowest !== undefined && item.seq !== undefined && item.seq < lowest) continue
+        const insertion = seqInsertionIndex(this.orderedItems, item)
         const at = insertion < 0 ? this.orderedItems.length : insertion
         insertions.push({ id: item.id, before: this.ids[at] })
         this.orderedItems.splice(at, 0, item)
@@ -782,7 +672,8 @@ export class TranscriptLog {
       const keep = this.options.retainFrom?.()
       const boundary = keep === undefined ? undefined : this.position(keep)
       const drop = Math.min(this.orderedItems.length - limit, boundary ?? Infinity)
-      const head = this.orderedItems[drop]?.cursor
+      const first = this.orderedItems[drop]
+      const head = first ? pageAnchor(first) : undefined
       if (drop > 0 && head) {
         for (const item of this.orderedItems.splice(0, drop)) {
           removed.push(item.id)
@@ -952,11 +843,11 @@ export class TranscriptLog {
     const drop = Math.min(items.length - limit, boundary < 0 ? Infinity : boundary)
     if (drop === 0) return { items }
     const tail = items.slice(drop)
-    // Store readers accept the native item cursor as their opaque anchor. Keep
-    // the authority's original page head until an actual trim, then page from
-    // the first retained item so the omitted prefix remains recoverable.
-    if (!tail[0]?.cursor) return { items }
-    return { items: tail, paging: { head: tail[0].cursor, hasMoreOlder: true } }
+    // Keep the authority's original page head until an actual trim, then page
+    // from the first retained item so the omitted prefix remains recoverable.
+    const head = tail[0] ? pageAnchor(tail[0]) : undefined
+    if (!head) return { items }
+    return { items: tail, paging: { head, hasMoreOlder: true } }
   }
 
   @action private patch(patch: Partial<TranscriptState>): void {
@@ -1016,21 +907,20 @@ export class TranscriptLog {
   }
 }
 
-/** The page continues the stored run after `anchor` (see `readAfterStored`). */
-function continuesStored(
-  anchor: TranscriptItem,
-  storedNext: TranscriptItem | undefined,
-  page: readonly TranscriptItem[],
-): boolean {
-  const first = page[0]
-  if (!first || page.some((item) => item.id === anchor.id)) return false
-  if (storedNext && first.id === storedNext.id) return true
-  const from = decodeCursorPosition(anchor.cursor)
-  const to = decodeCursorPosition(first.cursor)
-  return (
-    from !== null &&
-    to !== null &&
-    from.fileId === to.fileId &&
-    compareCursorPositions(to, from) > 0
-  )
+/**
+ * Where a page read before `item` starts: the server's anchor of its seq (`s:<seq>`, the form a
+ * page's `head` takes, POD-9056), or, for an item saved on the device before items carried a
+ * seq, its cursor, which the server answers with the newest page.
+ */
+function pageAnchor(item: TranscriptItem): string | undefined {
+  return item.seq !== undefined ? `s:${item.seq}` : item.cursor
+}
+
+/** The anchor of the first item that has one. */
+function firstAnchor(items: readonly TranscriptItem[]): string | undefined {
+  for (const item of items) {
+    const anchor = pageAnchor(item)
+    if (anchor !== undefined) return anchor
+  }
+  return undefined
 }

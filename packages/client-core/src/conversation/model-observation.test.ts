@@ -23,7 +23,7 @@ afterEach(() => {
 async function log(items: TranscriptItem[] = []) {
   const source = {
     read: vi.fn(async () => ({ items, hasMore: false })),
-    subscribe: vi.fn(() => vi.fn()),
+    follow: vi.fn(() => ({ refollow: vi.fn(), close: vi.fn() })),
   }
   const model = new TranscriptLog({
     sessionId: id,
@@ -92,7 +92,10 @@ describe('conversation observation boundaries', () => {
     let sends: Sends | undefined
     const transcript = new TranscriptLog({
       sessionId: id,
-      source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+      source: {
+        read: async () => ({ items: [], hasMore: false }),
+        follow: () => ({ refollow() {}, close() {} }),
+      },
       onChange: (change) => sends?.reconcile(change),
     })
     sends = new Sends({
@@ -143,7 +146,10 @@ describe('conversation observation boundaries', () => {
     let sends: Sends | undefined
     const transcript = new TranscriptLog({
       sessionId: id,
-      source: { read: async () => ({ items: [], hasMore: false }), subscribe: () => () => {} },
+      source: {
+        read: async () => ({ items: [], hasMore: false }),
+        follow: () => ({ refollow() {}, close() {} }),
+      },
       onChange: (change) => sends?.reconcile(change),
     })
     sends = new Sends({

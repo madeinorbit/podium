@@ -123,6 +123,7 @@ function control(opts: {
     sessionOwner: async () => opts.owner,
     machineUseFor: async () => opts.machineUse ?? 'granted',
     sessionOccupancyCount: () => opts.occupancy,
+    follows: { follow: vi.fn(async () => {}), unfollow: vi.fn() },
   } as never)
   return ctl
 }
@@ -248,10 +249,11 @@ describe('POD-1081 attach + take-control policy', () => {
     const session = makeSession()
     const ctl = control({ session, owner: { owner: OWNER }, machineUse: 'granted' })
     const alice = makeClient('c-alice', ALICE, 'admin')
-    await ctl.onFrame(alice.principal, alice, { type: 'transcriptSubscribe', sessionId: SESSION })
+    const follow = { type: 'transcriptSubscribe', sessionId: SESSION, fromRev: 0 } as const
+    await ctl.onFrame(alice.principal, alice, follow)
     expect(alice.transcriptSubs.has(SESSION)).toBe(false)
     const owner = makeClient('c-owner', OWNER, 'member')
-    await ctl.onFrame(owner.principal, owner, { type: 'transcriptSubscribe', sessionId: SESSION })
+    await ctl.onFrame(owner.principal, owner, follow)
     expect(owner.transcriptSubs.has(SESSION)).toBe(true)
   })
 
@@ -358,7 +360,7 @@ describe('POD-1081 attach + take-control policy', () => {
 describe('holding frames authorize before restoring a parked session', () => {
   const frames = [
     { type: 'attach', sessionId: SESSION },
-    { type: 'transcriptSubscribe', sessionId: SESSION },
+    { type: 'transcriptSubscribe', sessionId: SESSION, fromRev: 0 },
   ] as const
 
   function parked(machineUse: 'granted' | 'denied' = 'granted') {
@@ -378,6 +380,7 @@ describe('holding frames authorize before restoring a parked session', () => {
     const ensureTranscript = vi.fn(async () => {})
     const setDraft = vi.fn(),
       editDraft = vi.fn()
+    const follows = { follow: vi.fn(async () => {}), unfollow: vi.fn() }
     const ctl = new SessionClientControl({
       sessions,
       residency: { acquire, release, tryEvict: vi.fn() },
@@ -393,9 +396,11 @@ describe('holding frames authorize before restoring a parked session', () => {
       sessionOwner: async (id) => (sessions.has(id) ? { owner: OWNER } : await rows.load(id)),
       machineUseFor: async () => machineUse,
       onTabRelease: vi.fn(),
+      follows,
     })
     return {
       ctl,
+      follows,
       session,
       sessions,
       readRows,
@@ -451,17 +456,30 @@ describe('holding frames authorize before restoring a parked session', () => {
     expect(w.ensureTranscript).not.toHaveBeenCalled()
   })
 
-  it.each(
-    frames,
-  )('admits the owner to $type with one row read for authorization and restore', async (frame) => {
+  it('admits the owner to attach with one row read for authorization and restore', async () => {
     const w = parked()
     const owner = makeClient('owner')
-    await w.ctl.onFrame(owner.principal, owner, frame)
+    await w.ctl.onFrame(owner.principal, owner, frames[0])
     expect(w.readRows).toHaveBeenCalledTimes(1)
-    expect(w.acquire).toHaveBeenCalledExactlyOnceWith(SESSION, `client.${frame.type}`)
+    expect(w.acquire).toHaveBeenCalledExactlyOnceWith(SESSION, 'client.attach')
     expect(w.release).toHaveBeenCalledExactlyOnceWith(SESSION)
     expect(w.ensureTranscript).toHaveBeenCalledExactlyOnceWith(w.session)
-    expect(frame.type === 'attach' ? owner.attached : owner.transcriptSubs).toContain(SESSION)
+    expect(owner.attached).toContain(SESSION)
+  })
+
+  it('follows for the owner from the store without restoring the session (POD-9057)', async () => {
+    const w = parked()
+    const owner = makeClient('owner')
+    await w.ctl.onFrame(owner.principal, owner, frames[1])
+    expect(w.readRows).toHaveBeenCalledTimes(1)
+    expect(w.acquire).not.toHaveBeenCalled()
+    expect(w.ensureTranscript).not.toHaveBeenCalled()
+    expect(w.sessions.size).toBe(0)
+    expect(w.follows.follow).toHaveBeenCalledExactlyOnceWith(owner, SESSION, 0)
+    expect(owner.transcriptSubs).toContain(SESSION)
+    await w.ctl.onFrame(owner.principal, owner, { type: 'transcriptUnsubscribe', sessionId: SESSION })
+    expect(w.follows.unfollow).toHaveBeenCalledExactlyOnceWith(owner.id, SESSION)
+    expect(owner.transcriptSubs).not.toContain(SESSION)
   })
 
   it.each([

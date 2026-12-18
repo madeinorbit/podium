@@ -7,6 +7,7 @@ import { asSessionId, type TranscriptItem } from '@podium/model'
 import type { TurnPreviewItem, TurnPreviewMessage } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SocketHub } from '../socket-transport/socket-hub'
+import type { TranscriptFollowEvent } from '../transcript/contracts'
 import { thinkingElapsedMs, thinkingTimeLabel } from '../values/chat'
 import { DraftStore } from './draft-store'
 import {
@@ -35,17 +36,20 @@ function fixture() {
     },
   } as Pick<SocketHub, 'on'>
   const links = new Set<(connected: boolean) => void>()
-  let intake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+  let intake: ((event: TranscriptFollowEvent) => void) | undefined
   const drafts = new DraftStore({
     storage: { get: () => null, set: vi.fn() },
     hub: { ...hub, sendDraftEdit: vi.fn() },
   })
   const source = {
     read: async () => ({ items: [] as TranscriptItem[], hasMore: false }),
-    subscribe: (_id: unknown, _since: unknown, listener: typeof intake) => {
+    follow: (_id: unknown, _fromRev: unknown, listener: typeof intake) => {
       intake = listener
-      return () => {
-        intake = undefined
+      return {
+        refollow() {},
+        close() {
+          intake = undefined
+        },
       }
     },
   } as unknown as ConversationOptions['transcript']['source']
@@ -71,7 +75,10 @@ function fixture() {
     frame: (frame: TurnPreviewMessage) => {
       for (const listener of handlers.get('turnPreview') ?? []) listener(sid, frame)
     },
-    items: (items: TranscriptItem[], reset = false) => intake?.(items, { reset }),
+    items: (items: TranscriptItem[], reset = false) =>
+      reset
+        ? conversation.transcript.merge(items, { reset: true })
+        : intake?.({ kind: 'items', items }),
     linkDown: () => {
       for (const listener of links) listener(false)
     },

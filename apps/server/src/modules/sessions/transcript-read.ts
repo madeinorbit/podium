@@ -156,6 +156,7 @@ function itemBytes(item: TranscriptItem): number {
 export async function readStoredTranscript(
   chatItems: Pick<ChatItemsRepository, 'newest' | 'before' | 'after'>,
   input: TranscriptReadInput,
+  options: TranscriptPageOptions = {},
 ): Promise<TranscriptSlice> {
   const limit = Math.max(0, Math.min(TRANSCRIPT_PAGE_MAX_ITEMS, Math.floor(input.limit)))
   const at = input.anchor === undefined ? undefined : anchorSeq(input.anchor)
@@ -202,12 +203,21 @@ export async function readStoredTranscript(
   const last = stored.at(-1)
   return {
     ...(reset ? { reset: true } : {}),
-    items: stored.map((entry) => entry.item),
+    items: options.positions
+      ? stored.map((entry) => ({ ...entry.item, seq: entry.seq, rev: entry.rev }))
+      : stored.map((entry) => entry.item),
     ...(first ? { head: transcriptAnchor(first.seq) } : {}),
     ...(last ? { tail: transcriptAnchor(last.seq) } : {}),
     hasMore,
     rev: rev ?? 0,
   }
+}
+
+/** How a page is answered. */
+export interface TranscriptPageOptions {
+  /** Each item carries its place (`seq`) and version (`rev`) in the store: the chat's pages,
+   *  which a client app places and follows by (POD-9057). Server readers leave it out. */
+  positions?: boolean
 }
 
 /** {@link readStoredTranscript} over a store's items: the read server code is handed. */
@@ -227,14 +237,18 @@ export class SessionTranscripts {
   constructor(private readonly deps: SessionTranscriptsDeps) {}
 
   /** One page of the session's conversation, for a reader who may read it; else an empty page. */
-  async read(input: TranscriptReadInput, reader: MemoryReader): Promise<TranscriptSlice> {
+  async read(
+    input: TranscriptReadInput,
+    reader: MemoryReader,
+    options: TranscriptPageOptions = {},
+  ): Promise<TranscriptSlice> {
     const startedAt = performance.now()
     try {
       if (!(await this.deps.canReadSession(reader, input.sessionId)))
         return { items: [], hasMore: false, rev: 0, historyState: null }
       const row = await this.deps.store.sessions.getSession(input.sessionId)
       if (!row || row.deletedAt) return { items: [], hasMore: false, rev: 0, historyState: null }
-      const page = await readStoredTranscript(this.deps.store.chatItems, input)
+      const page = await readStoredTranscript(this.deps.store.chatItems, input, options)
       perf.record('phase', 'transcriptRead.items', page.items.length, DEPLOYMENT)
       return { ...page, historyState: row.historyState ?? null }
     } finally {

@@ -2,7 +2,7 @@
 
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
-import { asUserId } from '@podium/model/browser'
+import { asUserId, type TranscriptItem } from '@podium/model/browser'
 import { createRoot } from 'react-dom/client'
 import { attachWorklistPool } from '../src/app/store-worklist-pool'
 import { ChatView } from '../src/features/chat/ChatView'
@@ -26,10 +26,15 @@ root.render(
     attachRuntime={(runtime) => {
       fixture.bindHub(runtime.services.connection.hub, undefined, runtime.live)
       fixture.publishMachines()
-      runtime.services.connection.hub.subscribeTranscript = (_id, _since, listener) => {
-        listeners.add(listener)
-        return () => {
-          listeners.delete(listener)
+      // The conversation's follow (POD-9057): the driver's items arrive as `items` events.
+      runtime.services.connection.hub.followTranscript = (_id, _fromRev, listener) => {
+        const deliver = (items: TranscriptItem[]) => listener({ kind: 'items', items })
+        listeners.add(deliver)
+        return {
+          refollow() {},
+          close() {
+            listeners.delete(deliver)
+          },
         }
       }
       return attachWorklistPool(runtime, (error) => errors.push(error.message))

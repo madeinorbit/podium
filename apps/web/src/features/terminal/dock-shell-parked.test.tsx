@@ -24,7 +24,7 @@ let storeSessions: SessionMeta[] = []
 const dockShells: Record<string, ReturnType<typeof asSessionId>> = {}
 
 const mockState = {
-  hub: { subscribeTranscript: () => () => {} },
+  hub: { followTranscript: () => ({ refollow() {}, close() {} }) },
   trpc: {
     sessions: {
       create: { mutate: createMutate },

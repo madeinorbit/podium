@@ -33,11 +33,11 @@ import { outboxChatSendActions } from './test-support/outbox-chat-send'
 // and the transcript takes the question back the moment it can speak for itself.
 // ---------------------------------------------------------------------------
 
-type DeltaCb = (items: TranscriptItem[], meta: { reset: boolean }) => void
+type DeltaCb = (items: TranscriptItem[], meta?: { reset: boolean }) => void
 
 const fakeHub = {
-  subscribeTranscript(_sessionId: SessionId, _since: string | undefined, _cb: DeltaCb): () => void {
-    return () => {}
+  followTranscript(): { refollow(): void; close(): void } {
+    return { refollow() {}, close() {} }
   },
 }
 

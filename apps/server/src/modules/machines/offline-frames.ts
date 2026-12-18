@@ -51,7 +51,7 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   // The daemon ends the agent's waiting call at its own timeout; an answer queued for
   // a restarted daemon could meet a new call under a reused id.
   agentRelayResult: 'drop',
-  // Restated by the session's next bind (`resetWatchLevel`).
+  // Restated by the session's next bind (`TranscriptFollows.rebound`, POD-9057).
   runtimeWatch: 'drop',
   // Every held topic key is demanded again when the machine attaches; the daemon
   // drops its watches when a link goes.

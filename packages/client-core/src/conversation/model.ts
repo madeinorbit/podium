@@ -2,9 +2,9 @@ import { codexQuestionReplyText, parseCodexQuestionReplies } from '@podium/harne
 import { lazy } from '@podium/mobx-helpers'
 import type { AgentNeed, SessionId, SessionOffer, TranscriptItem } from '@podium/model'
 import type { PendingInteractionWire, TurnPreviewMessage } from '@podium/protocol'
-import { action, observable, observableRef, reaction } from 'mobx'
+import { action, observable, observableRef } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
-import { type TranscriptConnection, transcriptActivitySignal } from '../transcript/contracts'
+import type { TranscriptConnection } from '../transcript/contracts'
 import { isCodexAsyncQuestion, isPendingAskQuestion } from '../values/ask-question'
 import { type ConversationContext, nativeSessionCanInterrupt } from './contracts'
 import type { DraftStore } from './draft-store'
@@ -97,7 +97,7 @@ export class ConversationService {
       sessionId: options.sessionId,
       connection: options.connection,
       questions: ['userEcho', 'latestRecordedAt'],
-      enqueueFrame: (items, meta) => this.frames.enqueue(() => this.transcript.merge(items, meta)),
+      enqueueFrame: (work) => this.frames.enqueue(work),
       onChange: (change) => this.transcriptChanged(change),
     })
     this.graph = new TranscriptGraph(this.transcript.items)
@@ -234,22 +234,6 @@ export class ConversationService {
           this.handover.disconnected()
         }),
       )
-    this.stops.push(
-      reaction(
-        () => {
-          const session = this.options.readSession?.()
-          return {
-            signal: transcriptActivitySignal(session ?? {}),
-            live: nativeSessionCanInterrupt(session?.status),
-          }
-        },
-        (activity) => this.transcript.observeActivity(activity),
-        {
-          fireImmediately: true,
-          equals: (left, right) => left.signal === right.signal && left.live === right.live,
-        },
-      ),
-    )
     this.sends.start()
     this.startPromise = this.transcript.start()
     return this.startPromise

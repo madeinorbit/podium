@@ -289,8 +289,8 @@ export function useSessionConversation(props: {
             pageLimit: 80,
             source: {
               read: (request) => requestClient.sessions.transcriptRead.query(request),
-              subscribe: (id, since, listener) =>
-                owner.services.connection.hub.subscribeTranscript(id, since, listener),
+              follow: (id, fromRev, listener) =>
+                owner.services.connection.hub.followTranscript(id, fromRev, listener),
             },
             ...(owner.replica.transcripts ? { cache: owner.replica.transcripts } : {}),
           },
@@ -649,7 +649,11 @@ const SessionConversationBody = observer(function SessionConversationBody({
     void transcript.loadOlder()
   }, [transcript])
 
-  const transcriptStatus = transcript.offlineAsOf
+  // The live connection has been down a while with the chat open (POD-9057): the chat is behind
+  // until its follow has caught up again.
+  const transcriptStatus = transcript.behindSince
+    ? `Behind since ${new Date(transcript.behindSince).toLocaleTimeString()}`
+    : transcript.offlineAsOf
     ? `Offline transcript copy · as of ${new Date(transcript.offlineAsOf).toLocaleString()}`
     : freshness === 'saved'
       ? 'Saved transcript copy'

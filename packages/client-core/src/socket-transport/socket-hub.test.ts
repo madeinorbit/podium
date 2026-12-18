@@ -1232,81 +1232,18 @@ describe('reattach + offline input queue', () => {
   })
 })
 
-describe('transcript delta forwarding', () => {
-  const item = (id: string, cursor: string): import('@podium/model').TranscriptItem => ({
+describe('conversation follows (POD-9057)', () => {
+  const item = (id: string, seq: number, rev = seq): import('@podium/model').TranscriptItem => ({
     id,
-    cursor,
+    cursor: `c${seq}`,
     role: 'assistant' as const,
     text: id,
+    seq,
+    rev,
   })
+  type Event = import('../transcript/contracts').TranscriptFollowEvent
 
-  it('first subscribe sends transcriptSubscribe (with since) and does NOT call cb synchronously', () => {
-    const { hub, sock } = setup()
-    hub.connect()
-    sock.open()
-    const calls: Array<{ items: number; reset: boolean }> = []
-    hub.subscribeTranscript(asSessionId('s1'), 'c0', (items, meta) => {
-      calls.push({ items: items.length, reset: meta.reset })
-    })
-    expect(calls).toEqual([]) // no synchronous cb — the read seeds initial state
-    expect(sock.parsed()).toContainEqual({
-      type: 'transcriptSubscribe',
-      sessionId: 's1',
-      since: 'c0',
-    })
-  })
-
-  it('omits since when undefined', () => {
-    const { hub, sock } = setup()
-    hub.connect()
-    sock.open()
-    hub.subscribeTranscript(asSessionId('s1'), undefined, () => {})
-    expect(sock.parsed()).toContainEqual({ type: 'transcriptSubscribe', sessionId: 's1' })
-  })
-
-  it('forwards a transcriptDelta frame as delta items with reset=false', () => {
-    const { hub, sock } = setup()
-    hub.connect()
-    sock.open()
-    const calls: Array<{ ids: string[]; reset: boolean }> = []
-    hub.subscribeTranscript(asSessionId('s1'), undefined, (items, meta) => {
-      calls.push({ ids: items.map((i) => i.id), reset: meta.reset })
-    })
-    sock.recv({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('a', 'c1')],
-      tail: 'c1',
-    })
-    sock.recv({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('b', 'c2')],
-      tail: 'c2',
-    })
-    // Each frame forwards ONLY its own delta items (no accumulation in the hub).
-    expect(calls).toEqual([
-      { ids: ['a'], reset: false },
-      { ids: ['b'], reset: false },
-    ])
-  })
-
-  it('forwards reset=true from a reset delta', () => {
-    const { hub, sock } = setup()
-    hub.connect()
-    sock.open()
-    const resets: boolean[] = []
-    hub.subscribeTranscript(asSessionId('s1'), undefined, (_items, meta) => resets.push(meta.reset))
-    sock.recv({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('a', 'c1')],
-      reset: true,
-    })
-    expect(resets).toEqual([true])
-  })
-
-  it('tracks since from the delta tail and re-subscribes with it on reconnect', () => {
+  function reconnecting() {
     vi.useFakeTimers()
     const sockets: FakeSocket[] = []
     const hub = new SocketHub({
@@ -1319,100 +1256,108 @@ describe('transcript delta forwarding', () => {
     })
     hub.connect()
     sockets[0]?.open()
-    hub.subscribeTranscript(asSessionId('s1'), 'c0', () => {})
-    sockets[0]?.recv({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('a', 'c5')],
-      tail: 'c5',
-    })
-    sockets[0]?.close() // backend dropped the socket
-    vi.advanceTimersByTime(30_000)
-    sockets[1]?.open()
-    // The re-subscribe carries the LATEST tracked since, not the original 'c0'.
-    expect(sockets[1]?.parsed()).toContainEqual({
-      type: 'transcriptSubscribe',
-      sessionId: 's1',
-      since: 'c5',
-    })
-    vi.useRealTimers()
-  })
+    return { hub, sockets }
+  }
 
-  // POD-1132: the agent panel subscribes at mount for its file-link index; the
-  // chat subscribes only once its transcript read resolves, hundreds of ms
-  // later. Everything appended in between went to the observers registered at
-  // the time — the joiner's `since` is the only thing that can recover it, and
-  // dropping it left a permanent hole the forward-only stream never refills.
-  it('re-asserts the subscription from a LATER observer since, so its read gap is replayed', () => {
+  it('follows from the rev the observer holds and does not call it with items synchronously', () => {
     const { hub, sock } = setup()
     hub.connect()
     sock.open()
-    hub.subscribeTranscript(asSessionId('s1'), undefined, () => {})
-    hub.subscribeTranscript(asSessionId('s1'), 'c7', () => {})
-    expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([
-      { type: 'transcriptSubscribe', sessionId: 's1' },
-      { type: 'transcriptSubscribe', sessionId: 's1', since: 'c7' },
+    const events: Event[] = []
+    hub.followTranscript(asSessionId('s1'), () => 12, (event) => events.push(event))
+    expect(events).toEqual([{ kind: 'subscribing' }])
+    expect(sock.parsed()).toContainEqual({ type: 'transcriptSubscribe', sessionId: 's1', fromRev: 12 })
+  })
+
+  it('forwards items, following and reread as follow events', () => {
+    const { hub, sock } = setup()
+    hub.connect()
+    sock.open()
+    const events: Event[] = []
+    hub.followTranscript(asSessionId('s1'), () => 0, (event) => events.push(event))
+    sock.recv({ type: 'transcriptItems', sessionId: asSessionId('s1'), items: [item('a', 1)] })
+    sock.recv({ type: 'transcriptFollowing', sessionId: asSessionId('s1'), rev: 1 })
+    sock.recv({ type: 'transcriptItems', sessionId: asSessionId('s1'), items: [item('b', 2)] })
+    sock.recv({ type: 'transcriptReread', sessionId: asSessionId('s1') })
+    // Another session's frames are not this observer's.
+    sock.recv({ type: 'transcriptItems', sessionId: asSessionId('s2'), items: [item('x', 1)] })
+    expect(events).toEqual([
+      { kind: 'subscribing' },
+      { kind: 'items', items: [item('a', 1)] },
+      { kind: 'following', rev: 1 },
+      { kind: 'items', items: [item('b', 2)] },
+      { kind: 'reread' },
     ])
   })
 
-  it('a later observer with no cursor of its own asks for nothing', () => {
-    const { hub, sock } = setup()
-    hub.connect()
-    sock.open()
-    hub.subscribeTranscript(asSessionId('s1'), 'c0', () => {})
-    hub.subscribeTranscript(asSessionId('s1'), undefined, () => {})
-    expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toHaveLength(1)
-  })
-
-  it('a joiner does not drag the reconnect resume backwards', () => {
-    vi.useFakeTimers()
-    const sockets: FakeSocket[] = []
-    const hub = new SocketHub({
-      url: 'ws://x',
-      makeSocket: () => {
-        const s = new FakeSocket()
-        sockets.push(s)
-        return s
-      },
-    })
-    hub.connect()
-    sockets[0]?.open()
-    hub.subscribeTranscript(asSessionId('s1'), undefined, () => {})
-    sockets[0]?.recv({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('a', 'c9')],
-      tail: 'c9',
-    })
-    // Joins with an OLDER cursor: it wants its own gap replayed, but the
-    // connection as a whole has seen further and must resume from there.
-    hub.subscribeTranscript(asSessionId('s1'), 'c3', () => {})
+  it('follows again from the held rev on reconnect, and tells the observer first', () => {
+    const { hub, sockets } = reconnecting()
+    let held = 3
+    const events: Event[] = []
+    hub.followTranscript(asSessionId('s1'), () => held, (event) => events.push(event))
+    held = 9
     sockets[0]?.close()
     vi.advanceTimersByTime(30_000)
     sockets[1]?.open()
     expect(sockets[1]?.parsed()).toContainEqual({
       type: 'transcriptSubscribe',
       sessionId: 's1',
-      since: 'c9',
+      fromRev: 9,
     })
+    expect(events).toEqual([{ kind: 'subscribing' }, { kind: 'subscribing' }])
     vi.useRealTimers()
   })
 
-  it('ignores deltas for an unsubscribed session and unsubscribes on last observer leaving', () => {
+  it('a refollow sends one follow from the held rev', () => {
     const { hub, sock } = setup()
     hub.connect()
     sock.open()
-    const unsub = hub.subscribeTranscript(asSessionId('s1'), undefined, () => {})
-    unsub()
-    expect(sock.parsed()).toContainEqual({ type: 'transcriptUnsubscribe', sessionId: 's1' })
-    // A late delta for the dropped session is a no-op (no throw).
-    expect(() =>
-      sock.recv({
-        type: 'transcriptDelta',
-        sessionId: asSessionId('s1'),
-        items: [item('a', 'c1')],
-      }),
-    ).not.toThrow()
+    let held = 4
+    const follow = hub.followTranscript(asSessionId('s1'), () => held, () => {})
+    held = 7
+    follow.refollow()
+    expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([
+      { type: 'transcriptSubscribe', sessionId: 's1', fromRev: 4 },
+      { type: 'transcriptSubscribe', sessionId: 's1', fromRev: 7 },
+    ])
+  })
+
+  // POD-1132: the agent panel follows at mount; the chat joins once its page is read. The joiner
+  // needs the catch-up from its own rev, so the connection follows from the lowest rev held.
+  it('a later observer follows again from the lowest rev any observer holds', () => {
+    const { hub, sock } = setup()
+    hub.connect()
+    sock.open()
+    hub.followTranscript(asSessionId('s1'), () => 20, () => {})
+    hub.followTranscript(asSessionId('s1'), () => 7, () => {})
+    expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([
+      { type: 'transcriptSubscribe', sessionId: 's1', fromRev: 20 },
+      { type: 'transcriptSubscribe', sessionId: 's1', fromRev: 7 },
+    ])
+  })
+
+  it('nothing is sent while disconnected; the follow goes out when the socket opens', () => {
+    const { hub, sock } = setup()
+    hub.connect()
+    hub.followTranscript(asSessionId('s1'), () => 5, () => {})
+    expect(sock.parsed().filter((m) => m.type === 'transcriptSubscribe')).toEqual([])
+    sock.open()
+    expect(sock.parsed()).toContainEqual({ type: 'transcriptSubscribe', sessionId: 's1', fromRev: 5 })
+  })
+
+  it('ignores frames for a closed follow and unsubscribes when the last observer leaves', () => {
+    const { hub, sock } = setup()
+    hub.connect()
+    sock.open()
+    const events: Event[] = []
+    const follow = hub.followTranscript(asSessionId('s1'), () => 0, (event) => events.push(event))
+    follow.close()
+    follow.close()
+    expect(sock.parsed().filter((m) => m.type === 'transcriptUnsubscribe')).toEqual([
+      { type: 'transcriptUnsubscribe', sessionId: 's1' },
+    ])
+    sock.recv({ type: 'transcriptItems', sessionId: asSessionId('s1'), items: [item('a', 1)] })
+    expect(events).toEqual([{ kind: 'subscribing' }])
   })
 })
 

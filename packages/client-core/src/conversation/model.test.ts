@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
 
 import type { SocketHub } from '../socket-transport/socket-hub'
+import type { TranscriptFollowEvent } from '../transcript/contracts'
 import { DraftStore } from './draft-store'
 import {
   Conversation,
@@ -105,7 +106,7 @@ function fixture(over: Partial<ConversationOptions> = {}) {
   } as Pick<SocketHub, 'on'>
   const frames: (() => void)[] = [],
     tasks: (() => void)[] = []
-  let intake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+  let intake: ((event: TranscriptFollowEvent) => void) | undefined
   const drafts = new DraftStore({
     storage: { get: () => null, set: vi.fn() },
     hub: {
@@ -120,10 +121,13 @@ function fixture(over: Partial<ConversationOptions> = {}) {
   const read = vi.fn(async () => ({ items: [row('a')], hasMore: false }))
   const source = {
     read,
-    subscribe: vi.fn((_id, _since, listener) => {
+    follow: vi.fn((_id, _fromRev, listener) => {
       intake = listener
-      return () => {
-        intake = undefined
+      return {
+        refollow: vi.fn(),
+        close: () => {
+          intake = undefined
+        },
       }
     }),
   } satisfies ConversationOptions['transcript']['source']
@@ -165,7 +169,11 @@ function fixture(over: Partial<ConversationOptions> = {}) {
     frames,
     tasks,
     emit,
-    delta: (items: TranscriptItem[], reset = false) => intake?.(items, { reset }),
+    // A reset is the conversation's own clear; everything else arrives on the follow.
+    delta: (items: TranscriptItem[], reset = false) =>
+      reset
+        ? conversation.transcript.merge(items, { reset: true })
+        : intake?.({ kind: 'items', items }),
     paint: () => frames.shift()?.(),
     subscriptions: () => [...handlers.values()].reduce((sum, set) => sum + set.size, 0),
     dispose: () => {
@@ -408,7 +416,7 @@ describe('Conversation real-time intake and ownership', () => {
     f.dispose()
   })
 
-  it('reacts to row liveness without updateContext pushes', async () => {
+  it('reacts to row liveness without updateContext pushes or a transcript read', async () => {
     vi.useFakeTimers()
     const f = fixture()
     await f.conversation.start()
@@ -421,9 +429,10 @@ describe('Conversation real-time intake and ownership', () => {
     )
     expect(f.conversation.status).toBe('live')
     expect(f.conversation.sends.canInterrupt).toBe(true)
-    vi.advanceTimersByTime(400)
+    vi.advanceTimersByTime(10 * 60_000)
     await Promise.resolve()
-    expect(f.read).toHaveBeenCalledTimes(2)
+    // The follow carries what the turn writes (POD-9057): no settle re-read, no probe.
+    expect(f.read).toHaveBeenCalledTimes(1)
     f.dispose()
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -432,7 +441,7 @@ describe('Conversation real-time intake and ownership', () => {
     const read = vi.fn(async () => ({ items: [], hasMore: false }))
     const f = fixture({
       transcript: {
-        source: { read, subscribe: vi.fn(() => vi.fn()) },
+        source: { read, follow: vi.fn(() => ({ refollow: vi.fn(), close: vi.fn() })) },
         cache: fakeTranscriptCache({ items: [row('cached')], savedAt: 10 }),
       },
     })

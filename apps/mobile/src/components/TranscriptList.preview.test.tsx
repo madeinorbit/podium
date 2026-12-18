@@ -99,7 +99,8 @@ afterEach(() => {
 /** A real phone conversation, fed the way the socket feeds it. */
 async function phoneConversation(seed: TranscriptItem[] = []) {
   const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
-  let intake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+  // The conversation's follow (POD-9057): items arrive as `items` events.
+  let intake: ((event: { kind: 'items'; items: TranscriptItem[] }) => void) | undefined
   const drafts = new DraftStore({
     storage: { get: () => null, set: () => {} },
     hub: { on: () => () => {}, sendDraftEdit: () => true },
@@ -125,10 +126,13 @@ async function phoneConversation(seed: TranscriptItem[] = []) {
       retainHistory: () => true,
       source: {
         read: async () => ({ items: seed, hasMore: false }),
-        subscribe: (_id: unknown, _since: unknown, listener: typeof intake) => {
+        follow: (_id: unknown, _fromRev: unknown, listener: typeof intake) => {
           intake = listener
-          return () => {
-            intake = undefined
+          return {
+            refollow() {},
+            close() {
+              intake = undefined
+            },
           }
         },
       } as never,
@@ -160,7 +164,7 @@ async function phoneConversation(seed: TranscriptItem[] = []) {
     },
     /** Finished items reach the window as the live transcript delivers them. */
     deliver(items: TranscriptItem[]) {
-      act(() => intake?.(items, { reset: false }))
+      act(() => intake?.({ kind: 'items', items }))
     },
     dispose() {
       conversation.dispose()

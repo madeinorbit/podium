@@ -5,18 +5,16 @@ import {
   createTranscriptStore,
 } from '@podium/client-core/transcript-store'
 /**
- * THE PHONE'S TRANSCRIPT DOES NOT WAIT FOR A RELOAD [POD-4643].
+ * THE PHONE'S TRANSCRIPT DOES NOT WAIT FOR A RELOAD [POD-4643], AND READS NOTHING TO KEEP UP
+ * (POD-9057).
  *
- * The acceptance run sent a message from the phone ~1 min after a daemon
- * restart. The agent answered ("49 LEMON" on the desktop) but the phone kept
- * the bubble "waiting its turn" for 150 s; a reload showed the answer at once.
- * The live transcript stream is lossy by contract, and the server had not
- * forwarded that turn's answer. The desktop chat survives exactly that because
- * it re-reads when the session row moves and probes the tail on a heartbeat
- * while the session is live [POD-701]; the phone relied on the stream alone.
+ * The acceptance run sent a message from the phone ~1 min after a daemon restart; the phone kept
+ * the bubble "waiting its turn" for 150 s because the live stream had dropped the answer. The
+ * phone used to heal that by reading again when the row moved and on a heartbeat. Now it follows
+ * the conversation from the rev it holds: what it missed comes as the follow's catch-up, and a
+ * moving row or an idle minute reads nothing. While the link is down a while, it says it is behind.
  *
- * These tests run the REAL conversation over a socket that never delivers a
- * frame, so the only way the answer can appear is the phone reading it.
+ * These tests run the REAL conversation over the hub's follow events.
  */
 
 import type { TranscriptItem } from '@podium/model'
@@ -214,106 +212,67 @@ describe('phone transcript over a live stream that went quiet', () => {
     expect(screen.getByText('What is 7 times 7?')).toBeTruthy()
   })
 
-  it.each([
-    'unchanged',
-    'replaced',
-    'failed',
-  ] as const)('settles the shared transcript status after a %s reconnect read with the same row count', async (result) => {
+  it('a moving row and ten idle minutes read nothing; an answer arrives on the follow', async () => {
     const io = await mount()
-    type Page = Awaited<ReturnType<typeof io.transcriptRead>>
-    let resolve!: (page: Page) => void
-    let reject!: (error: Error) => void
-    io.transcriptRead.mockImplementationOnce(
-      () =>
-        new Promise<Page>((accept, refuse) => {
-          resolve = accept
-          reject = refuse
+    const reads = io.transcriptRead.mock.calls.length
+    vi.useFakeTimers()
+    try {
+      act(() =>
+        moveRow({
+          ...working,
+          lastActiveAt: '2026-09-23T07:47:58.313Z',
+          agentState: { phase: 'idle', since: '2026-09-23T07:47:58.313Z' },
+        } as unknown as SessionView),
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10 * 60_000)
+      })
+      expect(io.transcriptRead.mock.calls.length).toBe(reads)
+      act(() =>
+        io.emit('transcriptFollow', working.sessionId, {
+          kind: 'items',
+          items: [{ ...entry('a2', 'c4', 'assistant', '49 LEMON'), seq: 4, rev: 4 }],
         }),
-    )
-    act(() => {
-      io.emit('connectionHealth', { status: 'down' })
-      io.emit('connectionHealth', { status: 'ok' })
-    })
-    await screen.findByText('Checking transcript…')
-    const items = io.written.map((item, index) =>
-      result === 'replaced' && index === io.written.length - 1
-        ? { ...item, text: 'Updated existing answer' }
-        : item,
-    )
-    await act(async () => {
-      if (result === 'failed') reject(new Error('isolated transcript read unavailable'))
-      else
-        resolve({
-          items,
-          head: items[0]?.cursor,
-          tail: items.at(-1)?.cursor,
-          hasMore: false,
-        })
-    })
-    if (result === 'failed') await screen.findByText('Saved transcript copy')
-    await waitFor(() => {
-      expect(screen.queryByText('Updating transcript…')).toBeNull()
-      expect(screen.queryByText('Checking transcript…')).toBeNull()
-    })
-    expect(
-      screen.getByText(result === 'replaced' ? 'Updated existing answer' : 'What is 7 times 7?'),
-    ).toBeTruthy()
+      )
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100)
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(await screen.findByText('49 LEMON')).toBeTruthy()
+    expect(io.transcriptRead.mock.calls.length).toBe(reads)
   })
 
-  it('retains find history before a match moves the viewport, then resumes the newest window', async () => {
-    const initial = Array.from({ length: 180 }, (_, index) =>
-      entry(`i${index}`, `c${index}`, 'assistant', `Message ${index}`),
-    )
-    const io = await mount(initial)
-    fireEvent.click(screen.getByLabelText('Find history'))
-    fireEvent.click(screen.getByLabelText('Load history'))
-    expect(await screen.findByText('Message 20')).toBeTruthy()
-    io.written.push(entry('new', 'c180', 'assistant', 'New while finding'))
-    act(() => moveRow({ ...working, lastActiveAt: '2026-09-23T07:49:00.000Z' } as SessionView))
-    expect(await screen.findByText('New while finding')).toBeTruthy()
-    expect(screen.getByText('Message 20')).toBeTruthy()
-    fireEvent.click(screen.getByLabelText('Finish find'))
-    io.written.push(entry('later', 'c181', 'assistant', 'After finding'))
-    act(() => moveRow({ ...working, lastActiveAt: '2026-09-23T07:50:00.000Z' } as SessionView))
-    expect(await screen.findByText('After finding')).toBeTruthy()
-    expect(screen.queryByText('Message 20')).toBeNull()
-  })
-  it('retains paged history during activity refresh while reading, then permits trimming on follow', async () => {
-    const initial = Array.from({ length: 180 }, (_, index) =>
-      entry(`i${index}`, `c${index}`, 'assistant', `Message ${index}`),
-    )
-    const io = await mount(initial)
-    fireEvent.click(screen.getByLabelText('Read history'))
-    fireEvent.click(screen.getByLabelText('Load history'))
-    expect(await screen.findByText('Message 20')).toBeTruthy()
-    io.written.push(entry('new', 'c180', 'assistant', 'New live answer'))
-    act(() => moveRow({ ...working, lastActiveAt: '2026-09-23T07:49:00.000Z' } as SessionView))
-    expect(await screen.findByText('New live answer')).toBeTruthy()
-    expect(screen.getByText('Message 20')).toBeTruthy()
-    fireEvent.click(screen.getByLabelText('Follow newest'))
-    io.written.push(entry('later', 'c181', 'assistant', 'Later answer'))
-    act(() => moveRow({ ...working, lastActiveAt: '2026-09-23T07:50:00.000Z' } as SessionView))
-    expect(await screen.findByText('Later answer')).toBeTruthy()
-    expect(screen.queryByText('Message 20')).toBeNull()
-  })
-  it('shows the answer once the session row moves, without a reload', async () => {
+  it('says "Behind since" once the link is down 5 s, and clears when the follow caught up', async () => {
     const io = await mount()
-    io.written.push(entry('a2', 'c4', 'assistant', '49 LEMON'))
-    act(() =>
-      moveRow({
-        ...working,
-        lastActiveAt: '2026-09-23T07:47:58.313Z',
-        agentState: { phase: 'idle', since: '2026-09-23T07:47:58.313Z' },
-      } as unknown as SessionView),
-    )
-    expect(await screen.findByText('49 LEMON', {}, { timeout: 3000 })).toBeTruthy()
+    const reads = io.transcriptRead.mock.calls.length
+    const behind = () => screen.queryByText(/^Behind since /)
+    vi.useFakeTimers()
+    try {
+      act(() => io.emit('connectionHealth', { status: 'down' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4_999)
+      })
+      expect(behind()).toBeNull()
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1)
+      })
+      expect(behind()).not.toBeNull()
+      // The link is back: still behind until the follow has caught up, and no read.
+      act(() => io.emit('connectionHealth', { status: 'ok' }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(behind()).not.toBeNull()
+      act(() => io.emit('transcriptFollow', working.sessionId, { kind: 'following', rev: 3 }))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50)
+      })
+      expect(behind()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(io.transcriptRead.mock.calls.length).toBe(reads)
   })
-
-  it('shows the answer while the row is stuck on Working — the reported case', async () => {
-    const io = await mount()
-    io.written.push(entry('a2', 'c4', 'assistant', '49 LEMON'))
-    // Nothing on the row moves: the server still says Working. Only the
-    // heartbeat under a live session can find the answer.
-    await waitFor(() => expect(screen.getByText('49 LEMON')).toBeTruthy(), { timeout: 9000 })
-  }, 15_000)
 })

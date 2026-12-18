@@ -235,7 +235,7 @@ vi.mock('./store', () => ({
       // projection never does.
       machines: harness.machines,
       replica: harness.replica,
-      hub: { subscribeTranscript: () => () => {} },
+      hub: { followTranscript: () => ({ refollow() {}, close() {} }) },
       trpc: harness.trpc,
     }),
   useSessionDraft: () => '',

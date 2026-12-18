@@ -713,7 +713,7 @@ describe('oracle: denied frames never restore a parked session', () => {
     try {
       for (const frame of [
         { type: 'attach', sessionId },
-        { type: 'transcriptSubscribe', sessionId },
+        { type: 'transcriptSubscribe', sessionId, fromRev: 0 },
         { type: 'setSessionDraft', sessionId, text: 'overwritten' },
         { type: 'draftEdit', sessionId, baseRev: 0, text: 'probe' },
       ] as const) {

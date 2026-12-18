@@ -193,6 +193,14 @@ export const TranscriptItem = z.object({
   /** Opaque position anchor for read-from/subscribe-since paging. Stable across
    *  re-reads of the same bytes in the same session namespace, independent of path. */
   cursor: transcriptPathOrCursor.optional(),
+  /**
+   * WHERE PODIUM'S ITEM STORE HOLDS THE ITEM (POD-9057), stamped by the server on the pages and
+   * follow frames it sends a client app; never stored in the item's body, never sent by a
+   * daemon. `seq` is its place on screen, fixed when first stored; `rev` the session's counter
+   * when it was last stored, so a changed item has a newer `rev` and the same `seq`.
+   */
+  seq: z.number().int().optional(),
+  rev: z.number().int().nonnegative().optional(),
   role: TranscriptRole,
   /** Reader-declared prompt eligibility for receipt matching. True identifies a
    *  recorded submit; false excludes generated entries, actions and unverified

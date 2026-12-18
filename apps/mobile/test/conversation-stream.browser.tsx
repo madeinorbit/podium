@@ -59,10 +59,18 @@ const previewConversation = previewMode
         retainHistory: () => true,
         source: {
           read: async () => ({ items: previewSeed, hasMore: false }),
-          subscribe: (_id: unknown, _since: unknown, listener: typeof previewIntake) => {
-            previewIntake = listener
-            return () => {
-              previewIntake = undefined
+          // The conversation's follow (POD-9057): the driver's items arrive as `items` events.
+          follow: (
+            _id: unknown,
+            _fromRev: unknown,
+            listener: (event: { kind: 'items'; items: TranscriptItem[] }) => void,
+          ) => {
+            previewIntake = (items) => listener({ kind: 'items', items })
+            return {
+              refollow() {},
+              close() {
+                previewIntake = undefined
+              },
             }
           },
         } as never,
@@ -102,10 +110,14 @@ root.render(
       liveHub = hub
       fixture.bindHub(hub, undefined, runtime.live)
       fixture.publishMachines()
-      hub.subscribeTranscript = (_id, _since, listener) => {
-        listeners.add(listener)
-        return () => {
-          listeners.delete(listener)
+      hub.followTranscript = (_id, _fromRev, listener) => {
+        const deliver = (items: TranscriptItem[]) => listener({ kind: 'items', items })
+        listeners.add(deliver)
+        return {
+          refollow() {},
+          close() {
+            listeners.delete(deliver)
+          },
         }
       }
       return attachMobilePool(runtime, (error) => errors.push(error.message))

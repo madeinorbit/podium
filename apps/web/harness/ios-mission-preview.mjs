@@ -93,8 +93,8 @@ const streamTimer = streamMode ? setInterval(()=> {
   items[items.length-1].answer=false
   liveTurn=items
   transcript.push(...items)
-  for (const client of subscribers) client.send(JSON.stringify({type:'transcriptDelta',sessionId,
-    items:[...settled,...items],tail:items.at(-1)?.cursor}))
+  for (const client of subscribers) client.send(JSON.stringify({type:'transcriptItems',sessionId,
+    items:[...settled,...items]}))
 },250) : null
 const progressTimer = streamMode ? setInterval(()=> {
   if (!streamArmed || !liveTurn || !streamDeadline || Date.now() >= streamDeadline || subscribers.size === 0 || navigation) return
@@ -102,8 +102,8 @@ const progressTimer = streamMode ? setInterval(()=> {
   const item={...previous,text:previous.text+'\nStreaming the generated verification result.',answer:false}
   liveTurn[liveTurn.length-1]=item
   transcript[transcript.length-1]=item
-  for(const client of subscribers) client.send(JSON.stringify({type:'transcriptDelta',sessionId,
-    items:[item],tail:item.cursor}))
+  for(const client of subscribers) client.send(JSON.stringify({type:'transcriptItems',sessionId,
+    items:[item]}))
 },100) : null
 const frames = await Bun.file(`${root}/socket-frames.json`).json()
 for(const frame of frames) {
@@ -362,7 +362,7 @@ const server = Bun.serve({
       if (streamMode && frame.type === 'transcriptSubscribe' && frame.sessionId === sessionId) {
         subscribers.add(client)
         client.data.subscribed = true
-        appendFileSync(`${evidence}/stream.ndjson`,JSON.stringify({time:Date.now(),event:'subscribe',items:transcript.length,since:frame.since})+'\n')
+        appendFileSync(`${evidence}/stream.ndjson`,JSON.stringify({time:Date.now(),event:'subscribe',items:transcript.length,fromRev:frame.fromRev})+'\n')
       }
       if (frame.type === 'transcriptUnsubscribe') subscribers.delete(client)
     },

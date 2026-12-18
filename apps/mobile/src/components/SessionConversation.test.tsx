@@ -361,7 +361,7 @@ it.each([
     { id: 'reply', role: 'assistant', text: 'You picked a colour.' },
   ]
   items.push(...arrived)
-  act(() => view.emit('transcriptDelta', sessionId, arrived, { reset: false }))
+  act(() => view.emit('transcriptFollow', sessionId, { kind: 'items', items: arrived }))
   await waitFor(() => expect(screen.queryByTestId('ask-question-tile')).toBeNull())
   expect(screen.queryByText('Not delivered. Try again.')).toBeNull()
 })

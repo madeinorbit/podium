@@ -24,10 +24,9 @@ function state(phase: AgentRuntimeState['phase'], since: string): AgentRuntimeSt
   return { phase, since, nativeSubagentCount: 0 }
 }
 
-function makeSession(toDaemon = vi.fn(), seed: { turnPreviewEnabled?: boolean } = {}) {
+function makeSession(toDaemon = vi.fn()) {
   const session = new Session({
     ownerUserId: firstAdminMemberId(),
-    ...seed,
     sessionId: asSessionId('s1'),
     durableLabel: 'podium-s1',
     agentKind: 'claude-code',
@@ -893,21 +892,11 @@ describe('Session transcript cache (recent-delta window)', () => {
   const item = (id: string, cursor: string, text = id) =>
     ({ id, role: 'user' as const, text, cursor }) as const
 
-  it('applyRuntimeDelta appends, fans out a transcriptDelta, and flips availability once', () => {
+  // A client app follows the item store, not this buffer (POD-9057): the buffer sends nothing.
+  it('applyRuntimeDelta appends and flips availability once', () => {
     const s = makeSession()
-    const a = makeClient('a')
-    s.terminal.subscribeTranscript(a)
-    // Empty subscribe → no replay frame.
-    expect(a.sent.filter((m) => m.type === 'transcriptDelta')).toEqual([])
-
     const became = s.terminal.applyRuntimeDelta([item('u1', 'c1')], { tail: 'c1' })
     expect(became).toBe(true) // first transcript observed → chat capability flips on
-    expect(a.sent.at(-1)).toEqual({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('u1', 'c1')],
-      tail: 'c1',
-    })
     expect(s.terminal.transcriptItems()).toEqual([item('u1', 'c1')])
     // A second delta no longer flips availability.
     expect(s.terminal.applyRuntimeDelta([item('u2', 'c2')], {})).toBe(false)
@@ -923,62 +912,13 @@ describe('Session transcript cache (recent-delta window)', () => {
     s.terminal.applyRuntimeDelta([complete], {})
 
     expect(s.terminal.transcriptItems()).toEqual([complete])
-    const late = makeClient('late')
-    s.terminal.subscribeTranscript(late)
-    expect(late.sent).toEqual([
-      {
-        type: 'transcriptDelta',
-        sessionId: asSessionId('s1'),
-        items: [complete],
-      },
-    ])
   })
 
-  it('applyRuntimeDelta({reset}) clears the cache and fans out reset:true', () => {
+  it('applyRuntimeDelta({reset}) clears the cache', () => {
     const s = makeSession()
-    const a = makeClient('a')
-    s.terminal.subscribeTranscript(a)
     s.terminal.applyRuntimeDelta([item('u1', 'c1')], {})
     s.terminal.applyRuntimeDelta([item('u2', 'c2')], { reset: true, tail: 'c2' })
     expect(s.terminal.transcriptItems()).toEqual([item('u2', 'c2')])
-    expect(a.sent.at(-1)).toEqual({
-      type: 'transcriptDelta',
-      sessionId: asSessionId('s1'),
-      items: [item('u2', 'c2')],
-      tail: 'c2',
-      reset: true,
-    })
-  })
-
-  it('subscribeTranscript(since) replays only items after since; whole cache when unknown; nothing when caught up', () => {
-    const s = makeSession()
-    s.terminal.applyRuntimeDelta([item('a', 'c1'), item('b', 'c2'), item('c', 'c3')], {
-      tail: 'c3',
-    })
-
-    const known = makeClient('k')
-    s.terminal.subscribeTranscript(known, 'c1')
-    expect(known.sent).toEqual([
-      {
-        type: 'transcriptDelta',
-        sessionId: asSessionId('s1'),
-        items: [item('b', 'c2'), item('c', 'c3')],
-      },
-    ])
-
-    const stale = makeClient('s')
-    s.terminal.subscribeTranscript(stale, 'older')
-    expect(stale.sent).toEqual([
-      {
-        type: 'transcriptDelta',
-        sessionId: asSessionId('s1'),
-        items: [item('a', 'c1'), item('b', 'c2'), item('c', 'c3')],
-      },
-    ])
-
-    const caught = makeClient('c')
-    s.terminal.subscribeTranscript(caught, 'c3')
-    expect(caught.sent).toEqual([])
   })
 
   it('handleInput from the controller counts nothing on the server (the daemon keeps it)', () => {
@@ -1155,172 +1095,6 @@ describe('OOM truth on the row (POD-2413)', () => {
     session.onExit(137)
     expect(session.status).toBe('hibernated')
     expect(session.stopReason).toBeUndefined()
-  })
-})
-
-/**
- * THE PREVIEW PLANE ON THE TERMINAL (POD-2293).
- *
- * The terminal owns the transcript-subscriber set, so it owns the two things
- * that follow from it: telling the daemon what level this session's viewers
- * need, and catching a late subscriber up on the turn already in progress.
- */
-describe('Session turn preview', () => {
-  const frame = (turnEpoch: number, text: string, done?: boolean) => ({
-    type: 'turnPreview' as const,
-    sessionId: asSessionId('s1'),
-    turnEpoch,
-    seq: 1,
-    items: [{ kind: 'text' as const, itemId: 'a', text }],
-    ...(done ? { done: true } : {}),
-  })
-
-  it('asks for fine on the FIRST subscriber and coarse on the last unsubscribe', () => {
-    const toDaemon = vi.fn()
-    const s = makeSession(toDaemon, { turnPreviewEnabled: true })
-    const a = makeClient('a')
-    const b = makeClient('b')
-
-    s.terminal.subscribeTranscript(a)
-    expect(toDaemon).toHaveBeenCalledWith({
-      type: 'runtimeWatch',
-      sessionId: asSessionId('s1'),
-      level: 'fine',
-    })
-    // A SECOND viewer is not a second request. The frame carries a desired
-    // state, and re-sending it per subscriber would be noise the daemon has to
-    // dedupe on the other side.
-    toDaemon.mockClear()
-    s.terminal.subscribeTranscript(b)
-    expect(toDaemon).not.toHaveBeenCalled()
-
-    // Nor is losing ONE of two viewers a reason to stop streaming.
-    s.terminal.unsubscribeTranscript('a')
-    expect(toDaemon).not.toHaveBeenCalled()
-
-    s.terminal.unsubscribeTranscript('b')
-    expect(toDaemon).toHaveBeenCalledWith({
-      type: 'runtimeWatch',
-      sessionId: asSessionId('s1'),
-      level: 'coarse',
-    })
-  })
-
-  /**
-   * THE OTHER DIRECTION, AND IT IS THE ONE THE PLANE'S CONTAINMENT CLAIM RESTED
-   * ON (POD-2745). "Fine is only taken for a session someone is watching" cannot
-   * be shown by any number of subscribe-then-assert-fine tests: they would all
-   * pass just as well if the level were always on. What shows it is a session
-   * with a full client lifecycle and NO chat ever opened, producing no runtime
-   * traffic whatsoever.
-   *
-   * This failed before the fix, and not in a way anyone would have looked for:
-   * the very first reconcile compared `coarse` against an UNSET field, called
-   * that a crossing, and told the daemon to be what it already was. A plain
-   * detach on an ordinary PTY session was enough to fire it.
-   */
-  it('says nothing about a session nobody ever opened a chat on', () => {
-    const toDaemon = vi.fn()
-    const s = makeSession(toDaemon, { turnPreviewEnabled: true })
-    const desktop = makeClient('desktop')
-    const phone = makeClient('phone')
-    s.terminal.attachClient(desktop)
-    s.terminal.attachClient(phone)
-    s.terminal.detachClient('desktop')
-    s.terminal.detachAll()
-    expect(toDaemon.mock.calls.filter(([m]) => m.type === 'runtimeWatch')).toEqual([])
-  })
-
-  /**
-   * A BIND IS A NEW DAEMON, AND A NEW DAEMON HOLDS NO WATCHES.
-   *
-   * `watchLevelSent` is a claim about another process's state. When that process
-   * restarts the claim is stale in the one direction that fails silently: it
-   * still reads `fine`, so every later reconcile agrees with itself and no frame
-   * is ever sent again. The viewer keeps their chat open and the fragments just
-   * stop.
-   */
-  it('re-asks for fine when a daemon rebinds under a viewer who never left', () => {
-    const toDaemon = vi.fn()
-    const s = makeSession(toDaemon, { turnPreviewEnabled: true })
-    s.terminal.subscribeTranscript(makeClient('a'))
-    toDaemon.mockClear()
-
-    s.terminal.resetWatchLevel()
-
-    expect(toDaemon.mock.calls.filter(([m]) => m.type === 'runtimeWatch')).toEqual([
-      [{ type: 'runtimeWatch', sessionId: asSessionId('s1'), level: 'fine' }],
-    ])
-  })
-
-  it('re-asks for nothing when a daemon rebinds with no viewer', () => {
-    const toDaemon = vi.fn()
-    const s = makeSession(toDaemon, { turnPreviewEnabled: true })
-    s.terminal.attachClient(makeClient('a'))
-    toDaemon.mockClear()
-
-    s.terminal.resetWatchLevel()
-
-    expect(toDaemon.mock.calls.filter(([m]) => m.type === 'runtimeWatch')).toEqual([])
-  })
-
-  it('asks for nothing at all while the switch is off', () => {
-    const toDaemon = vi.fn()
-    const s = makeSession(toDaemon, { turnPreviewEnabled: false })
-    s.terminal.subscribeTranscript(makeClient('a'))
-    expect(toDaemon.mock.calls.filter(([m]) => m.type === 'runtimeWatch')).toEqual([])
-  })
-
-  it('fans a frame out to subscribers and catches the next one up on it', () => {
-    const s = makeSession(vi.fn(), { turnPreviewEnabled: true })
-    const a = makeClient('a')
-    s.terminal.subscribeTranscript(a)
-    s.terminal.applyTurnPreview(frame(1, 'half a rep'))
-    expect(a.sent.at(-1)).toEqual(frame(1, 'half a rep'))
-
-    const late = makeClient('late')
-    s.terminal.subscribeTranscript(late)
-    expect(late.sent.at(-1)).toEqual(frame(1, 'half a rep'))
-  })
-
-  it('replays the preview AFTER the durable items it follows', () => {
-    const s = makeSession(vi.fn(), { turnPreviewEnabled: true })
-    s.terminal.applyRuntimeDelta([{ id: 'u1', role: 'user' as const, text: 'hi', cursor: 'c1' }], {
-      tail: 'c1',
-    })
-    s.terminal.applyTurnPreview(frame(1, 'repl'))
-    const late = makeClient('late')
-    s.terminal.subscribeTranscript(late)
-    // Order matters: the preview is the part of the turn the transcript does
-    // not have yet, so a client receiving it first would briefly render the
-    // in-progress rows above the items they follow.
-    expect(late.sent.map((m) => m.type)).toEqual(['transcriptDelta', 'turnPreview'])
-  })
-
-  it('stops retaining a preview once the turn is done', () => {
-    const s = makeSession(vi.fn(), { turnPreviewEnabled: true })
-    const a = makeClient('a')
-    s.terminal.subscribeTranscript(a)
-    s.terminal.applyTurnPreview(frame(1, 'half'))
-    s.terminal.applyTurnPreview({ ...frame(1, ''), items: [], done: true })
-    // The terminal frame still reaches the open viewer — it is what clears the
-    // rows — but nothing is kept for the next one.
-    expect(a.sent.at(-1)).toMatchObject({ type: 'turnPreview', done: true })
-    const late = makeClient('late')
-    s.terminal.subscribeTranscript(late)
-    expect(late.sent.filter((m) => m.type === 'turnPreview')).toEqual([])
-  })
-
-  it('drops the retained preview when every viewer detaches', () => {
-    const s = makeSession(vi.fn(), { turnPreviewEnabled: true })
-    s.terminal.subscribeTranscript(makeClient('a'))
-    s.terminal.applyTurnPreview(frame(1, 'half'))
-    s.terminal.detachAll()
-    const late = makeClient('late')
-    s.terminal.subscribeTranscript(late)
-    // A preview replayed after a gap describes a turn that has very likely
-    // ended, and shows a session that looks like it is still typing.
-    expect(late.sent.filter((m) => m.type === 'turnPreview')).toEqual([])
   })
 })
 

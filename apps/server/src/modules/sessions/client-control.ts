@@ -27,6 +27,7 @@ import {
 } from './session-control-policy'
 import { sessionStatePrincipalFor } from './session-state/registry'
 import type { SessionStateService } from './session-state/service'
+import type { TranscriptFollows } from './transcript-follows'
 
 export interface SessionClientControlPorts {
   sessions: ReadonlyMap<SessionId, Session>
@@ -37,6 +38,9 @@ export interface SessionClientControlPorts {
    * fixtures whose map is all there is.
    */
   residency?: Pick<SessionResidency, 'acquire' | 'release' | 'tryEvict'>
+  /** The follow list (POD-9057): `transcriptSubscribe` follows a conversation from a rev of
+   *  the item store, without loading the session. */
+  follows: Pick<TranscriptFollows, 'follow' | 'unfollow'>
   /** A restored parked session's transcript, replayed before a viewer sees it. */
   ensureTranscript?(session: Session): Promise<void>
   state: SessionStateService
@@ -104,10 +108,11 @@ export interface SessionClientControlPorts {
 /** Frames that open a view of one session: it is held resident while they are
  *  handled (POD-6160 D2f). A draft frame is not one (POD-8153): the draft is
  *  its row's, written by row, and each draft path authorizes itself (the
- *  `sessions.setDraft` envelope, `SessionStateService.handleDraftEdit`). */
-const HOLDING_FRAMES: ReadonlySet<string> = new Set(['attach', 'transcriptSubscribe'])
+ *  `sessions.setDraft` envelope, `SessionStateService.handleDraftEdit`). Nor is
+ *  `transcriptSubscribe` (POD-9057): a follow reads the item store. */
+const HOLDING_FRAMES: ReadonlySet<string> = new Set(['attach'])
 /** Frames that close a view: the session may leave memory after them. */
-const RELEASING_FRAMES: ReadonlySet<string> = new Set(['detach', 'transcriptUnsubscribe'])
+const RELEASING_FRAMES: ReadonlySet<string> = new Set(['detach'])
 
 export class SessionClientControl {
   constructor(private readonly ports: SessionClientControlPorts) {}
@@ -140,9 +145,8 @@ export class SessionClientControl {
       await this.ports.inbox.reconcileActiveRenderer(sessionId)
       this.ports.sessionRoomLeave?.(client, sessionId)
     }
-    for (const sessionId of client.transcriptSubs) {
-      this.ports.sessions.get(sessionId)?.terminal.unsubscribeTranscript(client.id)
-    }
+    for (const sessionId of client.transcriptSubs) this.ports.follows.unfollow(client.id, sessionId)
+    client.transcriptSubs.clear()
     this.ports.pushPriorities()
     this.ports.broadcastSessions()
   }
@@ -204,9 +208,7 @@ export class SessionClientControl {
           ? await this.ports.residency.acquire(leased, `client.${message.type}`)
           : undefined
       try {
-        if (held && (message.type === 'attach' || message.type === 'transcriptSubscribe')) {
-          await this.ports.ensureTranscript?.(held)
-        }
+        if (held && message.type === 'attach') await this.ports.ensureTranscript?.(held)
         await this.handleFrame(principal, client, message)
       } finally {
         if (held && leased) this.ports.residency?.release(leased)
@@ -397,13 +399,11 @@ export class SessionClientControl {
         // (design §2.3, POD-6283). Unknown and denied share one silence.
         if (!(await this.mayRead(principal, message.sessionId))) break
         client.transcriptSubs.add(message.sessionId)
-        this.ports.sessions
-          .get(message.sessionId)
-          ?.terminal.subscribeTranscript(client, message.since)
+        await this.ports.follows.follow(client, message.sessionId, message.fromRev)
         break
       case 'transcriptUnsubscribe':
         client.transcriptSubs.delete(message.sessionId)
-        this.ports.sessions.get(message.sessionId)?.terminal.unsubscribeTranscript(id)
+        this.ports.follows.unfollow(id, message.sessionId)
         break
       case 'viewState': {
         const affected = new Set([...client.viewVisible, ...message.visible])

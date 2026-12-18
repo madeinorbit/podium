@@ -5,7 +5,7 @@ import {
   freshOlderTranscriptPage,
   mergeTranscriptFrame,
   prependTranscriptItems,
-  reconcileTranscriptSnapshot,
+  reconcileNewestPage,
   sameTranscriptItems,
 } from '../transcript/contracts'
 import { transcriptDisplayText } from './transcript'
@@ -40,28 +40,29 @@ describe('shared transcript helpers', () => {
     expect(merged.map((entry) => entry.text)).toEqual(['old', 'current duplicate', 'new'])
   })
 
-  // POD-343 (the mobile half of POD-341): a delta frame is not always newer. The
-  // server replays its whole per-session transcript cache to a resubscribing
-  // client whose `since` cursor it can't find — routine on a phone, whose socket
-  // drops constantly — so a frame can carry items that belong above the held
-  // tail. Appending them showed a reply above the message that produced it.
-  it('places a replayed OLDER item at its cursor position, not on the end', () => {
+  // POD-343, POD-9057: a frame is not always newer (a catch-up sends items in rev order, and a
+  // changed item keeps its place). An item goes where its seq, its place in the server's item
+  // store, puts it; appending showed a reply above the message that produced it.
+  it('places an OLDER item at its seq, not on the end', () => {
     const merged = mergeTranscriptFrame(
-      [item({ id: 'answer', cursor: cursor('f1', 900), text: 'answer' })],
+      [item({ id: 'answer', cursor: cursor('f1', 900), text: 'answer', seq: 9 })],
       [
-        item({ id: 'prompt', cursor: cursor('f1', 100), text: 'prompt' }),
-        item({ id: 'tool', cursor: cursor('f1', 400), text: 'tool' }),
+        item({ id: 'prompt', cursor: cursor('f1', 100), text: 'prompt', seq: 1 }),
+        item({ id: 'tool', cursor: cursor('f1', 400), text: 'tool', seq: 4 }),
       ],
     )
     expect(merged.map((entry) => entry.text)).toEqual(['prompt', 'tool', 'answer'])
   })
 
-  it('still appends across a file roll (a new file is newer, whatever its offsets)', () => {
+  it('appends an item without a seq, and passes over held items without one', () => {
     const merged = mergeTranscriptFrame(
-      [item({ id: 'old', cursor: cursor('f1', 9000), text: 'pre-roll' })],
-      [item({ id: 'new', cursor: cursor('f2', 0), text: 'post-roll' })],
+      [
+        item({ id: 'saved', text: 'saved before seq' }),
+        item({ id: 'b', text: 'b', seq: 5 }),
+      ],
+      [item({ id: 'a', text: 'a', seq: 2 }), item({ id: 'x', text: 'no seq' })],
     )
-    expect(merged.map((entry) => entry.text)).toEqual(['pre-roll', 'post-roll'])
+    expect(merged.map((entry) => entry.text)).toEqual(['saved before seq', 'a', 'b', 'no seq'])
   })
 
   it('prepends older pages without duplicating the overlap', () => {
@@ -243,52 +244,49 @@ describe('freshOlderTranscriptPage', () => {
   })
 })
 
-describe('reconcileTranscriptSnapshot', () => {
-  it('keeps a locally-held in-flight item the re-read snapshot dropped', () => {
-    // The live tail flushed an unterminated trailing record (C); a reset-driven
-    // disk re-read drops it (slice reader skips a final line without a newline),
-    // so the snapshot tail is the last COMPLETE record (B). C must survive.
-    const prev = [it_('a', 'c1'), it_('b', 'c2'), it_('c', 'c3')]
-    const snapshot = [it_('a', 'c1'), it_('b', 'c2')]
-    expect(reconcileTranscriptSnapshot(prev, snapshot, 'c2').map((i) => i.id)).toEqual([
+describe('reconcileNewestPage (POD-9057)', () => {
+  const at = (id: string, seq?: number): TranscriptItem => ({
+    id,
+    role: 'assistant',
+    text: id,
+    ...(seq !== undefined ? { seq } : {}),
+  })
+
+  it('keeps a held item placed after the page (pushed while the page was read)', () => {
+    const held = [at('a', 1), at('b', 2), at('c', 3)]
+    expect(reconcileNewestPage(held, [at('a', 1), at('b', 2)]).map((i) => i.id)).toEqual([
       'a',
       'b',
       'c',
     ])
   })
 
-  it('does NOT wipe the view when the re-read returns empty (no-resume / failed read)', () => {
-    const prev = [it_('a', 'c1'), it_('b', 'c2')]
-    expect(reconcileTranscriptSnapshot(prev, [], undefined)).toBe(prev)
+  it('does NOT wipe the view when the page is empty', () => {
+    const held = [at('a', 1), at('b', 2)]
+    expect(reconcileNewestPage(held, [])).toBe(held)
   })
 
-  it('replaces fully on a file roll (snapshot tail absent from held items)', () => {
-    // Genuine resume→new-file: held items carry stale cursors; the snapshot's tail
-    // is a brand-new cursor not in `prev`, so the held items are dropped wholesale.
-    const prev = [it_('old1', 'o1'), it_('old2', 'o2')]
-    const snapshot = [it_('new1', 'n1'), it_('new2', 'n2')]
-    expect(reconcileTranscriptSnapshot(prev, snapshot, 'n2').map((i) => i.id)).toEqual([
+  it('replaces held items saved before items carried a seq', () => {
+    const held = [at('old1'), at('old2')]
+    expect(reconcileNewestPage(held, [at('new1', 1), at('new2', 2)]).map((i) => i.id)).toEqual([
       'new1',
       'new2',
     ])
   })
 
-  it('adopts the snapshot when it is a superset of the held window', () => {
-    const prev = [it_('a', 'c1'), it_('b', 'c2')]
-    const snapshot = [it_('a', 'c1'), it_('b', 'c2'), it_('c', 'c3')]
-    expect(reconcileTranscriptSnapshot(prev, snapshot, 'c3').map((i) => i.id)).toEqual([
-      'a',
-      'b',
-      'c',
-    ])
+  it('adopts the page when it holds everything the window held', () => {
+    const held = [at('a', 1), at('b', 2)]
+    expect(
+      reconcileNewestPage(held, [at('a', 1), at('b', 2), at('c', 3)]).map((i) => i.id),
+    ).toEqual(['a', 'b', 'c'])
   })
 })
 
 describe('sameTranscriptItems', () => {
   it('holds for a re-read that returned the identical transcript in a fresh array', () => {
-    // The guard that makes the liveness reconcile free: reconcileTranscriptSnapshot hands back
-    // a NEW array for an unchanged transcript, and without this every heartbeat
-    // would re-derive rows and re-render the feed.
+    // The guard that makes a newest page free: reconcileNewestPage hands back a NEW array
+    // for an unchanged transcript, and without this every page would re-derive rows and
+    // re-render the feed.
     expect(
       sameTranscriptItems([it_('a', 'c1'), it_('b', 'c2')], [it_('a', 'c1'), it_('b', 'c2')]),
     ).toBe(true)
@@ -362,23 +360,6 @@ describe('item identity is independent of its position anchor', () => {
     expect(merged).toEqual([first])
     expect(mergeTranscriptFrame(merged, [second])).toBe(merged)
     expect(prependTranscriptItems(merged, [second])).toBe(merged)
-  })
-
-  it('resolves the snapshot tail anchor to an id before retaining newer held rows', () => {
-    const held = [it_('a', 'old-a'), it_('b', 'old-b'), it_('live', 'live-c')]
-    const snapshot = [it_('a', 'new-a'), it_('b', 'new-b')]
-    expect(reconcileTranscriptSnapshot(held, snapshot, 'new-b')).toEqual([...snapshot, held[2]])
-  })
-
-  it('does not treat a reused position as the same conversation', () => {
-    const held = [it_('old', 'same-position'), it_('old-tail', 'tail')]
-    const snapshot = [it_('new', 'same-position')]
-    expect(reconcileTranscriptSnapshot(held, snapshot, 'same-position')).toBe(snapshot)
-  })
-
-  it('handles cursorless snapshot tails by id and dedupes snapshot repeats', () => {
-    const held = [it_('a'), it_('live')]
-    expect(reconcileTranscriptSnapshot(held, [it_('a'), it_('a')], undefined)).toEqual(held)
   })
 
   it('treats a changed cursor as changed content while keeping row identity', () => {

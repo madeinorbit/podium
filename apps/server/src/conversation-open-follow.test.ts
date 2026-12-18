@@ -1,9 +1,9 @@
 /**
- * OPEN, THEN FOLLOW (POD-9056 acceptance 5). Today's client engine, unchanged: `TranscriptLog`
- * on the production SocketHub, over the server's client socket, on a running session. The
- * first page is the store's (`sessions.transcriptRead`); following takes the session's live
- * items after the page's newest item, by its native cursor. Every item shows once: those stored
- * before the open, the one that arrives while the page is read, and those after.
+ * OPEN, THEN FOLLOW (POD-9056 acceptance 5, POD-9057). The client engine: `TranscriptLog` on the
+ * production SocketHub, over the server's client socket, on a running session. The first page
+ * is the store's (`sessions.transcriptRead`, items with their seq and rev); following starts at
+ * the page's rev. Every item shows once: those stored before the open, the one that arrives
+ * while the page is read, and those after.
  */
 import { TranscriptLog } from '@podium/client-core/conversation'
 import { SocketHub, type WebSocketLike } from '@podium/client-core/socket-transport'
@@ -135,12 +135,12 @@ it('open-then-follow on a running session shows every item once', async () => {
     sessionId: sessionId as SessionId,
     source: {
       read: async (request) => {
-        const page = await registry.services.transcripts.read(request, reader)
+        const page = await registry.services.transcripts.read(request, reader, { positions: true })
         duringRead ??= arrive(1)
         await duringRead
         return page
       },
-      subscribe: (id, since, listener) => hub.subscribeTranscript(id, since, listener),
+      follow: (id, fromRev, listener) => hub.followTranscript(id, fromRev, listener),
     },
   })
   cleanups.push(() => log.dispose())

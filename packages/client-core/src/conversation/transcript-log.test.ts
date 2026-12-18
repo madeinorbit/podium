@@ -11,14 +11,19 @@ import { asSessionId, type TranscriptItem } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import {
   mergeTranscriptFrame,
-  TRANSCRIPT_ACTIVITY_SETTLE_MS,
-  TRANSCRIPT_LIVE_HEARTBEAT_MS,
+  TRANSCRIPT_BEHIND_AFTER_MS,
+  type TranscriptFollowEvent,
   type TranscriptPage,
   type TranscriptReadRequest,
 } from '../transcript/contracts'
 
 function item(id: string, cursor: string, text = id): TranscriptItem {
   return { id, cursor, role: 'assistant', text }
+}
+
+/** An item with its place and version in the server's item store (POD-9057). */
+function stored(id: string, seq: number, rev = seq, text = id): TranscriptItem {
+  return { id, cursor: `c${seq}`, role: 'assistant', text, seq, rev }
 }
 
 function deferred<T>() {
@@ -34,22 +39,35 @@ function deferred<T>() {
 function source() {
   const reads: TranscriptReadRequest[] = []
   const pending: Array<ReturnType<typeof deferred<TranscriptPage>>> = []
-  let subscriber: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
-  const subscribe = vi.fn(
+  let subscriber: ((event: TranscriptFollowEvent) => void) | undefined
+  let heldRev: (() => number) | undefined
+  /** The rev of each follow sent: the first one and every refollow. */
+  const follows: number[] = []
+  const follow = vi.fn(
     (
       _sessionId: ReturnType<typeof asSessionId>,
-      _since: string | undefined,
-      listener: (items: TranscriptItem[], meta: { reset: boolean }) => void,
+      fromRev: () => number,
+      listener: (event: TranscriptFollowEvent) => void,
     ) => {
       subscriber = listener
-      return () => {
-        if (subscriber === listener) subscriber = undefined
+      heldRev = fromRev
+      follows.push(fromRev())
+      listener({ kind: 'subscribing' })
+      return {
+        refollow: () => {
+          follows.push(fromRev())
+          listener({ kind: 'subscribing' })
+        },
+        close: () => {
+          if (subscriber === listener) subscriber = undefined
+        },
       }
     },
   )
   return {
     reads,
     pending,
+    follows,
     port: {
       read(request: TranscriptReadRequest) {
         reads.push(request)
@@ -57,10 +75,17 @@ function source() {
         pending.push(next)
         return next.promise
       },
-      subscribe,
+      follow,
     },
-    emit(items: TranscriptItem[], reset = false) {
-      subscriber?.(items, { reset })
+    /** Items on the follow; the catch-up is done first, so these are pushes. */
+    emit(items: TranscriptItem[]) {
+      subscriber?.({ kind: 'items', items })
+    },
+    following(rev = heldRev?.() ?? 0) {
+      subscriber?.({ kind: 'following', rev })
+    },
+    reread() {
+      subscriber?.({ kind: 'reread' })
     },
   }
 }
@@ -71,87 +96,6 @@ const clients = [
 ] as const
 
 describe.each(clients)('$name transcript contract', ({ initialLimit, pageLimit }) => {
-  it('looks up one heartbeat item without scanning retained history at 1x/4x', async () => {
-    async function measured(scale: 1 | 4) {
-      const io = source()
-      let idReads = 0
-      const rows = Array.from({ length: 128 * scale }, (_, index) => {
-        const value = item(`row-${index}`, `cursor-${String(index).padStart(4, '0')}`)
-        Object.defineProperty(value, 'id', {
-          configurable: true,
-          enumerable: true,
-          get: () => {
-            idReads++
-            return `row-${index}`
-          },
-        })
-        return value
-      })
-      const remote = item(
-        `row-${rows.length - 1}`,
-        `cursor-${String(rows.length - 1).padStart(4, '0')}`,
-      )
-      const controller = createTranscriptLog({
-        sessionId: asSessionId('s1'),
-        source: io.port,
-        initialLimit: 1024,
-        pageLimit,
-        retainHistory: () => true,
-      })
-      try {
-        const starting = controller.start()
-        io.pending
-          .at(-1)!
-          .resolve({ items: rows, head: 'head', tail: remote.cursor, hasMore: true })
-        await starting
-        const changed = vi.fn(),
-          stop = reaction(
-            () => ({
-              ids: controller.ids.slice(),
-              rows: [...controller.byId.values()],
-              freshness: controller.freshness,
-            }),
-            changed,
-          )
-        const probe = async () => {
-          const before = controller.items
-          idReads = 0
-          const checking = controller.probe()
-          expect(io.reads.at(-1)?.limit).toBe(1)
-          io.pending.at(-1)!.resolve({ items: [remote], hasMore: false })
-          expect(await checking).toBe(true)
-          const reads = idReads
-          expect(controller.items).toBe(before)
-          expect(changed).not.toHaveBeenCalled()
-          return reads
-        }
-        const first = await probe(),
-          repeated = await probe()
-        // A preceding page shifts the held positions; the same heartbeat must
-        // still compare exactly its addressed item after the index rebuild.
-        const older = controller.loadOlder()
-        io.pending
-          .at(-1)!
-          .resolve({ items: [item('older', 'cursor-before')], head: 'older-head', hasMore: false })
-        await older
-        changed.mockClear()
-        const afterPrepend = await probe()
-        stop()
-        // Prove the read counter would reject the original whole-window find.
-        idReads = 0
-        controller.items.find((row) => row.id === remote.id)
-        expect(idReads).toBe(128 * scale)
-        return { first, repeated, afterPrepend }
-      } finally {
-        controller.dispose()
-      }
-    }
-    const first = await measured(1),
-      second = await measured(4)
-    expect(first).toEqual({ first: 1, repeated: 1, afterPrepend: 1 })
-    expect(second).toEqual(first)
-  })
-
   it('bounds a marathon live window, updates retained ids, and recovers trimmed history by its native anchor', async () => {
     const io = source()
     let reading = false
@@ -234,7 +178,11 @@ describe.each(clients)('$name transcript contract', ({ initialLimit, pageLimit }
     })
     await starting
     expect(controller.subscriptionHealthy).toBe(true)
-    expect(io.port.subscribe).toHaveBeenCalledWith(asSessionId('s1'), 'c2', expect.any(Function))
+    expect(io.port.follow).toHaveBeenCalledWith(
+      asSessionId('s1'),
+      expect.any(Function),
+      expect.any(Function),
+    )
 
     io.emit([item('tail', 'c2-updated', 'complete')])
     expect(controller.items.map((entry) => entry.text)).toEqual(['a', 'complete'])
@@ -393,7 +341,7 @@ describe('transcript lifecycle boundaries', () => {
       items: [item('mounted', 'c2')],
       initialLoaded: true,
     })
-    expect(io.port.subscribe).toHaveBeenCalledTimes(1)
+    expect(io.port.follow).toHaveBeenCalledTimes(1)
     controller.dispose()
   })
 
@@ -461,11 +409,7 @@ describe('transcript lifecycle boundaries', () => {
       hasMoreOlder: true,
       offlineAsOf: null,
     })
-    expect(io.port.subscribe).toHaveBeenLastCalledWith(
-      asSessionId('s1'),
-      'c2',
-      expect.any(Function),
-    )
+    expect(io.port.follow).toHaveBeenCalledTimes(1)
     controller.dispose()
   })
 
@@ -489,39 +433,11 @@ describe('transcript lifecycle boundaries', () => {
     controller.dispose()
   })
 
-  it('keeps an equal tail probe cheap and escalates a changed tail to refresh', async () => {
-    const io = source()
-    const controller = createTranscriptLog({
-      sessionId: asSessionId('s1'),
-      source: io.port,
-    })
-    const starting = controller.start()
-    io.pending[0]?.resolve({ items: [item('a', 'c1')], head: 'c1', tail: 'c1', hasMore: false })
-    await starting
-
-    const equal = controller.probe()
-    io.pending[1]?.resolve({ items: [item('a', 'c1')], head: 'c1', tail: 'c1', hasMore: false })
-    expect(await equal).toBe(true)
-    expect(io.reads).toHaveLength(2)
-    expect(io.port.subscribe).toHaveBeenCalledTimes(1)
-
-    const changed = controller.probe({ disclose: true })
-    expect(controller.freshness).toBe('checking')
-    io.pending[2]?.resolve({ items: [item('b', 'c2')], head: 'c2', tail: 'c2', hasMore: false })
-    await Promise.resolve()
-    expect(io.reads[3]).toMatchObject({ limit: 200 })
-    io.pending[3]?.resolve({ items: [item('b', 'c2')], head: 'c2', tail: 'c2', hasMore: false })
-    expect(await changed).toBe(true)
-    expect(controller.items).toEqual([item('b', 'c2')])
-    expect(io.port.subscribe).toHaveBeenCalledTimes(1)
-    controller.dispose()
-  })
-
-  it('orders replayed cursors and replaces repeated ids', () => {
-    const held = [item('answer', 'WyJmIiw5MDAsbnVsbCwwXQ', 'answer')]
+  it('places new items by seq and replaces repeated ids', () => {
+    const held = [stored('answer', 9, 9, 'answer')]
     const merged = mergeTranscriptFrame(held, [
-      item('prompt', 'WyJmIiwxMDAsbnVsbCwwXQ', 'prompt'),
-      item('answer', 'WyJmIiw5MDAsbnVsbCwwXQ', 'answer complete'),
+      stored('prompt', 1, 1, 'prompt'),
+      stored('answer', 9, 10, 'answer complete'),
     ])
     expect(merged.map((entry) => entry.text)).toEqual(['prompt', 'answer complete'])
   })
@@ -537,8 +453,7 @@ describe('transcript lifecycle boundaries', () => {
     await starting
 
     const stale = controller.refresh({ disclose: true })
-    io.emit([], true)
-    expect(controller.subscriptionHealthy).toBe(false)
+    io.reread()
     io.pending[2]?.resolve({ items: [item('fresh', 'c3')], head: 'c3', tail: 'c3', hasMore: false })
     await Promise.resolve()
     io.pending[1]?.resolve({ items: [item('stale', 'c2')], head: 'c2', tail: 'c2', hasMore: false })
@@ -573,7 +488,7 @@ describe('transcript lifecycle boundaries', () => {
 })
 
 describe('history paging and reset boundaries', () => {
-  it('uses page cursors for paging and native item cursors for stream catch-up', async () => {
+  it('uses page cursors for paging and follows from the page rev', async () => {
     const io = source()
     const controller = createTranscriptLog({ sessionId: asSessionId('s1'), source: io.port })
     const starting = controller.start()
@@ -582,13 +497,10 @@ describe('history paging and reset boundaries', () => {
       head: 'history-new',
       tail: 'history-tail',
       hasMore: true,
+      rev: 7,
     })
     await starting
-    expect(io.port.subscribe).toHaveBeenCalledWith(
-      asSessionId('s1'),
-      'native-new',
-      expect.any(Function),
-    )
+    expect(io.follows).toEqual([7])
     const first = controller.loadOlder()
     expect(io.reads[1]?.anchor).toBe('history-new')
     io.pending[1]?.resolve({
@@ -617,7 +529,7 @@ describe('history paging and reset boundaries', () => {
     await storedReadSettled()
     io.pending[0]?.resolve({ items: [item('stale', 'native-old')], hasMore: false })
     await starting
-    io.emit([], true)
+    controller.merge([], { reset: true })
     expect(controller.items).toEqual([])
     expect(cache.writes.at(-1)).toEqual({
       sessionId: asSessionId('s1'),
@@ -659,173 +571,148 @@ it('replaces a live window when paging switches to archive history', async () =>
   controller.dispose()
 })
 
-/**
- * An authority that answers every read from what the agent has written so far,
- * over a live stream that delivers NOTHING — the acceptance run's phone after a
- * daemon restart, where the server never forwarded the turn's answer.
- */
-function silentStreamAuthority(initial: TranscriptItem[]) {
-  const written = [...initial]
-  const reads: TranscriptReadRequest[] = []
-  return {
-    written,
-    reads,
-    port: {
-      async read(request: TranscriptReadRequest): Promise<TranscriptPage> {
-        reads.push(request)
-        const end = request.anchor
-          ? written.findIndex((entry) => entry.cursor === request.anchor)
-          : written.length
-        const start = Math.max(0, end - request.limit)
-        const items = written.slice(start, end)
-        return { items, head: items[0]?.cursor, tail: items.at(-1)?.cursor, hasMore: start > 0 }
-      },
-      subscribe: () => () => {},
-    },
-  }
-}
-
-describe('a live window that the stream stopped feeding heals itself (POD-4643)', () => {
-  const question = item('q', 'c2', 'What is 7 times 7?')
-  const answer = item('answer', 'c3', '49 LEMON')
-
-  async function started(options: { visible?: () => boolean; initial?: TranscriptItem[] } = {}) {
-    vi.useFakeTimers()
-    const authority = silentStreamAuthority(options.initial ?? [item('a', 'c1'), question])
+describe('following from the held rev (POD-9057)', () => {
+  async function opened(page: TranscriptPage, connected = true) {
+    const io = source()
+    let online = connected
+    let connectionListener: ((next: boolean) => void) | undefined
     const controller = createTranscriptLog({
       sessionId: asSessionId('s1'),
-      source: authority.port,
-      initialLimit: 2,
-      pageLimit: 2,
-      ...(options.visible ? { visible: options.visible } : {}),
+      source: io.port,
+      connection: {
+        connected: () => online,
+        subscribe(listener) {
+          connectionListener = listener
+          return () => {
+            connectionListener = undefined
+          }
+        },
+      },
     })
-    controller.observeActivity({ signal: 'row-1', live: true })
-    await controller.start()
-    return { authority, controller }
-  }
-
-  function ids(controller: ReturnType<typeof createTranscriptLog>) {
-    return controller.items.map((entry) => entry.id)
-  }
-
-  it('re-reads once the session row moves and the stream said nothing', async () => {
-    const { authority, controller } = await started({ visible: () => false })
-    try {
-      authority.written.push(answer)
-      controller.observeActivity({ signal: 'row-2', live: false })
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_ACTIVITY_SETTLE_MS - 1)
-      expect(ids(controller)).not.toContain('answer')
-      await vi.advanceTimersByTimeAsync(1)
-      expect(ids(controller)).toContain('answer')
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-
-  it('a live session is probed on a heartbeat even when the row does not move', async () => {
-    const { authority, controller } = await started()
-    try {
-      authority.written.push(answer)
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_LIVE_HEARTBEAT_MS)
-      expect(ids(controller)).toContain('answer')
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-
-  it('an unchanged row and a current window cost nothing', async () => {
-    const { authority, controller } = await started()
-    try {
-      const readsAfterStart = authority.reads.length
-      controller.observeActivity({ signal: 'row-1', live: false })
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_LIVE_HEARTBEAT_MS * 3)
-      expect(authority.reads).toHaveLength(readsAfterStart)
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-
-  it('a heartbeat on an equal tail reads one item and keeps the window', async () => {
-    const { authority, controller } = await started()
-    try {
-      const before = controller.items
-      const readsAfterStart = authority.reads.length
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_LIVE_HEARTBEAT_MS)
-      expect(authority.reads.slice(readsAfterStart)).toEqual([
-        expect.objectContaining({ limit: 1 }),
-      ])
-      expect(controller.items).toBe(before)
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-
-  it('a hidden reader is not probed', async () => {
-    const { authority, controller } = await started({ visible: () => false })
-    try {
-      authority.written.push(answer)
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_LIVE_HEARTBEAT_MS * 2)
-      expect(ids(controller)).not.toContain('answer')
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-
-  it('stands down while the reader has older pages loaded, and keeps them', async () => {
-    const { authority, controller } = await started({
-      initial: [item('old', 'c0'), item('a', 'c1'), question],
-    })
-    try {
-      expect(await controller.loadOlder()).toBe(true)
-      expect(ids(controller)).toEqual(['old', 'a', 'q'])
-      authority.written.push(answer)
-      controller.observeActivity({ signal: 'row-2', live: true })
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_LIVE_HEARTBEAT_MS * 2)
-      expect(ids(controller)).toEqual(['old', 'a', 'q'])
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-
-  it('a stopped controller schedules nothing', async () => {
-    const { authority, controller } = await started()
-    try {
-      // A settle pending and the heartbeat armed at the moment of stop.
-      controller.observeActivity({ signal: 'row-2', live: true })
-      controller.stop()
-      const readsAtStop = authority.reads.length
-      await vi.advanceTimersByTimeAsync(TRANSCRIPT_LIVE_HEARTBEAT_MS * 2)
-      expect(authority.reads).toHaveLength(readsAtStop)
-    } finally {
-      controller.dispose()
-      vi.useRealTimers()
-    }
-  })
-})
-
-it('a host that starts the controller before reporting the row pays no second read (POD-4643)', async () => {
-  vi.useFakeTimers()
-  const authority = silentStreamAuthority([item('a', 'c1')])
-  const controller = createTranscriptLog({
-    sessionId: asSessionId('s1'),
-    source: authority.port,
-  })
-  try {
     const starting = controller.start()
-    controller.observeActivity({ signal: 'row-1', live: false })
+    io.pending[0]?.resolve(page)
     await starting
-    await vi.advanceTimersByTimeAsync(TRANSCRIPT_ACTIVITY_SETTLE_MS * 5)
-    expect(authority.reads).toHaveLength(1)
-  } finally {
-    controller.dispose()
-    vi.useRealTimers()
+    return {
+      io,
+      controller,
+      setConnected(next: boolean) {
+        online = next
+        connectionListener?.(next)
+      },
+    }
   }
+
+  it('an open idle chat reads nothing and probes nothing for ten minutes', async () => {
+    vi.useFakeTimers()
+    const { io, controller } = await opened({ items: [stored('a', 1)], hasMore: false, rev: 1 })
+    try {
+      io.following(1)
+      const reads = io.reads.length
+      const follows = io.follows.length
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(io.reads).toHaveLength(reads)
+      expect(io.follows).toHaveLength(follows)
+    } finally {
+      controller.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes pushes in rev order and follows again from the held rev on a gap', async () => {
+    const { io, controller } = await opened({ items: [stored('a', 1)], hasMore: false, rev: 1 })
+    try {
+      io.emit([stored('b', 2)])
+      io.following(2)
+      expect(controller.items.map((entry) => entry.id)).toEqual(['a', 'b'])
+      io.emit([stored('c', 3)])
+      expect(io.follows).toEqual([1])
+      io.emit([stored('e', 5)])
+      expect(io.follows).toEqual([1, 3])
+      // The catch-up sends what was missed; the items take their places by seq.
+      io.emit([stored('d', 4), stored('e', 5)])
+      io.following(5)
+      expect(controller.items.map((entry) => entry.id)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    } finally {
+      controller.dispose()
+    }
+  })
+
+  it('an item changed while away shows its new content and never goes back', async () => {
+    const { io, controller } = await opened({
+      items: [stored('a', 1), stored('b', 2)],
+      hasMore: false,
+      rev: 2,
+    })
+    try {
+      io.emit([stored('a', 1, 3, 'a changed')])
+      io.following(3)
+      expect(controller.items.map((entry) => entry.text)).toEqual(['a changed', 'b'])
+      // An older version of a held item (a page read before the change) does not win.
+      controller.merge([stored('a', 1, 1, 'a')])
+      expect(controller.items[0]?.text).toBe('a changed')
+    } finally {
+      controller.dispose()
+    }
+  })
+
+  it('a reread reads the newest page and follows from its rev', async () => {
+    const { io, controller } = await opened({ items: [stored('a', 1)], hasMore: false, rev: 1 })
+    try {
+      io.reread()
+      io.pending[1]?.resolve({ items: [stored('a', 1), stored('z', 900)], hasMore: true, rev: 900 })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(controller.items.map((entry) => entry.id)).toEqual(['a', 'z'])
+      expect(io.follows).toEqual([1, 900])
+    } finally {
+      controller.dispose()
+    }
+  })
+
+  it('a newest page keeps an item pushed after the rows it holds', async () => {
+    const { io, controller } = await opened({ items: [stored('a', 1)], hasMore: false, rev: 1 })
+    try {
+      io.following(1)
+      const refreshed = controller.refresh()
+      io.emit([stored('b', 2)])
+      io.pending[1]?.resolve({ items: [stored('a', 1)], hasMore: false, rev: 1 })
+      await refreshed
+      expect(controller.items.map((entry) => entry.id)).toEqual(['a', 'b'])
+    } finally {
+      controller.dispose()
+    }
+  })
+
+  it('says it is behind after the connection is down 5 s, until the follow caught up', async () => {
+    vi.useFakeTimers()
+    const { io, controller, setConnected } = await opened({
+      items: [stored('a', 1)],
+      hasMore: false,
+      rev: 1,
+    })
+    try {
+      io.following(1)
+      const downAt = Date.now()
+      setConnected(false)
+      await vi.advanceTimersByTimeAsync(TRANSCRIPT_BEHIND_AFTER_MS - 1)
+      expect(controller.behindSince).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(controller.behindSince).toBe(downAt)
+      setConnected(true)
+      expect(controller.behindSince).toBe(downAt)
+      io.following(1)
+      expect(controller.behindSince).toBeNull()
+      // A short drop says nothing.
+      setConnected(false)
+      await vi.advanceTimersByTimeAsync(TRANSCRIPT_BEHIND_AFTER_MS - 1)
+      setConnected(true)
+      await vi.advanceTimersByTimeAsync(TRANSCRIPT_BEHIND_AFTER_MS)
+      expect(controller.behindSince).toBeNull()
+    } finally {
+      controller.dispose()
+      vi.useRealTimers()
+    }
+  })
 })
 
 it('keeps an addressed boundary through stream and newest-read trimming, then applies the normal cap again', async () => {
@@ -837,7 +724,7 @@ it('keeps an addressed boundary through stream and newest-read trimming, then ap
   const log = new TranscriptLog({
     sessionId: asSessionId('boundary'),
     initialLimit: 2,
-    source: { read: async () => page, subscribe: () => () => {} },
+    source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
     cache: fakeTranscriptCache({
       items: Array.from({ length: 6 }, (_, n) => item(`i${n}`, `c${n}`)),
       savedAt: 0,

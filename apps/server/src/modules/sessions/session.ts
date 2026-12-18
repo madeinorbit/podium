@@ -44,7 +44,6 @@ import {
   projectSessionRow,
 } from './session-record'
 import { SessionTerminal } from './terminal'
-import { turnPreviewEnabled } from './turn-preview-flag'
 
 const log = createLogger('server:sessions')
 
@@ -161,9 +160,6 @@ export interface SessionInit {
   oomKilledAt?: string | null
   /** The lifecycle as desired state (POD-6356); absent = nothing recorded. */
   lifecycle?: SessionLifecycleRow
-  /** Streamed turn previews for this session (POD-2293). Omitted reads the
-   *  machine switch; supplied is a test seam and the composition override. */
-  turnPreviewEnabled?: boolean
   /**
    * Called on a TERMINAL transition so the registry can re-arm unread (POD-1076).
    *
@@ -799,7 +795,6 @@ export class Session {
         // us its native id yet.
         this.markConversationBound()
       },
-      turnPreviewEnabled: init.turnPreviewEnabled ?? turnPreviewEnabled(),
     })
     // THE ONE DEFINITION of how a birth or a row becomes durable state, shared
     // with the durable records read from the database (`session-record.ts`):

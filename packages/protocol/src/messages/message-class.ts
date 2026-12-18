@@ -73,7 +73,12 @@ export const SERVER_PLANE_CLASS = {
   // Ephemeral per-session streams: the durable truth lands in the next
   // sync feed / transcript lake read; these only keep open views hot.
   outputFrame: 'stream.live',
-  transcriptDelta: 'stream.live',
+  // A followed conversation (POD-9057): live, because the position is the
+  // store's. A lost frame shows as a gap in the revs, and the client app
+  // follows again from the rev it holds.
+  transcriptItems: 'stream.live',
+  transcriptFollowing: 'stream.live',
+  transcriptReread: 'stream.live',
   controllerChanged: 'stream.live',
   geometry: 'stream.live',
   agentExit: 'stream.live',
@@ -81,7 +86,7 @@ export const SERVER_PLANE_CLASS = {
   sessionDraftChanged: 'stream.live',
   /**
    * The in-progress half of a turn (POD-2293). `stream.live` by the same
-   * argument as `transcriptDelta` and more strongly: this frame is a SNAPSHOT of
+   * argument as `transcriptItems` and more strongly: this frame is a SNAPSHOT of
    * a preview, so a dropped one is corrected by the next and the last one is
    * superseded by durable items on the transcript plane. Nothing is lost when
    * every frame is lost — the reply still lands, it simply lands whole.

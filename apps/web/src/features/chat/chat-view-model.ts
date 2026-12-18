@@ -124,6 +124,10 @@ export class ChatViewModel {
   @lazy get offlineAsOf() {
     return this.conversation.transcript.offlineAsOf
   }
+  /** The live connection went down at this time and the follow has not caught up (POD-9057). */
+  @lazy get behindSince(): number | null {
+    return this.conversation.transcript.behindSince
+  }
   /**
    * The session's older history is still being copied up from its machine (POD-9056, POD-9060):
    * the server has no word on it yet, and the machine can still send it. A revoked machine never

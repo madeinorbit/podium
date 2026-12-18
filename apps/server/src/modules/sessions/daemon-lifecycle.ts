@@ -25,6 +25,7 @@ import type { SessionWriter } from './session-lifecycle-types'
 import { markConversationBound } from './session-record'
 import type { SessionStateService } from './session-state/service'
 import type { SessionUserState } from './session-user-state'
+import type { TranscriptFollows } from './transcript-follows'
 
 const log = createLogger('server:sessions')
 
@@ -104,6 +105,8 @@ export interface SessionDaemonLifecyclePorts {
     turnHadEnded?: boolean,
   ): Promise<void>
   toMachine(machineId: MachineId, message: ControlMessage): void
+  /** The follow list (POD-9057): a bound session's followers ask for fine detail again. */
+  transcriptFollows?: Pick<TranscriptFollows, 'rebound'>
   now(): number
   broadcastToClients(message: LiveServerMessage): void
   clearOffer(sessionId: SessionId): Promise<void>
@@ -366,6 +369,10 @@ export class SessionDaemonLifecycle {
         { sessionId: msg.sessionId, observationGeneration: msg.observerGeneration },
       ])
     }
+    // A BIND IS ALSO A REATTACH (POD-2745). Whatever level the previous daemon was told died
+    // with it (its watch registry is per-process), so a followed session asks for fine detail
+    // again, from the follow list (POD-9057), resident or not. Says nothing when nobody follows.
+    this.ports.transcriptFollows?.rebound(msg.sessionId, machineId)
     const s = this.sessions.get(msg.sessionId)
     let statusBeforeBind: Session['status'] | undefined
     if (s) {
@@ -376,11 +383,6 @@ export class SessionDaemonLifecycle {
       // shells carry no driver, so presence IS the driven signal. The old
       // `runtimeContract` bind field is gone from the wire.
       s.hasBoundDriver = msg.driverId !== undefined
-      // A BIND IS ALSO A REATTACH (POD-2745). Whatever level the previous
-      // daemon was told died with it — its watch registry is per-process —
-      // so anything this session's viewers still need has to be asked for
-      // again. Says nothing when nobody is watching.
-      s.terminal.resetWatchLevel()
       // The resolved driver comes from the daemon's live handle binding, not
       // from the requested override. Older daemons and legacy sessions omit it.
       s.driverId = msg.driverId

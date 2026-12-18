@@ -32,7 +32,7 @@ function fixture() {
   publish({})
   const session = here(pool.model('session', sid))!
   const options = { sessionId: sid, drafts,
-    transcript: { source: { read: async () => ({ items: [item('a', 'settled'), item('b', 'first token')], hasMore: false }), subscribe: () => () => {} } },
+    transcript: { source: { read: async () => ({ items: [item('a', 'settled'), item('b', 'first token')], hasMore: false }), follow: () => ({ refollow() {}, close() {} }) } },
     sends: { clock: { now: () => 100, setTimeout: () => null, clearTimeout() {} }, createDeliveryId: () => 'send', deliver: async () => ({ state: 'sent' as const }) },
   }
   const before = new Before({ ...options, readSession: () => previous.get() })

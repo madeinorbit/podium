@@ -87,11 +87,13 @@ let storeSessions: SessionMeta[] = []
 let storePanelMode: Record<string, 'chat' | 'native'> = {}
 let storeStartScreen: 'chat' | 'native' = 'native'
 
+// The conversation's follow (POD-9057): one per shared transcript owner, closed when it goes.
 const unsubscribeTranscript = vi.fn()
-const subscribeTranscript = vi.fn(
-  (_s: string, _since: string | undefined, _cb: unknown): (() => void) => unsubscribeTranscript,
-)
-const fakeHub = { subscribeTranscript }
+const subscribeTranscript = vi.fn((_s: string, _fromRev: () => number, _cb: unknown) => ({
+  refollow: vi.fn(),
+  close: unsubscribeTranscript,
+}))
+const fakeHub = { followTranscript: subscribeTranscript }
 
 const fakeTrpc = {
   settings: {

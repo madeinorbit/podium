@@ -408,7 +408,8 @@ function Harness() {
  * what a chat would.
  */
 function handoverConversation() {
-  let intake: ((items: TranscriptItem[], meta: { reset: boolean }) => void) | undefined
+  // The conversation's follow (POD-9057): items arrive as `items` events.
+  let intake: ((event: { kind: 'items'; items: TranscriptItem[] }) => void) | undefined
   const preview = new Set<(sessionId: unknown, frame: TurnPreviewMessage) => void>()
   const hub = {
     on: (kind: string, listener: (sessionId: unknown, frame: TurnPreviewMessage) => void) => {
@@ -437,10 +438,13 @@ function handoverConversation() {
     transcript: {
       source: {
         read: async () => ({ items: history, hasMore: false }),
-        subscribe: (_id: unknown, _since: unknown, listener: typeof intake) => {
+        follow: (_id: unknown, _fromRev: unknown, listener: typeof intake) => {
           intake = listener
-          return () => {
-            intake = undefined
+          return {
+            refollow() {},
+            close() {
+              intake = undefined
+            },
           }
         },
       } as never,
@@ -459,7 +463,7 @@ function handoverConversation() {
       for (const listener of preview)
         listener(sessionId, { type: 'turnPreview', sessionId, ...frame })
     },
-    deliver: (items: TranscriptItem[]) => intake?.(items, { reset: false }),
+    deliver: (items: TranscriptItem[]) => intake?.({ kind: 'items', items }),
   }
 }
 

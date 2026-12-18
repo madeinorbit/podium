@@ -77,6 +77,7 @@ import type { SessionRuntimeGateway } from './runtime-gateway'
 import { DEFAULT_GEOMETRY } from './session-shared'
 import type { SessionSpawnResult } from './session-start'
 import type { SessionOwnerMemo } from './session-state/service'
+import type { TranscriptFollows } from './transcript-follows'
 import type { TurnPreviewAccumulator } from './turn-preview'
 
 export { APPLIED_MUTATIONS_MAX_AGE_MS } from './session-shared'
@@ -292,6 +293,8 @@ export class SessionLifecycle {
    *  switch is off — the plane is not constructed at all, so an unflagged server
    *  runs no listener and holds no per-session preview state. */
   turnPreviews?: TurnPreviewAccumulator
+  /** Which client apps follow which conversation from which rev (POD-9057): the follow list. */
+  readonly transcriptFollows!: TranscriptFollows
   /** The send seam W4's migrated callers route through: one legacy-shaped answer
    *  now, one honest receipt to reconcile with later, and the single place the
    *  per-session contract flag is read. */

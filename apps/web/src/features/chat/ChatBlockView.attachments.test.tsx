@@ -183,7 +183,7 @@ it.each([
     api,
     services: {
       ...corpus.owner.services,
-      connection: { hub: { subscribeTranscript: () => () => {} } },
+      connection: { hub: { followTranscript: () => ({ refollow() {}, close() {} }) } },
     },
   }
   const conversation = createWebConversation(runtime as never, corpus.pool, sessionId, {})

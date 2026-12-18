@@ -34,7 +34,7 @@ export const TURN_PREVIEW_ENV = 'PODIUM_CHAT_STREAMING'
  *
  * It said the plane "only exists for sessions already on the contract path" and
  * therefore "changes nothing at all for anyone else". The second half did not
- * hold. `SessionTerminal.reconcileWatchLevel` is gated on THIS flag and nothing
+ * hold. The watch level (now `TranscriptFollows`, POD-9057) is gated on THIS flag and nothing
  * else — deliberately, because only the daemon can see a session's family (see
  * its comment) — so flipping the default reached every session, contract or PTY.
  * A test asserting the exact daemon traffic of an ordinary native-renderer

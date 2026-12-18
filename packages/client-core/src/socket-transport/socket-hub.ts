@@ -7,7 +7,6 @@ import type {
   RepoProjection,
   SessionId,
   SlimIssueProjection,
-  TranscriptItem,
 } from '@podium/model'
 import {
   type ActivityFeedClientMessage,
@@ -56,6 +55,7 @@ import {
 } from '../live-connection/workspace-close'
 import { applyServerLogLevel } from '../logging/level-command'
 import { clientRecoveryId } from '../logging/recovery'
+import type { TranscriptFollow, TranscriptFollowEvent } from '../transcript/contracts'
 import { type ActivityFeedListener, ActivityFeedSubscription } from './activity-feed-subscription'
 import { type EchoLatencyStats, EchoLatencyTracker } from './echo-latency'
 import type { FeedServerFrame, FeedSkewDrop } from './feed-socket'
@@ -378,15 +378,14 @@ export interface HubEvents {
     text: string,
     meta?: { rev: number; origin?: string; editedAt?: string },
   ]
-  /** One live transcript frame: ONLY that frame's delta items — the caller owns
-   *  history (see subscribeTranscript, which also manages the server-side
-   *  subscription these frames depend on). */
-  transcriptDelta: [sessionId: SessionId, items: TranscriptItem[], meta: { reset: boolean }]
+  /** One event of a followed conversation (POD-9057): items, the catch-up's end, or "read
+   *  again" — see followTranscript, which also holds the server-side follow these depend on. */
+  transcriptFollow: [sessionId: SessionId, event: TranscriptFollowEvent]
   /** The in-progress half of a turn (POD-2293): a SNAPSHOT of everything the
    *  agent is producing right now, superseded row by row as the durable items
-   *  land on `transcriptDelta`. Frames are subscriber-scoped — the server sends
-   *  them only to clients holding a transcript subscription on that session — so
-   *  this needs no subscription of its own beyond that one. */
+   *  land on the followed conversation. Frames are follower-scoped — the server
+   *  sends them only to clients following that session — so this needs no
+   *  subscription of its own beyond that one. */
   turnPreview: [sessionId: SessionId, frame: TurnPreviewMessage]
   presenceRoomState: [frame: Extract<PresenceRoomServerFrame, { type: 'presenceRoomState' }>]
   presenceRoomDelta: [frame: Extract<PresenceRoomServerFrame, { type: 'presenceRoomDelta' }>]
@@ -535,16 +534,13 @@ export class SocketHub {
   private serverIdentityValue: ServerIdentity | null = null
   private readonly connections = new Map<SessionId, SessionConnection>()
   private readonly terminalAttachDenials = new Set<SessionId>()
-  // Per-session structured transcript subscriptions. The hub is a thin
-  // delta-forwarder: it holds no buffered items, only the stream resume token.
-  // The token is transcript state, not feed state.
-
-  // An entry exists while at least one observer is subscribed.
+  // Per-session conversation follows (POD-9057). The hub is a thin forwarder:
+  // it holds no items, and asks each observer for the rev it holds when it
+  // follows again (a reconnect). An entry exists while an observer follows.
   private readonly transcripts = new Map<
     SessionId,
     {
-      since: string | undefined
-      observers: Set<(items: TranscriptItem[], meta: { reset: boolean }) => void>
+      observers: Map<(event: TranscriptFollowEvent) => void, () => number>
       /** The entry's seam registration — released when the last observer leaves. */
       off: () => void
     }
@@ -730,17 +726,10 @@ export class SocketHub {
         if (this.terminalAttachDenials.has(sessionId)) continue
         this.sendRaw({ type: 'attach', sessionId })
       }
-      // Transcript subscriptions survive reconnects the same way attaches do —
-      // resume from the last cursor we forwarded (`since`) so the stream picks up
-      // where it left off instead of replaying. A subscription that hasn't seen a
-      // delta yet (since undefined) re-subscribes from the live tail.
-      for (const [sessionId, entry] of this.transcripts) {
-        this.sendRaw({
-          type: 'transcriptSubscribe',
-          sessionId,
-          ...(entry.since ? { since: entry.since } : {}),
-        })
-      }
+      // Conversation follows survive reconnects the same way attaches do: each
+      // follows again from the rev its observers hold (POD-9057), and they are
+      // told first, so they take what comes as a catch-up.
+      for (const sessionId of this.transcripts.keys()) this.refollowTranscript(sessionId)
       this.sendWindowVisibility()
       // Restore lossy room membership from the SAME registry as the durable feed.
       // Updates are full-state and never enter the control queue.
@@ -1254,76 +1243,62 @@ export class SocketHub {
   }
 
   /**
-   * Observe a session's live structured-transcript deltas, resuming from `since`
-   * (the cursor of the newest item the caller already holds — typically the
-   * `tail` of an initial tRPC read). The first observer triggers a server-side
-   * subscription; a later one that brings its own `since` re-asserts it from
-   * that cursor so the frames it missed while reading are replayed; the last
-   * one leaving unsubscribes.
+   * FOLLOW A CONVERSATION FROM A POSITION (POD-9057). `fromRev` answers the rev of the session's
+   * item store the observer holds; it is asked each time the hub follows: now, on every
+   * reconnect, and on `refollow()`. The first observer sends `transcriptSubscribe`; the last one
+   * leaving sends `transcriptUnsubscribe`.
    *
-   * The hub is a thin forwarder: each `transcriptDelta` frame calls the callback
-   * with ONLY that frame's delta items (not an accumulated list) — the caller
-   * owns history. `meta.reset` is true when the tailer re-seeded (resume rolled
-   * into a fresh file / reattach) and the caller should re-read its window.
+   * The observer gets `subscribing` before each follow the hub sends (what comes next is a
+   * catch-up, in rev order with gaps), then `items` frames, `following` when the catch-up is
+   * done, `items` pushes after it, and `reread` when the server asks for a fresh page. Several
+   * observers of one session share one follow, from the lowest rev any of them holds: an item one
+   * of them already has arrives again and replaces itself.
    *
-   * The callback is NOT invoked synchronously: the caller seeds its initial state
-   * from the read, and a sync empty cb would clobber it.
+   * Only `subscribing` is delivered synchronously (when connected); items always come later.
    */
-  subscribeTranscript(
+  followTranscript(
     sessionId: SessionId,
-    since: string | undefined,
-    cb: (items: TranscriptItem[], meta: { reset: boolean }) => void,
-  ): () => void {
+    fromRev: () => number,
+    listener: (event: TranscriptFollowEvent) => void,
+  ): TranscriptFollow {
     let entry = this.transcripts.get(sessionId)
     if (!entry) {
-      // One seam registration per session entry, fanning out to the entry's
-      // observer Set — preserving the old per-session semantics exactly (dedup
-      // by callback identity, live-Set iteration) on top of `on()`.
-      const observers = new Set<(items: TranscriptItem[], meta: { reset: boolean }) => void>()
-      const off = this.on('transcriptDelta', (sid, items, meta) => {
+      const observers = new Map<(event: TranscriptFollowEvent) => void, () => number>()
+      const off = this.on('transcriptFollow', (sid, event) => {
         if (sid !== sessionId) return
-        for (const o of observers) o(items, meta)
+        for (const observer of [...observers.keys()]) observer(event)
       })
-      entry = { since, observers, off }
+      entry = { observers, off }
       this.transcripts.set(sessionId, entry)
-      if (this.connectedFlag) {
-        this.sendRaw({ type: 'transcriptSubscribe', sessionId, ...(since ? { since } : {}) })
-      }
-    } else if (since !== undefined && this.connectedFlag) {
-      // A LATER observer joining an entry that already exists [POD-1132]. This
-      // is the ORDINARY case, not an edge one: the agent panel subscribes at
-      // mount to build its file-link index, and the chat subscribes only once
-      // its transcript read has resolved — hundreds of milliseconds later, and
-      // seconds on a cold panel.
-      //
-      // Its `since` is the tail of a read that has ALREADY happened, and
-      // everything the agent appended between that read and this call went to
-      // the observers registered AT THE TIME — never to this one. Dropping the
-      // cursor (which is what joining silently used to do) left that gap in the
-      // joiner's window permanently: the live stream is forward-only, so no
-      // later frame carries it, and a tail probe cannot see a hole that is not
-      // at the tail. Re-asserting the subscription from the cursor is how the
-      // protocol closes it — the server replays from there.
-      //
-      // Safe to repeat: the server keys subscribers by connection id, and every
-      // observer merges by cursor, so a replayed item replaces itself. The
-      // replay is bounded by the server's per-session buffer, the same bound the
-      // first-subscriber and reconnect paths already ride on. `entry.since` is
-      // deliberately NOT moved backwards — it governs the reconnect resume,
-      // which wants the newest cursor anyone has seen.
-      this.sendRaw({ type: 'transcriptSubscribe', sessionId, since })
     }
-    entry.observers.add(cb)
-    return () => {
-      const current = this.transcripts.get(sessionId)
-      if (!current) return
-      current.observers.delete(cb)
-      if (current.observers.size === 0) {
+    entry.observers.set(listener, fromRev)
+    // A new observer needs the catch-up from its own rev: follow again.
+    this.refollowTranscript(sessionId)
+    return {
+      refollow: () => {
+        if (this.transcripts.get(sessionId)?.observers.has(listener))
+          this.refollowTranscript(sessionId)
+      },
+      close: () => {
+        const current = this.transcripts.get(sessionId)
+        if (!current?.observers.delete(listener)) return
+        if (current.observers.size > 0) return
         current.off()
         this.transcripts.delete(sessionId)
         if (this.connectedFlag) this.sendRaw({ type: 'transcriptUnsubscribe', sessionId })
-      }
+      },
     }
+  }
+
+  /** Follow the session again from the lowest rev its observers hold (when connected). */
+  private refollowTranscript(sessionId: SessionId): void {
+    const entry = this.transcripts.get(sessionId)
+    if (!entry || !this.connectedFlag) return
+    let fromRev = Number.POSITIVE_INFINITY
+    for (const rev of entry.observers.values()) fromRev = Math.min(fromRev, rev())
+    if (!Number.isFinite(fromRev) || fromRev < 0) fromRev = 0
+    for (const observer of [...entry.observers.keys()]) observer({ kind: 'subscribing' })
+    this.sendRaw({ type: 'transcriptSubscribe', sessionId, fromRev: Math.floor(fromRev) })
   }
 
   /**
@@ -1851,12 +1826,14 @@ export class SocketHub {
       // every frame is the whole preview. The consumer applies newest-wins.
       this.emit('turnPreview', msg.sessionId, msg)
     },
-    transcriptDelta: (msg) => {
-      // Track the newest cursor so a reconnect resumes from here. A reset frame
-      // re-seeds: keep the new tail too (the caller re-reads its window).
-      const entry = this.transcripts.get(msg.sessionId)
-      if (entry && msg.tail) entry.since = msg.tail
-      this.emit('transcriptDelta', msg.sessionId, msg.items, { reset: msg.reset ?? false })
+    transcriptItems: (msg) => {
+      this.emit('transcriptFollow', msg.sessionId, { kind: 'items', items: msg.items })
+    },
+    transcriptFollowing: (msg) => {
+      this.emit('transcriptFollow', msg.sessionId, { kind: 'following', rev: msg.rev })
+    },
+    transcriptReread: (msg) => {
+      this.emit('transcriptFollow', msg.sessionId, { kind: 'reread' })
     },
     sessionDraftChanged: (msg) => {
       // Forward the stamp only when the server actually made one. `rev` is the

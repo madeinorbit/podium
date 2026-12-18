@@ -7,7 +7,6 @@ import type {
   TerminalInputReceipt,
   TerminalInputResultMessage,
   TerminalInputSendOutcome,
-  TurnPreviewMessage,
 } from '@podium/protocol'
 import {
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -92,12 +91,6 @@ export interface SessionTerminalInit {
   sendInput?: (input: DaemonPtyInputBatch) => TerminalInputSendOutcome | void
   lastResumedAt?: string | null
   onTranscriptAvailable?: () => void
-  /**
-   * Whether this session asks its daemon for a token-level watch while a viewer
-   * has the chat open (POD-2293). The flag lives on the terminal because the
-   * subscriber count that drives it does — see `reconcileWatchLevel`.
-   */
-  turnPreviewEnabled?: boolean
 }
 
 /**
@@ -106,7 +99,7 @@ export interface SessionTerminalInit {
  * This collaborator owns the PTY controller, attached clients, the picture
  * cache (the latest picture and the output after it, kept only while a device
  * has the terminal attached: the daemon sends output only then, POD-7760),
- * transcript subscriptions and terminal geometry. None of those are session
+ * the session's finished items (for its resident readers) and terminal geometry. None of those are session
  * lifecycle state; lifecycle only asks the terminal to detach when a session
  * is removed. It holds no timer.
  */
@@ -159,40 +152,10 @@ export class SessionTerminal {
   private nextSeq = 0
   /** This terminal forwarded output since it was built (a picture is not output). */
   private forwardedOutput = false
-  /**
-   * What the DAEMON currently believes this session's level is.
-   *
-   * INITIALISED TO `coarse` BECAUSE THAT IS ALREADY TRUE (POD-2745), not as a
-   * guess. A daemon holds no watch for a session until asked, and `coarse` is
-   * the name for holding none — so starting this `undefined` made the first
-   * reconcile treat "still coarse" as a crossing and send a frame telling the
-   * daemon to be what it already was. That fired for EVERY session on any
-   * transcript-subscription lifecycle event, including plain `detachClient` on a
-   * session nobody had ever opened a chat on, which is how a PTY session with no
-   * viewer ended up producing runtime traffic the moment this plane's default
-   * flipped on.
-   *
-   * The field's meaning is what makes {@link resetWatchLevel} necessary: it is a
-   * claim about ANOTHER PROCESS's state, so anything that resets that process
-   * has to reset this with it.
-   */
-  private watchLevelSent: 'coarse' | 'fine' = 'coarse'
   private readonly clients = new Map<string, ClientConn>()
   private readonly clientAttributions = new WeakMap<ClientConn, ReturnType<typeof perfPrincipal>>()
   private readonly transcript = new TranscriptBuffer()
   private transcriptAvailable = false
-  private readonly transcriptSubscribers = new Map<string, ClientConn>()
-  /**
-   * THE LATEST PREVIEW FRAME, AND ONLY THE LATEST (POD-2293).
-   *
-   * One slot, newest wins — which IS the backpressure policy rather than a
-   * simplification of one. Every frame is a complete snapshot of the in-progress
-   * turn, so a client that missed the last three has lost nothing by receiving
-   * only the fourth, and a client subscribing mid-turn is caught up by replaying
-   * this one. A queue here would buy ordering nobody needs and would grow under
-   * exactly the slowness it was meant to survive.
-   */
-  private turnPreview: TurnPreviewMessage | undefined
   /**
    * THE LAST BIND'S `pictures` (POD-4912): the daemon forwards its host's
    * pictures for this session, and viewers are served from them. `undefined`
@@ -282,82 +245,6 @@ export class SessionTerminal {
     this.liveChanged()
   }
 
-  subscribeTranscript(client: ClientConn, since?: string): void {
-    this.transcriptSubscribers.set(client.id, client)
-    let replay = this.transcript.items
-    if (since !== undefined) {
-      const index = replay.findIndex((item) => item.cursor === since)
-      if (index >= 0) replay = replay.slice(index + 1)
-    }
-    if (replay.length > 0) {
-      client.send({ type: 'transcriptDelta', sessionId: this.init.sessionId, items: replay })
-    }
-    // AFTER the durable replay, never before: the preview is the part of the
-    // turn the transcript does NOT have yet, so a client that received it first
-    // would briefly show the in-progress rows above the items they follow.
-    if (this.turnPreview) client.send(this.turnPreview)
-    this.reconcileWatchLevel()
-  }
-
-  unsubscribeTranscript(clientId: string): void {
-    this.transcriptSubscribers.delete(clientId)
-    this.reconcileWatchLevel()
-  }
-
-  /**
-   * Tell the daemon what this session's viewers need.
-   *
-   * SUBSCRIBER-DRIVEN rather than always-on: a fine watch costs a token stream
-   * per session, and on codex it costs a reconnect to acquire — paying that for
-   * sessions nobody is looking at is the exact cost the two watch levels exist
-   * to avoid. The frame carries a desired STATE, so calling this on every
-   * crossing (and only on crossings) is safe: a duplicate is a no-op and a lost
-   * one is corrected by the next.
-   *
-   * Sent for EVERY session, contract or not. Deciding whether a fine watch means
-   * anything is the daemon's job — it holds the driver and its capability
-   * declaration — and a server that guessed would be wrong for exactly the
-   * sessions whose family it could not see. What bounds the blast radius is not
-   * the family but the VIEWER: a session nobody opens a chat on never crosses,
-   * so it sends nothing at all, whatever it is running (POD-2745).
-   */
-  private reconcileWatchLevel(): void {
-    if (!this.init.turnPreviewEnabled) return
-    const wanted = this.transcriptSubscribers.size > 0 ? 'fine' : 'coarse'
-    if (wanted === this.watchLevelSent) return
-    this.watchLevelSent = wanted
-    this.init.toDaemon({ type: 'runtimeWatch', sessionId: this.init.sessionId, level: wanted })
-  }
-
-  /**
-   * A daemon just (re)bound this session — forget what the old one was told.
-   *
-   * A DAEMON THAT RESTARTED HOLDS NO WATCHES (POD-2745). Its watch registry is
-   * per-process and its release functions belonged to handles that no longer
-   * exist, so a reattached daemon is at `coarse` for everything by definition.
-   * `watchLevelSent` is a claim about that process, and it outlived it: a viewer
-   * who had a chat open across a daemon restart left this reading `fine`, every
-   * later reconcile agreed with itself, and no frame was ever sent again. The
-   * viewer's stream stopped and nothing said so — the same "a watcher gets
-   * nothing" failure this issue is about, reached by a different road.
-   *
-   * Resetting and re-reconciling in one step is what makes it self-healing: the
-   * re-ask happens only if a viewer is still there, and a session nobody is
-   * watching goes back to sending nothing.
-   */
-  resetWatchLevel(): void {
-    this.watchLevelSent = 'coarse'
-    this.reconcileWatchLevel()
-  }
-
-  /** Fan one preview frame out, and retain it for whoever subscribes next. A
-   *  terminal frame clears the slot rather than filling it — there is nothing
-   *  left to catch a late subscriber up on. */
-  applyTurnPreview(frame: TurnPreviewMessage): void {
-    this.turnPreview = frame.done ? undefined : frame
-    for (const client of this.transcriptSubscribers.values()) client.send(frame)
-  }
-
   transcriptItems(): TranscriptItem[] {
     return this.transcript.items
   }
@@ -374,10 +261,10 @@ export class SessionTerminal {
     items: TranscriptItem[],
     opts: { reset?: boolean; tail?: string } = {},
   ): boolean {
-    return this.publishDelta(items, opts, true)
+    return this.foldItems(items, opts, true)
   }
 
-  private publishDelta(
+  private foldItems(
     items: TranscriptItem[],
     opts: { reset?: boolean; tail?: string },
     runtime: boolean,
@@ -388,15 +275,7 @@ export class SessionTerminal {
       this.transcriptAvailable = true
       this.init.onTranscriptAvailable?.()
     }
-    const deltaItems = this.transcript.apply(items, opts.reset === true, runtime)
-    const delta: ServerMessage = {
-      type: 'transcriptDelta',
-      sessionId: this.init.sessionId,
-      items: deltaItems,
-      ...(opts.tail !== undefined ? { tail: opts.tail } : {}),
-      ...(opts.reset ? { reset: true } : {}),
-    }
-    for (const client of this.transcriptSubscribers.values()) client.send(delta)
+    this.transcript.apply(items, opts.reset === true, runtime)
     return becameAvailable
   }
 
@@ -410,8 +289,6 @@ export class SessionTerminal {
     this.release(clientId)
     this.clients.delete(clientId)
     if (this.clients.size === 0) this.unwatched()
-    this.transcriptSubscribers.delete(clientId)
-    this.reconcileWatchLevel()
     if (this.controllerId !== clientId) return
     // If the departure leaves one measured native renderer, hand it control
     // through the same atomic controller+geometry path as an explicit claim.
@@ -446,12 +323,6 @@ export class SessionTerminal {
     for (const clientId of [...this.owed.keys()]) this.release(clientId)
     this.clients.clear()
     this.unwatched()
-    this.transcriptSubscribers.clear()
-    // The retained frame goes with the viewers. It describes a turn that may
-    // well have ended by the time anyone comes back, and a stale preview
-    // replayed to a fresh subscriber is a session that looks like it is typing.
-    this.turnPreview = undefined
-    this.reconcileWatchLevel()
     this.clearController()
   }
 

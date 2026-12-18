@@ -197,10 +197,9 @@ const server = Bun.serve({
             }
             client.send(
               JSON.stringify({
-                type: 'transcriptDelta',
+                type: 'transcriptItems',
                 sessionId: manifest.control,
                 items: [item],
-                tail: transcript.at(-1)?.cursor,
               }),
             )
           }, 1000)

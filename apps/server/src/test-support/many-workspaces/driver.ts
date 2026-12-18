@@ -725,6 +725,13 @@ export class FakeDaemon {
     return true
   }
 
+  /** Any frame a daemon sends (POD-9057: a session's runtime events); false when not linked. */
+  sendFrame(message: DaemonMessage): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false
+    this.socket.send(JSON.stringify(message))
+    return true
+  }
+
   /** Keep only the newest `keep` frames it received (a long run, POD-8488). */
   trimLog(keep = 200): void {
     this.log.trim(keep)
@@ -1175,6 +1182,16 @@ export class FakeClient {
         }),
       ],
     })
+  }
+
+  /** A page of a session's conversation, as the chat reads it, through the api pool (POD-9057). */
+  async transcriptPage(input: {
+    sessionId: SessionId
+    anchor?: string
+    direction: 'before' | 'after'
+    limit: number
+  }) {
+    return await this.trpc().sessions.transcriptRead.query(input)
   }
 
   async pairingCode(): Promise<string> {

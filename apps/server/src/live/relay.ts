@@ -1647,8 +1647,9 @@ export class SessionRegistry {
     })
     this.bus.on('machine.connected', ({ machineId }) => {
       machineConditions.changed(machineId)
-      // The generic resetWatchLevel: the new daemon process gets every key of
-      // its machine that is still held (D21).
+      // The generic form of a followed session's watch sent again on bind
+      // (POD-9057): the new daemon process gets every key of its machine that is
+      // still held (D21).
       topics.machineAttached(machineId)
     })
     this.bus.on('machine.disconnected', ({ machineId }) => {

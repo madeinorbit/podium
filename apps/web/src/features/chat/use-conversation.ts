@@ -185,7 +185,6 @@ export function createWebConversation(
         retainFrom: () => conversation?.retainFrom,
         // Every conversation folds context blocks (POD-7777).
         collapseMachineContext: true,
-        visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
         source: {
           read: async (request) => {
             const page = await trpc.sessions.transcriptRead.query(request)
@@ -225,7 +224,7 @@ export function createWebConversation(
             }
             return page
           },
-          subscribe: (id, since, listener) => hub.subscribeTranscript(id, since, listener),
+          follow: (id, fromRev, listener) => hub.followTranscript(id, fromRev, listener),
         },
         ...(replica?.transcripts ? { cache: replica.transcripts } : {}),
       },
@@ -355,11 +354,11 @@ export function useConversation(
     if (!active) previous.active = false
     else if (conversation) {
       // First acquisition already starts the shared owner's newest-window read.
-      // Only a return to a conversation this view held needs an activation heal,
-      // including when its original read is still pending.
+      // A return to a conversation this view held follows again from the rev
+      // it holds (POD-9057): what changed while away arrives as a catch-up.
       const reactivating = !previous.active && previous.conversation === conversation
       previous.active = true
-      if (reactivating) void conversation.transcript.refresh({ disclose: true }).catch(() => {})
+      if (reactivating) conversation.transcript.refollow()
     }
     // Deferral releases this reader, but the owner may keep its conversation warm.
     if (conversation) previous.conversation = conversation

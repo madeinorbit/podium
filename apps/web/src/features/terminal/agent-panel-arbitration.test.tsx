@@ -103,15 +103,22 @@ let storePanelMode: Record<string, 'chat' | 'native'> = {}
 let storePendingSpawnIds = new Set<string>()
 let storePendingSpawnPrompts = new Map<string, string>()
 
-const subscribeTranscript = vi.fn(
-  (_s: string, _since: string | undefined, _cb: unknown): (() => void) =>
-    () => {},
-)
+/** The rev each follow was sent from (POD-9057). */
+const followedFrom: number[] = []
+const subscribeTranscript = vi.fn((_s: string, fromRev: () => number, _cb: unknown) => {
+  followedFrom.push(fromRev())
+  return { refollow() {}, close() {} }
+})
 const fakeHub = {
-  subscribeTranscript,
+  followTranscript: subscribeTranscript,
 }
 
-const transcriptRead = vi.fn(async () => ({ items: [], tail: 'confirmed-tail', hasMore: false }))
+const transcriptRead = vi.fn(async () => ({
+  items: [],
+  tail: 'confirmed-tail',
+  hasMore: false,
+  rev: 41,
+}))
 const accountsLogin = vi.fn(async () => ({ sessionId: asSessionId('login-1') }))
 const fakeTrpc = {
   settings: {
@@ -208,6 +215,7 @@ let container: HTMLDivElement
 let root: Root
 
 beforeEach(() => {
+  followedFrom.length = 0
   credentialViews = undefined
   launchRefusals = {}
   storeSessions = [meta({})]
@@ -552,11 +560,8 @@ describe('AgentPanel mount gating', () => {
 
       expect(starts).not.toHaveBeenCalled()
       expect(transcriptRead).not.toHaveBeenCalled()
-      // AgentPanel's terminal file-link index observes all transcript deltas from
-      // mount. The window subscription is the one anchored to the read's tail.
-      expect(
-        subscribeTranscript.mock.calls.filter(([, since]) => since === 'confirmed-tail'),
-      ).toEqual([])
+      // The window's follow is the one from the read's rev.
+      expect(followedFrom.filter((rev) => rev === 41)).toEqual([])
       expect(container.textContent).toContain(prompt)
 
       // One store publication installs the authoritative terminal row and retires
@@ -569,11 +574,9 @@ describe('AgentPanel mount gating', () => {
 
       expect(starts).toHaveBeenCalledTimes(1)
       // The shared owner's start reads the newest window. First acquisition by
-      // the chat reader must use that read, including its live-edge tail.
+      // the chat reader must use that read, and follow from its rev.
       expect(transcriptRead).toHaveBeenCalledTimes(1)
-      expect(
-        subscribeTranscript.mock.calls.filter(([, since]) => since === 'confirmed-tail'),
-      ).toHaveLength(1)
+      expect(followedFrom.filter((rev) => rev === 41)).toHaveLength(1)
       expect(container.textContent).toContain(prompt)
     } finally {
       starts.mockRestore()

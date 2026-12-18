@@ -80,7 +80,7 @@ function fixture() {
     transcriptReveals: new TranscriptRevealActions(),
     drafts,
     access: {
-      hub: { subscribeTranscript: () => () => {} },
+      hub: { followTranscript: () => ({ refollow() {}, close() {} }) },
       trpc: {
         sessions: { transcriptRead: { query: async () => ({ items: [], hasMore: false }) } },
       },
