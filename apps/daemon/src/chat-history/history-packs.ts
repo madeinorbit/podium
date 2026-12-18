@@ -47,6 +47,7 @@ import { TranscriptItem } from '@podium/model'
 import type { ChatHistoryJoin } from '@podium/protocol/daemon'
 import { MACHINE_UPLOAD_MAX_BYTES } from '@podium/protocol/daemon'
 import { type ChatPackRow, encodeChatPack } from '@podium/runtime/chat-pack'
+import { withoutFullOutput } from '../chat-bodies/capture'
 
 /** Item text one file takes at most: below the upload limit even if nothing compresses. */
 export const HISTORY_PACK_RAW_BYTES = 3.5 * 1024 * 1024
@@ -211,7 +212,8 @@ async function cut(
         skipped += 1
         continue
       }
-      const body = JSON.stringify(item)
+      // A long output's source (POD-9059) never leaves the machine: history keeps the preview.
+      const body = JSON.stringify(withoutFullOutput(item))
       const size = Buffer.byteLength(body, 'utf8')
       if (batch.length > 0 && (batchBytes + size > rawBytes || batch.length >= maxItems)) {
         if ((await flush()) !== 'ok') return plan(await unfit(input.spoolDir, 'item-too-large'))

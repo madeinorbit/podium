@@ -36,7 +36,7 @@ import {
 } from 'react-native'
 import { authenticatedAssetHeaders } from '../client/authenticated-assets'
 import { useHttpOrigin } from '../client/hooks'
-import { useServerProfile } from '../client/server-profile-context'
+import { useOptionalServerProfile } from '../client/server-profile-context'
 import { color, mono, radius, sans, space } from '../theme/theme'
 
 /** Chunks held at once on the phone. */
@@ -57,7 +57,7 @@ export const LongOutputSession = createContext<string | undefined>(undefined)
 /** The fetch the views read bodies with: the profile's bearer, the app's transport, and the
  * request's own headers (the range). */
 export function useBodyFetch(): typeof fetch {
-  const { bearer } = useServerProfile()
+  const bearer = useOptionalServerProfile()?.bearer ?? null
   return useMemo(() => {
     const fetchBody = Platform.OS === 'web' ? globalThis.fetch : expoFetch
     return ((input: RequestInfo | URL, init?: RequestInit) =>
