@@ -9,6 +9,8 @@
 import { asSessionId } from '@podium/model'
 import type { LiveAsk, LiveResolution, LiveTarget } from '@podium/runtime/workspace-target'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SERVER_TOO_OLD_COPY } from '../live-connection/workspace-close'
+import { connectionStateOf } from '../runtime-root/connection/connection-service'
 import type { CompanionSocket } from './socket-hub'
 import { SocketHub, type WebSocketLike } from './socket-hub'
 
@@ -303,6 +305,43 @@ describe('the client app asks the live directory before every dial', () => {
     hub.connect()
     await settle()
     expect(workspaceResolved).toHaveBeenCalledWith('ws_1')
+    hub.dispose()
+  })
+
+  it('a server older than the app is named, never a failed connection, and asked every minute', async () => {
+    const sockets: FakeSocket[] = []
+    const onError = vi.fn()
+    const dir = directory([
+      { ok: false, refusal: 'server-too-old', status: 404 },
+      { ok: true, target: target('local', 1, 'https://box.example') },
+    ])
+    const hub = new SocketHub({
+      url: 'wss://box.example/client?v=9',
+      makeSocket: (dialled) => {
+        const socket = new FakeSocket(dialled)
+        sockets.push(socket)
+        return socket
+      },
+      resolveLive: dir.resolveLive,
+      random: () => 0.5,
+      onError,
+    })
+    hub.connect()
+    await settle()
+    expect(onError).not.toHaveBeenCalled()
+    expect(hub.connectionHealth().reason).toBe('server-too-old')
+    expect(connectionStateOf(hub.connectionHealth(), hub.connected)).toBe('offline')
+    expect(SERVER_TOO_OLD_COPY).toBe(
+      'This server is older than this app. Update the server to connect.',
+    )
+    // No bare dial, and no ask before the minute is up.
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(dir.asks).toHaveLength(1)
+    expect(sockets).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(1_500)
+    await settle()
+    expect(dir.asks).toHaveLength(2)
+    expect(sockets[0]?.url).toContain('wss://box.example/client')
     hub.dispose()
   })
 })

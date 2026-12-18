@@ -57,6 +57,7 @@ import {
   liveDialUrl,
 } from '@podium/runtime/workspace-target'
 import {
+  SERVER_TOO_OLD_RETRY_MS,
   WORKSPACE_CONNECTION_LIMIT_RETRY_MS,
   WORKSPACE_RATE_LIMITED_RETRY_MS,
   WORKSPACE_SUSPENDED_RETRY_MS,
@@ -747,7 +748,10 @@ export class SocketHub {
     })
     if (answer.retryAfterMs !== undefined)
       this.retryNotBefore = Math.max(this.retryNotBefore, Date.now() + answer.retryAfterMs)
-    if (!this.everConnected && code === 1006) this.opts.onError?.('WebSocket connection failed')
+    // A server without the directory is named on the condition (`server-too-old`), never as a
+    // failed connection: the person's network is fine.
+    if (!this.everConnected && code === 1006 && answer.refusal !== 'server-too-old')
+      this.opts.onError?.('WebSocket connection failed')
     this.liveSlot = undefined
     this.liveOpened = false
     this.intentionalClose = false
@@ -929,6 +933,8 @@ export class SocketHub {
         this.retryNotBefore = Date.now() + WORKSPACE_CONNECTION_LIMIT_RETRY_MS
       if (this.workspaceClose === 'rate-limited')
         this.retryNotBefore = Date.now() + WORKSPACE_RATE_LIMITED_RETRY_MS
+      if (this.workspaceClose === 'server-too-old')
+        this.retryNotBefore = Date.now() + SERVER_TOO_OLD_RETRY_MS
       if (this.workspaceClose === 'redial-now') this.reconnectDelay = RECONNECT_MIN_MS
       if (this.opts.resolveLive) this.planLiveRedial(cause)
     }

@@ -1,4 +1,7 @@
-import { WORKSPACE_CONNECTION_LIMIT_COPY } from '@podium/client-core/live-connection'
+import {
+  SERVER_TOO_OLD_COPY,
+  WORKSPACE_CONNECTION_LIMIT_COPY,
+} from '@podium/client-core/live-connection'
 import { useRouter } from 'expo-router'
 import { StyleSheet, Text, View } from 'react-native'
 import { useConnected, useConnectionReason } from '../client/hooks'
@@ -42,9 +45,11 @@ function ContinuityNoticeBody({
   const lines = [
     reason === 'connection-limit'
       ? WORKSPACE_CONNECTION_LIMIT_COPY
-      : offline
-        ? `Offline. Showing saved data for ${profile.name}.`
-        : null,
+      : reason === 'server-too-old'
+        ? SERVER_TOO_OLD_COPY
+        : offline
+          ? `Offline. Showing saved data for ${profile.name}.`
+          : null,
     offline && outboxSize > 0
       ? `${plural(outboxSize, 'change is', 'changes are')} queued and will send when connected.`
       : null,

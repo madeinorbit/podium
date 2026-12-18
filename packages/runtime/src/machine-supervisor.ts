@@ -47,6 +47,7 @@ import type { MachineUpdateAuthority } from './machine-update'
 import type { SetupEnrollmentRequest } from './setup-enrollment'
 import { acceptsUpdateKeyRotation, type UpdateKeyRotation } from './update-key-trust'
 import {
+  LIVE_SERVER_TOO_OLD_RETRY_MS,
   LIVE_SPREAD_MAX_MS,
   type LiveAsk,
   LiveDialPolicy,
@@ -562,7 +563,7 @@ export function createMachineSupervisorConnection(
   let liveSlot: string | undefined
   let liveOpened = false
   let avoidSlot: string | undefined
-  let liveWait: 'now' | 'spread' | undefined
+  let liveWait: 'now' | 'spread' | 'server-too-old' | undefined
   let workspaceState: 'suspended' | 'deleted' | undefined
   let backoffMs = RECONNECT_MIN_MS
   let connected = false
@@ -787,11 +788,13 @@ export function createMachineSupervisorConnection(
     liveWait = undefined
     const delay = workspaceState
       ? WORKSPACE_LINK_RETRY_MS
-      : tableWait === 'now'
-        ? 0
-        : tableWait === 'spread'
-          ? Math.floor(Math.random() * LIVE_SPREAD_MAX_MS)
-          : backoffMs
+      : tableWait === 'server-too-old'
+        ? LIVE_SERVER_TOO_OLD_RETRY_MS
+        : tableWait === 'now'
+          ? 0
+          : tableWait === 'spread'
+            ? Math.floor(Math.random() * LIVE_SPREAD_MAX_MS)
+            : backoffMs
     if (tableWait === undefined) backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
@@ -1160,6 +1163,14 @@ export function createMachineSupervisorConnection(
           reportConnectivity({ state: workspaceState })
           settleFirst(false)
           return
+        }
+        if (answer.refusal === 'server-too-old') {
+          // No live directory: the server is older than this machine. No bare dial; every minute.
+          log.error('the server is older than this machine: update the server to connect', {
+            serverUrl: activeServerUrl,
+            retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
+          })
+          liveWait = 'server-too-old'
         }
         if (answer.refusal === 'suspended' && !workspaceState) {
           workspaceState = 'suspended'

@@ -55,6 +55,9 @@ export type LiveTarget = Pick<
  * - `not-found`: no such workspace, or this caller may not dial it (the same answer by design).
  * - `deleted`, `suspended`: the workspace's state, as on today's live refusals.
  * - `unauthorized`: the directory refused the caller's own credential (401).
+ * - `server-too-old`: the server has no live directory (a 404 that is not the directory's own
+ *   JSON, or the web shell's HTML): it is older than this app. Retried every
+ *   {@link LIVE_SERVER_TOO_OLD_RETRY_MS}, with no fallback to a bare dial.
  * - `update-required`: the caller's wire version is below the server's floor (426); a daemon's
  *   answer may carry the update grant the live link would have sent (design section 9).
  * - `unavailable`: the directory did not answer usefully (network, 5xx, a body it cannot read);
@@ -70,6 +73,7 @@ export type LiveResolution =
         | 'suspended'
         | 'unauthorized'
         | 'update-required'
+        | 'server-too-old'
         | 'unavailable'
       readonly status?: number
       readonly body?: unknown
@@ -141,6 +145,9 @@ export async function resolveLive(
     return { ok: false, refusal: 'unavailable', error: errorText(err) }
   }
   const body: unknown = await response.json().catch(() => undefined)
+  // A server without the directory answers its route 404, or serves the web shell's HTML.
+  if (response.ok && body === undefined)
+    return { ok: false, refusal: 'server-too-old', status: response.status }
   const error =
     body && typeof body === 'object' && typeof (body as { error?: unknown }).error === 'string'
       ? (body as { error: string }).error
@@ -158,8 +165,10 @@ export async function resolveLive(
     ...(error ? { error } : {}),
     ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfterMs: retryAfter * 1000 } : {}),
   }
-  if (response.status === 404 && error === 'workspace_not_found')
-    return { ok: false, refusal: 'not-found', ...refused }
+  if (response.status === 404)
+    return error === 'workspace_not_found'
+      ? { ok: false, refusal: 'not-found', ...refused }
+      : { ok: false, refusal: 'server-too-old', ...refused }
   if (response.status === 410 && error === 'workspace_deleted')
     return { ok: false, refusal: 'deleted', ...refused }
   if (response.status === 403 && error === 'workspace_suspended')
@@ -168,6 +177,9 @@ export async function resolveLive(
   if (response.status === 426) return { ok: false, refusal: 'update-required', ...refused }
   return { ok: false, refusal: 'unavailable', ...refused }
 }
+
+/** How often a caller asks again a server that has no live directory (it is older than the app). */
+export const LIVE_SERVER_TOO_OLD_RETRY_MS = 60_000
 
 /** How long one directory request may take before the caller backs off. */
 export const LIVE_WHERE_TIMEOUT_MS = 10_000

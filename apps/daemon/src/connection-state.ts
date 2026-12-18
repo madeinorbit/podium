@@ -73,6 +73,7 @@ import {
   updateKeyFingerprint,
 } from '@podium/runtime/update-key-trust'
 import {
+  LIVE_SERVER_TOO_OLD_RETRY_MS,
   LIVE_SPREAD_MAX_MS,
   type LiveAsk,
   type LiveDialEnd,
@@ -1453,6 +1454,28 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
           source: 'live-directory',
         })
       scheduleReconnect()
+      return
+    }
+    if (answer.refusal === 'server-too-old') {
+      // No live directory: the server is older than this daemon. No fallback to a bare dial;
+      // ask again every minute, so the link comes up once the server is updated.
+      if (closing || reconnectTimer !== undefined) return
+      if (state === 'unauthorized' || state === 'blocked') return
+      state = 'backoff'
+      log.error('the server is older than this daemon: update the server to connect', {
+        serverUrl: activeServerUrl,
+        ...(answer.status === undefined ? {} : { status: answer.status }),
+        retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
+      })
+      report({
+        state: 'disconnected',
+        retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
+        ...(lastSocketError ? { lastError: lastSocketError } : {}),
+      })
+      reconnectTimer = timers.setTimeout(() => {
+        reconnectTimer = undefined
+        connectSocket()
+      }, LIVE_SERVER_TOO_OLD_RETRY_MS)
       return
     }
     if (answer.refusal === 'deleted') scheduleReconnect(WORKSPACE_DELETED_CLOSE.code)

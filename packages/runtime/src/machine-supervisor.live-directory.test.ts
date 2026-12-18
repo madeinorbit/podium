@@ -165,4 +165,23 @@ describe('the machine link asks the live directory before every dial', () => {
       connection.close()
     }
   })
+
+  it('a server older than this machine: no bare dial, asked again after a minute', async () => {
+    const { connection, asks } = supervisor([
+      { ok: false, refusal: 'server-too-old', status: 404 },
+      { ok: true, target: target('m1', 1) },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(59_000)
+      expect(asks).toHaveLength(1)
+      expect(Socket.all).toHaveLength(0)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(asks).toHaveLength(2)
+      expect(Socket.all).toHaveLength(1)
+    } finally {
+      connection.close()
+    }
+  })
 })

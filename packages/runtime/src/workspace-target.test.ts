@@ -77,6 +77,26 @@ describe('the directory request', () => {
     expect(
       await resolveLive(ask, with_(answer(404, { error: 'workspace_not_found' }))),
     ).toMatchObject({ ok: false, refusal: 'not-found' })
+    // A server without the directory: its 404 is not the directory's JSON, or the web shell.
+    const html = (status: number) =>
+      new Response('<!doctype html><title>Podium</title>', {
+        status,
+        headers: { 'content-type': 'text/html' },
+      })
+    expect(await resolveLive(ask, with_(html(404)))).toMatchObject({
+      ok: false,
+      refusal: 'server-too-old',
+      status: 404,
+    })
+    expect(await resolveLive(ask, with_(html(200)))).toMatchObject({
+      ok: false,
+      refusal: 'server-too-old',
+      status: 200,
+    })
+    expect(await resolveLive(ask, with_(answer(404, { error: 'not_found' })))).toMatchObject({
+      ok: false,
+      refusal: 'server-too-old',
+    })
     expect(
       await resolveLive(ask, with_(answer(410, { error: 'workspace_deleted' }))),
     ).toMatchObject({

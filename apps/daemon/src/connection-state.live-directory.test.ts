@@ -91,8 +91,11 @@ function timerHarness() {
   // The link's own open and acknowledgement deadlines are 10 s; a redial is shorter.
   const redial = (): Timer | undefined =>
     scheduled.find((timer) => !timer.cleared && timer.ms < 10_000)
-  const runRedial = (): number => {
-    const timer = redial()
+  const runRedial = (ms?: number): number => {
+    const timer =
+      ms === undefined
+        ? redial()
+        : scheduled.find((candidate) => !candidate.cleared && candidate.ms === ms)
     if (!timer) throw new Error('no redial is armed')
     timer.cleared = true
     timer.fn()
@@ -433,6 +436,32 @@ describe('the daemon asks the live directory before every dial', () => {
       expect(state.state).toBe('backoff')
     } finally {
       await state.close()
+    }
+  })
+
+  it('a server older than this daemon: no bare dial, asked again every minute', async () => {
+    const { state, sockets, asks, redial, runRedial } = link(
+      [
+        { ok: false, refusal: 'server-too-old', status: 404 },
+        { ok: true, target: target('local', 1, 'http://server') },
+      ],
+      { workspaceId: 'ws_1' },
+    )
+    try {
+      void state.start()
+      await settle()
+      expect(sockets).toHaveLength(0)
+      expect(state.state).toBe('backoff')
+      expect(redial()).toBeUndefined()
+      expect(runMinute()).toBe(60_000)
+      await settle()
+      expect(asks).toHaveLength(2)
+      expect(sockets[0]?.url).toBe('ws://server/daemon?workspace=ws_1&t=tok1')
+    } finally {
+      await state.close()
+    }
+    function runMinute(): number {
+      return runRedial(60_000)
     }
   })
 })

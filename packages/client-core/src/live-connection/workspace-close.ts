@@ -7,17 +7,22 @@ import {
   WORKSPACE_RATE_LIMITED_RETRY_MS,
   WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
+import { LIVE_SERVER_TOO_OLD_RETRY_MS } from '@podium/runtime/workspace-target'
 
 /**
  * - `redial-now`: the workspace moved; dial again at once.
  * - `connection-limit`: the workspace has all the sockets it may have; shown, retried later.
  * - `rate-limited` (POD-8459): this socket sent faster than its limit; redial after
  *   {@link WORKSPACE_RATE_LIMITED_RETRY_MS}, shown as reconnecting, never as an error.
+ * - `server-too-old` (POD-9107): the server has no live directory, so it is older than this app
+ *   (a phone or desktop app pointed at a self-hosted server); shown, asked again every
+ *   {@link SERVER_TOO_OLD_RETRY_MS}. Never a generic "cannot reach": the network is fine.
  */
 export type WorkspaceClose =
   | 'redial-now'
   | 'connection-limit'
   | 'rate-limited'
+  | 'server-too-old'
   | 'suspended'
   | 'deleted'
 
@@ -30,11 +35,20 @@ export const WORKSPACE_MOVED_COPY = 'This workspace is moving. Try again.'
 
 export const WORKSPACE_CONNECTION_LIMIT_RETRY_MS = 30_000
 
+export const SERVER_TOO_OLD_COPY =
+  'This server is older than this app. Update the server to connect.'
+
+export const SERVER_TOO_OLD_RETRY_MS = LIVE_SERVER_TOO_OLD_RETRY_MS
+
+/** The reason of the lost link the hub reports when the live directory is missing. */
+export const SERVER_TOO_OLD_CLOSE_REASON = 'live_directory_server-too-old'
+
 /** Workspace routing and capacity decisions never end the person's sign-in. */
 export function workspaceCloseOf(
-  cause: { cause: string; code?: number } | undefined,
+  cause: { cause: string; code?: number; reason?: string } | undefined,
 ): WorkspaceClose | undefined {
   if (cause?.cause !== 'close-event') return undefined
+  if (cause.reason === SERVER_TOO_OLD_CLOSE_REASON) return 'server-too-old'
   switch (cause.code) {
     case WORKSPACE_SUSPENDED_CLOSE.code:
       return 'suspended'

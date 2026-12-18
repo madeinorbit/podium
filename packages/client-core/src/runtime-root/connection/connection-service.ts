@@ -101,6 +101,7 @@ export function connectionStateOf(
   now: number = Date.now(),
 ): ConnectionState {
   if (health.reason === 'connection-limit' || feed?.reason === 'connection-limit') return 'offline'
+  if (health.reason === 'server-too-old') return 'offline'
   // A move, or a socket closed for its rate (POD-8459): reconnecting, never an error.
   if (health.reason === 'redial-now' || health.reason === 'rate-limited') return 'connecting'
   if (health.status === 'down') return 'offline'
