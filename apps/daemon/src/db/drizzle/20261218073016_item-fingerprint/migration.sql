@@ -1,0 +1,1 @@
+ALTER TABLE `item_positions` ADD `item_fingerprint` text;

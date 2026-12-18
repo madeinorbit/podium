@@ -3,7 +3,9 @@ import type { RuntimeHistoryPage, RuntimeHistoryRange } from '@podium/protocol/d
 import { describe, expect, it } from 'vitest'
 import { encodeCursor } from '../transcript-types'
 import {
+  itemFingerprint,
   itemKey,
+  READ_ON_MATCH_WINDOW_MS,
   READ_ON_SCAN_LIMIT,
   ReadOnGate,
   type ReadOnStart,
@@ -216,5 +218,115 @@ describe('read on from the stored item (POD-9055)', () => {
     expect(readOnOnce(holder as never, input)).toBe(first)
     await first
     expect(holder.readingOn).toBeUndefined()
+  })
+})
+
+/**
+ * A CODEX-SHAPED SOURCE (POD-9055 review). The rollout records no id for a message or a thought,
+ * so their history ids are their cursors, while the live stream named them by the app-server's
+ * id (`msg_…`, `rs_…`). A tool call keeps its call id, and its output is a record of its own,
+ * `<callId>:out`, where the live item carried the output itself.
+ */
+describe('read on in a source that names items differently (codex)', () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 11, 18, 0, 0, second)).toISOString()
+  const rollout = (offset: number, fields: Partial<TranscriptItem>): TranscriptItem => {
+    const cursor = encodeCursor({ fileId: 'rollout', offset, uuid: `r-${offset}`, sub: 0 })
+    return { id: cursor, cursor, role: 'assistant', text: '', ...fields } as TranscriptItem
+  }
+  const prompt = rollout(0, { id: 'user-1', role: 'user', text: 'run it', ts: at(0) })
+  const thought = rollout(10, { role: 'thinking', text: '', ts: at(1) })
+  const callA = rollout(20, { id: 'call_a', role: 'tool', toolUseId: 'call_a', ts: at(2) })
+  const callB = rollout(30, { id: 'call_b', role: 'tool', toolUseId: 'call_b', ts: at(2) })
+  const outA = rollout(40, {
+    id: 'call_a:out',
+    role: 'tool',
+    toolUseId: 'call_a',
+    toolResult: 'a',
+    ts: at(3),
+  })
+  const outB = rollout(50, {
+    id: 'call_b:out',
+    role: 'tool',
+    toolUseId: 'call_b',
+    toolResult: 'b',
+    ts: at(4),
+  })
+  const answer = rollout(60, { text: 'done', ts: at(5) })
+  const later = rollout(70, { role: 'user', text: 'next', ts: at(90) })
+  const chain = [prompt, thought, callA, callB, outA, outB, answer, later]
+  /** The live item as the daemon stored it: its app-server key, fingerprint and time. */
+  const stored = (
+    key: string,
+    live: Partial<TranscriptItem>,
+    ts: string,
+  ): Extract<ReadOnStart, { kind: 'after' }> => ({
+    kind: 'after',
+    key,
+    fingerprint: itemFingerprint({ role: 'assistant', text: '', ...live } as TranscriptItem),
+    ts,
+  })
+
+  it('finds a message by its text near its time, and sends what follows', async () => {
+    const { outcome, emitted } = await run(
+      chain,
+      stored('msg_live', { role: 'assistant', text: 'done' }, at(5)),
+    )
+    expect(outcome).toMatchObject({ kind: 'read', from: 'match', items: 1 })
+    expect(emitted).toEqual([later.id])
+  })
+
+  it('finds a thought with no text by its time: nothing after it is lost', async () => {
+    const { outcome, emitted } = await run(
+      chain,
+      stored('rs_live', { role: 'thinking', text: '' }, at(1)),
+    )
+    expect(outcome).toMatchObject({ kind: 'read', from: 'match' })
+    expect(emitted).toEqual([callA.id, callB.id, outA.id, outB.id, answer.id, later.id])
+  })
+
+  it('a finished tool call: its output record is not sent again, a parallel call is', async () => {
+    const { outcome, emitted } = await run(
+      chain,
+      stored('call_a', { role: 'tool', toolUseId: 'call_a', toolResult: 'a' }, at(3)),
+    )
+    // Found by key at the call; its own output record left out, call B's records kept.
+    expect(outcome).toMatchObject({ kind: 'read', from: 'item' })
+    expect(emitted).toEqual([callB.id, outB.id, answer.id, later.id])
+  })
+
+  it('a tool output stored by key from an earlier read-on reads on after it', async () => {
+    const { emitted } = await run(chain, {
+      ...stored('call_a:out', outA, at(3)),
+      key: 'call_a:out',
+    })
+    expect(emitted).toEqual([outB.id, answer.id, later.id])
+  })
+
+  it('a tool call whose key the source lacks is found by its call id', async () => {
+    const { outcome, emitted } = await run(
+      chain,
+      stored('item-7', { role: 'tool', toolUseId: 'call_b', toolResult: 'b' }, at(4)),
+    )
+    expect(outcome).toMatchObject({ kind: 'read', from: 'match' })
+    expect(emitted).toEqual([outA.id, answer.id, later.id])
+  })
+
+  it('a match further than the window from the stored time is not taken: a gap', async () => {
+    const tooLate = new Date(Date.parse(at(5)) + READ_ON_MATCH_WINDOW_MS + 1_000).toISOString()
+    const { outcome, emitted } = await run(
+      chain,
+      stored('msg_live', { role: 'assistant', text: 'done' }, tooLate),
+    )
+    expect(outcome).toMatchObject({ kind: 'gap', reason: 'not-found' })
+    expect(emitted).toEqual([])
+  })
+
+  it('of two equal messages, the one nearest the stored time', async () => {
+    const twice = [...chain, rollout(80, { text: 'done', ts: at(100) })]
+    const { emitted } = await run(
+      twice,
+      stored('msg_live', { role: 'assistant', text: 'done' }, at(5)),
+    )
+    expect(emitted).toEqual([later.id, twice.at(-1)!.id])
   })
 })

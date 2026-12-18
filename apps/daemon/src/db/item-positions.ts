@@ -7,7 +7,7 @@
  * neither. Only the outbox (`runtime-event-outbox.ts`) and the session item flow
  * (`session-item-flow.ts`) call this store.
  */
-import type { ReadOnStart } from '@podium/harness/driver/host'
+import { itemFingerprint, type ReadOnStart } from '@podium/harness/driver/host'
 import { decodeCursor } from '@podium/harness/store'
 import type { TranscriptItem } from '@podium/model'
 import type { SqlStatement } from '@podium/runtime/sqlite'
@@ -22,13 +22,17 @@ export interface ItemPositionStore {
    * The item was put in the outbox, or a read-on placed the session at it: move the session's
    * position to it unless that would move it back. Joins the caller's transaction.
    */
-  advance(sessionId: string, item: Pick<TranscriptItem, 'id' | 'cursor' | 'ts'>): void
+  advance(
+    sessionId: string,
+    item: Pick<TranscriptItem, 'id' | 'cursor' | 'ts' | 'role' | 'text' | 'toolUseId'>,
+  ): void
 }
 
 interface Row {
   item_key: string | null
   item_cursor: string | null
   item_ts: string | null
+  item_fingerprint: string | null
 }
 
 /** The key the server's item store keys an item by (POD-9053): its id, else its cursor. */
@@ -65,17 +69,19 @@ export function openItemPositionStore(
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
   const select = statement(
-    'SELECT item_key, item_cursor, item_ts FROM item_positions WHERE session_id = ?',
+    'SELECT item_key, item_cursor, item_ts, item_fingerprint FROM item_positions WHERE session_id = ?',
   )
   const insertStart = statement(
     'INSERT INTO item_positions (session_id, item_key, item_cursor, item_ts, updated_at) ' +
       'VALUES (?, NULL, NULL, NULL, ?) ON CONFLICT (session_id) DO NOTHING',
   )
   const upsert = statement(
-    'INSERT INTO item_positions (session_id, item_key, item_cursor, item_ts, updated_at) ' +
-      'VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET ' +
+    'INSERT INTO item_positions ' +
+      '(session_id, item_key, item_cursor, item_ts, item_fingerprint, updated_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET ' +
       'item_key = excluded.item_key, item_cursor = excluded.item_cursor, ' +
-      'item_ts = excluded.item_ts, updated_at = excluded.updated_at',
+      'item_ts = excluded.item_ts, item_fingerprint = excluded.item_fingerprint, ' +
+      'updated_at = excluded.updated_at',
   )
   return {
     startFor(sessionId) {
@@ -86,6 +92,8 @@ export function openItemPositionStore(
         kind: 'after',
         key: row.item_key,
         ...(row.item_cursor !== null ? { cursor: row.item_cursor } : {}),
+        ...(row.item_fingerprint !== null ? { fingerprint: row.item_fingerprint } : {}),
+        ...(row.item_ts !== null ? { ts: row.item_ts } : {}),
       }
     },
     markStarted(sessionId) {
@@ -99,7 +107,7 @@ export function openItemPositionStore(
         if (row.item_key === key) return
         if (!isAfter({ cursor: row.item_cursor, ts: row.item_ts }, item)) return
       }
-      upsert.run(sessionId, key, item.cursor ?? null, item.ts ?? null, now())
+      upsert.run(sessionId, key, item.cursor ?? null, item.ts ?? null, itemFingerprint(item), now())
     },
   }
 }

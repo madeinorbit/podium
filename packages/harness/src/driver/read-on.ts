@@ -13,10 +13,19 @@
  * plainly whether it was found, and reads only what was written since (the turn-end reconcile
  * of the terminal driver reads back the same way, POD-7429).
  *
- * WHEN THE STORED ITEM IS NOT FOUND, nothing is guessed. If the source still holds items of the
- * file the stored item was in (the file was replaced), the read goes on from the next file of
- * the chain, when there is one. Otherwise the session continues from the end of its source and
- * the outcome says there is a gap, which the daemon logs with the session id.
+ * A SOURCE THAT NAMES AN ITEM DIFFERENTLY. Codex's rollout records no id for a message or a
+ * thought, so its history names them by cursor while the live stream named them by the
+ * app-server's id; and its live tool item carries the output that the rollout records apart,
+ * as `<callId>:out`. When the stored key is not in the source, the stored fingerprint finds the
+ * item ({@link itemFingerprint}): a tool by its call id, at the call's record; any other item by
+ * its role and text, at the match nearest the stored item's time and no further than
+ * {@link READ_ON_MATCH_WINDOW_MS} from it. A stored tool item that carried its result is not
+ * followed by that call's output record, whether found by key or by fingerprint.
+ *
+ * WHEN THE STORED ITEM IS NOT FOUND either way, nothing is guessed. If the source still holds
+ * items of the file the stored item was in (the file was replaced), the read goes on from the
+ * next file of the chain, when there is one. Otherwise the session continues from the end of its
+ * source and the outcome says there is a gap, which the daemon logs with the session id.
  *
  * LIVE ITEMS WAIT. While a read-on runs, the driver holds the live finished items it would emit
  * ({@link ReadOnGate}); they follow the read-on's items, without an item the read-on already
@@ -33,16 +42,26 @@ export type ReadOnStart =
   | { readonly kind: 'start' }
   /** A session adopted with no stored position: nothing before now. */
   | { readonly kind: 'end' }
-  /** The last finished item the daemon put in its outbox: its key, and its cursor when known. */
-  | { readonly kind: 'after'; readonly key: string; readonly cursor?: string }
+  /**
+   * The last finished item the daemon put in its outbox: its key, and its cursor, fingerprint
+   * and time when known.
+   */
+  | {
+      readonly kind: 'after'
+      readonly key: string
+      readonly cursor?: string
+      readonly fingerprint?: string
+      readonly ts?: string
+    }
 
 /** What a read-on did. `newest` is the source's newest item when the read saw it. */
 export type ReadOnOutcome =
   | {
       readonly kind: 'read'
-      /** `start`: the whole source; `item`: after the stored item; `next-file`: the stored
-       *  item's file no longer holds it, so from the next file of the chain. */
-      readonly from: 'start' | 'item' | 'next-file'
+      /** `start`: the whole source; `item`: after the stored item; `match`: after the item its
+       *  fingerprint found; `next-file`: the stored item's file no longer holds it, so from the
+       *  next file of the chain. */
+      readonly from: 'start' | 'item' | 'match' | 'next-file'
       readonly items: number
       /** From the start only: the source held more than {@link READ_ON_SCAN_LIMIT} items, and
        *  the oldest of them were not sent. */
@@ -72,12 +91,100 @@ export const READ_ON_PAGE = 256
  * found: the read-on never holds a whole long conversation in memory.
  */
 export const READ_ON_SCAN_LIMIT = 20_000
+/** How far from the stored item's time a fingerprint match of a message or thought may be. */
+export const READ_ON_MATCH_WINDOW_MS = 60_000
 /** Items emitted between two yields to the event loop. */
 const READ_ON_SLICE = 64
 
 /** The key the server's item store keys an item by: its id, else its cursor (POD-9053). */
 export function itemKey(item: Pick<TranscriptItem, 'id' | 'cursor'>): string {
   return item.id !== '' ? item.id : (item.cursor ?? '')
+}
+
+/**
+ * AN ITEM'S CONTENT FINGERPRINT, for a source that keys it differently from the live stream: a
+ * tool item by its call id, `done` when it carries the call's result (a codex live item carries
+ * the output the rollout records apart), `open` when not; any other item by its role and text.
+ */
+export function itemFingerprint(
+  item: Pick<TranscriptItem, 'role' | 'text' | 'toolUseId' | 'toolResult'>,
+): string {
+  if (item.toolUseId)
+    return `tool:${item.toolResult !== undefined ? 'done' : 'open'}:${item.toolUseId}`
+  return `${item.role}:${item.text.length}:${fnv1a(item.text)}`
+}
+
+/** The call a tool fingerprint names, and whether the stored item carried its result. */
+function toolOf(fingerprint: string | undefined): { callId: string; done: boolean } | undefined {
+  if (!fingerprint?.startsWith('tool:')) return undefined
+  // `tool:done:` and `tool:open:` are both ten characters.
+  return { callId: fingerprint.slice(10), done: fingerprint.startsWith('tool:done:') }
+}
+
+/**
+ * The items after the stored one that the read sends. A stored tool item that carried its result
+ * already sent the call's output, which a source may keep as a record of its own: that record is
+ * left out, and nothing else is (a parallel call's records may sit between the two).
+ */
+function after(read: readonly TranscriptItem[], at: number, start: ReadOnStart): TranscriptItem[] {
+  const tool = start.kind === 'after' ? toolOf(start.fingerprint) : undefined
+  const rest = read.slice(at + 1)
+  return tool?.done ? rest.filter((item) => item.toolUseId !== tool.callId) : rest
+}
+
+/** FNV-1a over UTF-16 units, 32 bits, as hex. */
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5
+  for (let at = 0; at < text.length; at++) {
+    hash ^= text.charCodeAt(at)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16)
+}
+
+/** Where the stored fingerprint finds the stored item in `read`, or -1. */
+function matchByFingerprint(
+  read: readonly TranscriptItem[],
+  start: Extract<ReadOnStart, { kind: 'after' }>,
+): number {
+  const { fingerprint } = start
+  if (!fingerprint) return -1
+  const tool = toolOf(fingerprint)
+  if (tool) {
+    // The call's own record, else any record of the call.
+    const call = read.findLastIndex(
+      (item) => item.toolUseId === tool.callId && item.toolResult === undefined,
+    )
+    return call >= 0 ? call : read.findLastIndex((item) => item.toolUseId === tool.callId)
+  }
+  const at = start.ts ? Date.parse(start.ts) : Number.NaN
+  if (!Number.isFinite(at)) return -1
+  let best = -1
+  let bestDistance = Number.POSITIVE_INFINITY
+  for (let index = read.length - 1; index >= 0; index--) {
+    const item = read[index]!
+    if (itemFingerprint(item) !== fingerprint || !item.ts) continue
+    const distance = Math.abs(Date.parse(item.ts) - at)
+    if (!(distance <= READ_ON_MATCH_WINDOW_MS) || distance >= bestDistance) continue
+    best = index
+    bestDistance = distance
+  }
+  return best
+}
+
+/**
+ * Whether paging further back can no longer change the answer: the page is older than the match
+ * window before the stored item's time. Never earlier: the stored key itself, an older record of
+ * the same tool call included, is still looked for up to there.
+ */
+function fingerprintSettled(
+  page: readonly TranscriptItem[],
+  start: Extract<ReadOnStart, { kind: 'after' }>,
+): boolean {
+  if (!start.fingerprint || page.length === 0) return false
+  const at = start.ts ? Date.parse(start.ts) : Number.NaN
+  const oldest = page[0]!.ts ? Date.parse(page[0]!.ts) : Number.NaN
+  return Number.isFinite(at) && Number.isFinite(oldest) && oldest < at - READ_ON_MATCH_WINDOW_MS
 }
 
 /**
@@ -202,6 +309,7 @@ async function readAndEmit(
   let from: RuntimeHistoryPage['head']
   let found = -1
   let exhausted = false
+  let settled = false
   for (;;) {
     const page = await input.history({
       direction: 'before',
@@ -226,6 +334,11 @@ async function readAndEmit(
         fileOf(page.items[0]!.cursor) !== storedFile
       )
         break
+      // Everything the fingerprint can match has been read.
+      if (fingerprintSettled(page.items, start)) {
+        settled = true
+        break
+      }
     }
     if (!page.hasMore || !page.head) {
       exhausted = true
@@ -237,13 +350,17 @@ async function readAndEmit(
   const newest = read.at(-1)
   const withNewest = newest ? { newest } : {}
   let pending: TranscriptItem[]
-  let fromWhere: 'start' | 'item' | 'next-file'
+  let fromWhere: 'start' | 'item' | 'match' | 'next-file'
+  const matched = start.kind === 'after' && found < 0 ? matchByFingerprint(read, start) : -1
   if (start.kind === 'start') {
     pending = read
     fromWhere = 'start'
   } else if (found >= 0) {
-    pending = read.slice(found + 1)
+    pending = after(read, found, start)
     fromWhere = 'item'
+  } else if (matched >= 0) {
+    pending = after(read, matched, start)
+    fromWhere = 'match'
   } else {
     const lastOfFile =
       storedFile === undefined
@@ -252,7 +369,7 @@ async function readAndEmit(
     if (lastOfFile < 0 || lastOfFile === read.length - 1) {
       return {
         kind: 'gap',
-        reason: exhausted || lastOfFile >= 0 ? 'not-found' : 'too-far',
+        reason: exhausted || settled || lastOfFile >= 0 ? 'not-found' : 'too-far',
         scanned: read.length,
         ...withNewest,
       }

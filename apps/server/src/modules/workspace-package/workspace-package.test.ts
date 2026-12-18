@@ -38,6 +38,7 @@ import {
   parseMessageRecordRowId,
   type WorkspaceId,
 } from '@podium/model'
+import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
@@ -406,8 +407,10 @@ describe('workspace package: a stored transcript-reset row (POD-9055)', () => {
     expect(result.finished).toBe(true)
     expectSameRows(exported.manifest, (await exportOf(target, ws, files)).manifest)
     const imported = await target.database.workspace(ws)
-    const ids = (list: readonly { t: string; item?: { item?: { id?: string } } }[]) =>
-      list.flatMap((event) => (event.t === 'item' ? [event.item?.item?.id] : []))
+    const ids = (list: readonly RuntimeEvent[]) =>
+      list.flatMap((event) =>
+        event.t === 'item' && event.item.kind === 'complete' ? [event.item.item.id] : [],
+      )
     expect(ids(await imported.events.listRuntimeEvents(asSessionId(subject)))).toEqual(['after'])
     expect(ids(await imported.events.listRuntimeTranscriptEvents(asSessionId(subject)))).toEqual([
       'after',

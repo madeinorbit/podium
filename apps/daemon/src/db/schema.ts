@@ -365,6 +365,12 @@ export const itemPositions = sqliteTable('item_positions', {
   itemCursor: text('item_cursor'),
   /** The item's own time (ISO), when it has one. */
   itemTs: text('item_ts'),
+  /**
+   * The item's content fingerprint (`itemFingerprint` in the harness's read-on): finds the item
+   * again in a source that names it differently from the live stream (POD-9055: codex's rollout
+   * records no id for a message or a thought).
+   */
+  itemFingerprint: text('item_fingerprint'),
   /** Milliseconds since the epoch of the last write of this row. */
   updatedAt: integer('updated_at').notNull(),
 })

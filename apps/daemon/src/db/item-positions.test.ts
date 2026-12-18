@@ -11,6 +11,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { itemFingerprint } from '@podium/harness/driver/host'
 import { encodeCursor } from '@podium/harness/store'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
@@ -92,6 +93,7 @@ describe('item positions (POD-9055)', () => {
       kind: 'after',
       key: 'a-10',
       cursor: item('a', 10).cursor,
+      fingerprint: itemFingerprint(item('a', 10)),
     })
     // A replayed item is history, not the live path.
     outbox.enqueue(itemEvent(item('a', 20), 'bootstrap'))
@@ -103,6 +105,28 @@ describe('item positions (POD-9055)', () => {
     closeTestReportStore(store)
     const reopened = openItemPositionStore(testReportStore(dir).db)
     expect(reopened.startFor(session)).toMatchObject({ kind: 'after', key: 'a-40' })
+  })
+
+  it('keeps the fingerprint and time of an item its source may name differently (codex)', () => {
+    const store = testReportStore(freshDir())
+    const positions = openItemPositionStore(store.db)
+    const ts = '2026-12-18T10:00:05.000Z'
+    // A live codex tool item: the app-server's id, no cursor, the output carried on the item.
+    const live = {
+      id: 'call_a',
+      role: 'tool',
+      text: '',
+      toolUseId: 'call_a',
+      toolResult: 'ok',
+      ts,
+    } as TranscriptItem
+    positions.advance(session, live)
+    expect(positions.startFor(session)).toEqual({
+      kind: 'after',
+      key: 'call_a',
+      fingerprint: 'tool:done:call_a',
+      ts,
+    })
   })
 
   it('never moves back', () => {
