@@ -270,19 +270,22 @@ function holdPointRect(point: HoldPoint, row: HTMLElement): DOMRect | undefined 
  * Holding the row's top lets the text at the top edge move when the row
  * reflows above it (a narrower pane, a late font); Chromium's anchoring keeps
  * a visible node instead. This is the first element visible below the top
- * edge, or inside a leaf block across that edge the character at it. The
- * previous point is kept while it is still in the row and in view, so the caret
- * hit test (costly on a long feed) runs only when the point changes.
+ * edge, or inside a leaf block across that edge the character at it. A previous
+ * character of that block still on the edge line is kept, so the caret hit test
+ * (costly on a long feed) runs only when the text at the edge changes; a point
+ * further down would let a rewrap between it and the edge move the text the
+ * reader sees.
  */
 function holdPointIn(row: HTMLElement, box: DOMRect, previous: HoldPoint | undefined): HoldPoint {
-  if (previous) {
-    const at = holdPointRect(previous, row)
-    if (at && at.top >= box.top && at.bottom <= box.bottom) return previous
-  }
+  const edge = box.top + 4
   const element = firstVisibleIn(row, box.top)
   const rect = element.getBoundingClientRect()
   if (rect.top >= box.top) return element
-  const caret = caretAt(row.ownerDocument, Math.min(rect.left + 8, box.right - 1), box.top + 4)
+  if (previous instanceof Range && element.contains(previous.startContainer)) {
+    const at = holdPointRect(previous, row)
+    if (at && at.top <= edge && at.bottom >= edge) return previous
+  }
+  const caret = caretAt(row.ownerDocument, Math.min(rect.left + 8, box.right - 1), edge)
   const node = caret?.startContainer
   if (!caret || !(node instanceof Text) || !row.contains(node)) return element
   const range = row.ownerDocument.createRange()
@@ -553,10 +556,12 @@ export function useDomTranscriptScroll(
       const block = retained.hasAttribute('data-block')
         ? retained
         : (retained.querySelector<HTMLElement>('[data-block]') ?? retained)
-      // Without browser anchoring the hold is the controller's: in a row that
-      // starts above the viewport it keeps a point inside the row still.
+      // In a row that starts above the viewport the hold keeps a point inside
+      // the row still, not the row's top. With browser anchoring the browser
+      // holds a node inside the row too; holding the row top would undo it
+      // when the row rewraps.
       const point =
-        !nativeAnchoring.current && rect.top < viewport.top
+        rect.top < viewport.top
           ? holdPointIn(
               retained,
               viewport,
@@ -579,6 +584,7 @@ export function useDomTranscriptScroll(
         anchorBlock: block.dataset.block,
         anchorOffset: readingAnchor.current.offset,
         anchorPoint: point ? (point instanceof Range ? 'text' : 'element') : 'row',
+        anchorPointOffset: readingAnchor.current.pointOffset,
         anchorPriority: priority,
         unappliedOffset,
       })
