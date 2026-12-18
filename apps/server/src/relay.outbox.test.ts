@@ -970,8 +970,8 @@ describe('framework idempotency (modules.mutations)', () => {
         'only-once',
       ])
 
-      expect(await send('send-2', shell)).toEqual({ ok: true })
-      expect(await send('send-2', shell)).toEqual({ ok: true })
+      expect(await send('send-2', shell)).toEqual({ ok: true, queued: true })
+      expect(await send('send-2', shell)).toEqual({ ok: true, queued: true })
       // One paste + one CR — nothing else went to the PTY.
       expect(decodedInputs(daemon)).toEqual(['\x1b[200~only-once\x1b[201~', '\r'])
     } finally {

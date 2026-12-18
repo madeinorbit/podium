@@ -479,7 +479,7 @@ describe('definitive issue refusals (POD-5429)', () => {
       }
       const spies = reads.map((name) => vi.spyOn(issues, name))
       const derive = vi.spyOn(registry.issues.reports, 'get')
-      const { status } = await request('update', { id: issue.id, patch: { worktreePath: '/repo' } })
+      const { status } = await request('update', { id: issue.id, patch: { parentId: issue.id } })
       counts.push({
         size,
         status,

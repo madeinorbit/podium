@@ -260,7 +260,7 @@ it('refuses wire-3 hosted first frames before auth when the URL has no version',
       reply: {
         type: 'peerHelloRejected',
         reason: 'unsupported-version',
-        support: { wire: 4, min: 4 },
+        support: { wire: DAEMON_WIRE_VERSION, min: DAEMON_WIRE_VERSION },
       },
     })
   }
@@ -472,7 +472,13 @@ describe('the daemon socket speaks the permanent envelope', () => {
       sendInput(input: import('@podium/protocol').DaemonPtyInputBatch): void
     }
     const payload = Uint8Array.of(0, 0xff, 0x1b, 0x0d)
-    transport.sendInput({ sessionId: asSessionId('s1'), inputOrigin: 'human', bytes: payload })
+    const input = { stream: 's1', seq: 1, clientId: 'browser-1' }
+    transport.sendInput({
+      sessionId: asSessionId('s1'),
+      inputOrigin: 'human',
+      input,
+      bytes: payload,
+    })
     expect(ws.binarySent).toHaveLength(1)
     const framed = ws.binarySent[0]
     expect(framed).toBeDefined()
@@ -481,6 +487,7 @@ describe('the daemon socket speaks the permanent envelope', () => {
     expect(decoded.metadata).toMatchObject({
       sessionId: 's1',
       inputOrigin: 'human',
+      input,
     })
     expect(decoded.payload).toEqual(payload)
     expect(ws.sent.filter((value) => value.includes('"type":"input"'))).toHaveLength(0)

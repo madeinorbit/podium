@@ -297,7 +297,7 @@ describe('appRouter', () => {
     await expect(
       call.sessions.transcriptRead({ sessionId, direction: 'before', limit: 100 }),
     ).resolves.toEqual({
-      items: [item],
+      items: [{ ...item, seq: 1, rev: 1 }],
       head: 's:1',
       tail: 's:1',
       hasMore: false,
