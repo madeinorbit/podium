@@ -54,6 +54,8 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
     reason:
       'the change log of the source feed; the import starts a new feed with an empty log, so every client app loads from the start',
   },
+  // The conversation items themselves (POD-9053): the source of truth, not a cache.
+  chat_items: ROWS,
   chatgpt_sign_in_attempts: ROWS,
   checkout_lost: ROWS,
   checkout_reach: ROWS,
