@@ -300,6 +300,11 @@ for (const viewport of ['desktop', 'phone']) {
         )
         expect(Math.abs((await rowOffset(page, before.key)) - before.offset)).toBeLessThanOrEqual(1)
       }
+      // With browser anchoring a sub-pixel residue waits for rest; at rest the
+      // row is back on its offset, to the nearest whole pixel of scroll.
+      await page.waitForTimeout(250)
+      await settled(page)
+      expect(Math.abs((await rowOffset(page, before.key)) - before.offset)).toBeLessThanOrEqual(0.5)
       expect((await snapshot(page)).following).toBe(false)
       await page.evaluate(() => window.__transcriptScrollFixture.jump())
       await page.evaluate(() => window.__transcriptScrollFixture.append())
