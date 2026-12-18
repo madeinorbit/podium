@@ -131,17 +131,34 @@ const readPositions = prepared((db, t) => {
     })
     .from(c)
     .where(inWorkspace(c, session))
-  const body = pg ? sql`CAST(${c.body} AS text)` : sql`${c.body}`
-  const key = pg ? sql`${field('k')} COLLATE "C"` : field('k')
+  if (pg) {
+    // One probe of `chat_items_key` a listed key. A join lets the planner hash the whole
+    // session while the table's statistics are stale (a new table, a growing session): one key
+    // read 3,000 rows and 352 buffers that way, against 4 buffers a key here (POD-9053).
+    const probe = sql`(SELECT ${c.itemKey}, ${c.seq}, ${c.rev}, ${c.body} FROM ${c}
+      WHERE ${inWorkspace(c, session, sql`${c.itemKey} = ${field('k')} COLLATE "C"`)}
+      LIMIT 1) AS s`
+    const stored = db
+      .select({
+        key: sql<string | null>`s.item_key`.as('item_key'),
+        seq: sql<number | null>`s.seq`.as('seq'),
+        rev: sql<number | null>`s.rev`.as('rev'),
+        same: sql<
+          number | null
+        >`CASE WHEN CAST(s.body AS text) = ${field('b')} THEN 1 ELSE 0 END`.as('same'),
+      })
+      .from(sql`${rows} CROSS JOIN LATERAL ${probe}`)
+    return head.unionAll(stored).prepare()
+  }
   const stored = db
     .select({
       key: sql<string | null>`${c.itemKey}`.as('item_key'),
       seq: sql<number | null>`${c.seq}`.as('seq'),
       rev: sql<number | null>`${c.rev}`.as('rev'),
-      same: sql<number | null>`CASE WHEN ${body} = ${field('b')} THEN 1 ELSE 0 END`.as('same'),
+      same: sql<number | null>`CASE WHEN ${c.body} = ${field('b')} THEN 1 ELSE 0 END`.as('same'),
     })
     .from(rows)
-    .innerJoin(c, sql`${c.itemKey} = ${key}`)
+    .innerJoin(c, sql`${c.itemKey} = ${field('k')}`)
     .where(inWorkspace(c, session))
   return head.unionAll(stored).prepare()
 })
