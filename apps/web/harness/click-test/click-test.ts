@@ -191,18 +191,61 @@ async function scroll(d: Driver, dy: number, durationMs: number, fling = false) 
     return
   }
   if (d.touch === 'scripted') {
-    // WebKit in Playwright has no touch input: scroll the feed in frame steps,
-    // marked as input for the sampler.
-    const steps = Math.max(1, Math.round(durationMs / 16))
-    for (let step = 0; step < steps; step += 1) {
-      await d.page.evaluate((by) => {
+    // WebKit in Playwright has no touch input. A finger, as the recording
+    // harness scripts it: touchstart, then each frame a touchmove and the
+    // scroll it drags, touchend and one scrollend. A bare scrollBy reads to the
+    // controller as a scroll without input, and it keeps the tail (POD-9025).
+    await d.page.evaluate(
+      async ({ dy, durationMs, selector }) => {
+        const scroller = document.querySelector<HTMLElement>(selector)
+        if (!scroller) return
+        const box = scroller.getBoundingClientRect()
+        const x = box.left + box.width / 2
+        let y = box.top + box.height / 2
+        const touch = (type: string) => {
+          const list =
+            type === 'touchend' ? [] : [{ identifier: 1, target: scroller, clientX: x, clientY: y }]
+          try {
+            const point = new Touch({ identifier: 1, target: scroller, clientX: x, clientY: y })
+            scroller.dispatchEvent(
+              new TouchEvent(type, {
+                bubbles: true,
+                cancelable: true,
+                touches: type === 'touchend' ? [] : [point],
+                changedTouches: [point],
+              }),
+            )
+          } catch {
+            const event = new Event(type, { bubbles: true, cancelable: true })
+            Object.defineProperty(event, 'touches', { value: list })
+            Object.defineProperty(event, 'changedTouches', { value: list })
+            scroller.dispatchEvent(event)
+          }
+        }
+        const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
+        const swallow = (event: Event) => event.stopImmediatePropagation()
+        window.addEventListener('scrollend', swallow, true)
         ;(window as any).__click.inputAt = performance.now()
-        document
-          .querySelector<HTMLElement>('[data-feed-scroller], [data-testid="transcript-scroller"]')
-          ?.scrollBy(0, by)
-      }, dy / steps)
-      await sleep(16)
-    }
+        touch('touchstart')
+        const started = performance.now()
+        let moved = 0
+        while (performance.now() - started < durationMs) {
+          await frame()
+          const target = (dy * Math.min(1, (performance.now() - started) / durationMs)) | 0
+          const step = target - moved
+          y -= step
+          ;(window as any).__click.inputAt = performance.now()
+          touch('touchmove')
+          scroller.scrollBy(0, step)
+          moved = target
+        }
+        touch('touchend')
+        await frame()
+        window.removeEventListener('scrollend', swallow, true)
+        scroller.dispatchEvent(new Event('scrollend'))
+      },
+      { dy, durationMs, selector: SCROLLER },
+    )
     return
   }
   await d.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
