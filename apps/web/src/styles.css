@@ -3656,6 +3656,7 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
   --chat-mail-bg: color-mix(in srgb, var(--live) 5%, transparent);
 }
 
+/* Transcript layout rules: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md). */
 /* THE BEAT, RESET TO THE DELIVERED DESIGN (POD-993 round 2). 11px each side,
    then 13, were both tuned against a feed where every row carried the same
    padding and the only structural signal was how much of it there was. The
