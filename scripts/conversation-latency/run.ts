@@ -29,6 +29,7 @@
  * Never run it on the operator's host: on an agent VM, through remote-lane.
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -404,8 +405,22 @@ async function countRows(
 const pgDatabaseOf = (key: string) =>
   `lb_${key.replace(/[^a-z0-9]/gi, '_').toLowerCase()}`.slice(0, 60)
 
+/**
+ * What a template depends on: every tracked file but this measuring script's own folder (the
+ * server, the clients' data code, the seed). A fix to the measuring keeps the seeded template.
+ */
+function templateSource(): string {
+  const tree = run('git', ['ls-tree', '-r', 'HEAD']).split('\n')
+  const kept = tree.filter(
+    (line) =>
+      !line.endsWith('\tscripts/conversation-latency') &&
+      !line.includes('\tscripts/conversation-latency/'),
+  )
+  return createHash('sha256').update(kept.join('\n')).digest('hex')
+}
+
 async function template(root: string, engine: Engine, chats: string): Promise<Template> {
-  const sha = headSha()
+  const sha = templateSource()
   const key = `${sha.slice(0, 12)}-${engine}-${chats.replace(/[^0-9x,]/g, '').replace(/,/g, '_')}`
   const dir = join(root, 'templates', key)
   const database = engine === 'pg' ? pgDatabaseOf(key) : undefined
