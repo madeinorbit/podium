@@ -907,19 +907,24 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               className="transcript-pager"
               aria-live="polite"
             >
-              {loadingOlder ? (
-                <>
-                  <ArrowUp size={11} aria-hidden="true" />
-                  <strong>Earlier transcript</strong>
-                  <span>loading…</span>
-                </>
-              ) : (
-                <>
-                  <ArrowUp size={11} aria-hidden="true" />
-                  <strong>Earlier transcript</strong>
-                  <span>loads automatically · click to retry</span>
-                </>
-              )}
+              <ArrowUp size={11} aria-hidden="true" />
+              <strong>Earlier transcript</strong>
+              {/* Both states occupy one box, so the pager keeps its height
+                when a page starts or ends loading. On a phone the idle line
+                wraps and the loading one does not; the change moved a reader
+                held at the top (POD-9018). */}
+              <span style={{ display: 'inline-grid' }}>
+                <span
+                  style={{ gridArea: '1 / 1', visibility: loadingOlder ? 'visible' : 'hidden' }}
+                >
+                  loading…
+                </span>
+                <span
+                  style={{ gridArea: '1 / 1', visibility: loadingOlder ? 'hidden' : 'visible' }}
+                >
+                  loads automatically · click to retry
+                </span>
+              </span>
             </button>
           )}
           {feedRows.map(({ row, index }, pos) => (
