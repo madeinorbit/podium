@@ -258,6 +258,9 @@ function instanceEnv(
     PODIUM_INSTANCE: spec.id,
     PODIUM_UPDATE_FEED_POLLING: 'off',
     PODIUM_STATE_DIR: spec.stateDir,
+    // Its own vault key, as a separate machine has: a server move deletes the source's key
+    // when it commits, which must not take the target's with it.
+    PODIUM_VAULT_KEY_FILE: `${spec.stateDir}.vault.key`,
     PODIUM_AGENT_HOME: spec.agentHome,
     PODIUM_WEB_DIR: spec.webDir,
     PODIUM_PORT: String(spec.port),
