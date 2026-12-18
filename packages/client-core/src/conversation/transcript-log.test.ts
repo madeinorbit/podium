@@ -416,11 +416,12 @@ describe('transcript lifecycle boundaries', () => {
   it('reads immediately and follows before graph work even when storage stalls', async () => {
     const io = source()
     const disk = deferred<{ items: TranscriptItem[]; savedAt: number }>()
+    const cache = fakeTranscriptCache()
     const followsAtChange: number[][] = []
     const controller = createTranscriptLog({
       sessionId: asSessionId('s1'),
       source: io.port,
-      cache: { ...fakeTranscriptCache(), load: () => disk.promise },
+      cache: { ...cache, load: () => disk.promise },
       onChange: () => followsAtChange.push([...io.follows]),
     })
     const starting = controller.start()
@@ -430,9 +431,11 @@ describe('transcript lifecycle boundaries', () => {
     await starting
     expect(controller.storedSettled).toBe(false)
     expect(followsAtChange).toEqual([[7]])
+    expect(cache.writes).toHaveLength(0)
     disk.resolve({ items: [stored('old', 1)], savedAt: 42 })
     await storedReadSettled()
     expect(controller.items).toEqual([fresh])
+    expect(cache.lastWindow()).toEqual([fresh])
     controller.dispose()
   })
 

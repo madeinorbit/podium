@@ -102,6 +102,7 @@ export class TranscriptLog {
    *  it lands if nothing newer is held, and the offline fallback after that. */
   private storedRead: Promise<void> | undefined
   private stored: TranscriptCacheEntry | undefined
+  private pendingStoredWrite: TranscriptCacheWriteOptions | undefined
   private releaseStored: (() => void) | undefined
   private readonly itemPositions = new Map<string, number>()
   private readonly userItems = new LatestTranscriptId((id) => this.position(id) ?? -1)
@@ -159,6 +160,11 @@ export class TranscriptLog {
 
   @action private markStoredSettled(): void {
     this.storedSettled = true
+    if (this.pendingStoredWrite) {
+      const options = this.pendingStoredWrite
+      this.pendingStoredWrite = undefined
+      this.writeCache(options)
+    }
   }
 
   @action private seedFromStore(entry: TranscriptCacheEntry | undefined): void {
@@ -444,6 +450,12 @@ export class TranscriptLog {
     try {
       // The device first; the server only past the oldest stored message.
       if (cache && oldest !== undefined) {
+        // loadBefore flushes pending writes and needs the stored anchor's sequence.
+        if (!this.storedSettled) {
+          await this.awaitStored()
+          if (this.disposed || generation !== this.generation || epoch !== this.windowEpoch)
+            return false
+        }
         const stored = await cache
           .loadBefore(this.options.sessionId, oldest, this.pageLimit)
           .catch(() => undefined)
@@ -517,6 +529,7 @@ export class TranscriptLog {
     if (this.disposed) return
     this.stop()
     this.disposed = true
+    if (this.pendingStoredWrite) this.markStoredSettled()
     this.releaseStored?.()
     this.releaseStored = undefined
   }
@@ -704,6 +717,13 @@ export class TranscriptLog {
 
   /** Hand the device store the window. It is read lazily, when the coalesced write lands. */
   private writeCache(options?: TranscriptCacheWriteOptions): void {
+    // A fast server can win before the cache knows any stored sequence numbers.
+    // Diffing against an empty mirror would clear even overlapping older history.
+    // Defer only persistence until the initial read settles or its stall timer fires.
+    if (!this.storedSettled) {
+      if (!this.pendingStoredWrite?.replace) this.pendingStoredWrite = options ?? {}
+      return
+    }
     this.options.cache?.write(this.sessionId, () => this.items, options)
   }
 
