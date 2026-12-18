@@ -73,10 +73,14 @@ try {
     await account.locator('input[name="email"]').fill(need('RIG_OWNER_EMAIL'))
     await account.locator('input[name="password"]').fill(need('RIG_OWNER_PASSWORD'))
     await account.getByRole('button', { name: 'Sign in' }).click()
-    // The section is on the organization's page: Workspaces → Organizations → its name.
-    await account.getByRole('heading', { name: 'Organizations' }).waitFor({ timeout: 60_000 })
-    await screenshot(account, 'hosted-workspaces')
-    await account.locator('ul.link-list a[href^="/org/"]').first().click()
+    // The section is on the organization's page. A new account lands on "Name your workspace",
+    // which links to it; an account with workspaces reaches it by Organizations → its name.
+    const first = account.getByRole('link', { name: 'Get an import grant' })
+    const list = account.getByRole('heading', { name: 'Organizations' })
+    await first.or(list).first().waitFor({ timeout: 60_000 })
+    await screenshot(account, 'hosted-landing')
+    if (await first.isVisible()) await first.click()
+    else await account.locator('ul.link-list a[href^="/org/"]').first().click()
     await account
       .getByRole('heading', { name: 'Move a self-hosted workspace here' })
       .waitFor({ timeout: 60_000 })
@@ -186,7 +190,8 @@ try {
   if (outcome === 'timeout') process.exitCode = 1
 } catch (error) {
   // What each open screen showed when the driver gave up.
-  for (const [index, open] of context.pages().entries()) await screenshot(open, `failed-page-${index}`)
+  for (const [index, open] of context.pages().entries())
+    await screenshot(open, `failed-page-${index}`)
   event('driver failed', { error: String((error as Error)?.message ?? error).slice(0, 600) })
   process.exitCode = 1
 } finally {
