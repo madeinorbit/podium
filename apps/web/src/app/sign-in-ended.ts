@@ -9,6 +9,7 @@
  *
  * Browser, desktop and phone web app all run this one function.
  */
+import type { HostedMove } from '@podium/client-core/accounts'
 import { type SignInWatchHub, watchSignIn } from '@podium/client-core/live-connection'
 import { type ClientPrincipal, principalKey } from '@podium/client-core/principal'
 import { expireSignedInRuntime } from '@/lib/account-context'
@@ -17,12 +18,13 @@ import { webWorkspace } from '@/lib/workspace-request'
 
 export function startSignInEndedWatch(
   hub: SignInWatchHub,
-  args: { httpOrigin: string; principal: ClientPrincipal },
+  args: { httpOrigin: string; principal: ClientPrincipal; onMoved?: (move: HostedMove) => void },
 ): () => void {
   const account = principalKey(args.principal)
   return watchSignIn(hub, {
     check: () => webAuth.checkLiveAuth(args.httpOrigin, null),
     memberId: args.principal.userId,
+    onMoved: args.onMoved,
     onWorkspaceClosed: webWorkspace.closed,
     onSignedOut: (reason) => expireSignedInRuntime(account, reason),
   })

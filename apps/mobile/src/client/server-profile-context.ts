@@ -40,6 +40,7 @@ export interface ServerProfileContextValue {
    * same credential, under the new address. Native only; throws when the move
    * is refused (another installation is saved there).
    */
+  offerHostedMove?(move: import('./hosted-move').PhoneMove): void
   moveServer?(origin: string): Promise<void>
   /** Remember the installation this profile just authenticated to (POD-5921). */
   saveServerIdentity?(identity: {

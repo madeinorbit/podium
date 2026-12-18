@@ -54,7 +54,7 @@ import {
   watchSignIn,
 } from '@podium/client-core/live-connection'
 import { asClientPrincipal } from '@podium/client-core/principal'
-import { StoreProvider } from '@podium/client-core/react'
+import { StoreProvider, useMoveText } from '@podium/client-core/react'
 import {
   createAsyncStorageReplicaStorage,
   parseReplicaNamespaceKey,
@@ -89,6 +89,8 @@ import { createLogger } from '@podium/logger'
 import { asUserId, type SessionId } from '@podium/model'
 import { CONNECT_DEFAULT_BASE_URL } from '@podium/protocol/server-locate'
 import type { MemorySignals } from '@podium/sync/replica'
+import { PhoneMoveText } from './HostedMoveNotice'
+import { useOptionalServerProfile as useMoveProfile } from './server-profile-context'
 
 export { BOOT_STALL_MS, STORE_REFRESH_NOTICE } from '@podium/client-core/replica-assembly'
 
@@ -445,6 +447,14 @@ function DemoProvider({ children }: { children: ReactNode }) {
       <MobileShellSurface value={{ ...DEMO_SHELL, error }}>
         <MobileSyncBoundary store={syncProgress}>{children}</MobileSyncBoundary>
       </MobileShellSurface>
+      {bearer && boundBoundary && boundMember && config.workspaceId === boundBoundary && (
+        <PhoneMoveText
+          key={openedReplica.principal}
+          origin={config.httpOrigin}
+          workspaceId={boundBoundary}
+          memberId={boundMember}
+        />
+      )}
     </StoreProvider>
   )
 }
@@ -533,7 +543,27 @@ function MobileHubAttach({
 }): null {
   const { serverTransfer, hosted } = useServerCapabilities()
   const hub = useSocketHub()
-  useEffect(() => (signIn ? watchSignIn(hub, signIn) : undefined), [hub, signIn])
+  const capture = useMoveText()
+  const profile = useMoveProfile()
+  useEffect(
+    () =>
+      signIn
+        ? watchSignIn(hub, {
+            ...signIn,
+            ...(profile?.offerHostedMove && profile.profile.memberId && bearer && !hosted
+              ? {
+                  onMoved: (notice) =>
+                    profile.offerHostedMove?.({
+                      profileId: profile.profile.id,
+                      notice,
+                      text: capture(notice.workspaceId),
+                    }),
+                }
+              : {}),
+          })
+        : undefined,
+    [hub, signIn, profile, capture, bearer, hosted],
+  )
   useEffect(() => {
     if (!serverTransfer || !follow) return
     return followHub(hub, follow, {

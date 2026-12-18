@@ -13,6 +13,7 @@ import {
   ReplicaGateError,
 } from '../replica-assembly/failure'
 import { type WorkspaceSelector, workspaceRequestInit } from '../transport'
+import { type HostedMove, readHostedMove } from './hosted-move'
 import type { ServerProfile } from './server-profiles'
 import type { AccountCredentials } from './storage'
 
@@ -96,7 +97,7 @@ export type AccountDecision =
 export type LiveAuthCheck =
   | { kind: 'valid'; status: AuthStatus }
   | { kind: 'expired'; status: AuthStatus }
-  | { kind: 'unreachable'; cause: unknown }
+  | { kind: 'unreachable'; cause: unknown; move?: HostedMove }
 
 export type LoginResult =
   | { ok: true; bearer: string | null; principal?: string }
@@ -344,6 +345,7 @@ export function createAuthClient(options: {
     bearer: string | null = null,
     workspaceId?: string,
     includeOptions = true,
+    moved?: (notice: HostedMove) => void,
   ): Promise<unknown> {
     let response: Response
     try {
@@ -356,6 +358,7 @@ export function createAuthClient(options: {
           '/auth/status',
           origin.startsWith('https://') ? bearer : null,
           workspaceId ? { workspaceId } : undefined,
+          { redirect: 'error', cache: 'no-store' },
         ),
       )
     } catch (cause) {
@@ -367,6 +370,10 @@ export function createAuthClient(options: {
     }
     if (!response.ok) {
       const body = await readAuthRefusal(response)
+      if (moved && response.status === 410) {
+        const notice = readHostedMove(origin, response, body)
+        if (notice) moved(notice)
+      }
       if (response.status === 404 && body?.error === 'workspace_not_found') {
         // A live 404 must first be confirmed against the hosted account list.
         // It must not enter ordinary sign-in expiry, which erases immediately.
@@ -433,13 +440,18 @@ export function createAuthClient(options: {
     bearer: string | null,
     workspaceId?: string,
   ): Promise<LiveAuthCheck> {
+    let move: HostedMove | undefined
     try {
-      const status = parseAuthStatus(await fetchStatusBody(origin, bearer, workspaceId, false))
+      const status = parseAuthStatus(
+        await fetchStatusBody(origin, bearer, workspaceId, false, (notice) => {
+          move = notice
+        }),
+      )
       return status.needsAuth && !status.authed
         ? { kind: 'expired', status }
         : { kind: 'valid', status }
     } catch (cause) {
-      return { kind: 'unreachable', cause }
+      return { kind: 'unreachable', cause, ...(move ? { move } : {}) }
     }
   }
 

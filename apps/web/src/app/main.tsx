@@ -23,6 +23,7 @@ import '@/index.css'
 import '@/styles.css'
 import { CurrentInterface } from './CurrentInterface'
 import { DaemonPairingBanner } from './DaemonPairingBanner'
+import { receiveBrowserMove } from './hosted-move'
 import { redirectPhoneToMobileApp } from './mobile-entry-redirect'
 import { installVitePreloadErrorRecovery } from './preload-error-recovery'
 import { ThemeProvider } from './theme'
@@ -168,6 +169,7 @@ restoreReloadRoute()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Podium web root was not found')
+receiveBrowserMove()
 const welcome = desktopWelcome()
 const params = new URLSearchParams(window.location.search)
 const showMotionDemo = params.get('e2e') === '1' && params.get('motion-demo') === '1'

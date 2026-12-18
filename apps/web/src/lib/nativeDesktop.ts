@@ -1,3 +1,4 @@
+import type { HostedMove, MoveText } from '@podium/client-core/accounts'
 import type { MachineId } from '@podium/model'
 import { classifyPodiumLink } from './podium-link'
 export type NativeDesktopPlatform = 'macos' | 'windows' | 'linux'
@@ -116,6 +117,10 @@ export interface NativeDesktopBridge {
    * persists it, carries the session cookie, grants the bridge there and navigates the window
    * (to the claim page when a transfer brought one). Refused in local modes.
    */
+  confirmCloudMove?: (notice: HostedMove, text: MoveText) => Promise<boolean>
+  finishCloudMove?: () => Promise<void>
+  readCloudMoveText?: () => Promise<unknown>
+  clearCloudMoveText?: () => Promise<void>
   moveServer?: (origin: string, transferId?: string, claimToken?: string) => Promise<void>
 }
 

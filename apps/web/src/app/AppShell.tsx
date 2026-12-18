@@ -1,7 +1,7 @@
 import { cookieCredentials, watchAccountSwitch } from '@podium/client-core/accounts'
 import { createSocketLogin, observeLiveConnection } from '@podium/client-core/live-connection'
 import type { ClientPrincipal } from '@podium/client-core/principal'
-import { useSocketHub } from '@podium/client-core/react'
+import { useMoveText, useSocketHub } from '@podium/client-core/react'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { parseReplicaNamespaceKey, replicaNamespaceKey } from '@podium/client-core/replica'
 import { observer } from '@podium/client-graph/react'
@@ -48,7 +48,7 @@ import {
   ResizableAside,
   ResizableColumn,
 } from '@/features/worklist/sidebar-common'
-import { expireSignedInRuntime } from '@/lib/account-context'
+import { expireSignedInRuntime, useAccount } from '@/lib/account-context'
 import { webAccounts } from '@/lib/accounts'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { ConfirmProvider } from '@/lib/hooks/use-confirm'
@@ -72,6 +72,7 @@ import { DesktopMenuHost } from './DesktopMenuHost'
 import { DensityProvider } from './density'
 import { ErrorBoundary } from './ErrorBoundary'
 import { FLIGHT_DECK_SIZING, readFlightDeckWidth } from './flight-deck-display'
+import { HostedMoveNotice, SavedMoveText, type WebMove } from './hosted-move'
 import { LoadingScreen } from './LoadingScreen'
 import { OperatorFocusProvider } from './operator-focus'
 import { ReplicaFailureShell } from './ReplicaFailureShell'
@@ -249,21 +250,37 @@ function KernelWireSkewObserver({ httpOrigin }: { httpOrigin: string }): null {
 
 /** Ends the runtime when the server says this device's sign-in is gone (POD-6910). */
 function SignInEndedObserver({
+  onMove,
   httpOrigin,
   principal,
 }: {
   httpOrigin: string
   principal: ClientPrincipal
+  onMove: (move: WebMove) => void
 }): null {
+  const account = useAccount()
+  const capture = useMoveText()
   const hub = useSocketHub()
   const { userId, syncBoundaryId } = principal
   useEffect(
     () =>
       startSignInEndedWatch(hub, {
         httpOrigin,
+        onMoved:
+          account && syncBoundaryId && httpOrigin === window.location.origin
+            ? (notice) =>
+                onMove({
+                  notice,
+                  text: capture(notice.workspaceId),
+                  erase: () =>
+                    webAccounts(httpOrigin).removePrincipal(
+                      replicaNamespaceKey({ memberId: userId, syncBoundaryId }),
+                    ),
+                })
+            : undefined,
         principal: syncBoundaryId === undefined ? { userId } : { userId, syncBoundaryId },
       }),
-    [hub, httpOrigin, userId, syncBoundaryId],
+    [hub, httpOrigin, userId, syncBoundaryId, account, capture, onMove],
   )
   return null
 }
@@ -339,6 +356,7 @@ export function AppShell({
       bearer: () => null,
     }),
   )
+  const [move, setMove] = useState<WebMove>()
   const [appError, setAppError] = useState<string | null>(null)
   // Keep the current value above AppShell's own error/provider branches. The
   // parent owns the same handoff above LoginGate for a whole-shell replacement.
@@ -399,6 +417,7 @@ export function AppShell({
     if (migrationNotice !== undefined) toast(migrationNotice)
   }, [migrationNotice])
 
+  if (move) return <HostedMoveNotice move={move} />
   // The store must not mount until its private replica is open. The engine reads
   // rows synchronously at construction, so there is no usable fallback assembly.
   let shell: JSX.Element
@@ -458,7 +477,12 @@ export function AppShell({
               >
                 <KernelWireSkewObserver httpOrigin={config.httpOrigin} />
                 <ServerFollowObserver />
-                <SignInEndedObserver httpOrigin={config.httpOrigin} principal={kernel.principal} />
+                <SignInEndedObserver
+                  onMove={setMove}
+                  httpOrigin={config.httpOrigin}
+                  principal={kernel.principal}
+                />
+                {auth.kind === 'principal' && <SavedMoveText principal={kernel.principal} />}
                 <UpdateEffectsObserver />
                 <ReplicaReadyPodiumLinkHost
                   syncProgress={kernel.assembly.progress}

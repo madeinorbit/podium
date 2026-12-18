@@ -1,3 +1,5 @@
+import { useCallback } from 'react'
+import { keepMoveText } from '../accounts/hosted-move'
 import type { PodiumClientApi } from '../api'
 import type { Commands } from '../commands'
 import type { ChatCommands } from '../conversation/sends'
@@ -32,4 +34,19 @@ export function useReplica(): import('../replica').Replica {
 
 export function useDrafts(): import('../conversation/draft-store').DraftStore {
   return useClientRuntime().drafts
+}
+
+/** Snapshot even the last keystroke, before the move unmounts the runtime. */
+export function useMoveText() {
+  const runtime = useClientRuntime()
+  return useCallback(
+    (workspaceId: string) =>
+      keepMoveText(
+        runtime.principal.userId,
+        workspaceId,
+        runtime.drafts.values.values(),
+        runtime.services.outbox.queue.pending(),
+      ),
+    [runtime],
+  )
 }

@@ -27,6 +27,7 @@
  */
 import { SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
 import type { LiveAuthCheck } from '../accounts/auth'
+import type { HostedMove } from '../accounts/hosted-move'
 import type { HubEvents, SocketCloseCause } from '../socket-transport/socket-hub'
 import { workspaceCloseOf } from './workspace-close'
 
@@ -54,6 +55,7 @@ export interface SignInWatchOptions {
   memberId?: string
   /** Fired at most once, when the server said this device's sign-in is gone. */
   onSignedOut(reason: SignedOutReason): void
+  onMoved?(notice: HostedMove): void
   onWorkspaceClosed?(kind: 'suspended' | 'deleted'): void
   /** A status request that has not answered by then counts as no answer. Default 10 s. */
   timeoutMs?: number
@@ -134,6 +136,17 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
     void ask().then((result) => {
       checking = false
       if (stopped) return
+      if (
+        asked === epoch &&
+        result.kind === 'unreachable' &&
+        result.move &&
+        options.memberId &&
+        options.onMoved
+      ) {
+        stop()
+        options.onMoved(result.move)
+        return
+      }
       const reason =
         asked === epoch ? signedOutReasonOf(result, options.memberId, closeHint) : undefined
       if (reason !== undefined) {

@@ -53,13 +53,16 @@ import { mobileAccountCredentials } from './account-credentials'
 import { mobileAccountEraser } from './account-data'
 import { nativeMissionHref } from './app-link-intent'
 import { clearInitialAppUrl, readInitialAppUrl, subscribeAppUrls } from './app-links'
-import { fetchAuthStatus, logout } from './auth'
+import { checkLiveAuth, fetchAuthStatus, logout } from './auth'
 import { mobileBrowserAccounts } from './browser-accounts'
 import {
   CredentialWriteQueue,
   replaceCredentialForOwner,
   StaleCredentialOwnerError,
 } from './credential-ownership'
+import { HostedMoveNotice } from './HostedMoveNotice'
+import { hostedBuild } from './hosted-build'
+import { type PhoneMove, savedPhoneMove, switchPhoneToCloud } from './hosted-move'
 import {
   type HostedReturn,
   type HostedSession,
@@ -284,6 +287,8 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   // forever on any cold start that raced a render (found 2026-08-27).
   const credentialWrites = useMemo(() => new CredentialWriteQueue(), [])
   const profileWrites = useMemo(() => new CredentialWriteQueue(), [])
+  const [cloudMove, setCloudMove] = useState<PhoneMove>()
+  const [switched, setSwitched] = useState(false)
   const consumedInitialPairing = initialWebPairing
   const initialWeb = Platform.OS === 'web' ? webProfile() : null
   const [profileState, setProfileState] = useState<ServerProfileState>(() =>
@@ -637,6 +642,36 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         let result = await preflightSavedProfile(active)
         if (!alive || setupOwnsStartup.current) return
         if (generation !== startupLinkGeneration.current) continue
+        if (
+          !result.ok &&
+          !intent &&
+          active.mode === 'protected' &&
+          !active.signedOut &&
+          active.memberId &&
+          active.syncBoundaryId &&
+          active.instanceId &&
+          !active.workspaceId &&
+          ['not-podium', 'unreachable'].includes(result.kind)
+        ) {
+          // Do not release the stored bearer to a server that failed preflight.
+          const check = await checkLiveAuth(active.httpOrigin, null)
+          if (!alive || setupOwnsStartup.current) return
+          if (generation !== startupLinkGeneration.current) continue
+          if (
+            check.kind === 'unreachable' &&
+            check.move &&
+            (await getProfileCredential(active.id))
+          ) {
+            const move = await savedPhoneMove(active, check.move)
+            if (!alive || setupOwnsStartup.current) return
+            if (generation !== startupLinkGeneration.current) continue
+            setProfileState(startupState)
+            setCredentialReleased(false)
+            setCloudMove(move)
+            setReady(true)
+            return
+          }
+        }
         if (!result.ok && result.kind === 'unreachable' && intent === null) {
           const found = await locateMovedServer(active).catch(() => undefined)
           if (!alive || setupOwnsStartup.current) return
@@ -961,6 +996,8 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       setActiveServerRuntime(undefined, null)
       configureNativeWebSocketCredential(null, null)
       setBearer(null)
+      setCloudMove(undefined)
+      setSwitched(false)
       setProfileState(committedState)
       setBearer(token)
       setActivation('verified')
@@ -1097,6 +1134,22 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       bearer,
       activation,
       runtimeKey: `${profile.id}:${revision}`,
+      offerHostedMove: (move) => {
+        if (
+          Platform.OS === 'web' ||
+          config.override ||
+          !bearer ||
+          profile.signedOut ||
+          profile.mode !== 'protected' ||
+          profile.httpOrigin !== move.notice.source ||
+          profile.id !== move.profileId ||
+          profile.memberId !== move.text.memberId ||
+          switchOperation.current !== credentialOwnerOperation ||
+          switchInFlight.current
+        )
+          return
+        setCloudMove(move)
+      },
       isEphemeralOverride: config.override,
       beginAddServer: () => {
         setIncoming(null)
@@ -1539,6 +1592,43 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     )
   }
   if (!ready && !setupOpen) return null
+  if (cloudMove && !setupOpen) {
+    const { notice } = cloudMove
+    return (
+      <LaunchReadyView screen="server-unavailable">
+        <HostedMoveNotice
+          notice={notice}
+          switched={switched}
+          onConfirm={async () => {
+            const operation = ++switchOperation.current
+            if (!switched) {
+              clearUntrustedNativeCredentials()
+              setCredentialReleased(false)
+              const next = await profileWrites.run(() =>
+                switchPhoneToCloud(cloudMove, {
+                  profiles: mobileServerProfiles,
+                  credentials: {
+                    ...mobileAccountCredentials,
+                    remove: (id) => credentialWrites.run(() => deleteProfileCredential(id)),
+                  },
+                  erasePrincipal: mobileAccountEraser.erase,
+                  newId: createProfileId,
+                }),
+              )
+              if (operation !== switchOperation.current) return
+              setProfileState(next)
+              setSwitched(true)
+            }
+            const signIn =
+              notice.movedTo === hostedBuild.hostedOrigins.api
+                ? hostedBuild.hostedOrigins.signIn
+                : notice.movedTo + '/account/sign-in'
+            await hostedSignIn.begin(notice.movedTo, signIn, notice.workspaceId)
+          }}
+        />
+      </LaunchReadyView>
+    )
+  }
   if (activationFailure && !setupOpen) {
     return (
       <LaunchReadyView screen="server-unavailable">

@@ -16,7 +16,7 @@ describe('moved notice', () => {
     )
     expect(answer.status).toBe(410)
     expect(await answer.text()).toContain(
-      `This workspace moved to <a href="${MOVED_TO}">${MOVED_TO}</a>`,
+      `This workspace moved to Podium Cloud</h1><a href="${MOVED_TO}">${MOVED_TO}</a>`,
     )
   })
 
