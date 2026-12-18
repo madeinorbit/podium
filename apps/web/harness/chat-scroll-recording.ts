@@ -709,7 +709,13 @@ function selfCheckOutcome(timeline: Timeline) {
   const sum = (from: number, to: number) =>
     round(
       derived
-        .filter((frame) => frame.t > from && frame.t <= to && frame.unexplained !== null)
+        .filter(
+          (frame) =>
+            frame.t > from &&
+            frame.t <= to &&
+            frame.unexplained !== null &&
+            !INTENDED_PHASES.has(frame.phase),
+        )
         .reduce((total, frame) => total + Math.abs(frame.unexplained!), 0),
     )
   const scrolled = round(

@@ -113,6 +113,8 @@ numbers show layout and controller behaviour, not WebKit's own scrolling or mome
 | keys | keys | composer blurred, click in the feed's left padding, PageUp ×4, PageDown ×4 (reading), then Home and End (jumps) | — |
 | read-while-streaming(-composer) | read-while-streaming | tail streaming, scroll up 900 px, read for 6 s; composer blurred / focused | — |
 | send-while-up / newest-while-up | send-while-up | composer focused with text, tail streaming, 1200 px up, then Enter / click "Jump to bottom"; reports time to tail and whether it held | — |
+| up-paging-log150 | up-paging | up-paging-normal against a log that answers in 150 ms (POD-9018 acceptance) | — |
+| return-to-tail | return-to-tail | up-paging-fast for 4 pages, then "Jump to bottom": time to the tail, frames over 50 ms on the way (POD-9018) | — |
 | turn-finish | turn-finish | at the tail, follow on, no reader input: two live turns stream through turn-preview frames (prompt, narration, 6 tool calls that fold, the answer, the duration note). Each item lands on the transcript under its preview identity, and the preview retires it 150 ms later, as the server's retirement follows the item | — |
 | hide-show | hide-show | reader mid-history; pane `display:none` + `active=false` for 700 ms, then shown | — |
 | width-change | width-change | pane narrowed by 120 px for 1.5 s, then restored | — |
@@ -154,7 +156,28 @@ Per frame *i*, against frame *i−1*:
   observables cannot separate from input. Today's feed sets `overflow-anchor: none`, so that
   part is 0. A timeline records `anchoring: true` when the feed's computed `overflow-anchor`
   is not `none`; its input-frame numbers are then an upper bound.
-- **self-check** (acceptance): plain scroll must read 0 px, each 37 px injection 37 px.
+- **browser holds** (POD-9023, POD-9025): with `overflow-anchor` not `none` (sampled per frame from
+  the scroller's inline style, which the controller switches with follow), `B` can contain the
+  browser's anchoring adjustment. Only the browser's anchor row can be held: the controller's
+  `[data-reading-anchor]` row, else the row across the viewport's top edge (as an engine picks
+  in a plain scroller). In an input frame where that row moved in the document by `s`, the
+  frame counts as held (`u = dy + B − s`) only if `B − s` fits the reader's input budget
+  (wheel deltas, finger travel; any distance in a page key's direction). A shift between the
+  anchor row and the reader row, or any shift with anchoring off, is never taken as held.
+  Remaining limit: with anchoring on, a key scroll and a shift above the anchor row that the
+  browser did not hold (a suppressed adjustment) would read as held.
+- **plain measure** (POD-9025), reported next to the metric: per gesture (a run of input
+  frames), the reader row's movement on screen plus the reader's own input (wheel `deltaY`,
+  finger travel, scripted scroll), with no anchoring model; frames without input count `dy`.
+  It is exact where the input's distance is known and fully applied, so gestures with page
+  keys, pointer drags, a fling after a lifted finger, an edge clamp (`scrollTop` 0 or the
+  end) or a lost reader row are not measurable and are counted apart. The summary lists, per
+  scenario, the largest gap between a gesture's plain value and the metric's signed sum.
+- **self-check** (acceptance): plain scroll must read 0 px, each 37 px injection 37 px. Since
+  POD-9025 also during input: 37 px is injected 250 ms into a 400 px scroll (wheel, touch or
+  scripted touch) and 60 ms after a PageUp, with anchoring off and on, right above the reader
+  row (37 on either setting) and above the viewport (37 off, 0 on: the browser holds it). Each
+  case also reports whether the injection landed in an input frame and the plain value.
 - **reader row lost**: frames where the probe row's key changed with no reader input (or with
   input but no browser scroll). **reader row vanished**: the previous reader row's key is no
   longer in the DOM (re-keyed or removed).
@@ -183,6 +206,18 @@ Per frame *i*, against frame *i−1*:
   counters (`LayoutCount`, `RecalcStyleCount`, `LayoutDuration`, …) over the recorded part.
 - **repeatability**: each number is the median over `--runs` runs with [min–max]. A number is
   marked ⚠ when its spread exceeds half its median (and 1): read it as not usable alone.
+
+Up-paging scenarios and return-to-tail also report time at the top wall: input frames at
+`scrollTop` 0 while history is still loading (`wallEpisodes`, `wallMs`, `wallLongestMs`).
+The turn-finish preview streams real markdown (paragraphs, a list, inline code), so the preview
+row has an answer's height when the finished row replaces it.
+
+## The required check
+
+`bun run test:chat-scroll` (`scripts/chat-scroll-check.ts`) records a fixed subset, one run
+each, and fails on the limits in `chat-scroll-thresholds.ts`; docs/agents/testing.md says when
+it is required. It finds the VM's Chromium and WebKit library caches by itself. Its output
+folder holds `check.md` (every limit, value and verdict) and the recordings.
 
 ## Reading a timeline
 

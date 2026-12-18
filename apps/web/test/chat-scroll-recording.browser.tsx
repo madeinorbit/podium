@@ -463,6 +463,8 @@ function installSelfCheck() {
         const spacer = document.createElement('div')
         spacer.style.height = `${px}px`
         spacer.dataset.injected = ''
+        // A row of its own, so the probe that lands on it still finds a row.
+        spacer.dataset.transcriptRow = `injected-${scroller.querySelectorAll('[data-injected]').length}`
         above.before(spacer)
       },
       /** POD-9025: inject `px` after `delayMs`, while the runner's input is under
@@ -655,9 +657,14 @@ function installChat() {
         )
       }
       const handover = async (key: string) => {
-        const reference = topRow()
+        // The reader's row (at 40 %) is painted above the landing row while the
+        // view follows the tail; the row across the top edge as a fallback.
+        const reference =
+          ((window as any).__chatScroll?.readerRow?.() as { key: string } | null)?.key ?? topRow()
+        // The live preview block's own height (the seed row is a separate row).
+        const previewBlock = feedScroller()?.querySelector<HTMLElement>('[data-turn-preview]')
         const entry = {
-          preview: rowBox(key)?.height ?? null,
+          preview: previewBlock?.getBoundingClientRect().height ?? rowBox(key)?.height ?? null,
           landed: null as number | null,
           shift: 0,
           reference,

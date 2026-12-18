@@ -426,6 +426,10 @@ export function runMetrics(recorded: Timeline): RunMetrics {
 }
 
 const SCROLL_KEYS = new Set(Object.keys(KEY_DIRECTION))
+/** Finger travel Chromium's compositor does not scroll at the start of a stroke
+ *  (touch slop), CSS px, measured with the self-check's injections on the Pixel
+ *  emulation: every stroke's plain value was off by exactly this much. */
+export const TOUCH_SLOP_PX = 9.2
 
 export interface PlainGesture {
   /** First and last frame index of the gesture. */
@@ -460,20 +464,8 @@ export function plainGestures(timeline: Timeline, derived = deriveFrames(timelin
     const metric = round(run.reduce((total, frame) => total + (frame.unexplained ?? 0), 0))
     const gesture: PlainGesture = { from: first.i, to: last.i, plain: null, metric }
     gestures.push(gesture)
+    const dys = run
     run = []
-    const span = [...frames.values()].filter((frame) => frame.i >= first.i - 1 && frame.i <= last.i)
-    if (
-      span.some(
-        (frame) =>
-          frame.clientHeight > 0 &&
-          (frame.scrollTop <= DEADBAND_PX ||
-            frame.scrollTop >= frame.scrollHeight - frame.clientHeight - DEADBAND_PX),
-      )
-    ) {
-      gesture.why = 'edge clamp'
-      return
-    }
-    const dys = derived.filter((frame) => frame.i >= first.i && frame.i <= last.i)
     if (dys.some((frame) => frame.dy === null)) {
       gesture.why = 'reader row lost'
       return
@@ -497,15 +489,20 @@ export function plainGestures(timeline: Timeline, derived = deriveFrames(timelin
         return
       }
       let finger: number | null = null
+      let travel = 0
       let lifted: number | null = null
       for (const entry of inputs) {
         if (entry.type === 'wheel') reader += entry.dy ?? 0
         else if (entry.type === 'touchstart') finger = entry.y ?? null
         else if (entry.type === 'touchmove' && typeof entry.y === 'number') {
-          if (finger !== null) reader += finger - entry.y
+          if (finger !== null) travel += finger - entry.y
           finger = entry.y
         } else if (entry.type === 'touchend' || entry.type === 'touchcancel') lifted = entry.t
       }
+      // Compositor touch scrolling starts only once the finger leaves the touch
+      // slop, and never applies that first stretch of travel.
+      if (travel !== 0)
+        reader += travel - Math.sign(travel) * Math.min(Math.abs(travel), TOUCH_SLOP_PX)
       // Scroll after the finger lifted is a fling, of no recorded distance.
       if (
         lifted !== null &&
@@ -515,9 +512,37 @@ export function plainGestures(timeline: Timeline, derived = deriveFrames(timelin
         return
       }
     }
+    // Input against an edge is not applied: scrolling up at scrollTop 0, down at the end.
+    const span = [before, ...dys.map((frame) => frames.get(frame.i))]
+    if (
+      span.some(
+        (frame) =>
+          frame &&
+          frame.clientHeight > 0 &&
+          ((reader < 0 && frame.scrollTop <= DEADBAND_PX) ||
+            (reader > 0 &&
+              frame.scrollTop >= frame.scrollHeight - frame.clientHeight - DEADBAND_PX)),
+      )
+    ) {
+      gesture.why = 'edge clamp'
+      return
+    }
     gesture.plain = round(dys.reduce((total, frame) => total + frame.dy!, 0) + reader)
   }
+  // A touch stroke is its own gesture: a new finger starts a new one.
+  const strokes = timeline.inputs
+    .filter((entry) => entry.type === 'touchstart')
+    .map((entry) => entry.t)
+  let stroke = 0
+  let previousT = Number.NEGATIVE_INFINITY
   for (const frame of derived) {
+    let started = false
+    while (stroke < strokes.length && strokes[stroke]! <= frame.t) {
+      if (strokes[stroke]! > previousT) started = true
+      stroke += 1
+    }
+    previousT = frame.t
+    if (started) close()
     if (frame.input && !INTENDED_PHASES.has(frame.phase)) run.push(frame)
     else close()
   }
