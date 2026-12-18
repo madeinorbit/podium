@@ -124,6 +124,21 @@ if (import.meta.main) {
         })),
       ),
     )
+  } else if (command === 'move-status') {
+    // The server move as the settings screen reads it (also in a recovery-only start).
+    // biome-ignore lint/suspicious/noExplicitAny: read loosely; the rig prints what it gets
+    const active = (await (trpc(await login()).operations as any).active.query()) as any
+    console.log(JSON.stringify(active))
+  } else if (command === 'move-recover') {
+    // The screen's "Check the new server" answer to the move's ask.
+    const id = args[0]
+    if (!id) throw new Error('usage: move-recover <operation id>')
+    // biome-ignore lint/suspicious/noExplicitAny: the ask's answer, as the screen sends it
+    await (trpc(await login()).operations as any).settleAsk.mutate({
+      id,
+      actionId: 'server-move-recovery',
+    })
+    console.log(JSON.stringify({ recovered: id }))
   } else {
     console.error(
       'usage: admin.ts pair-code | invite <email> <name> <password> | login [<email> <password>]',
