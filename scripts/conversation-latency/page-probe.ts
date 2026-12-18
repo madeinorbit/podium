@@ -104,9 +104,8 @@ export function installLatencyProbe(): void {
       return cached
     const scopes: Node[] = roots ? Array.from(document.querySelectorAll(roots)) : []
     if (scopes.length === 0) scopes.push(document.body)
+    // No geometry here: reading a box each frame would force a layout while nothing is found.
     for (const scope of scopes) {
-      // A kept-mounted hidden panel has no box: skip it whole.
-      if (scope !== document.body && !visibleRect(scope as Element)) continue
       const found = document.evaluate(
         `.//text()[contains(., ${JSON.stringify(marker)})]`,
         scope,
