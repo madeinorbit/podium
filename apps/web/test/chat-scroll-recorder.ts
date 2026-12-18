@@ -44,6 +44,9 @@ export interface RecordedFrame {
   height: number | null
   /** Where the PREVIOUS frame's reader row is in this frame; null when gone. */
   prevTop: number | null
+  /** What `top` follows in a row that starts above the viewport: 'row', an
+   *  element ('div', 'p', ...) or a character ('text in p'). */
+  point?: string
   /** POD-9025: the scroller's own overflow-anchor allowed browser anchoring in
    *  this frame (inline style; the controller switches it with follow). */
   anchoring?: boolean
@@ -346,6 +349,12 @@ export function createRecorder(options: RecorderOptions) {
         point = rect.top < box.top ? pointFor(row, box) : row
         frame.key = row.getAttribute(attribute)
         frame.top = point.getBoundingClientRect().top - box.top
+        frame.point =
+          point === row
+            ? 'row'
+            : point instanceof Range
+              ? `text in ${point.startContainer.parentElement?.localName ?? '?'}`
+              : point.localName
         frame.height = rect.height
       }
       if (previous.key !== null) {
