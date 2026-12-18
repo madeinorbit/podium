@@ -141,6 +141,16 @@ for (let turn = 1; turn <= TURNS; turn++) {
 }
 note('prompts sent', { turns: TURNS })
 
+// The members may use `buildbox` (shared by its owner, as a person does on the machine screen).
+for (const member of members) {
+  await owner.machines.share.mutate({
+    id: machineId('buildbox'),
+    grantee: member.id,
+    verb: 'use',
+    acknowledgeSharedMachine: true,
+  })
+}
+
 // ---- each member's own work -----------------------------------------------------------------
 const issues: { id: string; owner: string; title: string }[] = []
 const people = [{ email: undefined as string | undefined, name: 'owner' }, ...members]
@@ -154,6 +164,7 @@ for (const person of people) {
       title,
       description: `Made by ${person.name} before the move. Searchable word: zanzibar${index}.`,
       startNow: false,
+      machineId: machineId('buildbox'),
     })
     if (!issue.id) throw new Error(`issues.create answered ${JSON.stringify(issue)}`)
     issues.push({ id: issue.id, owner: person.name, title })
