@@ -27,7 +27,12 @@ it('acquires every shared transport without legacy subscriptions or derivations'
   const snapshot = { trpc: api, hub: undefined, reposLoading: false } as unknown as ScreenState
   const store = createSubscriptionStore(snapshot, undefined, owner)
   const subscribe = vi.fn(store.subscribe)
-  fixture.handle = withKeyedInputs(Object.assign(owner, store, { subscribe }))
+  const replica = {
+    rows: () => [],
+    getCursor: () => 0,
+    subscribeRows: () => () => {},
+  }
+  fixture.handle = withKeyedInputs(Object.assign(owner, store, { subscribe, replica }))
   function Reader() {
     const catalog = useModelCatalogState()
     const descriptors = useHarnessDescriptors(undefined)

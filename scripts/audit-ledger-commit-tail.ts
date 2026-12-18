@@ -97,6 +97,14 @@ interface RosterEntry {
  */
 const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
+    'apps/server/src/test-support/chat-items.ts',
+    {
+      sites: 1,
+      disposition:
+        'Test-support fixture writes a session\'s items through the system commit; no process projection is installed after the write returns.',
+    },
+  ],
+  [
     'packages/sync/src/conformance/model-records.ts',
     {
       sites: 1,

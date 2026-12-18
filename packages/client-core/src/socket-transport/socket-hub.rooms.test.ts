@@ -61,7 +61,10 @@ describe('SocketHub rooms and principal lifecycle', () => {
     )
 
     const outbound = socket.parsed()
-    expect(outbound.some((frame) => frame.type === 'presence')).toBe(false)
+    // The window visibility lease is the only room-less presence frame.
+    expect(outbound.filter((frame) => frame.type === 'presence')).toEqual([
+      { type: 'presence', visible: false },
+    ])
     for (const frame of outbound.filter((item) => String(item.type).startsWith('presence'))) {
       expect(frame).not.toHaveProperty('identity')
       expect(frame).not.toHaveProperty('user')

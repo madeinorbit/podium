@@ -51,9 +51,10 @@ describe('agent-models catalog', () => {
     ])
   })
 
-  it('cursor has no effort flag', () => {
-    expect(agentSupportsEffort('cursor')).toBe(false)
+  it('reports each descriptor’s effort capability, including Cursor’s model variants', () => {
+    expect(agentSupportsEffort('cursor')).toBe(true)
     expect(agentSupportsEffort('claude-code')).toBe(true)
+    expect(agentSupportsEffort('invented-harness')).toBe(false)
   })
 
   it('labels live values, falls back to the raw value, Auto for the sentinel', () => {

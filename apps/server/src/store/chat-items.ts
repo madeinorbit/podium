@@ -122,12 +122,12 @@ const items = (t: StoreTables) => t.chatItems
  * The fields of the JSON parameter's rows: `json_each` on SQLite, `json_to_recordset` on
  * Postgres, which declares each field's type.
  */
-function jsonRows(db: StoreDrizzle, columns: string) {
+function jsonRows(db: StoreDrizzle, columns: SQL) {
   const pg = dialectOf(db) === 'pg'
   return {
     pg,
     rows: pg
-      ? sql`json_to_recordset(CAST(${P('rows')} AS json)) AS r(${sql.raw(columns)})`
+      ? sql`json_to_recordset(CAST(${P('rows')} AS json)) AS r(${columns})`
       : sql`json_each(${P('rows')}) AS r`,
     field: (name: string) =>
       pg ? sql`r.${sql.identifier(name)}` : sql`json_extract(r.value, ${`$.${name}`})`,
@@ -173,7 +173,7 @@ function headBranch(db: StoreDrizzle, t: StoreTables) {
 const readPositions = prepared((db, t) => {
   const c = items(t)
   const p = t.chatPacks
-  const { pg, rows, field } = jsonRows(db, 'k text, b text')
+  const { pg, rows, field } = jsonRows(db, sql.raw('k text, b text'))
   const session = eq(c.sessionId, param(c.sessionId, 'sessionId'))
   // The packs' highest rev (POD-9058): a walk of the session's few `chat_packs_pk` entries.
   const packedHead = db
@@ -234,7 +234,7 @@ const upsertItems = prepared((db, t) => {
   const c = items(t)
   const { pg, rows, field } = jsonRows(
     db,
-    'seq bigint, k text, rev bigint, role text, ts timestamptz, b text, n bigint',
+    sql.raw('seq bigint, k text, rev bigint, role text, ts timestamptz, b text, n bigint'),
   )
   const selected = db
     .select({
@@ -278,7 +278,7 @@ const insertOlderItems = prepared((db, t) => {
   const c = items(t)
   const { pg, rows, field } = jsonRows(
     db,
-    'seq bigint, k text, rev bigint, role text, ts timestamptz, b text, n bigint',
+    sql.raw('seq bigint, k text, rev bigint, role text, ts timestamptz, b text, n bigint'),
   )
   const selected = db
     .select({

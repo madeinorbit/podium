@@ -89,7 +89,7 @@ it('attaches the existing pool after mounting every reader without a legacy fall
   expect(states).toContain(false)
   expect(states).toContain(true)
   expect(failures).toEqual([])
-  expect(document.querySelector('[data-testid="loaded"]')?.textContent?.split(':')[3]).toBe('42')
+  expect(document.querySelector('[data-testid="loaded"]')?.textContent?.split(':')[2]).toBe('42')
   await waitFor(() =>
     expect(document.querySelector('[data-testid="loaded"]')?.textContent?.split(':')[0]).toBe('1'),
   )

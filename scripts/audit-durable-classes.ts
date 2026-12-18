@@ -983,6 +983,45 @@ export const DURABLE_STORES: readonly DurableStore[] = [
       "A running command's upload progress on the daemon (POD-8060): the digests of the parts the server acknowledged and the done mark, so an upload resumes after a restart. The file itself is stored by the server as machine_command_files.",
     writeSites: ['apps/daemon/src/machine-commands/command-file-writes.ts'],
   },
+  // Finished conversation content (POD-9053) and its blob-pack metadata, read through the
+  // session's own transcript queries and never written by the change log.
+  { store: 'chat_items', kind: 'drizzle-table', row: 'segments' },
+  { store: 'chat_packs', kind: 'drizzle-table', row: 'segments' },
+  { store: 'chat_bodies', kind: 'drizzle-table', row: 'segments' },
+  {
+    store: 'item_positions',
+    kind: 'runtime-table',
+    row: 'daemon-observed-runtime',
+    creatorSites: ['apps/daemon/src/db/drizzle-manifest.generated.ts'],
+  },
+  {
+    store: '<stateDir>/chat-body-spool',
+    kind: 'filesystem',
+    row: 'session-uploads',
+    writeSites: ['apps/daemon/src/chat-bodies/spool.ts'],
+  },
+  {
+    store: '<stateDir>/chat-history-spool',
+    kind: 'filesystem',
+    row: 'session-uploads',
+    writeSites: ['apps/daemon/src/chat-history/history-packs.ts'],
+  },
+  {
+    store: '<workspace package dir>',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      'A portable workspace package exported for a move or an operator import (POD-9039): a transfer artifact written to an operator-chosen directory, never the live authority for the rows it copies.',
+    writeSites: ['apps/server/src/modules/workspace-package/directory.ts'],
+  },
+  {
+    store: '<stateDir>/.server-transfer/hosted-credentials.json',
+    kind: 'filesystem',
+    row: null,
+    notEntityState:
+      'The sealed one-time import grant a hosted move holds under the install vault (POD-9041). It is transfer authorization, not workspace data, and is dropped when the move ends.',
+    writeSites: ['apps/server/src/modules/server-transfer/hosted-credentials.ts'],
+  },
 ]
 
 /**
@@ -1009,6 +1048,21 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
       file: 'packages/runtime/src/update-delivery.ts',
       reason:
         'Stages verified release artifact bytes in a temporary download for the installer. Disposable delivery input, not an entity store or the authority for an update operation.',
+    },
+    {
+      file: 'apps/web/harness/hosted-move-shots.ts',
+      reason:
+        'Writes screenshots of the stubbed hosted-move surfaces to a review directory; review evidence, not live application state or an entity store.',
+    },
+    {
+      file: 'apps/web/harness/turn-line-handover-proof.ts',
+      reason:
+        'Writes a hand-over measurement report to the requested output path; a review measurement artifact, not a live product store.',
+    },
+    {
+      file: 'apps/server/scripts/workspace-package.ts',
+      reason:
+        'Development-only CLI that exports or imports a workspace package and writes its optional data key file; a local tooling artifact, not a live product store.',
     },
     {
       file: 'apps/web/harness/dock-shell-shots.ts',

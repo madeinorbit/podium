@@ -13,7 +13,7 @@ import { DATABASE_URL_ENV, StoreDatabase, storeLocation } from './store'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
 
 // The phone browser uses cookies; only its platform adapter is supplied by the harness.
-mock.module('react-native', () => ({ Platform: { OS: 'web' } }))
+mock.module('../../mobile/node_modules/react-native', () => ({ Platform: { OS: 'web' } }))
 // Bun does not apply Metro's .web suffix resolution; use the actual browser adapter.
 mock.module('../../mobile/src/client/profile-credentials', () => phoneWebCredentials)
 

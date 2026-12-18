@@ -58,7 +58,7 @@ L2 — kernels / ports
   @podium/runtime               neutral
                                 deps: @podium/logger, @podium/model, @podium/protocol
   @podium/sync                  neutral
-                                deps: @podium/commands, @podium/logger, @podium/model, @podium/protocol, @podium/runtime
+                                deps: @podium/blob-store, @podium/commands, @podium/logger, @podium/model, @podium/protocol, @podium/runtime
   @podium/telemetry             neutral
                                 deps: @podium/model, @podium/protocol, @podium/runtime
   @podium/terminal-client       browser-safe
@@ -68,9 +68,7 @@ L3 — features / adapters
   @podium/client-core           browser-safe
                                 deps: anything below its layer
   @podium/client-graph          browser-safe
-                                deps: @podium/client-core, @podium/harness, @podium/logger, @podium/mobx-helpers, @podium/model, @podium/protocol
-  @podium/janitor               node-only
-                                deps: anything below its layer
+                                deps: @podium/client-core, @podium/harness, @podium/logger, @podium/mobx-helpers, @podium/model, @podium/protocol, @podium/runtime, @podium/sync
   @podium/terminal-client-react browser-safe
                                 deps: anything below its layer
   @podium/working-mark          browser-safe

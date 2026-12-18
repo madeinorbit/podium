@@ -52,7 +52,6 @@ const KNOWN_SUB_FLOOR = new Set<string>()
  * sweeps one has to lower its number here.
  */
 const SANCTIONED_SUB_FLOOR: Record<string, { sites: number; why: string }> = {
-  'app/RightRail.tsx': { sites: 1, why: 'unread count badge inside a 16px circle' },
   'features/concertmaster/dock/ConcertmasterRailCell.tsx': {
     sites: 1,
     why: 'open-ask count badge inside the rail cell, matching the unread count badge',

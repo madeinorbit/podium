@@ -171,7 +171,7 @@ describe('unpublished release candidates', () => {
     )
     expect(retained).toMatchObject({
       if: "github.event_name == 'workflow_dispatch' && !inputs.publish_release",
-      uses: 'actions/upload-artifact@v4',
+      uses: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
       with: { name: 'desktop-candidate-manifest', 'if-no-files-found': 'error' },
     })
   })

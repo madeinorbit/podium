@@ -698,7 +698,8 @@ function nonHarnessCursorLiteralPositions(file: string, source: string): Readonl
     }
     if (
       file === 'apps/server/src/gateway/feed-position.ts' ||
-      file === 'apps/server/src/workspace-composition.ts'
+      file === 'apps/server/src/workspace-composition.ts' ||
+      file === 'apps/daemon/src/db/item-positions.ts'
     ) {
       return ts.isLiteralTypeNode(parent)
     }
@@ -3515,7 +3516,7 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
     file: 'apps/server/src/store/events.ts',
     owner: 'SQLITE_PAYLOAD',
     argument: "`'$.${field}'`",
-    count: 2,
+    count: 1,
     derivedBy: 'apps/server/src/store/events-golden.test.ts',
     reason:
       'Finite runtime-event field paths compile to the engine expression; event payload values remain bound.',
@@ -3533,10 +3534,73 @@ export const SQL_COMPILER_SITES: readonly SqlCompilerSite[] = [
     file: 'apps/server/src/store/events.ts',
     owner: 'PG_PAYLOAD',
     argument: "`'${field}'`",
-    count: 3,
+    count: 2,
     derivedBy: 'apps/server/src/store/events-golden.test.ts',
     reason:
       'Finite runtime-event field paths compile to the engine expression; event payload values remain bound.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "writeExpression",
+    argument: "String(i)",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Finite schema-derived column index in the package writer; the value is a loop position, not caller input.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "writeExpression",
+    argument: "`'$[${i}]'`",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Finite schema-derived JSON path in the SQLite package writer; the position is a loop index.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "writeExpression",
+    argument: "column.pgType",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Postgres column type from the generated schema plan; identifiers stay schema-derived.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "setSelfReferences",
+    argument: "collation",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Postgres collation from the generated schema plan; identifiers stay schema-derived.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "setSelfReferences",
+    argument: "type",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Postgres column type from the generated schema plan; identifiers stay schema-derived.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "literal",
+    argument: "`'${text.replaceAll(\"'\", \"''\")}'`",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Constant SQL string literal from the reviewed implied-job case table; quotes are escaped.',
+  },
+  {
+    file: 'apps/server/src/store/workspace-package.ts',
+    owner: "scheduleImpliedJobs",
+    argument: "text.replaceAll('{C}', pg ? ' COLLATE \"C\"' : '')",
+    count: 1,
+    derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+    reason:
+      'Constant schema identifier and collation from the reviewed implied-job case table.',
   },
   {
     file: 'apps/server/src/store/executor/pg-drizzle.ts',
