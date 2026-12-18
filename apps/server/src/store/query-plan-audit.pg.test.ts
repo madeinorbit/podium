@@ -2059,7 +2059,8 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     const probes = audited.filter((entry) =>
       entry.key.includes('store/file-audit.ts:referencesAmong'),
     )
-    expect(probes).toHaveLength(15)
+    // Five padded page sizes of each root that reads references (the `chat` root, POD-9058).
+    expect(probes).toHaveLength(20)
     for (const entry of probes) {
       const label = `${entry.key} [${String(entry.shape)}]`
       const forced = await explainForced(admin, entry.sql)
@@ -2071,6 +2072,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
           : ['workspace_id', 'id'],
         conversation_segments: ['workspace_id', 'machine_id', 'native_id'],
         conversation_segment_incarnations: ['workspace_id', 'machine_id', 'native_id'],
+        chat_packs: ['workspace_id', 'session_id', 'first_seq'],
       }
       for (const plan of [entry.plan, forced]) {
         expect(JSON.stringify(plan), label).not.toContain('"Node Type":"Hash Join"')
