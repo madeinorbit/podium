@@ -34,13 +34,17 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
   },
   // The denominators of the frame-cost ratios.
   { project: 'chromium-desktop', rows: 300, scenarios: ['up-loaded', 'up-paging-fast'] },
-  { project: 'chromium-pixel', rows: 5000, scenarios: ['fling', 'width-change'] },
+  // return-to-tail: Newest after fast touch paging took back 162 px at the
+  // touchdown before POD-9023 (POD-9018).
+  { project: 'chromium-pixel', rows: 5000, scenarios: ['fling', 'width-change', 'return-to-tail'] },
   // C2 (opening and returning to the tail), C3 (width change) and C6 (a reader
-  // row that is not the anchor row) were WebKit findings.
+  // row that is not the anchor row) were WebKit findings. up-paging-normal: rows
+  // that grow above the reader during a touch scroll moved it 31-151 px on the
+  // controller hold (POD-9025).
   {
     project: 'webkit-iphone',
     rows: 5000,
-    scenarios: ['send-while-up', 'width-change', 'font-swap'],
+    scenarios: ['send-while-up', 'width-change', 'font-swap', 'up-paging-normal'],
   },
 ]
 
