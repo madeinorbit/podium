@@ -44,6 +44,11 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
   },
 ]
 
+/** How long a 5000-row setup pages history in before the reader is placed. The
+ *  app reveals about one 160-item page per 1.7 s, so 20 s puts some 1900 items
+ *  (thousands of px) above the reader; the recorded series use 60 s. */
+export const CHECK_PRELOAD_MS = 20_000
+
 /** Engines whose transcript runs with browser scroll anchoring while reading:
  *  there the controller must not write during reader input. */
 export const ANCHORING_ENGINES: Record<CheckProject, boolean> = {

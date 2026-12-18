@@ -53,6 +53,9 @@ const trace = option('trace', '1') !== '0'
 // POD-9023: on | off | detect (default). Off runs the controller's no-anchoring
 // fallback on an engine that anchors (Safari before 27 has none).
 const anchoring = option('anchoring', 'detect')
+/** How long a setup may page history in before the reader is placed (the
+ *  required check shortens it; the recorded series keep the default). */
+const preloadMs = Number(option('preload-ms', '60000'))
 const out = resolve(repoRoot, option('out', '.artifacts/chat-scroll-recording/run'))
 // --profile records a CPU profile per Chromium run, from an unminified build of its own.
 const profile = flag('profile')
@@ -162,7 +165,7 @@ async function preloadAndPlace(ctx: Ctx, fraction = 0.6) {
   await ctx.call('__chatScroll.setPageDelay(arg)', 0)
   // Thousands of loaded rows above the reader, as a long session has after paging.
   const target = Math.max(0, generated.items - Math.min(9000, Math.floor(generated.items * 0.55)))
-  const preload = await ctx.call<Outcome>('__chatScroll.preloadOlder(arg)', target)
+  const preload = await ctx.call<Outcome>(`__chatScroll.preloadOlder(arg, ${preloadMs})`, target)
   await ctx.call('__chatScroll.setPageDelay(arg)', pageDelay)
   const top = await ctx.call<number>('__chatScroll.placeReader(arg)', fraction)
   return { preload, placedAt: top }

@@ -19,6 +19,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   ANCHORING_ENGINES,
+  CHECK_PRELOAD_MS,
   CHECK_RECORDINGS,
   type CheckProject,
   LIMITS,
@@ -126,6 +127,8 @@ async function main() {
       String(recording.rows),
       '--runs',
       '1',
+      '--preload-ms',
+      String(CHECK_PRELOAD_MS),
       '--out',
       dir,
     ])
