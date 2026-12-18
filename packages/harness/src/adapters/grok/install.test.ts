@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InstallLedger } from '../../inventory/install-ledger.js'
 import { readInstallReceipt } from '../../inventory/install-receipt.js'
 import { installRelease } from '../../inventory/managed-install.js'
+import {
+  extractReleaseBundle,
+  extractReleaseDirectory,
+  extractReleaseFile,
+} from '../../inventory/release-archive.js'
 import type { HarnessInstallPorts } from '../../manifest.js'
 import { grokManagedInstall } from './install.js'
 import { GROK_STABLE_RESPONSE, grokVendorFixture } from './install.test-support.js'
@@ -34,6 +39,9 @@ function ports(overrides: Partial<HarnessInstallPorts> = {}): HarnessInstallPort
       throw new Error('must not run the vendor installer')
     }),
     isMusl: async () => false,
+    extractReleaseFile,
+    extractReleaseDirectory,
+    extractReleaseBundle,
     ...overrides,
   }
 }

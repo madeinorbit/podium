@@ -73,6 +73,17 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261218084957_chat-history-state':
+    'adds nullable sessions.history_state with no backfill (POD-9060): every existing session ' +
+    'has no history state before and after, and the session, message and sessionUserState ' +
+    'records omit it while unset, so no existing record value changes',
+  '20261218061620_chat-items':
+    'creates chat_items, which builds no synced record, and adds sessions.has_transcript with ' +
+    'default 0 (POD-9053); the session, message and sessionUserState records exclude that ' +
+    'column (record-sources.ts: its own flag source), so no existing record value changes',
+  '20261216001555_effect-scope-confirmed':
+    'adds effects.scope_confirmed with default 0 and no backfill (POD-8338); the effect record ' +
+    '(effectRecordOf) does not carry the confirmation, so every existing record value is unchanged',
   '20261212171026_live-owner-fence':
     'moves the private live-holder.v1 mark from workspace_meta onto sync_feed (POD-8469); ' +
     'instancePreferences reads only the settings key, and no synced record reads the lock row',

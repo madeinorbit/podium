@@ -1,4 +1,5 @@
 import {
+  asMachineId,
   type ConversationDiscoveryWire,
   type ConversationDiscoveryWireInput,
   type ConversationSummaryWire,
@@ -13,6 +14,7 @@ import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportFoundConversations } from './test-support/machine-reports'
 import { relayFeed } from './test-support/relay-feed'
+import { runStarted } from './test-support/session-run'
 
 // Registry wiring at the observation seams (docs/spec/conversation-registry.md):
 // scans mint identities + enrich the wire, sessionResumeRef stamps sessions and
@@ -39,21 +41,17 @@ describe('SessionRegistry conversation registry', () => {
     const registry = await makeRegistry()
     // The daemon machine the sessions are placed on: an assigned row with a
     // daemon attached is the only default machine there is (34aa06cf2).
-    await registry.sessionStore.machines.upsertMachine({
-      id: 'm1',
-      name: 'm1',
-      hostname: 'm1',
-      tokenHash: 'test',
-      ownerUserId: firstAdminMemberId(),
-      assignment: { server: false, agentExecution: true },
+    const machineId = asMachineId('m1')
+    await attachHostDaemon(registry, () => {}, {
+      machine: { id: machineId, owner: firstAdminMemberId() },
     })
-    await registry.gateway.attachDaemon('m1', () => {})
     for (const conversationId of ['parent-1', 'sub-1']) {
       const { sessionId } = await registry.live.sessions.createSession({
         agentKind: 'claude-code',
         cwd: '/owned/' + conversationId,
       })
-      await registry.gateway.routeDaemonFrame('m1', {
+      await runStarted(registry, sessionId)
+      await registry.gateway.routeDaemonFrame(machineId, {
         type: 'sessionResumeRef',
         sessionId,
         resume: { kind: 'claude-session', value: conversationId },
@@ -73,7 +71,7 @@ describe('SessionRegistry conversation registry', () => {
     relayFeed(registry).attach((m) => inbox.push(m))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     inbox.length = 0
-    await reportFoundConversations(registry, 'm1', {
+    await reportFoundConversations(registry, machineId, {
       conversations: [conv('parent-1'), conv('sub-1', { parentConversationId: 'parent-1' })],
       diagnostics: [],
     })
@@ -105,7 +103,7 @@ describe('SessionRegistry conversation registry', () => {
     expect(sub?.podiumId).not.toBe(parent?.podiumId)
 
     // Re-scan: identities are stable, not re-minted.
-    await reportFoundConversations(registry, 'm1', {
+    await reportFoundConversations(registry, machineId, {
       conversations: [conv('parent-1')],
       diagnostics: [],
     })
@@ -132,6 +130,7 @@ describe('SessionRegistry conversation registry', () => {
       agentKind: 'claude-code',
       cwd: '/moved/to',
     })
+    await runStarted(registry, sessionId)
     await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',
       sessionId,
@@ -161,6 +160,7 @@ describe('SessionRegistry conversation registry', () => {
       agentKind: 'claude-code',
       cwd: '/w',
     })
+    await runStarted(registry, sessionId)
 
     await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
       type: 'sessionResumeRef',

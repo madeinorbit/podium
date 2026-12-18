@@ -80,6 +80,11 @@ import {
   releaseFolderName,
   writeInstallReceipt,
 } from './install-receipt.js'
+import {
+  extractReleaseBundle,
+  extractReleaseDirectory,
+  extractReleaseFile,
+} from './release-archive.js'
 
 // ---------------------------------------------------------------------------
 // Targets: the registry's managed-install sections
@@ -421,6 +426,9 @@ export function managedInstallPorts(check: HarnessCheckPorts, home: string): Har
     ...check,
     home,
     installerEnv: Object.freeze(installerEnvFor(check.env, home, check.platform)),
+    extractReleaseFile,
+    extractReleaseDirectory,
+    extractReleaseBundle,
   }
 }
 

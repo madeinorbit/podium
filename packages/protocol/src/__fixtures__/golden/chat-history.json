@@ -1,0 +1,268 @@
+{
+  "family": "chat-history",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "ChatHistoryJoin",
+      "variant": "minimal",
+      "wire": {
+        "key": "key",
+        "seq": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"key\":\"key\",\"seq\":1}"
+    },
+    {
+      "schema": "ChatHistoryJoin",
+      "variant": "full",
+      "wire": {
+        "key": "key",
+        "seq": 1,
+        "fingerprint": "fingerprint",
+        "ts": "ts"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"key\":\"key\",\"seq\":1,\"fingerprint\":\"fingerprint\",\"ts\":\"ts\"}"
+    },
+    {
+      "schema": "ChatHistoryListMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "chatHistoryList",
+        "requestId": "requestId",
+        "ok": true,
+        "sessions": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryList\",\"requestId\":\"requestId\",\"ok\":true,\"sessions\":[]}"
+    },
+    {
+      "schema": "ChatHistoryListMessage",
+      "variant": "full",
+      "wire": {
+        "type": "chatHistoryList",
+        "requestId": "requestId",
+        "ok": true,
+        "sessions": [
+          {
+            "sessionId": "sessions[0].sessionId",
+            "agentKind": "claude-code",
+            "cwd": "sessions[0].cwd",
+            "resume": {
+              "kind": "sessions[0].resume.kind",
+              "value": "sessions[0].resume.value"
+            },
+            "pathHint": "sessions[0].pathHint",
+            "join": {
+              "key": "sessions[0].join.key",
+              "seq": 1,
+              "fingerprint": "sessions[0].join.fingerprint",
+              "ts": "sessions[0].join.ts"
+            }
+          }
+        ],
+        "next": "next",
+        "waitMs": 1,
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryList\",\"requestId\":\"requestId\",\"ok\":true,\"sessions\":[{\"sessionId\":\"sessions[0].sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"sessions[0].cwd\",\"resume\":{\"kind\":\"sessions[0].resume.kind\",\"value\":\"sessions[0].resume.value\"},\"pathHint\":\"sessions[0].pathHint\",\"join\":{\"key\":\"sessions[0].join.key\",\"seq\":1,\"fingerprint\":\"sessions[0].join.fingerprint\",\"ts\":\"sessions[0].join.ts\"}}],\"next\":\"next\",\"waitMs\":1,\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "ChatHistoryListRequestMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "chatHistoryListRequest",
+        "requestId": "requestId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryListRequest\",\"requestId\":\"requestId\"}"
+    },
+    {
+      "schema": "ChatHistoryListRequestMessage",
+      "variant": "full",
+      "wire": {
+        "type": "chatHistoryListRequest",
+        "requestId": "requestId",
+        "after": "after"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryListRequest\",\"requestId\":\"requestId\",\"after\":\"after\"}"
+    },
+    {
+      "schema": "ChatHistoryResultMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "chatHistoryResult",
+        "requestId": "requestId",
+        "sessionId": "sessionId",
+        "state": "done"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"state\":\"done\"}"
+    },
+    {
+      "schema": "ChatHistoryResultMessage",
+      "variant": "full",
+      "wire": {
+        "type": "chatHistoryResult",
+        "requestId": "requestId",
+        "sessionId": "sessionId",
+        "state": "done"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"state\":\"done\"}"
+    },
+    {
+      "schema": "ChatHistoryResultSavedMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "chatHistoryResultSaved",
+        "requestId": "requestId",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryResultSaved\",\"requestId\":\"requestId\",\"ok\":true}"
+    },
+    {
+      "schema": "ChatHistoryResultSavedMessage",
+      "variant": "full",
+      "wire": {
+        "type": "chatHistoryResultSaved",
+        "requestId": "requestId",
+        "ok": true,
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryResultSaved\",\"requestId\":\"requestId\",\"ok\":true,\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "ChatHistorySession",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "claude-code",
+        "cwd": "cwd"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\"}"
+    },
+    {
+      "schema": "ChatHistorySession",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "claude-code",
+        "cwd": "cwd",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "pathHint": "pathHint",
+        "join": {
+          "key": "join.key",
+          "seq": 1,
+          "fingerprint": "join.fingerprint",
+          "ts": "join.ts"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"pathHint\":\"pathHint\",\"join\":{\"key\":\"join.key\",\"seq\":1,\"fingerprint\":\"join.fingerprint\",\"ts\":\"join.ts\"}}"
+    },
+    {
+      "schema": "ChatHistoryState",
+      "variant": "minimal",
+      "wire": "done",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"done\""
+    },
+    {
+      "schema": "ChatHistoryState",
+      "variant": "full",
+      "wire": "done",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"done\""
+    },
+    {
+      "schema": "MachineUploadTokenMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineUploadToken",
+        "requestId": "requestId",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineUploadToken\",\"requestId\":\"requestId\",\"ok\":true}"
+    },
+    {
+      "schema": "MachineUploadTokenMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineUploadToken",
+        "requestId": "requestId",
+        "ok": true,
+        "token": "token",
+        "expiresAt": 1,
+        "reason": "reason"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineUploadToken\",\"requestId\":\"requestId\",\"ok\":true,\"token\":\"token\",\"expiresAt\":1,\"reason\":\"reason\"}"
+    },
+    {
+      "schema": "MachineUploadTokenRequestMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineUploadTokenRequest",
+        "requestId": "requestId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineUploadTokenRequest\",\"requestId\":\"requestId\"}"
+    },
+    {
+      "schema": "MachineUploadTokenRequestMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineUploadTokenRequest",
+        "requestId": "requestId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineUploadTokenRequest\",\"requestId\":\"requestId\"}"
+    }
+  ]
+}

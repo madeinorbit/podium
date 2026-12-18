@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { extractReleaseFile } from '../../inventory/release-archive.js'
 import {
   type HarnessCheckPorts,
   type HarnessInstall,
@@ -58,7 +57,7 @@ export const opencodeManagedInstall: HarnessInstall = {
       // Read just the named regular file. Archive paths and links never become
       // filesystem paths, and neither a vendor script nor an OS tool runs.
       const path = join(dir, executable)
-      await extractReleaseFile(
+      await ports.extractReleaseFile(
         archive,
         name.endsWith('.tar.gz') ? 'tar.gz' : 'zip',
         executable,

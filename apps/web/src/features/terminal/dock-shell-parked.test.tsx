@@ -30,6 +30,11 @@ const mockState = {
       create: { mutate: createMutate },
       setArchived: { mutate: setArchivedMutate },
     },
+    shells: {
+      forWorktree: {
+        mutate: vi.fn(async () => ({ sessionId: asSessionId('dock1'), created: false })),
+      },
+    },
   },
   sessions: storeSessions,
   machines: [],

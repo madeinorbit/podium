@@ -1027,8 +1027,20 @@ export class SessionLifecycle {
         !owner ||
         owner.machineId !== principal.machine ||
         ('deletedAt' in owner && owner.deletedAt)
-      )
+      ) {
+        // A retained runtime event for a missing, foreign or deleted session is a terminal
+        // rejection (POD-7687): ack it so the daemon's durable outbox retires the poison
+        // delivery instead of replaying it after every reconnect (POD-9051).
+        if (msg.type === 'runtimeEvent' && msg.deliveryId) {
+          void this.toMachine(principal.machine, {
+            type: 'runtimeEventAck',
+            deliveryId: msg.deliveryId,
+            outcome: 'rejected',
+            rejectionReason: 'unknown-session',
+          })
+        }
         return
+      }
     }
     // A frame that can concern a parked session holds it while it is handled
     // (POD-6160 D2f): a late exit, a reattach or kill result, a bind reviving

@@ -30,6 +30,7 @@ import * as binaryEnvelope from '../binary-envelope'
 import * as housekeeping from '../housekeeping'
 import * as approvals from '../messages/approvals'
 import * as browserOpen from '../messages/browser-open'
+import * as chatHistory from '../messages/chat-history'
 import * as client from '../messages/client'
 import * as codex from '../messages/codex'
 import * as control from '../messages/control'
@@ -101,6 +102,7 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['browser-open', browserOpen],
   ['desktop', desktop],
   ['client', client],
+  ['chat-history', chatHistory],
   ['codex', codex],
   ['control', control],
   ['credentials', credentials],

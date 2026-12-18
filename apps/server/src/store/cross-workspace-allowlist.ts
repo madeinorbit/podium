@@ -61,6 +61,23 @@ export const PROVISION_WORKSPACE_FEED: CrossWorkspaceAllowlistEntry = Object.fre
 })
 
 /**
+ * The importing feed of a workspace an import begins (POD-9039): the same provisioning write,
+ * born suspended so no workspace write can run on it until the importer lifts the suspension.
+ */
+export const PROVISION_IMPORTING_FEED: CrossWorkspaceAllowlistEntry = Object.freeze({
+  use: 'provisioning',
+  file: 'apps/server/src/store/database.ts',
+  name: 'provisionImportingFeed',
+  reason:
+    'Creates the sync_feed row of a workspace being imported, born suspended importing so no ' +
+    'workspace write transaction can lock or write it until the importer lifts the suspension. ' +
+    'It runs in the global context because the row does not exist yet, and ON CONFLICT DO NOTHING ' +
+    'makes a repeat harmless.',
+  index: 'sync_feed primary key (workspace_id)',
+  issue: 'POD-9039',
+})
+
+/**
  * The wake-up poll (POD-7292, POD-6954 design 4.2): the feed heads of the workspaces this
  * process has subscribers for, and the nudge counters of the machines it holds the socket of
  * (POD-8303), in one statement per poll tick. A process serves many workspaces; one read per
@@ -268,6 +285,7 @@ export const VAULT_ROTATION_PAGE: CrossWorkspaceAllowlistEntry = Object.freeze({
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   VAULT_ROTATION_PAGE,
   PROVISION_WORKSPACE_FEED,
+  PROVISION_IMPORTING_FEED,
   WAKE_UP_POLL,
   JOB_DUE_SCAN,
   WORKSPACE_FEED_IDENTITY,

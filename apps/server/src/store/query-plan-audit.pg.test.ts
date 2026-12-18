@@ -214,6 +214,26 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/workspace-package.ts:pageRows',
+    "The workspace package exporter/importer's bounded keyset page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace in its primary-key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:scheduleImpliedJobs',
+    "Schedules the jobs a freshly imported workspace's rows imply (POD-9039), once in the import transaction from that new suspended workspace's tables; the DISTINCT sorts only those keys to insert one job per key with ON CONFLICT DO NOTHING. Never a request path.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:pageSelfReferences',
+    "The workspace package's self-reference fix-up page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace whose reference column is set, in key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:setSelfReferences',
+    "Sets a batch of a freshly imported workspace's self-references by primary key (POD-9039): only an explicit import runs it, and the batch comes from the package's rows.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:vaultKeyRow',
+    'One-row existence probe for the workspace vault key (vault_key holds at most one row per workspace), LIMIT 1, run only by an explicit package export.',
+  ],
+  [
     'apps/server/src/store/upload-charges.ts:purgeCharges',
     "The deleted workspace's ownership purge reads at most 5,000 rows in generation-index order, with a literal LIMIT 5000, then fetches each selected row by ctid. The targeted ownership plan test requires the bounded index page and TID scan, with no sequential scan or sort; it never walks retained history beyond that page (POD-8979).",
   ],
@@ -746,6 +766,26 @@ const SHAPE_DEBT: ReadonlyMap<string, string> = new Map([
  * why. They read tables only a SQLite install has.
  */
 const SQLITE_ONLY_DEFINITIONS: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/workspace-package.ts:sqliteSequence',
+    'Reads SQLite internal sqlite_sequence to reserve auto-numbered ids for an imported table (POD-9039); Postgres uses reservePgIds and its sequences instead.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:raiseSqliteSequence',
+    'Raises SQLite internal sqlite_sequence to reserve auto-numbered ids for an imported table (POD-9039); Postgres uses reservePgIds and its sequences instead.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:startSqliteSequence',
+    'Inserts SQLite internal sqlite_sequence to reserve auto-numbered ids for an imported table (POD-9039); Postgres uses reservePgIds and its sequences instead.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:<anonymous>',
+    'The installation section pages use SQLite identity tables and json_each (POD-9043); installationSectionPage refuses a Postgres database because only a SQLite server writes from a section.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:knownAccounts',
+    'Checks account ids against the SQLite identity_user table (POD-9043); missingAccounts returns no missing ids on Postgres, whose people live in the separate identity database.',
+  ],
   [
     'apps/server/src/store/identity-upgrade.ts:passwords',
     "The boot import's read of pre-identity passwords (LEGACY until 2027-06): user_credentials exists only in a SQLite install upgraded from before shared identity. A Postgres store starts at the identity baseline and has no such table (design 2.9), so its boot must not run the import (POD-6994).",
@@ -2059,8 +2099,9 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     const probes = audited.filter((entry) =>
       entry.key.includes('store/file-audit.ts:referencesAmong'),
     )
-    // Five padded page sizes of each root that reads references (the `chat` root, POD-9058).
-    expect(probes).toHaveLength(20)
+    // Five padded page sizes of each of the five roots that read references (the `chat`
+    // root was added by POD-9058).
+    expect(probes).toHaveLength(25)
     for (const entry of probes) {
       const label = `${entry.key} [${String(entry.shape)}]`
       const forced = await explainForced(admin, entry.sql)
@@ -2411,7 +2452,9 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
       completed: LARGE_ROWS / 200,
     })
     for (const [name, index, rows] of [
-      ['suspensions', 'idx_workspace_suspensions_figures', LARGE_ROWS],
+      // The figure query counts the three operator suspension kinds; the seeded
+      // importing kind (POD-9039) is a quarter of the rows and is filtered out.
+      ['suspensions', 'idx_workspace_suspensions_figures', (LARGE_ROWS * 3) / 4],
       ['overdueFiles', 'idx_workspace_state_blobs_due', LARGE_ROWS / 200],
     ] as const) {
       const entries = audited.filter(

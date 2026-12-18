@@ -221,7 +221,10 @@ export const serverMoveEffectInput = z.union([
     hosted: z
       .object({
         origin: z.string().min(1).max(2048),
-        grantSha256: z.string().regex(/^[a-f0-9]{64}$/),
+        grantSha256: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .max(64),
       })
       .strict(),
     confirmation: z.literal('MOVE TO PODIUM CLOUD'),

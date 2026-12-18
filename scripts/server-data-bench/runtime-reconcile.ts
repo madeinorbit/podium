@@ -340,7 +340,8 @@ async function burstArm() {
       change: { kind: 'session_started' },
     })
     // The history before the replay, one finished item at a time: the one item path (POD-9055).
-    for (const value of Array.from({ length: RESET }, (_, n) => item(n)))
+    const reset = Array.from({ length: RESET }, (_, n) => item(n))
+    for (const value of reset)
       send({ ...envelope(), t: 'item', at: value.ts!, item: { kind: 'complete', item: value } })
     send({ ...envelope(), t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } })
     await f.settled()

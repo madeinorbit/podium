@@ -269,9 +269,12 @@ describe('socket limits', () => {
         workspaceId: SELF_HOSTED_WORKSPACE_ID,
         userId: 'user',
         userRole: 'member',
-        ...(kind === 'client' ? { liveHold: { workspace, release: vi.fn() } } : {}),
+        ...(kind === 'client'
+          ? { liveHold: { workspace, release: vi.fn() } }
+          : { dataHold: { workspace: { store: {} }, release: vi.fn() } }),
       },
       close,
+      terminate: vi.fn(),
     }
     const ws = gateway()
     ws.open(native as never)

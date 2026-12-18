@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InstallLedger } from '../../inventory/install-ledger.js'
 import { readInstallReceipt } from '../../inventory/install-receipt.js'
 import { installRelease } from '../../inventory/managed-install.js'
+import {
+  extractReleaseBundle,
+  extractReleaseDirectory,
+  extractReleaseFile,
+} from '../../inventory/release-archive.js'
 import { managedInstallRefusal } from '../../inventory/requested-install.js'
 import { declaredValue, type HarnessInstallPorts } from '../../manifest.js'
 import { harnessHomeVariable } from '../../registry.js'
@@ -55,6 +60,9 @@ function ports(
       throw new Error('must not run a vendor installer, Node, npm or an extraction tool')
     }),
     isMusl: async () => false,
+    extractReleaseFile,
+    extractReleaseDirectory,
+    extractReleaseBundle,
     ...overrides,
   }
 }

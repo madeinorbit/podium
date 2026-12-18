@@ -13,6 +13,11 @@ import { readInstallReceipt } from '../../inventory/install-receipt.js'
 import { installRelease } from '../../inventory/managed-install.js'
 import { managedInstallsReader } from '../../inventory/managed-installs.js'
 import { checkForUpdate, setUpdatesPaused } from '../../inventory/managed-update.js'
+import {
+  extractReleaseBundle,
+  extractReleaseDirectory,
+  extractReleaseFile,
+} from '../../inventory/release-archive.js'
 import { declaredValue, type HarnessInstallPorts } from '../../manifest.js'
 import { harnessHomeVariable } from '../../registry.js'
 import { cursorManifest } from './index.js'
@@ -60,6 +65,9 @@ function ports(
       throw new Error('must not execute the vendor installer or an extraction tool')
     }),
     isMusl: async () => false,
+    extractReleaseFile,
+    extractReleaseDirectory,
+    extractReleaseBundle,
     ...overrides,
   }
 }

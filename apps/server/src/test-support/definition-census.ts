@@ -136,7 +136,12 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/workspace-purge.ts:purgeBatch', purgeList()],
   ['apps/server/src/store/workspace-purge.ts:clearSelfReferences', SELF_REFERENCE_COLUMNS],
   // The workspace package (POD-9039): a page, an insert and a fix-up of every table it carries.
-  ['apps/server/src/store/workspace-package.ts:pageRows', packageShapes((t) => [t])],
+  [
+    'apps/server/src/store/workspace-package.ts:pageRows',
+    exportedTables().flatMap((table) =>
+      tablePlan(table).key.length === 0 ? [table] : [table, `${table}|after`],
+    ),
+  ],
   ['apps/server/src/store/workspace-package.ts:insertRows', exportedTables()],
   [
     'apps/server/src/store/workspace-package.ts:pageSelfReferences',
@@ -513,6 +518,14 @@ export const RAW_SQL_EXEMPT: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store.ts:SELECT 1 FROM sqlite_master WHERE name = ?',
     "Boot-only, once per open of a SQLite file: whether the conversations' search table and its triggers exist, by name in the schema catalogue (POD-7704). The catalogue is not a server table.",
+  ],
+  [
+    'apps/server/src/modules/server-transfer/target-import.ts',
+    "The server move's offline candidate verification (POD-9040/9041): reads the candidate SQLite file's sync_feed row and migration ledger by workspace key and ordered migration name before the new server opens it; never a serving request path.",
+  ],
+  [
+    'apps/server/src/modules/workspace-package/installation.ts',
+    "The server move's installation-section import (POD-9043): one explicit offline operation on the fresh target SQLite file before any server serves it; PRAGMAs, small identity and install tables by key, and install meta rows.",
   ],
   [
     'apps/server/src/live/relay.ts:input',

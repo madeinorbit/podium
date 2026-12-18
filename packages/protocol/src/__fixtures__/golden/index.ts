@@ -6,6 +6,7 @@ import activityFeed from './activity-feed.json' with { type: 'json' }
 import approvals from './approvals.json' with { type: 'json' }
 import binaryEnvelope from './binary-envelope.json' with { type: 'json' }
 import browserOpen from './browser-open.json' with { type: 'json' }
+import chatHistory from './chat-history.json' with { type: 'json' }
 import codex from './codex.json' with { type: 'json' }
 import conversation from './conversation.json' with { type: 'json' }
 import credentials from './credentials.json' with { type: 'json' }
@@ -69,6 +70,7 @@ export const GOLDEN: Record<string, unknown> = {
   approvals: approvals,
   'binary-envelope': binaryEnvelope,
   'browser-open': browserOpen,
+  'chat-history': chatHistory,
   codex: codex,
   conversation: conversation,
   credentials: credentials,

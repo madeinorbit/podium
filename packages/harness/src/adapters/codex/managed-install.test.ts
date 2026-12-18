@@ -3,6 +3,11 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  extractReleaseBundle,
+  extractReleaseDirectory,
+  extractReleaseFile,
+} from '../../inventory/release-archive.js'
 import type { HarnessInstallPorts } from '../../manifest.js'
 import { codexManagedInstall } from './install.js'
 import {
@@ -50,6 +55,9 @@ function ports(overrides: Partial<HarnessInstallPorts> = {}): HarnessInstallPort
       throw new Error('must not run an installer')
     }),
     isMusl: vi.fn(async () => false),
+    extractReleaseFile,
+    extractReleaseDirectory,
+    extractReleaseBundle,
     ...overrides,
   }
 }

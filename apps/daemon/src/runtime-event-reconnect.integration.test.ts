@@ -88,6 +88,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
     let activeSocket: FakeSocket | undefined
     let retry: (() => void) | undefined
     let serverSend: DaemonControlPeer | undefined
+    let attachment: Promise<DaemonControlPeer> | undefined
     let connection: DaemonConnection | undefined
     const pendingWork: Promise<unknown>[] = []
     const track = (work: Promise<unknown>): void => {
@@ -132,7 +133,8 @@ describe('coarse runtime events across a daemon disconnect', () => {
           }
         },
         sendApplicationFrame: (_socket, message) => {
-          track(registry.gateway.routeDaemonFrame(machineId, message))
+          const ready = attachment ?? Promise.reject(new Error('no daemon attachment'))
+          track(ready.then(() => registry.gateway.routeDaemonFrame(machineId, message)))
           return true
         },
         onConnected: () => {
@@ -140,12 +142,15 @@ describe('coarse runtime events across a daemon disconnect', () => {
           if (!socket) throw new Error('connected without an active socket')
           // The link runs machine commands (POD-7758): a session's first start is a session.run,
           // and its hand-over fences the observation lease the context events below carry.
+          // Production has the new socket attached before helloOk replays the outbox; this
+          // fixture attaches it here, so frames wait for the attachment before they route.
+          attachment = attachCommandDaemon(registry, machineId, (message) =>
+            socket.message(message),
+          )
           track(
-            attachCommandDaemon(registry, machineId, (message) => socket.message(message)).then(
-              (attached) => {
-                serverSend = attached
-              },
-            ),
+            attachment.then((attached) => {
+              serverSend = attached
+            }),
           )
         },
         onTerminal: vi.fn(),
@@ -323,11 +328,8 @@ describe('coarse runtime events across a daemon disconnect', () => {
         deliveryId: 'rejected-generation',
         sessionId,
         event: {
-          t: 'item',
-          item: {
-            kind: 'complete',
-            item: { id: 'rejected-generation', role: 'system', text: 'too far ahead', ts: at },
-          },
+          t: 'turn',
+          ev: { ev: 'started', turnEpoch: 1, origin: 'human' },
           at,
           provenance: 'live',
           cursor: { segmentId: 'segment', components: { seq: 3 } },
@@ -544,13 +546,12 @@ describe('text in progress across a daemon disconnect (POD-9051)', () => {
       })
       await settled()
 
-      const resident = registry.live.sessions.sessions.get(sessionId)
-      if (!resident) throw new Error('the session is not resident')
       const frames: TurnPreviewMessage[] = []
-      const apply = resident.terminal.applyTurnPreview.bind(resident.terminal)
-      vi.spyOn(resident.terminal, 'applyTurnPreview').mockImplementation((frame) => {
+      const follows = registry.live.sessions.transcriptFollows
+      const publish = follows.publishPreview.bind(follows)
+      vi.spyOn(follows, 'publishPreview').mockImplementation((id, frame) => {
         frames.push(frame)
-        apply(frame)
+        publish(id, frame)
       })
       const rowText = (): string | undefined => {
         const row = frames.at(-1)?.items[0]

@@ -118,13 +118,19 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
               table === 'jobs' &&
               (row.kind === 'vault.rewrap' ||
                 row.kind === 'secrets.seal' ||
-                row.kind === 'usage.measure') &&
+                row.kind === 'usage.measure' ||
+                row.kind === 'chat.copy-runtime-items') &&
               (column === 'due_at' || column === 'created_at' || column === 'updated_at') &&
               value !== 0
             ) {
-              // These two boot jobs run immediately; preserve that deadline as well.
-              if (row.kind === 'secrets.seal' || row.kind === 'usage.measure') {
-                expect(row.due_at).toBe(row.created_at)
+              // These boot jobs run immediately; preserve that deadline as well. A migration
+              // seeds an immediate deadline as 0, while a fresh boot writes its clock instant.
+              if (
+                row.kind === 'secrets.seal' ||
+                row.kind === 'usage.measure' ||
+                row.kind === 'chat.copy-runtime-items'
+              ) {
+                expect([0, row.created_at]).toContain(row.due_at)
                 expect(row.updated_at).toBe(row.created_at)
               }
               expect(typeof value).toBe('number')

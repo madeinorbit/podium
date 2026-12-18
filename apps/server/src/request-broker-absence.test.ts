@@ -74,6 +74,7 @@ const BROKER_NAMES = [
  */
 const REQUEST_LIKE_FRAMES: Record<string, string> = {
   // The daemon asks and the server answers (the server holds nothing for these).
+  terminalInputResult: 'the daemon receipt for terminal input (ADR 12); applied from the frame',
   agentRelayRequest: 'the agent command relay: a CLI call inside a session asks (ADR 7 D2)',
   agentRelayResult: 'the answer to agentRelayRequest',
   sessionStartMaterialRequest: "a session.run command's start material, asked by the daemon",

@@ -545,9 +545,9 @@ describe('mission key uniqueness', () => {
     expect(new Set(models.map((row) => row.id)).size).toBe(models.length)
 
     for (const [rootId, rowCount] of [
-      ['i1884', 362],
-      ['i3777', 135],
-      ['i1313', 1],
+      ['i1902', 366],
+      ['i237', 135],
+      ['i3777', 1],
     ] as const) {
       const members = [...missionIssueIds(models, rootId, sessions)]
       const rows = buildFlightDeckRows(models, sessions, rootId)

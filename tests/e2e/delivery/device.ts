@@ -11,9 +11,10 @@
  *  - a `Conversation` per session, wired as `the shared React useConversation hook` wires
  *    it (deliver through the outbox, retract, discard, dismiss, and the
  *    catch-up by id on start and on every reconnect, POD-4811), fed by a real
- *    `/client` socket's `transcriptDelta` frames for the history, and by the
- *    metadata feed's `message` records (POD-4764) on a real `/feed` socket (the
- *    Sync child's, POD-7769) for where each sent message stands — pushed, never
+ *    `/client` socket following the item store (`transcriptSubscribe` /
+ *    `transcriptItems` / `transcriptFollowing`, POD-9057), and by the metadata
+ *    feed's `message` records (POD-4764) on a real `/feed` socket (the Sync
+ *    child's, POD-7769) for where each sent message stands — pushed, never
  *    polled. The device's connection is its request socket, as the apps' is the
  *    hub's: down when it closes, back when it opens again.
  *
@@ -39,6 +40,7 @@ import {
 } from '@podium/client-core/conversation'
 import { type EngineOutbox, openKernelEngineOutbox } from '@podium/client-core/runtime-root'
 import { HttpDeltaSource } from '@podium/client-core/sync-stream'
+import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import { here } from '@podium/client-graph/lookup'
 import { ingestMessageRecords } from '@podium/client-graph/message-models'
 import { MobxPool } from '@podium/client-graph/pool'
@@ -222,6 +224,11 @@ export class Device {
   private outbox: EngineOutbox | undefined
   private readonly transcripts = new Map<SessionId, TranscriptLog>()
   private readonly conversations = new Map<SessionId, Conversation>()
+  /** Follow observers by session (POD-9057): one shared transcriptSubscribe per session. */
+  private readonly follows = new Map<
+    SessionId,
+    Set<{ fromRev: () => number; listener: (event: TranscriptFollowEvent) => void }>
+  >()
   private drafts: DraftStore | undefined
   private records = new RecordsView()
   private readonly deltaSource: HttpDeltaSource
@@ -358,7 +365,30 @@ export class Device {
         transcript: {
           source: {
             read: (request) => this.api.sessions.transcriptRead.query(request),
-            subscribe: () => () => {},
+            follow: (sessionId, fromRev, listener) => {
+              let observers = this.follows.get(sessionId)
+              if (!observers) {
+                observers = new Set()
+                this.follows.set(sessionId, observers)
+              }
+              const observer = { fromRev, listener }
+              observers.add(observer)
+              this.subscribeTranscript(sessionId)
+              return {
+                refollow: () => {
+                  if (this.follows.get(sessionId)?.has(observer))
+                    this.subscribeTranscript(sessionId)
+                },
+                close: () => {
+                  const current = this.follows.get(sessionId)
+                  if (!current?.delete(observer)) return
+                  if (current.size > 0) return
+                  this.follows.delete(sessionId)
+                  if (this.socket?.readyState === WebSocket.OPEN)
+                    this.socket.send(JSON.stringify({ type: 'transcriptUnsubscribe', sessionId }))
+                },
+              }
+            },
           },
         },
         sends: {
@@ -505,6 +535,28 @@ export class Device {
     })
   }
 
+  private emitFollow(sessionId: SessionId, event: TranscriptFollowEvent): void {
+    for (const observer of [...(this.follows.get(sessionId) ?? [])]) observer.listener(event)
+  }
+
+  /** Follow a conversation again from the lowest rev its observers hold. */
+  private subscribeTranscript(sessionId: SessionId): void {
+    const observers = this.follows.get(sessionId)
+    if (!observers || observers.size === 0) return
+    let fromRev = Number.POSITIVE_INFINITY
+    for (const observer of observers.values()) fromRev = Math.min(fromRev, observer.fromRev())
+    if (!Number.isFinite(fromRev) || fromRev < 0) fromRev = 0
+    for (const observer of [...observers]) observer.listener({ kind: 'subscribing' })
+    if (this.socket?.readyState !== WebSocket.OPEN) return
+    this.socket.send(
+      JSON.stringify({
+        type: 'transcriptSubscribe',
+        sessionId,
+        fromRev: Math.floor(fromRev),
+      }),
+    )
+  }
+
   private openSocket(): void {
     this.openFeedSocket()
     if (this.closed || !this.online || this.socket) return
@@ -525,10 +577,8 @@ export class Device {
           caps: [CAP_SYNC_HTTP_V1],
         }),
       )
-      for (const sessionId of this.options.sessionIds) {
-        ws.send(JSON.stringify({ type: 'transcriptSubscribe', sessionId }))
-      }
       this.setConnected(true)
+      for (const sessionId of this.follows.keys()) this.subscribeTranscript(sessionId)
       void this.catchUp()
     })
     ws.on('message', (data) => {
@@ -536,7 +586,7 @@ export class Device {
         type?: string
         sessionId?: string
         items?: TranscriptItem[]
-        reset?: boolean
+        rev?: number
         seq?: number
         feedId?: string
         epoch?: string
@@ -548,11 +598,15 @@ export class Device {
         return
       }
       this.socketFrames.set(frame.type ?? '?', (this.socketFrames.get(frame.type ?? '?') ?? 0) + 1)
-      if (frame.type !== 'transcriptDelta' || !frame.sessionId || !Array.isArray(frame.items))
-        return
-      this.transcripts
-        .get(frame.sessionId as SessionId)
-        ?.merge(frame.items, { reset: frame.reset === true })
+      if (!frame.sessionId) return
+      const sessionId = frame.sessionId as SessionId
+      if (frame.type === 'transcriptItems' && Array.isArray(frame.items)) {
+        this.emitFollow(sessionId, { kind: 'items', items: frame.items })
+      } else if (frame.type === 'transcriptFollowing' && typeof frame.rev === 'number') {
+        this.emitFollow(sessionId, { kind: 'following', rev: frame.rev })
+      } else if (frame.type === 'transcriptReread') {
+        this.emitFollow(sessionId, { kind: 'reread' })
+      }
     })
     const lost = (): void => {
       if (this.socket !== ws) return
@@ -718,6 +772,7 @@ export class Device {
     this.drafts = undefined
     this.conversations.clear()
     this.transcripts.clear()
+    this.follows.clear()
     this.records.dispose()
     this.records = new RecordsView()
     this.outbox?.dispose()

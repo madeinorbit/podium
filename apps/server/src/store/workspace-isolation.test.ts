@@ -208,6 +208,25 @@ const sessionsGroup: Group = {
         )
       },
     },
+    // The history uploaded before the item store (POD-9060): its candidates and a handled mark.
+    chatHistory: {
+      read: async ({ store }) => ({
+        candidates: await store.chatHistory.candidates(sessions.MACHINE, undefined, 50),
+      }),
+      write: async ({ store, tag }) => {
+        await store.transact(async () => {
+          await store.chatHistory.setState(sessions.sid(1), sessions.MACHINE, 'done')
+          await store.chatHistory.insert(sessions.sid(2), sessions.MACHINE, 'none', {
+            firstSeq: -5,
+            lastSeq: -1,
+            fileKey: `chat/${tag}/s2-history`,
+            bytes: 10,
+            items: 5,
+            sha256: (tag === 'a' ? 'f' : 'e').repeat(64),
+          })
+        })
+      },
+    },
     // Packed items (POD-9058): the session's packs, and the commit of a second pack.
     chatPacks: {
       read: async ({ store }) => ({ packs: await store.chatPacks.ofSession(sessions.sid(1)) }),

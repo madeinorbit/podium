@@ -461,6 +461,7 @@ const ISSUE_AGGREGATE_KEYS = [
   'updatedAt',
   'visibility',
   'worktreePath',
+  'worktreePending',
 ]
 
 describe('the canonical key sets are pinned exactly', () => {
@@ -468,7 +469,7 @@ describe('the canonical key sets are pinned exactly', () => {
     expect(Object.keys(SessionAggregate.shape).sort()).toEqual(SESSION_AGGREGATE_KEYS)
   })
 
-  it('IssueAggregate carries exactly these 59 keys and no others', () => {
+  it('IssueAggregate carries exactly these 60 keys and no others', () => {
     expect(Object.keys(IssueAggregate.shape).sort()).toEqual(ISSUE_AGGREGATE_KEYS)
   })
 

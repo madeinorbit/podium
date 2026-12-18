@@ -823,6 +823,28 @@ export interface HarnessInstallPorts extends HarnessCheckPorts {
    * removed so they all derive from that `HOME`.
    */
   installerEnv: Readonly<Record<string, string>>
+  /** Extract one named regular member into a fixed executable name. */
+  extractReleaseFile(
+    archive: string,
+    format: 'tar.gz' | 'zip',
+    member: string,
+    dir: string,
+    executable: string,
+  ): Promise<void>
+  /** Extract one named directory keeping its contents together. */
+  extractReleaseDirectory(
+    archive: string,
+    format: 'tar.gz' | 'zip',
+    member: string,
+    dir: string,
+  ): Promise<void>
+  /** Extract every root entry of an archive together in one fresh bundle. */
+  extractReleaseBundle(
+    archive: string,
+    format: 'tar.gz' | 'zip',
+    dir: string,
+    bundle: string,
+  ): Promise<void>
 }
 
 /**

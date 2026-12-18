@@ -11,7 +11,6 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { extractReleaseFile } from '../../inventory/release-archive.js'
 import type {
   HarnessCheckPorts,
   HarnessInstall,
@@ -68,7 +67,7 @@ export const antigravityManagedInstall: HarnessInstall = {
       if (windows) await rename(download, join(dir, executable))
       // The archive holds one file, `antigravity`; install.sh names it `agy`.
       // Only that member is read, and no archive path becomes a file path.
-      else await extractReleaseFile(download, 'tar.gz', 'antigravity', dir, executable)
+      else await ports.extractReleaseFile(download, 'tar.gz', 'antigravity', dir, executable)
       await chmod(join(dir, executable), 0o755)
       return {
         executable,

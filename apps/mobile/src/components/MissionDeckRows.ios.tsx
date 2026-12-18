@@ -481,7 +481,11 @@ function StageMark({
 
 /** Dot needs you, ring idle/working, check done; the Working word carries motion. */
 function SessionMark({ word, line }: { word: SessionWord; line: number }) {
-  const glyph =
+  const glyph: {
+    symbol: NonNullable<import('react').ComponentProps<typeof Image>['systemName']>
+    size: number
+    tint: string
+  } =
     word === 'needs-you'
       ? { symbol: 'circle.fill', size: 8, tint: color.needsYou }
       : word === 'error'

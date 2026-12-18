@@ -49,8 +49,8 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
    */
   const SELECTOR_READ = new RegExp(
     [
-      'Podium-Workspace',
-      'podium-workspace',
+      '["\']Podium-Workspace(?:-Id)?["\']',
+      '["\']podium-workspace(?:-id)?["\']',
       'WORKSPACE_(?:ID_HEADER|HEADER|QUERY)\\b',
       '(?:searchParams\\.(?:get|getAll|has)|\\.queries|\\.query|\\.param)\\(\\s*[\'"]workspace[\'"]',
       '\\.query\\(\\)\\s*(?:\\.workspace\\b|\\[)',
@@ -79,12 +79,20 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
     expect(readers(WORKSPACE_INPUT)).toEqual([
       // A token-authenticated control-plane callback, outside the public edge.
       'apps/server/src/modules/cloud/operation-ended-route.ts',
+      // The hosted import's job payload and package manifest (POD-9039/9040): the grant names
+      // the workspace; neither is a request's selector and both are checked against that grant.
+      'apps/server/src/modules/workspace-import/refs.ts',
+      'apps/server/src/modules/workspace-package/format.ts',
       // An install-level job payload naming the workspace whose blobs it removes,
       // scheduled by the purge transaction rather than parsed from a request.
       'apps/server/src/modules/workspace-purge/purge-job.ts',
+      // Server move and import wire frames/results (POD-9040/9041): a machine move or hosted
+      // import carries the workspace in its data, never selected by the public edge.
+      'packages/protocol/src/messages/server-transfer.ts',
       // The join and pairing envelopes the server WRITES for a device to read;
       // no server route parses them from a request.
       'packages/protocol/src/pairing.ts',
+      'packages/protocol/src/workspace-import.ts',
     ])
   })
 })

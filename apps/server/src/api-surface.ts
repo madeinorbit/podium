@@ -985,6 +985,9 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // A daemon's upload of a long tool output's body (POD-9059): the same token and binding.
   route('http:GET /machine-upload/chat-body/:sessionId/:sha256', '/machine-upload/', A),
   route('http:PUT /machine-upload/chat-body/:sessionId/:sha256/:part', '/machine-upload/', A),
+  // The hosted import of a moved workspace (POD-9040): the source server's calls, behind its
+  // one-time import grant, unbound at the edge because the grant names the workspace.
+  route('http:ALL /import/v1/*', '/import/', A),
   // Given only the request, before the edge; `register` offers no registry.
   route('hook:plugin onRequest', 'plugin onRequest', A),
   route('unix:control socket', 'control socket', A),

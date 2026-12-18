@@ -207,9 +207,11 @@ it('removes retired session rows and linked work in each workspace while preserv
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     for (const workspace of WORKSPACES) {
       const expected = workspace === 'one' ? ['ordinary', 'retired'] : ['collision', 'ordinary']
-      const ids = (table: string, column = 'session_id') =>
+      const ids = (table: string, column = 'session_id', where = '') =>
         db
-          .prepare(`SELECT ${column} AS id FROM ${table} WHERE workspace_id = ? ORDER BY ${column}`)
+          .prepare(
+            `SELECT ${column} AS id FROM ${table} WHERE workspace_id = ?${where} ORDER BY ${column}`,
+          )
           .all(workspace)
           .map((row) => (row as { id: string }).id)
       expect(ids('sessions', 'id')).toEqual(expected)
@@ -228,7 +230,9 @@ it('removes retired session rows and linked work in each workspace while preserv
         expected.map((id) => `session:${id}`),
       )
       expect(ids('machine_command_files', 'command_id')).toEqual(expected.map((id) => `run-${id}`))
-      expect(ids('jobs', 'job_key')).toEqual(expected)
+      // Later migrations seed their own background jobs; the removed sessions' retry jobs are
+      // the ones this rewrite deletes.
+      expect(ids('jobs', 'job_key', " AND kind = 'session.retry-input'")).toEqual(expected)
       expect(ids('changes', 'entity_id')).toEqual(expected)
       expect(
         db

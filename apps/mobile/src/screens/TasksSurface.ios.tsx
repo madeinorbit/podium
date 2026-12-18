@@ -55,7 +55,7 @@ import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { isFinished } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
 import { observer } from 'mobx-react-lite'
-import { Fragment, type ReactNode, useState } from 'react'
+import { type ComponentProps, Fragment, type ReactNode, useState } from 'react'
 import { StyleSheet, useWindowDimensions, View } from 'react-native'
 import { issueObserver as taskObserver } from '../client/issue-observer'
 import { useMobilePool } from '../client/mobile-pool'
@@ -133,7 +133,7 @@ const noteRow = [
   listRowInsets({ leading: CARD_INSET, trailing: CARD_INSET, top: 8, bottom: 8 }),
 ]
 
-const MARK_SYMBOL: Record<TaskRowMark, string> = {
+const MARK_SYMBOL: Record<TaskRowMark, NonNullable<ComponentProps<typeof Image>['systemName']>> = {
   needs: 'circle.fill',
   working: 'circle',
   resting: 'circle',

@@ -123,6 +123,9 @@ function Phrase({
       ],
       { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' },
     )
+    // Cancelling on unmount/supersession rejects the finished promise; nobody awaits it, so
+    // observe the rejection rather than leave an unhandled AbortError.
+    void animation.finished.catch(() => {})
     const timer = setTimeout(() => setLeaving(undefined), 220)
     return () => {
       animation.cancel()

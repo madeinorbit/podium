@@ -19875,6 +19875,38 @@
       "encoded": "{\"kind\":\"command\",\"toolName\":\"toolName\",\"text\":\"text\",\"description\":\"description\",\"capture\":\"complete\"}"
     },
     {
+      "schema": "TranscriptImage",
+      "variant": "minimal",
+      "wire": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1,
+        "mediaType": "mediaType",
+        "width": 1,
+        "height": 1,
+        "kept": "whole"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"mediaType\",\"width\":1,\"height\":1,\"kept\":\"whole\"}"
+    },
+    {
+      "schema": "TranscriptImage",
+      "variant": "full",
+      "wire": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1,
+        "mediaType": "mediaType",
+        "width": 1,
+        "height": 1,
+        "kept": "whole"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"mediaType\",\"width\":1,\"height\":1,\"kept\":\"whole\"}"
+    },
+    {
       "schema": "TranscriptItem",
       "variant": "minimal",
       "wire": {
@@ -19894,6 +19926,8 @@
         "id": "id",
         "streamId": "streamId",
         "cursor": "cursor",
+        "seq": 1,
+        "rev": 1,
         "role": "user",
         "promptEntry": true,
         "harnessRef": [
@@ -19954,7 +19988,18 @@
           "durationMs": 1,
           "output": {
             "capture": "complete",
-            "note": "toolExecution.output.note"
+            "note": "toolExecution.output.note",
+            "tail": "toolExecution.output.tail",
+            "body": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 1,
+              "mediaType": "toolExecution.output.body.mediaType",
+              "lines": 1,
+              "cut": {
+                "at": 1,
+                "bytes": 1
+              }
+            }
           }
         },
         "toolBatch": {
@@ -19964,7 +20009,17 @@
         "tags": [
           {
             "kind": "image",
-            "label": "tags[0].label"
+            "label": "tags[0].label",
+            "path": "tags[0].path",
+            "image": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 1,
+              "mediaType": "tags[0].image.mediaType",
+              "width": 1,
+              "height": 1,
+              "kept": "whole"
+            },
+            "unavailable": true
           }
         ],
         "toolPaths": ["toolPaths[0]"],
@@ -19988,7 +20043,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"role\":\"user\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"file-edit\",\"edit\":{\"kind\":\"file-edit\",\"path\":\"toolEffects[0].edit.path\",\"mode\":\"replace\",\"hunks\":[{\"path\":\"toolEffects[0].edit.hunks[0].path\",\"oldText\":\"toolEffects[0].edit.hunks[0].oldText\",\"newText\":\"toolEffects[0].edit.hunks[0].newText\"}],\"patch\":\"toolEffects[0].edit.patch\",\"added\":1,\"removed\":1,\"changedFileCount\":1,\"moreFiles\":1,\"unavailable\":true,\"truncated\":true},\"userModified\":true}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"message\"},\"tags\":[{\"kind\":\"image\",\"label\":\"tags[0].label\"}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"recap\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":1,\"postTokens\":1,\"idle\":true,\"notice\":\"compaction.notice\"},\"durationMs\":1,\"thinking\":{\"visibility\":\"full\",\"endTs\":\"thinking.endTs\"}}"
+      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"seq\":1,\"rev\":1,\"role\":\"user\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"file-edit\",\"edit\":{\"kind\":\"file-edit\",\"path\":\"toolEffects[0].edit.path\",\"mode\":\"replace\",\"hunks\":[{\"path\":\"toolEffects[0].edit.hunks[0].path\",\"oldText\":\"toolEffects[0].edit.hunks[0].oldText\",\"newText\":\"toolEffects[0].edit.hunks[0].newText\"}],\"patch\":\"toolEffects[0].edit.patch\",\"added\":1,\"removed\":1,\"changedFileCount\":1,\"moreFiles\":1,\"unavailable\":true,\"truncated\":true},\"userModified\":true}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"toolExecution.output.note\",\"tail\":\"toolExecution.output.tail\",\"body\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"toolExecution.output.body.mediaType\",\"lines\":1,\"cut\":{\"at\":1,\"bytes\":1}}}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"message\"},\"tags\":[{\"kind\":\"image\",\"label\":\"tags[0].label\",\"path\":\"tags[0].path\",\"image\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"tags[0].image.mediaType\",\"width\":1,\"height\":1,\"kept\":\"whole\"},\"unavailable\":true}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"recap\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":1,\"postTokens\":1,\"idle\":true,\"notice\":\"compaction.notice\"},\"durationMs\":1,\"thinking\":{\"visibility\":\"full\",\"endTs\":\"thinking.endTs\"}}"
     },
     {
       "schema": "TranscriptItem",
@@ -19997,6 +20052,8 @@
         "id": "id",
         "streamId": "streamId",
         "cursor": "cursor",
+        "seq": 2,
+        "rev": 2,
         "role": "assistant",
         "promptEntry": false,
         "harnessRef": [
@@ -20048,7 +20105,18 @@
           "durationMs": 2,
           "output": {
             "capture": "truncated",
-            "note": "toolExecution.output.note"
+            "note": "toolExecution.output.note",
+            "tail": "toolExecution.output.tail",
+            "body": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 2,
+              "mediaType": "toolExecution.output.body.mediaType",
+              "lines": 2,
+              "cut": {
+                "at": 2,
+                "bytes": 2
+              }
+            }
           }
         },
         "toolBatch": {
@@ -20058,7 +20126,17 @@
         "tags": [
           {
             "kind": "file",
-            "label": "tags[0].label"
+            "label": "tags[0].label",
+            "path": "tags[0].path",
+            "image": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 2,
+              "mediaType": "tags[0].image.mediaType",
+              "width": 2,
+              "height": 2,
+              "kept": "preview"
+            },
+            "unavailable": true
           }
         ],
         "toolPaths": ["toolPaths[0]"],
@@ -20082,7 +20160,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"toolEffects[0].operation.commit.sha\",\"kind\":\"toolEffects[0].operation.commit.kind\",\"branch\":\"toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"toolEffects[0].operation.branch.ref\",\"action\":\"toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\"}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"compaction.notice\"},\"durationMs\":2,\"thinking\":{\"visibility\":\"summary\",\"endTs\":\"thinking.endTs\"}}"
+      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"seq\":2,\"rev\":2,\"role\":\"assistant\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"git-operation\",\"operation\":{\"commit\":{\"sha\":\"toolEffects[0].operation.commit.sha\",\"kind\":\"toolEffects[0].operation.commit.kind\",\"branch\":\"toolEffects[0].operation.commit.branch\"},\"branch\":{\"ref\":\"toolEffects[0].operation.branch.ref\",\"action\":\"toolEffects[0].operation.branch.action\"}}}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"actions\",\"inputs\":[{\"kind\":\"tool\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"truncated\"}],\"omittedInputs\":2,\"status\":\"completed\",\"exitCode\":2,\"durationMs\":2,\"output\":{\"capture\":\"truncated\",\"note\":\"toolExecution.output.note\",\"tail\":\"toolExecution.output.tail\",\"body\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":2,\"mediaType\":\"toolExecution.output.body.mediaType\",\"lines\":2,\"cut\":{\"at\":2,\"bytes\":2}}}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\",\"path\":\"tags[0].path\",\"image\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":2,\"mediaType\":\"tags[0].image.mediaType\",\"width\":2,\"height\":2,\"kept\":\"preview\"},\"unavailable\":true}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"duration\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":2,\"postTokens\":2,\"idle\":false,\"notice\":\"compaction.notice\"},\"durationMs\":2,\"thinking\":{\"visibility\":\"summary\",\"endTs\":\"thinking.endTs\"}}"
     },
     {
       "schema": "TranscriptItem",
@@ -20091,6 +20169,8 @@
         "id": "id",
         "streamId": "streamId",
         "cursor": "cursor",
+        "seq": 3,
+        "rev": 3,
         "role": "tool",
         "promptEntry": true,
         "harnessRef": [
@@ -20132,7 +20212,18 @@
           "durationMs": 3,
           "output": {
             "capture": "unavailable",
-            "note": "toolExecution.output.note"
+            "note": "toolExecution.output.note",
+            "tail": "toolExecution.output.tail",
+            "body": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 3,
+              "mediaType": "toolExecution.output.body.mediaType",
+              "lines": 3,
+              "cut": {
+                "at": 3,
+                "bytes": 3
+              }
+            }
           }
         },
         "toolBatch": {
@@ -20142,7 +20233,17 @@
         "tags": [
           {
             "kind": "file",
-            "label": "tags[0].label"
+            "label": "tags[0].label",
+            "path": "tags[0].path",
+            "image": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 3,
+              "mediaType": "tags[0].image.mediaType",
+              "width": 3,
+              "height": 3,
+              "kept": "preview"
+            },
+            "unavailable": true
           }
         ],
         "toolPaths": ["toolPaths[0]"],
@@ -20166,7 +20267,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"toolEffects[0].taskId\"}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\"}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"thinking.endTs\"}}"
+      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"seq\":3,\"rev\":3,\"role\":\"tool\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"background-task\",\"taskId\":\"toolEffects[0].taskId\"}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":3,\"status\":\"failed\",\"exitCode\":3,\"durationMs\":3,\"output\":{\"capture\":\"unavailable\",\"note\":\"toolExecution.output.note\",\"tail\":\"toolExecution.output.tail\",\"body\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":3,\"mediaType\":\"toolExecution.output.body.mediaType\",\"lines\":3,\"cut\":{\"at\":3,\"bytes\":3}}}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\",\"path\":\"tags[0].path\",\"image\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":3,\"mediaType\":\"tags[0].image.mediaType\",\"width\":3,\"height\":3,\"kept\":\"preview\"},\"unavailable\":true}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"compaction\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":3,\"postTokens\":3,\"idle\":true,\"notice\":\"compaction.notice\"},\"durationMs\":3,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"thinking.endTs\"}}"
     },
     {
       "schema": "TranscriptItem",
@@ -20175,6 +20276,8 @@
         "id": "id",
         "streamId": "streamId",
         "cursor": "cursor",
+        "seq": 4,
+        "rev": 4,
         "role": "system",
         "promptEntry": false,
         "harnessRef": [
@@ -20218,7 +20321,18 @@
           "durationMs": 4,
           "output": {
             "capture": "unknown",
-            "note": "toolExecution.output.note"
+            "note": "toolExecution.output.note",
+            "tail": "toolExecution.output.tail",
+            "body": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 4,
+              "mediaType": "toolExecution.output.body.mediaType",
+              "lines": 4,
+              "cut": {
+                "at": 4,
+                "bytes": 4
+              }
+            }
           }
         },
         "toolBatch": {
@@ -20228,7 +20342,17 @@
         "tags": [
           {
             "kind": "file",
-            "label": "tags[0].label"
+            "label": "tags[0].label",
+            "path": "tags[0].path",
+            "image": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 4,
+              "mediaType": "tags[0].image.mediaType",
+              "width": 4,
+              "height": 4,
+              "kept": "preview"
+            },
+            "unavailable": true
           }
         ],
         "toolPaths": ["toolPaths[0]"],
@@ -20252,7 +20376,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"toolEffects[0].interpretation\"}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\"}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"thinking.endTs\"}}"
+      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"seq\":4,\"rev\":4,\"role\":\"system\",\"promptEntry\":false,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":false,\"dropped\":false,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"termination\",\"interrupted\":true,\"timedOutAfterMs\":4,\"interpretation\":\"toolEffects[0].interpretation\"}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":4,\"status\":\"interrupted\",\"exitCode\":4,\"durationMs\":4,\"output\":{\"capture\":\"unknown\",\"note\":\"toolExecution.output.note\",\"tail\":\"toolExecution.output.tail\",\"body\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":4,\"mediaType\":\"toolExecution.output.body.mediaType\",\"lines\":4,\"cut\":{\"at\":4,\"bytes\":4}}}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\",\"path\":\"tags[0].path\",\"image\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":4,\"mediaType\":\"tags[0].image.mediaType\",\"width\":4,\"height\":4,\"kept\":\"preview\"},\"unavailable\":true}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":false,\"systemKind\":\"file-changed\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":4,\"postTokens\":4,\"idle\":false,\"notice\":\"compaction.notice\"},\"durationMs\":4,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"thinking.endTs\"}}"
     },
     {
       "schema": "TranscriptItem",
@@ -20261,6 +20385,8 @@
         "id": "id",
         "streamId": "streamId",
         "cursor": "cursor",
+        "seq": 5,
+        "rev": 5,
         "role": "thinking",
         "promptEntry": true,
         "harnessRef": [
@@ -20302,7 +20428,18 @@
           "durationMs": 5,
           "output": {
             "capture": "unknown",
-            "note": "toolExecution.output.note"
+            "note": "toolExecution.output.note",
+            "tail": "toolExecution.output.tail",
+            "body": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 5,
+              "mediaType": "toolExecution.output.body.mediaType",
+              "lines": 5,
+              "cut": {
+                "at": 5,
+                "bytes": 5
+              }
+            }
           }
         },
         "toolBatch": {
@@ -20312,7 +20449,17 @@
         "tags": [
           {
             "kind": "file",
-            "label": "tags[0].label"
+            "label": "tags[0].label",
+            "path": "tags[0].path",
+            "image": {
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "bytes": 5,
+              "mediaType": "tags[0].image.mediaType",
+              "width": 5,
+              "height": 5,
+              "kept": "preview"
+            },
+            "unavailable": true
           }
         ],
         "toolPaths": ["toolPaths[0]"],
@@ -20336,7 +20483,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"toolEffects[0].key\"}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"toolExecution.output.note\"}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\"}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"thinking.endTs\"}}"
+      "encoded": "{\"id\":\"id\",\"streamId\":\"streamId\",\"cursor\":\"cursor\",\"seq\":5,\"rev\":5,\"role\":\"thinking\",\"promptEntry\":true,\"harnessRef\":[{\"kind\":\"harnessRef[0].kind\",\"id\":\"harnessRef[0].id\"}],\"queued\":true,\"dropped\":true,\"ts\":\"ts\",\"text\":\"text\",\"toolName\":\"toolName\",\"toolInput\":\"toolInput\",\"toolTitle\":\"toolTitle\",\"toolInputJson\":\"toolInputJson\",\"toolResult\":\"toolResult\",\"toolEffects\":[{\"kind\":\"unknown\",\"key\":\"toolEffects[0].key\"}],\"toolUseId\":\"toolUseId\",\"toolExecution\":{\"kind\":\"continuation\",\"inputs\":[{\"kind\":\"continuation\",\"toolName\":\"toolExecution.inputs[0].toolName\",\"text\":\"toolExecution.inputs[0].text\",\"description\":\"toolExecution.inputs[0].description\",\"capture\":\"unknown\"}],\"omittedInputs\":5,\"status\":\"interrupted\",\"exitCode\":5,\"durationMs\":5,\"output\":{\"capture\":\"unknown\",\"note\":\"toolExecution.output.note\",\"tail\":\"toolExecution.output.tail\",\"body\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":5,\"mediaType\":\"toolExecution.output.body.mediaType\",\"lines\":5,\"cut\":{\"at\":5,\"bytes\":5}}}},\"toolBatch\":{\"id\":\"toolBatch.id\",\"kind\":\"step\"},\"tags\":[{\"kind\":\"file\",\"label\":\"tags[0].label\",\"path\":\"tags[0].path\",\"image\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":5,\"mediaType\":\"tags[0].image.mediaType\",\"width\":5,\"height\":5,\"kept\":\"preview\"},\"unavailable\":true}],\"toolPaths\":[\"toolPaths[0]\"],\"event\":\"interrupt\",\"answer\":true,\"systemKind\":\"tool-summary\",\"summarizes\":[\"summarizes[0]\"],\"compaction\":{\"trigger\":\"compaction.trigger\",\"preTokens\":5,\"postTokens\":5,\"idle\":true,\"notice\":\"compaction.notice\"},\"durationMs\":5,\"thinking\":{\"visibility\":\"redacted\",\"endTs\":\"thinking.endTs\"}}"
     },
     {
       "schema": "TranscriptItemRef",
@@ -20360,6 +20507,38 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"id\":\"id\",\"cursor\":\"cursor\"}"
+    },
+    {
+      "schema": "TranscriptOutputBody",
+      "variant": "minimal",
+      "wire": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1,
+        "mediaType": "mediaType",
+        "lines": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"mediaType\",\"lines\":1}"
+    },
+    {
+      "schema": "TranscriptOutputBody",
+      "variant": "full",
+      "wire": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1,
+        "mediaType": "mediaType",
+        "lines": 1,
+        "cut": {
+          "at": 1,
+          "bytes": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"mediaType\",\"lines\":1,\"cut\":{\"at\":1,\"bytes\":1}}"
     },
     {
       "schema": "TranscriptPolicy",
@@ -20415,12 +20594,22 @@
       "variant": "full",
       "wire": {
         "kind": "image",
-        "label": "label"
+        "label": "label",
+        "path": "path",
+        "image": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bytes": 1,
+          "mediaType": "image.mediaType",
+          "width": 1,
+          "height": 1,
+          "kept": "whole"
+        },
+        "unavailable": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"image\",\"label\":\"label\"}"
+      "encoded": "{\"kind\":\"image\",\"label\":\"label\",\"path\":\"path\",\"image\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"image.mediaType\",\"width\":1,\"height\":1,\"kept\":\"whole\"},\"unavailable\":true}"
     },
     {
       "schema": "TranscriptThinking",
@@ -20607,13 +20796,24 @@
         "durationMs": 1,
         "output": {
           "capture": "complete",
-          "note": "output.note"
+          "note": "output.note",
+          "tail": "output.tail",
+          "body": {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "bytes": 1,
+            "mediaType": "output.body.mediaType",
+            "lines": 1,
+            "cut": {
+              "at": 1,
+              "bytes": 1
+            }
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"inputs[0].toolName\",\"text\":\"inputs[0].text\",\"description\":\"inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"output.note\"}}"
+      "encoded": "{\"kind\":\"commands\",\"inputs\":[{\"kind\":\"command\",\"toolName\":\"inputs[0].toolName\",\"text\":\"inputs[0].text\",\"description\":\"inputs[0].description\",\"capture\":\"complete\"}],\"omittedInputs\":1,\"status\":\"running\",\"exitCode\":1,\"durationMs\":1,\"output\":{\"capture\":\"complete\",\"note\":\"output.note\",\"tail\":\"output.tail\",\"body\":{\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"bytes\":1,\"mediaType\":\"output.body.mediaType\",\"lines\":1,\"cut\":{\"at\":1,\"bytes\":1}}}}"
     },
     {
       "schema": "UpdateChannel",

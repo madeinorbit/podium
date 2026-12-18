@@ -18,7 +18,7 @@ import {
   scrollDismissesKeyboard,
   tint,
 } from '@expo/ui/swift-ui/modifiers'
-import { type ReactNode, useState } from 'react'
+import { type ComponentProps, type ReactNode, useState } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { VisibleContent } from '../../lib/visible-content'
 import { color } from '../../theme/theme'
@@ -158,7 +158,7 @@ export function DetailPrimaryRow({
   testID,
 }: {
   label: string
-  systemImage?: string
+  systemImage?: NonNullable<ComponentProps<typeof Image>['systemName']>
   onPress: () => void
   testID?: string
 }) {

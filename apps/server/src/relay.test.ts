@@ -240,6 +240,26 @@ const bind = (sessionId: SessionId) =>
     geometry: G,
   }) as const
 
+/** A finished user item as the daemon's one item path sends it (POD-9055). */
+const promptItemFrame = (sessionId: SessionId, id: string, text: string, seq = 1) =>
+  ({
+    type: 'runtimeEvent',
+    deliveryId: `item-${id}`,
+    sessionId,
+    event: {
+      t: 'item',
+      item: {
+        kind: 'complete',
+        item: { id, cursor: id, role: 'user', text, ts: '2026-09-30T01:40:00.000Z' },
+      },
+      at: '2026-09-30T01:40:00.000Z',
+      provenance: 'live',
+      cursor: { segmentId: `prompt-${sessionId}`, components: { seq } },
+      observerGeneration: 1,
+      turnEpoch: 1,
+    },
+  }) as const
+
 /** Auto-continue's 'continue' as typed: inside the short frame (POD-4868). */
 const CONTINUE_IN_SHORT_FRAME = expect.stringMatching(
   /^\[podium message (msg_\S+) · from system:auto-continue · to your session\]\ncontinue\n\[end podium message \1\]$/,
@@ -2135,12 +2155,10 @@ describe('SessionRegistry', () => {
     const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg2, () => {})
     // Now a first prompt arrives.
-    await reg2.gateway.routeDaemonFrame(reg2.sessionStore.hostMachine!.id, {
-      type: 'transcriptDelta',
-      sessionId,
-      items: [{ id: 'u1', role: 'user', text: 'Refactor the transcript reader', cursor: 'c1' }],
-      tail: 'c1',
-    })
+    await reg2.gateway.routeDaemonFrame(
+      reg2.sessionStore.hostMachine!.id,
+      promptItemFrame(sessionId, 'u1', 'Refactor the transcript reader'),
+    )
     const listed = (await reg2.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )
@@ -3262,12 +3280,10 @@ describe('structured transcript channel', () => {
     await runStarted(reg, sessionId)
     const client = sink()
     attachTestClient(reg.clientGateway, client.send)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptDelta',
-      sessionId,
-      items: [{ id: 'u1', role: 'user', text: 'Refactor the transcript reader', cursor: 'c1' }],
-      tail: 'c1',
-    })
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      promptItemFrame(sessionId, 'u1', 'Refactor the transcript reader'),
+    )
     // First-prompt fallback names the session from the first user prompt.
     expect(client.sent.map((m) => m.type)).not.toContain('sessionTitleChanged')
     const titled = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
@@ -3289,28 +3305,22 @@ describe('structured transcript channel', () => {
     // The user opened the session by typing `/model`. Claude records that turn as a
     // pseudo-XML wrapper, NOT as a prompt — titling from it used to produce the
     // literal "<command-name>/model</command-name>" and lock it in forever.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptDelta',
-      sessionId,
-      items: [
-        {
-          id: 'u1',
-          role: 'user',
-          text: '<command-name>/model</command-name>\n<command-message>model</command-message>',
-          cursor: 'c1',
-        },
-      ],
-      tail: 'c1',
-    })
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      promptItemFrame(
+        sessionId,
+        'u1',
+        '<command-name>/model</command-name>\n<command-message>model</command-message>',
+        1,
+      ),
+    )
     expect(client.sent.filter((m) => ['sessionTitleChanged'].includes(m.type))).toEqual([])
 
     // …then they say what they actually want. THAT titles the session.
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'transcriptDelta',
-      sessionId,
-      items: [{ id: 'u2', role: 'user', text: 'Refactor the transcript reader', cursor: 'c2' }],
-      tail: 'c2',
-    })
+    await reg.gateway.routeDaemonFrame(
+      reg.sessionStore.hostMachine!.id,
+      promptItemFrame(sessionId, 'u2', 'Refactor the transcript reader', 2),
+    )
     const titled = (await reg.live.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === sessionId,
     )

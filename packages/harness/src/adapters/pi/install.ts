@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { extractReleaseDirectory } from '../../inventory/release-archive.js'
 import {
   type HarnessCheckPorts,
   type HarnessInstall,
@@ -57,7 +56,12 @@ export const piManagedInstall: HarnessInstall = {
         if (hash.digest('hex') !== integrity.digest)
           throw new Error('Pi archive checksum verification FAILED')
       }
-      await extractReleaseDirectory(archive, name.endsWith('.zip') ? 'zip' : 'tar.gz', 'pi', dir)
+      await ports.extractReleaseDirectory(
+        archive,
+        name.endsWith('.zip') ? 'zip' : 'tar.gz',
+        'pi',
+        dir,
+      )
       await chmod(join(dir, executable), 0o755)
       return { executable, integrity, source: asset.browser_download_url }
     } finally {

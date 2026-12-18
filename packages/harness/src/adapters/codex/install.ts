@@ -10,7 +10,6 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { extractReleaseBundle } from '../../inventory/release-archive.js'
 import type { HarnessCheckPorts, HarnessInstall, HarnessInstallScript } from '../../manifest.js'
 
 const INSTALL_SCRIPT_URL = 'https://chatgpt.com/codex/install.sh'
@@ -104,7 +103,7 @@ export const codexManagedInstall: HarnessInstall & { readonly updateNotice: stri
       for await (const chunk of createReadStream(archive)) hash.update(chunk)
       if (hash.digest('hex') !== digest)
         throw new Error('Codex archive checksum verification FAILED')
-      await extractReleaseBundle(archive, 'tar.gz', dir, 'package')
+      await ports.extractReleaseBundle(archive, 'tar.gz', dir, 'package')
       await chmod(join(dir, executable), 0o755)
       return { executable, source, integrity: { kind: 'sha256', digest } }
     } finally {

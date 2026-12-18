@@ -214,6 +214,42 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/workspace-package.ts:pageRows',
+    "The workspace package exporter/importer's bounded keyset page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace in its primary-key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:scheduleImpliedJobs',
+    "Schedules the jobs a freshly imported workspace's rows imply (POD-9039), once in the import transaction from that new suspended workspace's tables; the DISTINCT sorts only those keys to insert one job per key with ON CONFLICT DO NOTHING. Never a request path.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:pageSelfReferences',
+    "The workspace package's self-reference fix-up page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace whose reference column is set, in key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:insertRows',
+    "Writes one batch of carried rows into a freshly imported workspace suspended importing (POD-9039); SQLite's capture triggers read related tables only to map the rows for a change log the importer discards before commit, and no client app reads that new feed yet. Only an explicit import runs it.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:vaultKeyRow',
+    'One-row existence probe for the workspace vault key (vault_key holds at most one row per workspace), LIMIT 1, run only by an explicit package export.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:discardCaptureRows',
+    "Discards the capture rows the open import transaction's inserts made (POD-9039): sync_capture holds only rows captured since the transaction's last drain and is empty outside a write. Only an explicit import runs it.",
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:sqliteSequence',
+    'Reads one internal sqlite_sequence row by table name to reserve auto-numbered ids for an imported table (POD-9039); sqlite_sequence holds one row per auto-numbered table and runs only inside an explicit import.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:raiseSqliteSequence',
+    'Raises one internal sqlite_sequence row by table name to reserve auto-numbered ids for an imported table (POD-9039); sqlite_sequence holds one row per auto-numbered table and runs only inside an explicit import.',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts:<anonymous>',
+    'An installation-section keyset page (POD-9043): at most PACKAGE_PAGE (500) identity or install rows in primary-key order, first page or after the last key, during an explicit server move to one of the workspace machines.',
+  ],
+  [
     'apps/server/src/store/credentials.ts:vaultRotationPage',
     'The install rewrap worker seeks after its workspace cursor in the vault_key primary key, in that same order, and stops at LIMIT maxItems (50 in production). It reads at most one bounded page even when every vault uses the current outside key; no secret history is scanned (POD-8743).',
   ],
@@ -738,6 +774,17 @@ function auditRawSql(sites: readonly RawSqlSite[]): AuditedStatement[] {
 }
 
 /**
+ * Definitions that never run on SQLite, so are not planned here, keyed `file:name`, with why.
+ * The Postgres audit plans them.
+ */
+const POSTGRES_ONLY_DEFINITIONS: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/workspace-package.ts:reservePgIds',
+    'Reserves an auto-numbered id block from a Postgres sequence with nextval/pg_get_serial_sequence (POD-9039); reserveIds calls it only on Postgres, and SQLite uses sqlite_sequence instead.',
+  ],
+])
+
+/**
  * The repository as this audit reads it. It reads source it does not import (every
  * definition site, every raw statement), so it sits in the shard keyed on the whole tree.
  */
@@ -876,6 +923,7 @@ function auditDefinitions(
   const audited: AuditedStatement[] = []
   const explainErrors: string[] = []
   for (const { key, shape, statement } of built) {
+    if (POSTGRES_ONLY_DEFINITIONS.has(key)) continue
     let plan: string[]
     try {
       plan = explain(database, statement)
@@ -1264,6 +1312,10 @@ describe('POD-6148 — every repository query is served by an index', () => {
     )
     const listed = [...ALLOWLIST.keys(), ...WHOLE_TABLE_READS.keys(), ...SHAPE_DEBT.keys()]
     expect(listed.filter((key) => !flaggedKeys.has(key))).toEqual([])
+    // A definition SQLite never runs must still exist, and keep its reason.
+    const builtKeys = new Set(keyed.map((entry) => entry.key))
+    expect([...POSTGRES_ONLY_DEFINITIONS.keys()].filter((key) => !builtKeys.has(key))).toEqual([])
+    expect([...POSTGRES_ONLY_DEFINITIONS.values()].every((reason) => reason.length > 20)).toBe(true)
     // A key on two lists is two different decisions about one query.
     expect(listed.filter((key, index) => listed.indexOf(key) !== index)).toEqual([])
     const tables = tablesOf(database)
@@ -1991,8 +2043,9 @@ describe('POD-7034 — every statement under the operator statistics', () => {
     expect(applied).toBeGreaterThan(100)
     // Only the indexes dev/mw added after the capture are completed (POD-7118), and
     // the change log's covering names index (POD-7981), the machine-link primary key,
-    // and the conversation machine/epoch index (POD-8013).
-    expect(completed).toBeLessThan(18)
+    // the conversation machine/epoch index (POD-8013), and the chat history pending
+    // partial index (POD-9060).
+    expect(completed).toBeLessThan(19)
   })
 
   it(
@@ -2053,6 +2106,10 @@ describe('POD-7034 — every statement under the operator statistics', () => {
     [
       'apps/server/src/store/sessions.ts:refBackfillCandidates',
       "The boot ref backfill's third arm walks the partial index idx_sessions_refless_issue, which holds only the ref-less sessions with an issue (none on the operator's server), and sorts the few candidates it finds (POD-6222).",
+    ],
+    [
+      'apps/server/src/store/workspace-package.ts:pageSelfReferences',
+      "The workspace package's bounded self-reference pages (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace, first page or after the last key; with operator statistics SQLite may scan or sort one workspace's issues or workflow_runs for those pages, but only an explicit export/import runs them.",
     ],
   ])
 

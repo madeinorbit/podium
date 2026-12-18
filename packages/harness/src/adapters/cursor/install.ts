@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { extractReleaseDirectory } from '../../inventory/release-archive.js'
 import { type HarnessCheckPorts, type HarnessInstall, unsupported } from '../../manifest.js'
 
 export const cursorInstall = unsupported(
@@ -52,7 +51,7 @@ export const cursorManagedInstall: HarnessInstall = {
       for await (const chunk of createReadStream(archive)) hash.update(chunk)
       if (hash.digest('hex') !== digest)
         throw new Error('Cursor archive checksum verification FAILED')
-      await extractReleaseDirectory(archive, 'tar.gz', 'dist-package', dir)
+      await ports.extractReleaseDirectory(archive, 'tar.gz', 'dist-package', dir)
       await chmod(join(dir, executable), 0o755)
       // --help/--version bypass unknown-option checks, and command actions
       // initialize vendor services. Instead, a recognized guard must reach the

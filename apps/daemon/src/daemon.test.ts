@@ -2490,7 +2490,14 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       })
       await a.ready
       try {
-        a.send({ type: 'spawn', sessionId, agentKind: 'claude-code', cwd, geometry: G })
+        a.send({
+          type: 'spawn',
+          sessionId,
+          agentKind: 'claude-code',
+          cwd,
+          geometry: G,
+          resume: { kind: 'claude-session', value: resumeValue },
+        })
         await waitFor(() => a.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
         expect(await hostHasSession(label)).toBe(true)
       } finally {
@@ -4061,4 +4068,3 @@ function receivedItems(received: readonly { type: string }[], sessionId: string)
       : [],
   )
 }
-

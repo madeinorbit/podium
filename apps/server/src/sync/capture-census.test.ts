@@ -119,9 +119,11 @@ const PLAIN_BY_DESIGN: ReadonlyMap<string, string> = new Map(
       [
         'apps/server/src/store/workspace-package.ts:insertRows',
         'apps/server/src/store/workspace-package.ts:setSelfReferences',
+        'apps/server/src/store/workspace-package.ts:writeImportState',
+        'apps/server/src/store/workspace-package.ts:deleteImportState',
       ].map((key) => [
         key,
-        'The workspace package importer (POD-9039) writes a workspace suspended importing, under a new feed with an empty change log: every client app loads it from the start, so no reader is left for a captured change.',
+        'The workspace package importer (POD-9039) writes into a workspace suspended importing, under a new feed with an empty change log: every client app loads it from the start, so no reader is left for a captured change.',
       ]),
     ) as [string, string][],
 )
