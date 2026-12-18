@@ -22,17 +22,31 @@ async function page(url, viewport, scheme) {
 }
 
 // ---- web: the hand-over scene of the turn-line harness ---------------------
-for (const theme of ['dark', 'light']) {
+// `sameDay` dates the thought on the harness history's day, so no day mark
+// comes with it and the measurement is of the hand-over alone; otherwise it
+// is dated now, for a running time that reads as in a live chat.
+for (const [theme, sameDay] of [
+  ['dark', false],
+  ['light', false],
+  ['dark', true],
+]) {
+  const name = `${theme}${sameDay ? '-same-day' : ''}`
   const p = await page(
     `${web}/harness/turn-line.html?state=handover&width=760&height=620&theme=${theme}`,
     { width: 820, height: 700 },
     theme,
   )
-  if (theme === 'dark') await p.evaluate(() => document.documentElement.classList.add('dark'))
   await p.waitForFunction(() => window.handoverScroller?.textContent?.includes('Reply 12.'))
+  const toEnd = () =>
+    p.evaluate(() => {
+      const scroller = window.handoverScroller
+      scroller.scrollTop = scroller.scrollHeight
+    })
   const section = p.locator('[data-turn-pane]')
   const ROW = 'msg-live:thinking'
-  const STARTED = new Date(Date.now() - 7_000).toISOString()
+  const STARTED = sameDay
+    ? new Date(Date.UTC(2026, 9, 31, 17, 15, 0)).toISOString()
+    : new Date(Date.now() - 7_000).toISOString()
   const TEXT =
     'The guard runs before the session row exists, so the **first** send has nothing to check against.\n\nTwo ways out: move the guard after the insert, or let the insert carry the check.'
   const frame = (seq, text) =>
@@ -48,9 +62,11 @@ for (const theme of ['dark', 'light']) {
     )
   await frame(1, '')
   await p.waitForTimeout(300)
+  await toEnd()
+  await p.waitForTimeout(200)
   const turnLine = p.locator('[data-testid="turn-line"]').last()
-  report.web[`${theme}-closed`] = await turnLine.textContent()
-  await section.screenshot({ path: `${out}/web-${theme}-thinking-closed.png` })
+  report.web[`${name}-closed`] = await turnLine.textContent()
+  if (!sameDay) await section.screenshot({ path: `${out}/web-${name}-thinking-closed.png` })
 
   // Open the turn, then the thought, and let its words come.
   await turnLine.locator(':scope > button').click()
@@ -61,27 +77,30 @@ for (const theme of ['dark', 'light']) {
   await thought.locator('button.work-line-row').click()
   await frame(3, TEXT)
   await p.waitForTimeout(400)
+  await toEnd()
   const time = () => thought.locator('[data-testid="thinking-time"]').textContent()
   const t0 = await time()
   await p.waitForTimeout(2_100)
   const t1 = await time()
-  report.web[`${theme}-time`] = [t0, t1]
-  await section.screenshot({ path: `${out}/web-${theme}-thinking-open.png` })
+  report.web[`${name}-time`] = [t0, t1]
+  if (!sameDay) await section.screenshot({ path: `${out}/web-${name}-thinking-open.png` })
 
   // The hand-over, sampled every animation frame.
   const handover = await p.evaluate(
     async ({ ROW, STARTED, TEXT }) => {
       const scroller = window.handoverScroller
       const lines = () => [...scroller.querySelectorAll('[data-testid="thought-line"]')]
-      const top = () => {
-        const line = lines().at(-1)
-        return line ? line.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
+      const textTop = () => {
+        // The thought's opened text: the reader's place while it is open.
+        const body = scroller.querySelectorAll('[data-testid="thought-text"]')
+        const last = body[body.length - 1]
+        return last ? last.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
       }
       const samples = []
       let sampling = true
       const sample = () => {
         if (!sampling) return
-        samples.push({ drawn: lines().length, top: top() })
+        samples.push({ drawn: lines().length, textTop: textTop() })
         requestAnimationFrame(sample)
       }
       const frames = (n) =>
@@ -90,7 +109,7 @@ for (const theme of ['dark', 'light']) {
           const step = () => (--left <= 0 ? done(null) : requestAnimationFrame(step))
           requestAnimationFrame(step)
         })
-      const before = { top: top(), scrollTop: scroller.scrollTop }
+      const before = { textTop: textTop(), scrollTop: scroller.scrollTop }
       requestAnimationFrame(sample)
       await frames(2)
       const end = new Date(Date.parse(STARTED) + 12_000).toISOString()
@@ -111,18 +130,19 @@ for (const theme of ['dark', 'light']) {
       const line = lines().at(-1)
       return {
         before,
-        after: { top: top(), scrollTop: scroller.scrollTop },
+        after: { textTop: textTop(), scrollTop: scroller.scrollTop },
         drawnPerFrame: [...new Set(samples.map((s) => s.drawn))],
-        topPerFrame: [...new Set(samples.map((s) => s.top))],
+        textTopPerFrame: [...new Set(samples.map((s) => s.textTop))],
         label: line?.querySelector('.work-line-phrase')?.textContent ?? null,
         open: line?.getAttribute('data-open') ?? null,
+        dayMarks: scroller.querySelectorAll('[data-day-mark], .day-mark').length,
         frames: samples.length,
       }
     },
     { ROW, STARTED, TEXT },
   )
-  report.web[`${theme}-handover`] = handover
-  await section.screenshot({ path: `${out}/web-${theme}-thought-finished.png` })
+  report.web[`${name}-handover`] = handover
+  await section.screenshot({ path: `${out}/web-${name}-thought-finished.png` })
   await p.close()
 }
 
