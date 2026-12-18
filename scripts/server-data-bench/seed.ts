@@ -9,6 +9,10 @@
  *
  * Usage: bun --conditions=@podium/source scripts/server-data-bench/seed.ts
  *          --checkout=<arm checkout> --corpus=<corpus.json> --db=<state>/podium.db --out=<fixture.json>
+ *
+ * CONVERSATIONS (POD-9062): `--chats=<items>x<sessions>,…` writes synthetic conversations
+ * instead of a corpus (`seedChats`), e.g. `--chats=2000x10,20000x10,100000x5`; `--db` may be a
+ * `postgres://` URL. `[--pack-from=20000] [--seed=9062]`.
  */
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
@@ -283,6 +287,192 @@ async function seed(args: Record<string, string>): Promise<BenchFixture> {
   }
 }
 
+/**
+ * THE CONVERSATIONS OF THE LATENCY CHECK (POD-9062): one machine, one repository, and per size
+ * `count` sessions of `size` finished items each, every session on its own issue so the client
+ * apps list it. The items go in through the store's own append (`ChatItemsRepository.append`),
+ * 1,000 to a transaction, as the gate's commit writes them.
+ *
+ * Sessions of at least `packFrom` items are written as a conversation quiet for eight days, so
+ * their pack job (`chat.pack`, due seven days after the first item) is due at once: the server's
+ * worker packs them into files on its next boot (`scripts/conversation-latency/run.ts` boots it
+ * and waits until they are). Smaller ones stay rows.
+ */
+export interface ChatFixture {
+  kind: 'chats'
+  machine: { id: string; name: string; token: string }
+  repoPath: string
+  sessions: Array<{
+    id: string
+    issueId: string
+    title: string
+    size: number
+    tag: string
+    /** The newest item's marker: on screen once the conversation's last screen is drawn. */
+    newestMarker: string
+    /** Its items are meant to be in pack files (quiet for 8 days). */
+    packed: boolean
+  }>
+}
+
+export const CHAT_QUIET_MS = 8 * 24 * 60 * 60 * 1000
+const CHAT_BATCH = 1000
+
+export function parseChatSpec(spec: string): Array<{ size: number; count: number }> {
+  return spec.split(',').map((part) => {
+    const [size, count] = part.split('x').map(Number)
+    if (!Number.isInteger(size) || !Number.isInteger(count) || size! <= 0 || count! <= 0)
+      throw new Error(`--chats: "${part}" is not <items>x<sessions>`)
+    if (size! % 5 !== 0) throw new Error(`--chats: ${size} items is not whole turns of 5`)
+    return { size: size!, count: count! }
+  })
+}
+
+async function seedChats(args: Record<string, string>): Promise<ChatFixture> {
+  const checkout = args.checkout ?? join(dirname(new URL(import.meta.url).pathname), '../..')
+  const seedValue = Number(args.seed ?? 9062)
+  const plan = parseChatSpec(args.chats!)
+  const packFrom = Number(args['pack-from'] ?? 20_000)
+  const { chatItem, chatMarker, newestMarked } = await import('./chat-corpus')
+  const { SessionStore } = await import(join(checkout, 'apps/server/src/store.ts'))
+  const model = await import(join(checkout, 'packages/model/src/index.ts'))
+  const store = await SessionStore.open(args.db!, undefined, { changeCapture: 'whenLogAttaches' })
+  const owner = await model.firstAdminMemberId(store)
+  model.primeFirstAdminMember(owner)
+  const signingKey = join(checkout, 'packages/runtime/src/update-signing-key.ts')
+  if (existsSync(signingKey) && !args.db!.startsWith('postgres'))
+    (await import(signingKey)).readOrCreateUpdateSigningKey(dirname(args.db!))
+  const machine = {
+    id: benchUuid(seedValue, 'machine', 'latency'),
+    name: 'latency-bench',
+    token: `bench-latency-${seedValue}`,
+  }
+  const repoPath = '/bench/latency'
+  const now = Date.now()
+  await store.transact(async () => {
+    await store.machines.upsertMachine({
+      id: machine.id,
+      name: machine.name,
+      hostname: machine.name,
+      tokenHash: createHash('sha256').update(machine.token).digest('hex'),
+      ownerUserId: owner,
+      assignment: { server: false, agentExecution: true },
+    })
+    await store.repos.addRepo(repoPath, machine.id)
+  })
+  const sessions: ChatFixture['sessions'] = []
+  let seq = 0
+  for (const { size, count } of plan) {
+    for (let index = 0; index < count; index++) {
+      seq++
+      const tag = `s${size}n${index}`
+      const id = benchUuid(seedValue, 'session', tag)
+      const issueId = `iss_${benchUuid(seedValue, 'issue', tag)}`
+      const title = `Latency ${size} #${index}`
+      const packed = size >= packFrom
+      // The newest item is `end`; items are a second apart, ending at `end`.
+      const end = packed ? now - CHAT_QUIET_MS : now - 60_000
+      const createdAt = new Date(end - size * 1000).toISOString()
+      await store.transact(async () => {
+        await store.issues.upsertIssue(fixtureWriteScope(), {
+          id: issueId,
+          ownerUserId: owner,
+          visibility: 'personal',
+          createdByActor: owner,
+          createdByOnBehalfOf: owner,
+          repoPath,
+          seq,
+          title,
+          description: `Conversation latency check: ${size} items.`,
+          stage: 'in_progress',
+          worktreePath: null,
+          branch: null,
+          parentBranch: 'main',
+          defaultAgent: CLAUDE_CODE_HARNESS_KIND,
+          defaultModel: 'auto',
+          defaultEffort: 'auto',
+          linearId: null,
+          linearIdentifier: null,
+          linearUrl: null,
+          activityNotes: null,
+          notesUpdatedAt: null,
+          suggestedStage: null,
+          suggestedReason: null,
+          blockedBy: [],
+          dependencyNote: null,
+          prUrl: null,
+          createdAt,
+          updatedAt: new Date(end).toISOString(),
+          archived: false,
+          priority: 2,
+          type: 'task',
+          assignee: null,
+          parentId: null,
+          design: null,
+          acceptance: null,
+          notes: null,
+          dueAt: null,
+          deferUntil: null,
+          closedReason: null,
+          closedAt: null,
+          supersededBy: null,
+          duplicateOf: null,
+          estimateMin: null,
+          needsHuman: false,
+          humanQuestion: null,
+        })
+        await seedSessionRow(store, fixtureWriteScope(), {
+          id,
+          ownerUserId: owner,
+          agentKind: CLAUDE_CODE_HARNESS_KIND,
+          cwd: repoPath,
+          title,
+          name: null,
+          originKind: 'spawn',
+          conversationId: null,
+          resumeKind: null,
+          resumeValue: null,
+          status: 'live',
+          exitCode: null,
+          durableLabel: `podium-${id}`,
+          createdAt,
+          lastActiveAt: new Date(end).toISOString(),
+          lastOutputAt: null,
+          lastInputAt: null,
+          lastResumedAt: null,
+          archived: false,
+          workState: null,
+          machineId: machine.id,
+          issueId,
+          stoppedAt: null,
+        } as unknown as Parameters<typeof seedSessionRow>[2])
+        // No history from before the store: nothing waits on a daemon's upload (POD-9060).
+        await store.chatHistory.setState(id, machine.id, 'none')
+      })
+      for (let start = 0; start < size; start += CHAT_BATCH) {
+        const batch = Array.from({ length: Math.min(CHAT_BATCH, size - start) }, (_, k) => {
+          const n = start + k
+          return chatItem(tag, n, new Date(end - (size - 1 - n) * 1000).toISOString())
+        })
+        await store.transact(async () => await store.chatItems.append(id, batch, { now: end }))
+      }
+      sessions.push({
+        id,
+        issueId,
+        title,
+        size,
+        tag,
+        newestMarker: chatMarker(tag, newestMarked(size)),
+        packed,
+      })
+      console.error(`[seed] ${title}: ${size} items${packed ? ' (to pack)' : ''}`)
+    }
+  }
+  await store.close()
+  if (!args.db!.startsWith('postgres')) analyseSeeded(args.db!)
+  return { kind: 'chats', machine, repoPath, sessions }
+}
+
 export function parseArgs(argv: readonly string[]): Record<string, string> {
   return Object.fromEntries(
     argv
@@ -294,7 +484,14 @@ export function parseArgs(argv: readonly string[]): Record<string, string> {
   )
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv.some((arg) => arg.startsWith('--chats='))) {
+  const args = parseArgs(process.argv.slice(2))
+  for (const name of ['db', 'out'])
+    if (!args[name]) throw new Error(`seed.ts: --${name} is required`)
+  const fixture = await seedChats(args)
+  writeFileSync(args.out!, JSON.stringify(fixture, null, 2))
+  console.log(JSON.stringify({ sessions: fixture.sessions.length }))
+} else if (import.meta.main) {
   const args = parseArgs(process.argv.slice(2))
   for (const name of ['checkout', 'corpus', 'db', 'out'])
     if (!args[name]) throw new Error(`seed.ts: --${name} is required`)
