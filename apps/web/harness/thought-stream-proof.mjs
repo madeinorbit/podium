@@ -124,25 +124,38 @@ for (const [theme, sameDay] of [
         },
       ])
       await frames(10)
-      window.handover.frame({ turnEpoch: 1, seq: 4, items: [], done: true })
-      await frames(10)
+      // The turn is still working: this is the thought's own hand-over.
+      const handed = { textTop: textTop(), scrollTop: scroller.scrollTop }
+      const handedLabel = lines().at(-1)?.querySelector('.work-line-phrase')?.textContent ?? null
       sampling = false
-      const line = lines().at(-1)
       return {
         before,
-        after: { textTop: textTop(), scrollTop: scroller.scrollTop },
+        handed,
+        handedLabel,
         drawnPerFrame: [...new Set(samples.map((s) => s.drawn))],
         textTopPerFrame: [...new Set(samples.map((s) => s.textTop))],
-        label: line?.querySelector('.work-line-phrase')?.textContent ?? null,
-        open: line?.getAttribute('data-open') ?? null,
-        dayMarks: scroller.querySelectorAll('[data-day-mark], .day-mark').length,
+        open: lines().at(-1)?.getAttribute('data-open') ?? null,
         frames: samples.length,
       }
     },
     { ROW, STARTED, TEXT },
   )
-  report.web[`${name}-handover`] = handover
   await section.screenshot({ path: `${out}/web-${name}-thought-finished.png` })
+  // The turn ends: a turn whose only work was the thought settles into one
+  // line, as a turn with one call does. Measured apart from the hand-over.
+  handover.afterTurnEnds = await p.evaluate(async () => {
+    const scroller = window.handoverScroller
+    const textTop = () => {
+      const body = scroller.querySelectorAll('[data-testid="thought-text"]')
+      const last = body[body.length - 1]
+      return last ? last.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
+    }
+    window.handover.frame({ turnEpoch: 1, seq: 4, items: [], done: true })
+    for (let at = 0; at < 10; at++) await new Promise((done) => requestAnimationFrame(done))
+    return { textTop: textTop(), scrollTop: scroller.scrollTop }
+  })
+  report.web[`${name}-handover`] = handover
+  await section.screenshot({ path: `${out}/web-${name}-turn-ended.png` })
   await p.close()
 }
 
