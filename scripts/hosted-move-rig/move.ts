@@ -73,6 +73,10 @@ try {
     await account.locator('input[name="email"]').fill(need('RIG_OWNER_EMAIL'))
     await account.locator('input[name="password"]').fill(need('RIG_OWNER_PASSWORD'))
     await account.getByRole('button', { name: 'Sign in' }).click()
+    // The section is on the organization's page: Workspaces → Organizations → its name.
+    await account.getByRole('heading', { name: 'Organizations' }).waitFor({ timeout: 60_000 })
+    await screenshot(account, 'hosted-workspaces')
+    await account.locator('ul.link-list a[href^="/org/"]').first().click()
     await account
       .getByRole('heading', { name: 'Move a self-hosted workspace here' })
       .waitFor({ timeout: 60_000 })
