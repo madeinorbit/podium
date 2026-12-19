@@ -20,7 +20,9 @@ import { randomBytes } from 'node:crypto'
 import {
   type AppliedCursor,
   createIdentityCore,
+  localMembershipReader,
   type MemberRows,
+  type MembershipOperations,
   type WorkspaceIdentity,
 } from '@podium/identity'
 import { createLogger } from '@podium/logger'
@@ -129,6 +131,26 @@ export interface ServerIdentity {
   readonly local: boolean
 }
 
+/** A job can need a sole owner without serving sign-ins. Hold a hosted seam only for the read. */
+export function workerMemberships(
+  store: SessionStore,
+  seam?: IdentitySeam,
+): Pick<MembershipOperations, 'firstTwoActiveMembers'> {
+  if (!seam) return localMembershipReader(store.identityDatabase(), store.workspaceId)
+  return {
+    async firstTwoActiveMembers() {
+      const workspace = await seam(identitySeamDeps(store, { recoveryOnly: true }))
+      try {
+        if (workspace.workspaceId !== store.workspaceId)
+          throw new Error('The identity seam bound another workspace')
+        return await workspace.memberships.firstTwoActiveMembers()
+      } finally {
+        workspace.release()
+      }
+    },
+  }
+}
+
 /**
  * Open the server's identity. It writes member rows (the hosted catch-up, the
  * seam's own membership operations, the self-hosted upgrade), and a member
@@ -169,6 +191,7 @@ export async function openServerIdentity(
       // Hosted: the memberships live elsewhere, so bring the member rows up to date before
       // anything is served. Later changes run as identity jobs in the background worker.
       if (!opts.readOnly) await workspace.catchUp()
+      store.users.setMemberships(workspace.memberships)
       return { workspace, local: false }
     } catch (error) {
       workspace.release()
@@ -238,5 +261,6 @@ export async function openServerIdentity(
       )
     }
   }
+  store.users.setMemberships(workspace.memberships)
   return { workspace, local: true }
 }

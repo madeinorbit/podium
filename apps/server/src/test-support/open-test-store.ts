@@ -45,6 +45,7 @@ import {
 } from '@podium/model'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { SessionStore } from '../store'
+import { bindFixtureMemberships } from './fixture-memberships'
 import {
   clonePgTestDatabase,
   closeBeforeDrop,
@@ -88,6 +89,7 @@ export async function openTestStore(
       ...(clone === undefined ? {} : { poolSize: 3 }),
     },
   )
+  bindFixtureMemberships(store.users)
   // A store left open would still be querying when its database is dropped.
   if (clone !== undefined) closeBeforeDrop(clone.name, async () => await store.close())
   // The wake-up notifier is a connection of its own, opened by the first publish

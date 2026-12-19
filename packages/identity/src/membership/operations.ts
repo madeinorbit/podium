@@ -11,6 +11,8 @@
  */
 import { toAccount } from '../accounts'
 import { saveCode, saveInvitation } from '../expiry'
+import { pgIdentityTables } from '../schema/pg'
+import { sqliteIdentityTables } from '../schema/sqlite'
 import {
   inGeneratedDomain,
   isGeneratedIdentifier,
@@ -19,12 +21,13 @@ import {
   normaliseEmail,
   sha256Hex,
 } from '../secrets'
-import { accountByEmail, accountById, deleteSignInsOfAccount } from '../statements'
+import { accountByEmail, accountById, deleteSignInsOfAccount, registerHandle } from '../statements'
 import {
   type Account,
   type AccountOperations,
   type AccountRef,
   type Actor,
+  type IdentityDatabase,
   IdentityRefused,
   type MembershipOperations,
   MembershipRefused,
@@ -45,6 +48,7 @@ import {
   deleteInvitationsOfMember,
   deleteLoginMethodsOfAccount,
   endSupportGrantRow,
+  firstTwoActiveMembers,
   type InvitationRow,
   invitationByHash,
   invitationById,
@@ -73,6 +77,18 @@ const HOUR_MS = 3_600_000
 const MAX_SUPPORT_REASON = 1000
 const DEFAULT_INVITATION_DAYS = 7
 const MAX_INVITATION_DAYS = 30
+
+/** Workers on the local identity database need no sign-in core to read the roster. */
+export function localMembershipReader(
+  database: IdentityDatabase,
+  workspaceId: string,
+): Pick<MembershipOperations, 'firstTwoActiveMembers'> {
+  const tables = database.dialect === 'pg' ? pgIdentityTables : sqliteIdentityTables
+  registerHandle(database.db, tables, database.dialect)
+  return {
+    firstTwoActiveMembers: () => firstTwoActiveMembers(database.db).run({ workspaceId }),
+  }
+}
 
 const refuse = (code: MembershipRefused['code']): never => {
   throw new MembershipRefused(code)
@@ -303,6 +319,7 @@ export function membershipOperations(
         (await activeMemberIdsOfWorkspace(db()).run({ workspaceId })).map((row) => row.memberId),
       )
     },
+    firstTwoActiveMembers: () => firstTwoActiveMembers(db()).run({ workspaceId }),
 
     async adopt(input) {
       const account = input.account === null ? null : await prepare(input.account)

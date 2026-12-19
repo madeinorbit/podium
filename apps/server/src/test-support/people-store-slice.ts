@@ -47,6 +47,7 @@ import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
 import { TableWrites } from '../store/table-writes'
 import { UsersRepository } from '../store/users'
 import { drainedRepository, drainedWrite } from './drained-repository'
+import { bindFixtureMemberships } from './fixture-memberships'
 import { openMigratedTestDatabase } from './migrated-database'
 import { openSliceStore, PG_SLICE_TABLES, type SliceStore } from './pg-slice-tables'
 import { clonePgTestDatabase, type TestStoreEngine, testStoreEngine } from './pg-test-database'
@@ -106,6 +107,8 @@ function repositoriesOver(queries: SliceStore['queries'], tableWrites: TableWrit
   const grants = new GrantsRepository(queries)
   const machines = new MachinesRepository(queries, grants, grants.machineRecordWrites)
   const signInCarryOver = new SignInCarryOverRepository(queries)
+  const users = new UsersRepository(queries, machines, grants, signInCarryOver)
+  bindFixtureMemberships(users)
   return {
     machines,
     grants,
@@ -114,7 +117,7 @@ function repositoriesOver(queries: SliceStore['queries'], tableWrites: TableWrit
     cloudMachines: new CloudMachinesRepository(queries),
     nativeLogins: new NativeLoginsRepository(queries),
     credentials: new CredentialsRepository(queries, () => undefined),
-    users: new UsersRepository(queries, machines, grants, signInCarryOver),
+    users,
     signInCarryOver,
     secrets: new ServerSecretsRepository(queries, () => {
       throw new Error('this slice holds no install secrets')

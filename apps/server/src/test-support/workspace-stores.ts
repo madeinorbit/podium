@@ -13,6 +13,7 @@
 
 import { asWorkspaceId, type MachineId } from '@podium/model'
 import type { SessionStore } from '../store'
+import { bindFixtureMemberships } from './fixture-memberships'
 import { openTestStore } from './open-test-store'
 
 export async function openWorkspaceStores<const Ids extends readonly [string, ...string[]]>(
@@ -31,7 +32,9 @@ export async function openWorkspaceStores<const Ids extends readonly [string, ..
   try {
     for (const workspace of others) {
       await first.database.provisionWorkspace(workspace)
-      stores.push(await first.database.workspace(workspace))
+      const store = await first.database.workspace(workspace)
+      bindFixtureMemberships(store.users)
+      stores.push(store)
     }
   } catch (error) {
     await first.close()

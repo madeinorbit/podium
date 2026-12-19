@@ -457,6 +457,8 @@ export interface MembershipOperations {
   list(): Promise<MembershipView[]>
   /** The member ids whose membership is active (admins and members), in one read. */
   activeMemberIds(): Promise<ReadonlySet<string>>
+  /** Enough of the directory to tell zero, one and several members apart in one read. */
+  firstTwoActiveMembers(): Promise<{ id: string; role: 'admin' | 'member' }[]>
   adopt(input: {
     by: 'setup' | 'organisation' | 'upgrade'
     memberId?: string

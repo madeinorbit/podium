@@ -267,6 +267,7 @@ async function bootBackgroundWorker(
   const services = createWorkerServices(
     composeWorkerServices({
       files: blobStorage,
+      ...(options.workspaces ? { workspaces: options.workspaces } : {}),
       capabilities: serverCapabilities({ mode: options.mode }),
       machineQueryPipe: { holder, pipe },
       logIngest: () => {

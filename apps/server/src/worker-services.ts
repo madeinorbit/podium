@@ -11,8 +11,8 @@
  * holder through the worker's pipe.
  *
  * Built on a workspace's first ask, kept by workspace id while the worker holds its store, and
- * dropped with it (`forget`). What it leaves out of a data composition: no identity (a job is
- * no request, nobody signs in), no transcript lake reads, no sign-in notices. A plugin's
+ * dropped with it (`forget`). Jobs read memberships for sole-owner decisions but serve no
+ * sign-ins, transcript lake reads or sign-in notices. A plugin's
  * `onWorkspace` hooks are opened on it, as a data composition opens them in any process.
  *
  * One per worker process: process-level state, listed in `process-state.ts`.
@@ -21,7 +21,9 @@ import type { BlobStorage } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { ApiServiceParts, ApiServices } from './api-services'
+import type { BackgroundWorkerWorkspaces } from './background-worker'
 import { DataEvents } from './data-events'
+import { workerMemberships } from './identity/server-identity'
 import { composedLedgerOf } from './ledger-composition'
 import type { LogIngestService } from './modules/logs/service'
 import { openPluginHooks } from './plugin-workspace-hooks'
@@ -100,6 +102,7 @@ export function createWorkerServices(compose: ComposeWorkspaceServices): WorkerS
  */
 export function composeWorkerServices(parts: {
   readonly files: BlobStorage
+  readonly workspaces?: BackgroundWorkerWorkspaces
   readonly capabilities: ServerCapabilities
   readonly machineQueryPipe: ApiServiceParts['machineQueryPipe']
   /** The process's client log ingestion: one per process, opened on first use. */
@@ -117,6 +120,7 @@ export function composeWorkerServices(parts: {
       import('./workspace-composition'),
     ])
     const events = new DataEvents()
+    store.users.setMemberships(workerMemberships(store, parts.workspaces?.identity(workspaceId)))
     const services = await composeApiServices({
       store,
       ledger,

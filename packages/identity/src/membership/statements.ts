@@ -223,23 +223,32 @@ export const otherActiveAdmin = prepared<
     .limit(1),
 )
 
-/**
- * The ids of the workspace's active members, admins and members (POD-9147): who the member
- * directory names. An invited membership is nobody yet, even when a server move brought its
- * member row along; a support grant is not on the roster.
- */
+// A move can bring an invitee's member row along before acceptance. The directory,
+// sole-member decisions and same-machine sign-in all count the same memberships.
+const activeMemberOfWorkspace = (t: Tables) =>
+  and(
+    ofWorkspace(t),
+    eq(t.membership.status, 'active'),
+    inArray(t.membership.role, ['admin', 'member']),
+  )
+
 export const activeMemberIdsOfWorkspace = prepared<{ workspaceId: string }, { memberId: string }>(
   (db, t) =>
     db
       .select({ memberId: t.membership.memberId })
       .from(t.membership)
-      .where(
-        and(
-          ofWorkspace(t),
-          eq(t.membership.status, 'active'),
-          inArray(t.membership.role, ['admin', 'member']),
-        ),
-      ),
+      .where(activeMemberOfWorkspace(t)),
+)
+
+export const firstTwoActiveMembers = prepared<
+  { workspaceId: string },
+  { id: string; role: 'admin' | 'member' }
+>((db, t) =>
+  db
+    .select({ id: t.membership.memberId, role: t.membership.role })
+    .from(t.membership)
+    .where(activeMemberOfWorkspace(t))
+    .limit(2),
 )
 
 export const insertMembership = prepared<{
@@ -682,8 +691,7 @@ export const sameMachineFacts = prepared<{ workspaceId: string }, SameMachineRow
       )}`,
     })
     .from(t.membership)
-    // A support grant is never the sole member the same-machine rule admits (POD-8549).
-    .where(and(ofWorkspace(t), eq(t.membership.status, 'active'), ne(t.membership.role, 'support')))
+    .where(activeMemberOfWorkspace(t))
     .limit(2),
 )
 

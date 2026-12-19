@@ -7,7 +7,12 @@ import { MachinesRepository } from './machines'
 import { SignInCarryOverRepository } from './sign-in-carry-over'
 /** Member rows and authority. Identity changes arrive only through apply-membership. */
 
-import { type MemberRows, type MemberWrite, PLATFORM_SYSTEM_ACTORS } from '@podium/identity'
+import {
+  type MemberRows,
+  type MembershipOperations,
+  type MemberWrite,
+  PLATFORM_SYSTEM_ACTORS,
+} from '@podium/identity'
 import type { UserId, UserRole, WorkspaceId } from '@podium/model'
 import { asUserId, LoginEmail, USER_ROLES } from '@podium/model'
 import { asc, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
@@ -67,22 +72,12 @@ const accountsByIds = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
-// Two rows are enough to tell "exactly one" from "more than one".
 /** Machine access records need only enabled members' ids and roles. */
 const activeRecordMembers = prepared((db, t) =>
   db
     .select({ id: t.users.id, role: t.users.role })
     .from(t.users)
     .where(inWorkspace(t.users, isNull(t.users.disabledAt), inArray(t.users.role, [...USER_ROLES])))
-    .prepare(),
-)
-
-const firstTwoActiveMembers = prepared((db, t) =>
-  db
-    .select()
-    .from(t.users)
-    .where(inWorkspace(t.users, isNull(t.users.disabledAt), inArray(t.users.role, [...USER_ROLES])))
-    .limit(2)
     .prepare(),
 )
 
@@ -711,16 +706,28 @@ export class UsersRepository {
     })
   }
 
-  /** The only enabled, readable member, or `undefined` when there are none or several. */
-  async soleActiveMember(): Promise<UserAccountRow | undefined> {
-    const rows = await firstTwoActiveMembers(this.db).all()
-    return rows.length === 1 ? userFromRow(rows[0]!) : undefined
+  private memberships?: Pick<MembershipOperations, 'firstTwoActiveMembers'>
+
+  /** Bound when identity opens. Hosted memberships can live in another database. */
+  setMemberships(memberships: Pick<MembershipOperations, 'firstTwoActiveMembers'>): void {
+    this.memberships = memberships
+  }
+
+  private activeMembers() {
+    if (!this.memberships) throw new Error('Memberships have not been bound to this workspace')
+    return this.memberships.firstTwoActiveMembers()
+  }
+
+  /** The sole active member of the directory, or undefined for zero or several. */
+  async soleActiveMember(): Promise<Pick<UserAccountRow, 'id' | 'role'> | undefined> {
+    const rows = await this.activeMembers()
+    return rows.length === 1 ? rows[0] : undefined
   }
 
   /** Whether at least two enabled members exist: the instance is shared, so open
    *  mode is over whatever the login setting says (POD-6285, MU-01). */
   async hasSeveralActiveMembers(): Promise<boolean> {
-    return (await firstTwoActiveMembers(this.db).all()).length > 1
+    return (await this.activeMembers()).length > 1
   }
 
   /** Includes retained disabled/removed members: their history stays private. */
