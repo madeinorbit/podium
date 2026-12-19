@@ -16,8 +16,15 @@
  * bumped at the end, as a data migration does (`sync/capture-triggers.ts`): the next boot makes
  * the triggers again and every client app reloads. Nothing reads or writes outside RIG state.
  *
- *   bun --conditions=@podium/source scripts/hosted-move-rig/seed.ts /state/podium.db
+ *   bun --conditions=@podium/source scripts/hosted-move-rig/seed.ts /state/podium.db [records]
  *     RIG_SEED_MESSAGES (default 700000), RIG_SEED_BODY_BYTES (average, default 2300)
+ *     records: only write the people's task records (below) into a database seeded before them
+ *
+ * THE PEOPLE'S TASK RECORDS. The repositories write a task without the record of the person who
+ * started it (`issue_user_state`), which the app writes on creation and the migration
+ * `20261104094229_personal-task-records` backfilled for older tasks. Without them the personal
+ * Work list (POD-6294) of a workspace with two or more members shows a person none of their
+ * tasks (POD-9147). The seed writes them as that migration does, for this workspace.
  */
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
@@ -38,6 +45,41 @@ import { benchUuid, bucketOf, parentsFirst } from '../../scripts/server-data-ben
 const path = process.argv[2]
 if (!path || !existsSync(path) || path.includes('.podium'))
   throw new Error(`usage: seed.ts <a stopped rig server's podium.db> (got ${path ?? 'nothing'})`)
+/** The migration's backfill of the people's task records, scoped to this workspace. */
+function writeTaskRecords(db: string): number {
+  const raw = new Database(db)
+  const merge = `ON CONFLICT (workspace_id, user_id, issue_id) DO UPDATE
+    SET joined_at = COALESCE(issue_user_state.joined_at, excluded.joined_at),
+        joined_via = COALESCE(issue_user_state.joined_via, excluded.joined_via)`
+  const people = `SELECT id FROM users WHERE workspace_id = $ws`
+  let written = 0
+  raw.transaction(() => {
+    for (const column of ['owner_user_id', 'created_by_on_behalf_of']) {
+      written += raw
+        .query(
+          `INSERT INTO issue_user_state (workspace_id, user_id, issue_id, joined_at, joined_via)
+           SELECT workspace_id, ${column}, id, created_at, 'start' FROM issues
+           WHERE workspace_id = $ws AND ${column} IN (${people}) ${merge}`,
+        )
+        .run({ $ws: SELF_HOSTED_WORKSPACE_ID }).changes
+    }
+    written += raw
+      .query(
+        `INSERT INTO issue_user_state (workspace_id, user_id, issue_id, joined_at, joined_via)
+         SELECT workspace_id, owner_user_id, issue_id, MIN(created_at), 'start' FROM sessions
+         WHERE workspace_id = $ws AND issue_id IN (SELECT id FROM issues WHERE workspace_id = $ws)
+           AND owner_user_id IN (${people})
+         GROUP BY workspace_id, owner_user_id, issue_id ${merge}`,
+      )
+      .run({ $ws: SELF_HOSTED_WORKSPACE_ID }).changes
+  })()
+  raw.close()
+  return written
+}
+if (process.argv[3] === 'records') {
+  console.log(JSON.stringify({ seed: 'task records written', rows: writeTaskRecords(path) }))
+  process.exit(0)
+}
 const MESSAGES = Number(process.env.RIG_SEED_MESSAGES ?? 700_000)
 const BODY_BYTES = Number(process.env.RIG_SEED_BODY_BYTES ?? 2300)
 const WS = SELF_HOSTED_WORKSPACE_ID
@@ -218,6 +260,7 @@ for (let at = 0; at < corpus.sessions.length; at += CHUNK) {
 }
 await store.close()
 note('sessions written', { sessions: sessions.length })
+note('task records written', { rows: writeTaskRecords(path) })
 
 // ---- 3. the delivery ledger, as bulk history ----------------------------------------------------
 const WORDS = (

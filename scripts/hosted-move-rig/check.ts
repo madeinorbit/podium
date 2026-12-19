@@ -11,6 +11,7 @@
  *     screens   the deck, the board, an issue with a long history, search and a long session's
  *               chat: time to first content of each, on web (1600×1000) and phone web (iPhone 13)
  *     session   a new session on a moved machine starts and gets a prompt through
+ *     worklist  the owner's Work list shows their own open tasks and keeps them for 30 s
  *     isolation another account (RIG_OTHER_EMAIL, RIG_OTHER_PASSWORD, RIG_OTHER_ORG) makes a
  *               workspace of its own on the same hosted side and sees nothing of the moved one
  *     old       the old address: /health answers 410 "workspace-moved" with the new address, and a
@@ -330,6 +331,60 @@ async function screens(mobile: boolean): Promise<void> {
   }
 }
 
+/**
+ * The owner's Work list on web: its Open count above 0 within 60 s, held for 30 s. With two or
+ * more members the list is personal (POD-6294): the owner sees the open tasks they started,
+ * joined or were given, not the workspace's (POD-9147); the count is recorded.
+ */
+async function ownerWorkList(): Promise<void> {
+  const { context, close } = await browserContext()
+  try {
+    const page = await context.newPage()
+    await accountSignIn(page, ownerEmail, ownerPassword)
+    await attempt("web: the owner's Work list shows their open tasks", async () => {
+      const openCount = async () => {
+        const text = await page
+          .getByText(/^Open\s*\d+$/)
+          .first()
+          .textContent({ timeout: 500 })
+          .catch(() => '')
+        return Number(/\d+/.exec(text ?? '')?.[0] ?? 0)
+      }
+      const t0 = Date.now()
+      await page.goto(`${APP}/w/${SLUG}/workspace`)
+      const seen: { ms: number; open: number }[] = []
+      let first = 0
+      while (Date.now() - t0 < 60_000) {
+        const open = await openCount()
+        if (seen.at(-1)?.open !== open) seen.push({ ms: Date.now() - t0, open })
+        if (open > 0) {
+          first = Date.now() - t0
+          break
+        }
+        await page.waitForTimeout(250)
+      }
+      if (!first)
+        throw new Error(
+          `no open task within 60 s: ${JSON.stringify(seen)} (${await shot(page, 'worklist-empty')})`,
+        )
+      // Held: a list that shows its tasks and then empties is the failure this check is for.
+      while (Date.now() - t0 < first + 30_000) {
+        const open = await openCount()
+        if (seen.at(-1)?.open !== open) seen.push({ ms: Date.now() - t0, open })
+        await page.waitForTimeout(500)
+      }
+      const last = seen.at(-1)?.open ?? 0
+      if (last === 0)
+        throw new Error(
+          `the list emptied: ${JSON.stringify(seen)} (${await shot(page, 'worklist-emptied')})`,
+        )
+      return { firstContentMs: first, open: last, seen, screenshot: await shot(page, 'worklist') }
+    })
+  } finally {
+    await close()
+  }
+}
+
 /** The brief's "a new session on one answers": a session started after the move, on the machine
  *  of the first live session, gets a prompt through to its agent. */
 async function newSessionAnswers(api: Loose): Promise<void> {
@@ -554,6 +609,8 @@ if (step === 'owner') {
 } else if (step === 'screens') {
   await screens(false)
   await screens(true)
+} else if (step === 'worklist') {
+  await ownerWorkList()
 } else if (step === 'session') {
   const cookie = await signIn(ownerEmail, ownerPassword)
   await newSessionAnswers(rpc(cookie, await workspaceIdFor(cookie)))
@@ -780,7 +837,7 @@ if (step === 'owner') {
     await close()
   }
 } else {
-  console.error('usage: check.ts owner|screens|session|keys|members|isolation|old')
+  console.error('usage: check.ts owner|screens|worklist|session|keys|members|isolation|old')
   process.exit(2)
 }
 writeFileSync(join(OUT, `${step}.json`), JSON.stringify(results, null, 2))
