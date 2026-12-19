@@ -8,6 +8,8 @@
  *               mail, an automation, an artifact upload and a search each work; an ended
  *               session's history opens
  *     keys      a keystroke typed into a running session's terminal on the hosted web screen
+ *     isolation another account (RIG_OTHER_EMAIL, RIG_OTHER_PASSWORD, RIG_OTHER_ORG) makes a
+ *               workspace of its own on the same hosted side and sees nothing of the moved one
  *     old       the old address: /health answers 410 "workspace-moved" with the new address, and a
  *               fresh browser shows "This workspace moved to Podium Cloud" (RIG_SOURCE)
  *     members   each member opens the invitation from their mail, makes their account, verifies
@@ -473,6 +475,84 @@ if (step === 'owner') {
   } finally {
     await close()
   }
+} else if (step === 'isolation') {
+  // Another account's own workspace on the same hosted side sees nothing of the moved one.
+  const otherEmail = need('RIG_OTHER_EMAIL')
+  const otherPassword = need('RIG_OTHER_PASSWORD')
+  const otherOrg = need('RIG_OTHER_ORG')
+  const nativeSlug = `${SLUG}-native`
+  const movedId = await workspaceIdFor(await signIn(ownerEmail, ownerPassword))
+  const other = await signIn(otherEmail, otherPassword)
+  let nativeId = ''
+  await attempt('another account makes a workspace of its own', async () => {
+    const response = await fetch(`${API}/platform/workspaces`, {
+      method: 'POST',
+      headers: { cookie: other, origin: APP, 'content-type': 'application/json' },
+      body: JSON.stringify({ slug: nativeSlug, organizationId: otherOrg }),
+    })
+    const body: Loose = await response.json().catch(() => null)
+    if (response.status !== 201) throw new Error(`${response.status} ${JSON.stringify(body)}`)
+    nativeId = await until('the native workspace to be listed', 120_000, async () => {
+      const listed = await fetch(`${API}/platform/workspaces`, {
+        headers: { cookie: other, origin: APP },
+      }).then((r) => r.json() as Promise<Loose>)
+      const list: Loose[] = Array.isArray(listed) ? listed : (listed.workspaces ?? [])
+      const found = list.find((w) => w.slug === nativeSlug)
+      return found ? String(found.id ?? found.workspaceId) : undefined
+    })
+    return { slug: nativeSlug, id: nativeId }
+  })
+  await attempt('the other account lists only its own workspace', async () => {
+    const listed: Loose = await fetch(`${API}/platform/workspaces`, {
+      headers: { cookie: other, origin: APP },
+    }).then((r) => r.json())
+    const slugs = (Array.isArray(listed) ? listed : (listed.workspaces ?? [])).map(
+      (w: Loose) => w.slug,
+    )
+    if (slugs.includes(SLUG)) throw new Error(`lists the moved workspace: ${slugs.join(', ')}`)
+    return { slugs }
+  })
+  await attempt('the moved workspace refuses the other account', async () => {
+    const answer = await rpc(other, movedId)
+      .issues.search.query({ text: 'rig issue' })
+      .then(
+        (rows: Loose[]) => ({ refused: false, rows: rows.length }),
+        (error: Loose) => ({ refused: true, error: String(error?.message ?? error).slice(0, 200) }),
+      )
+    if (!answer.refused) throw new Error(`answered ${answer.rows} rows`)
+    return answer
+  })
+  await attempt('the native workspace holds none of the moved rows', async () => {
+    const api = rpc(other, nativeId)
+    const issues: Loose[] = await until('the native workspace to answer', 120_000, () =>
+      api.issues.search.query({ text: 'rig issue' }),
+    )
+    const machines: Loose[] = await api.machines.list.query()
+    const movedMachineIds: string[] = manifest.sessions.map((s: Loose) => s.machineId)
+    const shared = machines.filter((m: Loose) => movedMachineIds.includes(m.id))
+    if (issues.length || shared.length)
+      throw new Error(`issues ${issues.length}, moved machines ${shared.length}`)
+    return { issues: issues.length, machines: machines.length }
+  })
+  const { context, close } = await browserContext()
+  try {
+    const page = await context.newPage()
+    await attempt('web: the other account cannot open the moved workspace', async () => {
+      await accountSignIn(page, otherEmail, otherPassword)
+      await page.goto(`${APP}/w/${SLUG}/workspace`)
+      await page.waitForTimeout(5000)
+      const leaked = await page
+        .getByText(/rig issue/)
+        .first()
+        .isVisible()
+        .catch(() => false)
+      const screenshot = await shot(page, 'other-account-moved-slug')
+      if (leaked) throw new Error(`moved issues visible (${screenshot})`)
+      return { url: page.url(), screenshot }
+    })
+  } finally {
+    await close()
+  }
 } else if (step === 'old') {
   // The old address after the move, as an app and as a person with a fresh browser find it.
   const source = need('RIG_SOURCE')
@@ -502,7 +582,7 @@ if (step === 'owner') {
     await close()
   }
 } else {
-  console.error('usage: check.ts owner|keys|members|old')
+  console.error('usage: check.ts owner|keys|members|isolation|old')
   process.exit(2)
 }
 writeFileSync(join(OUT, `${step}.json`), JSON.stringify(results, null, 2))
