@@ -4,16 +4,20 @@
  * After the move, the box that served the workspace is an ordinary machine of the hosted
  * workspace. Until the operator removes the install, its old web address answers every request
  * with where the workspace went, and serves nothing of the workspace: a browser gets a short
- * page with the new address, an API or socket call gets `410 Gone` with `{ movedTo }`.
+ * page with the app address. API and socket calls get `410 Gone` with the API (`movedTo`) and
+ * browser (`appUrl`) origins.
  */
 
 import { createServer } from 'node:http'
-import origins from '../../../apps/mobile/hosted-origins.json'
 import { movedPageScript } from './moved-page'
 
-export interface MovedNoticeOptions {
+interface MovedNotice {
   movedTo: string
+  appUrl: string
   workspaceId?: string
+}
+
+export interface MovedNoticeOptions extends MovedNotice {
   hostname: string
   port: number
 }
@@ -27,16 +31,15 @@ const escapeHtml = (text: string): string =>
 
 /** The answer to one request at the old address. */
 export function movedNoticeResponse(
-  movedTo: string,
+  { movedTo, appUrl, workspaceId }: MovedNotice,
   request: Request,
-  workspaceId?: string,
 ): Response {
   const headers = { 'cache-control': 'no-store' }
   if ((request.headers.get('accept') ?? '').includes('text/html')) {
-    const address = escapeHtml(movedTo)
+    const address = escapeHtml(appUrl)
     const valid =
-      URL.canParse(movedTo) && new URL(movedTo).origin === movedTo && movedTo.startsWith('https://')
-    const href = valid ? escapeHtml(movedTo === origins.api ? origins.app : movedTo) : '#'
+      URL.canParse(appUrl) && new URL(appUrl).origin === appUrl && appUrl.startsWith('https://')
+    const href = valid ? address : '#'
     const workspace = valid && workspaceId && /^[\w-]{1,128}$/.test(workspaceId) ? workspaceId : ''
     const signedIn = /(?:^|;\s*)(?:__Secure-)?podium\.session_token=[^;\s]+/.test(
       request.headers.get('cookie') ?? '',
@@ -44,7 +47,7 @@ export function movedNoticeResponse(
     return new Response(
       `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>This workspace moved</title>` +
         `<meta name="viewport" content="width=device-width,initial-scale=1"></head>` +
-        `<body data-workspace="${workspace}" data-signed-in="${signedIn ? 'yes' : ''}" style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">` +
+        `<body data-moved-to="${escapeHtml(movedTo)}" data-workspace="${workspace}" data-signed-in="${signedIn ? 'yes' : ''}" style="font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5">` +
         `<h1 style="font-size:1.25rem">This workspace moved to Podium Cloud</h1><a href="${href}">${address}</a>` +
         `<p>Sign in there to keep working. This server no longer serves the workspace.</p>` +
         (workspace ? `<script>${movedPageScript}</script>` : '') +
@@ -55,8 +58,9 @@ export function movedNoticeResponse(
   return Response.json(
     {
       error: 'workspace-moved',
-      message: `This workspace moved to ${movedTo}`,
+      message: `This workspace moved to ${appUrl}`,
       movedTo,
+      appUrl,
       workspaceId,
     },
     { status: 410, headers },
@@ -67,11 +71,10 @@ export function movedNoticeResponse(
 export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer {
   const server = createServer((req, res) => {
     const answer = movedNoticeResponse(
-      options.movedTo,
+      options,
       new Request(`http://${req.headers.host ?? 'localhost'}${req.url ?? '/'}`, {
         headers: { accept: String(req.headers.accept ?? ''), cookie: req.headers.cookie ?? '' },
       }),
-      options.workspaceId,
     )
     void answer.text().then((body) => {
       res.writeHead(answer.status, Object.fromEntries(answer.headers.entries()))
@@ -82,7 +85,7 @@ export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer
   server.on('upgrade', (_req, socket) => {
     socket.end(
       `HTTP/1.1 410 Gone\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n${JSON.stringify(
-        { error: 'workspace-moved', movedTo: options.movedTo },
+        { error: 'workspace-moved', movedTo: options.movedTo, appUrl: options.appUrl },
       )}`,
     )
   })

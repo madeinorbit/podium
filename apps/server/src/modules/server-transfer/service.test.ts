@@ -1071,12 +1071,33 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
         calls.push(`resume:${machineId}`)
         return { ok: true as const }
       }),
-      prepareClientRelocations: async () => {},
+      prepareClientRelocations: vi.fn(async () => {}),
       cancelClientRelocations: async () => {},
       relocateClients: vi.fn(),
     }
     return { handoff, calls, linked }
   }
+
+  it('prepares browser claims and delivers them at the new machine address', async () => {
+    const { handoff } = twoMachines(undefined, 'left')
+    const demoteSource = vi.fn()
+    const service = makeService(fakeRpc().rpc, { endpointHandoff: handoff, demoteSource })
+    const operationId = 'machine-move'
+    const outcome = await service.transfer(input, allow, { operationId })
+
+    expect(outcome.state).toBe('committed')
+    expect(handoff.prepareClientRelocations).toHaveBeenCalledWith(operationId)
+    expect(handoff.relocateClients).toHaveBeenCalledWith({
+      transferId: outcome.transferId,
+      publicUrl: input.publicUrl,
+      operationId,
+    })
+    expect(demoteSource).toHaveBeenCalledWith({
+      transferId: outcome.transferId,
+      targetMachineId: TARGET,
+      publicUrl: input.publicUrl,
+    })
+  })
 
   it('a lost commit answer stops the move uncertain, the journal naming the machine commit-sent', async () => {
     const fleet = twoMachines(M1, 'left')

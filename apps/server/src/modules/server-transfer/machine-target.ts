@@ -469,9 +469,8 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
         throw fail(TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED, status.error.detail)
       }
       checkSpace(status.space)
+      return { targetMachineId: machineId, publicUrl, bindHost, port }
     },
-
-    initialRecord: () => ({ targetMachineId: machineId, publicUrl, bindHost, port }),
 
     assertReady: assertTarget,
 
@@ -745,6 +744,6 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       )
     },
 
-    retirement: () => ({ serverUrl: publicUrl, movedNotice: false }),
+    retirement: () => ({ serverUrl: publicUrl }),
   }
 }

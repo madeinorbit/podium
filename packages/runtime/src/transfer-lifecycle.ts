@@ -93,7 +93,7 @@ export interface SourceDemotionInput {
    * A move to the hosted service: the address the old web address points people to. The old
    * listen port keeps answering with it ({@link PodiumConfig.movedTo}).
    */
-  movedTo?: string
+  appUrl?: string
 }
 export interface SourceDemotionResult {
   /** False when the box is already a daemon dialing exactly this URL (idempotent retry). */
@@ -300,7 +300,7 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
   } = prev
   // A move to Podium Cloud: this box is no installation any more. Its installation identity
   // names the server that stopped, so it goes; the old address answers with the new one.
-  const hostedMove = input.movedTo !== undefined
+  const hostedMove = input.appUrl !== undefined
   const {
     installationId: _oldInstallationId,
     installationPublicKey: _oldInstallationKey,
@@ -312,14 +312,15 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
     mode: 'daemon',
     serverUrl,
     ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
-    ...(input.movedTo !== undefined
+    ...(input.appUrl !== undefined
       ? {
           desktopMoveSource: prev.desktopMoveSource ?? `http://127.0.0.1:${resolvePort(prev)}`,
           movedTo:
             prev.mode === 'daemon' && prev.movedTo
               ? prev.movedTo
               : {
-                  url: input.movedTo,
+                  url: input.serverUrl,
+                  appUrl: input.appUrl,
                   bindHost: resolveBindHost({ host: prev.bindHost }),
                   port: resolvePort(prev),
                   at: new Date().toISOString(),

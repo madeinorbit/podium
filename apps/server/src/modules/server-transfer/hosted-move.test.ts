@@ -24,6 +24,7 @@ import { blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { movedNoticeResponse } from '@podium/runtime/moved-notice'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,7 +44,7 @@ import { type FetchLike, hostedImportClient } from './hosted-client'
 import { HostedMoveCredentials, type MoveSecretSealer } from './hosted-credentials'
 import { hostedTarget } from './hosted-target'
 import { TransferJournal } from './journal'
-import { ServerTransferService } from './service'
+import { type ServerTransferDeps, ServerTransferService } from './service'
 import {
   HOSTED_TRANSFER_CONFIRMATION,
   SERVER_MOVE_STEPS,
@@ -54,7 +55,8 @@ import {
   type ServerTransferInput,
 } from './types'
 
-const ORIGIN = 'https://cloud.example.test'
+const ORIGIN = 'https://api.example.test'
+const APP = 'https://app.example.test'
 const GRANT = `pwi_${'g'.repeat(20)}${'0123456789abcdefghijklm'}`
 const WS = asWorkspaceId('ws_src')
 const SOURCE = asMachineId('source-1')
@@ -157,6 +159,7 @@ class FakeCloud {
     private readonly target: { store: SessionStore; files: MemoryBlobStorage },
     readonly options: {
       down?: boolean
+      version?: { appUrl?: string }
       schemaLevel?: string
       maxPackageBytes?: number
       minDaemonWireVersion?: number
@@ -193,7 +196,9 @@ class FakeCloud {
     if (this.options.down) throw new TypeError('fetch failed')
     const { pathname } = new URL(url)
     const method = init.method ?? 'GET'
-    if (pathname === '/version') return Response.json({ version: 'test' })
+    if (pathname === '/version') {
+      return Response.json(this.options.version ?? { appUrl: `${APP}/` })
+    }
     const route = pathname.replace('/import/v1', '')
     this.calls.push(`${method} ${route}`)
     const bearer = new Headers(init.headers).get('authorization')
@@ -350,7 +355,7 @@ function fleet(options: { unreachable?: MachineId; wireVersion?: number } = {}) 
       return { ok: true as const }
     }),
     resumeMachine: vi.fn(async () => ({ ok: true as const })),
-    prepareClientRelocations: async () => {},
+    prepareClientRelocations: vi.fn(async () => {}),
     cancelClientRelocations: async () => {},
     relocateClients: vi.fn(),
   }
@@ -365,7 +370,7 @@ interface Rig {
   credentials: HostedMoveCredentials
   grantSha256: string
   service(): ServerTransferService
-  demoteSource: ReturnType<typeof vi.fn>
+  demoteSource: ReturnType<typeof vi.fn<ServerTransferDeps['demoteSource']>>
   fence: ReturnType<typeof vi.fn>
   releaseFence: ReturnType<typeof vi.fn>
   input: ServerTransferInput
@@ -381,7 +386,7 @@ async function rig(
   const machines = fleet(fleetOptions)
   const credentials = new HostedMoveCredentials(join(root, '.server-transfer'), testSealer())
   const grantSha256 = await credentials.holdGrant(GRANT)
-  const demoteSource = vi.fn()
+  const demoteSource = vi.fn<ServerTransferDeps['demoteSource']>()
   const fence = vi.fn(async () => await src.store.beginTransferFence())
   const releaseFence = vi.fn(async () => await src.store.endTransferFence())
   let counter = 0
@@ -538,9 +543,16 @@ function expectMoved(r: Rig): void {
   for (const commit of r.fleet.commits) {
     expect(commit).toMatchObject({ publicUrl: ORIGIN, workspaceId: WS })
   }
-  // The source's own daemon goes to the hosted workspace, and its old address says so.
+  // Browsers go straight to the app. No operation id is supplied to look up a claim.
+  expect(entry?.record.hosted?.appUrl).toBe(APP)
+  expect(r.fleet.handoff.prepareClientRelocations).not.toHaveBeenCalled()
+  expect(r.fleet.handoff.relocateClients).toHaveBeenCalledWith({
+    publicUrl: APP,
+    transferId: entry?.record.transferId,
+  })
+  // The source's daemon dials the API while the old web address points to the app.
   expect(r.demoteSource).toHaveBeenCalledWith(
-    expect.objectContaining({ publicUrl: ORIGIN, workspaceId: WS, movedNotice: true }),
+    expect.objectContaining({ publicUrl: ORIGIN, workspaceId: WS, appUrl: APP }),
   )
   expect(r.cloud.mover).toBe(MOVER)
   // The move ended: the grant is no longer held.
@@ -569,6 +581,25 @@ describe('server move to Podium Cloud', () => {
     expect(outcome).toMatchObject({ ok: true, state: 'committed', workspaceId: WS })
     expectMoved(r)
     await expectArrived(r)
+    const notice = r.demoteSource.mock.calls[0]?.[0]
+    if (!notice?.appUrl) throw new Error('the old address has no moved notice')
+    for (const accept of ['application/json', 'text/html']) {
+      const request = new Request('https://old.example.test/', { headers: { accept } })
+      const response = movedNoticeResponse(
+        { movedTo: notice.publicUrl, appUrl: notice.appUrl, workspaceId: notice.workspaceId },
+        request,
+      )
+      expect(response.status).toBe(410)
+      if (accept === 'text/html') {
+        expect(await response.text()).toContain(`<a href="${APP}">${APP}</a>`)
+      } else {
+        expect(await response.json()).toMatchObject({
+          movedTo: ORIGIN,
+          appUrl: APP,
+          workspaceId: WS,
+        })
+      }
+    }
     // The package went up in parts; the vault key was handed over sealed and opened there.
     expect(r.cloud.calls.filter((call) => call.startsWith('PUT /parts/')).length).toBeGreaterThan(2)
     expect(r.cloud.calls).toContain('POST /vault-key')
@@ -619,7 +650,8 @@ describe('server move to Podium Cloud', () => {
       )
       await expectNoSecretsIn(root, vaultKey)
 
-      // A new process over the same state directory.
+      // A new process uses the address saved at preflight even if /version has changed.
+      r.cloud.options.version = { appUrl: 'https://changed.example.test' }
       const recovered = await r.service().recover()
 
       if (before.includes(step)) {
@@ -645,6 +677,21 @@ describe('server move to Podium Cloud', () => {
       })
       expect(r.fence).not.toHaveBeenCalled()
       expect(r.cloud.empty).toBe(true)
+    })
+
+    it.each([
+      {},
+      { appUrl: ORIGIN },
+      { appUrl: 'http://app.example.test' },
+      { appUrl: `${APP}/path` },
+    ])('when /version has no usable app origin (%j)', async (version) => {
+      const r = await rig({ version })
+      await expect(r.service().transfer(r.input, allow)).rejects.toMatchObject({
+        code: 'target-rejected',
+        message: expect.stringContaining('app address'),
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      expect(r.cloud.calls).toEqual([])
     })
 
     it('when Podium Cloud reads another schema level', async () => {
@@ -838,7 +885,7 @@ describe('server move to Podium Cloud', () => {
     await expectArrived(r)
   })
 
-  it('aborts on a part a front refuses for its size, once, and discards the claims after the fence (POD-9044)', async () => {
+  it('aborts on a part a front refuses for its size, once, and runs cleanup after the fence (POD-9044)', async () => {
     const r = await rig({ frontLimit: PART / 2 })
     // The machine child writes the same file through a second connection. A normal write on
     // that connection starts with BEGIN IMMEDIATE, which cannot lift its own query_only fence.

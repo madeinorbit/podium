@@ -274,14 +274,11 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           'the import grant for this move is not held here; paste it again',
         )
       }
-      await client.reachable()
+      const appUrl = await client.appUrl()
       await checkStatus(await statusOrRefusal())
-    },
-
-    initialRecord: () => {
       const url = new URL(origin)
       return {
-        hosted: { kind: 'hosted', origin, grantSha256, moverMemberId },
+        hosted: { kind: 'hosted', origin, appUrl, grantSha256, moverMemberId },
         publicUrl: origin,
         // A hosted target binds nothing here; the journal's shape keeps the fields.
         bindHost: '127.0.0.1',
@@ -491,7 +488,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       if (!hosted.workspaceId) {
         throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the hosted import names no workspace')
       }
-      return { serverUrl: origin, workspaceId: hosted.workspaceId, movedNotice: true }
+      return { serverUrl: origin, workspaceId: hosted.workspaceId, appUrl: hosted.appUrl }
     },
   }
 }

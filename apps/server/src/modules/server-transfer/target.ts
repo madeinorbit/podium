@@ -11,7 +11,7 @@
  *
  * The driver (`service.ts`) keeps what is the same for both: the lock, the journal and its
  * steps, the fence, recovery, the endpoint handoff to every machine and the source's
- * retirement. It calls these methods in one order and never asks which kind it drives.
+ * retirement. It calls these methods in the same order for both targets.
  */
 
 import type { MachineId } from '@podium/model'
@@ -58,19 +58,16 @@ export interface SourceRetirement {
   serverUrl: string
   /** The hosted workspace it names there; absent for a machine target. */
   workspaceId?: string
-  /** The source's web address keeps answering "This workspace moved to …" (hosted). */
-  movedNotice: boolean
+  /** The hosted app address the old web address points people to. */
+  appUrl?: string
 }
 
 export interface MoveTarget {
   /** Is `record` this target, so a move in the journal can be resumed or reported? */
   sameAs(record: TransferRecord): boolean
-  /** Checks before the journal begins. They change nothing, here or at the target. */
-  preflight(): Promise<void>
-  /** The target's fields of a new record. */
-  initialRecord(): Pick<
-    TransferRecord,
-    'targetMachineId' | 'hosted' | 'publicUrl' | 'bindHost' | 'port'
+  /** Check the target before the journal begins and return its fields for a new record. */
+  preflight(): Promise<
+    Pick<TransferRecord, 'targetMachineId' | 'hosted' | 'publicUrl' | 'bindHost' | 'port'>
   >
   /** Re-check the target before a phase that changes something (machine: still online). */
   assertReady(): Promise<void>

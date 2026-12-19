@@ -49,8 +49,10 @@ export type ServerMoveStep = (typeof SERVER_MOVE_STEPS)[number]
  */
 export interface HostedTargetRecord {
   kind: 'hosted'
-  /** The hosted origin the person pasted, normalized. */
+  /** The hosted API origin the person pasted, normalized. */
   origin: string
+  /** Browser destination advertised by the API at preflight, also used during recovery. */
+  appUrl: string
   /** SHA-256 of the grant: names which held grant this move spends, reveals nothing. */
   grantSha256: string
   /** The member who moves the workspace; the grant's account is bound to them there. */
@@ -114,7 +116,7 @@ export interface TransferRecord {
   hosted?: HostedTargetRecord
   /** The step being taken: recorded before it is (SERVER_MOVE_STEPS). */
   step?: ServerMoveStep
-  /** The address machines and client apps go to: the target machine's URL, or the hosted origin. */
+  /** The address machines dial: the target machine's URL, or the hosted API origin. */
   publicUrl: string
   bindHost: ServerBindHost
   port: number
@@ -458,7 +460,8 @@ export interface ServerEndpointHandoff extends ServerEndpointLegs {
   /** Mint short-lived browser claims while their hashes can still enter the final snapshot. */
   prepareClientRelocations(operationId: string): Promise<void>
   cancelClientRelocations(operationId: string): Promise<void>
-  relocateClients(input: { transferId: string; publicUrl: string; operationId: string }): void
+  /** Only a move to a machine supplies an operation id to redeem prepared browser claims. */
+  relocateClients(input: { transferId: string; publicUrl: string; operationId?: string }): void
 }
 
 export const TRANSFER_FAILURE_CODES = {

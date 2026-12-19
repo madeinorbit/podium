@@ -7,15 +7,15 @@ import { movedNoticeResponse } from '../../../packages/runtime/src/moved-notice'
 export async function checkRetiredOrigin(browser: Browser) {
   const source = 'https://old.example'
   const destination = 'https://cloud.example'
+  const api = 'https://api.example'
   const workspaceId = 'ws_example'
   for (const surface of ['web', 'desktop', 'signed-out']) {
     const context = await browser.newContext()
     const headers = new Headers({ accept: 'text/html' })
     if (surface !== 'signed-out') headers.set('cookie', '__Secure-podium.session_token=fixture')
     const html = await movedNoticeResponse(
-      destination,
+      { movedTo: api, appUrl: destination, workspaceId },
       new Request(source, { headers }),
-      workspaceId,
     ).text()
     assert(!html.includes('fixture'))
     let requests = 0
@@ -93,7 +93,7 @@ export async function checkRetiredOrigin(browser: Browser) {
       if (surface === 'desktop') {
         assert.equal(
           await page.evaluate(() => sessionStorage.getItem('prompt')),
-          JSON.stringify([destination, ['A saved draft']]),
+          JSON.stringify([api, ['A saved draft']]),
         )
         assert.equal(await page.evaluate(() => sessionStorage.getItem('signIn')), 'started')
       }

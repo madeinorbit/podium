@@ -177,14 +177,15 @@ describe('server transfer lifecycle', () => {
       const move = {
         transferId: TRANSFER_ONE,
         serverUrl: 'https://cloud.example',
-        movedTo: 'https://cloud.example',
+        appUrl: 'https://app.example',
         workspaceId: 'ws_example',
       }
       applySourceDemotion(move)
       vi.stubEnv('PODIUM_HOST', 'localhost')
       expect(applySourceDemotion(move).changed).toBe(false)
       expect(loadConfig().movedTo).toMatchObject({
-        url: move.movedTo,
+        url: move.serverUrl,
+        appUrl: move.appUrl,
         bindHost: expected,
         port: 19876,
       })

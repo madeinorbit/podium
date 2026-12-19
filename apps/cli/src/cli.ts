@@ -1587,6 +1587,7 @@ async function runInProcess(
       try {
         serveMovedNotice({
           movedTo: movedTo.url,
+          appUrl: movedTo.appUrl,
           workspaceId: movedConfig?.workspaceId,
           hostname: movedTo.bindHost,
           port: movedTo.port,

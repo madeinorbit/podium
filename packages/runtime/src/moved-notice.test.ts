@@ -6,36 +6,40 @@ import { createServer } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type MovedNoticeServer, movedNoticeResponse, serveMovedNotice } from './moved-notice'
 
-const MOVED_TO = 'https://cloud.example.test'
+const MOVED_TO = 'https://api.example.test'
+const APP = 'https://app.example.test'
+const notice = { movedTo: MOVED_TO, appUrl: APP }
 
 describe('moved notice', () => {
   it('answers a browser with a page naming the new address', async () => {
     const answer = movedNoticeResponse(
-      MOVED_TO,
+      notice,
       new Request('http://old.example.test/', { headers: { accept: 'text/html' } }),
     )
     expect(answer.status).toBe(410)
-    expect(await answer.text()).toContain(
-      `This workspace moved to Podium Cloud</h1><a href="${MOVED_TO}">${MOVED_TO}</a>`,
-    )
+    const page = await answer.text()
+    expect(page).toContain(`This workspace moved to Podium Cloud</h1><a href="${APP}">${APP}</a>`)
+    expect(page).not.toContain(`href="${MOVED_TO}"`)
+    // The desktop bridge independently verifies the API against the 410 response.
+    expect(page).toContain(`data-moved-to="${MOVED_TO}"`)
   })
 
   it('answers every other call with a refusal naming the new address', async () => {
     const answer = movedNoticeResponse(
-      MOVED_TO,
+      notice,
       new Request('http://old.example.test/trpc/issues.list', { method: 'GET' }),
     )
     expect(answer.status).toBe(410)
     expect(await answer.json()).toEqual({
       error: 'workspace-moved',
-      message: `This workspace moved to ${MOVED_TO}`,
-      movedTo: MOVED_TO,
+      message: `This workspace moved to ${APP}`,
+      ...notice,
     })
   })
 
   it('escapes the address in the page', async () => {
     const answer = movedNoticeResponse(
-      'https://x.example.test/"><script>',
+      { ...notice, appUrl: 'https://x.example.test/"><script>' },
       new Request('http://old.example.test/', { headers: { accept: 'text/html' } }),
     )
     expect(await answer.text()).not.toContain('<script>')
@@ -52,7 +56,7 @@ describe('moved notice', () => {
           probe.close(() => resolve(typeof address === 'object' && address ? address.port : 0))
         })
       })
-      server = serveMovedNotice({ movedTo: MOVED_TO, hostname: '127.0.0.1', port })
+      server = serveMovedNotice({ ...notice, hostname: '127.0.0.1', port })
       const answer = await (async () => {
         for (let i = 0; i < 50; i++) {
           try {
@@ -64,7 +68,7 @@ describe('moved notice', () => {
         throw new Error('the notice did not listen')
       })()
       expect(answer.status).toBe(410)
-      expect(await answer.json()).toMatchObject({ error: 'workspace-moved', movedTo: MOVED_TO })
+      expect(await answer.json()).toMatchObject({ error: 'workspace-moved', ...notice })
     })
   })
 })

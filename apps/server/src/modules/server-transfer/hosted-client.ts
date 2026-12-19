@@ -77,12 +77,13 @@ export type FetchLike = (input: string, init: RequestInit) => Promise<Response>
 export type HostedStatus = z.infer<typeof WorkspaceImportStatusAnswer>
 export type HostedBegin = z.infer<typeof WorkspaceImportBeginAnswer>
 
+const VersionAnswer = z.object({ appUrl: z.string() })
 const PartAnswer = z.object({ index: z.number().int(), held: z.literal(true) }).passthrough()
 const HeldAnswer = z.object({ held: z.literal(true) }).passthrough()
 
 export interface HostedImportClient {
-  /** Any HTTP answer from the origin's `/version` counts; no answer refuses. */
-  reachable(): Promise<void>
+  /** Browser origin advertised by the hosted API at `/version`. */
+  appUrl(): Promise<string>
   begin(
     grant: string,
     body: { manifest: string; figures: { members: number; machines: number } },
@@ -180,15 +181,28 @@ export function hostedImportClient(
   })
 
   return {
-    async reachable() {
+    async appUrl() {
+      let response: Response
       try {
-        await fetchImpl(`${root}/version`, {
+        response = await fetchImpl(`${root}/version`, {
           method: 'GET',
           signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         })
       } catch {
         throw unreachable('version', 'no connection')
       }
+      if (!response.ok) throw unreachable('version', `HTTP ${response.status}`)
+      const version = VersionAnswer.safeParse(await response.json().catch(() => null))
+      if (version.success && URL.canParse(version.data.appUrl)) {
+        const url = new URL(version.data.appUrl)
+        if (url.protocol === 'https:' && url.href === `${url.origin}/` && url.origin !== root) {
+          return url.origin
+        }
+      }
+      throw new ServerTransferError(
+        TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+        'Podium Cloud did not advertise a valid HTTPS app address at /version',
+      )
     },
     begin: (grant, body) =>
       call('begin', '/begin', grant, WorkspaceImportBeginAnswer, { method: 'POST', ...json(body) }),

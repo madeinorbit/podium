@@ -117,12 +117,12 @@ export interface ServerTransferDeps {
     targetMachineId?: MachineId
     publicUrl: string
     workspaceId?: string
-    movedNotice?: boolean
+    appUrl?: string
   }): void | Promise<void>
   /** Called immediately after the committed journal has been fsync'd. */
   afterJournalCommitted?(): void
   /** Called only after the committed journal has been fsync'd. */
-  afterCommitted?(input: { serverUrl: string; workspaceId?: string; movedNotice?: boolean }): void
+  afterCommitted?(input: SourceRetirement): void
   /** Bounds target cleanup before the committed source retires. */
   acknowledgementTimeoutMs?: number
   /** Restarts a recovery-only source after a proven pre-promotion abort. */
@@ -586,7 +586,7 @@ export class ServerTransferService {
       }
 
       await authorization.reauthorize('prepare')
-      await target.preflight()
+      const targetFields = await target.preflight()
       if (hooks.canceled?.()) {
         throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
       }
@@ -602,7 +602,7 @@ export class ServerTransferService {
         bytesCopied: 0,
         totalBytes: 0,
         transferId: probeTransferId,
-        ...target.initialRecord(),
+        ...targetFields,
         sourceMachineId: this.sourceMachineId(),
         sourceInstanceId: this.deps.sourceInstanceId,
         packageDir: initialPackageDir,
@@ -678,9 +678,10 @@ export class ServerTransferService {
         canceledCheck()
         await run.step('probe')
         record = await this.prepareEndpointHandoff(run.record(), target)
-        // The package must carry a claim hash for every browser connected
-        // to the old origin. Mint while the source store is still writable.
-        await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
+        // Only a machine imports the installation's claim hashes. Hosted users sign in there.
+        if (record.targetMachineId) {
+          await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
+        }
         // So is every secret sealed: an upgraded database may hold one the job has not reached.
         await this.deps.sealSecrets?.()
         await authorization.reauthorize('fence')
@@ -733,7 +734,7 @@ export class ServerTransferService {
         const acknowledgementCleanup = this.persistAcknowledgementCleanup(
           pendingCleanup(await this.acknowledgeWithinDeadline(target, record), keyFileCleanup),
         )
-        this.afterCommitted(target.retirement(record))
+        this.deps.afterCommitted?.(target.retirement(record))
         return this.outcome(record, true, 'committed', undefined, acknowledgementCleanup)
       } catch (error) {
         const current = this.journal.read()
@@ -789,15 +790,7 @@ export class ServerTransferService {
       ...(record.targetMachineId ? { targetMachineId: record.targetMachineId } : {}),
       publicUrl: retirement.serverUrl,
       ...(retirement.workspaceId ? { workspaceId: retirement.workspaceId } : {}),
-      ...(retirement.movedNotice ? { movedNotice: true } : {}),
-    })
-  }
-
-  private afterCommitted(retirement: SourceRetirement): void {
-    this.deps.afterCommitted?.({
-      serverUrl: retirement.serverUrl,
-      ...(retirement.workspaceId ? { workspaceId: retirement.workspaceId } : {}),
-      ...(retirement.movedNotice ? { movedNotice: true } : {}),
+      ...(retirement.appUrl ? { appUrl: retirement.appUrl } : {}),
     })
   }
 
@@ -997,8 +990,9 @@ export class ServerTransferService {
     }
     endpoint.relocateClients({
       transferId: record.transferId,
-      publicUrl: record.publicUrl,
-      operationId: record.operationId,
+      ...(record.hosted
+        ? { publicUrl: record.hosted.appUrl }
+        : { publicUrl: record.publicUrl, operationId: record.operationId }),
     })
     return record
   }
@@ -1112,7 +1106,7 @@ export class ServerTransferService {
     this.persistAcknowledgementCleanup(
       pendingCleanup(await this.acknowledgeWithinDeadline(target, committed), keyFileCleanup),
     )
-    this.afterCommitted(target.retirement(committed))
+    this.deps.afterCommitted?.(target.retirement(committed))
     return committed
   }
 

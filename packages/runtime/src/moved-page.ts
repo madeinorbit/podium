@@ -14,7 +14,7 @@ export const movedPageScript = String.raw`
   const status = document.querySelector('p')
   const desktop = window.__PODIUM_DESKTOP__
   const source = location.origin
-  const movedTo = link.textContent
+  const movedTo = document.body.dataset.movedTo
   const workspaceId = document.body.dataset.workspace
   if (desktop) link.removeAttribute('href')
   if (!workspaceId || window !== top || !window.isSecureContext) return

@@ -227,9 +227,9 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       prepareClientRelocations: relocations.prepare,
       cancelClientRelocations: relocations.cancel,
       relocateClients: (input) => {
-        const claimFor = relocations.take(input.operationId)
+        const claimFor = input.operationId ? relocations.take(input.operationId) : undefined
         for (const client of parts.clients.values()) {
-          const claimToken = claimFor(client.id)
+          const claimToken = claimFor?.(client.id)
           parts.clients.deliverAccountEvent(client, {
             type: 'serverRelocation',
             transferId: input.transferId,
@@ -267,12 +267,12 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       await sourceFence.releaseFence()
       await machines.resumeAfterTransferFence()
     },
-    demoteSource: ({ transferId, publicUrl, workspaceId, movedNotice }) => {
+    demoteSource: ({ transferId, publicUrl, workspaceId, appUrl }) => {
       prepareSourceDaemonCutover({
         transferId,
         serverUrl: publicUrl,
         ...(workspaceId ? { workspaceId } : {}),
-        ...(movedNotice ? { movedTo: publicUrl } : {}),
+        ...(appUrl ? { appUrl } : {}),
       })
     },
     // The service fsyncs committed before this callback. Desktop continuity

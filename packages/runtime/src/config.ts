@@ -260,12 +260,14 @@ export const PodiumConfig = z.object({
   /**
    * THIS BOX SERVED A WORKSPACE THAT MOVED TO PODIUM CLOUD (POD-9041). Written with the daemon
    * config of the move's hand-over; while present, the daemon-mode run answers the old web
-   * address with "This workspace moved to <url>" and serves nothing else there. Removing the
+   * address with "This workspace moved to <appUrl>" and serves nothing else there. Removing the
    * install removes it.
    */
   movedTo: z
     .object({
+      /** API for clients and app for browsers, respectively. */
       url: z.string().min(1),
+      appUrl: z.string().min(1),
       // PODIUM_HOST can name a single interface or an IPv6 address.
       bindHost: z.string().min(1),
       port: z.number().int().positive(),
