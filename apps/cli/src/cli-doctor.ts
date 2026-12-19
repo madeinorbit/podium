@@ -138,6 +138,19 @@ export function controlRequest(
   })
 }
 
+export async function recoverMove(): Promise<string> {
+  // The target may take longer than a local health probe to answer.
+  const { outcome } = await controlRequest('/v1/move-recover', {}, {
+    recovery: true,
+    timeoutMs: 120_000,
+  })
+  if (outcome === 'resolved-committed')
+    return 'The move finished. Open the workspace on the new server.'
+  if (outcome === 'resolved-aborted')
+    return 'The move stopped. Reopen this workspace after the source restarts.'
+  throw new Error('The outcome is still uncertain. Run `podium move-recover` again later.')
+}
+
 export interface DiagnoseDeps {
   config?: PodiumConfig
   env?: NodeJS.ProcessEnv

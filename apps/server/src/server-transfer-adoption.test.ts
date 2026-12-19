@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { recoverMove } from '../../cli/src/cli-doctor'
 import { runDrizzleMigrations } from './migrations'
 import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
 import { OperationStore } from './modules/operations/store'
@@ -293,4 +294,52 @@ describe('source server deferred move adoption', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+})
+
+it('reaches the machine role from the operator CLI after an interrupted switch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'podium-move-recovery-'))
+  process.env.PODIUM_STATE_DIR = root
+  let handle: ServerHandle | undefined
+  try {
+    const boot = () => startServer({ roles: ['machine'], port: 0, skipSyncWorkerForTests: true })
+    handle = await boot()
+    await expect(recoverMove()).rejects.toMatchObject({ code: 'ENOENT' })
+    await handle.close()
+    handle = undefined
+
+    const journal = new TransferJournal(join(root, '.server-transfer'))
+    journal.begin({
+      operationId: operation.id,
+      phase: 'preparing',
+      bytesCopied: 0,
+      totalBytes: 0,
+      transferId: operation.details.transferId,
+      targetMachineId: asMachineId('target-1'),
+      publicUrl: operation.details.publicUrl,
+      bindHost: operation.details.bindHost,
+      port: operation.details.port,
+      sourceMachineId: asMachineId('source-1'),
+      sourceInstanceId: 'source-instance',
+      packageDir: join(root, 'package'),
+      manifest: null,
+      idempotencyKey: operation.details.transferId,
+      targetProof: false,
+      sourceConnected: false,
+    })
+    for (const step of ['staged', 'validated', 'fence-pending', 'source-fenced', 'committing'] as const)
+      journal.transition(step)
+
+    handle = await boot()
+    expect(handle.recoveryOnly).toBe(true)
+    // An unreachable target cannot prove the switch either way. The fence must stay up.
+    await expect(recoverMove()).rejects.toThrow('still uncertain')
+    expect(journal.read()?.state).toBe('commit-uncertain')
+    await handle.close()
+    handle = undefined
+    await expect(recoverMove()).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await handle?.close()
+    process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(root, { recursive: true, force: true })
+  }
 })

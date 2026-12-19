@@ -1954,25 +1954,15 @@ export async function main(
       return
     }
     case 'move-recover': {
-      const { controlRequest } = await import('./cli-doctor')
+      const { recoverMove } = await import('./cli-doctor')
       try {
-        // The target may take longer than a local health probe to answer.
-        const { outcome } = await controlRequest('/v1/move-recover', {}, {
-          recovery: true,
-          timeoutMs: 120_000,
-        })
-        if (outcome === 'resolved-committed') {
-          console.log('The move finished. Open the workspace on the new server.')
-        } else if (outcome === 'resolved-aborted') {
-          console.log('The move stopped. Reopen this workspace after the source restarts.')
-        } else {
-          console.error('The outcome is still uncertain. Run `podium move-recover` again later.')
-          process.exitCode = 1
-        }
+        console.log(await recoverMove())
       } catch (error) {
+        const { code, message } = error as NodeJS.ErrnoException
         console.error(
-          'Run this as the account running the original server in move recovery mode.',
-          (error as Error).message,
+          code === 'ENOENT' || code === 'ECONNREFUSED'
+            ? 'Run this as the account running the original server in move recovery mode.'
+            : message,
         )
         process.exitCode = 1
       }
