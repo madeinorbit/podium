@@ -10,7 +10,12 @@ import { firstAdminMemberId, newMemberId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
-import { identitySeamDeps, openServerIdentity } from './server-identity'
+import {
+  type IdentitySeam,
+  identitySeamDeps,
+  openServerIdentity,
+  workerMemberships,
+} from './server-identity'
 
 describe('the identity seam', () => {
   let dir: string
@@ -100,9 +105,9 @@ describe('the identity seam', () => {
     expect(await store.settings.appliedMembershipVersion()).toBe(8)
   })
 
-  async function coreOnStore() {
+  async function coreOnStore(source = store) {
     return await createIdentityCore({
-      database: store.identityDatabase(),
+      database: source.identityDatabase(),
       secret: 'test-identity-binding-secret-with-no-production-use',
       loginMethods: { password: true },
       mail: null,
@@ -114,6 +119,44 @@ describe('the identity seam', () => {
       newMemberId,
     })
   }
+
+  it('uses the hosted roster for both server and worker when member rows live elsewhere', async () => {
+    const pending = await firstAdminMemberId(store)
+    const platform = await openTestStore(':memory:')
+    try {
+      const core = await coreOnStore(platform)
+      const seam: IdentitySeam = (deps) =>
+        core.workspace(store.workspaceId, {
+          sameDatabase: false,
+          rows: deps.memberRows,
+          cursor: deps.appliedCursor,
+        })
+      const { workspace } = await openServerIdentity(store, { seam })
+      try {
+        const owner = await workspace.memberships.adopt({
+          by: 'setup',
+          role: 'admin',
+          status: 'active',
+          account: { kind: 'new', name: 'Owner' },
+        })
+        await workspace.memberships.invite({
+          actor: { memberId: owner.memberId },
+          memberId: pending,
+          role: 'admin',
+        })
+        await workspace.catchUp()
+        expect(await store.users.list()).toHaveLength(2)
+        const sole = { id: owner.memberId, role: 'admin' }
+        expect(await store.users.soleActiveMember()).toEqual(sole)
+        expect(await store.users.hasSeveralActiveMembers()).toBe(false)
+        expect(await workerMemberships(store, seam).firstTwoActiveMembers()).toEqual([sole])
+      } finally {
+        workspace.release()
+      }
+    } finally {
+      await platform.close()
+    }
+  })
 
   it('keeps overlapping binding holds until the last release and ignores a repeated old release', async () => {
     const core = await coreOnStore()

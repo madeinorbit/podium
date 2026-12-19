@@ -1,5 +1,6 @@
 import { asUserId } from '@podium/model'
 import { expect, it } from 'vitest'
+import { workerMemberships } from '../identity/server-identity'
 import type * as DerivedFamily from '../modules/derived-family'
 import { USAGE_QUERIES } from '../modules/misc-queries'
 import { assignHostMachine } from '../test-support/host-daemon'
@@ -34,6 +35,9 @@ it('counts a moved member only after they accept their invitation', async () => 
       return { sole: sole.result?.id, several: several.result }
     }
     expect(await roster()).toEqual({ sole: owner.id, several: false })
+    expect(await workerMemberships(store).firstTwoActiveMembers()).toEqual([
+      { id: owner.id, role: 'admin' },
+    ])
     await workspace.memberships.accept({
       token: invitation.token,
       account: { kind: 'new', name: 'Moved', email: 'moved@example.com' },
