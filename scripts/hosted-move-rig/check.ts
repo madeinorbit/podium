@@ -88,11 +88,18 @@ const shot = async (page: Page, name: string) => {
 
 /** The hosted sign-in, as the account page makes it; answers the session cookie. */
 async function signIn(email: string, password: string): Promise<string> {
-  const response = await fetch(`${API}/platform/auth/sign-in/email`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', origin: APP },
-    body: JSON.stringify({ email, password }),
-  })
+  // The hosted side limits sign-ins per address; the checks sign in often, so a 429 waits.
+  let response: Response
+  for (let attempt = 1; ; attempt += 1) {
+    response = await fetch(`${API}/platform/auth/sign-in/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: APP },
+      body: JSON.stringify({ email, password }),
+    })
+    if (response.status !== 429 || attempt >= 6) break
+    const after = Number(response.headers.get('retry-after') ?? Number.NaN)
+    await new Promise((r) => setTimeout(r, (Number.isFinite(after) ? after : 20) * 1000))
+  }
   if (!response.ok)
     throw new Error(`sign-in ${response.status}: ${(await response.text()).slice(0, 300)}`)
   return response.headers
