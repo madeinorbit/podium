@@ -10,6 +10,8 @@
  *      the screen shows, when it started and ended, and the bytes and rows it reports.
  *
  * Writes RIG_OUT/timeline.json and a screenshot per step (the grant is masked before any shot).
+ * The old address is read every 5 s: its first 410 is the commit as an outsider sees it, and the
+ * open tab is given RIG_NOTICE_MS (default 2 min) after it to show the moved notice.
  *
  *   bun scripts/hosted-move-rig/move.ts
  *     RIG_SOURCE   the self-hosted address           (http://<VM A>:18787)
@@ -37,6 +39,7 @@ const OUT = need('RIG_OUT')
 const SLUG = need('RIG_SLUG')
 const STOP_AT = process.env.RIG_STOP_AT
 const TIMEOUT_MS = Number(process.env.RIG_MOVE_TIMEOUT_MS ?? 60 * 60_000)
+const NOTICE_MS = Number(process.env.RIG_NOTICE_MS ?? 120_000)
 mkdirSync(OUT, { recursive: true })
 const t0 = Date.now()
 const events: Record<string, unknown>[] = []
@@ -132,6 +135,8 @@ try {
   let lastSent = ''
   const deadline = Date.now() + TIMEOUT_MS
   let outcome = 'timeout'
+  let lastHealth = 0
+  let committedAt = 0
   while (Date.now() < deadline) {
     const steps = await page
       .locator('[data-operation-step]')
@@ -180,6 +185,23 @@ try {
         .catch(() => false)
     ) {
       outcome = 'moved, notice shown'
+      break
+    }
+    // The old address answers 410 once the move committed. The open tab should then show the
+    // notice; if it has not within NOTICE_MS, that is recorded and the watch ends.
+    if (Date.now() - lastHealth > 5_000) {
+      lastHealth = Date.now()
+      const status = await fetch(`${SOURCE}/health`)
+        .then((response) => response.status)
+        .catch(() => 0)
+      if (status === 410 && committedAt === 0) {
+        committedAt = Date.now()
+        event('old address answers moved', { status })
+        await screenshot(page, 'open-tab-at-commit')
+      }
+    }
+    if (committedAt && Date.now() - committedAt > NOTICE_MS) {
+      outcome = 'moved, open tab shows no notice'
       break
     }
     const alert = await page
