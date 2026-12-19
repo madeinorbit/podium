@@ -39,7 +39,7 @@ const member = (id: string, displayName: string) => ({
   disabledAt: null,
 })
 
-function fixture() {
+function fixture({ records = true }: { records?: boolean } = {}) {
   const tables = new Map<ReplicaKind, Map<string, Row>>()
   let addressed: (batch: ReplicaAddressedBatch) => void = () => {}
   const put = (kind: ReplicaKind, id: string, row: Row) => {
@@ -76,11 +76,15 @@ function fixture() {
       pinned: false,
       ...value,
     })
-  state('bob-task', { joinedAt: stamp, joinedVia: 'start' })
-  state('alice-joined', { joinedAt: stamp, joinedVia: 'start' })
-  state('assigned-to-bob', { assignedAt: stamp, assignedBy: ALICE })
-  // Bob opened Alice's task: a read marker only.
-  state('alice-task', { readAt: stamp })
+  // Without `records`: a history written around the issue service, as the hosted-move rig's
+  // seed writes its corpus (POD-9147), so no task carries a start, join or assigned record.
+  if (records) {
+    state('bob-task', { joinedAt: stamp, joinedVia: 'start' })
+    state('alice-joined', { joinedAt: stamp, joinedVia: 'start' })
+    state('assigned-to-bob', { assignedAt: stamp, assignedBy: ALICE })
+    // Bob opened Alice's task: a read marker only.
+    state('alice-task', { readAt: stamp })
+  }
   const source = createRowSource(
     { principal: { userId: BOB } },
     {
@@ -99,6 +103,7 @@ function fixture() {
   )
   return {
     pool: handle.pool,
+    bandCount: () => sidebarView(handle.pool).sections().bands.length,
     rowIds: () =>
       sidebarView(handle.pool)
         .sections()
@@ -204,6 +209,25 @@ it('lists Alice’s tasks on Bob’s Tasks board with All users, and his sidebar
   } finally {
     stop()
     board.dispose()
+    f.dispose()
+  }
+})
+
+it('shows no band at all once members join when no task carries a personal record (POD-9147)', async () => {
+  // The hosted-move rig: Bob's own tasks (he is their assignee), written without the start
+  // records the issue service writes. One member: every task is a row. Two or more: the
+  // sidebar holds only the personal set, which is empty, so not even a project band is left
+  // (the web's "WORK 0" state), while the tasks stay in the pool for the board and search.
+  const f = fixture({ records: false })
+  try {
+    await f.roster([member(BOB, 'Bob')])
+    expect(f.rowIds()).toEqual(['alice-joined', 'alice-task', 'assigned-to-bob', 'bob-task'])
+    expect(f.bandCount()).toBe(1)
+    await f.roster([member(ALICE, 'Alice'), member(BOB, 'Bob')])
+    expect(f.rowIds()).toEqual([])
+    expect(f.bandCount()).toBe(0)
+    expect(f.pool.issueObject('bob-task').assignee).toBe(BOB)
+  } finally {
     f.dispose()
   }
 })
