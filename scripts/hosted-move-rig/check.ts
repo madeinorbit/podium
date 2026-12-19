@@ -8,6 +8,9 @@
  *               mail, an automation, an artifact upload and a search each work; an ended
  *               session's history opens
  *     keys      a keystroke typed into a running session's terminal on the hosted web screen
+ *     screens   the deck, the board, an issue with a long history, search and a long session's
+ *               chat: time to first content of each, on web (1600×1000) and phone web (iPhone 13)
+ *     session   a new session on a moved machine starts and gets a prompt through
  *     isolation another account (RIG_OTHER_EMAIL, RIG_OTHER_PASSWORD, RIG_OTHER_ORG) makes a
  *               workspace of its own on the same hosted side and sees nothing of the moved one
  *     old       the old address: /health answers 410 "workspace-moved" with the new address, and a
@@ -152,7 +155,8 @@ async function browserContext(
   const browser = await chromium.launch()
   const context = await browser.newContext({
     ignoreHTTPSErrors: true,
-    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    // The operator's real sizes: a 1600×1000 desktop window, an iPhone 13.
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1600, height: 1000 },
     ...(mobile ? { isMobile: true, hasTouch: true } : {}),
   })
   return { context, close: () => browser.close() }
@@ -187,6 +191,132 @@ async function openPane(page: Page, cwd: string, id: string): Promise<void> {
 const RUNNING_CWD = '/work'
 const ownerEmail = need('RIG_OWNER_EMAIL')
 const ownerPassword = need('RIG_OWNER_PASSWORD')
+
+/**
+ * Time to first content of one screen: from the navigation (or the keystroke) until `ready`
+ * answers true, polled every 100 ms. A screen that shows nothing in `limitMs` fails with its shot.
+ */
+async function timed(
+  page: Page,
+  name: string,
+  open: () => Promise<unknown>,
+  ready: () => Promise<boolean>,
+  limitMs = 60_000,
+): Promise<{ firstContentMs: number; screenshot: string }> {
+  const t0 = Date.now()
+  await open()
+  while (!(await ready().catch(() => false))) {
+    if (Date.now() - t0 > limitMs) {
+      throw new Error(
+        `${name}: no content after ${limitMs} ms (${await shot(page, `${name}-empty`)})`,
+      )
+    }
+    await page.waitForTimeout(100)
+  }
+  const firstContentMs = Date.now() - t0
+  return { firstContentMs, screenshot: await shot(page, name) }
+}
+const shows = (page: Page, selector: string) => page.locator(selector).first().isVisible()
+const textOf = async (page: Page, selector: string) =>
+  (
+    await page
+      .locator(selector)
+      .first()
+      .innerText({ timeout: 200 })
+      .catch(() => '')
+  ).trim()
+
+/**
+ * The brief's screens, timed: the deck, the board, an issue page with a long history, search and
+ * a long session's chat, on web at 1600×1000 and on phone web. The targets come from the
+ * environment for the primary copy (picked by counts, never by name) and default to the rig's.
+ *   RIG_SCREEN_ISSUE    an issue with a long history      RIG_SCREEN_MISSION  a task with a deck
+ *   RIG_SCREEN_SESSION  a session with a long chat         RIG_SCREEN_CWD      its working folder
+ *   RIG_SCREEN_SEARCH   a word search finds
+ * Evidence is times and shots only; the report redacts the shots of a real workspace.
+ */
+async function screens(mobile: boolean): Promise<void> {
+  const issue = process.env.RIG_SCREEN_ISSUE ?? manifest.issues[0].id
+  const mission = process.env.RIG_SCREEN_MISSION ?? issue
+  const session = process.env.RIG_SCREEN_SESSION ?? manifest.sessions[0].id
+  const cwd = process.env.RIG_SCREEN_CWD ?? RUNNING_CWD
+  const term = process.env.RIG_SCREEN_SEARCH ?? 'rig'
+  const where = mobile ? 'phone web' : 'web'
+  const tag = mobile ? 'phone' : 'web'
+  const { context, close } = await browserContext(mobile)
+  try {
+    const page = await context.newPage()
+    await accountSignIn(page, ownerEmail, ownerPassword)
+    await attempt(`${where}: the board, time to first content`, () =>
+      timed(
+        page,
+        `${tag}-board`,
+        () => page.goto(`${APP}/w/${SLUG}/issues`),
+        () => shows(page, '[data-issue-id]'),
+      ),
+    )
+    await attempt(`${where}: an issue with a long history, time to first content`, () =>
+      timed(
+        page,
+        `${tag}-issue`,
+        () => page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(issue)}`),
+        async () =>
+          (await textOf(page, '[data-testid="issue-page"]')).length > 200 &&
+          !(await shows(page, '[data-testid="issue-loading-block"]')),
+      ),
+    )
+    await attempt(`${where}: the deck, time to first content`, () =>
+      timed(
+        page,
+        `${tag}-deck`,
+        () => page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(mission)}`),
+        () => shows(page, '[data-testid="flight-deck-rows"]'),
+      ),
+    )
+    if (!mobile) {
+      await attempt(`${where}: search, time to the first answer`, async () => {
+        await page.goto(`${APP}/w/${SLUG}/issues`)
+        await page.locator('[data-issue-id]').first().waitFor({ timeout: 60_000 })
+        await page.keyboard.press('Meta+k')
+        const input = page.getByPlaceholder('Search tasks, agents and commands…')
+        await input.waitFor({ timeout: 10_000 })
+        return await timed(
+          page,
+          `${tag}-search`,
+          () => input.fill(term),
+          async () => (await page.locator('[role="option"]').filter({ hasText: term }).count()) > 0,
+          30_000,
+        )
+      })
+    }
+    await attempt(`${where}: a long session's chat, time to first content`, async () => {
+      const query = `wt=${encodeURIComponent(cwd)}&pane=${encodeURIComponent(session)}`
+      const pane = await timed(
+        page,
+        `${tag}-session`,
+        () => page.goto(`${APP}/w/${SLUG}/workspace?${query}`),
+        async () =>
+          (await shows(page, '.xterm')) || (await shows(page, '[data-testid="chat-surface"]')),
+      )
+      const chatTab = page.getByTestId('mode-chat')
+      const chat = await timed(
+        page,
+        `${tag}-chat`,
+        async () => {
+          if (await chatTab.isVisible().catch(() => false)) await chatTab.click()
+        },
+        async () => (await textOf(page, '[data-testid="chat-surface"]')).length > 200,
+      )
+      return {
+        paneMs: pane.firstContentMs,
+        chatMs: chat.firstContentMs,
+        screenshots: [pane.screenshot, chat.screenshot],
+      }
+    })
+  } finally {
+    await close()
+  }
+}
 
 /** The brief's "a new session on one answers": a session started after the move, on the machine
  *  of the first live session, gets a prompt through to its agent. */
@@ -409,6 +539,9 @@ if (step === 'owner') {
   } finally {
     await phone.close()
   }
+} else if (step === 'screens') {
+  await screens(false)
+  await screens(true)
 } else if (step === 'session') {
   const cookie = await signIn(ownerEmail, ownerPassword)
   await newSessionAnswers(rpc(cookie, await workspaceIdFor(cookie)))
@@ -635,7 +768,7 @@ if (step === 'owner') {
     await close()
   }
 } else {
-  console.error('usage: check.ts owner|session|keys|members|isolation|old')
+  console.error('usage: check.ts owner|screens|session|keys|members|isolation|old')
   process.exit(2)
 }
 writeFileSync(join(OUT, `${step}.json`), JSON.stringify(results, null, 2))
