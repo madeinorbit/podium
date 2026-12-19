@@ -60,7 +60,6 @@ const INVENTORY: Record<string, Sink> = {
     'terminal',
   'control/native-terminal-input.ts: bridge.write(bytes)': 'terminal',
   'control/legacy-terminal-input.ts: bridge.write(bytes)': 'terminal',
-  'control/session.ts: else terminal.write(CTRL_L)': 'terminal',
   'runtime/opencode-attach.ts: for (const data of buffered) started.write(data)': 'terminal',
   'runtime/opencode-attach.ts: terminal.write(data)': 'terminal',
   // The harness terminal driver's only way in: its TerminalTransport, adapted
@@ -68,8 +67,6 @@ const INVENTORY: Record<string, Sink> = {
   "runtime/terminal-transport.ts: terminal.writeBase64(dataBase64, role === 'message' ? MESSAGE_WRITE : undefined),":
     'terminal',
   'terminal-screen-observer.ts: if (ownsScreen) screenReader.write(data)': 'screen emulator',
-  'handoff-package.ts: await handle.write(input.data, 0, input.data.length, input.offset)':
-    'file handle',
   'server-transfer.ts: const result = await handle.write(data, written, data.length - written, offset + written)':
     'file handle',
   'session/engines.ts: journal.write({ ...facts, ...(address !== undefined ? { address } : {}) })':
