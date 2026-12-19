@@ -36,6 +36,7 @@ import {
 import type { BoundWorkspace, MembershipEngine } from './engine'
 import { type LegacyLinkImporter, legacyLinkImport } from './legacy-link'
 import {
+  activeMemberIdsOfWorkspace,
   activeSupportGrants,
   anyMembership,
   consumeInvitation,
@@ -297,6 +298,11 @@ export function membershipOperations(
 
   return {
     list,
+    async activeMemberIds() {
+      return new Set(
+        (await activeMemberIdsOfWorkspace(db()).run({ workspaceId })).map((row) => row.memberId),
+      )
+    },
 
     async adopt(input) {
       const account = input.account === null ? null : await prepare(input.account)

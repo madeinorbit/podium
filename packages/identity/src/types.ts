@@ -455,6 +455,8 @@ export type HeldSignIn =
 
 export interface MembershipOperations {
   list(): Promise<MembershipView[]>
+  /** The member ids whose membership is active (admins and members), in one read. */
+  activeMemberIds(): Promise<ReadonlySet<string>>
   adopt(input: {
     by: 'setup' | 'organisation' | 'upgrade'
     memberId?: string

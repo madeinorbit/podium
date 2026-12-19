@@ -223,6 +223,25 @@ export const otherActiveAdmin = prepared<
     .limit(1),
 )
 
+/**
+ * The ids of the workspace's active members, admins and members (POD-9147): who the member
+ * directory names. An invited membership is nobody yet, even when a server move brought its
+ * member row along; a support grant is not on the roster.
+ */
+export const activeMemberIdsOfWorkspace = prepared<{ workspaceId: string }, { memberId: string }>(
+  (db, t) =>
+    db
+      .select({ memberId: t.membership.memberId })
+      .from(t.membership)
+      .where(
+        and(
+          ofWorkspace(t),
+          eq(t.membership.status, 'active'),
+          inArray(t.membership.role, ['admin', 'member']),
+        ),
+      ),
+)
+
 export const insertMembership = prepared<{
   workspaceId: string
   memberId: string

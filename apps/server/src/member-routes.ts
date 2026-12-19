@@ -274,11 +274,13 @@ export function registerMemberRoutes(
     const actor = await options.resolveUserId(c.req.raw)
     const self = actor ? await users.get(actor) : undefined
     if (!actor || !self || self.disabledAt) return c.json({ error: 'Sign in required' }, 401)
-    const members = (await users.list()).map(({ id, displayName, role }) => ({
-      id,
-      displayName,
-      role,
-    }))
+    // Only active memberships (POD-9147): a server move brings every member row along, and a
+    // person whose invitation is still pending is not a member yet. The admin list says the
+    // same, so a client app's member count does not depend on which answer came last.
+    const active = await options.identity.memberships.activeMemberIds()
+    const members = (await users.list()).flatMap(({ id, displayName, role }) =>
+      active.has(id) ? [{ id, displayName, role }] : [],
+    )
     return c.json({ members, currentMemberId: actor })
   })
   routes.post('/invite', async (c) => {
