@@ -39,6 +39,8 @@ describe('test-store-engines.json', () => {
     expect(leg).toContain('apps/server/src/store/pg-test-database.test.ts')
     // A Postgres audit from another shard (POD-6992).
     expect(leg).toContain('apps/server/src/store/query-plan-audit.pg.test.ts')
+    // The documented opt-in pack measurement command names this file on the Postgres leg.
+    expect(leg).toContain('apps/server/src/modules/sessions/chat-pack.measure.test.ts')
     // Composition imports moved these out of the cache's store shard [POD-7559].
     for (const file of [
       'apps/server/src/auth-route.test.ts',
