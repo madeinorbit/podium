@@ -323,6 +323,8 @@ export function defineWorkspaceImportJobs(registry: JobKinds): void {
     // One run does the whole import, resumable at any part; the hold is renewed while it runs.
     maxItems: 1,
     held: true,
+    // If Postgres stays down through rescheduling, another worker can reclaim within a minute.
+    holdMs: 30_000,
     runsWhileSuspended: true,
     retry: { limit: 30, baseMs: 30_000, maxMs: 30 * 60_000 },
     async run(ctx) {

@@ -623,6 +623,14 @@ function remainingWriteTime(ms: number): Step {
   }
 }
 
+/** Only a package rows part needs the longer window. Keep the workspace lock timeout. */
+export function hostedTransactionBudget(ordinaryMs: number): number {
+  const context = currentStoreContext()
+  return context?.kind === 'workspace' && context.importPart && passesSuspension(context)
+    ? Math.max(ordinaryMs, 60_000)
+    : ordinaryMs
+}
+
 function createSession(
   connection: Reserved,
   role: SessionRole,
@@ -717,12 +725,7 @@ function createSession(
     const steps: Step[] = [{ sql: begin, onexecute: watch }]
     if (begin === BEGIN_WRITE && ordinaryBudget !== undefined) {
       const { role, route } = currentQueryRoute()
-      const context = currentStoreContext()
-      // Only a package rows part needs the longer window. Keep the workspace lock timeout.
-      const budgetMs =
-        context?.kind === 'workspace' && context.importPart
-          ? Math.max(ordinaryBudget, 60_000)
-          : ordinaryBudget
+      const budgetMs = hostedTransactionBudget(ordinaryBudget)
       write = {
         budgetMs,
         remaining: supportsTransactionTimeout ? undefined : remainingWriteTime(budgetMs),

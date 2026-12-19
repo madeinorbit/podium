@@ -29,8 +29,7 @@ import { Hono } from 'hono'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
-import { currentStoreContext } from '../../store/executor/context'
-import { PgWriteTimeoutError } from '../../store/executor/pg-driver'
+import { hostedTransactionBudget, PgWriteTimeoutError } from '../../store/executor/pg-driver'
 import { INSTALL_JOB_SCOPE } from '../../store/jobs'
 import { WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
@@ -480,12 +479,14 @@ describe('the hosted import', () => {
       await send(source, hosted)
       await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
       insert.mockImplementationOnce(async function (this: WorkspacePackageStatements, table, rows) {
-        expect(currentStoreContext()).toMatchObject({ kind: 'workspace', importPart: true })
+        expect(hostedTransactionBudget(500)).toBe(60_000)
+        expect(hostedTransactionBudget(90_000)).toBe(90_000)
         if (engine === 'pg') await new Promise((resolve) => setTimeout(resolve, 750))
         return await original.call(this, table, rows)
       })
       expect((await hosted.runImport())?.outcome).toBe('done')
       expect(insert).toHaveBeenCalled()
+      expect(hostedTransactionBudget(500)).toBe(500)
       expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
     } finally {
       insert.mockRestore()
