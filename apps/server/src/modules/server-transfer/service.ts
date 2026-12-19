@@ -379,7 +379,17 @@ export class ServerTransferService {
     }
   }
 
-  async recover(): Promise<{
+  // The host command and an already signed-in client can check the same move concurrently.
+  private recovery?: ReturnType<ServerTransferService['recoverJournal']>
+
+  recover() {
+    this.recovery ??= this.recoverJournal().finally(() => {
+      this.recovery = undefined
+    })
+    return this.recovery
+  }
+
+  private async recoverJournal(): Promise<{
     outcome: 'resolved-committed' | 'resolved-aborted' | 'still-uncertain'
   }> {
     const entry = this.journal.read()

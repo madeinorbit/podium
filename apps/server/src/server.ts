@@ -3084,7 +3084,7 @@ async function bootServer(
         publicUrl: claimedPublicUrl(),
       })
       if (httpsWarning) log.warn(httpsWarning)
-      live?.startServing()
+      await live?.startServing()
     } catch (err) {
       await failListen(err)
       return

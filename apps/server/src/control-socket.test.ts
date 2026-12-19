@@ -13,7 +13,7 @@ import type { InstallationIdentity } from '@podium/runtime/installation-identity
 import { applyPublicUrl } from '@podium/runtime/setup'
 import { listenUserSocket, type UserSocketServer } from '@podium/runtime/user-socket'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CONTROL_BODY_MAX_BYTES, controlSocketHandler } from './control-socket'
+import { CONTROL_BODY_MAX_BYTES, controlSocketHandler, moveRecoveryHandler } from './control-socket'
 import type { CheckResult, ConnectClient, LocatorRecord } from './modules/connect/client'
 import { ConnectPublisher, TICK_MS } from './modules/connect/publisher'
 import { TunnelHealthStore } from './tunnel-health'
@@ -126,6 +126,25 @@ describe('server control socket', () => {
     await socket.close()
     process.env.PODIUM_STATE_DIR = priorStateDir
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('only a recovery boot accepts the move check and it serves no ordinary controls', async () => {
+    const path = '/v1/move-recover'
+    const body = '{}'
+    expect((await send(socketPath, { path, body })).status).toBe(404)
+    await socket.close()
+    const recover = vi.fn(async () => ({ outcome: 'still-uncertain' }))
+    socket = await listenUserSocket(socketPath, moveRecoveryHandler(recover), 'recovery test')
+    expect((await send(socketPath, { path, method: 'GET' })).status).toBe(404)
+    expect((await send(socketPath, { path: '/v1/host-sign-in', body })).status).toBe(404)
+    expect((await send(socketPath, { body: JSON.stringify({ url: A }) })).status).toBe(404)
+    expect(recover).not.toHaveBeenCalled()
+    expect(await send(socketPath, { path, body })).toEqual({
+      status: 200,
+      json: { ok: true, outcome: 'still-uncertain' },
+    })
+    recover.mockResolvedValueOnce({ outcome: 'resolved-committed' })
+    expect((await send(socketPath, { path, body })).json.outcome).toBe('resolved-committed')
   })
 
   it('a rotated URL posted on the socket is published to Connect at once, not on the tick', async () => {

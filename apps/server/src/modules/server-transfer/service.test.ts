@@ -1126,7 +1126,9 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
       }
     })
     const restarted = makeService(fresh.rpc, { endpointHandoff: fleet.handoff })
-    await expect(restarted.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+    const check = restarted.recover()
+    expect(restarted.recover()).toBe(check)
+    await expect(check).resolves.toEqual({ outcome: 'resolved-committed' })
 
     // No second commit to M1, and nothing else sent to it: M2 is committed once.
     expect(fleet.calls.slice(before)).toEqual([`commit:${M2}`])

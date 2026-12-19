@@ -90,11 +90,15 @@ export async function probeVersion(url: string): Promise<Record<string, unknown>
 }
 
 /** Never use TCP for local repairs: the socket cannot be reached through the tunnel. */
-export function controlRequest(path: string, body?: object): Promise<Record<string, unknown>> {
+export function controlRequest(
+  path: string,
+  body?: object,
+  options: { recovery?: boolean; timeoutMs?: number } = {},
+): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const req = request(
       {
-        socketPath: serverControlSocketPath(),
+        socketPath: serverControlSocketPath({ recovery: options.recovery }),
         path,
         method: body ? 'POST' : 'GET',
         headers: { 'content-type': 'application/json' },
@@ -126,7 +130,7 @@ export function controlRequest(path: string, body?: object): Promise<Record<stri
     )
     const timer = setTimeout(
       () => req.destroy(new Error('The server did not answer.')),
-      PROBE_TIMEOUT_MS,
+      options.timeoutMs ?? PROBE_TIMEOUT_MS,
     )
     req.once('close', () => clearTimeout(timer))
     req.once('error', reject)

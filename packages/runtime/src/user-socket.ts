@@ -55,17 +55,16 @@ export async function prepareUserSocketPath(path: string, purpose: string): Prom
  * Server and callers derive it the same way, so neither needs to be told.
  */
 export function serverControlSocketPath(
-  opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform } = {},
+  opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform; recovery?: boolean } = {},
 ): string {
   const root = opts.root ?? stateDir()
-  const preferred = join(root, 'run', 'control.sock')
+  // A machine child can reboot into recovery while its API parent still holds control.sock.
+  const name = opts.recovery ? 'recover.sock' : 'control.sock'
+  const preferred = join(root, 'run', name)
   if ((opts.platform ?? process.platform) !== 'linux' || linuxUnixSocketPathFits(preferred)) {
     return preferred
   }
-  return join(
-    instanceSocketRuntimeDir(opts.instanceId ?? resolveInstanceId(), root),
-    'control.sock',
-  )
+  return join(instanceSocketRuntimeDir(opts.instanceId ?? resolveInstanceId(), root), name)
 }
 
 /** An HTTP server listening on a user-only unix socket. */

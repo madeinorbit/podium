@@ -110,6 +110,7 @@ const SELF_PARSED_FLAGS: Readonly<Record<string, FlagDeclaration>> = {
   restart: declareFlags({ known: [] }),
   doctor: declareFlags({ known: [], booleans: ['fix', 'report'] }),
   'join-config': declareFlags({ known: [] }),
+  'move-recover': declareFlags({ known: [] }),
   'set-server': declareFlags({ known: [] }),
   'server-transfer-promote': declareFlags({ known: [] }),
   'server-transfer-retire-daemon': declareFlags({ known: [] }),
@@ -245,6 +246,7 @@ export type LaunchPlan =
   /** `podium vault status|reset --confirm`: the credential vault's key (POD-6889). */
   | { kind: 'vault'; args: string[] }
   | { kind: 'join-config'; token: string }
+  | { kind: 'move-recover' }
   | { kind: 'set-server'; target: string }
   | { kind: 'server-transfer-promote'; transferId: string }
   | { kind: 'server-transfer-retire-daemon' }
@@ -670,6 +672,7 @@ export function resolvePlan(
       return { kind: 'approval-request', op: { kind: 'update' } }
     }
     if (
+      argv[0] === 'move-recover' ||
       argv[0] === 'restart' ||
       argv[0] === 'uninstall' ||
       (argv[0] === 'doctor' && argv.includes('--fix'))
@@ -804,6 +807,11 @@ export function resolvePlan(
           kind: 'usage-error',
           message: 'usage: podium set-server <ws(s)://url | http(s)://url | join-code>',
         }
+  }
+  if (argv[0] === 'move-recover') {
+    return argv.length === 1
+      ? { kind: 'move-recover' }
+      : { kind: 'usage-error', message: 'usage: podium move-recover' }
   }
   if (argv[0] === 'server-transfer-promote') {
     return argv[1]
@@ -1055,6 +1063,7 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '  setup --join <TOKEN> [--persist systemd|detached]',
     '                        Non-interactive join to a server',
     '  join-config <TOKEN>   Write daemon join config from a token (no start)',
+    '  move-recover          Check the new server after an interrupted move on this host',
     '  set-server <url|join-code>',
     '                        Rotate the server URL without re-pairing',
     '  tunnel enable|disable Keep a Cloudflare quick tunnel up and its URL recorded (opt-in)',
@@ -1942,6 +1951,31 @@ export async function main(
       const { instanceCliMain } = await import('./instance-cli')
       const code = instanceCliMain(plan.args)
       if (code !== 0) process.exitCode = code
+      return
+    }
+    case 'move-recover': {
+      const { controlRequest } = await import('./cli-doctor')
+      try {
+        // The target may take longer than a local health probe to answer.
+        const { outcome } = await controlRequest('/v1/move-recover', {}, {
+          recovery: true,
+          timeoutMs: 120_000,
+        })
+        if (outcome === 'resolved-committed') {
+          console.log('The move finished. Open the workspace on the new server.')
+        } else if (outcome === 'resolved-aborted') {
+          console.log('The move stopped. Reopen this workspace after the source restarts.')
+        } else {
+          console.error('The outcome is still uncertain. Run `podium move-recover` again later.')
+          process.exitCode = 1
+        }
+      } catch (error) {
+        console.error(
+          'Run this as the account running the original server in move recovery mode.',
+          (error as Error).message,
+        )
+        process.exitCode = 1
+      }
       return
     }
     case 'set-server': {

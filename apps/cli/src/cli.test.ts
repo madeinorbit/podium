@@ -822,6 +822,14 @@ describe('resolvePlan — utility subcommands', () => {
       message: 'usage: podium join-config <TOKEN>',
     })
   })
+  it('limits move-recover to an operator checking the local journal', () => {
+    expect(plan({}, ['move-recover'])).toEqual({ kind: 'move-recover' })
+    expect(plan({}, ['move-recover', 'id'])).toMatchObject({ kind: 'usage-error' })
+    expect(plan({}, ['move-recover', '--force'])).toMatchObject({ kind: 'usage-error' })
+    const agent = { PODIUM_AGENT_RELAY: 'http://127.0.0.1:1/agent/s1' }
+    expect(plan({}, ['move-recover'], agent)).toMatchObject({ kind: 'usage-error' })
+  })
+
   it('set-server: target required', () => {
     expect(plan({}, ['set-server', 'wss://x'])).toEqual({ kind: 'set-server', target: 'wss://x' })
     expect(plan({}, ['set-server'])).toMatchObject({ kind: 'usage-error' })

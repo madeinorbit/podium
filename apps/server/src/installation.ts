@@ -49,7 +49,7 @@ import { applyPublicUrl } from '@podium/runtime/setup'
 import { listenUserSocket, serverControlSocketPath } from '@podium/runtime/user-socket'
 import { bootStage } from './boot-timing'
 import { packagedServerVersion, serverBuildSourceDigest } from './build-version'
-import { controlSocketHandler } from './control-socket'
+import { controlSocketHandler, moveRecoveryHandler } from './control-socket'
 import { getFeatureStates } from './features'
 import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './first-admin-password'
 import {
@@ -994,8 +994,8 @@ export interface LiveInstallation {
     updateTarget(): UpdateTarget | undefined | Promise<UpdateTarget | undefined>
     daemonConnected(): boolean
   }
-  /** Start the deferred source-move poll, once the listener is bound. */
-  startServing(): void
+  /** Start the deferred source-move poll or the local recovery socket once the listener is bound. */
+  startServing(): Promise<void>
   /** Stop the server-move polls (the listen failure's close path). */
   stopPolls(): void
   /**
@@ -1538,6 +1538,7 @@ export async function startLiveInstallation(
   }
 
   const feedPollingEnabled = resolveUpdateFeedPolling(process.config, env)
+  let recoverySocket: Awaited<ReturnType<typeof listenUserSocket>> | undefined
   let targetRefresh: { stop(): void } = { stop: () => {} }
   return {
     telemetry,
@@ -1565,8 +1566,20 @@ export async function startLiveInstallation(
       daemonConnected: () =>
         hostMachine === null || registry.live.machines.linkedHereIds().includes(hostMachine.id),
     },
-    startServing: () => {
-      if (!rehearsal) startDeferredSourceMovePoll()
+    startServing: async () => {
+      if (rehearsal) return
+      // Only the machine process owns the move service, including on a child-only restart.
+      if (recoveryOnly) {
+        if (capabilities.controlSocket) {
+          recoverySocket = await listenUserSocket(
+            serverControlSocketPath({ instanceId: process.instanceId, recovery: true }),
+            moveRecoveryHandler(() => serverTransferOf(registry).recover()),
+            'server move recovery',
+          )
+        }
+        return
+      }
+      startDeferredSourceMovePoll()
     },
     stopPolls: () => {
       stopDeferredPromotionPoll()
@@ -1602,6 +1615,7 @@ export async function startLiveInstallation(
       if (!recoveryOnly && !rehearsal) started.add('machine.updateTargetRefresh')
     },
     persist: [
+      ['serverMove.closeRecoverySocket', async () => await recoverySocket?.close()],
       ['serverMove.stopDeferredPromotionPoll', () => stopDeferredPromotionPoll()],
       ['serverMove.stopDeferredSourceMovePoll', () => stopDeferredSourceMovePoll()],
       // An armed refresh timer that outlives the server would resolve a

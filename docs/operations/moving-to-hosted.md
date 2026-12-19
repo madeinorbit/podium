@@ -104,10 +104,13 @@ Work through this list on the self-hosted server.
 - **A server that stopped during the move** (a crash, a power cut, a restart) does not serve
   the workspace when it starts again. It waits for the move's recovery: it asks Podium Cloud
   how far the import got, then either finishes the move or stops it and serves the workspace
-  again. The move screen offers this as **Check the new server**. Today a server waiting for
-  this recovery serves no screens (its address answers "not found"), so the button cannot be
-  reached. This is a known gap, POD-9087. Until it is fixed, leave the server
-  running and ask for help rather than restoring a backup over it.
+  again. If the move screen is open, use **Check the new server**. After a restart the web
+  address may answer "not found". Leave the original server running and run
+  **`podium move-recover`** on that computer as the OS user that runs the server. Select the
+  same Podium instance if you have several. The command checks the new server and acts on
+  its answer. If the move finished, open Podium Cloud. If it stopped, reopen the original
+  workspace after the server restarts. If the outcome is still uncertain, wait until Podium
+  Cloud is reachable and run the command again. Do not restore a backup over the source.
 - **Podium Cloud stopped during the import**: the import carries on by itself when Podium
   Cloud is back. The self-hosted server waits for it for up to 6 hours, frozen. A cancel on
   the account page ends the wait at once.
