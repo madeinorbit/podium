@@ -379,6 +379,7 @@ interface Rig {
 async function rig(
   cloudOptions: ConstructorParameters<typeof FakeCloud>[1] = {},
   fleetOptions: Parameters<typeof fleet>[0] = {},
+  sourceOptions: { availableBytes?: number } = {},
 ): Promise<Rig> {
   const src = await source()
   const target = { store: await openStore('ws_boot'), files: new MemoryBlobStorage() }
@@ -431,6 +432,9 @@ async function rig(
             sourceHealthy: async () => {},
             schemaLevel: () => buildSchemaLevel(),
             estimateBytes: async () => 64 * 1024,
+            ...(sourceOptions.availableBytes !== undefined
+              ? { sourceAvailableBytes: async () => sourceOptions.availableBytes as number }
+              : {}),
             figures: async () => ({ members: 1, machines: 3 }),
             exportPackage: async (writer) =>
               await exportWorkspace({
@@ -710,6 +714,16 @@ describe('server move to Podium Cloud', () => {
         message: expect.stringContaining('update this server first'),
       })
       expect(r.fence).not.toHaveBeenCalled()
+    })
+
+    it('when this server has no room for the workspace package', async () => {
+      const r = await rig({}, {}, { availableBytes: 64 * 1024 })
+      await expect(r.service().transfer(r.input, allow)).rejects.toMatchObject({
+        code: 'disk-full',
+        message: expect.stringContaining('free for the workspace package'),
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      expect(r.cloud.empty).toBe(true)
     })
 
     it('when the grant is not good', async () => {

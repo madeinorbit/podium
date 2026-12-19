@@ -24,6 +24,7 @@
  * move can be tried again with it.
  */
 
+import { statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
@@ -33,6 +34,7 @@ import type { PackageWriter } from '../workspace-package/package-io'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import { type HostedImportClient, HostedRefusal, type HostedStatus } from './hosted-client'
 import type { HostedMoveCredentials } from './hosted-credentials'
+import { sourceRequiredBytes } from './machine-target'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
 import {
   type HostedTargetRecord,
@@ -65,6 +67,8 @@ export interface HostedTargetDeps {
   schemaLevel(): string
   /** The workspace's size in bytes, before the export. */
   estimateBytes(): Promise<number>
+  /** Free bytes where the package is written (tests); the state directory's file system otherwise. */
+  sourceAvailableBytes?: () => Promise<number>
   /** The workspace's active members and unrevoked machines: the plan's figures. */
   figures(): Promise<{ members: number; machines: number }>
   /** Export the fenced workspace into `writer` (`exportWorkspace`). */
@@ -129,14 +133,24 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         `Podium Cloud reads workspace packages of schema level ${status.schemaLevel} and this server writes ${level}; update this server first`,
       )
     }
-    if (status.maxPackageBytes !== undefined) {
-      const bytes = await deps.estimateBytes()
-      if (bytes > status.maxPackageBytes) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.TARGET_TOO_SMALL,
-          `the workspace is about ${bytes} bytes; Podium Cloud takes at most ${status.maxPackageBytes}`,
-        )
-      }
+    const bytes = await deps.estimateBytes()
+    if (status.maxPackageBytes !== undefined && bytes > status.maxPackageBytes) {
+      throw fail(
+        TRANSFER_FAILURE_CODES.TARGET_TOO_SMALL,
+        `the workspace is about ${bytes} bytes; Podium Cloud takes at most ${status.maxPackageBytes}`,
+      )
+    }
+    // The package holds every file of the workspace, not only its rows, and is written into the
+    // state directory under the fence: a source without room would fail there, frozen.
+    const sourceNeeds = sourceRequiredBytes(bytes)
+    const sourceHas = deps.sourceAvailableBytes
+      ? await deps.sourceAvailableBytes()
+      : await statfs(deps.stateRoot).then((fs) => fs.bavail * fs.bsize)
+    if (sourceHas < sourceNeeds) {
+      throw fail(
+        TRANSFER_FAILURE_CODES.DISK_FULL,
+        `this server has ${sourceHas} bytes free for the workspace package; it needs ${sourceNeeds}`,
+      )
     }
   }
 

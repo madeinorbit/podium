@@ -52,8 +52,11 @@ Work through this list on the self-hosted server.
    online. A machine that is offline during the move must be pointed at Podium Cloud by hand
    afterwards; see [A machine that was offline](#a-machine-that-was-offline).
 4. **Free space.** The move writes the workspace package into the server's state directory
-   (`.server-transfer/` inside it). It needs about as much free space as the database file
-   (`podium.db`). Keep twice that free to be safe.
+   (`.server-transfer/` inside it). The package holds every row and every file of the
+   workspace, so it needs about as much free space as the database file (`podium.db`) and the
+   `transcripts/` and `artifacts/` folders together, plus a tenth. Check with
+   `du -sh podium.db transcripts artifacts` in the state directory. "Checking the move"
+   refuses to start when the room is missing, before anything is frozen.
 5. **Backups.** Take your own backup of the state directory and the key file before you
    start: stop the server, copy both, start the server again. The move does not need the
    backup and never reads it. It is your way back if anything outside the move goes wrong.
