@@ -92,7 +92,7 @@ const value: LaunchConfiguration = {
 }
 
 function launchFixture() {
-  const machine: MachineWire & { hostsServer: true } = {
+  const machine = {
     id: asMachineId('launch-host'),
     name: 'Launch host',
     hostname: 'launch-host',
@@ -111,7 +111,7 @@ function launchFixture() {
         { kind: 'claude-code', installed: true, login: { state: 'in' } },
       ],
     },
-  }
+  } as unknown as MachineWire
   const repo: GitRepositoryWire = {
     path: '/synthetic',
     kind: 'repository',
