@@ -18,7 +18,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
@@ -129,6 +129,8 @@ async function main() {
   const failures: string[] = []
   for (const recording of CHECK_RECORDINGS) {
     const dir = join(out, `${recording.project}-${recording.rows}`)
+    // Judge only what this run records: a reused --out keeps older timelines.
+    if (!evaluateOnly) await rm(dir, { recursive: true, force: true })
     const status = evaluateOnly
       ? 0
       : record([
