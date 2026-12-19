@@ -4,8 +4,45 @@ import type * as DerivedFamily from '../modules/derived-family'
 import { USAGE_QUERIES } from '../modules/misc-queries'
 import { assignHostMachine } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
-import { expectConstantStatements } from '../test-support/statement-count'
+import { countStatements, expectConstantStatements } from '../test-support/statement-count'
+import { openTestIdentity } from '../test-support/test-identity'
 import { memberFacts } from './fixtures/test-support'
+
+it('counts a moved member only after they accept their invitation', async () => {
+  const store = await openTestStore(':memory:')
+  try {
+    const { workspace } = await openTestIdentity(store)
+    const owner = (await store.users.earliestAdmin())!
+    const moved = 'mem_moved'
+    await memberFacts(store).create({
+      id: moved,
+      displayName: 'Moved',
+      role: 'member',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      disabledAt: null,
+    })
+    const { invitation } = await workspace.memberships.invite({
+      actor: { memberId: owner.id },
+      role: 'member',
+      memberId: moved,
+      email: 'moved@example.com',
+    })
+    const roster = async () => {
+      const sole = await countStatements(store, () => store.users.soleActiveMember())
+      const several = await countStatements(store, () => store.users.hasSeveralActiveMembers())
+      expect([sole.statements, several.statements]).toEqual([1, 1])
+      return { sole: sole.result?.id, several: several.result }
+    }
+    expect(await roster()).toEqual({ sole: owner.id, several: false })
+    await workspace.memberships.accept({
+      token: invitation.token,
+      account: { kind: 'new', name: 'Moved', email: 'moved@example.com' },
+    })
+    expect(await roster()).toEqual({ sole: undefined, several: true })
+  } finally {
+    await store.close()
+  }
+})
 
 it('preserves a one-member daemon’s complete legacy usage response', async () => {
   const store = await openTestStore(':memory:')
