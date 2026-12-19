@@ -18,7 +18,7 @@
  * Writes the manifest the after-move checks read to RIG_MANIFEST (default /state/rig-manifest.json).
  * Runs inside the `source` container (`rig.sh setup`).
  */
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { login, trpc } from './admin'
 
@@ -140,6 +140,22 @@ for (let turn = 1; turn <= TURNS; turn++) {
   await Bun.sleep(400)
 }
 note('prompts sent', { turns: TURNS })
+
+// A stored credential (a Claude token: its shape is checked, no provider is called), so the
+// check can prove after the move that a sealed secret of the workspace still opens: a new
+// session given it receives the same token. Only its digest is written down.
+const claudeToken = `sk-ant-oat01-rig-${randomBytes(24).toString('hex')}`
+const credential = {
+  id: (
+    await owner.credentials.add.mutate({
+      type: 'anthropic.claude-token',
+      label: 'rig Claude token',
+      secret: claudeToken,
+    })
+  ).credentialId as string,
+  sha256: createHash('sha256').update(claudeToken).digest('hex'),
+}
+note('credential stored', { id: credential.id })
 
 // The members may use `buildbox` (shared by its owner, as a person does on the machine screen).
 for (const member of members) {
@@ -288,6 +304,7 @@ writeFileSync(
       issues,
       automations,
       artifacts,
+      credential,
       halfSentUpload: halfSent,
       pendingUpload: pending,
       queuedMailTo: queuedTo ?? null,

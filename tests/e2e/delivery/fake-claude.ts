@@ -152,7 +152,20 @@ function submit(text) {
   void runTurns()
 }
 
-record({ t: 'boot', argv, cwd, transcriptPath })
+// The Claude token a session was given, as a digest only (never the token): on Linux it comes
+// through a pipe, elsewhere in the environment (the claude-code adapter's delivery).
+function credentialDigest() {
+  let token = process.env.CLAUDE_CODE_OAUTH_TOKEN || ''
+  const fdVar = process.env.CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR
+  if (fdVar) {
+    try {
+      token = fs.readFileSync(Number(fdVar), 'utf8')
+    } catch {}
+  }
+  token = token.trim()
+  return token ? crypto.createHash('sha256').update(token).digest('hex') : null
+}
+record({ t: 'boot', argv, cwd, transcriptPath, credential: credentialDigest() })
 process.stdout.write('\x1b[2J\x1b[H> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()

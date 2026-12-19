@@ -130,13 +130,17 @@ function rpc(cookie: string, workspaceId: string): Loose {
   })
 }
 /** The prompts a scripted agent was given, from its own record on its machine. */
-function prompts(session: { id: string; machine: string }): string[] {
+/** What the scripted agent of a session wrote down: its boot, every submit, its hooks. */
+function records(session: { id: string; machine: string }): Loose[] {
   const file = join(SOURCE_DIR, session.machine, 'agent-home', 'records', `${session.id}.jsonl`)
   if (!existsSync(file)) return []
   return readFileSync(file, 'utf8')
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line))
+}
+function prompts(session: { id: string; machine: string }): string[] {
+  return records(session)
     .filter((entry) => entry.t === 'submit')
     .map((entry) => String(entry.prompt))
 }
@@ -390,11 +394,14 @@ async function ownerWorkList(): Promise<void> {
 async function newSessionAnswers(api: Loose): Promise<void> {
   await attempt('a new session on a machine answers', async () => {
     const machine = manifest.sessions[0]
+    // Given the stored credential (when the setup made one): its sealed secret must open here.
+    const credential = manifest.credential as { id: string; sha256: string } | undefined
     const created = await api.sessions.create.mutate({
       agentKind: 'claude-code',
       cwd: '/work',
       title: `rig after-move session ${Date.now()}`,
       machineId: machine.machineId,
+      ...(credential ? { credentialId: credential.id } : {}),
     })
     if (!created.sessionId) throw new Error(`sessions.create answered ${JSON.stringify(created)}`)
     const session = { id: created.sessionId as string, machine: machine.machine }
@@ -407,7 +414,18 @@ async function newSessionAnswers(api: Loose): Promise<void> {
     await until('the new agent to get the prompt', 120_000, async () =>
       prompts(session).includes(text) ? true : undefined,
     )
-    return { sessionId: session.id, machine: session.machine, delivered: text }
+    const boot = records(session).find((entry) => entry.t === 'boot')
+    if (credential && boot?.credential !== credential.sha256) {
+      throw new Error(
+        `the stored credential did not reach the new session: its agent got ${boot?.credential ? 'another token' : 'no token'}`,
+      )
+    }
+    return {
+      sessionId: session.id,
+      machine: session.machine,
+      delivered: text,
+      ...(credential ? { credentialOpened: true } : {}),
+    }
   })
 }
 
