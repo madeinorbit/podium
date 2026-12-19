@@ -391,30 +391,42 @@ if (step === 'owner') {
         await page.goto(link)
         await page.waitForTimeout(2000)
         await shot(page, `${member.email}-1-invitation`)
-        // "Sign in to continue": a new person signs up from the sign-in page.
+        // "Sign in to continue". A person who has an account already (an earlier run on the same
+        // hosted side made it; a workspace purge keeps accounts) signs in; a new person signs up.
         await continueLink(page).click()
-        await page.getByRole('link', { name: 'Create an account' }).click()
-        await page.locator('input[name="name"]').fill(member.name)
         await page.locator('input[name="email"]').fill(member.email)
         await page.locator('input[name="password"]').fill(password)
-        await page.getByRole('button', { name: 'Create account' }).click()
-        await page.getByRole('heading', { name: 'Check your email' }).waitFor({ timeout: 30_000 })
-        await shot(page, `${member.email}-2-check-your-email`)
-        // The verification link from the mail; it may ask for the password once more.
-        const verification = await until('the verification mail', 60_000, async () => {
-          const mail = (await mailTo(member.email)).findLast(
-            (m) => m.kind !== 'workspace-invitation' && /verif/i.test(`${m.kind} ${m.text}`),
+        await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+        const hadAccount = await page
+          .waitForURL((url) => !url.pathname.endsWith('/sign-in'), { timeout: 8000 })
+          .then(
+            () => true,
+            () => false,
           )
-          return mail && linkIn(mail.text)
-        })
-        await page.goto(verification)
-        const confirm = page.getByRole('button', { name: 'Verify email' })
-        if (await confirm.isVisible({ timeout: 5000 }).catch(() => false)) {
+        if (!hadAccount) {
+          await page.getByRole('link', { name: 'Create an account' }).click()
+          await page.locator('input[name="name"]').fill(member.name)
+          await page.locator('input[name="email"]').fill(member.email)
           await page.locator('input[name="password"]').fill(password)
-          await confirm.click()
+          await page.getByRole('button', { name: 'Create account' }).click()
+          await page.getByRole('heading', { name: 'Check your email' }).waitFor({ timeout: 30_000 })
+          await shot(page, `${member.email}-2-check-your-email`)
+          // The verification link from the mail; it may ask for the password once more.
+          const verification = await until('the verification mail', 60_000, async () => {
+            const mail = (await mailTo(member.email)).findLast(
+              (m) => m.kind !== 'workspace-invitation' && /verif/i.test(`${m.kind} ${m.text}`),
+            )
+            return mail && linkIn(mail.text)
+          })
+          await page.goto(verification)
+          const confirm = page.getByRole('button', { name: 'Verify email' })
+          if (await confirm.isVisible({ timeout: 5000 }).catch(() => false)) {
+            await page.locator('input[name="password"]').fill(password)
+            await confirm.click()
+          }
+          await page.getByRole('heading', { name: 'Email verified' }).waitFor({ timeout: 30_000 })
+          await shot(page, `${member.email}-3-verified`)
         }
-        await page.getByRole('heading', { name: 'Email verified' }).waitFor({ timeout: 30_000 })
-        await shot(page, `${member.email}-3-verified`)
         // Back to the invitation, signed in: accept it.
         await page.goto(link)
         await page.waitForTimeout(2000)
@@ -432,7 +444,11 @@ if (step === 'owner') {
           .first()
           .click({ timeout: 30_000 })
         await page.waitForTimeout(4000)
-        return { url: page.url(), screenshot: await shot(page, `${member.email}-5-accepted`) }
+        return {
+          hadAccount,
+          url: page.url(),
+          screenshot: await shot(page, `${member.email}-5-accepted`),
+        }
       })
       await attempt(`${member.name} finds their own issues as theirs`, async () => {
         const cookie = await signIn(member.email, password)
