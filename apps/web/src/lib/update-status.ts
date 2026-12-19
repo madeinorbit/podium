@@ -37,10 +37,8 @@
  * that hangs (the transport waits for readiness) stops blocking the next tick
  * after STALE_READ_MS.
  *
- * `operations.history` is NOT part of this reader, with one exception: while
- * nothing is running, the newest update row is read so a finished or failed
- * update stays visible (`active` filters terminal states out). Lists of history
- * stay request answers in the views that show them.
+ * While idle, read the newest update and, for an open move screen, the newest
+ * move. Only history carries a terminal outcome after the source restarts.
  */
 import type { MobxPool } from '@podium/client-graph'
 import { operationEffects } from '@podium/client-graph/write/operation-effects'
@@ -103,9 +101,17 @@ function isActive(operation: Operation | null | undefined): boolean {
   return operation != null && !isTerminalOperationState(operation.state)
 }
 
-async function readJson(url: string): Promise<unknown> {
+async function readJson(url: string, onMoved?: (destination: string) => void): Promise<unknown> {
   try {
     const response = await workspaceFetch(url)
+    if (response.status === 410 && onMoved && !response.redirected && response.url === url) {
+      const body = await response.json()
+      if (body?.error === 'workspace-moved' && typeof body.movedTo === 'string') {
+        const target = new URL(body.movedTo)
+        if (target.protocol === 'https:' && target.origin === body.movedTo) onMoved(target.origin)
+      }
+      return undefined
+    }
     if (!response.ok) return undefined
     return await response.json()
   } catch {
@@ -165,6 +171,7 @@ interface Reading {
   seq: number
   operation: Operation | null | undefined
   latest: Operation | null | undefined
+  latestMove: Operation | null | undefined
   fleet: UpdateFleetSnapshot | undefined
   fleetError: string | undefined
   machineReasons: Readonly<Record<string, string | null>> | undefined
@@ -182,6 +189,10 @@ export class UpdateStatus {
   // ── What the server said (last known; `undefined` = never answered) ──────────
   /** The active lifecycle operation. `null` means none is running. */
   @observableRef accessor operation: Operation | null | undefined = undefined
+  /** The retired source now answers HTTP with a moved notice instead of tRPC. */
+  @observable accessor movedTo: string | undefined = undefined
+  @observableRef accessor latestMove: Operation | null | undefined = undefined
+  private moveWatchers = 0
   /** The newest update operation, terminal included, read only while nothing runs. */
   @observableRef accessor latest: Operation | null | undefined = undefined
   @observableRef accessor fleet: UpdateFleetSnapshot | undefined = undefined
@@ -246,7 +257,7 @@ export class UpdateStatus {
 
   /** How often to read right now, or `null` for not at all. */
   @lazy get cadence(): number | null {
-    if (!this.started || !this.visible) return null
+    if (!this.started || !this.visible || this.movedTo) return null
     if (this.moving) return ACTIVE_POLL_MS
     if (this.watchers > 0) return WATCHED_POLL_MS
     if (this.operation === undefined && this.landedAt !== undefined) return RETRY_POLL_MS
@@ -273,7 +284,8 @@ export class UpdateStatus {
    * An update screen is open: read now, so its first frame is fresh, and poll
    * while it stays open. Returns the release, for a React effect's cleanup.
    */
-  watch(): () => void {
+  watch(view?: 'move'): () => void {
+    if (view === 'move') this.moveWatchers += 1
     const running = this.started
     this.start()
     runInAction(() => {
@@ -288,6 +300,7 @@ export class UpdateStatus {
       released = true
       runInAction(() => {
         this.watchers -= 1
+        if (view === 'move' && --this.moveWatchers === 0) this.latestMove = undefined
         if (this.watchers === 0) this.machineReasons = undefined
       })
     }
@@ -428,15 +441,30 @@ export class UpdateStatus {
 
   private async fetchReading(seq: number): Promise<Reading> {
     const trpc = this.trpc
+    // Read the old address independently. Restart recovery may still be
+    // waiting for tRPC readiness when the source has retired for good.
+    const version = readJson(`${this.httpOrigin}/version`, (destination) => {
+      if (!this.started || seq !== this.seq || seq < this.operationFloor) return
+      runInAction(() => {
+        this.movedTo = destination
+        this.foldOperation(null, Date.now())
+      })
+    })
     const operation = await safelyReadOperation(async () =>
       parseOperation(await trpc.operations.active.query({ group: 'lifecycle' })),
     )
     let fleetError: string | undefined
-    const [latest, fleet, serverRaw, buildRaw, proposal, machineReasons] = await Promise.all([
+    const [latest, latestMove, fleet, serverRaw, buildRaw, proposal, machineReasons] = await Promise.all([
       // The outcome, which `active` cannot carry. Only asked when nothing runs.
       operation === null
         ? safelyReadOperation(async () => {
             const rows = await trpc.operations.history.query({ kind: 'update', limit: 1 })
+            return parseOperation(rows[0])
+          })
+        : Promise.resolve(undefined),
+      this.moveWatchers > 0 && operation !== undefined && operation?.kind !== 'server-move'
+        ? safelyReadOperation(async () => {
+            const rows = await trpc.operations.history.query({ kind: 'server-move', limit: 1 })
             return parseOperation(rows[0])
           })
         : Promise.resolve(undefined),
@@ -452,7 +480,7 @@ export class UpdateStatus {
             }
           })()
         : Promise.resolve(undefined),
-      readJson(`${this.httpOrigin}/version`),
+      version,
       readJson(`${this.httpOrigin}/${BUILD_STAMP_FILE}`),
       safely(async () => {
         const raw = await trpc.updates.proposal.query()
@@ -473,6 +501,7 @@ export class UpdateStatus {
       seq,
       operation,
       latest,
+      latestMove,
       fleet,
       fleetError,
       serverRaw,
@@ -507,10 +536,12 @@ export class UpdateStatus {
       build: reading.buildRaw === undefined ? 'unread' : 'read',
       proposal: reading.proposal === undefined ? 'unread' : (reading.proposal?.state ?? 'none'),
     })
-    if (reading.seq >= this.operationFloor) {
+    if (!this.movedTo && reading.seq >= this.operationFloor) {
       const { operation, latest } = reading
       if (operation !== undefined) this.foldOperation(operation, at)
       if (latest !== undefined) this.latest = latest
+      if (this.moveWatchers > 0 && reading.latestMove !== undefined)
+        this.latestMove = reading.latestMove
       const awaited = this.awaiting
       if (awaited?.recoveryWithoutId && operation === null && latest) {
         // A new history row can be the entire update after a cut answer. Do not
@@ -553,6 +584,7 @@ export class UpdateStatus {
   private foldOperation(operation: Operation | null, at: number): void {
     if (operation) this.markWatched(operation.id, at)
     noteActiveUpdate(isActive(operation), at)
+    if (operation?.kind === 'server-move') this.latestMove = undefined
     this.operation = operation
   }
 

@@ -53,7 +53,11 @@ function ServerMoveProgress({
   const facts = moveFacts(operation)
   return (
     <div className="space-y-2" role="status" aria-live="polite">
-      <p className="settings-label">Moving the server to {targetName}</p>
+      <p className="settings-label">
+        {operation.state === 'failed'
+          ? 'The move stopped. This server is serving the workspace again.'
+          : `Moving the server to ${targetName}`}
+      </p>
       {facts.totalBytes !== undefined && facts.totalBytes > 0 && (
         <p className="settings-micro">
           Sent {megabytes(facts.bytesCopied ?? 0)} of {megabytes(facts.totalBytes)}
@@ -103,7 +107,7 @@ function ServerMoveProgress({
           </p>
           {/* The server's own reason names what refused: a machine, Podium Cloud, the grant. */}
           {operation.error.message &&
-            operation.error.message !== serverMoveErrorCopy(operation.error.code) && (
+            operation.error.message !== serverMoveErrorCopy(operation.error.code, operation.error.message) && (
               <p className="settings-micro mt-1">{operation.error.message}</p>
             )}
         </div>
@@ -112,20 +116,35 @@ function ServerMoveProgress({
   )
 }
 
-/** Dormant transfer entry points are gone; an already running move can still finish recovery. */
+/** Follow the move through a restart, including the last refusal after a reload. */
 export const ActiveServerMove = observer(function ActiveServerMove({
   canRecover,
 }: {
   canRecover: boolean
 }) {
   const status = updateStatus()
-  useEffect(() => status.watch(), [status])
   const machines = useSettingsMachines()
   const trpc = useSettingsTrpc()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const operation = status.operation
-  if (operation?.kind !== 'server-move') return null
+  useEffect(() => status.watch(canRecover ? 'move' : undefined), [status, canRecover])
+  const operation =
+    status.operation?.kind === 'server-move'
+      ? status.operation
+      : canRecover && status.latestMove?.state === 'failed'
+        ? status.latestMove
+        : null
+  if (status.movedTo) {
+    return (
+      <div className="mb-4 rounded-lg border border-border p-4" role="status">
+        <p className="settings-label">This workspace moved to Podium Cloud</p>
+        <p className="settings-prose">
+          This server no longer serves the workspace. Sign in to Podium Cloud to keep working.
+        </p>
+      </div>
+    )
+  }
+  if (!operation) return null
   const target = machines.find((machine) => machine.id === operation.details?.targetMachineId)
   const hostedOrigin = moveFacts(operation).hostedOrigin
   return (
@@ -144,7 +163,7 @@ export const ActiveServerMove = observer(function ActiveServerMove({
           .
         </p>
       )}
-      {canRecover && operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') && (
+      {canRecover && operation.state !== 'failed' && operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') && (
         <Button
           type="button"
           variant="outline"

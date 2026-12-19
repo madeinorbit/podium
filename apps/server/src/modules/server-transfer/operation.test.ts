@@ -103,6 +103,26 @@ function journal(state: TransferJournalEntry['state']): TransferJournalEntry {
 }
 
 describe('server-move operation', () => {
+  it('keeps a refused switch across a restart only on its own source operation', () => {
+    const entry = journal('aborted')
+    entry.record.step = 'promote'
+    entry.error = { code: 'target-rejected', message: 'Import refused.' }
+    const reality = { journal: entry, machineId: entry.record.sourceMachineId, now: 100 }
+    expect(reconcileServerMoveOperation(operation(), reality)).toMatchObject({
+      state: 'failed',
+      error: entry.error,
+      steps: expect.arrayContaining([
+        expect.objectContaining({ id: 'fence', state: 'done' }),
+        expect.objectContaining({ id: 'cutover', state: 'failed' }),
+      ]),
+    })
+    entry.record.operationId = 'another'
+    expect(reconcileServerMoveOperation(operation(), reality)).toMatchObject({
+      error: { code: 'handoff-orphaned' },
+    })
+  })
+
+
   it.each([
     'before runner',
     'while runner holds chain',

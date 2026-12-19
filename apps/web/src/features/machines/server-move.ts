@@ -1,9 +1,5 @@
 import type { MachineId } from '@podium/model'
-import type { Operation } from '@podium/protocol'
-import { parseOperation } from '@podium/protocol'
-import { useCallback, useEffect, useState } from 'react'
-import { errorMessage, isMissingProcedure } from '@/features/updates/operations-client'
-import { updateStatus } from '@/lib/update-status'
+import { isMissingProcedure } from '@/features/updates/operations-client'
 
 export const SERVER_MOVE_CONFIRMATION = 'TRANSFER SERVER'
 /** The phrase that confirms a move to Podium Cloud, after which there is no way back. */
@@ -50,65 +46,6 @@ export function serverMoveErrorCopy(
 ): string | undefined {
   if (!code) return fallback
   return SERVER_MOVE_ERROR_COPY[code] ?? fallback
-}
-
-export interface ServerMoveOperationsState {
-  active: Operation | null
-  history: Operation[]
-  error: string | null
-  refresh: () => void
-}
-
-/**
- * Reads only the generic operations contract; the transfer journal is never public state.
- *
- * The ACTIVE move is the update-status reader's operation (POD-6683): the one
- * reader of `operations.active`, which polls while it runs. The caller is an
- * `observer` and an open update screen, so it watches the reader. The HISTORY is
- * a request answer: read on open, again whenever the active operation changes
- * (a move that ends joins the history), and on `refresh()`.
- */
-export function useServerMoveOperations(
-  trpc: import('@/app/trpc').Trpc,
-): ServerMoveOperationsState {
-  const status = updateStatus()
-  useEffect(() => status.watch(), [status])
-  const operation = status.operation
-  const active = operation?.kind === 'server-move' ? operation : null
-  const [history, setHistory] = useState<Operation[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [nonce, setNonce] = useState(0)
-  const activeKey = active ? `${active.id}:${active.state}` : 'none'
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the nonce and the active move's key request a fresh history read
-  useEffect(() => {
-    let cancelled = false
-    void (async () => {
-      try {
-        const rows = await trpc.operations.history.query({ kind: 'server-move', limit: 20 })
-        if (cancelled) return
-        setHistory(
-          rows.map((row) => parseOperation(row)).filter((row): row is Operation => row !== null),
-        )
-        setError(null)
-      } catch (cause) {
-        if (!cancelled) setError(errorMessage(cause) ?? 'Server move status is unavailable.')
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [activeKey, nonce, trpc])
-
-  return {
-    active,
-    history,
-    error,
-    refresh: useCallback(() => {
-      void status.refresh()
-      setNonce((value) => value + 1)
-    }, [status]),
-  }
 }
 
 export async function startServerMove(

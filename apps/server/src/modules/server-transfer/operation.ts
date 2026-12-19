@@ -286,11 +286,26 @@ export function reconcileServerMoveOperation(
     const { _handoff: _staleSeal, ...adoptedDetails } = details
     return { ...operation, state: 'running', details: adoptedDetails }
   }
-  if (journal?.state === 'aborted' && journal.error?.code === 'boot-recovery') {
+  // A restart can land between the durable abort and the operation engine
+  // reclaiming the sealed handoff. Keep the source's actual refusal in history.
+  if (
+    journal?.state === 'aborted' &&
+    journal.error &&
+    journal.record.operationId === operation.id &&
+    journal.record.sourceMachineId === details.sourceMachineId &&
+    reality.machineId === details.sourceMachineId
+  ) {
+    const switching = journal.record.step === 'promote'
+    const stopped = switching
+      ? patchStep(operation, 'fence', { state: 'done', finishedAt: reality.now })
+      : operation
+    const failed = switching ? 'cutover' : stopped.steps?.find((step) => step.state === 'running')?.id
+    const error = { code: journal.error.code, message: journal.error.message }
     return {
-      ...operation,
+      ...(failed ? patchStep(stopped, failed, { state: 'failed', error, finishedAt: reality.now }) : stopped),
       state: 'failed',
-      error: { code: 'boot-recovery', message: journal.error.message },
+      awaiting: [],
+      error,
       finishedAt: reality.now,
     }
   }

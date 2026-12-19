@@ -25,7 +25,7 @@ vi.mock('@/app/trpc', async (original) => ({
 }))
 vi.mock('@/lib/workspace-request', async (original) => ({
   ...(await original<typeof import('@/lib/workspace-request')>()),
-  workspaceFetch: async () => ({ ok: false }),
+  workspaceFetch: vi.fn(async () => ({ ok: false })),
 }))
 vi.mock('@/lib/member-roster', () => ({
   useMemberRoster: () => ({
@@ -37,6 +37,7 @@ vi.mock('@/lib/member-roster', () => ({
 vi.mock('@/features/setup/RepoScanFlow', () => ({ RepoScanFlow: () => <div>Repository scan</div> }))
 
 import { resetUpdateStatus, updateStatus } from '@/lib/update-status'
+import { workspaceFetch } from '@/lib/workspace-request'
 import { AdminViewerContext } from './admin-viewer'
 import { MachinesPanel } from './MachinesPanel'
 import { UNENCRYPTED_MACHINE_NOTE } from './machine-list'
@@ -283,6 +284,63 @@ describe('add machine choices', () => {
     } as typeof status.operation
     render()
     expect(screen.getByText(/Build box: offline.*reconnect it manually/)).toBeTruthy()
+  })
+
+  const switching = {
+    id: 'moving',
+    state: 'running',
+    kind: 'server-move',
+    steps: [{ id: 'cutover', state: 'running', title: 'Switching servers' }],
+    details: { hosted: { origin: 'https://cloud.example' } },
+  }
+
+  it('shows the moved notice even while tRPC is waiting for the retired server', async () => {
+    client()
+    vi.mocked(state.trpc.operations.active.query).mockResolvedValue(switching)
+    render()
+    await screen.findByText('Switching servers')
+    const status = updateStatus()
+    vi.mocked(state.trpc.operations.active.query).mockReturnValue(new Promise(() => {}))
+    const response = Response.json(
+      { error: 'workspace-moved', movedTo: 'https://cloud.example' },
+      { status: 410 },
+    )
+    Object.defineProperty(response, 'url', { value: `${status.httpOrigin}/version` })
+    vi.mocked(workspaceFetch).mockResolvedValueOnce(response)
+    void status.refresh()
+    await screen.findByText('This workspace moved to Podium Cloud')
+    expect(screen.queryByText('Switching servers')).toBeNull()
+    expect(status.cadence).toBeNull()
+  })
+
+  it('shows the refusal across a restart and reload until another move starts', async () => {
+    client()
+    const active = vi.mocked(state.trpc.operations.active.query)
+    active.mockResolvedValue(switching)
+    const failed = {
+      ...switching,
+      state: 'failed',
+      steps: [{ ...switching.steps[0], state: 'failed' }],
+      error: { code: 'constraint-violation', message: 'Import refused.' },
+    }
+    const history = vi.fn(async ({ kind }) => (kind === 'server-move' ? [failed] : []))
+    state.trpc.operations.history = { query: history } as typeof state.trpc.operations.history
+    render()
+    await screen.findByText('Switching servers')
+    active.mockRejectedValueOnce(new Error('restarting')).mockResolvedValue(null)
+    await act(() => updateStatus().refresh())
+    expect(screen.getByText('Switching servers').getAttribute('aria-current')).toBe('step')
+    await act(() => updateStatus().refresh())
+    expect(screen.getByText(/The move stopped.*serving the workspace again/)).toBeTruthy()
+    expect(screen.getByText('Import refused.')).toBeTruthy()
+    expect(screen.getByText('Switching servers').getAttribute('data-operation-state')).toBe('failed')
+    cleanup()
+    resetUpdateStatus()
+    render()
+    await screen.findByText('Import refused.')
+    active.mockResolvedValue({ ...switching, id: 'next' })
+    await act(() => updateStatus().refresh())
+    expect(screen.queryByText('Import refused.')).toBeNull()
   })
 
   it('updates workspace bytes and parts while the source is paused', () => {
