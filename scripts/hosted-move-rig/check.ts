@@ -231,6 +231,29 @@ if (step === 'owner') {
       last3: all.slice(-3),
     }
   })
+  // The brief's "a new session on one answers": a session started after the move, on the
+  // machine of the first live session, gets a prompt through to its agent.
+  await attempt('a new session on a machine answers', async () => {
+    const machine = manifest.sessions[0]
+    const created = await api.sessions.create.mutate({
+      agentKind: 'claude-code',
+      cwd: '/work',
+      title: `rig after-move session ${Date.now()}`,
+      machineId: machine.machineId,
+    })
+    if (!created.sessionId) throw new Error(`sessions.create answered ${JSON.stringify(created)}`)
+    const session = { id: created.sessionId as string, machine: machine.machine }
+    await until('the new session to be live', 90_000, async () => {
+      const status = await api.sessions.status.query({ ref: session.id })
+      return status?.status === 'live' ? true : undefined
+    })
+    const text = `after the move: a prompt to a new session at ${new Date().toISOString()}`
+    await api.sessions.sendText.mutate({ sessionId: session.id, text })
+    await until('the new agent to get the prompt', 120_000, async () =>
+      prompts(session).includes(text) ? true : undefined,
+    )
+    return { sessionId: session.id, machine: session.machine, delivered: text }
+  })
   await attempt('a mail works', async () => {
     const session = manifest.sessions[1]
     const body = `after the move: a mail to ${session.title}`
