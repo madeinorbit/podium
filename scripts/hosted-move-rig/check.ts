@@ -8,6 +8,8 @@
  *               mail, an automation, an artifact upload and a search each work; an ended
  *               session's history opens
  *     keys      a keystroke typed into a running session's terminal on the hosted web screen
+ *     old       the old address: /health answers 410 "workspace-moved" with the new address, and a
+ *               fresh browser shows "This workspace moved to Podium Cloud" (RIG_SOURCE)
  *     members   each member opens the invitation from their mail, makes their account, verifies
  *               their e-mail, accepts, and finds their own issues as theirs (the mail is read from
  *               the hosted rig's control port: RIG_CONTROL, RIG_CONTROL_TOKEN)
@@ -465,8 +467,36 @@ if (step === 'owner') {
   } finally {
     await close()
   }
+} else if (step === 'old') {
+  // The old address after the move, as an app and as a person with a fresh browser find it.
+  const source = need('RIG_SOURCE')
+  await attempt('old address: /health answers moved', async () => {
+    const response = await fetch(`${source}/health`)
+    const body: Loose = await response.json().catch(() => null)
+    if (response.status !== 410 || body?.error !== 'workspace-moved')
+      throw new Error(`answered ${response.status} ${JSON.stringify(body)?.slice(0, 300)}`)
+    if (!String(body.movedTo ?? '').startsWith(API))
+      throw new Error(`movedTo is ${body.movedTo}, not ${API}`)
+    return { status: response.status, movedTo: body.movedTo }
+  })
+  const { context, close } = await browserContext()
+  try {
+    const page = await context.newPage()
+    await attempt('old address: a fresh browser shows the moved notice', async () => {
+      await page.goto(source)
+      await page
+        .getByRole('heading', { name: 'This workspace moved to Podium Cloud' })
+        .waitFor({ timeout: 30_000 })
+      const links = await page
+        .locator('a[href]')
+        .evaluateAll((nodes) => nodes.map((node) => (node as HTMLAnchorElement).href))
+      return { links, screenshot: await shot(page, 'old-address-notice') }
+    })
+  } finally {
+    await close()
+  }
 } else {
-  console.error('usage: check.ts owner|keys|members')
+  console.error('usage: check.ts owner|keys|members|old')
   process.exit(2)
 }
 writeFileSync(join(OUT, `${step}.json`), JSON.stringify(results, null, 2))
