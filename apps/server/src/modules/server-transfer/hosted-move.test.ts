@@ -208,6 +208,10 @@ class FakeCloud {
           : [...this.parts.keys()]
       return Response.json({
         state: this.state,
+        failure:
+          this.state === 'failed'
+            ? { code: 'mover-unknown', message: 'The mover is not an active member.' }
+            : undefined,
         held: ranges(held),
         missing:
           this.manifest && this.state !== 'finished'
@@ -694,6 +698,7 @@ describe('server move to Podium Cloud', () => {
         r.cloud.state = 'failed'
       })
     const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome.error?.message).toContain('The mover is not an active member.')
     expect(runImport).toHaveBeenCalledTimes(1)
     expect(r.cloud.calls.slice(-3)).toEqual(['POST /finish', 'GET /status', 'POST /abort'])
     expect(outcome).toMatchObject({ ok: false, state: 'aborted' })

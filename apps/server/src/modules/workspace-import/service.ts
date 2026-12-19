@@ -179,6 +179,7 @@ export interface ImportTarget {
 }
 
 export interface StatusAnswer extends ImportTarget {
+  readonly failure?: ImportFailure
   readonly state: ImportGrantState
   readonly held: [number, number][]
   readonly missing: number
@@ -485,6 +486,7 @@ export class WorkspaceImportService {
       return {
         ...target,
         state: grant.state,
+        ...(grant.state === 'failed' && grant.failure ? { failure: grant.failure } : {}),
         held: rangesOf(await spool.heldParts()),
         missing: 0,
         vaultKeyHeld: await spool.hasSealedVaultKey(),

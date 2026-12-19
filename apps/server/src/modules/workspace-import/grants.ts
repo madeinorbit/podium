@@ -36,6 +36,7 @@ export interface ImportGrant {
   readonly packageDigest: string | null
   /** The source member who moves, from finish on. */
   readonly moverMemberId: string | null
+  readonly failure: ImportFailure | null
 }
 
 /** A member row of the imported workspace, as the platform maps it. */
@@ -143,7 +144,6 @@ export class MemoryImportGrants implements WorkspaceImportGrants {
       -readonly [K in keyof ImportGrant]: ImportGrant[K]
     } & {
       tokenHash: string
-      failure?: ImportFailure
       progress?: ImportProgressReport
       members?: readonly ImportedMember[]
       pkg?: BoundPackage
@@ -159,16 +159,8 @@ export class MemoryImportGrants implements WorkspaceImportGrants {
   private view(id: string): ImportGrant | undefined {
     const row = this.grants.get(id)
     if (row === undefined) return undefined
-    const {
-      tokenHash: _,
-      failure: __,
-      progress: ___,
-      members: ____,
-      pkg: _____,
-      opened: ______,
-      ...grant
-    } = row
-    return { ...grant }
+    const { tokenHash: _, progress: __, members: ___, pkg: ____, opened: _____, ...grant } = row
+    return grant
   }
 
   async byToken(tokenHash: string) {
@@ -188,7 +180,7 @@ export class MemoryImportGrants implements WorkspaceImportGrants {
     row.packageDigest = pkg.digest
     row.pkg = pkg
     if (row.state === 'waiting') row.state = 'receiving'
-    delete row.failure
+    row.failure = null
     return 'bound'
   }
 
@@ -204,7 +196,7 @@ export class MemoryImportGrants implements WorkspaceImportGrants {
     if (row.state !== 'receiving' && row.state !== 'failed') return 'closed'
     row.state = 'importing'
     row.moverMemberId = moverMemberId
-    delete row.failure
+    row.failure = null
     return 'importing'
   }
 

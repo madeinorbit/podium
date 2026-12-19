@@ -180,6 +180,7 @@ async function hostedSide(
     state: 'waiting',
     packageDigest: null,
     moverMemberId: null,
+    failure: null,
     tokenHash: grantHash(TOKEN),
   })
   const limits = async () => (options.limits === undefined ? null : (options.limits as never))
@@ -512,11 +513,12 @@ describe('the hosted import', () => {
       })
       insert.mockRejectedValueOnce(new Error('query failed', { cause }))
       expect((await hosted.runImport())?.outcome).toBe('done')
-      expect(hosted.grants.grants.get('grant-1')?.failure).toEqual({
+      const status = await hosted.call('GET', 'status')
+      expect(status.body.state).toBe('failed')
+      expect(status.body.failure).toEqual({
         code: 'constraint-violation',
         message: 'A row in the workspace package violates a database constraint.',
       })
-      expect((await hosted.call('GET', 'status')).body.state).toBe('failed')
       expect((await hosted.call('POST', 'abort')).status).toBe(202)
     } finally {
       insert.mockRestore()
@@ -582,8 +584,10 @@ describe('the hosted import', () => {
     expect([failed?.state, failed?.failure?.code]).toEqual(['failed', 'mover-unknown'])
     const status = await hosted.call('GET', 'status')
     expect(status.body.state).toBe('failed')
+    expect(status.body.failure).toEqual(failed?.failure)
     // Finish again with the right mover: it resumes and opens.
     expect((await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })).status).toBe(202)
+    expect((await hosted.call('GET', 'status')).body).not.toHaveProperty('failure')
     await hosted.runImport()
     expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
     const rows = await rowsOf(hosted.target, TARGET)
