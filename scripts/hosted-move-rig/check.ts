@@ -926,8 +926,12 @@ if (step === 'owner') {
         .locator('a[href]')
         .evaluateAll((nodes) => nodes.map((node) => (node as HTMLAnchorElement).href))
       // A person follows the link to the app, not to the API (POD-9151).
-      if (!links.some((href) => new URL(href).origin === new URL(APP).origin))
-        throw new Error(`the notice links ${links.join(', ')}, not the app ${APP}`)
+      // The app serves the workspace under its slug: the link opens the moved workspace.
+      const workspacePage = `${new URL(APP).origin}/w/${encodeURIComponent(SLUG)}/`
+      if (!links.includes(workspacePage))
+        throw new Error(
+          `the notice links ${links.join(', ')}, not the workspace at ${workspacePage}`,
+        )
       return { links, screenshot: await shot(page, 'old-address-notice') }
     })
   } finally {
