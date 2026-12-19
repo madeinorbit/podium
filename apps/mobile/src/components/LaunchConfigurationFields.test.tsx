@@ -92,7 +92,7 @@ const value: LaunchConfiguration = {
 }
 
 function launchFixture() {
-  const machine: MachineWire = {
+  const machine: MachineWire & { hostsServer: true } = {
     id: asMachineId('launch-host'),
     name: 'Launch host',
     hostname: 'launch-host',

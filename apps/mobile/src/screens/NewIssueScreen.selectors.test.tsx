@@ -240,7 +240,7 @@ function machine(patch: Partial<MachineWire> = {}): MachineWire {
       tools: [],
     },
     ...patch,
-  } as MachineWire
+  } as unknown as MachineWire
 }
 const prompt = () => screen.getByRole('textbox', { name: 'Task prompt' }) as HTMLTextAreaElement
 async function ready() {
@@ -251,7 +251,7 @@ async function ready() {
   )
 }
 const catalogQuery = (
-  extra: Parameters<typeof renderWithMobileStore>[1],
+  extra: NonNullable<Parameters<typeof renderWithMobileStore>[1]>,
 ): (() => Promise<{
   machineId: string
   fetchedAt: number
@@ -288,7 +288,7 @@ const defaultCatalogQuery = async () => ({
 })
 
 async function mount(
-  extra: Parameters<typeof renderWithMobileStore>[1] = {},
+  extra: NonNullable<Parameters<typeof renderWithMobileStore>[1]> = {},
   child = <NewIssueScreen />,
 ) {
   const catalog = await catalogQuery(extra)()
