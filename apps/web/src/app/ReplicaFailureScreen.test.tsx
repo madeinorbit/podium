@@ -94,6 +94,20 @@ describe('the screen a failed boot gate shows', () => {
     expect(container.textContent).toContain('HTTP 503')
   })
 
+  it('sends a page that names no workspace on Podium Cloud to the directory (POD-9045)', () => {
+    const replace = vi.fn()
+    render(
+      <ReplicaFailureScreen
+        cause={{ kind: 'auth-refused', status: 400, code: 'workspace_required' }}
+        detail="auth status failed: 400"
+        httpOrigin="https://api.pod.test"
+        nav={{ pathname: '/settings/machines', replace }}
+      />,
+    )
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/account/workspaces')
+    expect(container.textContent).not.toContain('HTTP 400')
+  })
+
   it('exits by reload, from the keyboard as well as the button', () => {
     const reload = vi.fn()
     render(

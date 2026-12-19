@@ -13,8 +13,11 @@ export type ReplicaFailure =
   | { readonly kind: 'account-missing' }
   /** The server refused HTTP, or a credential cannot travel over HTTP. */
   | { readonly kind: 'auth-insecure'; readonly guidance?: HttpsRequiredRefusal }
-  /** The status route refused outright. */
-  | { readonly kind: 'auth-refused'; readonly status: number }
+  /**
+   * The status route refused outright. `code` is the server's `error`, when it named one
+   * (`workspace_required`: Podium Cloud got no workspace selector).
+   */
+  | { readonly kind: 'auth-refused'; readonly status: number; readonly code?: string }
   /** 200, but the body was not the answer — a proxy or SPA fallback replied. */
   | { readonly kind: 'auth-intercepted' }
   /** Offline, and this browser has never held a synced copy. */

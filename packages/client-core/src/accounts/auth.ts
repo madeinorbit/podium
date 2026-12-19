@@ -258,12 +258,14 @@ export async function resolveAccountPrincipal(args: {
   } catch {
     return resolveOfflinePrincipal(args.inspectNamespaces())
   }
-  if (!response.ok) await readAuthRefusal(response)
-  if (!response.ok)
+  if (!response.ok) {
+    const body = await readAuthRefusal(response)
     throw new ReplicaGateError('authenticated account is unavailable', {
       kind: 'auth-refused',
       status: response.status,
+      ...refusalCode(body),
     })
+  }
   const body = await response.json().catch(() => {
     throw new ReplicaGateError('authenticated account is unavailable', { kind: 'auth-intercepted' })
   })
@@ -389,6 +391,7 @@ export function createAuthClient(options: {
       throw new ReplicaGateError('auth status failed: ' + response.status, {
         kind: 'auth-refused',
         status: response.status,
+        ...refusalCode(body),
       })
     }
     if (bearer && !origin.startsWith('https://'))
@@ -582,6 +585,11 @@ export function createAuthClient(options: {
     workspaceSettingsUrl,
     accountWorkspaces,
   }
+}
+
+/** The server's own name for a refusal, when it gave one. */
+function refusalCode(body: { error?: unknown } | null): { code?: string } {
+  return typeof body?.error === 'string' && body.error.length <= 64 ? { code: body.error } : {}
 }
 
 async function readAuthRefusal(response: Response): Promise<{ error?: unknown } | null> {

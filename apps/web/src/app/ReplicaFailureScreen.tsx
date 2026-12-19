@@ -8,6 +8,7 @@ import {
   endpointLabel,
   isSignedOut,
   type ReplicaFailure,
+  workspaceDirectoryFor,
 } from '@/lib/replica-failure'
 import { useServerAuthStatus } from '@/lib/server-auth-status'
 import { workspaceFetch } from '@/lib/workspace-request'
@@ -80,13 +81,20 @@ export function ReplicaFailureScreen({
   detail,
   httpOrigin,
   win,
+  nav = window.location,
 }: {
   cause: ReplicaFailure
   /** The raw fault text, for the disclosure. */
   detail: string
   httpOrigin: string
   win?: ReloadWindow
+  /** Where the page is, and how it leaves for the workspace directory. */
+  nav?: { pathname: string; replace(url: string): void }
 }): JSX.Element {
+  const directory = workspaceDirectoryFor(cause, nav.pathname)
+  useEffect(() => {
+    if (directory) nav.replace(directory)
+  }, [directory, nav])
   // Cheap and deliberate: the sign-in screen sets a session cookie and then the
   // boot has to run again from the top — the gate's replica, its socket and its
   // outbox are all bound to a principal it has not seen yet.
@@ -115,6 +123,8 @@ export function ReplicaFailureScreen({
   useEffect(() => {
     if (signedIn) reloadApp(win)
   }, [signedIn, win])
+
+  if (directory) return <LoadingScreen />
 
   if (signedOut) {
     if (signInError) return <p role="alert">{signInError}</p>

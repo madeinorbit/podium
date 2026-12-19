@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { classifyAuthStatus, describeReplicaFailure, endpointLabel } from './replica-failure'
+import {
+  classifyAuthStatus,
+  describeReplicaFailure,
+  endpointLabel,
+  workspaceDirectoryFor,
+} from './replica-failure'
 
 const READY = { state: 'ready', reason: null, dataPlane: 'available' } as const
 const BLOCKED = { state: 'unconfigured', reason: 'setup_required', dataPlane: 'blocked' } as const
@@ -113,5 +118,28 @@ describe('the server label', () => {
 
   it('says something rather than nothing for an empty origin', () => {
     expect(endpointLabel('')).not.toBe('')
+  })
+})
+
+// Podium Cloud's app serves a workspace under /w/<slug>. A page without it (a tab cached
+// before a move, a typed address) is refused with workspace_required: the person goes to
+// the workspace directory, not a recovery screen (POD-9045).
+describe('a page that names no workspace on Podium Cloud', () => {
+  const refused = { kind: 'auth-refused', status: 400, code: 'workspace_required' } as const
+  it('goes to the workspace directory', () => {
+    expect(workspaceDirectoryFor(refused, '/settings/machines')).toBe('/account/workspaces')
+    expect(workspaceDirectoryFor(refused, '/')).toBe('/account/workspaces')
+  })
+  it('stays on a page that names one, so a real refusal is still shown', () => {
+    expect(workspaceDirectoryFor(refused, '/w/acme/settings/machines')).toBeUndefined()
+  })
+  it('leaves every other refusal to the recovery screen', () => {
+    expect(
+      workspaceDirectoryFor({ kind: 'auth-refused', status: 400 }, '/settings'),
+    ).toBeUndefined()
+    expect(
+      workspaceDirectoryFor({ kind: 'auth-refused', status: 403, code: 'workspace_required' }, '/'),
+    ).toBeUndefined()
+    expect(workspaceDirectoryFor({ kind: 'account-missing' }, '/settings')).toBeUndefined()
   })
 })

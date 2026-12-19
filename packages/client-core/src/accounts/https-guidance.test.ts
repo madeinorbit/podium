@@ -20,14 +20,21 @@ test('a hosted workspace selector refusal is not an HTTPS refusal', async () => 
   const client = createAuthClient({ credentials: cookieCredentials, fetch: async () => response() })
   expect(await client.probeAuth('https://api.example')).toMatchObject({
     kind: 'ready',
-    auth: { kind: 'failure', failure: { kind: 'auth-refused', status: 400 } },
+    // The refusal keeps the server's code: a page naming no workspace can go to the
+    // workspace directory instead of a recovery screen (POD-9045).
+    auth: {
+      kind: 'failure',
+      failure: { kind: 'auth-refused', status: 400, code: 'workspace_required' },
+    },
   })
   await expect(
     resolveAccountPrincipal({
       fetchStatus: async () => response(),
       inspectNamespaces: () => [],
     }),
-  ).rejects.toMatchObject({ failure: { kind: 'auth-refused', status: 400 } })
+  ).rejects.toMatchObject({
+    failure: { kind: 'auth-refused', status: 400, code: 'workspace_required' },
+  })
 })
 
 test.each([

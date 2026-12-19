@@ -13,6 +13,7 @@
  */
 
 import type { ReplicaFailure } from '@podium/client-core/replica-assembly'
+import { workspaceSlug } from '@podium/client-core/router'
 import { httpsRequiredRefusal } from '@podium/protocol'
 
 export type { ReplicaFailure } from '@podium/client-core/replica-assembly'
@@ -192,4 +193,20 @@ export function endpointLabel(httpOrigin: string): string {
   } catch {
     return httpOrigin || 'this server'
   }
+}
+
+/**
+ * Where a page that names no workspace goes on Podium Cloud (POD-9045). Its app serves a
+ * workspace under `/w/<slug>`; without one the API refuses with `workspace_required`. That is
+ * no fault to diagnose: a tab cached before a move or a typed address belongs in the
+ * workspace directory. A page that names a workspace keeps its recovery screen.
+ */
+export function workspaceDirectoryFor(
+  failure: ReplicaFailure,
+  pathname: string,
+): string | undefined {
+  if (failure.kind !== 'auth-refused' || failure.status !== 400) return undefined
+  if (failure.code !== 'workspace_required' || workspaceSlug(pathname) !== undefined)
+    return undefined
+  return '/account/workspaces'
 }
