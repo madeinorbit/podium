@@ -326,7 +326,13 @@ it('reaches the machine role from the operator CLI after an interrupted switch',
       targetProof: false,
       sourceConnected: false,
     })
-    for (const step of ['staged', 'validated', 'fence-pending', 'source-fenced', 'committing'] as const)
+    for (const step of [
+      'staged',
+      'validated',
+      'fence-pending',
+      'source-fenced',
+      'committing',
+    ] as const)
       journal.transition(step)
 
     handle = await boot()

@@ -140,10 +140,14 @@ export function controlRequest(
 
 export async function recoverMove(): Promise<string> {
   // The target may take longer than a local health probe to answer.
-  const { outcome } = await controlRequest('/v1/move-recover', {}, {
-    recovery: true,
-    timeoutMs: 120_000,
-  })
+  const { outcome } = await controlRequest(
+    '/v1/move-recover',
+    {},
+    {
+      recovery: true,
+      timeoutMs: 120_000,
+    },
+  )
   if (outcome === 'resolved-committed')
     return 'The move finished. Open the workspace on the new server.'
   if (outcome === 'resolved-aborted')
