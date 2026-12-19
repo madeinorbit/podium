@@ -14,6 +14,7 @@ import {
   type WireSkew,
 } from '../socket-transport'
 import {
+  browserFollowAdopt,
   browserServerRelocation,
   createFeedRelay,
   createSocketLogin,
@@ -354,6 +355,36 @@ describe('relocation', () => {
       replace,
     })('https://new.test', 'transfer')
     expect(replace).toHaveBeenCalledExactlyOnceWith('https://new.test/issues?workspace=one#pane')
+  })
+  // Podium Cloud's app serves a workspace under /w/<slug> (POD-9045): a self-hosted path at
+  // its bare origin is no workspace there.
+  it('puts the moved workspace in front of the route on Podium Cloud', () => {
+    const app = 'https://app.test'
+    expect(serverRelocationDestination(app, '/settings/machines?x=1#pane', undefined, 'acme')).toBe(
+      'https://app.test/w/acme/settings/machines?x=1#pane',
+    )
+    expect(serverRelocationDestination(app, '/', undefined, 'acme')).toBe(
+      'https://app.test/w/acme/',
+    )
+    expect(serverRelocationDestination(app, '/issues/iss_1', undefined, 'a b')).toBe(
+      'https://app.test/w/a%20b/issues/iss_1',
+    )
+    // A page already under another workspace's selector moves to the new one.
+    expect(serverRelocationDestination(app, '/w/old/workspace', undefined, 'acme')).toBe(
+      'https://app.test/w/acme/workspace',
+    )
+  })
+  it('sends a path with no route on Podium Cloud to the app root', () => {
+    expect(
+      serverRelocationDestination('https://app.test', '/no/such/route/here?x=1', undefined, 'acme'),
+    ).toBe('https://app.test/')
+  })
+  it('follows a move to Podium Cloud into the moved workspace', async () => {
+    const replace = vi.fn()
+    await browserFollowAdopt({
+      location: { pathname: '/settings/machines', search: '', hash: '', replace },
+    })({ via: 'transfer', origin: 'https://app.test', transferId: 't', workspaceSlug: 'acme' })
+    expect(replace).toHaveBeenCalledExactlyOnceWith('https://app.test/w/acme/settings/machines')
   })
 })
 

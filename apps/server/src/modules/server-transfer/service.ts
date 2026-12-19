@@ -118,6 +118,7 @@ export interface ServerTransferDeps {
     publicUrl: string
     workspaceId?: string
     appUrl?: string
+    workspaceSlug?: string
   }): void | Promise<void>
   /** Called immediately after the committed journal has been fsync'd. */
   afterJournalCommitted?(): void
@@ -791,6 +792,7 @@ export class ServerTransferService {
       publicUrl: retirement.serverUrl,
       ...(retirement.workspaceId ? { workspaceId: retirement.workspaceId } : {}),
       ...(retirement.appUrl ? { appUrl: retirement.appUrl } : {}),
+      ...(retirement.workspaceSlug ? { workspaceSlug: retirement.workspaceSlug } : {}),
     })
   }
 
@@ -991,7 +993,10 @@ export class ServerTransferService {
     endpoint.relocateClients({
       transferId: record.transferId,
       ...(record.hosted
-        ? { publicUrl: record.hosted.appUrl }
+        ? {
+            publicUrl: record.hosted.appUrl,
+            ...(record.hosted.slug ? { workspaceSlug: record.hosted.slug } : {}),
+          }
         : { publicUrl: record.publicUrl, operationId: record.operationId }),
     })
     return record

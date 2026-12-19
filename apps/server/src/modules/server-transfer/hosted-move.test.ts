@@ -546,13 +546,22 @@ function expectMoved(r: Rig): void {
   // Browsers go straight to the app. No operation id is supplied to look up a claim.
   expect(entry?.record.hosted?.appUrl).toBe(APP)
   expect(r.fleet.handoff.prepareClientRelocations).not.toHaveBeenCalled()
+  // The app serves the workspace under its slug (POD-9045): browsers and the old address
+  // name it, so a tab lands in the workspace and not at a path the app has no page for.
+  expect(entry?.record.hosted?.slug).toBe('acme')
   expect(r.fleet.handoff.relocateClients).toHaveBeenCalledWith({
     publicUrl: APP,
     transferId: entry?.record.transferId,
+    workspaceSlug: 'acme',
   })
   // The source's daemon dials the API while the old web address points to the app.
   expect(r.demoteSource).toHaveBeenCalledWith(
-    expect.objectContaining({ publicUrl: ORIGIN, workspaceId: WS, appUrl: APP }),
+    expect.objectContaining({
+      publicUrl: ORIGIN,
+      workspaceId: WS,
+      appUrl: APP,
+      workspaceSlug: 'acme',
+    }),
   )
   expect(r.cloud.mover).toBe(MOVER)
   // The move ended: the grant is no longer held.

@@ -427,7 +427,9 @@ export interface HubEvents {
    */
   link: [state: 'lost' | 'welcomed', cause?: SocketCloseCause, source?: 'feed']
   /** The server announced a planned move over this live socket (a transfer). */
-  serverRelocation: [move: { publicUrl: string; transferId: string; claimToken?: string }]
+  serverRelocation: [
+    move: { publicUrl: string; transferId: string; claimToken?: string; workspaceSlug?: string },
+  ]
   /**
    * What the server said about itself in this connection's `welcome`: its build
    * and the features it offers (POD-5798). Fires on EVERY welcome, so a
@@ -1948,6 +1950,7 @@ export class SocketHub {
         publicUrl: msg.publicUrl,
         transferId: msg.transferId,
         ...(msg.claimToken ? { claimToken: msg.claimToken } : {}),
+        ...(msg.workspaceSlug ? { workspaceSlug: msg.workspaceSlug } : {}),
       })
     },
     setLogLevel: (msg) => {

@@ -307,6 +307,11 @@ export const ServerRelocationMessage = z.object({
   publicUrl: z.string().min(1).max(2048),
   /** Short-lived one-shot browser claim. Sent only on the authenticated old socket. */
   claimToken: z.string().min(32).max(512).optional(),
+  /**
+   * A move to Podium Cloud: the moved workspace's slug. `publicUrl` stays the app's origin (a
+   * desktop or phone takes nothing else); a browser opens its page under `/w/<slug>` there.
+   */
+  workspaceSlug: z.string().min(1).max(128).optional(),
 })
 export type ServerRelocationMessage = z.infer<typeof ServerRelocationMessage>
 

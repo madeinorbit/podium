@@ -126,6 +126,7 @@ export function followHub(
       origin: move.publicUrl,
       transferId: move.transferId,
       ...(move.claimToken ? { claimToken: move.claimToken } : {}),
+      ...(move.workspaceSlug ? { workspaceSlug: move.workspaceSlug } : {}),
     })
   })
 

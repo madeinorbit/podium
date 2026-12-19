@@ -461,7 +461,13 @@ export interface ServerEndpointHandoff extends ServerEndpointLegs {
   prepareClientRelocations(operationId: string): Promise<void>
   cancelClientRelocations(operationId: string): Promise<void>
   /** Only a move to a machine supplies an operation id to redeem prepared browser claims. */
-  relocateClients(input: { transferId: string; publicUrl: string; operationId?: string }): void
+  relocateClients(input: {
+    transferId: string
+    publicUrl: string
+    operationId?: string
+    /** A move to Podium Cloud: browsers open their page under `/w/<slug>` at its app. */
+    workspaceSlug?: string
+  }): void
 }
 
 export const TRANSFER_FAILURE_CODES = {

@@ -14,6 +14,8 @@ import { movedPageScript } from './moved-page'
 interface MovedNotice {
   movedTo: string
   appUrl: string
+  /** The moved workspace's slug: the page links it at the app (POD-9045). */
+  workspaceSlug?: string
   workspaceId?: string
 }
 
@@ -31,14 +33,19 @@ const escapeHtml = (text: string): string =>
 
 /** The answer to one request at the old address. */
 export function movedNoticeResponse(
-  { movedTo, appUrl, workspaceId }: MovedNotice,
+  { movedTo, appUrl, workspaceSlug, workspaceId }: MovedNotice,
   request: Request,
 ): Response {
   const headers = { 'cache-control': 'no-store' }
   if ((request.headers.get('accept') ?? '').includes('text/html')) {
-    const address = escapeHtml(appUrl)
     const valid =
       URL.canParse(appUrl) && new URL(appUrl).origin === appUrl && appUrl.startsWith('https://')
+    // The app serves a workspace under /w/<slug>: link the moved one, not the bare app.
+    const page =
+      valid && workspaceSlug && /^[\w-][\w .-]{0,127}$/.test(workspaceSlug)
+        ? `${appUrl}/w/${encodeURIComponent(workspaceSlug)}/`
+        : appUrl
+    const address = escapeHtml(page)
     const href = valid ? address : '#'
     const workspace = valid && workspaceId && /^[\w-]{1,128}$/.test(workspaceId) ? workspaceId : ''
     const signedIn = /(?:^|;\s*)(?:__Secure-)?podium\.session_token=[^;\s]+/.test(

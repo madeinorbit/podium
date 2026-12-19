@@ -595,7 +595,14 @@ export function locateDelayMs(
 /** How a client moves: found through Connect (proven), or pushed by its live server. */
 export type ServerMove =
   | { via: 'connect'; origin: string }
-  | { via: 'transfer'; origin: string; transferId: string; claimToken?: string }
+  | {
+      via: 'transfer'
+      origin: string
+      transferId: string
+      claimToken?: string
+      /** A move to Podium Cloud: the moved workspace's slug in the app's addresses. */
+      workspaceSlug?: string
+    }
 
 export type FollowEvent =
   | { kind: 'looking'; asked: number }

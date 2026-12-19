@@ -60,6 +60,8 @@ export interface SourceRetirement {
   workspaceId?: string
   /** The hosted app address the old web address points people to. */
   appUrl?: string
+  /** The moved workspace's slug there: the old address links its page (POD-9045). */
+  workspaceSlug?: string
 }
 
 export interface MoveTarget {

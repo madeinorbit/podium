@@ -488,7 +488,12 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       if (!hosted.workspaceId) {
         throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the hosted import names no workspace')
       }
-      return { serverUrl: origin, workspaceId: hosted.workspaceId, appUrl: hosted.appUrl }
+      return {
+        serverUrl: origin,
+        workspaceId: hosted.workspaceId,
+        appUrl: hosted.appUrl,
+        ...(hosted.slug ? { workspaceSlug: hosted.slug } : {}),
+      }
     },
   }
 }

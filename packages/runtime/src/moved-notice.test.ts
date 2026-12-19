@@ -24,6 +24,25 @@ describe('moved notice', () => {
     expect(page).toContain(`data-moved-to="${MOVED_TO}"`)
   })
 
+  it('links the moved workspace on Podium Cloud by its slug (POD-9045)', async () => {
+    const answer = movedNoticeResponse(
+      { ...notice, workspaceSlug: 'acme team' },
+      new Request('http://old.example.test/', { headers: { accept: 'text/html' } }),
+    )
+    const page = await answer.text()
+    expect(page).toContain(`<a href="${APP}/w/acme%20team/">${APP}/w/acme%20team/</a>`)
+  })
+
+  it('links the app root for a slug that is no slug', async () => {
+    const answer = movedNoticeResponse(
+      { ...notice, workspaceSlug: '../x"><script>' },
+      new Request('http://old.example.test/', { headers: { accept: 'text/html' } }),
+    )
+    const page = await answer.text()
+    expect(page).toContain(`<a href="${APP}">${APP}</a>`)
+    expect(page).not.toContain('<script>')
+  })
+
   it('answers every other call with a refusal naming the new address', async () => {
     const answer = movedNoticeResponse(
       notice,

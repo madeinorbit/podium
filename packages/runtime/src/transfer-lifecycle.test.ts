@@ -168,29 +168,28 @@ describe('server transfer lifecycle', () => {
     [undefined, undefined, '127.0.0.1'],
     ['127.0.0.1', '0.0.0.0', '127.0.0.1'],
     ['0.0.0.0', '127.0.0.1', '0.0.0.0'],
-  ] as const)(
-    'keeps the old listener for the notice with bindHost %s and PODIUM_HOST %s',
-    (bindHost, host, expected) => {
-      vi.stubEnv('PODIUM_HOST', host)
-      vi.stubEnv('PODIUM_PORT', '19876')
-      saveConfig({ mode: 'server', ...(bindHost ? { bindHost } : {}) })
-      const move = {
-        transferId: TRANSFER_ONE,
-        serverUrl: 'https://cloud.example',
-        appUrl: 'https://app.example',
-        workspaceId: 'ws_example',
-      }
-      applySourceDemotion(move)
-      vi.stubEnv('PODIUM_HOST', 'localhost')
-      expect(applySourceDemotion(move).changed).toBe(false)
-      expect(loadConfig().movedTo).toMatchObject({
-        url: move.serverUrl,
-        appUrl: move.appUrl,
-        bindHost: expected,
-        port: 19876,
-      })
-    },
-  )
+  ] as const)('keeps the old listener for the notice with bindHost %s and PODIUM_HOST %s', (bindHost, host, expected) => {
+    vi.stubEnv('PODIUM_HOST', host)
+    vi.stubEnv('PODIUM_PORT', '19876')
+    saveConfig({ mode: 'server', ...(bindHost ? { bindHost } : {}) })
+    const move = {
+      transferId: TRANSFER_ONE,
+      serverUrl: 'https://cloud.example',
+      appUrl: 'https://app.example',
+      workspaceId: 'ws_example',
+      workspaceSlug: 'example',
+    }
+    applySourceDemotion(move)
+    vi.stubEnv('PODIUM_HOST', 'localhost')
+    expect(applySourceDemotion(move).changed).toBe(false)
+    expect(loadConfig().movedTo).toMatchObject({
+      url: move.serverUrl,
+      appUrl: move.appUrl,
+      workspaceSlug: 'example',
+      bindHost: expected,
+      port: 19876,
+    })
+  })
 
   it('durably demotes the source, preserves rollback state, and is idempotent', () => {
     saveConfig({

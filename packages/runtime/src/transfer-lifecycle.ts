@@ -94,6 +94,8 @@ export interface SourceDemotionInput {
    * listen port keeps answering with it ({@link PodiumConfig.movedTo}).
    */
   appUrl?: string
+  /** A move to the hosted service: the moved workspace's slug, linked by the old address. */
+  workspaceSlug?: string
 }
 export interface SourceDemotionResult {
   /** False when the box is already a daemon dialing exactly this URL (idempotent retry). */
@@ -321,6 +323,7 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
               : {
                   url: input.serverUrl,
                   appUrl: input.appUrl,
+                  ...(input.workspaceSlug ? { workspaceSlug: input.workspaceSlug } : {}),
                   bindHost: resolveBindHost({ host: prev.bindHost }),
                   port: resolvePort(prev),
                   at: new Date().toISOString(),

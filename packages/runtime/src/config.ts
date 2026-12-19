@@ -268,6 +268,8 @@ export const PodiumConfig = z.object({
       /** API for clients and app for browsers, respectively. */
       url: z.string().min(1),
       appUrl: z.string().min(1),
+      /** The moved workspace's slug: the notice links its page at the app (POD-9045). */
+      workspaceSlug: z.string().min(1).optional(),
       // PODIUM_HOST can name a single interface or an IPv6 address.
       bindHost: z.string().min(1),
       port: z.number().int().positive(),

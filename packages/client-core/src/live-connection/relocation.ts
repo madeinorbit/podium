@@ -1,12 +1,34 @@
-export type ServerRelocation = (publicUrl: string, transferId: string, claimToken?: string) => void
+import { parseRoute, workspaceSlug as slugOf } from '../ui-state'
+
+export type ServerRelocation = (
+  publicUrl: string,
+  transferId: string,
+  claimToken?: string,
+  workspaceSlug?: string,
+) => void
+
+/**
+ * The same page in the moved workspace on Podium Cloud's app, which serves a workspace under
+ * `/w/<slug>` (POD-9045). A path the app has no page for goes to the app root, the workspace
+ * directory.
+ */
+function inHostedWorkspace(next: string, workspaceSlug: string): string {
+  const url = new URL(next, 'http://route.invalid')
+  const slug = slugOf(url.pathname)
+  const path = slug === undefined ? url.pathname : url.pathname.replace(/^\/w\/[^/]+/, '') || '/'
+  if (parseRoute(path, url.search) === null) return '/'
+  return `/w/${encodeURIComponent(workspaceSlug)}${path}${url.search}${url.hash}`
+}
 
 /** Cookie transfer stays in the fragment, never in a logged request URL. */
 export function serverRelocationDestination(
   publicUrl: string,
   next: string,
   claimToken?: string,
+  workspaceSlug?: string,
 ): string {
-  const destination = new URL(next, `${publicUrl.replace(/\/$/, '')}/`)
+  const page = workspaceSlug ? inHostedWorkspace(next, workspaceSlug) : next
+  const destination = new URL(page, `${publicUrl.replace(/\/$/, '')}/`)
   if (!claimToken) return destination.toString()
   const claim = new URL('/auth/server-transfer-claim', publicUrl)
   claim.hash = new URLSearchParams({ token: claimToken, next }).toString()
@@ -16,9 +38,9 @@ export function serverRelocationDestination(
 export function browserServerRelocation(
   location: Pick<Location, 'pathname' | 'search' | 'hash' | 'replace'>,
 ): ServerRelocation {
-  return (publicUrl, _transferId, claimToken) => {
+  return (publicUrl, _transferId, claimToken, workspaceSlug) => {
     const next = `${location.pathname}${location.search}${location.hash}`
-    location.replace(serverRelocationDestination(publicUrl, next, claimToken))
+    location.replace(serverRelocationDestination(publicUrl, next, claimToken, workspaceSlug))
   }
 }
 
@@ -45,6 +67,8 @@ export interface BrowserMove {
   origin: string
   transferId?: string
   claimToken?: string
+  /** A move to Podium Cloud: the moved workspace's slug in the app's addresses. */
+  workspaceSlug?: string
 }
 
 /** The URL a browser follows a Connect find to: the same path at the new origin. */
@@ -64,7 +88,12 @@ export function browserFollowAdopt(
     const host = new URL(move.origin).host
     if (move.via === 'transfer') {
       opts.notify?.(`Podium moved to ${host}`)
-      browserServerRelocation(opts.location)(move.origin, move.transferId ?? '', move.claimToken)
+      browserServerRelocation(opts.location)(
+        move.origin,
+        move.transferId ?? '',
+        move.claimToken,
+        move.workspaceSlug,
+      )
       return
     }
     opts.notify?.(`Podium moved to ${host}. You will need to log in there.`)
