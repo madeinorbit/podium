@@ -993,7 +993,9 @@ The hosted server allows a write transaction 10,000 ms by default. Set this envi
 variable to a whole number of milliseconds from 1 to 2,147,483,647 before opening the pool.
 The budget starts at `BEGIN`, includes the workspace lock and covers all statements in the
 transaction. When a write times out, the error names its operation and workspace. Background
-jobs should limit each transaction with `maxItems`.
+jobs should limit each transaction with `maxItems`. A workspace import commits each rows
+part and its progress together, with a budget of at least 60 seconds. The lock timeout
+stays unchanged.
 
 The default ten-connection pool gives five slots to ordinary writers, one to a workspace
 waiting at least one second, and four to readers. Each workspace can hold one write slot.

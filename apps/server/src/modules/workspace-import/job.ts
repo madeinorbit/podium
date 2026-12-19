@@ -34,6 +34,7 @@ import type { z } from 'zod'
 import { resolvePlanLimits } from '../../plan-limits'
 import type { PodiumPlugin, WorkspaceLimits } from '../../plugins'
 import type { StoreDatabase } from '../../store'
+import { isPgInterruption } from '../../store/executor/pg-driver'
 import { WorkspaceImportStatements } from '../../store/workspace-import'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import type { Carried } from '../workspace-package/format'
@@ -324,7 +325,16 @@ export function defineWorkspaceImportJobs(registry: JobKinds): void {
     held: true,
     runsWhileSuspended: true,
     retry: { limit: 30, baseMs: 30_000, maxMs: 30 * 60_000 },
-    run: (ctx) => runWorkspaceImport(ctx),
+    async run(ctx) {
+      try {
+        return await runWorkspaceImport(ctx)
+      } catch (error) {
+        if (!isPgInterruption(error)) throw error
+        // The source is frozen. Resume from committed progress without spending an attempt.
+        log.warn('workspace import interrupted, retrying', { workspaceId: ctx.key })
+        return { again: { delayMs: 5_000 } }
+      }
+    },
   })
 }
 

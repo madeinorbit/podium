@@ -30,6 +30,8 @@ export type StoreContext =
        * every other transaction. See {@link SystemWrite}.
        */
       readonly systemWrite?: SystemWrite
+      /** Package rows and their resume cursor must commit in one bounded write. */
+      readonly importPart?: boolean
       /**
        * THIS PROCESS'S LIVE OWNERSHIP OF THE WORKSPACE (POD-8469): one cell per workspace store,
        * shared by every context its handles make. While it holds an epoch, every write
@@ -160,9 +162,10 @@ export function passesSuspension(context: StoreContext | undefined): boolean {
 export function systemWriteContext(
   workspaceId: WorkspaceId,
   pass: SystemWrite,
+  importPart = false,
 ): Extract<StoreContext, { kind: 'workspace' }> {
   if (pass !== mintedSystemWrite) throw new Error('not the minted system write pass')
-  return Object.freeze({ kind: 'workspace', workspaceId, systemWrite: pass })
+  return Object.freeze({ kind: 'workspace', workspaceId, systemWrite: pass, importPart })
 }
 
 /** The context of work that belongs to no workspace. */

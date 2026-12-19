@@ -449,6 +449,29 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
+/** A lost connection or expired write can be replayed from a durable import cursor. */
+export function isPgInterruption(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (
+      cause instanceof PgConnectionLostError ||
+      cause instanceof PgWriteTimeoutError ||
+      cause instanceof PgPoolTimeoutError
+    )
+      return true
+    const code = errorCode(cause)
+    if (
+      code &&
+      (CONNECTION_BUSY_CODES.has(code) ||
+        /^08[A-Z0-9]{3}$/.test(code) ||
+        code === '57P01' ||
+        code === '57P02' ||
+        code === 'EPIPE')
+    )
+      return true
+  }
+  return false
+}
+
 const LOCK_NOT_AVAILABLE = '55P03'
 
 type Reserved = postgres.ReservedSql<Record<string, never>>
@@ -611,19 +634,17 @@ function createSession(
   let nextBatchBoundary = 1
   const setLockTimeout = `SET LOCAL lock_timeout = '${config.lockTimeoutMs}ms'`
   const setIdleTimeout = `SET LOCAL idle_in_transaction_session_timeout = '${config.idleInTransactionMs}ms'`
-  const budgetMs = role === 'writer' || role === 'exclusive' ? config.writeTimeoutMs : undefined
-  const remaining =
-    budgetMs !== undefined && !supportsTransactionTimeout ? remainingWriteTime(budgetMs) : undefined
-  const writeTimeouts: Step[] =
-    budgetMs === undefined
-      ? [{ sql: setIdleTimeout }]
-      : [
-          { sql: `SET LOCAL idle_in_transaction_session_timeout = '${budgetMs}ms'` },
-          {
-            sql: `SET LOCAL ${supportsTransactionTimeout ? 'transaction_timeout' : 'statement_timeout'} = '${budgetMs}ms'`,
-          },
-        ]
-  let write: { operation: string; workspaceId: string | undefined; deadline: number } | undefined
+  const ordinaryBudget =
+    role === 'writer' || role === 'exclusive' ? config.writeTimeoutMs : undefined
+  let write:
+    | {
+        operation: string
+        workspaceId: string | undefined
+        deadline: number
+        budgetMs: number
+        remaining: Step | undefined
+      }
+    | undefined
   const closeListeners = new Set<(error: Error) => void>()
   let timedOut: PgWriteTimeoutError | undefined
   let expire: ((error: Error) => void) | undefined
@@ -660,7 +681,8 @@ function createSession(
   // A fatal transaction/idle timeout closes the connection. When the client was
   // idle postgres.js only reports CONNECTION_CLOSED, without the server's SQLSTATE.
   const writeFailure = (error: unknown): unknown => {
-    if (!write || budgetMs === undefined) return error
+    if (!write) return error
+    const { remaining, budgetMs } = write
     const code = errorCode(error)
     const ended =
       code === '25P04' ||
@@ -692,19 +714,30 @@ function createSession(
   }
   /** Capture the caller before any driver await, including for a pipelined root write. */
   const beginSteps = (begin: string): Step[] => {
-    if (begin === BEGIN_WRITE && budgetMs !== undefined) {
+    const steps: Step[] = [{ sql: begin, onexecute: watch }]
+    if (begin === BEGIN_WRITE && ordinaryBudget !== undefined) {
       const { role, route } = currentQueryRoute()
+      const context = currentStoreContext()
+      // Only a package rows part needs the longer window. Keep the workspace lock timeout.
+      const budgetMs =
+        context?.kind === 'workspace' && context.importPart
+          ? Math.max(ordinaryBudget, 60_000)
+          : ordinaryBudget
       write = {
+        budgetMs,
+        remaining: supportsTransactionTimeout ? undefined : remainingWriteTime(budgetMs),
         workspaceId: callWorkspace(),
         operation: route === '-' ? `${role} transaction` : route,
         deadline: performance.now() + budgetMs,
       }
-    }
-    return [
-      { sql: begin, onexecute: watch },
-      ...(begin === BEGIN_WRITE ? writeTimeouts : [{ sql: setIdleTimeout }]),
-      ...applicationNameSteps(),
-    ]
+      steps.push(
+        { sql: `SET LOCAL idle_in_transaction_session_timeout = '${budgetMs}ms'` },
+        {
+          sql: `SET LOCAL ${supportsTransactionTimeout ? 'transaction_timeout' : 'statement_timeout'} = '${budgetMs}ms'`,
+        },
+      )
+    } else steps.push({ sql: setIdleTimeout })
+    return [...steps, ...applicationNameSteps()]
   }
   const timing = new WorkspaceWriteTiming(config.baseline)
   // The open transaction's rows written, and the count at which it next re-plans.
@@ -738,6 +771,7 @@ function createSession(
     if (lost) throw lost
     if (!write) return await sendPipeline(connection, steps, timing, statements, lockAt)
     // The lock precedes every budgeted step, so its pipeline index stays fixed.
+    const { remaining } = write
     let wire = steps
     if (remaining) {
       const adjusted = steps.flatMap((step) => (step.budgeted ? [remaining, step] : [step]))
@@ -864,7 +898,7 @@ function createSession(
     // `runRootStatementIn`); a global one names none and takes no lock.
     const context = writes ? (currentStoreContext() ?? rootStatementContext()) : undefined
     const locked = context?.kind === 'workspace'
-    if (statements.length === 1 && !locked && !(writes && budgetMs !== undefined)) {
+    if (statements.length === 1 && !locked && !(writes && ordinaryBudget !== undefined)) {
       const [statement] = statements as [Statement]
       const [result] = await pipeline(connection, stepsOf([statement]), 1)
       if (result?.status === 'rejected') throw result.reason

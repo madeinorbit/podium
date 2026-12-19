@@ -29,6 +29,9 @@ import { Hono } from 'hono'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
+import { currentStoreContext } from '../../store/executor/context'
+import { PgWriteTimeoutError } from '../../store/executor/pg-driver'
+import { INSTALL_JOB_SCOPE } from '../../store/jobs'
 import { WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
 import {
@@ -72,10 +75,15 @@ beforeAll(async () => {
   await loadServerJobKinds()
 })
 
-async function openStore(on: TestStoreEngine, workspace: WorkspaceId): Promise<SessionStore> {
+async function openStore(
+  on: TestStoreEngine,
+  workspace: WorkspaceId,
+  hostedWrites = false,
+): Promise<SessionStore> {
   const clone = on === 'pg' ? await clonePgTestDatabase() : undefined
   const store = await SessionStore.open(clone?.url ?? ':memory:', undefined, {
     changeCapture: 'whenLogAttaches',
+    hostedWrites,
     workspace,
     ...(clone === undefined ? {} : { poolSize: 3 }),
   })
@@ -158,8 +166,10 @@ async function sourceWorkspace(): Promise<{
 const TOKEN = `pwi_${randomBytes(32).toString('base64url')}`
 
 /** The hosted side: a database with a native workspace, the routes, a grant. */
-async function hostedSide(options: { partsPerMinute?: number; limits?: object | null } = {}) {
-  const target = await openStore(engine, NATIVE)
+async function hostedSide(
+  options: { partsPerMinute?: number; limits?: object | null; hostedWrites?: boolean } = {},
+) {
+  const target = await openStore(engine, NATIVE, options.hostedWrites)
   const files = new MemoryBlobStorage()
   const grants = new MemoryImportGrants()
   grants.add({
@@ -429,6 +439,57 @@ describe('the hosted import', () => {
     expect([early.status, early.body.error]).toEqual([409, 'incomplete'])
     for (const answer of [refused, early, limited]) {
       expect(JSON.stringify(answer.body)).not.toContain(TOKEN)
+    }
+  })
+
+  it('resumes promptly after repeated database restarts and a wrapped write timeout', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    await send(source, hosted)
+    await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+    const insert = vi.spyOn(WorkspacePackageStatements.prototype, 'insert')
+    try {
+      for (const cause of [
+        ...Array.from({ length: 5 }, () => Object.assign(new Error('restart'), { code: '57P01' })),
+        new PgWriteTimeoutError('job.workspace-import.run', TARGET, 60_000, new Error('timeout')),
+      ]) {
+        insert.mockRejectedValueOnce(new Error('query failed', { cause }))
+        expect((await hosted.runImport())?.outcome).toBe('again')
+        const job = await hosted.target.database.jobs.get(
+          INSTALL_JOB_SCOPE,
+          WORKSPACE_IMPORT.kind,
+          TARGET,
+        )
+        expect(job?.attempt).toBe(0)
+        expect(job?.dueAt).toBeLessThanOrEqual(Date.now() + 6_000)
+      }
+      expect((await hosted.runImport())?.outcome).toBe('done')
+      expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
+    } finally {
+      insert.mockRestore()
+    }
+  })
+
+  it('commits a rows part slower than the ordinary hosted write budget', async () => {
+    const source = await sourceWorkspace()
+    vi.stubEnv('PODIUM_WRITE_BUDGET_MS', '500')
+    const original = WorkspacePackageStatements.prototype.insert
+    const insert = vi.spyOn(WorkspacePackageStatements.prototype, 'insert')
+    try {
+      const hosted = await hostedSide({ hostedWrites: true })
+      await send(source, hosted)
+      await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+      insert.mockImplementationOnce(async function (this: WorkspacePackageStatements, table, rows) {
+        expect(currentStoreContext()).toMatchObject({ kind: 'workspace', importPart: true })
+        if (engine === 'pg') await new Promise((resolve) => setTimeout(resolve, 750))
+        return await original.call(this, table, rows)
+      })
+      expect((await hosted.runImport())?.outcome).toBe('done')
+      expect(insert).toHaveBeenCalled()
+      expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
+    } finally {
+      insert.mockRestore()
+      vi.unstubAllEnvs()
     }
   })
 

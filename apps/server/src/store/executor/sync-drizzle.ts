@@ -443,12 +443,13 @@ export function systemWriteQueries(
   base: GlobalQueries,
   workspaceId: WorkspaceId,
   pass: SystemWrite,
+  purpose?: 'import-part',
 ): WorkspaceQueries {
   const source = querySources.get(base)
   if (source === undefined) {
     throw new Error('system write queries are made from the queries a store executor built')
   }
-  const context = systemWriteContext(workspaceId, pass)
+  const context = systemWriteContext(workspaceId, pass, purpose === 'import-part')
   return Object.freeze({
     db: queryHandle(base.rootDb, context, currentStoreContext, runRootStatementIn),
     createOrJoinTransaction: async <T>(fn: () => Promise<T>) => await source.transact(fn, context),

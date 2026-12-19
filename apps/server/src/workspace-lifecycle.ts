@@ -451,13 +451,18 @@ export class WorkspaceLifecycle {
   async inImport<T>(
     id: WorkspaceId,
     change: (queries: WorkspaceQueries) => Promise<T>,
+    purpose?: 'import-part',
   ): Promise<T> {
     let result: T | undefined
-    await this.inSystemWrite(id, async (queries, state) => {
-      this.importingRow(id, state)
-      result = await change(queries)
-      return false
-    })
+    await this.inSystemWrite(
+      id,
+      async (queries, state) => {
+        this.importingRow(id, state)
+        result = await change(queries)
+        return false
+      },
+      purpose,
+    )
     return result as T
   }
 
@@ -845,8 +850,9 @@ export class WorkspaceLifecycle {
   private async inSystemWrite(
     id: WorkspaceId,
     change: (queries: WorkspaceQueries, state: StoredWorkspaceState) => Promise<boolean>,
+    purpose?: 'import-part',
   ): Promise<boolean> {
-    const queries = systemWriteQueries(this.database.queries, id, systemWrite)
+    const queries = systemWriteQueries(this.database.queries, id, systemWrite, purpose)
     try {
       return await queries.createOrJoinTransaction(async () => {
         const [state] = (await this.statements.states([id])).values()

@@ -584,29 +584,33 @@ class Import {
     }
     next.nextPart = entry.index + 1
     const accounts = this.accountsNamed(writes)
-    const applied = await this.lifecycle.inImport(this.workspaceId, async (queries) => {
-      const statements = new WorkspacePackageStatements(queries.db)
-      const now = parseState(await statements.readImportState())
-      // A REPEATED PART: the progress row is past it, its rows are in.
-      if (now === undefined || now.digest !== this.digest || now.nextPart !== entry.index) {
-        return now
-      }
-      const missing = await missingAccounts(this.options.database.queries.db, accounts)
-      if (missing.length > 0) {
-        throw new WorkspacePackageRefusal(
-          'account-missing',
-          `a member of the workspace names ${missing.length} login(s) this server does not have (${missing.slice(0, 3).join(', ')}); bind them with the import's account binding`,
-        )
-      }
-      for (const write of writes) {
-        if (write.kind === 'r') await statements.insert(write.table, JSON.stringify(write.rows))
-        else await statements.setSelfReferences(write.reference, JSON.stringify(write.refs))
-      }
-      await statements.discardCapture()
-      this.options.hooks?.inPart?.(entry.index)
-      await statements.writeImportState(JSON.stringify(next))
-      return next
-    })
+    const applied = await this.lifecycle.inImport(
+      this.workspaceId,
+      async (queries) => {
+        const statements = new WorkspacePackageStatements(queries.db)
+        const now = parseState(await statements.readImportState())
+        // A REPEATED PART: the progress row is past it, its rows are in.
+        if (now === undefined || now.digest !== this.digest || now.nextPart !== entry.index) {
+          return now
+        }
+        const missing = await missingAccounts(this.options.database.queries.db, accounts)
+        if (missing.length > 0) {
+          throw new WorkspacePackageRefusal(
+            'account-missing',
+            `a member of the workspace names ${missing.length} login(s) this server does not have (${missing.slice(0, 3).join(', ')}); bind them with the import's account binding`,
+          )
+        }
+        for (const write of writes) {
+          if (write.kind === 'r') await statements.insert(write.table, JSON.stringify(write.rows))
+          else await statements.setSelfReferences(write.reference, JSON.stringify(write.refs))
+        }
+        await statements.discardCapture()
+        this.options.hooks?.inPart?.(entry.index)
+        await statements.writeImportState(JSON.stringify(next))
+        return next
+      },
+      'import-part',
+    )
     if (applied === undefined || applied.digest !== this.digest) {
       throw new WorkspacePackageRefusal('another-package', 'the import was replaced while it ran')
     }
