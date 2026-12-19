@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type ViteUserConfig } from 'vitest/config'
+import { standardDecorators } from '../../scripts/vite-standard-decorators'
 import { sharedVitestConfig } from '../../vitest.config'
 import { shardMayReuse, splitForReuse } from './src/test-support/reuse-plan'
 import { shardReportPath } from './test-shard-report'
@@ -112,6 +113,7 @@ export const createServerShardConfig = (shardId: string) => {
   // false` would then turn "nothing is currently reuse-safe" into a red lane.
   if (split.reusable.length === 0) {
     return defineConfig({
+      plugins: [standardDecorators()],
       root: repositoryRoot,
       resolve: sharedVitestConfig.resolve,
       test: {
@@ -124,6 +126,7 @@ export const createServerShardConfig = (shardId: string) => {
   }
 
   return defineConfig({
+    plugins: [standardDecorators()],
     root: repositoryRoot,
     resolve: sharedVitestConfig.resolve,
     test: {
