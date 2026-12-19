@@ -3,7 +3,7 @@
  * pair, run beside `pg-test-isolation-1.test.ts`. See `test-support/pg-worker-isolation.ts`.
  */
 
-import { describe, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import {
   PARTNER_TIMEOUT_MS,
