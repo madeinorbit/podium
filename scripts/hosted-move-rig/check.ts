@@ -26,10 +26,11 @@
  * (the source rig's directory on this machine). Writes RIG_OUT/<step>.json and screenshots.
  *     RIG_APP, RIG_API, RIG_SLUG, RIG_OWNER_EMAIL, RIG_OWNER_PASSWORD, RIG_MEMBER_PASSWORD
  */
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type BrowserContext, chromium, type Page } from '@playwright/test'
-import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
+import { chatBodyReadPath, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../apps/server/src/router'
 
@@ -391,7 +392,14 @@ async function ownerWorkList(): Promise<void> {
 
 /** The brief's "a new session on one answers": a session started after the move, on the machine
  *  of the first live session, gets a prompt through to its agent. */
-async function newSessionAnswers(api: Loose): Promise<void> {
+/** The 64 KiB tool output the scripted agent writes for a `rig-long-output` prompt (fake-claude). */
+function longOutputOf(prompt: string): string {
+  const lines: string[] = []
+  for (let i = 0; lines.join('\n').length < 64 * 1024; i++) lines.push(`${prompt} line ${i}`)
+  return lines.join('\n')
+}
+
+async function newSessionAnswers(api: Loose, cookie: string, workspaceId: string): Promise<void> {
   await attempt('a new session on a machine answers', async () => {
     const machine = manifest.sessions[0]
     // Given the stored credential (when the setup made one): its sealed secret must open here.
@@ -420,11 +428,40 @@ async function newSessionAnswers(api: Loose): Promise<void> {
         `the stored credential did not reach the new session: its agent got ${boot?.credential ? 'another token' : 'no token'}`,
       )
     }
+    // The session tool token: the agent lists its mounts' tools with the headers it was given.
+    const mcp = await until('the agent to reach its tool mounts', 60_000, async () => {
+      const answers = records(session).filter((entry) => entry.t === 'mcp')
+      return answers.length ? answers : undefined
+    })
+    if (!mcp.some((answer: Loose) => answer.status === 200 && answer.tools > 0))
+      throw new Error(`the session tool token was refused: ${JSON.stringify(mcp)}`)
+    // A machine upload: a long tool output goes up as a chat body with the machine upload token
+    // and is read back from the api role whole.
+    const marker = `rig-long-output ${session.id}`
+    await api.sessions.sendText.mutate({ sessionId: session.id, text: marker })
+    const expected = longOutputOf(marker)
+    const sha256 = createHash('sha256').update(expected).digest('hex')
+    const body = await until('the long output to be stored', 180_000, async () => {
+      const response = await fetch(`${API}${chatBodyReadPath(session.id, sha256)}`, {
+        headers: { cookie, origin: APP, 'Podium-Workspace-Id': workspaceId },
+      })
+      if (response.status === 404) return undefined
+      if (!response.ok) throw new Error(`the body read answered ${response.status}`)
+      return Buffer.from(await response.arrayBuffer())
+    })
+    if (createHash('sha256').update(body).digest('hex') !== sha256)
+      throw new Error(`the stored body differs: ${body.byteLength} bytes`)
     return {
       sessionId: session.id,
       machine: session.machine,
       delivered: text,
       ...(credential ? { credentialOpened: true } : {}),
+      toolToken: mcp.map((answer: Loose) => ({
+        server: answer.server,
+        status: answer.status,
+        tools: answer.tools,
+      })),
+      machineUpload: { bytes: body.byteLength, sha256 },
     }
   })
 }
@@ -472,7 +509,7 @@ if (step === 'owner') {
       last3: all.slice(-3),
     }
   })
-  await newSessionAnswers(api)
+  await newSessionAnswers(api, cookie, workspaceId)
   await attempt('a mail works', async () => {
     const session = manifest.sessions[1]
     const body = `after the move: a mail to ${session.title}`
@@ -631,7 +668,8 @@ if (step === 'owner') {
   await ownerWorkList()
 } else if (step === 'session') {
   const cookie = await signIn(ownerEmail, ownerPassword)
-  await newSessionAnswers(rpc(cookie, await workspaceIdFor(cookie)))
+  const workspaceId = await workspaceIdFor(cookie)
+  await newSessionAnswers(rpc(cookie, workspaceId), cookie, workspaceId)
 } else if (step === 'members') {
   const password = need('RIG_MEMBER_PASSWORD')
   for (const member of manifest.members) {

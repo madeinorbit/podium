@@ -11,6 +11,7 @@
 #   scripts/hosted-move-rig/rig.sh status       what runs, and the server's health
 #   scripts/hosted-move-rig/rig.sh setup members|live   the live workspace (setup.ts)
 #   scripts/hosted-move-rig/rig.sh seed         the history, written while the server is stopped (seed.ts)
+#   scripts/hosted-move-rig/rig.sh seed records only the people's task records, into a seeded history
 #   scripts/hosted-move-rig/rig.sh admin <cmd>  an administrator call (admin.ts)
 #   scripts/hosted-move-rig/rig.sh snapshot|restore <name>   keep or bring back every machine's state
 #   scripts/hosted-move-rig/rig.sh browser <script> [args]    move.ts / check.ts at the server's own screen
@@ -64,7 +65,7 @@ machine_run() {
     -e PODIUM_NO_SCOPE=1 -e PODIUM_NO_RELAY=1 -e PODIUM_HOME="$CHECKOUT" \
     -e PODIUM_HOST_BIN=/opt/podium-host -e PODIUM_DEVELOPMENT=1 -e PODIUM_UPDATE_FEED_POLLING=off \
     -e PODIUM_TEST_DELIVERY_DIR=/agent-home/records -e PODIUM_TEST_DELIVERY_HOOK_PORT=45777 \
-    -e PODIUM_TEST_DELIVERY_HOME=/agent-home \
+    -e PODIUM_TEST_DELIVERY_HOME=/agent-home -e PODIUM_TEST_DELIVERY_PROBE_MCP=1 \
     "$@" \
     "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/machine-entry.ts" "$role" >/dev/null
   log "started $name ($role)"
@@ -182,11 +183,11 @@ case "${1:-}" in
   seed)
     # The history (seed.ts), written while the server is stopped, by a one-off container with the
     # same mounts; the server's machine starts again after.
-    docker stop -t 20 source >/dev/null
+    docker stop -t 20 source >/dev/null 2>&1 || true
     docker run --rm --user "$(id -u):$(id -g)" -v "$RIG_DIR/source/state:/state" \
       -v "$CHECKOUT:$CHECKOUT:ro" -v "$GITDIR:$GITDIR:ro" -v "$HOME/.bun/install/cache:$HOME/.bun/install/cache:ro" \
       -v "$BUN:/usr/local/bin/bun:ro" -e RIG_SEED_MESSAGES -e RIG_SEED_BODY_BYTES -e PODIUM_DEVELOPMENT=1 \
-      "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/seed.ts" /state/podium.db \
+      "$IMAGE" bun --conditions=@podium/source "$CHECKOUT/scripts/hosted-move-rig/seed.ts" /state/podium.db ${2:+"$2"} \
       || die "the history seed failed"
     docker start source >/dev/null
     wait_health

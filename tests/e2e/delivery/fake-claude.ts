@@ -28,6 +28,12 @@
  *   PODIUM_TEST_DELIVERY_DIR       where records and per-session controls live
  *   PODIUM_TEST_DELIVERY_HOOK_PORT the daemon's fixed hook ingest port
  *   PODIUM_TEST_DELIVERY_HOME      the throwaway home holding `.claude/`
+ *   PODIUM_TEST_DELIVERY_PROBE_MCP set to 1: at start, list the tools of every server in its
+ *                                  `--mcp-config` (the session's tool mounts) once and record
+ *                                  each answer's status and tool count (never a header)
+ *
+ * A prompt starting `rig-long-output` also makes a Bash tool call whose output is 64 KiB of
+ * lines derived from the prompt, so the daemon uploads it as a chat body (POD-9059).
  *
  * Two per-session timing controls, each a bare number re-read at every submit:
  *  - `<recordDir>/<podiumSessionId>.turn-ms` — how long each turn "works", so a
@@ -123,6 +129,44 @@ function transcriptEntry(role, text) {
   durableAppend(transcriptPath, JSON.stringify({ type: role, uuid, sessionId: nativeId, timestamp: at, cwd, message }))
 }
 
+// One Bash call and its long result, as Claude records them.
+function longOutput(prompt) {
+  const lines = []
+  for (let i = 0; lines.join('\n').length < 64 * 1024; i++) lines.push(prompt + ' line ' + i)
+  const toolUseId = 'toolu_' + crypto.randomUUID().replace(/-/g, '')
+  const base = { sessionId: nativeId, cwd }
+  durableAppend(transcriptPath, JSON.stringify({ ...base, type: 'assistant', uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input: { command: 'cat long.txt' } }] } }))
+  durableAppend(transcriptPath, JSON.stringify({ ...base, type: 'user', uuid: crypto.randomUUID(), timestamp: new Date().toISOString(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: lines.join('\n') }] } }))
+}
+
+// The session's tool mounts, asked once with the headers they were given (the session tool token).
+async function probeMcp() {
+  const at = argv.indexOf('--mcp-config')
+  if (process.env.PODIUM_TEST_DELIVERY_PROBE_MCP !== '1' || at < 0 || !argv[at + 1]) return
+  let servers = {}
+  try {
+    servers = JSON.parse(fs.readFileSync(argv[at + 1], 'utf8')).mcpServers || {}
+  } catch (err) {
+    record({ t: 'mcp', error: 'unreadable config: ' + String(err && err.message ? err.message : err) })
+    return
+  }
+  for (const [name, server] of Object.entries(servers)) {
+    if (!server || !server.url) continue
+    try {
+      const res = await fetch(server.url, {
+        method: 'POST',
+        headers: { ...(server.headers || {}), 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+      })
+      const body = await res.json().catch(() => ({}))
+      const tools = body && body.result && Array.isArray(body.result.tools) ? body.result.tools.length : null
+      record({ t: 'mcp', server: name, status: res.status, tools })
+    } catch (err) {
+      record({ t: 'mcp', server: name, error: String(err && err.message ? err.message : err) })
+    }
+  }
+}
+
 const turns = []
 let working = false
 async function runTurns() {
@@ -138,6 +182,7 @@ async function runTurns() {
     await hook('UserPromptSubmit', { prompt })
     transcriptEntry('user', prompt)
     await new Promise((resolve) => setTimeout(resolve, control(turnMsPath, 200)))
+    if (prompt.startsWith('rig-long-output')) longOutput(prompt)
     transcriptEntry('assistant', 'ok')
     await hook('Stop', {})
   }
@@ -166,6 +211,7 @@ function credentialDigest() {
   return token ? crypto.createHash('sha256').update(token).digest('hex') : null
 }
 record({ t: 'boot', argv, cwd, transcriptPath, credential: credentialDigest() })
+void probeMcp()
 process.stdout.write('\x1b[2J\x1b[H> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()
