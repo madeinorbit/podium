@@ -44,7 +44,7 @@ import {
 const FINISH_POLL_MS = 2_000
 /** The import job of the largest workspace measured runs well inside this (POD-9039). */
 const FINISH_TIMEOUT_MS = 6 * 60 * 60_000
-const PART_ATTEMPTS = 5
+const REQUEST_ATTEMPTS = 5
 
 /** The steps from which the hosted side may hold something of the move: `begin` and after. */
 const BEGUN_STEPS: ReadonlySet<ServerMoveStep> = new Set([
@@ -89,6 +89,24 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const grant = () => deps.credentials.grant(grantSha256)
 
+  const unreachable = (error: unknown) =>
+    error instanceof ServerTransferError && error.code === TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE
+
+  // Begin binds the same manifest digest and finish schedules the same grant for
+  // the same mover. A lost reply can safely replay either request unchanged.
+  async function retryUnreachable<T>(request: () => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await request()
+      } catch (error) {
+        if (!unreachable(error) || attempt >= REQUEST_ATTEMPTS) throw error
+        await sleep(Math.min(30_000, 1_000 * 2 ** attempt))
+      }
+    }
+  }
+
+  const readStatus = () => retryUnreachable(() => client.status(grant()))
+
   const hostedOf = (record: TransferRecord): HostedTargetRecord => {
     if (!record.hosted) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the move is not hosted')
     return record.hosted
@@ -125,7 +143,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
   /** The grant's state at the hosted side, with a used grant refused in plain words. */
   const statusOrRefusal = async (): Promise<HostedStatus> => {
     try {
-      return await client.status(grant())
+      return await readStatus()
     } catch (error) {
       if (error instanceof HostedRefusal && error.finished) {
         throw fail(
@@ -167,7 +185,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
             error instanceof HostedRefusal ||
             (error instanceof ServerTransferError &&
               error.code === TRANSFER_FAILURE_CODES.TARGET_REJECTED)
-          if (answered || attempt >= PART_ATTEMPTS) throw error
+          if (answered || attempt >= REQUEST_ATTEMPTS) throw error
           const status = await client.status(grant()).catch(() => undefined)
           if (status && heldSet(status.held).has(part.index)) break
           await sleep(Math.min(30_000, 1_000 * 2 ** attempt))
@@ -182,7 +200,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
   const finishUntilDone = async (): Promise<PromoteOutcome> => {
     const deadline = Date.now() + (deps.finishTimeoutMs ?? FINISH_TIMEOUT_MS)
     try {
-      await client.finish(grant(), moverMemberId)
+      await retryUnreachable(() => client.finish(grant(), moverMemberId))
     } catch (error) {
       if (error instanceof HostedRefusal && error.finished) return { kind: 'promoted' }
       if (error instanceof HostedRefusal) {
@@ -191,12 +209,25 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       }
       throw error
     }
+    const waitForPoll = async () => {
+      if (Date.now() >= deadline) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+          'Podium Cloud is still importing the workspace; check the move again later',
+        )
+      }
+      await sleep(deps.finishPollMs ?? FINISH_POLL_MS)
+    }
     for (;;) {
       let status: HostedStatus
       try {
         status = await client.status(grant())
       } catch (error) {
         if (error instanceof HostedRefusal && error.finished) return { kind: 'promoted' }
+        if (unreachable(error)) {
+          await waitForPoll()
+          continue
+        }
         // The owner cancelled the move on the account page (or the grant expired) while the
         // hosted side imported: it keeps nothing, as `inspect` reads the same answer (POD-9044).
         if (error instanceof HostedRefusal && error.grantGone) {
@@ -225,13 +256,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           message: 'Podium Cloud aborted the import',
         }
       }
-      if (Date.now() > deadline) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-          'Podium Cloud is still importing the workspace; check the move again later',
-        )
-      }
-      await sleep(deps.finishPollMs ?? FINISH_POLL_MS)
+      await waitForPoll()
     }
   }
 
@@ -334,10 +359,11 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       if (!manifestBytes) {
         throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'the package has no manifest')
       }
-      const begun = await client.begin(grant(), {
+      const body = {
         manifest: Buffer.from(manifestBytes).toString('utf8'),
         figures: await deps.figures(),
-      })
+      }
+      const begun = await retryUnreachable(() => client.begin(grant(), body))
       if (begun.packageDigest !== pkg.manifestSha256) {
         throw fail(
           TRANSFER_FAILURE_CODES.TARGET_REJECTED,
@@ -382,7 +408,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           key.fill(0)
         }
       }
-      const status = await client.status(grant())
+      const status = await readStatus()
       if (status.missing > 0) {
         throw fail(
           TRANSFER_FAILURE_CODES.TARGET_PROOF_MISSING,
@@ -403,7 +429,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
     async inspect(): Promise<InspectOutcome> {
       if (!deps.credentials.holdsGrant(grantSha256)) return { kind: 'uncertain' }
       try {
-        const status = await client.status(grant())
+        const status = await readStatus()
         if (status.state === 'finished') return { kind: 'promoted' }
         if (
           status.state === 'failed' ||

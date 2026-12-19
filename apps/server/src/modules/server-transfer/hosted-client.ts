@@ -132,12 +132,18 @@ export function hostedImportClient(
       throw unreachable(route, `HTTP ${response.status} without an answer of the import routes`)
     }
     if (!response.ok) {
-      // A gateway can lose the reply even after the import stored the part. Its JSON
-      // can look like a refusal, so let the uploader check held parts before resending.
-      if (route === 'part' && (response.status === 502 || response.status === 504)) {
+      const refused = WorkspaceImportRefusal.safeParse(body)
+      // Gateway JSON can also have error and message. The import service's only
+      // own 503 is the plan lookup refusal from begin.
+      const limitsUnavailable = refused.success && refused.data.error === 'limits-unavailable'
+      if (
+        ['begin', 'part', 'finish', 'status'].includes(route) &&
+        (response.status === 502 ||
+          response.status === 504 ||
+          (response.status === 503 && !limitsUnavailable))
+      ) {
         throw unreachable(route, `HTTP ${response.status}`)
       }
-      const refused = WorkspaceImportRefusal.safeParse(body)
       if (refused.success) {
         const retryAfter = Number(response.headers.get('retry-after') ?? Number.NaN)
         throw new HostedRefusal(

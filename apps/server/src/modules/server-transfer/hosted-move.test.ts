@@ -719,7 +719,70 @@ describe('server move to Podium Cloud', () => {
     expectAborted(r, { grantKept: false })
   })
 
-  it('checks held parts after a front 502 and resends only the missing part', async () => {
+  for (const route of ['/begin', '/finish']) {
+    it(`replays the same ${route} after a reset and a lost gateway reply`, async () => {
+      const r = await rig()
+      const forward = r.cloud.fetch
+      const bodies: string[] = []
+      vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+        if (!url.endsWith(route)) return forward(url, init)
+        bodies.push(String(init.body))
+        if (bodies.length === 1) throw new TypeError('connection reset')
+        const response = await forward(url, init)
+        if (bodies.length === 2) {
+          return Response.json({ error: 'bad_gateway' }, { status: 502 })
+        }
+        return response
+      })
+
+      const outcome = await r.service().transfer(r.input, allow)
+      expect(outcome).toMatchObject({ ok: true, state: 'committed' })
+      expect(bodies).toHaveLength(3)
+      expect(new Set(bodies).size).toBe(1)
+      expectMoved(r)
+    })
+  }
+
+  it('keeps polling status through gateway failures and a reset during import', async () => {
+    const r = await rig()
+    const forward = r.cloud.fetch
+    const failures = [502, 503, 504, 0, 502, 503]
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (url.endsWith('/status') && r.cloud.state === 'importing') {
+        const status = failures.shift()
+        if (status === 0) throw new TypeError('connection reset')
+        if (status) return Response.json({ error: 'gateway', message: 'Unavailable' }, { status })
+      }
+      return forward(url, init)
+    })
+
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome).toMatchObject({ ok: true, state: 'committed' })
+    expect(failures).toEqual([])
+    expect(r.cloud.calls.filter((call) => call === 'POST /finish')).toHaveLength(1)
+    expectMoved(r)
+  })
+
+  it('preserves the import service plan lookup refusal on begin', async () => {
+    const r = await rig()
+    const forward = r.cloud.fetch
+    let attempts = 0
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (!url.endsWith('/begin')) return forward(url, init)
+      attempts += 1
+      return Response.json(
+        { error: 'limits-unavailable', message: 'Cannot read limits.' },
+        { status: 503 },
+      )
+    })
+
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
+    expect(outcome.error?.message).toContain('Cannot read limits.')
+    expect(attempts).toBe(1)
+  })
+
+  it('checks held parts after gateway errors and resends only the missing part', async () => {
     const r = await rig()
     const forward = r.cloud.fetch
     const calls: string[] = []
@@ -729,6 +792,9 @@ describe('server move to Podium Cloud', () => {
       calls.push(route)
       if (first && route === '/parts/0') {
         return Response.json({ error: 'bad_gateway' }, { status: 502 })
+      }
+      if (first && route === '/parts/2') {
+        return Response.json({ error: 'unavailable' }, { status: 503 })
       }
       const response = await forward(url, init)
       if (first && route === '/parts/1') {
@@ -740,11 +806,13 @@ describe('server move to Podium Cloud', () => {
     const outcome = await r.service().transfer(r.input, allow)
     expect(outcome).toMatchObject({ ok: true, state: 'committed' })
     const start = calls.indexOf('/parts/0')
-    expect(calls.slice(start, start + 6)).toEqual([
+    expect(calls.slice(start, start + 8)).toEqual([
       '/parts/0',
       '/status',
       '/parts/0',
       '/parts/1',
+      '/status',
+      '/parts/2',
       '/status',
       '/parts/2',
     ])
