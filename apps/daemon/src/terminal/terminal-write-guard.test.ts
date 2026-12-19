@@ -97,8 +97,8 @@ const INVENTORY: Record<string, Sink> = {
   'runtime/deliver-command.ts: shell.write(encoder.encode(injectionPayload(text, { rawFirstTurn: false }).bytes), body.origin)':
     'terminal',
   // The desktop helpers' credential pipes and the X11 protocol socket are not terminals.
-  'desktop/home.ts: child.stdin.write(`${credential}\n`)': 'desktop helper stdin (no pty)',
-  'desktop/stream-worker.ts: child.stdin.write(`${credential}\n`)':
+  'desktop/home.ts: child.stdin.write(`${credential}\\n`)': 'desktop helper stdin (no pty)',
+  'desktop/stream-worker.ts: child.stdin.write(`${credential}\\n`)':
     'desktop helper stdin (no pty)',
   "desktop/png.ts: head.write(type, 4, 'latin1')": 'byte buffer',
   "desktop/x11.ts: socket.once('connect', () => socket.write(setupRequest(options.auth)))":

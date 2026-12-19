@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { directPtyDurableForTests } from '@podium/process/durable'
@@ -38,9 +39,10 @@ describe('daemon boot with no durable backend', () => {
   async function fakeServer(): Promise<{ url: string; received: ReceivedFrame[] }> {
     const received: ReceivedFrame[] = []
     const reports = fakeReportServerState()
-    const wss = new WebSocketServer({ port: 0 })
-    await new Promise<void>((r) => wss.once('listening', () => r()))
-    serveFakeLiveWhere(wss)
+    const httpServer = createServer()
+    const wss = new WebSocketServer({ server: httpServer })
+    serveFakeLiveWhere(wss, {}, httpServer)
+    await new Promise<void>((r) => httpServer.listen(0, () => r()))
     wss.on('connection', (ws: WS) => {
       let authed = false
       ws.on('message', (raw) => {
@@ -68,8 +70,13 @@ describe('daemon boot with no durable backend', () => {
         new Promise<void>((r) => wss.close(() => r())),
         new Promise<void>((r) => setTimeout(r, 100)),
       ])
+      httpServer.closeAllConnections?.()
+      await Promise.race([
+        new Promise<void>((r) => httpServer.close(() => r())),
+        new Promise<void>((r) => setTimeout(r, 100)),
+      ])
     })
-    return { url: `ws://localhost:${(wss.address() as { port: number }).port}`, received }
+    return { url: `ws://localhost:${(httpServer.address() as { port: number }).port}`, received }
   }
 
   async function waitFor(predicate: () => boolean, timeout = 5000): Promise<void> {
