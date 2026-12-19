@@ -523,11 +523,11 @@ function readOnlyDatabaseFault(error: unknown): boolean {
 export function movingInPlaceOfFault(error: TRPCError, fenced: boolean): TRPCError | undefined {
   if (!fenced || !isUnexpectedFailure(error) || !readOnlyDatabaseFault(error.cause))
     return undefined
-  return new TRPCError({
-    code: 'SERVICE_UNAVAILABLE',
-    message: SERVER_BEING_MOVED,
-    cause: error.cause,
-  })
+  return serverMoveRefusal(error.cause)
+}
+
+export function serverMoveRefusal(cause?: unknown): TRPCError {
+  return new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: SERVER_BEING_MOVED, cause })
 }
 
 /**

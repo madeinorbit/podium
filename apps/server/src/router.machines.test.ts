@@ -1,7 +1,7 @@
 import { asMachineId, asUserId, type Capability, firstAdminMemberId } from '@podium/model'
 import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PairingManager } from './hub/pairing'
 import { SessionRegistry } from './live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -97,16 +97,20 @@ describe('machines router', () => {
   it('machines.pairingCode reports a server move and works again after release', async () => {
     const { call, registry } = await machineCaller()
     const store = registry.sessionStore
+    const mint = vi.spyOn(registry.services.machines, 'mintPairingCode')
     await store.beginTransferFence()
     try {
       await expect(call.machines.pairingCode({ podiumManaged: false })).rejects.toMatchObject({
         code: 'SERVICE_UNAVAILABLE',
         message: SERVER_BEING_MOVED,
       })
+      expect(mint).not.toHaveBeenCalled()
     } finally {
       await store.endTransferFence()
     }
-    await expect(call.machines.pairingCode({ podiumManaged: false })).resolves.toHaveProperty('code')
+    const result = await call.machines.pairingCode({ podiumManaged: false })
+    expect(result.code.length).toBeGreaterThan(0)
+    expect(mint).toHaveBeenCalledTimes(1)
   })
 
   it('machines.pairingCode returns a non-empty code string', async () => {

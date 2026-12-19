@@ -41,7 +41,7 @@ import type { MachineDiscoveryResult } from '../../repo-discovery'
 import type { PreparedRepoAdd, RepoRegistry } from '../../repo-registry'
 import { normalizeRepoPath, type SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
-import type { Context } from '../../trpc'
+import { type Context, serverMoveRefusal } from '../../trpc'
 import type { ScanReposResult } from '../checkouts/query'
 import { familyState } from '../derived-family'
 import { awaitEffect } from '../effects/await'
@@ -438,6 +438,10 @@ export const machinePairingCodeHandler = async ({
   code: string
   joinCommand: string | null
 }> => {
+  // Refuse before minting touches either the rate counter or the grant.
+  const { store, services } = familyState(ctx)
+  if (store.transferFenceActive) throw serverMoveRefusal()
+
   // WHO THE MACHINE WILL BELONG TO IS DECIDED HERE, AT MINT (POD-1079, ADR 9 D6
   // M3: "a newly paired machine is private to its pairer").
   //
@@ -448,7 +452,7 @@ export const machinePairingCodeHandler = async ({
   // no human — carries `null`, and a machine paired with it is owned by nobody
   // and usable by nobody, which is the fail-closed arm rather than a crash.
   // The machines from rows (POD-8188): every process mints and checks a code.
-  const machines = familyState(ctx).services.machines
+  const machines = services.machines
   const { principal } = await fleetAuthzDeps(ctx)
   const pairer = onBehalfOfUser(principal)
   if (input?.clientRegistration) {
@@ -464,9 +468,7 @@ export const machinePairingCodeHandler = async ({
     return { code, joinCommand: null }
   }
   if (input?.replaceMachineId) {
-    const row = await familyState(ctx).store.machines.getMachine(
-      asMachineId(input.replaceMachineId),
-    )
+    const row = await store.machines.getMachine(asMachineId(input.replaceMachineId))
     const authorized =
       principal.kind !== 'system' &&
       (principal.capability.role === 'admin' ||
