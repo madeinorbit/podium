@@ -282,6 +282,12 @@ export interface DaemonConnection {
   readonly state: DaemonConnectionState
   readonly serverUrl: string
   /**
+   * The workspace this link serves now: the start's, or the hosted workspace a move to Podium
+   * Cloud named at its endpoint commit (POD-9045). Every request the daemon makes beside the
+   * link names this one, not the start's.
+   */
+  readonly workspaceId: string | undefined
+  /**
    * The address of one other live dial of this machine (the desktop stream's attach,
    * POD-9105): asked of the directory now, for this one dial only.
    */
@@ -1781,6 +1787,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     get serverUrl() {
       return activeServerUrl
+    },
+    get workspaceId() {
+      return activeWorkspaceId
     },
     liveEndpoint(path, use) {
       return liveUrlAt(activeServerUrl, path, use, activeWorkspaceId)

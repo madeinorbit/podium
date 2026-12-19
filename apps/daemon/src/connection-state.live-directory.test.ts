@@ -18,6 +18,7 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
 } from '@podium/protocol'
+import { loadConfig, saveConfig } from '@podium/runtime/config'
 import type { LiveAsk, LiveResolution, LiveTarget } from '@podium/runtime/workspace-target'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
@@ -462,6 +463,46 @@ describe('the daemon asks the live directory before every dial', () => {
     }
     function runMinute(): number {
       return runRedial(60_000)
+    }
+  })
+})
+
+describe('a move to Podium Cloud switches the workspace the daemon serves', () => {
+  it('names the hosted workspace after the endpoint commit, without a restart (POD-9045)', async () => {
+    // The box joined a self-hosted server: no workspace in its config or its start.
+    vi.stubEnv('PODIUM_STATE_DIR', temp())
+    saveConfig({ mode: 'daemon', serverUrl: 'ws://server' })
+    const { state, sockets, asks } = link([
+      { ok: true, target: target('m1', 1) },
+      {
+        ok: true,
+        target: { ...target('h1', 2, 'https://cloud.example/live/h1'), workspaceId: 'ws_hosted' },
+      },
+    ])
+    try {
+      void state.start()
+      await settle()
+      sockets[0]?.emit('open')
+      await settle()
+      sockets[0]?.message(ok)
+      expect(state.state).toBe('connected')
+      expect(state.workspaceId).toBeUndefined()
+
+      state.quiesceEndpoint('tr_1')
+      const committed = state.prepareEndpointCommit('tr_1', 'https://cloud.example', 'ws_hosted')
+      await settle()
+      // The promoted address is proven with the hosted workspace's own directory answer.
+      expect(asks[1]).toMatchObject({ workspace: 'ws_hosted', use: 'daemon' })
+      sockets[1]?.emit('open')
+      await settle()
+      sockets[1]?.message(ok)
+      await committed
+
+      expect(state.workspaceId).toBe('ws_hosted')
+      expect(loadConfig()).toMatchObject({ workspaceId: 'ws_hosted' })
+    } finally {
+      await state.close()
+      vi.unstubAllEnvs()
     }
   })
 })

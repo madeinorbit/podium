@@ -17,6 +17,23 @@ type DaemonServices = ReturnType<typeof openDaemonServices>
 type DaemonInstance = HostRuntimeOptions['instance']
 type DaemonBuild = HostRuntimeOptions['build']
 
+/**
+ * The api role's upload route on the server this daemon links to (POD-9060), in the workspace
+ * the link serves now: a move to Podium Cloud changes both without a restart (POD-9045). Before
+ * the link exists, the start's server and workspace.
+ */
+export function machineUploadUrl(
+  path: string,
+  link: Pick<DaemonConnection, 'serverUrl' | 'workspaceId'> | undefined,
+  options: Pick<DaemonOptions, 'serverUrl' | 'workspaceId'>,
+): string | undefined {
+  const serverUrl = link?.serverUrl ?? options.serverUrl
+  if (!serverUrl) return undefined
+  const base = serverUrl.replace(/^ws(s?):/i, 'http$1:')
+  const workspaceId = link ? link.workspaceId : options.workspaceId
+  return workspaceRequestUrl(new URL(path, base).toString(), workspaceId)
+}
+
 export function createDaemonHostConfig(input: {
   options: DaemonOptions
   connection: () => DaemonConnection | undefined
@@ -87,13 +104,7 @@ export function createDaemonHostConfig(input: {
     sendOutput: (batch: DaemonPtyOutputBatch) => connection()?.sendOutput(batch),
     isConnected: () => connection()?.state === 'connected',
     runtimeEventsPending: () => runtimeEventOutbox.pendingCount,
-    // The api role's upload route on the server this daemon links to (POD-9060).
-    machineUploadUrl: (path) => {
-      const serverUrl = connection()?.serverUrl ?? options.serverUrl
-      if (!serverUrl) return undefined
-      const base = serverUrl.replace(/^ws(s?):/i, 'http$1:')
-      return workspaceRequestUrl(new URL(path, base).toString(), options.workspaceId)
-    },
+    machineUploadUrl: (path) => machineUploadUrl(path, connection(), options),
     picturesAccepted: () => connection()?.acceptsPictures() ?? false,
     topicsAccepted: () => connection()?.acceptsTopics() ?? false,
     retryHandshake: () => connection()?.retryHandshake(),
