@@ -103,6 +103,10 @@ case "${1:-}" in
     log "prepared"
     ;;
   up)
+    # The source serves the web client of this checkout's commit: an older dist measures and
+    # judges screens the commit does not have.
+    [ "$(cat apps/web/dist/.rig-commit 2>/dev/null)" = "$(git rev-parse HEAD)" ] \
+      || die "the web client was built for another commit: run prepare first"
     if ! docker inspect source >/dev/null 2>&1; then
       machine_run source source -p "0.0.0.0:$PORT:$PORT" -e PODIUM_HOST=0.0.0.0 -e PODIUM_PORT=$PORT \
         -e PODIUM_WEB_DIR="$CHECKOUT/apps/web/dist"
