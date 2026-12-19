@@ -148,6 +148,12 @@ async function browserContext(
   })
   return { context, close: () => browser.close() }
 }
+/** "Sign in to continue"'s way to the sign-in page: a link (a button on older pages). */
+const continueLink = (page: Page) =>
+  page
+    .getByRole('link', { name: 'Sign in', exact: true })
+    .or(page.getByRole('button', { name: 'Sign in', exact: true }))
+    .first()
 async function accountSignIn(page: Page, email: string, password: string) {
   await page.goto(`${APP}/account/sign-in`)
   await page.locator('input[name="email"]').fill(email)
@@ -384,7 +390,7 @@ if (step === 'owner') {
         await page.waitForTimeout(2000)
         await shot(page, `${member.email}-1-invitation`)
         // "Sign in to continue": a new person signs up from the sign-in page.
-        await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+        await continueLink(page).click()
         await page.getByRole('link', { name: 'Create an account' }).click()
         await page.locator('input[name="name"]').fill(member.name)
         await page.locator('input[name="email"]').fill(member.email)
@@ -410,7 +416,7 @@ if (step === 'owner') {
         // Back to the invitation, signed in: accept it.
         await page.goto(link)
         await page.waitForTimeout(2000)
-        const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+        const signIn = continueLink(page)
         if (await signIn.isVisible().catch(() => false)) {
           await signIn.click()
           await page.locator('input[name="email"]').fill(member.email)
