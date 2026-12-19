@@ -87,17 +87,8 @@ async function phases(scale: FixtureScale) {
     })
     const mounted = tally(census.snapshot())
     const read = runInAction(() => worklistGroups(pool).layout)
-    const w = pool.worklist as unknown as {
-      observed: boolean
-      holds: number
-      live: boolean
-      demand: { observers_?: Set<{ name_?: string; constructor?: { name?: string } }> | null }
-    }
-    console.info('[before-stop]', w.observed, w.holds, w.live, [...(w.demand.observers_ ?? [])].map((o) => o.name_ ?? o.constructor?.name))
     stopReading()
     stopReading = undefined
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    console.info('[after-stop]', w.observed, w.holds, w.live, [...(w.demand.observers_ ?? [])].map((o) => o.name_ ?? o.constructor?.name))
     const unmounted = tally(census.snapshot())
     census.stop()
     const emptied = runInAction(() => worklistGroups(pool).layout)
