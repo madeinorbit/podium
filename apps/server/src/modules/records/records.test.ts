@@ -39,6 +39,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { grantMachineUse } from '../../test-support/host-daemon'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import {
   appliedReply,
@@ -685,6 +686,7 @@ describe('a member writes their own per-user rows through sync.submit', () => {
   }
   /** Sessions are private: the member writes markers on their own session. */
   async function memberSession(o: Oracle): Promise<SessionId> {
+    await grantMachineUse(o.store, o.store.hostMachine!.id, MEMBER)
     return (
       await o.reg.live.sessions.createSession({
         agentKind: 'shell',
