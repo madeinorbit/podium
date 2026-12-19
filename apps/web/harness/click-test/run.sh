@@ -37,6 +37,13 @@ cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   sleep 1
   for port in 18797 45797 45798; do fuser -k "$port/tcp" 2>/dev/null || true; done
+  # The daemon's terminal host outlives the daemon by design: stop this kit's
+  # fake agent and the podium-host it runs under, or both stay behind.
+  for pid in $(pgrep -f -- "$here/long-session-claude.cjs" || true); do
+    host="$(ps -o ppid= -p "$pid" | tr -d ' ')"
+    kill "$pid" 2>/dev/null || true
+    case "$(ps -o args= -p "$host" 2>/dev/null)" in *podium-host*) kill "$host" 2>/dev/null || true ;; esac
+  done
   cp "$root"/*.log "$root/agent-home/click-agent.log" "$repo/.artifacts/chat-scroll-click-test/" 2>/dev/null || true
   rm -rf "$root"
 }
