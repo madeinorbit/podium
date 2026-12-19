@@ -312,6 +312,22 @@ describe('add machine choices', () => {
     expect(screen.queryByText('podium join ABCD-EFGH')).toBeNull()
     expect(mint).toHaveBeenCalledTimes(1)
   })
+  it('shows the move refusal inline and lets the member retry pairing', async () => {
+    client()
+    const message =
+      'The server is being moved. Changes are refused until the move ends; reading still works.'
+    state.trpc.machines.pairingCode.mutate = vi
+      .fn()
+      .mockRejectedValueOnce(new Error(message))
+      .mockResolvedValueOnce({ code: 'ABCD-EFGH', joinCommand: 'podium join ABCD-EFGH' })
+    render()
+    fireEvent.click(screen.getByRole('button', { name: 'Add machine' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create command' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(message)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('podium join ABCD-EFGH')).toBeTruthy()
+    expect(screen.queryByText(message)).toBeNull()
+  })
   it('links a missing public address to Access', async () => {
     client()
     state.trpc.setup.info.query = vi.fn().mockResolvedValue({ publicUrl: null })

@@ -13,6 +13,7 @@ import { attachHostDaemon } from './test-support/host-daemon'
 import { renameMachine } from './test-support/machine-records'
 import { openTestStore } from './test-support/open-test-store'
 import { requestPartsOf } from './test-support/request-parts'
+import { SERVER_BEING_MOVED } from './trpc'
 
 async function machineCaller() {
   const store = await openTestStore(':memory:')
@@ -91,6 +92,21 @@ describe('machines router', () => {
     expect(revoked?.revokedAt).toBeTruthy()
     expect(revoked?.online).toBe(false)
     expect(revoked?.transferable).toBe(false)
+  })
+
+  it('machines.pairingCode reports a server move and works again after release', async () => {
+    const { call, registry } = await machineCaller()
+    const store = registry.sessionStore
+    await store.beginTransferFence()
+    try {
+      await expect(call.machines.pairingCode({ podiumManaged: false })).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+        message: SERVER_BEING_MOVED,
+      })
+    } finally {
+      await store.endTransferFence()
+    }
+    await expect(call.machines.pairingCode({ podiumManaged: false })).resolves.toHaveProperty('code')
   })
 
   it('machines.pairingCode returns a non-empty code string', async () => {
