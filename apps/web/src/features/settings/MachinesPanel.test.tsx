@@ -259,16 +259,18 @@ describe('add machine choices', () => {
     vi.spyOn(status, 'watch').mockReturnValue(() => {})
     const upload = (sent: number) =>
       ({
+        id: 'moving',
+        state: 'running',
         kind: 'server-move',
         steps: [{ id: 'fence', state: 'running', title: 'Uploading the workspace' }],
         details: { bytesCopied: sent * 1048576, totalBytes: 4194304, partsSent: sent, totalParts: 4 },
-      }) as typeof status.operation
-    status.operation = upload(1)
+      }) as NonNullable<typeof status.operation>
+    status.noteOperation(upload(1))
     render()
     expect(screen.getByText('Uploading the workspace').getAttribute('aria-current')).toBe('step')
     expect(screen.getByText('Sent 1.0 MB of 4.0 MB · 1 of 4 parts')).toBeTruthy()
     act(() => {
-      status.operation = upload(2)
+      status.noteOperation(upload(2))
     })
     expect(screen.getByText('Sent 2.0 MB of 4.0 MB · 2 of 4 parts')).toBeTruthy()
   })
