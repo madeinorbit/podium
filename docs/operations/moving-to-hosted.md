@@ -70,9 +70,9 @@ Work through this list on the self-hosted server.
    treat it as a password: it lets anyone who has it move a workspace into your account. It
    is used once.
 2. **Start the move.** On the self-hosted server, sign in as an administrator and open
-   Settings → Machines → **Move server** → **Podium Cloud**. Enter Podium Cloud's **API
-   address** (the address the account page names for machines and imports, not the account
-   page's own address) and paste the grant.
+   Settings → Machines → **Move server** → **Podium Cloud**. Copy the **Podium Cloud API
+   address** shown beside the grant into the field with the same name, then paste the grant.
+   The account page URL won’t work.
 3. **Confirm.** Type `MOVE TO PODIUM CLOUD` and press **Move to Podium Cloud**.
 4. **Watch the steps.** The screen shows the phases from the table above, each with its state.
    The move does not need the tab: you can close it and come back.

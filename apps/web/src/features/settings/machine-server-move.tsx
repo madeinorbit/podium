@@ -300,16 +300,20 @@ export const ServerMoveFlow = observer(function ServerMoveFlow({
       {hosted && (
         <div className="space-y-2">
           <label className="settings-label block" htmlFor={`${id}-origin`}>
-            Podium Cloud address
+            Podium Cloud API address
           </label>
           <Input
             id={`${id}-origin`}
             type="url"
-            placeholder="https://…"
+            aria-describedby={`${id}-origin-help`}
+            placeholder="https://api.example.com"
             value={origin}
             disabled={busy}
             onChange={(event) => setOrigin(event.target.value)}
           />
+          <p id={`${id}-origin-help`} className="settings-prose">
+            Copy the API address shown beside your import grant. The account page URL won’t work.
+          </p>
           <label className="settings-label block" htmlFor={`${id}-grant`}>
             Import grant
           </label>

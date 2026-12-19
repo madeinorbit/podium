@@ -201,6 +201,20 @@ describe('machine list and detail routing', () => {
   })
 })
 
+it('directs a cloud move to the API address shown with the grant', () => {
+  client()
+  render()
+  open('Move server')
+  fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
+  expect(
+    screen.getByRole('textbox', {
+      name: 'Podium Cloud API address',
+      description: /beside your import grant.*account page URL/,
+    }),
+  ).toBeTruthy()
+  expect(screen.getByLabelText('Import grant')).toHaveProperty('type', 'password')
+})
+
 describe('add machine choices', () => {
   it('hosted desktop adds this computer with the normal workspace command and no host settings', async () => {
     client()

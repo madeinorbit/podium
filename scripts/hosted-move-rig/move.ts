@@ -4,7 +4,7 @@
  *   1. On the hosted account page: sign in, "Move a self-hosted workspace here", name the
  *      workspace, "Get an import grant", read the grant once.
  *   2. On the self-hosted web client: sign in, Settings → Machines → "Move server", choose
- *      "Podium Cloud", enter its address and the grant, type the confirmation, "Move to Podium
+ *      "Podium Cloud", enter its API address and the grant, type the confirmation, "Move to Podium
  *      Cloud".
  *   3. Watch the progress until "The workspace is on Podium Cloud now" or a refusal: every step
  *      the screen shows, when it started and ended, and the bytes and rows it reports.
@@ -90,13 +90,10 @@ try {
     await section.locator('input[name="slug"]').fill(SLUG)
     await screenshot(account, 'hosted-grant-form')
     await section.getByRole('button', { name: 'Get an import grant' }).click()
-    const field = account
-      .getByLabel('Import grant', { exact: true })
-      .locator('input')
-      .or(account.locator('input[aria-label="Import grant"]'))
-    await field.first().waitFor({ timeout: 30_000 })
-    grant = await field.first().inputValue()
-    await field.first().evaluate((input: HTMLInputElement) => {
+    const field = account.getByRole('textbox', { name: 'Import grant', exact: true })
+    await field.waitFor({ timeout: 30_000 })
+    grant = await field.inputValue()
+    await field.evaluate((input: HTMLInputElement) => {
       input.type = 'password'
     })
     await screenshot(account, 'hosted-grant-issued')
@@ -123,7 +120,7 @@ try {
   await page.goto(`${SOURCE}/settings/machines`)
   await page.getByRole('button', { name: 'Move server' }).click({ timeout: 60_000 })
   await page.getByLabel('Podium Cloud', { exact: true }).check()
-  await page.getByLabel('Podium Cloud address').fill(API)
+  await page.getByLabel(/^Podium Cloud (API )?address$/).fill(API)
   await page.getByLabel('Import grant').fill(grant)
   await page.getByLabel(/^Type .* to confirm$/).fill('MOVE TO PODIUM CLOUD')
   await screenshot(page, 'source-move-form')
