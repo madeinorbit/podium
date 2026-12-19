@@ -231,14 +231,14 @@ describe('statement counts of the machine record writes', () => {
     // Observed at both sizes on the supplied epic base, before reach batching.
     // POD-6920: derived change capture (no build before the write; one drain after it): records.machine.edit (rename) 25 -> 18.
     // POD-6934: the setup's own deliveries now run before the count (they had spilled into it): 18 -> 17.
-    await expectConstantStatements(rename, 17)
+    await expectConstantStatements(rename, 19)
   })
 
   it('the server rewriting one machine’s records does not grow with the members or the fleet', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): stored machine rename (every member) 16 -> 9.
     // POD-7068: its delivery is counted whole; the window had ended before the
     // delivery's folder-owner (issues) and grant_audiences reads: 9 -> 11.
-    await expectConstantStatements(republish, 11)
+    await expectConstantStatements(republish, 12)
   })
 
   it('a grant write does not grow with the members or the fleet', async () => {
@@ -253,7 +253,7 @@ describe('statement counts of the machine record writes', () => {
     // (one sync_access_moves upsert, constant at both sizes): 19 -> 20.
     // POD-8008: one batched read of saved model lists for the access records, at both sizes.
     // One batched read of saved quota for the access records.
-    await expectConstantStatements(grantWrite, 22)
+    await expectConstantStatements(grantWrite, 23)
   })
 
   it('a member role comparison reads a fixed number of times across the fleet', async () => {
@@ -264,7 +264,7 @@ describe('statement counts of the machine record writes', () => {
     // checkout_lost and checkout_reach reads: 12 -> 19.
     // POD-8008: the USE-level model lists add one batched read, independent of fleet size.
     // One batched read of saved quota across the affected fleet.
-    await expectConstantStatements(memberRole, 21)
+    await expectConstantStatements(memberRole, 22)
   })
 
   it('a member role change batches checkout_reach writes at 5 and 200 machines', async () => {

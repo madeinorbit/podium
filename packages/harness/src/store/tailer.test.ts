@@ -359,8 +359,9 @@ describe('tailTranscript — missing provider file', () => {
         ].join('\n') + '\n',
       )
       watcher()
-      await waitFor(() => itemsOf(emissions).length === 2)
+      await waitFor(() => itemsOf(emissions).length === 3)
       expect(itemsOf(emissions).map((item) => [item.role, item.text])).toEqual([
+        ['thinking', 'hidden'],
         ['user', 'IDLE-M6Z13Z'],
         ['assistant', 'done IDLE-M6Z13Z'],
       ])

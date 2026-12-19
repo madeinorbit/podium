@@ -109,6 +109,7 @@ const agentWrite = <In extends z.ZodTypeAny>(input: In, summary: string): Comman
   exposure: ['relay'],
   conflict: 'single-writer',
   visibility: 'personal',
+  policy: { resource: 'session', scope: 'owner-or-grant', action: 'write' },
   cli: { summary },
 })
 
@@ -118,6 +119,7 @@ const personWrite = <In extends z.ZodTypeAny>(input: In, summary: string): Comma
   exposure: ['trpc'],
   conflict: 'single-writer',
   visibility: 'personal',
+  policy: { resource: 'session', scope: 'owner-or-grant', action: 'write' },
   cli: { summary },
 })
 
@@ -130,6 +132,7 @@ export const memoryCommands = defineCommands('memory', {
     exposure: ['trpc'],
     conflict: 'single-writer',
     visibility: 'personal',
+    policy: { resource: 'session', scope: 'owner-or-grant', action: 'write' },
     cli: { summary: 'Undo what a memory receipt in a Concertmaster chat recorded.' },
   },
   edit: personWrite(memoryEditInput, 'Rewrite a fact of yours in your own words.'),

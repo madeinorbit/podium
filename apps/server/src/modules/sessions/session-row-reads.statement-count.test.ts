@@ -160,7 +160,7 @@ const machinePin: StatementPin<MachineFixture> = {
 
 describe('row reads of request code', () => {
   it('lists sessions in a constant number of statements', async () => {
-    const counts = await expectConstantStatements(listPin, 7)
+    const counts = await expectConstantStatements(listPin, 6)
     console.info(`sessions.list from rows: ${counts.small.statements} statements`)
   })
 

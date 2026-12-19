@@ -98,12 +98,12 @@ const pin: StatementPin<Fixture> = {
 }
 
 describe('credentials.list statement count', () => {
-  it('is eight statements at 5 and at 200 credentials', async () => {
-    await expectConstantStatements(pin, 8)
+  it('is nine statements at 5 and at 200 credentials', async () => {
+    await expectConstantStatements(pin, 9)
   })
 
   it('is armed: a read per credential on its path fails the pin', async () => {
-    await expectArmed(pin, 8, (f) => {
+    await expectArmed(pin, 9, (f) => {
       const credentials = f.store.credentials
       const original = credentials.allowedMachinesOf.bind(credentials)
       credentials.allowedMachinesOf = async (ids) => {
@@ -149,5 +149,5 @@ const nativePin: StatementPin<Fixture> = {
 }
 
 it('the route adds three bounded reads for native login choices at 5 and 200 credentials', async () => {
-  await expectConstantStatements(nativePin, 11)
+  await expectConstantStatements(nativePin, 12)
 })

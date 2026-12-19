@@ -56,7 +56,7 @@ const SENDER = asSessionId('sFrom')
  *  id read of the members, their offers and their observation checkpoints, once a pass.
  *  POD-8378: 12, the projection reads the repo registry once a pass (repos, repo_prefixes), where
  *  a read held between operations answered (+2). */
-const PASS_STATEMENTS = 12
+const PASS_STATEMENTS = 11
 
 const row = (
   id: string,

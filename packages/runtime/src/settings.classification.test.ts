@@ -126,8 +126,16 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     const notif = unwrapDefault(shape.notifications) as z.AnyZodObject
     // Key ORDER, not just membership: reordering a persisted blob's JSON is an
     // invisible change with a real diff surface.
-    expect(Object.keys(notif.shape)).toEqual(['web', 'ntfyTopic', 'notices'])
+    expect(Object.keys(notif.shape)).toEqual([
+      'web',
+      'email',
+      'emailMuted',
+      'ntfyTopic',
+      'notices',
+    ])
     expect(notif.shape.web).toBe(model.NotificationRouting.shape.web)
+    expect(notif.shape.email).toBe(model.NotificationRouting.shape.email)
+    expect(notif.shape.emailMuted).toBe(model.NotificationRouting.shape.emailMuted)
     expect(notif.shape.ntfyTopic).toBe(model.NotificationRouting.shape.ntfyTopic)
     expect(notif.shape.notices).toBe(model.NotificationRouting.shape.notices)
   })

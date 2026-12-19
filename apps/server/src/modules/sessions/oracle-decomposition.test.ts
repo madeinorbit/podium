@@ -602,7 +602,7 @@ describe('oracle: browser-open forwarding', () => {
 })
 
 describe('oracle: spawn placement fails closed', () => {
-  it(`${MUST_NOT_CHANGE}: denied and offline are distinct, neither spawns, and the same online machine succeeds when use is allowed`, async () => {
+  it(`${MUST_NOT_CHANGE}: denied refuses, offline waits without spawning, and the same online machine succeeds when use is allowed`, async () => {
     const o = await makeOracle({
       machineId: asMachineId('online'),
       offlineMachines: [{ id: asMachineId('offline'), name: 'Offline' }],
@@ -621,17 +621,15 @@ describe('oracle: spawn placement fails closed', () => {
     ).toBe("you do not have access to run agents on machine 'Fixture machine'")
     expect(await sessions()).toBe(0)
 
-    expect(
-      await messageOf(() =>
-        o.reg.live.sessions.createSession({
-          agentKind: 'claude-code',
-          cwd: '/work',
-          machineId: asMachineId('offline'),
-          use: () => 'granted',
-        }),
-      ),
-    ).toBe("machine 'Offline' is offline")
-    expect(await sessions()).toBe(0)
+    const waiting = await o.reg.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/work',
+      machineId: asMachineId('offline'),
+      use: () => 'granted',
+    })
+    expect(waiting.sessionId).toEqual(expect.any(String))
+    expect(o.daemon.filter((message) => message.type === 'spawn')).toEqual([])
+    expect(await sessions()).toBe(1)
 
     expect(
       (
@@ -646,6 +644,6 @@ describe('oracle: spawn placement fails closed', () => {
         )
       ).sessionId,
     ).toEqual(expect.any(String))
-    expect(await sessions()).toBe(1)
+    expect(await sessions()).toBe(2)
   })
 })

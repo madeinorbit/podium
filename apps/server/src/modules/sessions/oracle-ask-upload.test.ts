@@ -731,6 +731,11 @@ describe('oracle: sessions.uploadImage', () => {
               attachments: [forged],
             }),
           ).resolves.toMatchObject({ ok: true, queued: true })
+          await vi.waitFor(() => expect(attempts).toHaveBeenCalled())
+          await expect(attempts.mock.results[0]?.value).resolves.toMatchObject({
+            ok: false,
+            reason: 'file attachment reference was not staged for this session',
+          })
         } else {
           await expect(
             o.call.messages.send({
@@ -740,12 +745,24 @@ describe('oracle: sessions.uploadImage', () => {
               urgency: 'next-turn',
             }),
           ).resolves.toMatchObject({ ok: true, disposition: 'held' })
+          expect(attempts).not.toHaveBeenCalled()
+          await vi.waitFor(async () => {
+            const receipts = await o.store.events.listEventsSince(0, {
+              kinds: ['message.receipt'],
+            })
+            expect(receipts).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  payload: expect.objectContaining({
+                    outcome: 'refused',
+                    refusedFor: 'staging_failed',
+                    refusalDetail: 'file attachment reference was not staged for this session',
+                  }),
+                }),
+              ]),
+            )
+          })
         }
-        await vi.waitFor(() => expect(attempts).toHaveBeenCalled())
-        await expect(attempts.mock.results[0]?.value).resolves.toMatchObject({
-          ok: false,
-          reason: 'file attachment reference was not staged for this session',
-        })
         // The completed attempt left no durable turn for a later machine hand-off,
         // and the live machine link received neither a delivery nor the forged path.
         expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])

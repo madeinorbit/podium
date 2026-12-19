@@ -1,5 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
 import type { IssueNavigationModel } from '@podium/client-core/values'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { missionView } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
@@ -35,10 +36,12 @@ function fixture(scale: number) {
     lastActiveAt: stamp,
     agentState: { phase: 'working', since: stamp },
   })) as unknown as SessionView[]
-  const pool = new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(stamp) }, undefined, {
-    load: () => undefined,
-    worklist: 'demand',
-  })
+  const pool = fullDevice(
+    new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(stamp) }, undefined, {
+      load: () => undefined,
+      worklist: 'demand',
+    }),
+  )
   pool.apply({
     type: 'replace',
     rows: [

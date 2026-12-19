@@ -390,7 +390,7 @@ describe('the flight deck reads only its mission', () => {
     // POD-8162: the seats wired as production wires them, by the row projection (its satellite
     // reads, which the resident view's `byIds` made too: +4), and the connected machines read
     // once (+1): 22 -> 27.
-    await expectConstantStatements(scopePin, 27)
+    await expectConstantStatements(scopePin, 26)
     expect(rowsBySize).toHaveLength(2)
     expect(rowsBySize[1]).toEqual(rowsBySize[0])
   })

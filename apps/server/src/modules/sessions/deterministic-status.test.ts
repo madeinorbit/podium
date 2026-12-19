@@ -50,10 +50,13 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     model: 'observed-model',
     effort: 'xhigh',
   })
-  await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-    type: 'agentContext',
+  await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionContextUse', {
     sessionId: spawned.sessionId,
-    percent: 37.5,
+    usedTokens: 38_000,
+    capacityTokens: 100_000,
+    percent: 38,
+    measuredAt: '2026-07-17T21:59:00.000Z',
+    observedAt: '2026-07-17T21:59:00.000Z',
   })
 
   expect(spawned).toMatchObject({
@@ -115,7 +118,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
   expect(status).toMatchObject({
     model: 'observed-model',
     effort: 'xhigh',
-    contextUsagePercent: 37.5,
+    contextUsagePercent: 38,
     machine: expect.any(String),
     draft: false,
     nativeSubagentCount: 0,

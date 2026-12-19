@@ -102,6 +102,17 @@ function fixture(withDesktop = true) {
             server.handleViewportRequest(id, msg)
           } else if (msg.type === 'input') {
             input.push({ client: id, data: atob(msg.data) })
+            const receipt = (msg as { input?: { stream: string; seq: number } }).input
+            if (receipt) {
+              queueMicrotask(() =>
+                socket.deliver({
+                  type: 'terminalInputResult',
+                  sessionId: SESSION,
+                  input: receipt,
+                  outcome: 'accepted',
+                } as ServerMessage),
+              )
+            }
           }
         })
         return socket

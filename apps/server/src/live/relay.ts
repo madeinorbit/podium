@@ -2366,7 +2366,16 @@ export class SessionRegistry {
       resident: (sessionId) => sessionsSvc.sessions.has(sessionId),
       residentIds: () => sessionsSvc.sessions.keys(),
       reactions: {
-        drop: (session) => sessionsSvc.repository.evictResident(session),
+        // A row parked by a write from any process: the resident copy goes, then its parking
+        // facts (and its parent's, whose child stopped running) are worked out again; the facts
+        // read the resident copies, so they must be dropped after the copy is gone.
+        drop: async (session) => {
+          const parent = parkingFactsView(session).parentSessionId
+          sessionsSvc.repository.evictResident(session)
+          await this.parkingFacts.refresh(
+            parent ? [session.sessionId, parent] : [session.sessionId],
+          )
+        },
         // A delete written by rows only, in any process (POD-8066): this process's resident
         // copy goes, then its parking facts (and its parent's, whose child stopped running) are
         // worked out again; the facts read the resident copies.

@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { grokSessionPaths } from './instrumentation.js'
 import { locateGrokTranscript, locateGrokSessionPaths } from './state-locate.js'
@@ -144,6 +144,7 @@ describe('locateGrokSessionPaths', () => {
     const newer = await seedSession(home, '/b', 'sess-4')
     const past = new Date(Date.now() - 60_000)
     await utimes(older, past, past)
+    await utimes(join(dirname(older), 'summary.json'), past, past)
     expect(
       await locateGrokTranscript({ cwd: '/c', sessionId: 'sess-4', homeDir: home }),
     ).toBe(newer)

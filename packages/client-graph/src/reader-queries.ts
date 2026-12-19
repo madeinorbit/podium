@@ -20,7 +20,7 @@ import {
   type ReaderQuestion,
 } from './shared/reader-questions'
 import type { ModelSchema } from './shared/schema'
-import type { SessionActivityQuestion } from './shared/session-activity'
+import { sessionActivityAtOf, type SessionActivityQuestion } from './shared/session-activity'
 import type { SessionQuestionFacts, SessionQuestions } from './shared/session-questions'
 import { directSessionReferenceKey, referenceKey } from './shared/session-reference'
 import type { RowSourceEvent } from './shared/source'
@@ -278,8 +278,15 @@ export class ReaderQueries {
     row: Readonly<Record<string, unknown>> | undefined,
   ): Readonly<Record<string, unknown>> | undefined {
     if (!row) return row
-    // untracked-read: reader-activity-filing
-    const activityAt = untracked(() => this.pool.sessionObject(id).activityAt)
+    const live = this.pool.live
+    if (!live) return row
+    let reading = live.sessionActivityFeed.get(id)
+    if (!reading?.known) {
+      const topic = live.readingsOf('session.activity').get(id)
+      if (topic?.known) reading = topic
+    }
+    const lastActiveAt = typeof row.lastActiveAt === 'string' ? row.lastActiveAt : null
+    const activityAt = sessionActivityAtOf(lastActiveAt, reading)
     return activityAt && activityAt !== row.lastActiveAt
       ? { ...row, lastActiveAt: activityAt }
       : row

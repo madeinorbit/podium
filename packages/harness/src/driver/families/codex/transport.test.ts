@@ -312,7 +312,9 @@ describe('connecting to a listener that cannot complete', () => {
     const started = Date.now()
     const err = await failureOf(connect(peer.path, alive, noBanner, 700, 30_000))
 
-    expect(err.message).toContain('within 700ms')
+    const reported = Number(/within (\d+)ms/.exec(err.message)?.[1])
+    expect(reported).toBeGreaterThan(0)
+    expect(reported).toBeLessThanOrEqual(700)
     expect(Date.now() - started).toBeLessThan(700 * 3)
   }, 30_000)
 

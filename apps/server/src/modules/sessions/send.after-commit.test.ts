@@ -112,15 +112,15 @@ async function planeSend(
 }
 
 describe('chat send delivers after the commit (POD-6349)', () => {
-  it('with no unit of work open, a send attempts delivery before it replies (unchanged)', async () => {
+  it('with no unit of work open, the mail entry admits the turn inline and hands it on once', async () => {
     const o = await makeOracle()
     const sessionId = await liveSession(o)
     const attempts = watchDeliveryAttempts(o)
 
     const reply = await planeSend(o, 'sendText', { sessionId, text: 'inline' })
 
-    expect(reply).toMatchObject({ ok: true })
-    expect(attempts).toHaveBeenCalledTimes(1)
+    expect(reply).toMatchObject({ ok: true, queued: true, disposition: 'queued' })
+    expect(attempts).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(handOns(o.daemon, sessionId)).toHaveLength(1))
   })
 

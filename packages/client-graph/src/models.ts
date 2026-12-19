@@ -61,6 +61,7 @@ import {
 } from '@podium/protocol/command-status'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import { featureEnabled } from './instance-preferences'
+import { sessionActivityAtOf, sessionActivityTimeMs } from './shared/session-activity'
 import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
@@ -1690,10 +1691,7 @@ export class SessionModel extends EntityModel {
    * below the record's time. Null when neither parses.
    */
   @lazy get activityTimeMs(): number | null {
-    const times = [this.lastActiveAt, lastValue(this.activityReading)?.activityAt]
-      .map((stamp) => Date.parse(stamp ?? ''))
-      .filter(Number.isFinite)
-    return times.length > 0 ? Math.max(...times) : null
+    return sessionActivityTimeMs(this.lastActiveAt, this.activityReading)
   }
   /**
    * {@link activityTimeMs} as ISO 8601 (POD-8048): what every list order, "most recent" pick and
@@ -1703,10 +1701,7 @@ export class SessionModel extends EntityModel {
    * time alone (`lastActiveAt`, {@link activityMs}) stays what unread, markRead and retention read.
    */
   @lazy get activityAt(): string {
-    const ms = this.activityTimeMs
-    const record = this.lastActiveAt ?? ''
-    if (ms === null) return record
-    return Date.parse(record) === ms ? record : new Date(ms).toISOString()
+    return sessionActivityAtOf(this.lastActiveAt, this.activityReading)
   }
   /** Writing to its terminal now. Only a running session is asked: a stopped
    *  one is not busy. Busy only from a KNOWN activity reading (POD-8049: the

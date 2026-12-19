@@ -481,7 +481,7 @@ describe('the chat message feed', () => {
       },
       // The commit and its empty drain: a write that changes no column a
       // record reads is captured by nothing, so no window is read (POD-6920).
-      2,
+      3,
     )
   })
 

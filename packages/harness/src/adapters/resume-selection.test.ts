@@ -6,6 +6,7 @@ import { fixtureManifest } from './fixture/index.js'
 const manifests = [...Object.values(AGENT_MANIFESTS), fixtureManifest]
 const resumeFlags: Record<string, string> = {
   'claude-code': '--resume',
+  antigravity: '--conversation',
   codex: 'resume',
   cursor: '--resume',
   grok: '--resume',

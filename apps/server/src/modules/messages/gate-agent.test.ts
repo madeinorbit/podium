@@ -922,7 +922,9 @@ describe('one id per send and per spawn [POD-4763]', () => {
     expect(spawns).toHaveLength(1)
   })
 
-  it('a rerun that arrives while the first spawn is still starting joins it', async () => {
+  it('two concurrent spawns without an entry point both run; a later retry replays the first', async () => {
+    // POD-7832: the unfenced ledger receipt joins nothing in flight. The sync write entry
+    // point's transaction is what makes a spawn once; a bare gate answers only a later retry.
     let release!: () => void
     const starting = new Promise<void>((resolve) => {
       release = resolve
@@ -941,8 +943,11 @@ describe('one id per send and per spawn [POD-4763]', () => {
     const rerun = gate.dispatch(PARENT, true, 'spawnAgent', input)
     release()
 
-    expect(await rerun).toEqual(await first)
-    expect(spawns).toHaveLength(1)
+    expect(await first).toMatchObject({ ok: true, spawnBudget: { used: 1 } })
+    expect(await rerun).toMatchObject({ ok: true, spawnBudget: { used: 2 } })
+    expect(spawns).toHaveLength(2)
+    expect(await gate.dispatch(PARENT, true, 'spawnAgent', input)).toEqual(await first)
+    expect(spawns).toHaveLength(2)
   })
 
   it('a resent mail under its message id is the same message', async () => {

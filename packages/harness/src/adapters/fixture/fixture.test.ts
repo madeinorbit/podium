@@ -74,8 +74,8 @@ describe('fixture harness registration', () => {
     expect(manifestFor('fixture')).toBe(fixtureManifest)
     // The closed set is untouched: totality, HARNESS_KINDS and the matrix
     // never see the double.
-    expect(Object.keys(AGENT_MANIFESTS)).toHaveLength(6)
-    expect([...HARNESS_KINDS]).toHaveLength(6)
+    expect(Object.keys(AGENT_MANIFESTS)).toHaveLength(7)
+    expect([...HARNESS_KINDS]).toHaveLength(7)
   })
 
   it('declines with real reasons, never placeholders', () => {

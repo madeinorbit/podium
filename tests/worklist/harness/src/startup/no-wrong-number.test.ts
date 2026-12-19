@@ -16,6 +16,7 @@
  * The production pool on the whole feed is in `no-wrong-number.live.test.ts`.
  */
 
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -85,7 +86,7 @@ beforeAll(async () => {
 describe('the check itself', () => {
   it('asks a selected parent for its mission root progress, with zero for an invisible root', () => {
     const stamp = '2026-10-01T12:00:00Z'
-    const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+    const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }))
     const rows = [
       ['root', null, 'in_progress', false],
       ['branch', 'root', 'in_progress', false],
@@ -242,8 +243,12 @@ describe(`startup states against the full bootstrap (${cell})`, () => {
       wrong: report.wrong.slice(0, 40),
     })
     expect(() => assertNoWrongNumber(report, 'partial store')).toThrow(/wrong numbers/)
-    for (const group of ['counts', 'search', 'board-archive', 'closed-children'] as const)
+    for (const group of ['counts', 'search', 'closed-children'] as const)
       expect(groups[group]?.wrong ?? 0, group).toBeGreaterThan(0)
+    // A loaderless partial pool does not vouch for a board column: it answers LOADING
+    // instead of a wrong number there.
+    expect(groups['board-archive']?.wrong ?? 0).toBe(0)
+    expect(groups['board-archive']?.loading ?? 0).toBeGreaterThan(0)
   }, 600_000)
 
   it('the policy set with markers gives no wrong number (POD-7088, POD-7089)', () => {

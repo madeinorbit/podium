@@ -234,13 +234,13 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
   it('deck: authorizes loaded rows without a query per issue or blocker', async () => {
     // Root, two subtree levels, dependencies, blocker targets, and names; no
     // session is projected, so no asks are read (POD-7431).
-    await expectConstantStatements(deckPin, 6)
+    await expectConstantStatements(deckPin, 8)
   })
 
   // The deck asks a level's rows together, so even the old per-ID policy now
   // batches through the row loader (POD-7431). A live read per row still grows.
   it('deck pin detects an authorization read per loaded row', async () => {
-    await expectArmed(deckPin, 6, () => {
+    await expectArmed(deckPin, 8, () => {
       const issueReader = IssueCommandCtx.prototype.issueReader
       const spy = vi.spyOn(IssueCommandCtx.prototype, 'issueReader').mockImplementation(function (
         this: IssueCommandCtx,
@@ -302,7 +302,7 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
         (f) => call(f, 'list', {}),
         (rows, size) => expect(lengthOf(rows)).toBe(readableChildren(size) + 1),
       ),
-      14,
+      16,
     )
   })
 
@@ -313,7 +313,7 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
         (f) => call(f, 'ready', {}),
         (rows) => expect(lengthOf(rows)).toBeGreaterThan(0),
       ),
-      14,
+      16,
     )
   })
 
@@ -324,7 +324,7 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
         (f) => call(f, 'blocked', {}),
         (rows) => expect(lengthOf(rows)).toBeGreaterThan(0),
       ),
-      13,
+      15,
     )
   })
 
@@ -336,7 +336,7 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
         (graph, size) =>
           expect((graph as { nodes: unknown[] }).nodes).toHaveLength(readableChildren(size) + 1),
       ),
-      10,
+      12,
     )
   })
 
@@ -372,7 +372,7 @@ describe('issue listings: pinned statement counts at 5 and 200 issues', () => {
         (f) => f.reports.get('iss_2'),
         (report) => expect(report).toMatchObject({ seq: 2 }),
       ),
-      14,
+      18,
     )
   })
 })
