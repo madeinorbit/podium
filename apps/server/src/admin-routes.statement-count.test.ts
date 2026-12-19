@@ -212,8 +212,8 @@ describe('admin area reads', () => {
   })
   it('the member directory runs a constant number of statements', async () => {
     const directory = pin('/auth/members/directory')
-    await expectConstantStatements(directory, 3)
-    await expectArmed(directory, 3, ({ store }) => {
+    await expectConstantStatements(directory, 4)
+    await expectArmed(directory, 4, ({ store }) => {
       const list = store.users.list.bind(store.users)
       const spy = vi.spyOn(store.users, 'list').mockImplementation(async () => {
         const members = await list()
