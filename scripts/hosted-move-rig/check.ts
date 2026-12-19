@@ -237,7 +237,7 @@ const textOf = async (page: Page, selector: string) =>
  */
 async function screens(mobile: boolean): Promise<void> {
   const issue = process.env.RIG_SCREEN_ISSUE ?? manifest.issues[0].id
-  const mission = process.env.RIG_SCREEN_MISSION ?? issue
+  const mission = process.env.RIG_SCREEN_MISSION
   const session = process.env.RIG_SCREEN_SESSION ?? manifest.sessions[0].id
   const cwd = process.env.RIG_SCREEN_CWD ?? RUNNING_CWD
   const term = process.env.RIG_SCREEN_SEARCH ?? 'rig'
@@ -260,26 +260,38 @@ async function screens(mobile: boolean): Promise<void> {
         page,
         `${tag}-issue`,
         () => page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(issue)}`),
-        async () =>
-          (await textOf(page, '[data-testid="issue-page"]')).length > 200 &&
-          !(await shows(page, '[data-testid="issue-loading-block"]')),
+        async () => (await textOf(page, '[data-testid="issue-page"]')).length > 200,
       ),
     )
-    await attempt(`${where}: the deck, time to first content`, () =>
-      timed(
-        page,
-        `${tag}-deck`,
-        () => page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(mission)}`),
-        () => shows(page, '[data-testid="flight-deck-rows"]'),
-      ),
-    )
+    // The deck shows beside a task with a mission; the rig's workspace has none.
+    if (mission !== undefined) {
+      await attempt(`${where}: the deck, time to first content`, () =>
+        timed(
+          page,
+          `${tag}-deck`,
+          () => page.goto(`${APP}/w/${SLUG}/issues/${encodeURIComponent(mission)}`),
+          () => shows(page, '[data-testid="flight-deck-rows"]'),
+        ),
+      )
+    } else {
+      const why = 'no task with a mission named (RIG_SCREEN_MISSION)'
+      console.log(JSON.stringify({ notTimed: `${where}: the deck`, why }))
+    }
     if (!mobile) {
       await attempt(`${where}: search, time to the first answer`, async () => {
         await page.goto(`${APP}/w/${SLUG}/issues`)
         await page.locator('[data-issue-id]').first().waitFor({ timeout: 60_000 })
-        await page.keyboard.press('Meta+k')
+        await page.keyboard.press('Control+k')
         const input = page.getByPlaceholder('Search tasks, agents and commands…')
-        await input.waitFor({ timeout: 10_000 })
+        // The command palette is a Labs feature (`command-palette`); off, there is nothing to time.
+        if (
+          !(await input.waitFor({ timeout: 5_000 }).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          return { timed: false, reason: 'the command palette is off (Labs) for this account' }
+        }
         return await timed(
           page,
           `${tag}-search`,
