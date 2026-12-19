@@ -12,6 +12,9 @@
  *               chat: time to first content of each, on web (1600×1000) and phone web (iPhone 13)
  *     session   a new session on a moved machine starts and gets a prompt through
  *     worklist  the owner's Work list shows their own open tasks and keeps them for 30 s
+ *     join      the runbook's "A machine that was offline" step 1: Settings → Machines → Add
+ *               machine → Create command; the token after `--join` goes to RIG_OUT/join.token
+ *               (owner-only), and only its length is printed
  *     isolation another account (RIG_OTHER_EMAIL, RIG_OTHER_PASSWORD, RIG_OTHER_ORG) makes a
  *               workspace of its own on the same hosted side and sees nothing of the moved one
  *     old       the old address: /health answers 410 "workspace-moved" with the new address, and a
@@ -391,6 +394,28 @@ async function ownerWorkList(): Promise<void> {
   }
 }
 
+/** The runbook's join command for a machine that missed the move (see the header). */
+async function joinCommand(): Promise<void> {
+  const { context, close } = await browserContext()
+  try {
+    const page = await context.newPage()
+    await accountSignIn(page, ownerEmail, ownerPassword)
+    await attempt('web: Add machine gives a join command', async () => {
+      await page.goto(`${APP}/w/${SLUG}/settings/machines`)
+      await page.getByRole('button', { name: 'Add machine' }).click({ timeout: 60_000 })
+      await page.getByRole('button', { name: /Create command/i }).click({ timeout: 30_000 })
+      const token = await until('the join command', 30_000, async () => {
+        const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
+        return /--join\s+(\S+)/.exec(text)?.[1]
+      })
+      writeFileSync(join(OUT, 'join.token'), token, { mode: 0o600 })
+      return { tokenChars: token.length }
+    })
+  } finally {
+    await close()
+  }
+}
+
 /** The brief's "a new session on one answers": a session started after the move, on the machine
  *  of the first live session, gets a prompt through to its agent. */
 async function newSessionAnswers(api: Loose, cookie: string, workspaceId: string): Promise<void> {
@@ -482,6 +507,13 @@ if (step === 'owner') {
         : undefined
     })
     return machines.map((m) => ({ id: m.id, name: m.name, online: m.online }))
+  })
+  // Minted with the workspace's moved keys (POD-9144/9145): never shown, only its length.
+  await attempt('a pairing code mints', async () => {
+    const answer: Loose = await api.machines.pairingCode.mutate({})
+    if (typeof answer?.code !== 'string' || answer.code.length < 8)
+      throw new Error(`machines.pairingCode answered without a code (${Object.keys(answer ?? {})})`)
+    return { codeChars: answer.code.length }
   })
   // The agent processes themselves (the same ones, started before the move) are read on the
   // machines' host: `rig.sh agents`.
@@ -665,6 +697,8 @@ if (step === 'owner') {
 } else if (step === 'screens') {
   await screens(false)
   await screens(true)
+} else if (step === 'join') {
+  await joinCommand()
 } else if (step === 'worklist') {
   await ownerWorkList()
 } else if (step === 'session') {
@@ -894,7 +928,7 @@ if (step === 'owner') {
     await close()
   }
 } else {
-  console.error('usage: check.ts owner|screens|worklist|session|keys|members|isolation|old')
+  console.error('usage: check.ts owner|screens|worklist|join|session|keys|members|isolation|old')
   process.exit(2)
 }
 writeFileSync(join(OUT, `${step}.json`), JSON.stringify(results, null, 2))
