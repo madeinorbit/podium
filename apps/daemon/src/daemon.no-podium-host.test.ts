@@ -13,6 +13,7 @@ import {
   fakeReportServerState,
   type ReceivedFrame,
 } from './fixtures/report-server'
+import { serveFakeLiveWhere } from './fixtures/fake-live-where'
 import { DiscoveryWorkerClient, type WorkerLike } from './worker-client'
 
 /**
@@ -39,6 +40,7 @@ describe('daemon boot with no durable backend', () => {
     const reports = fakeReportServerState()
     const wss = new WebSocketServer({ port: 0 })
     await new Promise<void>((r) => wss.once('listening', () => r()))
+    serveFakeLiveWhere(wss)
     wss.on('connection', (ws: WS) => {
       let authed = false
       ws.on('message', (raw) => {

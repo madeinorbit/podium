@@ -239,7 +239,7 @@ describe('mountSession over the bridge', () => {
       const picture = new TextEncoder().encode('\x1bcpicture')
       bridge.push.frame(encodeFrameBytes(picture))
       expect(clear).not.toHaveBeenCalled()
-      expect(write).toHaveBeenCalledWith(picture)
+      expect(write).toHaveBeenCalledWith(picture, expect.any(Function))
       bridge.push.reset()
       expect(clear).toHaveBeenCalledTimes(1)
     } finally {

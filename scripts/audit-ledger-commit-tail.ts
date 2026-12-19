@@ -187,6 +187,14 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   ],
 
   [
+    'apps/server/src/modules/chat-history/service.ts',
+    {
+      sites: 1,
+      disposition:
+        'The history result handler commits the session\'s stored chat-history state and returns whether the row changed; no process projection is installed on return.',
+    },
+  ],
+  [
     'apps/server/src/modules/messages/writer.ts',
     {
       sites: 1,

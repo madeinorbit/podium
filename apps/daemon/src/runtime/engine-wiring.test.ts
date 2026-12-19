@@ -333,6 +333,12 @@ describe('the driver bind fact', () => {
           portForwarders += 1
           continue
         }
+        // The held-session recovery restates the typed bind facts it stored,
+        // driver included; it forwards them rather than building a new bind.
+        if (line.includes('sendBind(ctx, {') && line.includes('...facts')) {
+          portForwarders += 1
+          continue
+        }
         bindSites += 1
         // The frame body, from the builder call to its closing `}),`. Taken by
         // brace rather than by a line count: the opencode family's bind carries

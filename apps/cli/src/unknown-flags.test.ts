@@ -179,6 +179,7 @@ const EVERY_SUBCOMMAND: ReadonlyArray<readonly [string, () => Promise<string>]> 
     },
   ],
   ['set-server', async () => JSON.stringify(plan(['set-server', 'wss://h', BOGUS]))],
+  ['move-recover', async () => JSON.stringify(plan(['move-recover', BOGUS]))],
   ['join-config', async () => JSON.stringify(plan(['join-config', 'TOKEN', BOGUS]))],
   [
     'server-transfer-promote',

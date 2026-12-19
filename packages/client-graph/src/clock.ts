@@ -45,7 +45,6 @@ export const UNTRACKED_READS: Readonly<Record<string, string>> = {
   'reader-identity-seed': 'Seed identity membership after watch registers invalidation; avoid tracking every history table entry.',
   'reader-resident-maintenance': 'Copy addressed resident facts during publication; maintained question atoms report changes.',
   'reader-activity-refile': 'Re-file one resident session when its activity feed entry changes; the feed observer is the subscription.',
-  'reader-activity-filing': 'File a resident row with its model\'s activity time during maintenance; the feed observer re-files it.',
   'reader-startup-activity': 'Compare incoming session activity with its model during initial publication; activity observers maintain later changes.',
   'reader-repo-identity': 'Refresh a changed repository identity during publication; identity question atoms notify readers.',
   'query-membership-seed': 'Seed declared query membership; table and feed subscriptions maintain the result atom.',
