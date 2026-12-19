@@ -188,6 +188,32 @@ const RUNNING_CWD = '/work'
 const ownerEmail = need('RIG_OWNER_EMAIL')
 const ownerPassword = need('RIG_OWNER_PASSWORD')
 
+/** The brief's "a new session on one answers": a session started after the move, on the machine
+ *  of the first live session, gets a prompt through to its agent. */
+async function newSessionAnswers(api: Loose): Promise<void> {
+  await attempt('a new session on a machine answers', async () => {
+    const machine = manifest.sessions[0]
+    const created = await api.sessions.create.mutate({
+      agentKind: 'claude-code',
+      cwd: '/work',
+      title: `rig after-move session ${Date.now()}`,
+      machineId: machine.machineId,
+    })
+    if (!created.sessionId) throw new Error(`sessions.create answered ${JSON.stringify(created)}`)
+    const session = { id: created.sessionId as string, machine: machine.machine }
+    await until('the new session to be live', 90_000, async () => {
+      const status = await api.sessions.status.query({ ref: session.id })
+      return status?.status === 'live' ? true : undefined
+    })
+    const text = `after the move: a prompt to a new session at ${new Date().toISOString()}`
+    await api.sessions.sendText.mutate({ sessionId: session.id, text })
+    await until('the new agent to get the prompt', 120_000, async () =>
+      prompts(session).includes(text) ? true : undefined,
+    )
+    return { sessionId: session.id, machine: session.machine, delivered: text }
+  })
+}
+
 if (step === 'owner') {
   const cookie = await signIn(ownerEmail, ownerPassword)
   const workspaceId = await workspaceIdFor(cookie)
@@ -231,29 +257,7 @@ if (step === 'owner') {
       last3: all.slice(-3),
     }
   })
-  // The brief's "a new session on one answers": a session started after the move, on the
-  // machine of the first live session, gets a prompt through to its agent.
-  await attempt('a new session on a machine answers', async () => {
-    const machine = manifest.sessions[0]
-    const created = await api.sessions.create.mutate({
-      agentKind: 'claude-code',
-      cwd: '/work',
-      title: `rig after-move session ${Date.now()}`,
-      machineId: machine.machineId,
-    })
-    if (!created.sessionId) throw new Error(`sessions.create answered ${JSON.stringify(created)}`)
-    const session = { id: created.sessionId as string, machine: machine.machine }
-    await until('the new session to be live', 90_000, async () => {
-      const status = await api.sessions.status.query({ ref: session.id })
-      return status?.status === 'live' ? true : undefined
-    })
-    const text = `after the move: a prompt to a new session at ${new Date().toISOString()}`
-    await api.sessions.sendText.mutate({ sessionId: session.id, text })
-    await until('the new agent to get the prompt', 120_000, async () =>
-      prompts(session).includes(text) ? true : undefined,
-    )
-    return { sessionId: session.id, machine: session.machine, delivered: text }
-  })
+  await newSessionAnswers(api)
   await attempt('a mail works', async () => {
     const session = manifest.sessions[1]
     const body = `after the move: a mail to ${session.title}`
@@ -405,6 +409,9 @@ if (step === 'owner') {
   } finally {
     await phone.close()
   }
+} else if (step === 'session') {
+  const cookie = await signIn(ownerEmail, ownerPassword)
+  await newSessionAnswers(rpc(cookie, await workspaceIdFor(cookie)))
 } else if (step === 'members') {
   const password = need('RIG_MEMBER_PASSWORD')
   for (const member of manifest.members) {
@@ -628,7 +635,7 @@ if (step === 'owner') {
     await close()
   }
 } else {
-  console.error('usage: check.ts owner|keys|members|isolation|old')
+  console.error('usage: check.ts owner|session|keys|members|isolation|old')
   process.exit(2)
 }
 writeFileSync(join(OUT, `${step}.json`), JSON.stringify(results, null, 2))
