@@ -20,6 +20,7 @@ import { validatePublicUrl } from '@podium/runtime/setup'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { HostMachine } from '../../host-machine'
 import { afterCommit } from '../../store/executor/executor'
+import { removeMovePackage } from './cleanup'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import { isActiveTransfer, TransferJournal } from './journal'
 import { TransferLock } from './lock'
@@ -389,6 +390,18 @@ export class ServerTransferService {
     return this.recovery
   }
 
+  private async cleanAbortedPackage(
+    record: TransferRecord,
+    cleanup: NonNullable<ServerTransferOutcome['cleanup']>,
+  ): Promise<NonNullable<ServerTransferOutcome['cleanup']>> {
+    try {
+      await removeMovePackage(record, this.deps.stateRoot)
+      return cleanup
+    } catch (error) {
+      return { result: 'pending', detail: classified(error).message }
+    }
+  }
+
   private async recoverJournal(): Promise<{
     outcome: 'resolved-committed' | 'resolved-aborted' | 'still-uncertain'
   }> {
@@ -402,7 +415,9 @@ export class ServerTransferService {
       await this.resumeEndpointHandoff(entry.record)
       try {
         await this.targetOf(entry.record).abort(entry.record, 'operator-recovery')
-        this.journal.recordAbortCleanup({ result: 'cleaned' })
+        this.journal.recordAbortCleanup(
+          await this.cleanAbortedPackage(entry.record, { result: 'cleaned' }),
+        )
       } catch (error) {
         this.journal.recordAbortCleanup({ result: 'pending', detail: classified(error).message })
       }
@@ -435,7 +450,7 @@ export class ServerTransferService {
       await this.deps.releaseFence()
       this.journal.abort(
         { code: 'boot-recovery', message: 'the fenced move was safely aborted before promotion' },
-        { result: 'cleaned' },
+        await this.cleanAbortedPackage(entry.record, { result: 'cleaned' }),
       )
       this.deps.afterRecoveredAbort?.()
       return { outcome: 'resolved-aborted' }
@@ -758,6 +773,7 @@ export class ServerTransferService {
         } catch (cancelError) {
           cleanup = { result: 'pending', detail: classified(cancelError).message }
         }
+        cleanup = await this.cleanAbortedPackage(record, cleanup)
         if (refusedPromotion) this.journal.abortRefusedPromotion(detail, cleanup)
         else this.journal.abort(detail, cleanup)
         return this.outcome(record, false, 'aborted', detail, cleanup)
@@ -1064,6 +1080,7 @@ export class ServerTransferService {
           code: TRANSFER_FAILURE_CODES.TARGET_REJECTED,
           message: 'the target holds nothing of the move; this server serves again',
         }
+        cleanup = await this.cleanAbortedPackage(record, cleanup)
         this.journal.abortUncertainAbsent(error, cleanup)
         this.deps.afterRecoveredAbort?.()
         return this.outcome(record, false, 'aborted', error, cleanup)

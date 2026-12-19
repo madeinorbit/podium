@@ -28,6 +28,8 @@ import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionStore } from '../../store'
+import { transferStoreOf } from '../../transfer-store-control'
+import type { PersistedOperation } from '../operations/store'
 import { exportWorkspace } from '../workspace-package/exporter'
 import {
   buildSchemaLevel,
@@ -719,26 +721,52 @@ describe('server move to Podium Cloud', () => {
 
   it('aborts on a part a front refuses for its size, once, and discards the claims after the fence (POD-9044)', async () => {
     const r = await rig({ frontLimit: PART / 2 })
-    // The relocation claims are rows: a discard under the fence is refused, as the database does.
-    const order: string[] = []
-    r.releaseFence.mockImplementation(async () => {
-      order.push('release')
-      await r.source.store.endTransferFence()
+    // The machine child writes the same file through a second connection. A normal write on
+    // that connection starts with BEGIN IMMEDIATE, which cannot lift its own query_only fence.
+    const path = join(root, 'source.db')
+    const owner = await SessionStore.open(path, { id: SOURCE }, { workspace: WS })
+    opened.push(owner)
+    const child = await SessionStore.open(path, { id: SOURCE }, {
+      workspace: WS,
+      secondWriter: true,
+      migrateAtBoot: false,
     })
-    r.fleet.handoff.cancelClientRelocations = async () => {
-      if (r.source.store.database.transferFenceActive) {
-        throw new Error('attempt to write a readonly database')
-      }
-      order.push('discard claims')
+    opened.push(child)
+    r.source.store = child
+    const store = transferStoreOf(child, owner)
+    const operation: PersistedOperation = {
+      id: 'refused-upload',
+      kind: 'server-move',
+      exclusionGroup: 'lifecycle',
+      state: 'running',
+      createdAt: 1000,
+      updatedAt: 1000,
+      steps: [],
     }
-    const outcome = await r.service().transfer(r.input, allow)
-    expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
+    await child.operations.insert(operation)
+    r.fence.mockImplementation(async () => {
+      await store.beginTransferFence()
+      await expect(child.operations.update(operation)).rejects.toThrow()
+    })
+    r.releaseFence.mockImplementation(() => store.endTransferFence())
+    r.fleet.handoff.cancelClientRelocations = vi.fn(async () => {
+      await child.operations.update(operation)
+    })
+    const outcome = await r.service().transfer(r.input, allow, { operationId: operation.id })
+    expect(outcome).toMatchObject({ ok: false, state: 'aborted', cleanup: { result: 'cleaned' } })
     expect(outcome.error?.message).toContain('HTTP 413')
     // A refusal is an answer: the part is not sent again.
     expect(r.cloud.calls.filter((call) => call === 'PUT /parts/0')).toHaveLength(1)
-    expect(order).toEqual(['release', 'discard claims'])
+    expect(r.fleet.handoff.cancelClientRelocations).toHaveBeenCalledOnce()
+    await child.operations.update({ ...operation, state: 'failed', finishedAt: 2000 })
+    await child.operations.sweepRetention(operation.kind)
+    expect((await owner.operations.get(operation.id))?.state).toBe('failed')
     const entry = new TransferJournal(join(root, '.server-transfer')).read()
-    expect(entry?.state).toBe('aborted')
+    expect(entry).toMatchObject({ state: 'aborted', cleanup: { result: 'cleaned' } })
+    const spool = join(root, '.server-transfer', 'snapshots', operation.id, 'package')
+    expect(entry?.record.packageDir).toBe(spool)
+    await expect(readdir(spool)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(owner.database.transferFenceActive).toBe(false)
     expect(r.source.store.database.transferFenceActive).toBe(false)
     expect(r.demoteSource).not.toHaveBeenCalled()
   })

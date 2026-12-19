@@ -303,6 +303,8 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           run.record().operationId,
           'package',
         )
+        // Journal the spool before the first part, including a partial export on failure.
+        run.update({ packageDir: dir })
         const exported = await deps.exportPackage(new DirectoryPackage(dir))
         const bytes = exported.manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
         const rows = exported.manifest.tables.reduce((sum, table) => sum + table.rows, 0)

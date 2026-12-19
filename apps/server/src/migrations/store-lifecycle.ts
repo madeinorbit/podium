@@ -322,8 +322,8 @@ export async function openSqliteStoreLifecycle(
     async checkpointForTransfer() {
       await store.exclusive(async (session) => await checkpointStore(session))
     },
-    async setTransferFence(session, held) {
-      await setStoreTransferFence(session, held)
+    async setTransferFence(_session, held) {
+      setStoreTransferFence(db, held)
     },
     async retireImportedIdentityStorage() {
       await store.exclusive(async () => retireImportedIdentityStorage(db))
@@ -432,7 +432,7 @@ export function secondWriterGuard(database: SqlDatabase): {
  * server migrated the file, ran the imports and installed the change capture, which are
  * triggers in the file and so capture this connection's writes too. It checks that, and
  * refuses otherwise. It keeps no planner statistics and takes no snapshot, checkpoint,
- * fence or backup: those are the booting store's, which owns the file's lifecycle.
+ * or backup: those are the booting store's, which owns the file's lifecycle.
  */
 export async function openSqliteSecondWriterLifecycle(
   path: string,
@@ -502,7 +502,9 @@ export async function openSqliteSecondWriterLifecycle(
     checkpointForTransfer: notHere('the transfer'),
     // A server move fences every writer of the file: the owner's connection on the owner's
     // word, this one here (transfer-store-control.ts, POD-9044).
-    setTransferFence: setStoreTransferFence,
+    async setTransferFence(_session, held) {
+      setStoreTransferFence(database, held)
+    },
     // The file is at this build's newest migration (checked at open), so the retirement,
     // which is the migrations, has run: nothing is left to apply, as on Postgres.
     async retireImportedIdentityStorage() {},
@@ -847,11 +849,8 @@ export async function withFileTempStore<T>(
   }
 }
 
-export async function setStoreTransferFence(session: DriverSession, held: boolean): Promise<void> {
-  await session.execute({
-    sql: held ? 'PRAGMA query_only = ON' : 'PRAGMA query_only = OFF',
-    params: [],
-    method: 'run',
-    intent: 'write',
-  })
+// The caller holds the exclusive lane. This changes only the connection. A second writer
+// wraps session writes in BEGIN IMMEDIATE, which query_only itself would refuse on release.
+function setStoreTransferFence(database: SqlDatabase, held: boolean): void {
+  database.exec(held ? 'PRAGMA query_only = ON' : 'PRAGMA query_only = OFF')
 }
