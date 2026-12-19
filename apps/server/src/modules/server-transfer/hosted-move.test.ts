@@ -720,7 +720,7 @@ describe('server move to Podium Cloud', () => {
   })
 
   for (const route of ['/begin', '/finish']) {
-    it(`replays the same ${route} after a reset and a lost gateway reply`, async () => {
+    it(`replays the same ${route} after a reset, a lost gateway reply and a failed step`, async () => {
       const r = await rig()
       const forward = r.cloud.fetch
       const bodies: string[] = []
@@ -732,25 +732,38 @@ describe('server move to Podium Cloud', () => {
         if (bodies.length === 2) {
           return Response.json({ error: 'bad_gateway' }, { status: 502 })
         }
+        if (bodies.length === 3) {
+          return Response.json(
+            { error: 'internal', message: 'The import step failed here. Try it again.' },
+            { status: 500 },
+          )
+        }
         return response
       })
 
       const outcome = await r.service().transfer(r.input, allow)
       expect(outcome).toMatchObject({ ok: true, state: 'committed' })
-      expect(bodies).toHaveLength(3)
+      expect(bodies).toHaveLength(4)
       expect(new Set(bodies).size).toBe(1)
       expectMoved(r)
     })
   }
 
-  it('keeps polling status through gateway failures and a reset during import', async () => {
+  it('keeps polling status through gateway failures, a reset and a failed step during import', async () => {
     const r = await rig()
     const forward = r.cloud.fetch
-    const failures = [502, 503, 504, 0, 502, 503]
+    // 500: the import route's own answer while its database restarts (POD-9045 run B3).
+    const failures = [502, 503, 504, 0, 500, 502, 500, 503]
     vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
       if (url.endsWith('/status') && r.cloud.state === 'importing') {
         const status = failures.shift()
         if (status === 0) throw new TypeError('connection reset')
+        if (status === 500) {
+          return Response.json(
+            { error: 'internal', message: 'The import step failed here. Try it again.' },
+            { status },
+          )
+        }
         if (status) return Response.json({ error: 'gateway', message: 'Unavailable' }, { status })
       }
       return forward(url, init)
@@ -827,11 +840,15 @@ describe('server move to Podium Cloud', () => {
     const path = join(root, 'source.db')
     const owner = await SessionStore.open(path, { id: SOURCE }, { workspace: WS })
     opened.push(owner)
-    const child = await SessionStore.open(path, { id: SOURCE }, {
-      workspace: WS,
-      secondWriter: true,
-      migrateAtBoot: false,
-    })
+    const child = await SessionStore.open(
+      path,
+      { id: SOURCE },
+      {
+        workspace: WS,
+        secondWriter: true,
+        migrateAtBoot: false,
+      },
+    )
     opened.push(child)
     r.source.store = child
     const store = transferStoreOf(child, owner)

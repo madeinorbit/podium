@@ -136,10 +136,15 @@ export function hostedImportClient(
       // Gateway JSON can also have error and message. The import service's only
       // own 503 is the plan lookup refusal from begin.
       const limitsUnavailable = refused.success && refused.data.error === 'limits-unavailable'
+      // The import routes' own 500 `internal` is a step that failed there and asks to be tried
+      // again (its database restarting, say): every one of these four steps replays.
+      const stepFailedThere =
+        response.status === 500 && refused.success && refused.data.error === 'internal'
       if (
         ['begin', 'part', 'finish', 'status'].includes(route) &&
         (response.status === 502 ||
           response.status === 504 ||
+          stepFailedThere ||
           (response.status === 503 && !limitsUnavailable))
       ) {
         throw unreachable(route, `HTTP ${response.status}`)
