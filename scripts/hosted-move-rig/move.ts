@@ -193,8 +193,40 @@ try {
     if (at.origin !== new URL(SOURCE).origin && at.protocol !== 'about:') {
       const onApp =
         at.origin === new URL(APP).origin && !at.pathname.includes('server-transfer-claim')
-      outcome = onApp ? 'moved, open tab on the app' : 'moved, open tab left for another address'
-      event('open tab moved', { origin: at.origin, path: at.pathname, onApp })
+      // Arriving is not enough: the person must be able to go on there, at the sign-in or in
+      // the workspace, not on an error page.
+      let usable = false
+      let headings: string[] = []
+      if (onApp) {
+        const signIn = await page
+          .getByRole('heading', { name: /sign in|your workspaces/i })
+          .or(page.locator('input[name="email"], input[name="password"]'))
+          .first()
+          .waitFor({ timeout: 30_000 })
+          .then(
+            () => true,
+            () => false,
+          )
+        headings = await page
+          .getByRole('heading')
+          .allTextContents()
+          .catch(() => [])
+        const refused = headings.some((h) => /would not|refused|went wrong/i.test(h))
+        usable = !refused && (signIn || new URL(page.url()).pathname.startsWith('/w/'))
+      }
+      outcome = usable
+        ? 'moved, open tab on the app'
+        : onApp
+          ? 'moved, open tab on the app shows no way on'
+          : 'moved, open tab left for another address'
+      event('open tab moved', {
+        origin: at.origin,
+        path: at.pathname,
+        onApp,
+        usable,
+        headings: headings.slice(0, 3),
+      })
+      await screenshot(page, 'open-tab-landed')
       break
     }
     // The old address answers 410 once the move committed. The open tab should then show the
