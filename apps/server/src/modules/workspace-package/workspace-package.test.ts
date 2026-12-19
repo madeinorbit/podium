@@ -18,6 +18,11 @@
  *     background worker's jobs the import scheduled.
  *   - KILLED IMPORTS: ten kills at random parts that resume to equal digests, ten that abort to
  *     no row of the workspace in any table and no file.
+ *   - ANOTHER ID (POD-9145): a self-hosted source imported as a hosted id, its agent credential,
+ *     fingerprint key, session tool token key and upload key re-sealed: on the target a pairing
+ *     code mints, the credential opens, a new session's tool token works; none opens under the
+ *     source's id. Every sealed column the generator fills is re-sealed and checked opened; a
+ *     value that opens under neither id is refused, naming its table and never the value.
  *   - REFUSALS: wrong schema level, bad part digest, missing part, an existing workspace: each
  *     refused with its reason, nothing written.
  */
@@ -34,16 +39,19 @@ import {
   asThreadId,
   asUserId,
   asWorkspaceId,
+  type CredentialTypeId,
   parseConcertmasterEntryRowId,
   parseMessageRecordRowId,
   type WorkspaceId,
 } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
+import { openWithDataKey, parseEnvelope, serverSecretBinding } from '@podium/runtime/vault-envelope'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { type MessageRow, SessionStore } from '../../store'
+import { newCredentialId } from '../../store/credentials'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
 import type { WorkspaceQueries } from '../../store/executor/sync-drizzle'
 import { PACKAGE_PAGE, tablePlan, WorkspacePackageStatements } from '../../store/workspace-package'
@@ -59,15 +67,18 @@ import { seedMessage } from '../../test-support/seed-message'
 import { storeSql } from '../../test-support/store-sql'
 import { countRows, fillEveryTable, syntheticRows } from '../../test-support/workspace-package-fill'
 import * as events from '../../test-support/workspace-seeds/events'
+import { insertCredentialWithSecret, withSecret } from '../credentials/vault'
 import { jobKinds } from '../jobs/kinds'
 import { loadServerJobKinds } from '../jobs/server-kinds'
 import { mailHarness } from '../messages/characterization-support'
 import { ReactionPayload } from '../reactions/define'
+import { SessionToolTokens } from '../sessions/session-tool-tokens'
 import { DirectoryPackage } from './directory'
 import { exportWorkspace } from './exporter'
-import { type PackageManifest, WorkspacePackageRefusal } from './format'
+import { encodeRow, type PackageManifest, WorkspacePackageRefusal } from './format'
 import { abortImport, INSERT_BATCH, importPackage, readManifest } from './importer'
 import { MemoryPackage } from './package-io'
+import { SEALED_COLUMNS, storedSealedDigest } from './sealed'
 import { AUTOINC_REFERENCES, AUTOINC_TABLES, RESET_COLUMNS } from './tables'
 
 const engine = testStoreEngine()
@@ -642,6 +653,189 @@ describe('workspace package on real rows', () => {
     expect(fired).toMatchObject([
       { automationId: events.auto(1), nextRunAt: '2026-01-01T00:00:00.000Z' },
     ])
+  })
+})
+
+describe('a move to another workspace id re-seals every sealed value (POD-9145)', () => {
+  it('opens the credential, the pairing key, the tool token and upload keys on the target', async () => {
+    // A self-hosted source (`local`), imported as a hosted id, as the move to the hosted service.
+    const source = await openStore(engine, SELF_HOSTED_WORKSPACE_ID)
+    const admin = await source.users.earliestAdmin()
+    if (!admin) throw new Error('the self-hosted image seeds an administrator')
+    const credentialId = newCredentialId()
+    await insertCredentialWithSecret(
+      { credentials: source.credentials, vault: source.vault },
+      {
+        id: credentialId,
+        ownerUserId: asUserId(admin.id),
+        label: 'agent login',
+        type: 'anthropic.api-key' as CredentialTypeId,
+      },
+      'sk-ant-FAKE-moved-login',
+    )
+    const fingerprintKey = await source.secrets.fingerprintKey()
+    const uploadKey = await source.secrets.machineUploadTokenKey()
+    const [sourceCode] = await source.machinePairingCodes.prepareCodes(['PAIR-0001'])
+    const running = asSessionId('s-running')
+    const runningToken = await new SessionToolTokens(source).tokenFor(running)
+
+    const files = new MemoryBlobStorage()
+    const exported = await exportOf(source, SELF_HOSTED_WORKSPACE_ID, files)
+    const dataKey = source.vault.exportDataKey()
+    if (dataKey === null) throw new Error('the source has no vault key')
+
+    const ws = asWorkspaceId('ws_moved')
+    const target = await openStore(engine, 'ws_boot')
+    const result = await importPackage({
+      database: target.database,
+      reader: exported.pkg,
+      files: new MemoryBlobStorage().forWorkspace(ws),
+      vaultKey: dataKey,
+      workspaceId: ws,
+      accounts: () => null,
+    })
+    expect(result.finished).toBe(true)
+    expect(result.sealed.workspace_secrets).toBeGreaterThanOrEqual(3)
+    expect(result.sealed.credential_secrets).toBe(1)
+    const moved = await target.database.workspace(ws)
+
+    // A pairing code mints, its hash the source's: the fingerprint key opened and is the same.
+    expect((await moved.secrets.fingerprintKey()).equals(fingerprintKey)).toBe(true)
+    const [code] = await moved.machinePairingCodes.prepareCodes(['PAIR-0001'])
+    expect(code?.codeHash).toBe(sourceCode?.codeHash)
+    expect(
+      await moved.machinePairingCodes.issue('PAIR-0002', '{}', Date.now(), Date.now() + 60_000),
+    ).toBe(true)
+    // The agent credential opens.
+    const opened = await withSecret(
+      { credentials: moved.credentials, vault: moved.vault },
+      credentialId,
+      async (secret) => secret.toString('utf8'),
+    )
+    expect(opened).toBe('sk-ant-FAKE-moved-login')
+    // A running session's tool token is the same, and a new session's token works.
+    const tokens = new SessionToolTokens(moved)
+    expect(await tokens.tokenFor(running)).toBe(runningToken)
+    const fresh = asSessionId('s-new-on-target')
+    const freshToken = await tokens.tokenFor(fresh)
+    expect(await tokens.sessionOf(freshToken)).toBe(fresh)
+    expect(await tokens.sessionOf(runningToken)).toBe(running)
+    // The machine upload token key.
+    expect((await moved.secrets.machineUploadTokenKey()).equals(uploadKey)).toBe(true)
+
+    // None of them opens under the source's id any more.
+    const secrets = await storeSql(target, engine).all<{ key: string; value: string }>(
+      sql`SELECT key, value FROM workspace_secrets WHERE workspace_id = ${ws}`,
+    )
+    expect(secrets.length).toBeGreaterThanOrEqual(3)
+    for (const row of secrets) {
+      const sealed = parseEnvelope(row.value)
+      if (sealed === undefined) throw new Error(`${row.key} is not sealed`)
+      const bound = serverSecretBinding(row.key)
+      expect(() =>
+        openWithDataKey(dataKey, { ...bound, workspaceId: SELF_HOSTED_WORKSPACE_ID }, sealed),
+      ).toThrow()
+      openWithDataKey(dataKey, { ...bound, workspaceId: ws }, sealed).fill(0)
+    }
+    const [credential] = await storeSql(target, engine).all<{
+      ciphertext: string
+      nonce: string
+      key_id: string
+    }>(sql`SELECT ciphertext, nonce, key_id FROM credential_secrets WHERE workspace_id = ${ws}`)
+    if (credential === undefined) throw new Error('the credential secret did not move')
+    const sealedCredential = {
+      ciphertext: Buffer.from(credential.ciphertext, 'base64'),
+      nonce: Buffer.from(credential.nonce, 'base64'),
+      keyId: credential.key_id,
+    }
+    const binding = { credentialId, type: 'anthropic.api-key', version: 1 }
+    expect(() =>
+      openWithDataKey(
+        dataKey,
+        { ...binding, workspaceId: SELF_HOSTED_WORKSPACE_ID },
+        sealedCredential,
+      ),
+    ).toThrow()
+  })
+
+  it('re-seals every sealed column the generator fills, and checks each opened', async () => {
+    const from = asWorkspaceId('ws_src')
+    const source = await filledSource(engine, from)
+    const exported = await exportOf(source.store, from, source.files)
+    const dataKey = (await source.store.database.workspace(from)).vault.exportDataKey()
+    const ws = asWorkspaceId('ws_other_id')
+    const target = await openStore(engine, 'ws_boot')
+    const files = new MemoryBlobStorage()
+    const result = await importPackage({
+      database: target.database,
+      reader: exported.pkg,
+      files: files.forWorkspace(ws),
+      vaultKey: dataKey,
+      workspaceId: ws,
+    })
+    for (const table of Object.keys(SEALED_COLUMNS)) {
+      expect(result.sealed[table], table).toBeGreaterThan(0)
+    }
+    // Every other table equal; the sealed ones by count (their bytes are sealed anew).
+    const again = await exportOf(target, ws, files)
+    const unsealed = (m: PackageManifest) => ({
+      ...m,
+      tables: m.tables.map((t) => (t.name in SEALED_COLUMNS ? { ...t, digest: '' } : t)),
+    })
+    expectSameRows(unsealed(exported.manifest), unsealed(again.manifest))
+    // Each stored value opens under the target's id and under no other.
+    await target.database.readWorkspaceConsistently(ws, async (queries) => {
+      const statements = new WorkspacePackageStatements(queries.db)
+      const types = new Map<string, string>()
+      for (const row of await statements.page('credentials', undefined))
+        types.set(String(row.id), String(row.type))
+      for (const table of Object.keys(SEALED_COLUMNS)) {
+        const columns = tablePlan(table).columns
+        for (const row of await statements.page(table, undefined)) {
+          const values = encodeRow(table, columns, row)
+          const context = (id: string) => ({
+            dataKey,
+            digestKey: null,
+            source: from,
+            target: id,
+            lookups: { credentialType: (c: string) => types.get(c) },
+          })
+          expect(storedSealedDigest(table, values, context(ws))).toBeDefined()
+          expect(() => storedSealedDigest(table, values, context(from))).toThrow(
+            WorkspacePackageRefusal,
+          )
+        }
+      }
+    })
+  })
+
+  it('refuses a sealed value that opens under neither id, naming its table, never the value', async () => {
+    const from = asWorkspaceId('ws_src')
+    const source = await filledSource(engine, from)
+    const exported = await exportOf(source.store, from, source.files)
+    const dataKey = (await source.store.database.workspace(from)).vault.exportDataKey()
+    const target = await openStore(engine, 'ws_boot')
+    // As if sealed under a third workspace's id: the manifest names another source.
+    const manifest = JSON.parse(
+      new TextDecoder().decode(await exported.pkg.readManifest()),
+    ) as PackageManifest
+    const forged = new MemoryPackage()
+    for (const [index, bytes] of exported.pkg.parts) forged.parts.set(index, bytes)
+    await forged.writeManifest(
+      new TextEncoder().encode(JSON.stringify({ ...manifest, workspaceId: 'ws_third' })),
+    )
+    const refused = importPackage({
+      database: target.database,
+      reader: forged,
+      files: new MemoryBlobStorage().forWorkspace(asWorkspaceId('ws_fourth')),
+      vaultKey: dataKey,
+      workspaceId: asWorkspaceId('ws_fourth'),
+    })
+    await expect(refused).rejects.toMatchObject({ code: 'sealed' })
+    await expect(refused).rejects.toThrow(
+      /workspace_secrets\.value|credential_secrets|chatgpt_sign_in_attempts/,
+    )
+    await expect(refused).rejects.not.toThrow(/secret-workspace_secrets/)
   })
 })
 

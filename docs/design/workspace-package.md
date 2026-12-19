@@ -131,6 +131,38 @@ useless for any other. The caller hands the key to `importPackage` separately. T
 refuses a key whose check value differs (`vault-key`) before it writes anything. At finish it
 checks the key again, wraps it with this server's vault key provider and stores it.
 
+### Sealed values change their workspace binding (POD-9145)
+
+A sealed value names its workspace in its authenticated data (`vault-envelope.ts`, the
+workspace-bound form), and a move can change the id: a self-hosted `local` becomes a hosted
+`ws_` id, and a hosted workspace moved back becomes `local`. So the importer opens each sealed
+value with the handed key under the **source** id (the manifest's `workspaceId`) and seals it
+again under the **target** id, in memory, before its row is written. The opener never accepts
+another id: every self-hosted workspace is `local`, so accepting the source's id would give
+every moved workspace the same binding.
+
+- **Which columns.** `SEALED_COLUMNS` (`modules/workspace-package/sealed.ts`) names them:
+  `workspace_secrets.value` (the settings secrets, the fingerprint key, the session tool token
+  key and the machine upload token key), `credential_secrets.ciphertext`/`nonce`/`key_id` (agent
+  logins and keys, bound to the credential's type and version) and
+  `chatgpt_sign_in_attempts.sealed_*` (a ChatGPT sign-in's nonce and verifier). `tables.test.ts`
+  holds every exported column whose name says it is sealed to this list or to
+  `NOT_VAULT_SEALED` (`carried_sign_ins.sealed`, sealed with a key from the old sign-in token,
+  not the vault). At run time a value sealed under the workspace's data key in any other column
+  is refused (`sealed`), so a new secret column cannot be forgotten.
+- **Repeatable.** A value that already opens under the target's id is left as it is. A move that
+  keeps its id (the server move to a machine, `local` to `local`) re-seals nothing.
+- **Fail closed.** A value that opens under neither id, one sealed under another data key, or a
+  sealed value without a handed key stops the import (`sealed`), naming the table and column.
+  Nothing is skipped or written unopened.
+- **Verified.** Sealed bytes no longer compare between source and target. As each value is
+  opened from the package (whose bytes the part digests verify against the source's), its
+  keyed digest (HMAC under a key derived from the data key, over the table, the row's key and
+  the opened value) is summed per table into the progress row. Once every part is in, before
+  `beforeFinish` and before the workspace opens, every stored sealed value is opened under the
+  target's id and the sums are taken again; they must be equal (`verify`, naming the table and
+  the counts). `ImportResult.sealed` gives the count per table. Only sums and counts are kept.
+
 A secret never reaches a command row, a journal, a log, argv or an error text. Refusals name
 rows and columns, never values. The development CLI reads and writes the data key through a file
 (mode 0600), never argv.
@@ -244,6 +276,10 @@ Memory holds one page and one part: the process never holds a table.
    - A file is streamed to storage outside any transaction, and every chunk and the whole file
      are verified by digest. The progress row then moves past it. A repeated file is put again,
      with the same bytes.
+   - Each sealed value is re-sealed to the target's id before its row is written ("Sealed
+     values change their workspace binding" above).
+   - Once every part is in, every stored sealed value is opened under the target's id and
+     checked by keyed digest, before `beforeFinish`.
 4. **Finish** (`WorkspaceLifecycle.finishImport`):
    - It checks the received rows' digests against the manifest. It re-reads the target's rows
      and checks them against the digests of what was written; a mismatch names the table and
@@ -380,6 +416,7 @@ Every refusal is a `WorkspacePackageRefusal` with a code. A refused import write
 | `workspace-exists` | The id exists here and is not being imported |
 | `another-package` | The id is being imported from a different package |
 | `vault-key` | No key, or a key whose check value differs |
+| `sealed` | A sealed value that opens under neither the source's nor the target's id, is sealed under another data key, comes without a handed key, or sits in a column the package does not class as sealed |
 | `account-missing` | A membership names an account the target lacks (SQLite) |
 | `incomplete` / `verify` | Finish found parts missing, or rows or files that differ (naming the table and the columns) |
 | `installation` | The package carries an installation section and the import is not a move to a machine; or, applying a section: none in the package, a database that already holds people, an install secret still in plain text at export |
@@ -427,6 +464,7 @@ server's typecheck covers the file.
 | Round trips on all four engine pairs; every table filled; counts and digests, files, no dangling ids, reset columns, implied jobs | `workspace-package.test.ts` "round trip" (SQLite pair on every run; all four pairs on the Postgres leg) |
 | Vault opens; wrong key refused; search finds a known word; a queued message and a due automation delivered by the background worker's jobs | "on real rows" |
 | Two workspaces with the same ids in one database stay apart | "keeps two workspaces … apart" |
+| A self-hosted source moved to a hosted id: a pairing code mints, the agent credential opens, the session tool token and upload keys work, none opens under the source id; every sealed column re-sealed and checked; a value under neither id refused | "a move to another workspace id re-seals every sealed value" |
 | A client app's old log position loads from the start | "gives the import a feed of its own" |
 | Ten kills at random parts resume to equal digests; ten aborts leave no row or file | "a killed import" |
 | Refusals; nothing written | "a refused import writes nothing" |

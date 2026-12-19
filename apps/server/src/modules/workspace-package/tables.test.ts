@@ -10,6 +10,7 @@ import { TABLE_MANIFEST } from '../../store/workspace-manifest'
 import { IMPLIED_JOB_CASES, NOT_IMPLIED_JOB_KINDS, tablePlan } from '../../store/workspace-package'
 import { jobKinds } from '../jobs/kinds'
 import { loadServerJobKinds } from '../jobs/server-kinds'
+import { NOT_VAULT_SEALED, SEALED_COLUMNS, type SealedColumnRule } from './sealed'
 import {
   AUTOINC_REFERENCES,
   AUTOINC_TABLES,
@@ -89,6 +90,55 @@ describe('the export rules', () => {
       for (const column of Object.keys(columns)) {
         expect(tablePlan(table).columns.map((c) => c.name)).toContain(column)
       }
+    }
+  })
+})
+
+/** A column whose name says it holds a sealed value. */
+const SEALED_NAME = /(^|_)(sealed|ciphertext|nonce|wrapped|key_id)(_|$)/
+
+describe('the sealed columns (POD-9145)', () => {
+  it('class every column of an exported table whose name says sealed, and only those', () => {
+    const classed = new Set<string>()
+    for (const [table, rule] of Object.entries(SEALED_COLUMNS) as [string, SealedColumnRule][]) {
+      for (const column of rule.form === 'envelope'
+        ? [rule.column]
+        : [rule.ciphertext, rule.nonce, rule.keyId])
+        classed.add(`${table}.${column}`)
+    }
+    const unclassed: string[] = []
+    for (const table of exportedTables()) {
+      for (const column of tablePlan(table).columns) {
+        const name = `${table}.${column.name}`
+        if (SEALED_NAME.test(column.name) && !classed.has(name) && !(name in NOT_VAULT_SEALED))
+          unclassed.push(name)
+      }
+    }
+    expect(unclassed).toEqual([])
+    for (const name of [...classed, ...Object.keys(NOT_VAULT_SEALED)]) {
+      const [table, column] = name.split('.') as [string, string]
+      expect(exportedTables(), name).toContain(table)
+      expect(
+        tablePlan(table).columns.map((c) => c.name),
+        name,
+      ).toContain(column)
+    }
+  })
+
+  it('carry each sealed column in the form its rule reads', () => {
+    for (const [table, rule] of Object.entries(SEALED_COLUMNS) as [string, SealedColumnRule][]) {
+      const carrier = (column: string) =>
+        tablePlan(table).columns.find((c) => c.name === column)?.carrier
+      if (rule.form === 'envelope') {
+        expect(carrier(rule.column), table).toBe('text')
+        continue
+      }
+      const want = rule.encoding === 'base64' ? 'text' : 'bytes'
+      expect([carrier(rule.ciphertext), carrier(rule.nonce), carrier(rule.keyId)], table).toEqual([
+        want,
+        want,
+        'text',
+      ])
     }
   })
 })

@@ -55,6 +55,7 @@ import {
   sealCredentialSecret,
   withSecret,
 } from '../vault'
+import { attemptBinding } from './attempt-binding'
 import {
   CHATGPT_APP_NAME,
   CHATGPT_CALLBACK_PATH,
@@ -82,8 +83,7 @@ export const CHATGPT_SIGN_IN_TTL_MS = 10 * 60_000
  * reads it as waiting until then, and as interrupted after.
  */
 export const CHATGPT_CLAIM_STALE_MS = 2 * 60_000
-/** The vault binding type of an attempt's sealed `{ nonce, verifier }`. */
-export const CHATGPT_SIGN_IN_ATTEMPT_SECRET_TYPE = 'openai.chatgpt-plan.sign-in-attempt'
+export { attemptBinding, CHATGPT_SIGN_IN_ATTEMPT_SECRET_TYPE } from './attempt-binding'
 
 export const PLAN_NOT_ENABLED_REASON =
   'ChatGPT plan use is not enabled for Podium. Sign in again and allow Podium to use your plan.'
@@ -186,13 +186,6 @@ interface AttemptSecrets {
   nonce: string
   verifier: string
 }
-
-/** The vault binding of an attempt's secrets: the attempt id, so they open on no other row. */
-export const attemptBinding = (attemptId: string) => ({
-  credentialId: attemptId,
-  type: CHATGPT_SIGN_IN_ATTEMPT_SECRET_TYPE,
-  version: 1,
-})
 
 const random = (bytes: number): string => randomBytes(bytes).toString('base64url')
 const challengeOf = (verifier: string): string =>

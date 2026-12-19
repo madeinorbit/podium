@@ -13,6 +13,7 @@
  */
 
 import * as sqliteIdentity from '@podium/identity/schema/sqlite'
+import { envelopeOf, sealWithDataKey } from '@podium/runtime/vault-envelope'
 import { PG_RULE_SQL } from '@podium/sync/collections'
 import { getTableName, is, type SQL, sql } from 'drizzle-orm'
 import { getTableConfig } from 'drizzle-orm/pg-core'
@@ -20,6 +21,11 @@ import { getTableConfig as getSqliteTableConfig, SQLiteTable } from 'drizzle-orm
 import * as sqliteSchema from '../migrations/schema'
 import { askingSelect } from '../migrations/session-asks-user'
 import { type Carried, encodeValue } from '../modules/workspace-package/format'
+import {
+  rowReader,
+  SEALED_COLUMNS,
+  type SealedColumnRule,
+} from '../modules/workspace-package/sealed'
 import {
   AUTOINC_REFERENCES,
   AUTOINC_TABLES,
@@ -102,10 +108,10 @@ function foreignKeysOf(table: string): { column: string; parent: string; parentC
 }
 
 /** Rows shaped by hand: what a column's type and checks cannot tell. */
+// The sealed columns (`SEALED_COLUMNS`) are sealed for real by `sealRows`, under the vault.
 const OVERRIDES: Readonly<Record<string, (i: number) => Readonly<Record<string, Carried>>>> = {
   machines: () => ({ credential_kind: 'bearer-hash', token_hash: 'hash', public_key: null }),
   accounts: () => ({ credential: '' }),
-  workspace_secrets: (i) => ({ value: `vault:v1:sealed-${i}` }),
   steward_state: (i): Readonly<Record<string, Carried>> =>
     i === 0 ? { key: 'cursor', value: String(FIRST_ID) } : {},
   sessions: () => ({ created_by_on_behalf_of: null }),
@@ -183,6 +189,48 @@ export function syntheticRows(
   return rows
 }
 
+/**
+ * SEAL the sealed columns of `rows` for real (POD-9145), in place: a value of its own per row,
+ * sealed under `dataKey` bound to `workspaceId`, as the vault seals it, so an import opens it.
+ */
+export function sealRows(
+  table: string,
+  rows: Carried[][],
+  dataKey: Buffer,
+  workspaceId: string,
+  written: ReadonlyMap<string, Carried[][]>,
+): void {
+  const rule = (SEALED_COLUMNS as Readonly<Record<string, SealedColumnRule | undefined>>)[table]
+  if (rule === undefined) return
+  const columns = tablePlan(table).columns.map((column) => column.name)
+  const credentials = written.get('credentials') ?? []
+  const credentialColumns = tablePlan('credentials').columns.map((column) => column.name)
+  const lookups = {
+    credentialType: (id: string) => {
+      const row = credentials.find((r) => r[credentialColumns.indexOf('id')] === id)
+      return row === undefined ? undefined : String(row[credentialColumns.indexOf('type')])
+    },
+  }
+  rows.forEach((values, i) => {
+    const row = rowReader(table, values)
+    const binding = rule.form === 'envelope' ? rule.binding(row) : rule.binding(row, lookups)
+    if (binding === undefined) throw new Error(`fill: ${table} row ${i} has no binding`)
+    const sealed = sealWithDataKey(
+      dataKey,
+      { ...binding, workspaceId },
+      Buffer.from(`secret-${table}-${i}`),
+    )
+    if (rule.form === 'envelope') {
+      values[columns.indexOf(rule.column)] = envelopeOf(sealed)
+      return
+    }
+    const encoding = rule.encoding === 'base64' ? 'base64' : 'hex'
+    values[columns.indexOf(rule.ciphertext)] = sealed.ciphertext.toString(encoding)
+    values[columns.indexOf(rule.nonce)] = sealed.nonce.toString(encoding)
+    values[columns.indexOf(rule.keyId)] = sealed.keyId
+  })
+}
+
 /** What the generator wrote: rows per table, and the tables it could not fill, with why. */
 export interface Filled {
   readonly rows: ReadonlyMap<string, number>
@@ -202,13 +250,21 @@ export async function fillEveryTable(
   const rows = new Map<string, number>()
   const failed = new Map<string, string>()
   const kept = new Map<string, Carried[][]>()
+  const workspaceId = (queries.db as unknown as { context: { workspaceId: string } }).context
+    .workspaceId
+  // The workspace's real vault data key: every sealed column is sealed under it.
+  await store.vault.ready()
+  const dataKey = store.vault.exportDataKey()
+  if (dataKey === null) throw new Error('fill: the workspace vault has no data key')
   for (const table of exportedTables()) {
     let error: unknown
     for (const n of [count, 1]) {
       try {
+        let written: Carried[][] = []
         await queries.createOrJoinTransaction(async () => {
           const statements = new WorkspacePackageStatements(queries.db)
-          const written = syntheticRows(table, n, options.tag, kept)
+          written = syntheticRows(table, n, options.tag, kept)
+          sealRows(table, written, dataKey, workspaceId, kept)
           await statements.insert(table, JSON.stringify(written))
           const plan = tablePlan(table)
           for (const column of plan.selfReferences) {
@@ -219,7 +275,7 @@ export async function fillEveryTable(
           }
         })
         rows.set(table, n)
-        kept.set(table, syntheticRows(table, n, options.tag, kept))
+        kept.set(table, written)
         error = undefined
         break
       } catch (thrown) {
@@ -243,8 +299,7 @@ export async function fillEveryTable(
   // `sessions.asks_user` from its inputs (POD-7123), and a panel artifact's file reference from
   // its value (the panel write passes both).
   if (dialectOf(queries.db.drizzle) === 'pg') {
-    const workspace = (queries.db as unknown as { context: { workspaceId: string } }).context
-      .workspaceId
+    const workspace = workspaceId
     const run = storeSql(store, 'pg')
     await run.run(
       sql`UPDATE sessions AS s SET asks_user = a.asks

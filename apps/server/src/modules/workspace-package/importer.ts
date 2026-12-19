@@ -20,6 +20,13 @@
  *      digests of what was written, the files counted, the vault key checked and stored as this
  *      server stores vault keys, the jobs the rows imply scheduled, then `importing` is lifted.
  *
+ * SEALED VALUES (POD-9145, `sealed.ts`) are bound to the workspace id. In step 3 each is opened
+ * with the handed data key under the manifest's (source) id and sealed again under the id this
+ * import writes, before its row is written; one that already opens under the target's id is left
+ * as it is. Once every part is in, before `beforeFinish` and before the workspace opens, every
+ * stored sealed value is opened under the target's id and its keyed digest checked against the
+ * one taken from the source's value.
+ *
  * ABORT removes everything the import wrote with the workspace purge's statements, files
  * included, and frees the id (`abortImport`).
  *
@@ -33,6 +40,7 @@
 import { createHash } from 'node:crypto'
 import { type BlobStore, blobKey } from '@podium/blob-store'
 import type { WorkspaceId } from '@podium/model'
+import { vaultDataKeyId } from '@podium/runtime/vault-envelope'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { z } from 'zod'
 import type { StoreDatabase } from '../../store'
@@ -76,6 +84,18 @@ import {
   WorkspacePackageRefusal,
 } from './format'
 import type { PackageReader } from './package-io'
+import {
+  addSealed,
+  type ResealContext,
+  resealRow,
+  SEALED_COLUMNS,
+  type SealedColumnRule,
+  type SealedSum,
+  sealedColumnsOf,
+  sealedDigestKey,
+  storedSealedDigest,
+  unclassedSealedColumn,
+} from './sealed'
 import {
   AUTOINC_REFERENCES,
   AUTOINC_TABLES,
@@ -157,6 +177,8 @@ export interface ImportResult {
   readonly rows: number
   readonly files: number
   readonly jobs: Readonly<Record<string, number>>
+  /** Per table, the sealed values opened under this workspace's id and checked (POD-9145). */
+  readonly sealed: Readonly<Record<string, number>>
   /** False when the import had already finished (a repeat), and nothing was done. */
   readonly finished: boolean
 }
@@ -176,6 +198,12 @@ const ImportState = z
       z.object({ p: z.string(), pn: z.number(), t: z.string(), tn: z.number() }).strict(),
     ),
     files: z.record(z.string(), z.object({ files: z.number(), bytes: z.number() }).strict()),
+    /**
+     * Per table with sealed values: the sum of their keyed digests as opened from the package
+     * (`d`), and their count (POD-9145). Absent in a state written before it: then the check
+     * before the workspace opens refuses, as a value written by such a run is not re-sealed.
+     */
+    sealed: z.record(z.string(), z.object({ d: z.string(), n: z.number() }).strict()).optional(),
   })
   .strict()
 type ImportState = z.infer<typeof ImportState>
@@ -327,6 +355,10 @@ class Import {
   private readonly by: string
   /** The installation section's parts: passed over (the caller applied them). */
   private readonly sectionParts: ReadonlySet<number>
+  /** `credentials.type` by id, for a credential secret's binding: rows written, then stored. */
+  private readonly credentialTypes = new Map<string, string>()
+  private credentialTypesRead = false
+  private sealing: ResealContext | undefined
   rows = 0
   bytes = 0
 
@@ -343,6 +375,105 @@ class Import {
 
   private get lifecycle() {
     return this.options.database.workspaceLifecycle
+  }
+
+  /** What every sealed value is opened and sealed with (POD-9145). */
+  private get reseal(): ResealContext {
+    this.sealing ??= {
+      dataKey: this.options.vaultKey,
+      digestKey: this.options.vaultKey === null ? null : sealedDigestKey(this.options.vaultKey),
+      source: this.manifest.workspaceId,
+      target: this.workspaceId,
+      lookups: { credentialType: (id) => this.credentialTypes.get(id) },
+    }
+    return this.sealing
+  }
+
+  /** Read the stored credentials' types once: a resumed import wrote them in an earlier run. */
+  private async readCredentialTypes(): Promise<void> {
+    if (this.credentialTypesRead) return
+    this.credentialTypesRead = true
+    await this.options.database.readWorkspaceConsistently(this.workspaceId, async (queries) => {
+      const statements = new WorkspacePackageStatements(queries.db)
+      await eachStored(statements, 'credentials', (row) => {
+        if (!this.credentialTypes.has(String(row.id)))
+          this.credentialTypes.set(String(row.id), String(row.type))
+      })
+    })
+  }
+
+  /**
+   * A written row's sealed value, re-sealed for this workspace in place (`sealed.ts`); its keyed
+   * digest added to `sums`. Refuses a value sealed under the workspace's key in a column the
+   * package does not class as sealed.
+   */
+  private async resealWritten(
+    table: string,
+    written: Carried[],
+    sums: Map<string, TableDigest>,
+  ): Promise<void> {
+    const dataKey = this.reseal.dataKey
+    if (dataKey !== null) {
+      const unclassed = unclassedSealedColumn(table, written, vaultDataKeyId(dataKey))
+      if (unclassed !== undefined) {
+        throw new WorkspacePackageRefusal(
+          'sealed',
+          `${table}.${unclassed} holds a value sealed under the workspace's vault, and the package does not class that column as sealed`,
+        )
+      }
+    }
+    if (table === 'credentials') {
+      const plan = tablePlan(table)
+      const id = written[plan.columns.findIndex((c) => c.name === 'id')]
+      const type = written[plan.columns.findIndex((c) => c.name === 'type')]
+      this.credentialTypes.set(String(id), String(type))
+      return
+    }
+    if (table === 'credential_secrets') {
+      const id = written[tablePlan(table).columns.findIndex((c) => c.name === 'credential_id')]
+      if (!this.credentialTypes.has(String(id))) await this.readCredentialTypes()
+    }
+    const mac = resealRow(table, written, this.reseal)
+    if (mac !== undefined) addSealed(sums, table, mac)
+  }
+
+  /**
+   * THE SEALED CHECK, before the workspace opens (POD-9145): every stored sealed value opens under
+   * this workspace's id, and per table the keyed digests of the values opened here sum to those
+   * taken from the package's values. Names tables and counts, never a value.
+   */
+  async verifySealed(state: ImportState): Promise<Record<string, number>> {
+    const tables = this.manifest.tables
+      .map((table) => table.name)
+      .filter((name) => name in SEALED_COLUMNS)
+    const got = new Map<string, TableDigest>()
+    const context = this.reseal
+    await this.options.database.readWorkspaceConsistently(this.workspaceId, async (queries) => {
+      const statements = new WorkspacePackageStatements(queries.db)
+      await eachStored(statements, 'credentials', (row) => {
+        this.credentialTypes.set(String(row.id), String(row.type))
+      })
+      for (const table of tables) {
+        const columns = tablePlan(table).columns
+        await eachStored(statements, table, (row) => {
+          const mac = storedSealedDigest(table, encodeRow(table, columns, row), context)
+          if (mac !== undefined) addSealed(got, table, mac)
+        })
+      }
+    })
+    const counts: Record<string, number> = {}
+    for (const table of tables) {
+      const want: SealedSum = state.sealed?.[table] ?? { d: new TableDigest().hex(), n: 0 }
+      const have = got.get(table) ?? new TableDigest()
+      if (have.hex() !== want.d || have.rows !== want.n) {
+        throw new WorkspacePackageRefusal(
+          'verify',
+          `the sealed values of ${table} opened here do not match the source's (${have.rows} of ${want.n})`,
+        )
+      }
+      counts[table] = have.rows
+    }
+    return counts
   }
 
   private report(phase: ImportProgress['phase'], part: number): void {
@@ -440,6 +571,8 @@ class Import {
       }
     }
     const differing = new Set<string>()
+    const rule = (SEALED_COLUMNS as Readonly<Record<string, SealedColumnRule | undefined>>)[table]
+    const sealed = new Set(rule === undefined ? [] : sealedColumnsOf(rule))
     await this.options.database.readWorkspaceConsistently(this.workspaceId, async (queries) => {
       const statements = new WorkspacePackageStatements(queries.db)
       let after: unknown[] | undefined
@@ -454,6 +587,8 @@ class Import {
             continue
           }
           plan.columns.forEach((column, i) => {
+            // A re-sealed value differs by design; the sealed check compares it opened.
+            if (sealed.has(column.name)) return
             if (JSON.stringify(want[i]) !== JSON.stringify(values[i])) differing.add(column.name)
           })
         }
@@ -545,6 +680,12 @@ class Import {
           refs: [Carried, Carried][]
         }
     const writes: Write[] = []
+    const sealedSums = new Map<string, TableDigest>(
+      Object.entries(next.sealed ?? {}).map(([table, sum]) => [
+        table,
+        TableDigest.from(sum.d, sum.n),
+      ]),
+    )
     let rows = 0
     for (const record of recordsOf(bytes) as Iterable<RowsRecord>) {
       if (record[0] === 'r') {
@@ -554,6 +695,7 @@ class Import {
           throw new WorkspacePackageRefusal('format', `a row of ${table} has the wrong width`)
         }
         const written = this.transform(table, values, next)
+        await this.resealWritten(table, written, sealedSums)
         const digest = digestOf(table)
         digest.p.add(values)
         digest.t.add(written)
@@ -581,6 +723,11 @@ class Import {
         t: digest.t.hex(),
         tn: digest.t.rows,
       }
+    }
+    if (sealedSums.size > 0) {
+      next.sealed = Object.fromEntries(
+        [...sealedSums].map(([table, sum]) => [table, { d: sum.hex(), n: sum.rows }]),
+      )
     }
     next.nextPart = entry.index + 1
     const accounts = this.accountsNamed(writes)
@@ -700,7 +847,7 @@ class Import {
   }
 
   /** Step 4: verify, store the vault key, schedule the implied jobs, lift `importing`. */
-  async finish(state: ImportState): Promise<ImportResult> {
+  async finish(state: ImportState, sealed: Record<string, number>): Promise<ImportResult> {
     this.report('finish', this.manifest.parts.length)
     if (state.nextPart !== this.manifest.parts.length) {
       throw new WorkspacePackageRefusal(
@@ -800,8 +947,28 @@ class Import {
       rows: this.manifest.tables.reduce((sum, table) => sum + table.rows, 0),
       files: FILE_CLASSES.reduce((sum, name) => sum + (this.manifest.files[name]?.files ?? 0), 0),
       jobs,
+      sealed,
       finished,
     }
+  }
+}
+
+/** Every stored row of `table` the package carries, page by page, in key order. */
+async function eachStored(
+  statements: WorkspacePackageStatements,
+  table: string,
+  visit: (row: Readonly<Record<string, unknown>>) => void,
+): Promise<void> {
+  const plan = tablePlan(table)
+  let after: unknown[] | undefined
+  for (;;) {
+    const page = await statements.page(table, after)
+    for (const row of page) {
+      if (!leftOut(table, row)) visit(row)
+    }
+    if (page.length < PACKAGE_PAGE) return
+    const last = page.at(-1) as Record<string, unknown>
+    after = plan.key.map((column) => last[column])
   }
 }
 
@@ -812,17 +979,8 @@ async function digestStored(
 ): Promise<TableDigest> {
   const plan = tablePlan(table)
   const digest = new TableDigest()
-  let after: unknown[] | undefined
-  for (;;) {
-    const page = await statements.page(table, after)
-    for (const row of page) {
-      if (leftOut(table, row)) continue
-      digest.add(encodeRow(table, plan.columns, row))
-    }
-    if (page.length < PACKAGE_PAGE) return digest
-    const last = page.at(-1) as Record<string, unknown>
-    after = plan.key.map((column) => last[column])
-  }
+  await eachStored(statements, table, (row) => digest.add(encodeRow(table, plan.columns, row)))
+  return digest
 }
 
 /** Steps 1 to 4: check, begin or resume, every part, finish. */
@@ -855,8 +1013,10 @@ export async function importPackage(options: ImportOptions): Promise<ImportResul
     throw error
   }
   const parted = await run.parts(begun)
+  // Every sealed value opens here before anything may open the workspace (POD-9145).
+  const sealed = await run.verifySealed(parted)
   await options.beforeFinish?.(run.workspaceId)
-  return await run.finish(parted)
+  return await run.finish(parted, sealed)
 }
 
 /** Where an import of `digest` in progress resumes; refuses another package's. */

@@ -344,7 +344,8 @@ export class WorkspacePackageRefusal extends Error {
       | 'row-too-large'
       | 'unknown-file'
       | 'account-missing'
-      | 'installation',
+      | 'installation'
+      | 'sealed',
     message: string,
   ) {
     super(message)
