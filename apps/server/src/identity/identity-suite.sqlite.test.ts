@@ -127,7 +127,7 @@ const run = identitySuite(
     describe,
     // The shared suite is deliberately expensive: password hashing and 128-attempt rate-limit
     // windows are real. Give each case room under a loaded full sweep; the default 20s is too tight.
-    it: (name, fn, timeout) => it(name, fn, timeout ?? 60_000),
+    it: (name, fn, timeout) => it(name, fn, Math.max(timeout ?? 0, 60_000)),
     beforeEach,
     afterEach,
     expect,
