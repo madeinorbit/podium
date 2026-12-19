@@ -4,19 +4,7 @@
  * and reads forwarding headers exactly as the process beside it does.
  */
 
-/**
- * Resolve the interface to bind. Defaults to loopback (127.0.0.1) so a fresh/open-source
- * install is NOT reachable from the LAN/internet out of the box — reaching the server lets
- * a caller drive agents that hold the user's OAuth creds and a shell. Exposing it on the
- * network is a deliberate opt-in via PODIUM_HOST (e.g. 0.0.0.0), and should be paired with
- * a login password (see the open-exposure warning in startServer).
- */
-export function resolveBindHost(
-  opts: { host?: string },
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  return opts.host ?? env.PODIUM_HOST ?? '127.0.0.1'
-}
+export { resolveBindHost } from '@podium/runtime/config'
 
 /** Whether a bind host stays on the local machine (no network exposure). */
 export function isLoopbackHost(host: string): boolean {

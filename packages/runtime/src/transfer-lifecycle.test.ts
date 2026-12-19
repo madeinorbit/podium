@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig, saveConfig } from './config'
 import { loadSupervisorState, saveSupervisorState } from './machine-supervisor'
 import type { RunRole } from './run-registry'
@@ -87,6 +87,7 @@ describe('server transfer lifecycle', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllEnvs()
     if (previousStateDir === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = previousStateDir
     rmSync(root, { recursive: true, force: true })
@@ -159,6 +160,36 @@ describe('server transfer lifecycle', () => {
     )
     expect(readFileSync(join(root, 'machine.id'), 'utf8')).toBe('other-machine')
   })
+
+  it.each([
+    [undefined, '0.0.0.0', '0.0.0.0'],
+    [undefined, '192.0.2.10', '192.0.2.10'],
+    [undefined, '::', '::'],
+    [undefined, undefined, '127.0.0.1'],
+    ['127.0.0.1', '0.0.0.0', '127.0.0.1'],
+    ['0.0.0.0', '127.0.0.1', '0.0.0.0'],
+  ] as const)(
+    'keeps the old listener for the notice with bindHost %s and PODIUM_HOST %s',
+    (bindHost, host, expected) => {
+      vi.stubEnv('PODIUM_HOST', host)
+      vi.stubEnv('PODIUM_PORT', '19876')
+      saveConfig({ mode: 'server', ...(bindHost ? { bindHost } : {}) })
+      const move = {
+        transferId: TRANSFER_ONE,
+        serverUrl: 'https://cloud.example',
+        movedTo: 'https://cloud.example',
+        workspaceId: 'ws_example',
+      }
+      applySourceDemotion(move)
+      vi.stubEnv('PODIUM_HOST', 'localhost')
+      expect(applySourceDemotion(move).changed).toBe(false)
+      expect(loadConfig().movedTo).toMatchObject({
+        url: move.movedTo,
+        bindHost: expected,
+        port: 19876,
+      })
+    },
+  )
 
   it('durably demotes the source, preserves rollback state, and is idempotent', () => {
     saveConfig({

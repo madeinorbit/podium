@@ -29,6 +29,7 @@ import {
   forgetConfig,
   loadConfig,
   type PodiumConfig,
+  resolveBindHost,
   resolvePort,
   saveConfig,
   stateDir,
@@ -319,7 +320,7 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
               ? prev.movedTo
               : {
                   url: input.movedTo,
-                  bindHost: prev.bindHost ?? '127.0.0.1',
+                  bindHost: resolveBindHost({ host: prev.bindHost }),
                   port: resolvePort(prev),
                   at: new Date().toISOString(),
                 },

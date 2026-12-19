@@ -266,7 +266,8 @@ export const PodiumConfig = z.object({
   movedTo: z
     .object({
       url: z.string().min(1),
-      bindHost: z.enum(['127.0.0.1', '0.0.0.0']),
+      // PODIUM_HOST can name a single interface or an IPv6 address.
+      bindHost: z.string().min(1),
       port: z.number().int().positive(),
       at: z.string().min(1),
     })
@@ -1242,6 +1243,17 @@ export function resolvePort(
   env: EnvSource = process.env,
 ): number {
   return resolveSetting('port', config, env).value
+}
+
+/**
+ * Resolve the interface to bind. Defaults to loopback (127.0.0.1) so a fresh/open-source
+ * install is NOT reachable from the LAN/internet out of the box — reaching the server lets
+ * a caller drive agents that hold the user's OAuth creds and a shell. Exposing it on the
+ * network is a deliberate opt-in via PODIUM_HOST (e.g. 0.0.0.0), and should be paired with
+ * a login password (see the open-exposure warning in startServer).
+ */
+export function resolveBindHost(opts: { host?: string }, env: EnvSource = process.env): string {
+  return opts.host ?? env.PODIUM_HOST ?? '127.0.0.1'
 }
 
 /**
