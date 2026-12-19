@@ -89,6 +89,11 @@ async function phases(scale: FixtureScale) {
     const read = runInAction(() => worklistGroups(pool).layout)
     stopReading()
     stopReading = undefined
+    // MobX reports unobservation at the batch boundary; let the lazy field
+    // release pass (queued as a microtask) run before reading the graph.
+    await vi.waitFor(() => {
+      expect(tally(census.snapshot()).filing).toBe(0)
+    })
     const unmounted = tally(census.snapshot())
     census.stop()
     const emptied = runInAction(() => worklistGroups(pool).layout)
