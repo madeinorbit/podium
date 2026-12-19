@@ -909,7 +909,10 @@ if (step === 'owner') {
       throw new Error(`answered ${response.status} ${JSON.stringify(body)?.slice(0, 300)}`)
     if (!String(body.movedTo ?? '').startsWith(API))
       throw new Error(`movedTo is ${body.movedTo}, not ${API}`)
-    return { status: response.status, movedTo: body.movedTo }
+    // The app's address beside it, for a person (POD-9151): never the API's.
+    if (new URL(String(body.appUrl ?? API)).origin !== new URL(APP).origin)
+      throw new Error(`appUrl is ${body.appUrl ?? 'missing'}, not ${APP}`)
+    return { status: response.status, movedTo: body.movedTo, appUrl: body.appUrl }
   })
   const { context, close } = await browserContext()
   try {
@@ -922,6 +925,9 @@ if (step === 'owner') {
       const links = await page
         .locator('a[href]')
         .evaluateAll((nodes) => nodes.map((node) => (node as HTMLAnchorElement).href))
+      // A person follows the link to the app, not to the API (POD-9151).
+      if (!links.some((href) => new URL(href).origin === new URL(APP).origin))
+        throw new Error(`the notice links ${links.join(', ')}, not the app ${APP}`)
       return { links, screenshot: await shot(page, 'old-address-notice') }
     })
   } finally {

@@ -187,6 +187,16 @@ try {
       outcome = 'moved, notice shown'
       break
     }
+    // At the commit the source sends its open tabs to Podium Cloud's app (POD-9151): the tab
+    // leaves the old address. The API's address, or a claim page, is a person's dead end.
+    const at = new URL(page.url())
+    if (at.origin !== new URL(SOURCE).origin && at.protocol !== 'about:') {
+      const onApp =
+        at.origin === new URL(APP).origin && !at.pathname.includes('server-transfer-claim')
+      outcome = onApp ? 'moved, open tab on the app' : 'moved, open tab left for another address'
+      event('open tab moved', { origin: at.origin, path: at.pathname, onApp })
+      break
+    }
     // The old address answers 410 once the move committed. The open tab should then show the
     // notice; if it has not within NOTICE_MS, that is recorded and the watch ends.
     if (Date.now() - lastHealth > 5_000) {
