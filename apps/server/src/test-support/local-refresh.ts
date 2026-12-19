@@ -17,6 +17,8 @@ export function emptyLocalRefreshStore(): LocalRefreshStore {
 
 /** Finish the real post-commit signal and the listener pass it started. */
 export async function settleLocalRefresh(store: SessionStore): Promise<void> {
+  await store.database.effectsSettled()
   await store.database.wakeUps.settled()
+  await localRefreshOf(store).drain()
   await localRefreshOf(store).settled()
 }

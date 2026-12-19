@@ -2391,6 +2391,12 @@ export class SessionRegistry {
         desktopCleared: async (session) => {
           await this.services.desktop.markCleared(session.sessionId).catch(() => {})
         },
+        // A session's issue attachment or detach moves its parking facts once the follower has
+        // installed the row's value into the resident copy; local refresh alone can race that
+        // install and read the old issue.
+        parkingFactsChanged: async (session) => {
+          await this.parkingFacts.refresh([session.sessionId])
+        },
       },
     })
     this.gitRefWatchRefresh = new GitRefWatchRefresh({

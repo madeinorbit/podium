@@ -8,7 +8,7 @@ import {
 } from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { firstAdminMemberId, systemPrincipal, userCommandPrincipal } from './command-principal'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
@@ -44,10 +44,16 @@ const T6 = '2026-07-01T00:00:06.000Z'
  *  tests exercise the operator seam, so they say so rather than defaulting. */
 const AS_OPERATOR = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
 
+const openedStores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of openedStores.splice(0)) await store.close()
+})
+
 async function harness(
   opts: { enabled?: boolean; sessions?: SessionMeta[]; seedCursor?: boolean } = {},
 ) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+  openedStores.push(store)
   // Issues are placed on a machine that reported their repo (2b803efb5 refuses
   // implicit placement), so the fixture's repo is reported by the host machine.
   await store.repos.addRepo('/r', store.hostMachine!.id)

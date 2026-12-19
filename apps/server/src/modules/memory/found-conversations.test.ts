@@ -28,6 +28,9 @@ async function fixture() {
     assignment: { server: false, agentExecution: true },
   })
   await quietBackgroundWork(registry)
+  // Setup's post-commit broadcasts must finish before the measured commit starts.
+  await store.database.effectsSettled()
+  await registry.changeLedger.authority.settled()
   return { store, registry, memory: registry.services.memory }
 }
 const values = (size: number): ConversationDiscoveryWire[] =>

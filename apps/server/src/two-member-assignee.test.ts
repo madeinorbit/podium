@@ -16,6 +16,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { asIssueId, type SessionId, type UserId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { afterCommit } from './store/executor/executor'
+import { localRefreshOf } from './modules/local-refresh'
 import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
 import {
   countStatements,
@@ -222,9 +223,12 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
   it('saving reassignment notices uses no more statements than sending them after commit', async () => {
     const reg = f.handle.registry
     const store = reg.sessionStore
-    // Keep the local refresh: a later test runs `issues.stop`, an effect
-    // record whose runner is woken by this feed.
-    await quietBackgroundWork(reg, { keepLocalRefresh: true })
+    // Stop the local refresh while counting (a cached issue-change refresh can otherwise
+    // land inside one size's window); restart it after, since a later test runs `issues.stop`,
+    // an effect record whose runner is woken by this feed.
+    await quietBackgroundWork(reg)
+    await store.database.effectsSettled()
+    await reg.changeLedger.authority.settled()
     const deps = reg.issues.reports.store.deps
     const hook = deps.onIssueReassigned
     if (!hook) throw new Error('the reassignment notice hook is not composed')
@@ -262,6 +266,7 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
     }
     const saved = await measure(false)
     const deferred = await measure(true)
+    localRefreshOf(store).on([], () => {})
     const delta = [...new Set([...saved.byQuery.keys(), ...deferred.byQuery.keys()])].flatMap(
       (key) => {
         const difference = (saved.byQuery.get(key) ?? 0) - (deferred.byQuery.get(key) ?? 0)

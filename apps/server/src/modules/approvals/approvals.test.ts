@@ -271,6 +271,8 @@ describe('the person decides with records.effect.edit', () => {
       // Local refresh runs after the cause commits; count the command and its
       // mail write, without unrelated refresh reads racing the probe.
       await quietBackgroundWork(o.reg)
+      await o.store.database.effectsSettled()
+      await o.reg.changeLedger.authority.settled()
       const notify = approvalDeps(o).notifyIssue.bind(approvalDeps(o))
       if (defer)
         vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (issue, body) => {

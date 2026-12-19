@@ -35,6 +35,8 @@ export interface SessionColumnReactionPorts {
   readonly remove: (session: Session) => void | Promise<void>
   /** Stop a session's desktop: it is no longer a Concertmaster (`DesktopService.markCleared`). */
   readonly desktopCleared: (session: Session) => void | Promise<void>
+  /** The session's parking facts (its issue) changed: work them out again. */
+  readonly parkingFactsChanged: (session: Session) => void | Promise<void>
 }
 
 export type SessionColumnReaction = (
@@ -52,6 +54,9 @@ export const SESSION_COLUMN_REACTIONS: {
   columns: {
     concertmaster: async (session, ports) => {
       if (!session.concertmaster) await ports.desktopCleared(session)
+    },
+    issueId: async (session, ports) => {
+      await ports.parkingFactsChanged(session)
     },
   },
 }

@@ -188,15 +188,16 @@ describe('sessions.queued-input', () => {
 
   it('a run longer than its hold keeps it: every session is taken up once, by keyset, in one run', async () => {
     const slow = createJobKinds()
-    defineQueuedInputJob(slow, { maxItems: 1, holdMs: 90 })
+    defineQueuedInputJob(slow, { maxItems: 1, holdMs: 2_000 })
     const machines = ['m-1', 'm-2', 'm-3', 'm-4', 'm-5']
     for (const m of machines) await seed(m, `s-${m}`, 'live', 1)
-    // Each read takes 40 ms: six reads are well past the 90 ms hold.
+    // Each read takes 450 ms: six reads are well past the 2000 ms hold, and the
+    // runner's 666 ms renewal ticks keep the row while the run is in flight.
     const cursors: string[] = []
     const read = store.queuedInput.sessionsAwaitingDelivery.bind(store.queuedInput)
     store.queuedInput.sessionsAwaitingDelivery = async (after, limit) => {
       cursors.push(after)
-      await new Promise((resolve) => setTimeout(resolve, 40))
+      await new Promise((resolve) => setTimeout(resolve, 450))
       return await read(after, limit)
     }
     await scheduleQueuedInputRetry(store, 0)
@@ -213,7 +214,7 @@ describe('sessions.queued-input', () => {
     const before = Date.now()
     runner.start()
     try {
-      const end = Date.now() + 5_000
+      const end = Date.now() + 15_000
       while (results.length === 0 && Date.now() < end) {
         await new Promise((resolve) => setTimeout(resolve, 20))
       }

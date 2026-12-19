@@ -111,8 +111,8 @@ const canHoldInvalidJson = (table: string, column: string): boolean =>
  *
  * The triggers protect the PRODUCT's writes; they say nothing about what a
  * restored or externally edited file contains, and that is the case under test.
- * Postgres has no triggers (its guarded writes carry the rules in their own
- * statements), so there the raw UPDATE alone plants the value.
+ * On Postgres the same statement triggers the append-only guard, so the raw
+ * UPDATE there disables the table's user triggers and enables them again.
  */
 async function plant(
   store: SessionStore,
@@ -123,14 +123,7 @@ async function plant(
   value: string,
 ): Promise<void> {
   const raw = storeSql(store)
-  const triggers =
-    raw.engine === 'pg'
-      ? []
-      : await raw.all<{ name: string; sql: string }>(
-          sql`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ${table}`,
-        )
-  for (const trigger of triggers) await raw.run(sql`DROP TRIGGER ${sql.identifier(trigger.name)}`)
-  try {
+  const update = async () => {
     const changed = await raw.all(
       sql`UPDATE ${sql.identifier(table)} SET ${sql.identifier(column)} = ${value}
           WHERE ${whereOf(where, params)} RETURNING 1 AS planted`,
@@ -141,6 +134,25 @@ async function plant(
     if (changed.length < 1) {
       throw new Error(`corruption planted on no row: ${table}.${column} WHERE ${where}`)
     }
+  }
+  if (raw.engine === 'pg') {
+    // Postgres applies the append-only guard as a trigger too (POD-9006); the
+    // restored file this scenario stands for predates or bypasses the product's
+    // guard. Disable the table's user triggers for this one raw UPDATE.
+    await raw.run(sql`ALTER TABLE ${sql.identifier(table)} DISABLE TRIGGER USER`)
+    try {
+      await update()
+    } finally {
+      await raw.run(sql`ALTER TABLE ${sql.identifier(table)} ENABLE TRIGGER USER`)
+    }
+    return
+  }
+  const triggers = await raw.all<{ name: string; sql: string }>(
+    sql`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ${table}`,
+  )
+  for (const trigger of triggers) await raw.run(sql`DROP TRIGGER ${sql.identifier(trigger.name)}`)
+  try {
+    await update()
   } finally {
     for (const trigger of triggers) await raw.run(sql.raw(trigger.sql))
   }

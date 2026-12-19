@@ -254,7 +254,9 @@ describe('explicit machine supersession', () => {
         f.service.supersedeMachine(newId, oldId, admin),
       ])
       expect(outcomes.map((outcome) => outcome.status).sort()).toEqual(['fulfilled', 'rejected'])
-      await f.service.supersedeMachine(oldId, newId, admin)
+      // Whichever direction won the race is the one a retry repeats without new writes.
+      const [from, to] = outcomes[0]?.status === 'fulfilled' ? [oldId, newId] : [newId, oldId]
+      await f.service.supersedeMachine(from, to, admin)
       expect(await f.store.settingsAudit.list()).toHaveLength(1)
     } finally {
       await f.dispose()

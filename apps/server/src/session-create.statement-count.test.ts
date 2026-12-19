@@ -38,6 +38,7 @@ interface Fixture {
   frames: ControlMessage[]
   followEffects: boolean
   finishParkingRefreshes(): Promise<void>
+  finishLoginPropagation(): Promise<void>
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
@@ -80,6 +81,38 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     wakeUp: { pollIntervalMs: 0 },
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // A handed-over start triggers login propagation fire-and-forget. Hold its
+  // schedule until the run reaches a known point, then execute it sequentially:
+  // otherwise its reads race the operation's other root statements differently
+  // on each engine and fixture size, moving the round-trip pin.
+  type LoginPropagationInput = Parameters<typeof reg.live.loginPropagation.schedule>[0]
+  type LoginPropagationResult = Awaited<
+    ReturnType<typeof reg.live.loginPropagation.schedule>
+  >
+  const scheduleLoginPropagation = reg.live.loginPropagation.schedule.bind(
+    reg.live.loginPropagation,
+  )
+  const deferredLoginPropagation: Array<{
+    input: LoginPropagationInput
+    resolve: (result: LoginPropagationResult) => void
+    reject: (error: unknown) => void
+  }> = []
+  vi.spyOn(reg.live.loginPropagation, 'schedule').mockImplementation(
+    (input) =>
+      new Promise<LoginPropagationResult>((resolve, reject) => {
+        deferredLoginPropagation.push({ input, resolve, reject })
+      }),
+  )
+  const finishLoginPropagation = async () => {
+    while (deferredLoginPropagation.length > 0) {
+      const { input, resolve, reject } = deferredLoginPropagation.shift()!
+      try {
+        resolve(await scheduleLoginPropagation(input))
+      } catch (error) {
+        reject(error)
+      }
+    }
+  }
   // POD-7681: root-level parking triggers are not retained database effects; await their real work.
   const parkingRefreshes = new Set<Promise<void>>()
   const refresh = reg.parkingFacts.refresh.bind(reg.parkingFacts)
@@ -152,6 +185,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     await settle(reg)
   }
   await finishParkingRefreshes()
+  await finishLoginPropagation()
   // The driver probe counts completions, including reads setup already issued.
   await (store.database as unknown as { executor: RootStoreExecutor }).executor.scheduler.settled()
   return {
@@ -164,6 +198,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     frames,
     followEffects,
     finishParkingRefreshes,
+    finishLoginPropagation,
   }
 }
 
@@ -179,6 +214,7 @@ const pin = (
     // POD-7758: await actual hand-over, without adding SQL polling to the measured window.
     await nextRunCommand(f.frames, created.sessionId)
     await settle(f.reg)
+    await f.finishLoginPropagation()
     if (f.followEffects) {
       await settledEffects(f.store, f.reg.live.effects?.runner)
       await settle(f.reg)

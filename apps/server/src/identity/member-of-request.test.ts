@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { testStoreEngine } from '../test-support/pg-test-database'
 import { storeSql } from '../test-support/store-sql'
 import {
   createMemberOfRequest,
@@ -191,38 +192,42 @@ describe('memberOfRequest', () => {
 
   // POD-9044: a server move fences the store (read-only) for as long as the target imports; a
   // sign-in whose last-seen stamp fell due meanwhile failed every request, the move's own
-  // progress screen included.
-  it('resolves a sign-in whose last-seen stamp is due while the store is fenced, stamping it after', async () => {
-    const cookie = cookieOf(await signIn('alice@example.test', 'alice pw 1'))
-    let now = new Date(Date.now() + 10 * 60_000)
-    const later = await createIdentityCore({
-      ...coreConfig,
-      now: () => now,
-      readOnly: () => store.transferFenceActive,
-    })
-    const identity = later.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
-    const lastSeen = async () =>
-      (
-        await storeSql(store, 'sqlite').all<{ at: unknown }>(
-          sql`SELECT last_seen_at AS at FROM identity_session ORDER BY id`,
-        )
-      ).map((row) => row.at)
-    const before = await lastSeen()
-    await store.beginTransferFence()
-    try {
+  // progress screen included. A Postgres store is not transferred and has no fence.
+  it.skipIf(testStoreEngine() === 'pg')(
+    'resolves a sign-in whose last-seen stamp is due while the store is fenced, stamping it after',
+    async () => {
+      const cookie = cookieOf(await signIn('alice@example.test', 'alice pw 1'))
+      let now = new Date(Date.now() + 10 * 60_000)
+      const later = await createIdentityCore({
+        ...coreConfig,
+        now: () => now,
+        readOnly: () => store.transferFenceActive,
+      })
+      const identity = later.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
+      const signInTable = storeSql(store).engine === 'pg' ? '"session"' : 'identity_session'
+      const lastSeen = async () =>
+        (
+          await storeSql(store).all<{ at: unknown }>(
+            sql`SELECT last_seen_at AS at FROM ${sql.raw(signInTable)} ORDER BY id`,
+          )
+        ).map((row) => row.at)
+      const before = await lastSeen()
+      await store.beginTransferFence()
+      try {
+        expect(
+          await resolver(identity)(request('https://podium.example.test/trpc/x', { cookie })),
+        ).toMatchObject({ kind: 'member', memberId: alice })
+      } finally {
+        await store.endTransferFence()
+      }
+      expect(await lastSeen()).toEqual(before)
+      now = new Date(now.getTime() + 1000)
       expect(
         await resolver(identity)(request('https://podium.example.test/trpc/x', { cookie })),
       ).toMatchObject({ kind: 'member', memberId: alice })
-    } finally {
-      await store.endTransferFence()
-    }
-    expect(await lastSeen()).toEqual(before)
-    now = new Date(now.getTime() + 1000)
-    expect(
-      await resolver(identity)(request('https://podium.example.test/trpc/x', { cookie })),
-    ).toMatchObject({ kind: 'member', memberId: alice })
-    expect(await lastSeen()).not.toEqual(before)
-  })
+      expect(await lastSeen()).not.toEqual(before)
+    },
+  )
 
   it('answers 400 https_required over plain HTTP from another machine, whatever it carries', async () => {
     const cookie = cookieOf(await signIn('alice@example.test', 'alice pw 1'))

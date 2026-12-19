@@ -57,7 +57,7 @@ import { CAP_MACHINE_COMMANDS_V1, type ControlMessage } from '@podium/protocol/d
 import { IN_PROCESS_DAEMON_LINK } from '../../gateway/daemon-link-kind'
 import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
-import type { SessionStore } from '../../store'
+import type { SessionStore, StoreWakeUpOptions } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { holdInProcessLink } from '../../test-support/host-daemon'
@@ -254,10 +254,16 @@ export async function makeOracle(
      * `server-move` operation kind.
      */
     installation?: false
+    /** Store wake-up options; tests that count a long local-refresh window disable the poll. */
+    wakeUp?: StoreWakeUpOptions
   } = {},
 ): Promise<Oracle> {
   const machineId = opts.machineId ?? TEST_MACHINE_ID
-  const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+  const store = await openTestStore(
+    ':memory:',
+    TEST_MACHINE_ID,
+    opts.wakeUp === undefined ? undefined : { wakeUp: opts.wakeUp },
+  )
   for (const machine of opts.offlineMachines ?? []) {
     await store.machines.upsertMachine({
       id: machine.id,

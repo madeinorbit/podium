@@ -55,7 +55,7 @@ interface Fixture {
 
 async function fixture(size: number): Promise<Fixture> {
   const clock = Date.parse('2026-11-04T10:00:00.000Z')
-  const o = await makeOracle({ now: () => clock })
+  const o = await makeOracle({ now: () => clock, wakeUp: { pollIntervalMs: 0 } })
   // The oracle's client app also holds a `/feed` socket on a test edge in this process. A
   // writing process serves no saved data (POD-7769), and that edge's log tail, woken after
   // each commit, ran its passes inside the window on some runs and not others.
@@ -110,7 +110,8 @@ async function settled(f: Fixture): Promise<void> {
   // stopped the test feed, so no log tail follows the log here (POD-7769). Its pass
   // trails the commits, and before POD-7769 the wait on the feed's tail happened to
   // cover it.
-  await localRefreshOf(f.o.store).settled()
+  await localRefreshOf(f.o.store).drain()
+  await f.runner.idle()
   await f.o.reg.changeLedger.authority.settled()
 }
 
