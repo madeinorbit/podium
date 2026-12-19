@@ -542,6 +542,22 @@ describe('setup core', () => {
         updateChannel: 'edge',
       })
     })
+    it('replaces the old workspace selector only when given the hosted join token', () => {
+      saveConfig({ mode: 'daemon', serverUrl: 'wss://old.example', workspaceId: 'ws_old' })
+      applyServerUrl('https://cloud.example')
+      expect(loadConfig().workspaceId).toBe('ws_old')
+      const token = encodeJoin({
+        v: 1,
+        serverUrl: 'wss://cloud.example',
+        workspaceId: 'ws_hosted',
+        pairCode: 'P9',
+      })
+      applyServerUrl(token)
+      expect(loadConfig()).toMatchObject({
+        serverUrl: 'wss://cloud.example',
+        workspaceId: 'ws_hosted',
+      })
+    })
     it('refuses on a host box (mode all-in-one/server/unset) — that is `podium setup`', () => {
       saveConfig({ mode: 'all-in-one', publicUrl: 'https://box.ts.net' })
       expect(() => applyServerUrl('wss://new.example')).toThrow(/set-server only applies/)

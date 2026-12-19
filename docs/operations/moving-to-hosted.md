@@ -138,21 +138,19 @@ every self-hosted-only service.
 
 ## A machine that was offline
 
-A machine that was offline during the move still has the old server's address. When it comes
-back online, the old address tells it that the workspace moved. Check Settings → Machines on
-Podium Cloud: if the machine is listed as online within a minute or two, nothing else is
-needed.
+A machine that missed the move keeps dialing the old address. Its daemon does not switch
+automatically when the old server replies that the workspace moved. Once the move succeeds,
+repeat these steps for each offline machine.
 
-If it stays offline, point it at Podium Cloud by hand on that machine:
-
-1. Run `podium set-server <Podium Cloud API address>`, then restart its daemon
-   (`podium stop && podium`). This changes only the address the machine dials. It keeps the
-   machine's id and its credentials, which Podium Cloud already knows from the move.
-2. If Podium Cloud still does not list it as online, join it again: on Podium Cloud, open
-   Settings → Machines → **Add machine**, create a one-use join code, and run
-   `podium join-config <join code>` on the machine. If the machine then appears as a second
-   entry, remove the old entry. The history of the sessions that ran on it stays in the
-   workspace.
+1. In the moved workspace on Podium Cloud, open Settings → Machines → **Add machine** →
+   **Create command**. Copy just the long token after `--join` in the generated command.
+   Keep it private. It contains both the server address and the hosted workspace ID.
+2. On the existing machine, run `podium set-server <token>`, then restart the daemon with
+   `podium stop && podium`. A bare API address leaves the old workspace ID in place.
+3. Check that the original machine appears online in Settings → Machines on Podium Cloud.
+   If it stays offline, create a fresh command and use its token to join again with
+   `podium join-config <token>`, then restart the daemon. If a second entry appears, verify
+   which one is online before removing the old entry. Session history stays in the workspace.
 
 ## Removing the old installation
 

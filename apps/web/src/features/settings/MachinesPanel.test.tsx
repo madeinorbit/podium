@@ -253,6 +253,24 @@ describe('add machine choices', () => {
     expect(Boolean(screen.queryByText('Add a network'))).toBe(!hosted)
   })
 
+  it('explains manual recovery for offline machines before and during a cloud move', () => {
+    client()
+    const status = updateStatus()
+    vi.spyOn(status, 'watch').mockReturnValue(() => {})
+    state.machines = [machine({ online: false })]
+    render()
+    fireEvent.click(screen.getByRole('button', { name: 'Move server' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
+    expect(screen.getByText(/offline machines manually after the move/)).toBeTruthy()
+    cleanup()
+    status.operation = {
+      kind: 'server-move',
+      details: { hosted: { origin: 'https://cloud.example' }, offlineMachineIds: ['m-1'] },
+    } as typeof status.operation
+    render()
+    expect(screen.getByText(/Build box: offline.*reconnect it manually/)).toBeTruthy()
+  })
+
   it('updates workspace bytes and parts while the source is paused', () => {
     client()
     const status = updateStatus()

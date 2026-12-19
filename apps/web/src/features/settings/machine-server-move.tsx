@@ -69,7 +69,12 @@ function ServerMoveProgress({
             <li key={id}>{machineName(id)}: reaches the new address</li>
           ))}
           {facts.offline.map((id) => (
-            <li key={id}>{machineName(id)}: offline; it follows when it connects again</li>
+            <li key={id}>
+              {machineName(id)}: offline.{' '}
+              {facts.hostedOrigin
+                ? 'After the move, reconnect it manually using a Podium Cloud join code.'
+                : 'Check its connection after the move.'}
+            </li>
           ))}
         </ul>
       )}
@@ -319,9 +324,13 @@ export const ServerMoveFlow = observer(function ServerMoveFlow({
             onChange={(event) => setGrant(event.target.value)}
           />
           <p className="settings-prose">
-            Every machine keeps its sessions running and follows to Podium Cloud; you become the
-            workspace’s owner there, and the other members get an invitation. Until Podium Cloud
-            finishes the import the move can stop and this server serves again.
+            Online machines switch to Podium Cloud and keep their sessions running. Reconnect any
+            offline machines manually after the move using Settings → Machines → Add machine on
+            Podium Cloud.
+          </p>
+          <p className="settings-prose">
+            You become the workspace’s owner there, and the other members get an invitation. Until
+            Podium Cloud finishes the import the move can stop and this server serves again.
           </p>
           <p className="settings-prose text-warning" role="note">
             Once Podium Cloud has finished the import there is no way back: this server stops
