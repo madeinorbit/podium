@@ -142,10 +142,10 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
     if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
     const reader = new DirectoryPackage(pkg.dir)
     const manifest = await readManifestOf(reader)
-    let sent = manifest.parts
-      .filter((part) => held.has(part.index))
-      .reduce((sum, part) => sum + part.bytes, 0)
-    run.progress(sent, pkg.bytes)
+    const received = manifest.parts.filter((part) => held.has(part.index))
+    let sent = received.reduce((sum, part) => sum + part.bytes, 0)
+    let partsSent = received.length
+    run.progress(sent, pkg.bytes, partsSent)
     for (const part of manifest.parts) {
       if (held.has(part.index)) continue
       const bytes = await reader.readPart(part.index)
@@ -174,7 +174,8 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         }
       }
       sent += part.bytes
-      run.progress(sent, pkg.bytes)
+      partsSent += 1
+      run.progress(sent, pkg.bytes, partsSent)
     }
   }
 

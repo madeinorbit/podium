@@ -74,7 +74,6 @@ export interface HostedTargetRecord {
     /** Whether the package names a vault check: the vault key must be handed over. */
     vault: boolean
   }
-  partsSent?: number
   vaultKeyHeld?: boolean
 }
 
@@ -105,6 +104,7 @@ export type ServerTransferManifest = ProtocolServerTransferManifest & { digest: 
 export interface TransferRecord {
   operationId: string
   phase: ServerTransferPhase
+  partsSent?: number
   bytesCopied: number
   totalBytes: number
   transferId: string

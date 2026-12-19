@@ -191,7 +191,37 @@ export function projectRecoveryOperation(
   _now: number,
   inFlightDrive = false,
 ): ProtocolOperation {
-  if (!journal) return operation
+  if (!journal || journal.record.operationId !== operation.id) return operation
+  // The sealed operation must stay frozen. The journal keeps advancing, even
+  // when a machine swaps its reservation transfer ID for the final package ID.
+  const { record } = journal
+  if (inFlightDrive && journal.state === 'source-fenced') {
+    const { bytesCopied, totalBytes, partsSent } = record
+    const totalParts = record.hosted?.package?.parts ?? record.manifest?.package?.parts
+    const uploading = record.step === 'final-stage' && totalBytes > 0
+    const title =
+      record.step === 'final-validate'
+        ? 'Verifying the workspace'
+        : uploading
+          ? 'Uploading the workspace'
+          : 'Preparing the workspace'
+    const projected = patchStep(operation, 'fence', {
+      state: 'running',
+      title,
+      detail: title,
+      ...(uploading ? { progress: { done: bytesCopied, total: totalBytes } } : {}),
+    })
+    return {
+      ...projected,
+      details: {
+        ...operation.details,
+        bytesCopied,
+        totalBytes,
+        ...(totalParts !== undefined ? { partsSent: partsSent ?? 0, totalParts } : {}),
+        ...(record.hosted?.package ? { rows: record.hosted.package.rows } : {}),
+      },
+    }
+  }
   const ask = {
     id: SERVER_MOVE_RECOVERY_ACTION,
     required: true,

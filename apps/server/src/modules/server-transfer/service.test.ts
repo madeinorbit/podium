@@ -340,6 +340,7 @@ describe('ServerTransferService final-fence flow', () => {
     })
 
     expect(result).toMatchObject({ ok: true, state: 'committed' })
+    expect(service.status()?.record.partsSent).toBe(3)
     expect(order).toEqual(['fence', 'export'])
     // The reservation carries no package and gives way to the package's stage.
     const prepared = vi.mocked(fake.rpc.serverTransferPrepare).mock.calls.map(([p]) => p.manifest)

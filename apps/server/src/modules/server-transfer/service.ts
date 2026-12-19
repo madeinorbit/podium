@@ -366,11 +366,11 @@ export class ServerTransferService {
         update({ step })
         await hooks.crash?.(`step:${step}`)
       },
-      progress: (bytesCopied, totalBytes) => {
+      progress: (bytesCopied, totalBytes, partsSent) => {
         if (hooks.canceled?.()) {
           throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
         }
-        update({ phase: 'copying', bytesCopied, totalBytes })
+        update({ phase: 'copying', bytesCopied, totalBytes, partsSent })
       },
       reauthorize: async (phase: ServerTransferApplyPhase) => {
         await authorization.reauthorize(phase)

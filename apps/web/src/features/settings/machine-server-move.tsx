@@ -31,6 +31,8 @@ function moveFacts(operation: Operation) {
       : undefined
   return {
     hostedOrigin: typeof hosted?.origin === 'string' ? hosted.origin : undefined,
+    partsSent: number(details.partsSent),
+    totalParts: number(details.totalParts),
     bytesCopied: number(details.bytesCopied),
     totalBytes: number(details.totalBytes),
     rows: number(details.rows),
@@ -55,6 +57,9 @@ function ServerMoveProgress({
       {facts.totalBytes !== undefined && facts.totalBytes > 0 && (
         <p className="settings-micro">
           Sent {megabytes(facts.bytesCopied ?? 0)} of {megabytes(facts.totalBytes)}
+          {facts.partsSent !== undefined && facts.totalParts !== undefined
+            ? ` · ${facts.partsSent} of ${facts.totalParts} parts`
+            : ''}
           {facts.rows !== undefined ? ` · ${facts.rows.toLocaleString()} rows` : ''}
         </p>
       )}

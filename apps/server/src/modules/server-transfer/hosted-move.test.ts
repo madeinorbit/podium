@@ -526,6 +526,7 @@ async function expectArrived(r: Rig): Promise<void> {
 function expectMoved(r: Rig): void {
   const entry = new TransferJournal(join(root, '.server-transfer')).read()
   expect(entry?.state).toBe('committed')
+  expect(entry?.record.partsSent).toBe(entry?.record.hosted?.package?.parts)
   // Every machine but the source was told the hosted address and the hosted workspace.
   expect(r.fleet.commits.map((c) => c.machineId).sort()).toEqual([M1, M2])
   for (const commit of r.fleet.commits) {

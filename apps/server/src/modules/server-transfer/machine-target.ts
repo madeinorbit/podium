@@ -322,7 +322,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       let offset = Math.max(0, resumeBytes - copied)
       copied += offset
       while (offset < bytes) {
-        run.progress(copied, total)
+        run.progress(copied, total, part === 'manifest' ? 0 : part)
         const data = Buffer.from(body.subarray(offset, Math.min(bytes, offset + CHUNK_BYTES)))
         const result = await deps.rpc.serverTransferChunk(
           {
@@ -352,7 +352,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
         copied += data.length
       }
     }
-    run.progress(total, total)
+    run.progress(total, total, partBytes.length)
   }
 
   const abortStaged = async (

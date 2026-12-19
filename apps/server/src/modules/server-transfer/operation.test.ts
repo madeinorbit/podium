@@ -232,6 +232,48 @@ describe('server-move operation', () => {
     }
   })
 
+  it('projects the live package upload without changing the sealed move or its identity', () => {
+    const sealed = operation()
+    const entry = journal('source-fenced')
+    const record = entry.record
+    record.step = 'final-stage'
+    record.totalBytes = 0
+    const project = () => projectRecoveryOperation(sealed, entry, 100, true)
+    expect(project().steps?.[3]?.title).toBe('Preparing the workspace')
+    record.transferId = 'final-package'
+    record.bytesCopied = 4
+    record.totalBytes = 10
+    record.partsSent = 1
+    if (!record.manifest) throw new Error('missing reservation')
+    record.manifest.package = {
+      digest: 'b'.repeat(64),
+      manifestBytes: 1,
+      partBytes: 9,
+      parts: 3,
+      workspaceId: 'local',
+    }
+    const live = project()
+    expect(live.steps?.[3]).toMatchObject({
+      title: 'Uploading the workspace',
+      state: 'running',
+      progress: { done: 4, total: 10 },
+    })
+    expect(live.details).toMatchObject({
+      transferId: 'transfer-1',
+      bytesCopied: 4,
+      totalBytes: 10,
+      partsSent: 1,
+      totalParts: 3,
+    })
+    expect(live.awaiting).toEqual([])
+    expect(sealed).toEqual(operation())
+    record.step = 'final-validate'
+    expect(project().steps?.[3]?.title).toBe('Verifying the workspace')
+    expect(projectRecoveryOperation(sealed, entry, 100).awaiting).toHaveLength(1)
+    record.operationId = 'another-move'
+    expect(project()).toBe(sealed)
+  })
+
   it('declares the stable five-step lifecycle plan with only pre-fence cancellation', async () => {
     const kind = serverMoveOperationKind({} as ServerTransferService)
     const plan = await kind.plan({
