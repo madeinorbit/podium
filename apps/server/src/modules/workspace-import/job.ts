@@ -135,6 +135,16 @@ async function removeImport(database: StoreDatabase, workspaceId: WorkspaceId, f
   await store.abortUnfinishedUploads?.()
 }
 
+/** Drizzle may wrap the driver's integrity constraint violation. Never expose row values. */
+function constraintViolation(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (!('code' in cause) || typeof cause.code !== 'string') continue
+    if (/^23[A-Z0-9]{3}$/.test(cause.code) || /^SQLITE_CONSTRAINT(?:_|$)/.test(cause.code))
+      return true
+  }
+  return false
+}
+
 export async function runWorkspaceImport(
   ctx: JobRunContext<z.infer<typeof WORKSPACE_IMPORT.payload>>,
 ): Promise<JobOutcome | undefined> {
@@ -175,23 +185,30 @@ export async function runWorkspaceImport(
   const before = await lifecycle.stateOf(workspaceId)
   const opened = before.exists && !before.suspensions.some((s) => s.kind === 'importing')
   if (!opened) {
-    const manifestBytes = await spool.readManifest()
-    if (manifestBytes === undefined) throw new Error('the import spool has no manifest')
-    const memory = { readManifest: async () => manifestBytes, readPart: async () => undefined }
-    const { manifest, digest } = await readManifest(memory)
     let vaultKey: Buffer | null = null
-    if (manifest.vaultCheck !== null) {
-      const sealed = await spool.readSealedVaultKey()
-      if (sealed === undefined) throw new Error('the import spool has no vault key')
-      vaultKey = await openSealedVaultKey(
-        ctx.database,
-        grant,
-        spool,
-        digest,
-        VaultKeyBody.parse(JSON.parse(new TextDecoder().decode(sealed))),
-      )
-    }
+    let applyingParts = true
     try {
+      const manifestBytes = await spool.readManifest()
+      if (manifestBytes === undefined) throw new Error('the import spool has no manifest')
+      const memory = { readManifest: async () => manifestBytes, readPart: async () => undefined }
+      const { manifest, digest } = await readManifest(memory)
+      if (digest !== grant.packageDigest) {
+        throw new WorkspacePackageRefusal(
+          'another-package',
+          'The manifest does not match the package bound to this grant.',
+        )
+      }
+      if (manifest.vaultCheck !== null) {
+        const sealed = await spool.readSealedVaultKey()
+        if (sealed === undefined) throw new Error('the import spool has no vault key')
+        vaultKey = await openSealedVaultKey(
+          ctx.database,
+          grant,
+          spool,
+          digest,
+          VaultKeyBody.parse(JSON.parse(new TextDecoder().decode(sealed))),
+        )
+      }
       ctx.signal.throwIfAborted()
       await importPackage({
         database: ctx.database,
@@ -210,7 +227,11 @@ export async function runWorkspaceImport(
             .catch(() => undefined)
           if (ctx.signal.aborted) throw ctx.signal.reason
         },
-        beforeFinish: async () => await checkBeforeOpen(ctx.database, workspaceId, grantId, mover),
+        beforeFinish: async () => {
+          // A constraint in the platform or finalization may follow an irrevocable open.
+          applyingParts = false
+          await checkBeforeOpen(ctx.database, workspaceId, grantId, mover)
+        },
       })
     } catch (error) {
       if (error instanceof StopBeforeOpen) {
@@ -227,13 +248,20 @@ export async function runWorkspaceImport(
         })
         return 'done'
       }
+      let failure: ImportFailure
       if (error instanceof WorkspacePackageRefusal || error instanceof ImportRefusal) {
-        // The package itself was refused (a digest, a row): the owner sees why; nothing opened.
-        await grants.failed(grantId, { code: error.code, message: error.message })
-        log.warn('workspace import refused', { workspaceId, grantId, code: error.code })
-        return 'done'
+        failure = { code: error.code, message: error.message }
+      } else if (applyingParts && constraintViolation(error)) {
+        failure = {
+          code: 'constraint-violation',
+          message: 'A row in the workspace package violates a database constraint.',
+        }
+      } else {
+        throw error
       }
-      throw error
+      await grants.failed(grantId, failure)
+      log.warn('workspace import refused', { workspaceId, grantId, code: failure.code })
+      return 'done'
     } finally {
       vaultKey?.fill(0)
     }

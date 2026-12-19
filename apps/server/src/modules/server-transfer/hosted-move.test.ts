@@ -683,7 +683,7 @@ describe('server move to Podium Cloud', () => {
     })
   })
 
-  it('aborts at the hosted side when the import fails after finish, and the source serves', async () => {
+  it('aborts on the first failed status after finish and releases the source fence', async () => {
     const r = await rig()
     // The hosted import job fails (another mover would be needed): the move is refused.
     const runImport = vi
@@ -692,7 +692,8 @@ describe('server move to Podium Cloud', () => {
         r.cloud.state = 'failed'
       })
     const outcome = await r.service().transfer(r.input, allow)
-    expect(runImport).toHaveBeenCalled()
+    expect(runImport).toHaveBeenCalledTimes(1)
+    expect(r.cloud.calls.slice(-3)).toEqual(['POST /finish', 'GET /status', 'POST /abort'])
     expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
     expectAborted(r, { grantKept: false })
   })

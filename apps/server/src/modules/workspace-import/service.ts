@@ -478,6 +478,18 @@ export class WorkspaceImportService {
     if (grant.packageDigest === null) {
       return { ...target, state: grant.state, held: [], missing: 0, vaultKeyHeld: false }
     }
+    // Finish already checked completeness. Polling must work even when the worker
+    // refuses the manifest itself (for example after a schema change).
+    if (grant.state === 'importing' || grant.state === 'failed') {
+      const spool = this.spool(grant)
+      return {
+        ...target,
+        state: grant.state,
+        held: rangesOf(await spool.heldParts()),
+        missing: 0,
+        vaultKeyHeld: await spool.hasSealedVaultKey(),
+      }
+    }
     const { manifest, spool } = await this.boundManifest(grant)
     const held = await spool.heldParts()
     // Once the rows are in, the spool is gone and every part counts as held.

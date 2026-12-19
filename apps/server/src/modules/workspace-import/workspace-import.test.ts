@@ -26,9 +26,10 @@ import { MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
+import { WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
 import {
   clonePgTestDatabase,
@@ -430,6 +431,58 @@ describe('the hosted import', () => {
       expect(JSON.stringify(answer.body)).not.toContain(TOKEN)
     }
   })
+
+  it('retries a serialization failure but stops on a wrapped duplicate key', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    await send(source, hosted)
+    await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+    const insert = vi.spyOn(WorkspacePackageStatements.prototype, 'insert')
+    try {
+      insert.mockRejectedValueOnce(
+        Object.assign(new Error('serialization failure'), { code: '40001' }),
+      )
+      expect((await hosted.runImport())?.outcome).toBe('failed')
+      expect((await hosted.call('GET', 'status')).body.state).toBe('importing')
+
+      const cause = Object.assign(new Error('duplicate key with private row data'), {
+        code: '23505',
+      })
+      insert.mockRejectedValueOnce(new Error('query failed', { cause }))
+      expect((await hosted.runImport())?.outcome).toBe('done')
+      expect(hosted.grants.grants.get('grant-1')?.failure).toEqual({
+        code: 'constraint-violation',
+        message: 'A row in the workspace package violates a database constraint.',
+      })
+      expect((await hosted.call('GET', 'status')).body.state).toBe('failed')
+      expect((await hosted.call('POST', 'abort')).status).toBe(202)
+    } finally {
+      insert.mockRestore()
+    }
+  })
+
+  for (const code of ['schema-level', 'another-package'] as const) {
+    it(`reports a manifest refusal (${code}) on the first run even while the manifest is invalid`, async () => {
+      const source = await sourceWorkspace()
+      const hosted = await hostedSide()
+      await send(source, hosted)
+      await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+      const text =
+        code === 'schema-level'
+          ? JSON.stringify({ ...source.manifest, schemaLevel: '1/0000_another' })
+          : `${source.manifestText} `
+      const manifest = vi
+        .spyOn(ImportSpool.prototype, 'readManifest')
+        .mockResolvedValue(new TextEncoder().encode(text))
+      try {
+        expect((await hosted.runImport())?.outcome).toBe('done')
+        expect(hosted.grants.grants.get('grant-1')?.failure?.code).toBe(code)
+        expect((await hosted.call('GET', 'status')).body.state).toBe('failed')
+      } finally {
+        manifest.mockRestore()
+      }
+    })
+  }
 
   it('resumes an import stopped at a part, and fails a mover who is not an active member', async () => {
     const source = await sourceWorkspace()
