@@ -23,6 +23,7 @@ import { encodeJoin } from '@podium/runtime/join'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { userCommandPrincipal } from './command-principal'
 import { ChannelTargets } from './modules/updates/channel-targets'
+import { MemoryImportGrants } from './modules/workspace-import/grants'
 
 import { appRouter } from './router'
 import { type ServerHandle, startServer } from './server'
@@ -97,7 +98,11 @@ function bootFixture(
       port: 0,
       mode,
       ...(mode === 'hosted'
-        ? { holdForTests: [HOSTED_WORKSPACE], identityWithoutSeamForTests: true as const }
+        ? {
+            holdForTests: [HOSTED_WORKSPACE],
+            identityWithoutSeamForTests: true as const,
+            plugins: [{ name: 'imports', register() {}, workspaceImports: new MemoryImportGrants() }],
+          }
         : {}),
       skipSyncWorkerForTests: true,
     })
@@ -197,6 +202,24 @@ const BOUND = WORKSPACE_ENTRY_POINTS.filter(
 for (const engine of ['sqlite', 'pg'] as const) {
   describe(`hosted server (${engine})`, () => {
     const f = bootFixture(engine, 'hosted')
+
+    it('admits full import bodies through Bun and enforces the smaller part limit', async () => {
+      const mib = 1024 * 1024
+      const send = (path: string, method: string, bytes: number) =>
+        fetch(`${f.origin()}/import/v1/${path}`, { method, body: new Uint8Array(bytes) })
+
+      // Only the import handlers can answer with a grant refusal.
+      for (const response of [
+        await send('parts/0', 'PUT', 16 * mib),
+        await send('begin', 'POST', 33 * mib),
+      ]) {
+        expect(response.status).toBe(401)
+        expect(await response.json()).toMatchObject({ error: 'grant-invalid' })
+      }
+      const oversized = await send('parts/0', 'PUT', 16 * mib + 1)
+      expect(oversized.status).toBe(413)
+      expect(await oversized.json()).toEqual({ error: 'request_too_large', maxBytes: 16 * mib })
+    })
 
     it('reads one mode and derives its capabilities from it', () => {
       expect(f.server.capabilities.mode).toBe('hosted')

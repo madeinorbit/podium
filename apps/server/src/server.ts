@@ -92,7 +92,7 @@ import { captureServerBuildVersion, serverBuildSourceDigest } from './build-vers
 import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
-import { limitRequestBody, MAX_REQUEST_BODY_BYTES } from './edge-limits'
+import { limitRequestBody } from './edge-limits'
 import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
 import { registerAssetRoute } from './file-asset-route'
 import { createServerFileStorage } from './file-storage'
@@ -147,6 +147,7 @@ import { composeLive, type LiveComposition } from './live/live-composition'
 import { OwnershipRecheck } from './live/ownership-recheck'
 import { SessionRegistry } from './live/relay'
 import { bareLiveDialAnswer } from './live-directory/bare-path'
+import { FRONT_CONTRACT } from './live-directory/front-contract'
 import { frontRefusal, refusedToFront } from './live-directory/front-guard'
 import { directoryPorts, liveDirectoryParts, operatorTake } from './live-directory/process'
 import { registerLiveDirectoryRoute } from './live-directory/route'
@@ -2988,7 +2989,8 @@ async function bootServer(
               hostname: servesNetwork ? host : '127.0.0.1',
             }),
         idleTimeout: HTTP_IDLE_TIMEOUT_S,
-        maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+        // Bun checks this before limitRequestBody can apply the narrower per-route bounds.
+        maxRequestBodySize: FRONT_CONTRACT.body.ceilingBytes,
         ...(tls && servesNetwork ? { tls } : {}),
         // The sockets this process holds, and the client legs of its children's pipes.
         ...(ws
