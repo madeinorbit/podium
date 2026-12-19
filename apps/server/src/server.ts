@@ -1790,6 +1790,10 @@ async function bootServer(
       '/trpc/operations.history',
       '/trpc/operations.settleAsk',
       '/trpc/operations.action',
+      // The machines come back for the move's endpoint handoff over `/daemon`, which stays open
+      // below; a daemon asks the live directory before every dial and takes any other 404 for
+      // a server too old to dial (POD-9149).
+      LIVE_WHERE_PATH,
     ])
     app.use('*', async (c, next) => {
       if (allowedRecoveryProcedures.has(c.req.path)) return next()

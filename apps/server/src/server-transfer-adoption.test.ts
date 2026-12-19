@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
+import { LIVE_WHERE_PATH } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { recoverMove } from '../../cli/src/cli-doctor'
@@ -343,6 +344,69 @@ it('reaches the machine role from the operator CLI after an interrupted switch',
     await handle.close()
     handle = undefined
     await expect(recoverMove()).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await handle?.close()
+    process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// POD-9149: a source restarted while the move switches boots recovery-only and keeps `/daemon`
+// open so its machines come back for the endpoint handoff. A daemon asks the live directory
+// before it dials; the recovery gate must let that ask through, or the daemon reads the gate's
+// bare 404 as "the server is older than this machine" and never dials.
+it('answers the live directory while a switch waits for recovery', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'podium-move-recovery-directory-'))
+  process.env.PODIUM_STATE_DIR = root
+  let handle: ServerHandle | undefined
+  try {
+    // The installation exists before the move: a recovery-only boot opens it read-only.
+    handle = await startServer({ apiAndMachineInOneProcessForTests: true, port: 0 })
+    await handle.close()
+    handle = undefined
+    const journal = new TransferJournal(join(root, '.server-transfer'))
+    journal.begin({
+      operationId: operation.id,
+      phase: 'preparing',
+      bytesCopied: 0,
+      totalBytes: 0,
+      transferId: operation.details.transferId,
+      targetMachineId: asMachineId('target-1'),
+      publicUrl: operation.details.publicUrl,
+      bindHost: operation.details.bindHost,
+      port: operation.details.port,
+      sourceMachineId: asMachineId('source-1'),
+      sourceInstanceId: 'source-instance',
+      packageDir: join(root, 'package'),
+      manifest: null,
+      idempotencyKey: operation.details.transferId,
+      targetProof: false,
+      sourceConnected: false,
+    })
+    for (const step of [
+      'staged',
+      'validated',
+      'fence-pending',
+      'source-fenced',
+      'committing',
+    ] as const)
+      journal.transition(step)
+
+    handle = await startServer({ apiAndMachineInOneProcessForTests: true, port: 0 })
+    expect(handle.recoveryOnly).toBe(true)
+    const origin = `http://127.0.0.1:${handle.port}`
+    // The directory answers (here a loopback ask, which it trusts): the address and a connect
+    // token for one dial, which the daemon takes to `/daemon`.
+    const asked = await fetch(`${origin}${LIVE_WHERE_PATH}?use=machine`, {
+      headers: { accept: 'application/json' },
+    })
+    expect(asked.status).toBe(200)
+    expect(await asked.json()).toMatchObject({
+      token: expect.any(String),
+      base: expect.any(String),
+    })
+    // Everything else still stays shut.
+    expect((await fetch(`${origin}/trpc/issues.list`)).status).toBe(404)
   } finally {
     await handle?.close()
     process.env.PODIUM_STATE_DIR = priorStateDir
