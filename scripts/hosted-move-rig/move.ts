@@ -225,6 +225,37 @@ try {
     .catch(() => null)
   event('outcome', { outcome, notice: notice?.trim().slice(0, 400) ?? null })
   save()
+  // A stopped move (POD-9143): the screen says the server serves again and keeps the refusal,
+  // and a reload shows both again from the operation's stored outcome.
+  if (outcome === 'failed') {
+    const stoppedLine = 'The move stopped. This server is serving the workspace again.'
+    const shows = async () => ({
+      stopped: await page
+        .getByText(stoppedLine)
+        .isVisible()
+        .catch(() => false),
+      refusal:
+        (
+          await page
+            .getByRole('alert')
+            .first()
+            .textContent({ timeout: 2_000 })
+            .catch(() => null)
+        )
+          ?.trim()
+          .slice(0, 400) ?? null,
+    })
+    const before = await shows()
+    await page.reload()
+    await page
+      .getByText(stoppedLine)
+      .waitFor({ timeout: 30_000 })
+      .catch(() => {})
+    const afterReload = await shows()
+    await screenshot(page, 'source-stopped-after-reload')
+    event('stopped screen', { before, afterReload })
+    save()
+  }
   if (outcome === 'timeout') process.exitCode = 1
 } catch (error) {
   // What each open screen showed when the driver gave up.
