@@ -86,7 +86,15 @@ it('reads each IndexedDB page in one bounded request without cursor steps', asyn
   const rows = [row('a', -10), row('b', 0), row('c', 0.5), row('d', 100)]
   await backend.commit('chat', { upsert: rows })
   await backend.commit('other', { upsert: [row('e', 200)] })
-  const batch = vi.spyOn(IDBIndex.prototype, 'getAllRecords')
+  type GetAllRecords = (options: {
+    query?: unknown
+    direction?: string
+    count?: number
+  }) => unknown
+  const batch = vi.spyOn(
+    IDBIndex.prototype as unknown as { getAllRecords: GetAllRecords },
+    'getAllRecords',
+  )
   const cursor = vi.spyOn(IDBIndex.prototype, 'openCursor')
   try {
     expect(await backend.messages('chat', undefined, 2)).toEqual(rows.slice(2))
