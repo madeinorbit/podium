@@ -122,7 +122,10 @@ const harness: SuiteHarness = {
   },
 }
 
-const run = identitySuite({ describe, it, beforeEach, afterEach, expect }, harness)
+// The shared suite is deliberately expensive: password hashing and 128-attempt rate-limit
+// windows are real. Give each case room under a loaded full sweep; the default 20s is too tight.
+const suiteIt: typeof it = (name, fn, timeout) => it(name, fn, timeout ?? 60_000)
+const run = identitySuite({ describe, it: suiteIt, beforeEach, afterEach, expect }, harness)
 
 it('seeds membership replay on upgrade and revokes a re-invitation hiding an old removal', () => {
   const db = openDatabase(':memory:')

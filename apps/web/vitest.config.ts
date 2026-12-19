@@ -14,6 +14,10 @@ import { sharedVitestConfig } from '../../vitest.config'
 const sharedSetupFiles = sharedVitestConfig.test.setupFiles.map((file) =>
   fileURLToPath(new URL(`../../${file}`, import.meta.url)),
 )
+const webSetupFiles = [
+  ...sharedSetupFiles,
+  fileURLToPath(new URL('./test-happy-dom-motion.ts', import.meta.url)),
+]
 // Keep package subpaths on their exports maps; the root's bare aliases would
 // prefix-rewrite `/browser` or `/terminal-view` onto `index.ts`.
 
@@ -50,7 +54,7 @@ export default defineConfig({
   },
   test: {
     ...sharedVitestConfig.test,
-    setupFiles: sharedSetupFiles,
+    setupFiles: webSetupFiles,
     environment: 'happy-dom',
     include: ['src/**/*.test.{ts,tsx}', 'test/**/*.test.{ts,tsx}'],
     exclude: [...configDefaults.exclude, '**/*.integration.*'],
