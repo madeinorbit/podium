@@ -37,6 +37,16 @@ export async function login(email?: string, password = process.env.RIG_PASSWORD)
   return cookies.join('; ')
 }
 
+/**
+ * The 64 KiB tool output the scripted agent writes for a prompt starting `rig-long-output`
+ * (tests/e2e/delivery/fake-claude.ts builds the same lines): the daemon uploads it as a chat body.
+ */
+export function longOutputOf(prompt: string): string {
+  const lines: string[] = []
+  for (let i = 0; lines.join('\n').length < 64 * 1024; i++) lines.push(`${prompt} line ${i}`)
+  return lines.join('\n')
+}
+
 export type RigApi = ReturnType<typeof createTRPCClient<AppRouter>>
 
 export function trpc(cookie: string): RigApi {

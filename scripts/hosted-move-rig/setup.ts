@@ -20,7 +20,8 @@
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { login, trpc } from './admin'
+import { chatBodyReadPath } from '@podium/protocol'
+import { login, longOutputOf, trpc } from './admin'
 
 const MEMBERS = [
   { email: 'ana@example.com', name: 'Ana Member' },
@@ -140,6 +141,23 @@ for (let turn = 1; turn <= TURNS; turn++) {
   await Bun.sleep(400)
 }
 note('prompts sent', { turns: TURNS })
+
+// A machine upload before the move (POD-9060): a long tool output goes up as a chat body with
+// the machine upload token, so the workspace's upload key exists, is moved, and must open on
+// Podium Cloud for the check's upload after the move.
+{
+  const marker = `rig-long-output ${sessions[0]!.id}`
+  await owner.sessions.sendText.mutate({ sessionId: sessions[0]!.id, text: marker })
+  const sha256 = createHash('sha256').update(longOutputOf(marker)).digest('hex')
+  const server = process.env.RIG_SERVER ?? 'http://127.0.0.1:18787'
+  const bytes = await until('the long output to be stored', 120_000, async () => {
+    const response = await fetch(`${server}${chatBodyReadPath(sessions[0]!.id, sha256)}`, {
+      headers: { cookie: ownerCookie },
+    })
+    return response.ok ? (await response.arrayBuffer()).byteLength : undefined
+  })
+  note('machine upload', { bytes, sha256 })
+}
 
 // A stored credential (a Claude token: its shape is checked, no provider is called), so the
 // check can prove after the move that a sealed secret of the workspace still opens: a new

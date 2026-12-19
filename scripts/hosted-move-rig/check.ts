@@ -33,6 +33,7 @@ import { type BrowserContext, chromium, type Page } from '@playwright/test'
 import { chatBodyReadPath, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../apps/server/src/router'
+import { longOutputOf } from './admin'
 
 const need = (name: string) => {
   const value = process.env[name]
@@ -392,13 +393,6 @@ async function ownerWorkList(): Promise<void> {
 
 /** The brief's "a new session on one answers": a session started after the move, on the machine
  *  of the first live session, gets a prompt through to its agent. */
-/** The 64 KiB tool output the scripted agent writes for a `rig-long-output` prompt (fake-claude). */
-function longOutputOf(prompt: string): string {
-  const lines: string[] = []
-  for (let i = 0; lines.join('\n').length < 64 * 1024; i++) lines.push(`${prompt} line ${i}`)
-  return lines.join('\n')
-}
-
 async function newSessionAnswers(api: Loose, cookie: string, workspaceId: string): Promise<void> {
   await attempt('a new session on a machine answers', async () => {
     const machine = manifest.sessions[0]
@@ -429,11 +423,16 @@ async function newSessionAnswers(api: Loose, cookie: string, workspaceId: string
       )
     }
     // The session tool token: the agent lists its mounts' tools with the headers it was given.
-    const mcp = await until('the agent to reach its tool mounts', 60_000, async () => {
-      const answers = records(session).filter((entry) => entry.t === 'mcp')
-      return answers.length ? answers : undefined
-    })
-    if (!mcp.some((answer: Loose) => answer.status === 200 && answer.tools > 0))
+    // A deployment that registers no tool mount provider starts agents without mounts, and so
+    // without a token: nothing to prove then, and the result says so.
+    const mounted = (boot?.argv as string[] | undefined)?.includes('--mcp-config') === true
+    const mcp: Loose[] = mounted
+      ? await until('the agent to reach its tool mounts', 60_000, async () => {
+          const answers = records(session).filter((entry) => entry.t === 'mcp')
+          return answers.length ? answers : undefined
+        })
+      : []
+    if (mounted && !mcp.some((answer) => answer.status === 200 && answer.tools > 0))
       throw new Error(`the session tool token was refused: ${JSON.stringify(mcp)}`)
     // A machine upload: a long tool output goes up as a chat body with the machine upload token
     // and is read back from the api role whole.
@@ -456,11 +455,13 @@ async function newSessionAnswers(api: Loose, cookie: string, workspaceId: string
       machine: session.machine,
       delivered: text,
       ...(credential ? { credentialOpened: true } : {}),
-      toolToken: mcp.map((answer: Loose) => ({
-        server: answer.server,
-        status: answer.status,
-        tools: answer.tools,
-      })),
+      toolToken: mounted
+        ? mcp.map((answer) => ({
+            server: answer.server,
+            status: answer.status,
+            tools: answer.tools,
+          }))
+        : 'no tool mounts: the agent was started without --mcp-config',
       machineUpload: { bytes: body.byteLength, sha256 },
     }
   })
