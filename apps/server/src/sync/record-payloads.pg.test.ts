@@ -298,3 +298,8 @@ describe.runIf(ENGINE === 'pg')('record payloads on both engines (Postgres leg)'
     expect(counts.length).toBeGreaterThan(6)
   }, 120_000)
 })
+
+
+it.runIf(ENGINE !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
+  expect(ENGINE).toBe('sqlite')
+})

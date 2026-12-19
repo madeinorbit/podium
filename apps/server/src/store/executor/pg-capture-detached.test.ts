@@ -180,3 +180,8 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres capture before the attach',
     expect(await committedCapture()).toBe(0)
   })
 })
+
+
+it.runIf(testStoreEngine() !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
+  expect(testStoreEngine()).toBe('sqlite')
+})

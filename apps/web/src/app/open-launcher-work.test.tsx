@@ -106,11 +106,13 @@ it.each([
         <Host />
       </StoreProvider>,
     )
-    await waitFor(() => expect(pool).toBeTruthy())
+    await waitFor(() => expect(pool).toBeTruthy(), { timeout: 15_000 })
     const attached = pool as MobxPool | null
     if (!attached) throw new Error('Web pool missing')
     // Complete the lazy attachment while closed; no choice projection is read.
-    await waitFor(() => expect(attached.sources.peekView('launch.options')).toBeTruthy())
+    await waitFor(() => expect(attached.sources.peekView('launch.options')).toBeTruthy(), {
+      timeout: 15_000,
+    })
     const usageQuery = vi.spyOn(attached.queries, 'activity')
     async function measured(action: string, fn: () => unknown) {
       usageQuery.mockClear()

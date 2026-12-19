@@ -203,3 +203,8 @@ describe.skipIf(!ENABLED)('chat packs: bytes and lock hold (measurement)', () =>
     60 * 60_000,
   )
 })
+
+
+it.runIf(!ENABLED)('is an opt-in measurement and does not run in the default lane', () => {
+  expect(ENABLED).toBe(false)
+})

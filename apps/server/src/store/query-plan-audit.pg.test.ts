@@ -2740,3 +2740,8 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     expect(keyedRead.findings).toEqual([])
   })
 })
+
+
+it.runIf(ENGINE !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
+  expect(ENGINE).toBe('sqlite')
+})

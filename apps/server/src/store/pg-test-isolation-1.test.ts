@@ -20,3 +20,8 @@ describe.skipIf(testStoreEngine() !== 'pg' || !pairCanRun())('postgres worker is
     PARTNER_TIMEOUT_MS * 2 + 10_000,
   )
 })
+
+
+it.runIf(testStoreEngine() !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
+  expect(testStoreEngine()).toBe('sqlite')
+})
