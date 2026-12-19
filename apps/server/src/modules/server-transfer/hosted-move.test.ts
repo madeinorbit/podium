@@ -719,6 +719,39 @@ describe('server move to Podium Cloud', () => {
     expectAborted(r, { grantKept: false })
   })
 
+  it('checks held parts after a front 502 and resends only the missing part', async () => {
+    const r = await rig()
+    const forward = r.cloud.fetch
+    const calls: string[] = []
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      const route = new URL(url).pathname.replace('/import/v1', '')
+      const first = !calls.includes(route)
+      calls.push(route)
+      if (first && route === '/parts/0') {
+        return Response.json({ error: 'bad_gateway' }, { status: 502 })
+      }
+      const response = await forward(url, init)
+      if (first && route === '/parts/1') {
+        return Response.json({ error: 'bad_gateway', message: 'Lost reply' }, { status: 502 })
+      }
+      return response
+    })
+
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome).toMatchObject({ ok: true, state: 'committed' })
+    const start = calls.indexOf('/parts/0')
+    expect(calls.slice(start, start + 6)).toEqual([
+      '/parts/0',
+      '/status',
+      '/parts/0',
+      '/parts/1',
+      '/status',
+      '/parts/2',
+    ])
+    expectMoved(r)
+    await expectArrived(r)
+  })
+
   it('aborts on a part a front refuses for its size, once, and discards the claims after the fence (POD-9044)', async () => {
     const r = await rig({ frontLimit: PART / 2 })
     // The machine child writes the same file through a second connection. A normal write on
