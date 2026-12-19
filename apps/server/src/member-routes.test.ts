@@ -486,6 +486,45 @@ test('members read active names and roles; only the admin list carries emails', 
   expect((await read(carol)).status).toBe(401)
 })
 
+test('the directory leaves out a moved member whose invitation is not yet accepted (POD-9147)', async () => {
+  // A server move brings every member row along; each person other than the importer is a
+  // pending invitation bound to their member id until they accept. Their row is not disabled,
+  // but they are not an active member yet: the directory and the admin list must agree, or a
+  // client's member count flips between them (the personal Work list turns on and off).
+  const moved = 'mem_moved'
+  await memberFacts(store).create({
+    id: moved,
+    displayName: 'Moved',
+    role: 'member',
+    createdAt: '2026-01-01T00:00:00Z',
+    disabledAt: null,
+  })
+  await identity.workspace.memberships.invite({
+    actor: { memberId: firstAdminMemberId() },
+    role: 'member',
+    memberId: moved,
+    email: 'moved@example.com',
+  })
+  const read = async (action: string) => {
+    const hono = new Hono()
+    registerMemberRoutes(hono, () => ({
+      users: store.users,
+      identity: identity.workspace,
+      resolveUserId: async () => firstAdminMemberId(),
+      appUrl: () => undefined,
+    }))
+    return await (await hono.request(`https://workspace.example/auth/members/${action}`)).json()
+  }
+  const list = await read('list')
+  expect(list.members).toContainEqual(expect.objectContaining({ id: moved, status: 'invited' }))
+  const active = list.members
+    .filter((m: { status: string }) => m.status === 'active')
+    .map((m: { id: string }) => m.id)
+  const directory = (await read('directory')).members.map((m: { id: string }) => m.id)
+  expect(directory).not.toContain(moved)
+  expect([...directory].sort()).toEqual([...active].sort())
+})
+
 test('capabilities offer admin links for local password reset', () => {
   expect(identity.workspace.core.capabilities()).toMatchObject({
     selfSignUp: false,
