@@ -15,6 +15,7 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMachineCredential } from './machine-credential'
 import {
   createMachineSupervisorConnection,
   loadSupervisorState,
@@ -137,6 +138,52 @@ describe('the machine link asks the live directory before every dial', () => {
       expect(asks).toHaveLength(1)
       await vi.advanceTimersByTimeAsync(500)
       expect(asks[1]?.ask.avoid).toBe('m1')
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('a fresh pairing code follows a directory refusal of its not-yet-enrolled machine key', async () => {
+    vi.useFakeTimers()
+    Socket.all = []
+    vi.stubGlobal('WebSocket', Socket)
+    const dir = mkdtempSync(join(tmpdir(), 'podium-supervisor-pair-'))
+    dirs.push(dir)
+    const state = loadSupervisorState(dir)
+    createMachineCredential(dir)
+    const asks: Array<{ ask: LiveAsk; proof: Record<string, string> }> = []
+    const service = {
+      policy: 'disabled' as const,
+      state: 'stopped' as const,
+      observedAt: new Date().toISOString(),
+    }
+    const connection = createMachineSupervisorConnection({
+      stateDir: dir,
+      state,
+      serverUrl: 'wss://podium.example',
+      pairCode: 'PAIR-CODE',
+      build: { appVersion: 'test' },
+      deliveryCaps: [],
+      report: () => ({ server: service, agentExecution: service }),
+      onGrant: () => {},
+      liveDirectory: async (ask, proof) => {
+        asks.push({ ask, proof })
+        return asks.length === 1
+          ? { ok: false, refusal: 'not-found', status: 404, error: 'workspace_not_found' }
+          : { ok: true, target: target('m1', 1) }
+      },
+    })
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asks).toHaveLength(2)
+      expect(parseMachineProof(asks[0]?.proof[MACHINE_PROOF_HEADER] ?? null)?.kind).toBe('key')
+      expect(parseMachineProof(asks[1]?.proof[MACHINE_PROOF_HEADER] ?? null)).toEqual({
+        kind: 'pair',
+        machineId: state.machineId,
+        pairCode: 'PAIR-CODE',
+      })
+      expect(Socket.all[0]?.url).toContain('/live/m1/machine')
     } finally {
       connection.close()
     }

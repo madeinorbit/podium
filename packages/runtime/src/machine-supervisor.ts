@@ -1169,6 +1169,19 @@ export function createMachineSupervisorConnection(
           settleFirst(false)
           return
         }
+        if (
+          answer.refusal === 'not-found' &&
+          selected.kind !== 'pairCode' &&
+          deps.pairCode &&
+          !usePairCode &&
+          !failedRecoveryAttempt
+        ) {
+          // The directory refuses an unknown machine key the same way as an unknown workspace.
+          // A fresh pairing's key is not enrolled until its first pair hello, so try the captured
+          // one-use code next, as the socket's auth-failed path does.
+          usePairCode = true
+          liveWait = 'now'
+        }
         if (answer.refusal === 'update-required') {
           // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the
           // grant the link would have sent. It goes where that frame would, from this server.
