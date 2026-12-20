@@ -10,10 +10,12 @@
  *     RIG_LONG_MACHINE (default testbox-1), RIG_LONG_TURNS (default 40)
  *
  * Every fifth prompt starts `rig-long-output`, so the agent also writes a 64 KiB tool output.
- * Prints `{ sessionId, cwd, machine, turns }` once every prompt reached the agent.
+ * Prints `{ sessionId, issueId, title, cwd, machine, turns }` once every prompt reached the agent.
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { submitNow } from '@podium/protocol'
 import { login, trpc } from './admin'
 
 const machineName = process.env.RIG_LONG_MACHINE ?? 'testbox-1'
@@ -55,14 +57,26 @@ const api = trpc(await login()) as any
 const machines = (await api.machines.list.query()) as { id: string; name: string }[]
 const machine = machines.find((row) => row.name === machineName)
 if (!machine) throw new Error(`no machine named ${machineName}`)
-const created = await api.sessions.create.mutate({
-  agentKind: 'claude-code',
-  cwd: CWD,
-  title: `rig long session ${new Date().toISOString()}`,
-  machineId: machine.id,
+// A task with its first agent, as the owner's "New task" starts it (an `issue.start` record):
+// after the move the screens check opens it by clicking the task in the work list, the way an
+// owner does. A session without a task shows in no list an owner can click.
+const issueId = `iss_${randomUUID()}`
+const sessionId = randomUUID()
+const title = `rig long session ${new Date().toISOString()}`
+await submitNow(api, 'effects.create', {
+  id: `eff_${randomUUID()}`,
+  kind: 'issue.start',
+  target: { kind: 'issue', id: issueId },
+  // The test machine's folder is a fresh repository on `master`; the copy's default parent is not.
+  input: {
+    repoPath: CWD,
+    title,
+    parentBranch: 'master',
+    defaultAgent: 'claude-code',
+    machineId: machine.id,
+    sessionId,
+  },
 })
-if (!created.sessionId) throw new Error(`sessions.create answered ${JSON.stringify(created)}`)
-const sessionId = created.sessionId as string
 await until('the long session to be live', 90_000, async () => {
   const status = await api.sessions.status.query({ ref: sessionId })
   return status?.status === 'live' ? true : undefined
@@ -77,4 +91,4 @@ for (let turn = 1; turn <= turns; turn++) {
     prompts(sessionId).includes(text) ? true : undefined,
   )
 }
-console.log(JSON.stringify({ sessionId, cwd: CWD, machine: machineName, turns }))
+console.log(JSON.stringify({ sessionId, issueId, title, cwd: CWD, machine: machineName, turns }))

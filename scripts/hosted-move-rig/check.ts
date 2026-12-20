@@ -34,7 +34,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type BrowserContext, chromium, type Page } from '@playwright/test'
+import { type BrowserContext, chromium, devices, type Page } from '@playwright/test'
 import { chatBodyReadPath, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../apps/server/src/router'
@@ -165,11 +165,11 @@ async function browserContext(
   mobile = false,
 ): Promise<{ close(): Promise<void>; context: BrowserContext }> {
   const browser = await chromium.launch()
+  // The operator's real sizes: a 1600×1000 desktop window, an iPhone 13 with its user agent, so
+  // the server and the shell treat it as the phone it is (a bare 390×844 window is a desktop).
   const context = await browser.newContext({
     ignoreHTTPSErrors: true,
-    // The operator's real sizes: a 1600×1000 desktop window, an iPhone 13.
-    viewport: mobile ? { width: 390, height: 844 } : { width: 1600, height: 1000 },
-    ...(mobile ? { isMobile: true, hasTouch: true } : {}),
+    ...(mobile ? devices['iPhone 13'] : { viewport: { width: 1600, height: 1000 } }),
   })
   return { context, close: () => browser.close() }
 }
@@ -246,6 +246,7 @@ const textOf = async (page: Page, selector: string) =>
  *   RIG_SCREEN_SESSION  a session with a long chat         RIG_SCREEN_CWD      its working folder
  *   RIG_SCREEN_SEARCH   a word search finds
  *   RIG_SCREEN_SYNTH_SESSION, RIG_SCREEN_SYNTH_CWD  a long session on a test machine (long-session.ts)
+ *   RIG_SCREEN_SESSION_ISSUE/_TITLE, RIG_SCREEN_SYNTH_ISSUE/_TITLE  the task each one is opened by
  * Evidence is times and shots only; the report redacts the shots of a real workspace.
  */
 async function screens(mobile: boolean): Promise<void> {
@@ -314,14 +315,43 @@ async function screens(mobile: boolean): Promise<void> {
         )
       })
     }
-    const chatOf = async (name: string, id: string, folder: string) => {
+    // A session with a task is opened the way an owner does: the work list filtered by the task's
+    // title, the task clicked, its session's tab picked when the task has several. A session link
+    // (?pane=) loses to the stored layout's focus a few seconds after the load (POD-9174, r2),
+    // so the link is only the fallback for a session without a task (the rig's own runs).
+    const shownPane = () => new URL(page.url()).searchParams.get('pane')
+    const openByClick = async (id: string, task: string, title: string) => {
+      await page.goto(`${APP}/w/${SLUG}/workspace`)
+      const filter = page.getByPlaceholder('Filter tasks')
+      await filter.waitFor({ timeout: 60_000 })
+      await filter.fill(title)
+      await page.locator(`[data-issue-row="${task}"]`).first().click({ timeout: 60_000 })
+      const tab = page.locator(`[data-tab-drag-id="${id}"]`).first()
+      const deadline = Date.now() + 30_000
+      while (shownPane() !== id && Date.now() < deadline) {
+        if (await tab.isVisible().catch(() => false)) await tab.click()
+        await page.waitForTimeout(500)
+      }
+    }
+    const chatOf = async (
+      name: string,
+      id: string,
+      folder: string,
+      task?: string,
+      title?: string,
+    ) => {
       const query = `wt=${encodeURIComponent(folder)}&pane=${encodeURIComponent(id)}`
+      const opened = task !== undefined && title !== undefined ? 'click' : 'link'
       const pane = await timed(
         page,
         `${tag}-${name}`,
-        () => page.goto(`${APP}/w/${SLUG}/workspace?${query}`),
+        () =>
+          opened === 'click'
+            ? openByClick(id, task as string, title as string)
+            : page.goto(`${APP}/w/${SLUG}/workspace?${query}`),
         async () =>
-          (await shows(page, '.xterm')) || (await shows(page, '[data-testid="chat-surface"]')),
+          shownPane() === id &&
+          ((await shows(page, '.xterm')) || (await shows(page, '[data-testid="chat-surface"]'))),
       )
       const chatTab = page.getByTestId('mode-chat')
       const chat = await timed(
@@ -330,23 +360,37 @@ async function screens(mobile: boolean): Promise<void> {
         async () => {
           if (await chatTab.isVisible().catch(() => false)) await chatTab.click()
         },
-        async () => (await textOf(page, '[data-testid="chat-surface"]')).length > 200,
+        async () =>
+          shownPane() === id && (await textOf(page, '[data-testid="chat-surface"]')).length > 200,
       )
       return {
+        opened,
         paneMs: pane.firstContentMs,
         chatMs: chat.firstContentMs,
         screenshots: [pane.screenshot, chat.screenshot],
       }
     }
     await attempt(`${where}: a long session's chat, time to first content`, () =>
-      chatOf('session', session, cwd),
+      chatOf(
+        'session',
+        session,
+        cwd,
+        process.env.RIG_SCREEN_SESSION_ISSUE,
+        process.env.RIG_SCREEN_SESSION_TITLE,
+      ),
     )
     // The primary copy's own sessions keep their chat on machines the test may not reach; a long
     // session made on a test machine before the move (long-session.ts) is timed beside them.
     const synth = process.env.RIG_SCREEN_SYNTH_SESSION
     if (synth !== undefined) {
       await attempt(`${where}: a test machine's long session's chat, time to first content`, () =>
-        chatOf('synth', synth, process.env.RIG_SCREEN_SYNTH_CWD ?? RUNNING_CWD),
+        chatOf(
+          'synth',
+          synth,
+          process.env.RIG_SCREEN_SYNTH_CWD ?? RUNNING_CWD,
+          process.env.RIG_SCREEN_SYNTH_ISSUE,
+          process.env.RIG_SCREEN_SYNTH_TITLE,
+        ),
       )
     }
   } finally {
