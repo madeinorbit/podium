@@ -97,6 +97,8 @@ function turnEvent(input: {
   turnEpoch: number
   ev: 'started' | 'completed' | 'failed'
   provenance?: RuntimeEvent['provenance']
+  segmentId?: string
+  predecessorSegmentId?: string
 }): RuntimeEvent {
   const ev =
     input.ev === 'failed'
@@ -114,7 +116,11 @@ function turnEvent(input: {
     ev,
     at: input.at,
     provenance: input.provenance ?? 'live',
-    cursor: { segmentId: 'runtime-segment', components: { seq: input.seq } },
+    cursor: {
+      segmentId: input.segmentId ?? 'runtime-segment',
+      ...(input.predecessorSegmentId ? { predecessorSegmentId: input.predecessorSegmentId } : {}),
+      components: { seq: input.seq },
+    },
     observerGeneration: 1,
     turnEpoch: input.turnEpoch,
   }
@@ -527,6 +533,106 @@ describe('durable runtime observation gate', () => {
 
     await registry.dispose()
     await store.close()
+  })
+
+  it('admits a provider segment after the session own driver-local placeholder, but still refuses unrelated rotations (POD-9169)', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      const sessionId = await bindContract(registry, store)
+      const send = async (
+        targetSessionId: SessionId,
+        deliveryId: string,
+        event: RuntimeEvent,
+      ): Promise<void> => {
+        await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+          type: 'runtimeEvent',
+          deliveryId,
+          sessionId: targetSessionId,
+          event,
+        })
+      }
+
+      // The new session's first server-visible event sits on the terminal driver's
+      // driver-local placeholder (the binding was checkpointed there).
+      await send(
+        sessionId,
+        'placeholder',
+        stateEvent({
+          at: '2026-12-20T10:00:00.000Z',
+          seq: 1,
+          observerGeneration: 1,
+          turnEpoch: 0,
+          segmentId: `driver:${sessionId}`,
+        }),
+      )
+      // The provider segment's first event (its bootstrap state) stayed on the machine;
+      // the first turn arrives unlinked against the placeholder checkpoint.
+      const provider = 'claude:native:/transcript.jsonl'
+      await send(
+        sessionId,
+        'provider-unlinked',
+        turnEvent({
+          at: '2026-12-20T10:00:01.000Z',
+          seq: 2,
+          turnEpoch: 1,
+          ev: 'started',
+          segmentId: provider,
+        }),
+      )
+      expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
+      expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
+        cursor: { segmentId: provider },
+      })
+
+      // Provider-to-provider rotations still need their predecessor link.
+      await send(
+        sessionId,
+        'provider-rotation-unlinked',
+        turnEvent({
+          at: '2026-12-20T10:00:02.000Z',
+          seq: 3,
+          turnEpoch: 1,
+          ev: 'completed',
+          segmentId: 'claude:native:/other.jsonl',
+        }),
+      )
+      expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
+      expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
+        cursor: { segmentId: provider },
+      })
+
+      // Another session's driver-local placeholder is not this session's to leave.
+      const otherSessionId = await bindContract(registry, store)
+      await send(
+        otherSessionId,
+        'foreign-placeholder',
+        stateEvent({
+          at: '2026-12-20T10:00:00.000Z',
+          seq: 1,
+          observerGeneration: 1,
+          segmentId: `driver:${sessionId}`,
+        }),
+      )
+      await send(
+        otherSessionId,
+        'foreign-provider',
+        turnEvent({
+          at: '2026-12-20T10:00:03.000Z',
+          seq: 2,
+          turnEpoch: 1,
+          ev: 'started',
+          segmentId: provider,
+        }),
+      )
+      expect(await store.events.listRuntimeEvents(otherSessionId)).toHaveLength(1)
+      expect(await store.events.runtimeEventCheckpoint(otherSessionId)).toMatchObject({
+        cursor: { segmentId: `driver:${sessionId}` },
+      })
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
   })
 
   it('keeps live-tail and completion-reconcile overlap exact after reload', async () => {

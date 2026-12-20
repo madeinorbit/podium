@@ -65,6 +65,11 @@ import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage, MachineDiagnosticReport } from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  ClaudeCausalObserver,
+  claudeTranscriptSegmentId,
+} from '../../../adapters/claude-code/state-provider.js'
+import { compareProviderCursor } from '../../../observer.js'
+import {
   harnessInterrupt,
   harnessNeedsSubmitVerification,
   harnessUsesRawFirstTurn,
@@ -6990,4 +6995,80 @@ it.each([
     .resume({ kind: 'claude-session', value: 'native-session' }, SPEC)
   const archive = await session.export()
   expect(archive.files[0]?.path).toBe('sessions/session.jsonl')
+})
+
+describe('the driver-local prefix hands over to the provider segment (POD-9169)', () => {
+  it('links every event of the successor segment after a real Claude bootstrap keeps its link local', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    const prefix = `driver:${sessionId}`
+    const nativeId = 'native-claude-9169'
+    const transcriptPath = `/home/agent/.claude/projects/-work/${nativeId}.jsonl`
+    const segmentId = claudeTranscriptSegmentId(nativeId, {
+      path: transcriptPath,
+      device: '2049',
+      inode: '1',
+    })
+    // A new Claude session posts its first hook naming the conversation before any
+    // observation binds. The daemon publishes that resume ref and the terminal driver
+    // turns it into a `binding` event on its driver-local prefix, which the server
+    // checkpoints.
+    world.runtime.observe({
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: { kind: 'claude-session', value: nativeId },
+      confidence: 'exact',
+      observerGeneration: 1,
+      bindingVersion: session.binding.bindingVersion,
+    })
+    const at = new Date(world.now()).toISOString()
+    const observer = new ClaudeCausalObserver({
+      podiumSessionId: sessionId,
+      observerGeneration: 1,
+      bindingVersion: session.binding.bindingVersion,
+      providerSessionId: nativeId,
+      transcriptPath,
+      transcriptSegmentId: segmentId,
+      bootstrapState: { phase: 'idle', since: at, workingMsTotal: 0, nativeSubagentCount: 0 },
+      bootstrapOffset: 0,
+      now: () => at,
+    })
+    const bootstrap = observer.bootstrap()
+    if (!bootstrap) throw new Error('expected a Claude bootstrap observation')
+    // The provider segment's first event is a state snapshot, which the daemon keeps
+    // on the machine (POD-7682): its predecessor link never reaches the server.
+    world.observe(sessionId, bootstrap)
+    // The live UserPromptSubmit hook then opens the first turn on the same segment.
+    const opened = await observer.observeHook(
+      {
+        hook_event_name: 'UserPromptSubmit',
+        session_id: nativeId,
+        transcript_path: transcriptPath,
+        prompt_id: 'prompt-1',
+      },
+      120,
+      'human',
+    )
+    if (!opened) throw new Error('expected a Claude turn-opened observation')
+    expect(opened).toMatchObject({ transitionKind: 'turn_opened', provenance: 'live', turnEpoch: 1 })
+    world.observe(sessionId, opened)
+
+    const events = world.frames.flatMap((frame) =>
+      frame.type === 'runtimeEvent' && frame.sessionId === sessionId ? [frame.event] : [],
+    )
+    expect(events[0]).toMatchObject({ t: 'binding', cursor: { segmentId: prefix } })
+    const successor = events.filter((event) => event.cursor.segmentId === segmentId)
+    expect(successor.map((event) => event.t)).toEqual(expect.arrayContaining(['state', 'turn']))
+    // Every event on the successor segment names the placeholder as its predecessor,
+    // not only the local state event the server never sees.
+    for (const event of successor) expect(event.cursor.predecessorSegmentId).toBe(prefix)
+
+    // Simulate the daemon frame sink: state changes stay on the machine. The server's
+    // stream is the binding on the placeholder and then the first live turn; the turn
+    // must order after the checkpoint through its predecessor link.
+    const serverVisible = events.filter((event) => event.t !== 'state')
+    expect(serverVisible.map((event) => event.t)).toEqual(['binding', 'turn'])
+    expect(compareProviderCursor(serverVisible[0]!.cursor, serverVisible[1]!.cursor)).toBe('after')
+  })
 })
