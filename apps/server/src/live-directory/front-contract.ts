@@ -36,6 +36,8 @@ const BODY_LIMIT_PREFIXES = [
   '/sync/',
   '/bootstrap',
   '/import/v1/parts/',
+  '/import/v1/transcripts/',
+  '/import/v1/transcripts',
   '/import/v1/begin',
   '/machine-upload/',
   '/trpc/sessions.uploadImage',

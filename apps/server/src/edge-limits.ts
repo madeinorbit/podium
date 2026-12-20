@@ -10,7 +10,9 @@ export const MAX_REQUEST_BODY_BYTES = 10 * MIB + MIB
 export function bodyLimit(path: string): number {
   if (path.startsWith('/sync/') || path === '/bootstrap') return 8 * MIB
   // A hosted import's part (at most 16 MiB) and its manifest (POD-9040, workspace-import/routes.ts).
-  if (path.startsWith('/import/v1/parts/')) return 16 * MIB
+  if (path.startsWith('/import/v1/parts/') || path.startsWith('/import/v1/transcripts/'))
+    return 16 * MIB
+  if (path === '/import/v1/transcripts') return 128 * MIB
   // Begin carries the whole manifest: MAX_BEGIN_BYTES (128 MiB) and its JSON envelope.
   if (path === '/import/v1/begin') return 129 * MIB
   // A daemon's upload: one file of at most 4 MiB (POD-9060, modules/chat-history/upload-route.ts).
