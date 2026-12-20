@@ -123,6 +123,80 @@ describe('piRecordToItems', () => {
     ])
   })
 
+  it.each([
+    'bash',
+    'powershell',
+  ])('declares the %s log and keeps the raw tail on failure', (toolName) => {
+    const path = `/tmp/pi-${toolName}-0123456789abcdef.log`
+    const tail = 'last line'
+    const [item] = piRecordToItems(
+      entry('out', {
+        role: 'toolResult',
+        toolName,
+        toolCallId: 'call_1',
+        content: [
+          {
+            type: 'text',
+            text: `${tail}\n\n[Showing lines 2-2 of 2 (50.0KB limit). Full output: ${path}]\n\nCommand exited with code 1`,
+          },
+        ],
+        details: {
+          truncation: { truncated: true, content: tail, totalBytes: 60_000 },
+          fullOutputPath: path,
+        },
+        isError: true,
+      }),
+    )
+    expect(item).toMatchObject({
+      toolResult: tail,
+      toolUseId: 'call_1',
+      toolExecution: { status: 'failed', output: { capture: 'truncated' } },
+      fullOutput: { file: path, bytes: 60_000, tempTail: tail },
+    })
+  })
+
+  it('only declares a log for native shell truncation metadata and a matching filename', () => {
+    const path = '/tmp/pi-bash-0123456789abcdef.log'
+    const message = {
+      role: 'toolResult',
+      toolName: 'bash',
+      content: [{ type: 'text', text: `[Full output: ${path}]` }],
+    }
+    const details = {
+      fullOutputPath: path,
+      truncation: { truncated: true, content: 'last line' },
+    }
+    for (const record of [
+      message,
+      { ...message, details: { fullOutputPath: path } },
+      { ...message, toolName: 'read', details },
+      { ...message, details: { ...details, fullOutputPath: '/tmp/other.log' } },
+      { ...message, details: { ...details, fullOutputPath: path.slice(5) } },
+    ]) {
+      expect(piRecordToItems(entry('out', record))[0]).not.toHaveProperty('fullOutput')
+    }
+  })
+
+  it('uses the top-level path of a cancelled interactive bash execution', () => {
+    const path = '/tmp/pi-bash-0123456789abcdef.log'
+    const [, item] = piRecordToItems(
+      entry('b1', {
+        role: 'bashExecution',
+        command: 'cat log',
+        output: 'last line',
+        truncated: true,
+        fullOutputPath: path,
+        cancelled: true,
+      }),
+    )
+    expect(item).toMatchObject({
+      toolUseId: 'b1',
+      toolResult: 'last line',
+      toolExecution: { status: 'interrupted', output: { capture: 'truncated' } },
+      fullOutput: { file: path, tempTail: 'last line' },
+    })
+  })
+
   it('renders a provider error as the assistant turn that failed', () => {
     expect(
       piRecordToItems(

@@ -5,9 +5,8 @@
  * `FullOutputSource`): in the record, or in a side file the harness wrote. Here, and only here,
  * that becomes the item's body:
  *
- * - A SIDE FILE is read only when its real path lies directly in the session's own
- *   `tool-results` folder (the folder beside the session's transcript, also real-pathed) and it
- *   is a regular file. Anything else is never opened; the item keeps the record's preview.
+ * - A SIDE FILE must be a regular file in the location allowed for the session by the harness.
+ *   A missing file or a path outside that location leaves the record's preview in place.
  * - A body up to {@link OUTPUT_BODY_WHOLE_MAX_BYTES} is kept whole; above it, the first and the
  *   last {@link OUTPUT_BODY_KEPT_END_BYTES}, and the item says how much was cut and where.
  * - The item's preview is redone from the whole output (first and last 2 kB, whole lines), the
@@ -40,6 +39,7 @@ import {
 } from '@podium/model'
 import { createImageCapture, withoutImageSources } from './image-capture'
 import type { ChatBodySpool } from './spool'
+import { matchesTempLog, openTempLog } from './temp-log'
 
 const log = createLogger('daemon:chat-bodies')
 
@@ -93,10 +93,14 @@ function createOutputCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
     const bare = withoutFullOutput(item)
     let found: Captured | undefined
     try {
-      found =
-        'text' in source
-          ? captureBytes(deps.spool, sessionId, new TextEncoder().encode(source.text), source)
-          : captureFile(deps, sessionId, source)
+      if ('text' in source) {
+        found = captureBytes(deps.spool, sessionId, new TextEncoder().encode(source.text), source)
+      } else if (source.tempTail !== undefined) {
+        const fd = deps.transcriptPathOf(sessionId) ? openTempLog(source.file) : undefined
+        if (fd !== undefined) found = captureOpenFile(deps, sessionId, source, fd)
+      } else {
+        found = captureFile(deps, sessionId, source)
+      }
     } catch (err) {
       log.warn('a tool output body could not be stored', { sessionId, itemId: item.id, err })
     }
@@ -222,9 +226,20 @@ function captureFile(
     return undefined
   }
   const fd = openSync(real, 'r')
+  return captureOpenFile(deps, sessionId, source, fd)
+}
+
+function captureOpenFile(
+  deps: ChatBodyCaptureDeps,
+  sessionId: SessionId,
+  source: Extract<FullOutputSource, { file: string }>,
+  fd: number,
+): Captured | undefined {
   try {
     const stat = fstatSync(fd)
     if (!stat.isFile()) return undefined
+    if (source.tempTail !== undefined && !matchesTempLog(fd, stat, source.tempTail, source.bytes))
+      return undefined
     const size = stat.size
     if (size <= OUTPUT_PREVIEW_THRESHOLD_BYTES) {
       const text = new TextDecoder().decode(readAt(fd, 0, size))

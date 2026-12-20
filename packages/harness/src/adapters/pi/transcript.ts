@@ -1,4 +1,4 @@
-import type { TranscriptItem } from '@podium/model'
+import { isAbsoluteMachinePath, machinePathBasename, type TranscriptItem } from '@podium/model'
 import { fileTranscript, supported, type TranscriptSourceInput } from '../../manifest.js'
 import { locatePiSessionFile } from '../../pi/paths.js'
 import type { HarnessRuntimeObservation } from '../../transcript-types.js'
@@ -65,7 +65,7 @@ export function piRecordToItems(record: unknown): TranscriptItem[] {
           ...executionOutput(output, {
             ...(typeof message.exitCode === 'number' ? { exitCode: message.exitCode } : {}),
             ...(message.cancelled === true ? { status: 'interrupted' as const } : {}),
-            ...(message.truncated === true ? { truncated: true } : {}),
+            ...(message.truncated === true ? shellLog('bash', message.fullOutputPath, output) : {}),
           }),
           ...(entryId ? { toolUseId: entryId } : {}),
           ...(ts ? { ts } : {}),
@@ -221,19 +221,53 @@ function piThinkingVisibility(message: Record<string, unknown>): 'full' | 'summa
     : 'full'
 }
 
+/** Pi 1.5 writes private logs in the OS temp directory (utils/output-files.js).
+ * A shell tool puts its path in details, an interactive bashExecution on the message.
+ * Only the daemon checks the directory and matches the file to the recorded tail. */
+function shellLog(tool: string, path: unknown, tail: string | undefined, bytes?: unknown) {
+  if (
+    !tail ||
+    typeof path !== 'string' ||
+    !isAbsoluteMachinePath(path) ||
+    /^pi-(bash|powershell)-[0-9a-f]{16}\.log$/.exec(machinePathBasename(path))?.[1] !== tool
+  ) {
+    return { truncated: true }
+  }
+  return {
+    file: {
+      path,
+      tempTail: tail,
+      ...(typeof bytes === 'number' && Number.isSafeInteger(bytes) ? { bytes } : {}),
+    },
+  }
+}
+
 function toolResultItem(
   entryId: string | undefined,
   message: Record<string, unknown>,
   ts: string | undefined,
 ): TranscriptItem | undefined {
   const toolUseId = stringField(message, 'toolCallId')
-  const resultText = executionText(message.content)
+  const tool = stringField(message, 'toolName') ?? ''
+  const details =
+    (tool === 'bash' || tool === 'powershell') && isRecord(message.details)
+      ? message.details
+      : undefined
+  const truncation =
+    isRecord(details?.truncation) && details.truncation.truncated === true
+      ? details.truncation
+      : undefined
+  // The text part appends a local path and sometimes an exit message. The truncation
+  // record holds the actual last lines of output, without those annotations.
+  const tail = truncation && stringField(truncation, 'content')
+  const resultText = tail ?? executionText(message.content)
   const isError = message.isError === true
   return {
     id: entryId ?? (toolUseId ? `${toolUseId}:out` : SYNTHESIZED_ITEM_ID_PREFIX),
     role: 'tool',
     text: '',
     ...executionOutput(resultText, {
+      ...(truncation ? shellLog(tool, details?.fullOutputPath, tail, truncation.totalBytes) : {}),
       ...(typeof message.isError === 'boolean'
         ? { status: isError ? ('failed' as const) : ('completed' as const) }
         : {}),

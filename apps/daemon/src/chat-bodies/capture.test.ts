@@ -3,7 +3,7 @@
  * the harness's own mappers and the daemon's capture, and the stored body is compared byte for
  * byte with what the harness recorded.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -268,5 +268,133 @@ describe('the spool', () => {
       'waiting',
     ])
     expect(small.bytes).toBeLessThanOrEqual(20_000)
+  })
+})
+
+describe('golden: pi shell logs', () => {
+  const logs: string[] = []
+  afterEach(() => {
+    for (const log of logs.splice(0)) rmSync(log, { force: true })
+  })
+
+  const logPath = (dir = tmpdir()) => join(dir, `pi-bash-${randomBytes(8).toString('hex')}.log`)
+  function writeLog(path: string, text: string) {
+    writeFileSync(path, text, { flag: 'wx', mode: 0o600 })
+    logs.push(path)
+  }
+
+  // Pi 1.5 JSONL toolResult, with generated output in place of the private text.
+  // The last 1,600 lines fit the byte limit. Pi omits the final LF in the record.
+  const tail = `${'last line'.padEnd(31, '.')}\n`.repeat(1600).slice(0, -1)
+  const whole = `${'first line\n'.repeat(300)}${tail}\n`
+  function result(path: string) {
+    const mapper = transcriptRecordMapperFor('pi')
+    if (!mapper) throw new Error('no pi mapper')
+    const [item] = mapper({
+      type: 'message',
+      id: 'ab5a0a4e',
+      parentId: '57f31578',
+      timestamp: '2026-12-18T10:00:00.000Z',
+      message: {
+        role: 'toolResult',
+        toolCallId: 'call_1',
+        toolName: 'bash',
+        content: [
+          {
+            type: 'text',
+            text: `${tail}\n\n[Showing lines 301-1900 of 1900 (50.0KB limit). Full output: ${path}]`,
+          },
+        ],
+        details: {
+          truncation: {
+            content: tail,
+            truncated: true,
+            truncatedBy: 'bytes',
+            totalLines: 1900,
+            totalBytes: Buffer.byteLength(whole),
+            outputLines: 1600,
+            outputBytes: Buffer.byteLength(tail),
+            lastLinePartial: false,
+            firstLineExceedsLimit: false,
+            maxLines: 2000,
+            maxBytes: 51200,
+          },
+          fullOutputPath: path,
+        },
+        isError: false,
+        durationMs: 42,
+        timestamp: Date.parse('2026-12-18T10:00:00.000Z'),
+      },
+    })
+    if (!item) throw new Error('no pi result')
+    return item
+  }
+
+  it('stores the whole log and rebuilds the preview from the original output', () => {
+    const path = logPath()
+    writeLog(path, whole)
+    const done = capture(result(path))
+    expectPreview(done, whole)
+    expect(done.toolExecution?.output).toMatchObject({
+      capture: 'complete',
+      body: { bytes: Buffer.byteLength(whole), sha256: sha(Buffer.from(whole)), lines: 1900 },
+    })
+    expect(storedBody().equals(Buffer.from(whole))).toBe(true)
+    expect(JSON.stringify(done)).not.toContain(path)
+  })
+
+  it('captures an interactive Bash log without a byte count or final newline', () => {
+    const path = logPath()
+    const output = `${'é\n'.repeat(1999)}done`
+    const text = `first\n${output}`
+    writeLog(path, text)
+    const mapper = transcriptRecordMapperFor('pi')
+    if (!mapper) throw new Error('no pi mapper')
+    const [, item] = mapper({
+      type: 'message',
+      id: 'b1',
+      message: {
+        role: 'bashExecution',
+        command: 'cat log',
+        output,
+        exitCode: 0,
+        cancelled: false,
+        truncated: true,
+        fullOutputPath: path,
+      },
+    })
+    if (!item) throw new Error('no pi result')
+    const done = capture(item)
+    expectPreview(done, text)
+    expect(done.toolExecution).toMatchObject({ exitCode: 0, output: { capture: 'complete' } })
+    expect(storedBody().equals(Buffer.from(text))).toBe(true)
+  })
+
+  it('keeps the preview when a log is gone, outside temp, linked, or mismatched', () => {
+    const outside = logPath(root)
+    writeLog(outside, whole)
+    const linked = logPath()
+    const target = logPath()
+    writeLog(target, whole)
+    // An ordinary side file still requires the session's tool-results directory.
+    const generic = capture({ ...result(target), fullOutput: { file: target } } as TranscriptItem &
+      FullOutputCarrier)
+    expect(generic.toolExecution?.output?.body).toBeUndefined()
+    symlinkSync(target, linked)
+    logs.push(linked)
+    const wrongSize = logPath()
+    writeLog(wrongSize, `extra\n${whole}`)
+    const wrongTail = logPath()
+    writeLog(wrongTail, `${whole.slice(0, -2)}!\n`)
+    for (const path of [logPath(), outside, linked, wrongSize, wrongTail]) {
+      const done = capture(result(path))
+      expect(done.toolResult).toMatch(/^last line/)
+      expect(done.toolExecution?.output?.tail).toMatch(/^last line/)
+      expect(done.toolExecution?.output?.capture).toBe('truncated')
+      expect(done.toolExecution?.output?.body).toBeUndefined()
+      expect(JSON.stringify(done)).not.toContain(path)
+      expect('fullOutput' in done).toBe(false)
+    }
+    expect(spool.list()).toEqual([])
   })
 })

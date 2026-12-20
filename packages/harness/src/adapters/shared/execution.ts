@@ -67,7 +67,7 @@ interface OutputFacts {
   note?: string
   /** The whole output is in a side file the harness wrote; `text` is the part the record holds
    * (POD-9059). */
-  file?: { path: string; bytes?: number }
+  file?: { path: string; bytes?: number; tempTail?: string }
   mediaType?: string
 }
 
@@ -104,6 +104,7 @@ export function executionOutput(
     ? {
         file: facts.file.path,
         ...(facts.file.bytes !== undefined ? { bytes: facts.file.bytes } : {}),
+        ...(facts.file.tempTail !== undefined ? { tempTail: facts.file.tempTail } : {}),
         ...shared,
       }
     : long
@@ -128,8 +129,10 @@ export function executionOutput(
               ? 'truncated'
               : 'complete',
         ...(facts.note ? { note: facts.note.slice(0, 1_000) } : {}),
-        // A side file's end is not in the record: the daemon reads it from the file.
-        ...(long && !facts.file ? { tail: previewTail(text) } : {}),
+        // Keep the last lines when the record includes the end of a temporary log.
+        ...(long && (!facts.file || facts.file.tempTail !== undefined)
+          ? { tail: previewTail(text) }
+          : {}),
       },
     },
     ...(fullOutput ? { fullOutput } : {}),

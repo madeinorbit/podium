@@ -51,12 +51,17 @@ export function storedBodyBytes(body: Pick<TranscriptOutputBody, 'bytes' | 'cut'
 /**
  * WHERE AN ADAPTER FOUND THE WHOLE OUTPUT (daemon only, never on the wire): in the record
  * (`text`), or in a side file the harness wrote (`file`, an absolute path as recorded, with the
- * size the harness recorded when it did). Only the daemon reads a file, and only inside the
- * session's own tool-results folder after a real-path check.
+ * size the harness recorded when it did). Only the daemon reads a file, after checking that
+ * it is in the location allowed for the session by the harness.
  */
 export type FullOutputSource = (
   | { readonly text: string }
-  | { readonly file: string; readonly bytes?: number }
+  | {
+      readonly file: string
+      readonly bytes?: number
+      /** An adapter-recognized log in the OS temp directory. Verify its suffix before capture. */
+      readonly tempTail?: string
+    }
 ) & {
   readonly mediaType?: string
   /** The harness itself recorded less than the program printed. */
