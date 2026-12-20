@@ -339,6 +339,8 @@ async function openFleetPlane(): Promise<
         serverUrl,
         stateDir,
         state,
+        // Every live dial resolves its address through /live/where (POD-9105).
+        liveDirectory: true,
         ...(process.env.FIXTURE_FLEET_PAIR_CODE
           ? { pairCode: process.env.FIXTURE_FLEET_PAIR_CODE }
           : {}),

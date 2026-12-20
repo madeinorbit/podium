@@ -87,6 +87,8 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
     const base = {
       serverUrl,
       stateDir: clientDir,
+      // Every /machine dial asks the server's live directory first (POD-9105).
+      liveDirectory: true,
       build: { appVersion: '1.0.0', wireSchemaDigest: wireSchemaDigest() },
       deliveryCaps: ['update.delivery.feed'],
       report,

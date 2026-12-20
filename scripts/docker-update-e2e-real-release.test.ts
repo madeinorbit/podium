@@ -1,7 +1,7 @@
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { desiredParentUnit, legacyUnitNames } from '@podium/runtime/topology-migration'
@@ -90,8 +90,11 @@ describe('real-release row expectations still match the code they describe', () 
     // so it is the one whose field names rot against THIS checkout instead of
     // against a tag. `unavailable` is how the silent stranding was recorded, so
     // the row's whole claim is that the status stays `ok`.
-    const service = readFileSync(join(root, 'apps/server/src/modules/updates/service.ts'), 'utf8')
-    expect(service).toContain("{ status: 'ok' } | { status: 'unavailable'; reason: string }")
+    const targets = readFileSync(
+      join(root, 'apps/server/src/modules/updates/channel-targets.ts'),
+      'utf8',
+    )
+    expect(targets).toContain("{ status: 'ok' } | { status: 'unavailable'; reason: string }")
     expect(lane).toContain('.outcome.status // ""')
     expect(lane).toContain('real_headless_only_is_offered')
   })
@@ -104,9 +107,12 @@ describe('real-release row expectations still match the code they describe', () 
     // before the row deleted anything. A row that cannot tell "we looked and it
     // is fine" from "we have not looked yet" is the defect under test wearing a
     // test's clothes.
-    const service = readFileSync(join(root, 'apps/server/src/modules/updates/service.ts'), 'utf8')
-    expect(service).toContain('checkedAt')
-    expect(service).toMatch(/FORCED_CHECK_INTERVAL_MS = 30_000/)
+    const targets = readFileSync(
+      join(root, 'apps/server/src/modules/updates/channel-targets.ts'),
+      'utf8',
+    )
+    expect(targets).toContain('checkedAt')
+    expect(targets).toMatch(/FORCED_CHECK_INTERVAL_MS = 30_000/)
     expect(lane).toContain('REAL_STABLE_CHECK_BASELINE')
     expect(lane).toContain('(( at > REAL_STABLE_CHECK_BASELINE )) || return 1')
   })
@@ -426,9 +432,16 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
         },
       }),
     )
+    const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo')
+    const cargo =
+      spawnSync('cargo', ['--version'], { stdio: 'ignore' }).status === 0
+        ? 'cargo'
+        : join(cargoHome, 'bin', 'cargo')
+    if (!existsSync(cargo) && cargo !== 'cargo')
+      throw new Error('cargo is required for the desktop verifier')
     const verifyDesktop = (artifact: string, signaturePath: string) => {
       execFileSync(
-        'cargo',
+        cargo,
         [
           'run',
           '--quiet',

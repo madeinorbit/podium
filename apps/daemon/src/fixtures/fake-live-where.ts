@@ -16,9 +16,11 @@ export function serveFakeLiveWhere(
   options: { workspaceId?: string; token?: string } = {},
   httpServer?: RequestServer,
 ): void {
-  const server =
-    httpServer ?? (wss as unknown as { _server?: RequestServer })._server
+  const server = httpServer ?? (wss as unknown as { _server?: RequestServer })._server
   if (!server) throw new Error('fake live directory needs a standalone WebSocketServer HTTP server')
+  // A WebSocketServer created on its own port installs a catch-all 426 responder; the fake
+  // server's directory answers those requests instead.
+  server.removeAllListeners('request')
   server.on('request', (req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake')
     if (url.pathname !== LIVE_WHERE_PATH) {
@@ -31,8 +33,7 @@ export function serveFakeLiveWhere(
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(
       JSON.stringify({
-        workspaceId:
-          options.workspaceId ?? url.searchParams.get('workspace') ?? 'ws_fake',
+        workspaceId: options.workspaceId ?? url.searchParams.get('workspace') ?? 'ws_fake',
         slot: 'local',
         base: `http://localhost:${port}`,
         token: options.token ?? 'fake-connect-token',

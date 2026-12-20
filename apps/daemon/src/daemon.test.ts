@@ -91,7 +91,7 @@ import {
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { WebSocketServer, WebSocket as WS } from 'ws'
+import { WebSocketServer, type WebSocket as WS } from 'ws'
 import type { DaemonContext } from './control/context'
 import { launchServerDriverSession, sessionHandlers, stopSessionProcess } from './control/session'
 import {
@@ -131,7 +131,7 @@ import { DiscoveryWorkerClient, type WorkerLike } from './worker-client'
 
 /** A fake daemon server that also answers the live directory (POD-9105). */
 function fakeServer(port = 0): WebSocketServer {
-  const wss = fakeServer(port)
+  const wss = new WebSocketServer({ port })
   serveFakeLiveWhere(wss)
   return wss
 }
@@ -2271,6 +2271,8 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         agentKind: 'claude-code',
         cwd: '/tmp',
         lastKnownGeometry: { cols: 120, rows: 45 },
+        // The fresh daemon's recovery already holds generation 1 of the survivor.
+        observationGeneration: 2,
       })
       await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
       await new Promise((r) => setTimeout(r, 800))
@@ -2408,6 +2410,8 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         agentKind: 'claude-code',
         cwd: '/tmp',
         lastKnownGeometry: G,
+        // The fresh daemon's recovery already holds generation 1 of the survivor.
+        observationGeneration: 2,
       })
       await waitFor(() => b.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
       // The fix: the reattaching daemon seeds a fresh idle state for the survivor.

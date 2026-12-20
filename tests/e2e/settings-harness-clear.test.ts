@@ -26,6 +26,7 @@ import { SessionRegistry } from '../../apps/server/src/live/relay'
 import { RepoRegistry } from '../../apps/server/src/repo-registry'
 import { appRouter } from '../../apps/server/src/router'
 import { openTestStore } from '../../apps/server/src/test-support/open-test-store'
+import { requestPartsOf } from '../../apps/server/src/test-support/request-parts'
 import { makeTrpc } from '../../apps/web/src/app/trpc'
 import { saveSettingsAsCommands } from '../../apps/web/src/features/settings/save-settings'
 
@@ -121,7 +122,7 @@ async function withSettingsHttp(
         router: appRouter,
         req,
         createContext: () => ({
-          registry,
+          ...requestPartsOf(registry),
           repos,
           capability: principal.capability,
           principal,
@@ -136,7 +137,7 @@ async function withSettingsHttp(
       const personal: Record<string, unknown> = {}
       const instance: Record<string, unknown> = {}
       for (const [path, value] of Object.entries(values)) {
-        if (path.startsWith('roles.')) personal[path] = value
+        if (path.startsWith('roles.') || path.startsWith('notifications.')) personal[path] = value
         else instance[path] = value
       }
       if (Object.keys(personal).length > 0) await write.personal(personal)
@@ -237,7 +238,14 @@ describe('optional instance resets through the web save and HTTP transport', () 
     'deployment.telemetryInstallId': 'saved-install',
     'deployment.telemetrySince': 0,
   }
-  const instanceClears = Object.fromEntries(Object.keys(configured).map((path) => [path, null]))
+  // Personal leaves whose absence from DEFAULT_SETTINGS makes them clearable too.
+  const personalConfigured = {
+    'notifications.email': false,
+    'notifications.emailMuted': ['mention' as const],
+  }
+  const instanceClears = Object.fromEntries(
+    [...Object.keys(configured), ...Object.keys(personalConfigured)].map((path) => [path, null]),
+  )
   const harnesses = Object.fromEntries(
     ['coding', 'background'].map((role) => [`roles.${role}.harness`, 'codex']),
   )
@@ -259,18 +267,36 @@ describe('optional instance resets through the web save and HTTP transport', () 
       settingsLeafPaths(PodiumSettings)
         .filter((path) => readSettingsLeaf(DEFAULT_SETTINGS, path) === undefined)
         .sort(),
-    ).toEqual([...Object.keys(configured), ...Object.keys(roleChoices)].sort())
+    ).toEqual(
+      [
+        ...Object.keys(configured),
+        ...Object.keys(personalConfigured),
+        ...Object.keys(roleChoices),
+      ].sort(),
+    )
   })
 
   it('resetting all omitted optional leaves clears persisted preferences and settings still load', async () =>
     withSettingsHttp(async ({ store, user, patches, seed, save }) => {
-      const previous = await seed({ ...roleChoices, ...configured, ...nullableHibernation })
-      for (const [path, value] of Object.entries(roleChoices)) {
-        expect(readSettingsLeaf(previous, path)).toBe(value)
+      const seeded = await seed({
+        ...roleChoices,
+        ...personalConfigured,
+        ...configured,
+        ...nullableHibernation,
+      })
+      // Without mail delivery configured the server's resolved view folds the email leaves
+      // away; the settings screen that loaded them from a mail-enabled server still resets
+      // the omitted leaves it held, so present that baseline here.
+      const previous = applySettingsPatch(seeded, personalConfigured)
+      for (const [path, value] of Object.entries({ ...roleChoices, ...personalConfigured })) {
+        expect(readSettingsLeaf(previous, path)).toEqual(value)
       }
       for (const [path, value] of Object.entries(configured)) {
         expect(readSettingsLeaf(previous, path)).toBe(value)
         expect(readSettingsLeaf(await store.settings.getSettings(), path)).toBe(value)
+      }
+      for (const path of Object.keys(personalConfigured)) {
+        expect(readSettingsLeaf(await store.settings.getSettings(), path)).toBeUndefined()
       }
       patches.length = 0
 
@@ -292,7 +318,7 @@ describe('optional instance resets through the web save and HTTP transport', () 
       expect(result.saved).toEqual(DEFAULT_SETTINGS)
       expect(await store.settings.getSettingsFor(user)).toEqual(DEFAULT_SETTINGS)
       expect(await store.settings.getSettings()).toEqual(DEFAULT_SETTINGS)
-      for (const path of Object.keys(roleChoices)) {
+      for (const path of [...Object.keys(roleChoices), ...Object.keys(personalConfigured)]) {
         expect(await store.settings.userPreferences.keysFor(user)).not.toContain(path)
       }
       for (const path of Object.keys(configured)) {

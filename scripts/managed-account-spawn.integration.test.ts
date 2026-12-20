@@ -274,14 +274,16 @@ async function spawnAndDumpEnv(
           machineAccess: 'allowed',
           principal: { kind: 'user', userId: 'managed-account-test-user' },
         },
-        ...(access ? { access } : {}),
       }),
     ),
   )
+  // The public spawn frame never carries a credential; it arrives on the start material and
+  // is remembered on the daemon's in-memory access store before the process starts.
+  expect(msg).not.toHaveProperty('access')
   // The credential crosses only in `access`: the plain env carries none.
   expect(msg.env).toBeUndefined()
 
-  await sessionHandlers.spawn(h.ctx, msg)
+  await sessionHandlers.spawn(h.ctx, { ...msg, ...(access ? { access } : {}) } as never)
 
   await waitFor(() => h.sent.some((m) => m.type === 'bind' || m.type === 'spawnError'))
   const bind = h.sent.find((m) => m.type === 'bind')

@@ -27,6 +27,7 @@ import { makeIssueClient } from '@podium/issue-client'
 import { firstAdminMemberId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runWorkflowCli, type WorkflowCliDeps } from '../../cli/src/workflow-cli'
+import { userCommandPrincipal } from './command-principal'
 import { startServer } from './server'
 import { attachHostDaemon } from './test-support/host-daemon'
 
@@ -165,8 +166,17 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
     expect(status).toContain(run.id)
     expect(status).toContain('current: ship — Ship')
 
-    // The advance actually landed in the store, not just in the rendered packet.
-    const after = await registry.services.workflows.status({ runId: run.id }, operator)
+    // The advance actually landed in the store, not just in the rendered packet. Runs are
+    // private to their sessions' owner, so read with the administrator's real principal.
+    const admin = userCommandPrincipal(
+      registry.workspaceId,
+      await firstAdminMemberId(registry.sessionStore),
+      'admin',
+    )
+    const after = await registry.services.workflows.status(
+      { runId: run.id },
+      { ...operator, principal: admin },
+    )
     expect(after.steps.find((s) => s.stepId === 'build')?.status).toBe('complete')
 
     // The counterfactual: the OTHER step did not advance, so "complete" above is
