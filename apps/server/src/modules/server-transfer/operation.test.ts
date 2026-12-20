@@ -122,7 +122,6 @@ describe('server-move operation', () => {
     })
   })
 
-
   it.each([
     'before runner',
     'while runner holds chain',
@@ -292,6 +291,17 @@ describe('server-move operation', () => {
     expect(projectRecoveryOperation(sealed, entry, 100).awaiting).toHaveLength(1)
     record.operationId = 'another-move'
     expect(project()).toBe(sealed)
+  })
+
+  it('allows the live hosted transcript copy to outlast the machine staging deadline', async () => {
+    const kind = serverMoveOperationKind({} as ServerTransferService)
+    const plan = await kind.plan({
+      input: { target: { kind: 'hosted', origin: 'https://cloud.example.com' } },
+    } as never)
+    expect(plan.steps[1]).toMatchObject({ id: 'transcripts', title: 'Copying transcripts' })
+    expect(kind.runners.transcripts?.reversible).toBe(true)
+    expect(kind.deadlines?.transcripts?.totalMs).toBe(24 * 60 * 60_000)
+    expect(kind.deadlines?.stage?.totalMs).toBe(30 * 60_000)
   })
 
   it('declares the stable five-step lifecycle plan with only pre-fence cancellation', async () => {

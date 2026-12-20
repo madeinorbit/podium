@@ -68,6 +68,8 @@ export interface HostedTargetRecord {
   workspaceId?: string
   slug?: string
   handoverKey?: string
+  /** Progress while hashing or reconciling the inventory, zero during upload. */
+  transcriptFilesScanned?: number
   /** The hosted read-back of the lake, confirmed before the fence. */
   transcripts?: TranscriptProof
   /** The package exported under the fence. */

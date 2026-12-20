@@ -27,10 +27,11 @@ function moveFacts(operation: Operation) {
     Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
   const hosted =
     details.hosted && typeof details.hosted === 'object'
-      ? (details.hosted as { origin?: unknown })
+      ? (details.hosted as Record<string, unknown>)
       : undefined
   return {
     hostedOrigin: typeof hosted?.origin === 'string' ? hosted.origin : undefined,
+    transcriptFilesScanned: number(hosted?.transcriptFilesScanned),
     transcripts: TranscriptProof.safeParse(details.transcripts).data,
     partsSent: number(details.partsSent),
     totalParts: number(details.totalParts),
@@ -59,14 +60,21 @@ function ServerMoveProgress({
           ? 'The move stopped. This server is serving the workspace again.'
           : `Moving the server to ${targetName}`}
       </p>
-      {facts.totalBytes !== undefined && facts.totalBytes > 0 && (
+      {facts.transcriptFilesScanned ? (
         <p className="settings-micro">
-          Sent {megabytes(facts.bytesCopied ?? 0)} of {megabytes(facts.totalBytes)}
-          {facts.partsSent !== undefined && facts.totalParts !== undefined
-            ? ` · ${facts.partsSent} of ${facts.totalParts} parts`
-            : ''}
-          {facts.rows !== undefined ? ` · ${facts.rows.toLocaleString()} rows` : ''}
+          Checked {facts.transcriptFilesScanned.toLocaleString()} transcript files
         </p>
+      ) : (
+        facts.totalBytes !== undefined &&
+        facts.totalBytes > 0 && (
+          <p className="settings-micro">
+            Sent {megabytes(facts.bytesCopied ?? 0)} of {megabytes(facts.totalBytes)}
+            {facts.partsSent !== undefined && facts.totalParts !== undefined
+              ? ` · ${facts.partsSent} of ${facts.totalParts} parts`
+              : ''}
+            {facts.rows !== undefined ? ` · ${facts.rows.toLocaleString()} rows` : ''}
+          </p>
+        )
       )}
       {facts.transcripts && (
         <details className="settings-micro">

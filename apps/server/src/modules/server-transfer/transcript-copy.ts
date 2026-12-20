@@ -1,5 +1,5 @@
 /**
- * Copy the lake twice, while the workspace is still writable. The first pass is optimistic:
+ * Scan the lake twice, while the workspace is still writable. The first pass is optimistic:
  * the mirror can still append, rotate or delete. For the second pass only the mirror pauses.
  * A local blob's etag identifies the file version read (all mirror writes are replacements).
  * Check the final key set and every version again, re-reading changed files only. A resumed
@@ -55,6 +55,11 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
   }
 
   const scan = async (paused: boolean) => {
+    let count = 0
+    const report = (transcriptFilesScanned: number) => {
+      const hosted = run.record().hosted
+      if (hosted) run.update({ hosted: { ...hosted, transcriptFilesScanned } })
+    }
     const keys: BlobKey[] = []
     for await (const { key } of files.list(blobKey('transcripts'))) {
       check()
@@ -63,8 +68,13 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
     const records: (TranscriptEntry | undefined)[] = []
     await windowed(keys, async (key, i) => {
       check()
+      if (Date.now() - lastReport >= 500) {
+        report(count)
+        lastReport = Date.now()
+      }
       const seen = versions.get(key)
       if (seen && seen.etag === (await files.head(key))?.etag) {
+        count++
         records[i] = seen.entry
         return
       }
@@ -78,10 +88,14 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
         throw fail(codes.SNAPSHOT_FAILED, 'A transcript object exceeds the import part limit.')
       }
       const bytes = new Uint8Array(await new Response(got.body).arrayBuffer())
+      if (bytes.length !== got.size)
+        throw fail(codes.SNAPSHOT_FAILED, 'A transcript file could not be read in full.')
+      count++
       const entry: TranscriptEntry = [key, bytes.length, sha256Hex(bytes)]
       versions.set(key, { entry, etag: got.etag })
       records[i] = entry
     })
+    report(0)
     return records.filter((entry): entry is TranscriptEntry => entry !== undefined)
   }
 
@@ -112,7 +126,9 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
         : undefined
       if (answer?.sha256 !== hash) {
         const got = await files.get(blobKey(key))
-        const bytes = got && new Uint8Array(await new Response(got.body).arrayBuffer())
+        if (got && got.size !== size) await got.body.cancel()
+        const bytes =
+          got?.size === size && new Uint8Array(await new Response(got.body).arrayBuffer())
         if (!bytes || bytes.length !== size || sha256Hex(bytes) !== hash) {
           if (!paused) return // Changed under the live pass. The paused pass will catch it.
           throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file changed during upload.')

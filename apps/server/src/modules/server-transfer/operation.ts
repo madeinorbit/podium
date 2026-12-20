@@ -65,7 +65,7 @@ export interface ServerMoveReality {
   now: number
 }
 
-type MovePhase = 'preflight' | 'stage' | 'validate'
+type MovePhase = 'preflight' | 'stage' | 'transcripts' | 'validate'
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -390,6 +390,7 @@ function transferDetails(record: TransferRecord): Record<string, unknown> {
       ? {
           hosted: {
             origin: record.hosted.origin,
+            transcriptFilesScanned: record.hosted.transcriptFilesScanned ?? 0,
             ...(record.hosted.workspaceId ? { workspaceId: record.hosted.workspaceId } : {}),
           },
         }
@@ -454,8 +455,8 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
     // discarded, and a failure is reported instead of orphaned.
     onRecord: async (record) => {
       await recordDetails(record).catch(reportDetailsFailure)
-      if (run.currentPhase === 'stage') {
-        await context.engine.recordProgress(operation.id, 'stage', {
+      if (run.currentPhase === 'stage' || run.currentPhase === 'transcripts') {
+        await context.engine.recordProgress(operation.id, run.currentPhase, {
           state: 'running',
           progress: { done: record.bytesCopied, total: record.totalBytes },
           detail: record.hosted ? 'Copying transcripts' : 'Copying server state',
@@ -463,9 +464,12 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
       }
     },
     onPhase: (phase, state, record) => {
-      run.currentPhase = phase
+      run.currentPhase =
+        phase === 'stage' && operation.steps?.some((step) => step.id === 'transcripts')
+          ? 'transcripts'
+          : phase
       void recordDetails(record).catch(reportDetailsFailure)
-      void context.engine.recordProgress(operation.id, phase, {
+      void context.engine.recordProgress(operation.id, run.currentPhase, {
         state,
         ...(phase === 'stage'
           ? {
@@ -531,11 +535,9 @@ export function serverMoveOperationKind(
     plan: (context) => ({
       steps: [
         { id: 'preflight', title: 'Checking the move' },
-        {
-          id: 'stage',
-          title:
-            context.input.target.kind === 'hosted' ? 'Copying transcripts' : 'Copying server state',
-        },
+        context.input.target.kind === 'hosted'
+          ? { id: 'transcripts', title: 'Copying transcripts' }
+          : { id: 'stage', title: 'Copying server state' },
         { id: 'validate', title: 'Verifying the copy' },
         { id: 'fence', title: 'Pausing this server' },
         { id: 'cutover', title: 'Switching servers' },
@@ -573,13 +575,14 @@ export function serverMoveOperationKind(
         reversible: true,
         ensure: async ({ operation, context }) => {
           ensureMoveRun(operation, context)
-          return {
-            state: 'running',
-            detail:
-              context.input.target.kind === 'hosted'
-                ? 'Copying transcripts'
-                : 'Copying server state',
-          }
+          return { state: 'running', detail: 'Copying server state' }
+        },
+      },
+      transcripts: {
+        reversible: true,
+        ensure: async ({ operation, context }) => {
+          ensureMoveRun(operation, context)
+          return { state: 'running', detail: 'Copying transcripts' }
         },
       },
       validate: {
@@ -664,8 +667,9 @@ export function serverMoveOperationKind(
     },
     deadlines: {
       preflight: { silenceMs: 60_000, totalMs: 5 * 60_000 },
+      stage: { silenceMs: 3 * 60_000, totalMs: 30 * 60_000 },
       // A live transcript copy can take hours. The waiting grant still expires independently.
-      stage: { silenceMs: 10 * 60_000, totalMs: 24 * 60 * 60_000 },
+      transcripts: { silenceMs: 10 * 60_000, totalMs: 24 * 60 * 60_000 },
       validate: { silenceMs: 60_000, totalMs: 5 * 60_000 },
       fence: { silenceMs: 2 * 60_000, totalMs: 10 * 60_000 },
       '#cancel': { totalMs: 60_000 },

@@ -618,7 +618,7 @@ export class ServerTransferService {
       }
       if (!resumable) this.journal.begin(record)
       hooks.onPhase?.('preflight', 'done', record)
-      if (!resumable || resumable.state === 'preparing') {
+      if (!resumable || resumable.state === 'preparing' || target.resumeStage) {
         hooks.onPhase?.('stage', 'running', record)
       } else {
         hooks.onPhase?.('stage', 'done', record)
@@ -656,7 +656,15 @@ export class ServerTransferService {
       }
       let fenceHeld = false
       try {
-        if (resumable && resumable.state !== 'preparing') await target.resumeStage?.(run)
+        if (resumable && resumable.state !== 'preparing' && target.resumeStage) {
+          await target.resumeStage(run)
+          hooks.onPhase?.('stage', 'done', run.record())
+          if (resumable.state !== 'staged') {
+            hooks.onPhase?.('validate', 'running', run.record())
+            await target.validate(run)
+            hooks.onPhase?.('validate', 'done', run.record())
+          }
+        }
         if (this.journal.read()?.state === 'preparing') {
           await run.step('open')
           await target.open(run)

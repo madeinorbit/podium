@@ -358,13 +358,17 @@ describe('add machine choices', () => {
       id: 'moving',
       state: 'running',
       kind: 'server-move',
-      steps: [{ id: 'stage', state: 'running', title: 'Copying transcripts' }],
+      steps: [{ id: 'transcripts', state: 'running', title: 'Copying transcripts' }],
       details: { bytesCopied: 1048576, totalBytes: 4194304 },
     } as NonNullable<typeof status.operation>
     status.noteOperation(operation)
     render()
     expect(screen.getByText('Copying transcripts').getAttribute('aria-current')).toBe('step')
     expect(screen.getByText('Sent 1.0 MB of 4.0 MB')).toBeTruthy()
+    act(() =>
+      status.noteOperation({ ...operation, details: { hosted: { transcriptFilesScanned: 3 } } }),
+    )
+    expect(screen.getByText('Checked 3 transcript files')).toBeTruthy()
     const transcripts = { files: 4, bytes: 4194304, sha256: 'a'.repeat(64) }
     act(() => status.noteOperation({ ...operation, details: { transcripts } }))
     expect(screen.getByText('Verified 4 transcript files · 4.0 MB')).toBeTruthy()
