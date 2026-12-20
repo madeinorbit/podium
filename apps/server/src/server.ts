@@ -19,6 +19,7 @@ import {
   MIN_CLIENT_WIRE_VERSION,
   type MobileWebIdentity,
   type ServedWebIdentity,
+  type UpdateGrantMessage,
   type UpdateTarget,
   wireSchemaDigest,
 } from '@podium/protocol'
@@ -150,7 +151,7 @@ import { bareLiveDialAnswer } from './live-directory/bare-path'
 import { FRONT_CONTRACT } from './live-directory/front-contract'
 import { frontRefusal, refusedToFront } from './live-directory/front-guard'
 import { directoryPorts, liveDirectoryParts, operatorTake } from './live-directory/process'
-import { registerLiveDirectoryRoute } from './live-directory/route'
+import { type DirectoryComposition, registerLiveDirectoryRoute } from './live-directory/route'
 import { registerLocateProofRoute } from './locate-proof-route'
 import { forwardToSupervisor, machineChildCommand } from './machine-child'
 import { runsInMachineChild } from './machine-child-procedures'
@@ -207,6 +208,7 @@ import { ChannelTargets, openChannelTargets } from './modules/updates/channel-ta
 import {
   openPrebuiltDaemonRelease,
   PREBUILT_DAEMON_ROUTE,
+  type PrebuiltDaemonRelease,
 } from './modules/updates/prebuilt-daemon-release'
 import { DEV_FEED_ROUTE } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
@@ -214,6 +216,7 @@ import { importGrantsOf } from './modules/workspace-import/grants'
 import { WORKSPACE_IMPORT } from './modules/workspace-import/refs'
 import { registerWorkspaceImportRoutes } from './modules/workspace-import/routes'
 import { importMaxBytes, WorkspaceImportService } from './modules/workspace-import/service'
+import { servedUpdateKeyRotations } from './modules/workspace-import/update-key'
 import {
   operatorTokenFor,
   operatorTokensFor,
@@ -785,6 +788,30 @@ function processRolesOf(opts: StartServerOptions): ReadonlySet<ServerProcessRole
         ? resolveServerProcessRoles(others, process.env)
         : new Set<ServerProcessRole>()
   return new Set<ServerProcessRole>([...rest, 'api', 'machine'])
+}
+
+/**
+ * The deployment daemon's grant as the live directory hands it out (POD-9106): the same frame a
+ * live link sends, the hello's rotation chain included (`servedUpdateKeyRotations`, POD-9045), so
+ * the stored grant every machine process of the workspace joins carries it whoever wrote it first.
+ */
+async function directoryGrant(
+  composition: DirectoryComposition,
+  release: PrebuiltDaemonRelease,
+): Promise<UpdateGrantMessage> {
+  const rotations = servedUpdateKeyRotations(
+    release.publicKey,
+    release.rotations,
+    await composition.store.settings.moveUpdateKeyRotation(),
+  )
+  return {
+    type: 'updateGrant',
+    grantId: randomUUID(),
+    issuedAt: Date.now(),
+    target: release.target,
+    updatePubkey: release.publicKey,
+    ...(rotations && rotations.length > 0 ? { updateKeyRotations: [...rotations] } : {}),
+  }
 }
 
 /** The live fields of `/version`, as a machine child answers them (POD-8168). */
@@ -1825,13 +1852,7 @@ async function bootServer(
                 await composition.store.updateRecovery.hostedGrant(
                   machineId,
                   daemonRelease.sourceDigest,
-                  {
-                    type: 'updateGrant',
-                    grantId: randomUUID(),
-                    issuedAt: Date.now(),
-                    target: daemonRelease.target,
-                    updatePubkey: daemonRelease.publicKey,
-                  },
+                  await directoryGrant(composition, daemonRelease),
                 )
               ).grant,
           }

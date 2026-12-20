@@ -122,6 +122,37 @@ describe('UpdatesService', () => {
     await selfHosted.svc.convergeHostedDaemon(asMachineId('hosted'))
     expect(selfHosted.send).not.toHaveBeenCalled()
   })
+
+  // POD-9045 r1: a machine moved in took hosted's first grant before the process that judges
+  // grants had followed the move's rotation at a hello; the grant carries the hello's chain.
+  it("carries the hello's rotation chain with the publisher key in every grant", async () => {
+    const sourceDigest = 'abcdef0'.padEnd(40, '2')
+    const rotation = { from: 'source-key', to: 'hosted-key', signature: 'sig' }
+    const db = openDatabase(':memory:')
+    db.exec(WORKSPACE_META)
+    const persistence = new UpdateRecoveryStore(selfHostedQueriesOver(db))
+    const { svc, send } = make([m('moved', { version: '0.4.0' })], {
+      hostedDaemon: {
+        sourceDigest,
+        claimGrant: (id, grant) => persistence.hostedGrant(id, sourceDigest, grant),
+      },
+      updatePubkey: () => 'hosted-key',
+      updateKeyRotations: async () => [rotation],
+    })
+    await svc.targets.setTarget('dev', {
+      version: '0.4.1',
+      critical: true,
+      trust: 'instance',
+      artifacts: { headless: { delivery: 'feed', platforms: {} } },
+    })
+    await svc.convergeHostedDaemon(asMachineId('moved'))
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send.mock.calls[0]![1]).toMatchObject({
+      updatePubkey: 'hosted-key',
+      updateKeyRotations: [rotation],
+    })
+    db.close()
+  })
   it('never grants an older release to a newer machine through a wave, Apply or repair', async () => {
     const version = '0.4.1-dev.16+bbbbbbb'
     const { svc, send } = make([m('newer', { version })])

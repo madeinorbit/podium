@@ -19,7 +19,7 @@
  * This deployment's own key never signs a rotation to another server's: it is not bound to one
  * workspace. A move out of the hosted service keeps the manual `podium update-key trust`.
  */
-import type { UpdateKeyRotation } from '@podium/protocol'
+import { UpdateKeyRotation } from '@podium/protocol'
 import { verifyUpdateKeyRotation } from '@podium/runtime/update-key-trust'
 import type { PackageManifest } from '../workspace-package/format'
 
@@ -90,4 +90,23 @@ export function rotationsWithMove(
   if (move === undefined) return deployment
   const after = deployment.findIndex((rotation) => rotation.from === move.to)
   return [...deployment, move, ...(after < 0 ? [] : deployment.slice(after))]
+}
+
+/**
+ * What a returning machine is served, at its hello and with every update grant: the deployment's
+ * chain and, in a workspace moved in from a server with its own key, the stored move rotation
+ * (`MOVE_ROTATION_KEY`, a JSON rotation). Without a deployment key nothing is served, whatever the
+ * workspace holds. The grant carries it because the process that judges a grant may hold a pin
+ * that has not yet followed it at a hello (r1 of POD-9045: the daemon's link took the move's
+ * rotation; the parent's executor verified with the source's key 10 s later).
+ */
+export function servedUpdateKeyRotations(
+  updatePubkey: string | undefined,
+  deployment: readonly UpdateKeyRotation[] | undefined,
+  storedMove: string | undefined,
+): readonly UpdateKeyRotation[] | undefined {
+  if (updatePubkey === undefined || storedMove === undefined) return deployment
+  const move = UpdateKeyRotation.safeParse(JSON.parse(storedMove))
+  if (!move.success) return deployment
+  return rotationsWithMove(deployment ?? [], move.data)
 }

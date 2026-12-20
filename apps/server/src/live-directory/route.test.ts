@@ -63,6 +63,7 @@ function composition(
       },
       machines: { proveCredential } as never,
       updateRecovery: {} as never,
+      settings: {} as never,
       machinePairingCodes: {
         peek: async (code: string) => (code === 'open-code' ? '{}' : undefined),
       } as never,

@@ -285,6 +285,7 @@ import { UpdatesService } from '../modules/updates/service'
 import type { UpdateEffects } from '../modules/updates/update-effect'
 import { readUsageSummary } from '../modules/usage-summary'
 import type { WorkflowService } from '../modules/workflows/service'
+import { servedUpdateKeyRotations } from '../modules/workspace-import/update-key'
 import { asSystemWrite } from '../plain-command-scope'
 import type { WorkspaceLimitsOf } from '../plan-limits'
 import { privateResourceAccess } from '../private-resources'
@@ -1318,6 +1319,26 @@ export class SessionRegistry {
         ? { updatePubkey: () => deploymentUpdateKey.publicKey }
         : this.capabilities.instanceSigningKey && options.updatePubkey
           ? { updatePubkey: options.updatePubkey }
+          : {}),
+      // The hello's chain, with every grant (POD-9045): see `servedUpdateKeyRotations`.
+      ...(deploymentUpdateKey
+        ? {
+            updateKeyRotations: async () =>
+              servedUpdateKeyRotations(
+                deploymentUpdateKey.publicKey,
+                deploymentUpdateKey.rotations,
+                await this.store.settings.moveUpdateKeyRotation(),
+              ),
+          }
+        : this.capabilities.instanceSigningKey && options.updatePubkey
+          ? {
+              updateKeyRotations: async () =>
+                servedUpdateKeyRotations(
+                  options.updatePubkey?.(),
+                  options.updateKeyRotations?.(),
+                  await this.store.settings.moveUpdateKeyRotation(),
+                ),
+            }
           : {}),
       nextGrantId: () => randomUUID(),
       // The process's targets (POD-8192): resolved once for every workspace it holds. Only the

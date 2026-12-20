@@ -4,6 +4,7 @@ import { asMachineId, resolveMachineChannel } from '@podium/model'
 import type {
   ConvergenceState,
   UpdateGrantMessage,
+  UpdateKeyRotation,
   UpdateStatusMessage,
   UpdateTarget,
 } from '@podium/protocol'
@@ -94,8 +95,14 @@ export interface UpdatesDeps {
   send(machineId: MachineId, message: UpdateGrantMessage): void
   now(): number
   nextGrantId(): string
-  /** Current publisher key, diagnostic-only in a grant; never replaces a daemon pin. */
+  /** Current publisher key; never replaces a daemon pin on its word alone. */
   updatePubkey?(): string
+  /**
+   * The old-key-signed path to {@link updatePubkey} this workspace's machines are served at their
+   * hello (`servedUpdateKeyRotations`), carried with each grant: the process that judges a grant
+   * may not yet have followed it at a hello of its own (POD-9045).
+   */
+  updateKeyRotations?(): Promise<readonly UpdateKeyRotation[] | undefined>
   concurrency: number
   /**
    * The instance's fleet default channel, read PER CALL so a Settings write is
@@ -1902,6 +1909,7 @@ export class UpdatesService {
           : {}),
         target,
         ...(this.deps.updatePubkey ? { updatePubkey: this.deps.updatePubkey() } : {}),
+        ...(await this.grantRotations()),
       }
       let created = true
       if (cause.initiator.kind === 'hosted-deployment') {
@@ -1965,6 +1973,13 @@ export class UpdatesService {
       issued.push(machineId)
     }
     return issued
+  }
+
+  /** The grant's rotation chain, when this server has a key and a chain to serve. */
+  private async grantRotations(): Promise<{ updateKeyRotations?: UpdateKeyRotation[] }> {
+    if (!this.deps.updatePubkey || !this.deps.updateKeyRotations) return {}
+    const rotations = await this.deps.updateKeyRotations()
+    return rotations && rotations.length > 0 ? { updateKeyRotations: [...rotations] } : {}
   }
 
   /**

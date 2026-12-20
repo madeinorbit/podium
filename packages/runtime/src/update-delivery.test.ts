@@ -11,6 +11,7 @@ import {
   PROGRESS_REPORT_PERCENT_STEP,
   verifyTarball,
 } from './update-delivery'
+import { updateKeyRotationPayload } from './update-key-trust'
 
 const scratchDirs = vi.hoisted(() => [] as string[])
 
@@ -722,6 +723,59 @@ describe('fetchArtifact signing-key diagnosis', () => {
         pubkey,
         pinnedPubkey: pubkey,
         publisherPubkey: replacementPubkey,
+        trust: 'instance',
+      }),
+    ).rejects.toThrow(/publisher update key was replaced after this machine enrolled/)
+  })
+
+  // POD-9045 r1: a machine moved to a hosted server took the hosted grant while the process that
+  // judges grants still pinned the source's key. The grant's chain proves the new key from the pin.
+  const rotatedAsset = (bytes: Uint8Array) => ({
+    url: 'https://x.test/moved.tgz',
+    digest: 'sha256-' + createHash('sha256').update(bytes).digest('base64'),
+    signature: cryptoSign(null, bytes, replacement.privateKey).toString('base64'),
+  })
+
+  it('trusts the publisher key when the grant chain leads to it from the pin', async () => {
+    const bytes = new Uint8Array([1, 9, 4, 5])
+    const rotation = {
+      from: pubkey,
+      to: replacementPubkey,
+      signature: cryptoSign(
+        null,
+        updateKeyRotationPayload(pubkey, replacementPubkey),
+        privateKey,
+      ).toString('base64'),
+    }
+    const fetched = await fetchArtifact(rotatedAsset(bytes), {
+      fetch: (async () => new Response(bytes)) as unknown as typeof fetch,
+      pubkey,
+      pinnedPubkey: pubkey,
+      publisherPubkey: replacementPubkey,
+      updateKeyRotations: [rotation],
+      trust: 'instance',
+    })
+    expect([...fetched.bytes]).toEqual([...bytes])
+  })
+
+  it('keeps the pin when the grant chain is not signed by the pinned key', async () => {
+    const bytes = new Uint8Array([1, 9, 4, 6])
+    const forged = {
+      from: pubkey,
+      to: replacementPubkey,
+      signature: cryptoSign(
+        null,
+        updateKeyRotationPayload(pubkey, replacementPubkey),
+        replacement.privateKey,
+      ).toString('base64'),
+    }
+    await expect(
+      fetchArtifact(rotatedAsset(bytes), {
+        fetch: (async () => new Response(bytes)) as unknown as typeof fetch,
+        pubkey,
+        pinnedPubkey: pubkey,
+        publisherPubkey: replacementPubkey,
+        updateKeyRotations: [forged],
         trust: 'instance',
       }),
     ).rejects.toThrow(/publisher update key was replaced after this machine enrolled/)

@@ -1,5 +1,6 @@
 import { MachineServiceAssignment, MachineServiceReport } from '@podium/model'
 import { z } from 'zod'
+import { UpdateKeyRotation } from '../handshake/envelope'
 import { UpdateSpaceEstimate } from '../update/space'
 import { UpdateTarget } from '../update/target'
 
@@ -47,8 +48,13 @@ export const UpdateGrantMessage = z.object({
   repair: z.boolean().optional(),
   /** Explicit operator re-apply may lift a legacy machine's rollback veto. */
   retryRollback: z.boolean().optional(),
-  /** Publisher key that made this artifact signature; diagnostic only on the daemon. */
+  /** Publisher key that made this artifact signature; trusted only through the chain below. */
   updatePubkey: z.string().min(1).optional(),
+  /**
+   * Old-key-signed path to updatePubkey, oldest first: the hello's chain, carried with the grant
+   * so a machine whose pin has not yet followed it at a hello can still prove the key (POD-9045).
+   */
+  updateKeyRotations: z.array(UpdateKeyRotation).optional(),
   target: UpdateTarget,
 })
 export type UpdateGrantMessage = z.infer<typeof UpdateGrantMessage>

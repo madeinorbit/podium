@@ -180,6 +180,13 @@ its key, and the hosted deployment offers another one. The pin moves with the wo
    takes the hosted key on its first hosted hello. A machine that was offline during the move,
    and even through later rotations of the hosted key, does the same when it connects. A
    machine pinned to any other key stays blocked; nothing drops a pin.
+6. Every update grant carries the same chain (`updateKeyRotations`), whether a machine process
+   or the live directory wrote it first. A machine's daemon and its parent each hold the pin, and
+   each follows the chain at its own hello. The grant reaches the parent through the daemon. In
+   the first test move of the primary copy, the parent checked hosted's first grant with the
+   source's key ten seconds before it took the rotation itself. That grant was refused and never
+   sent again. The parent now trusts the grant's signer only when the chain leads from its own pin
+   to that key, signature by signature, and the pin itself still moves only at a hello.
 
 The hosted chain must be whole for that last point. The publisher
 (`scripts/prepare-hosted-daemon.ts`) writes the chain beside the build as `rotations.json`. A

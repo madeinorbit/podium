@@ -22,7 +22,11 @@ import {
   type UpdateTrustRoot,
 } from '@podium/protocol'
 import { fetchFromReleaseOrigin, releaseOriginForArtifact } from './release-origins'
-import { updateKeyFingerprint } from './update-key-trust'
+import {
+  acceptsUpdateKeyRotation,
+  type UpdateKeyRotation,
+  updateKeyFingerprint,
+} from './update-key-trust'
 
 /** The baked Podium release key: the `release` trust root. */
 export const PODIUM_UPDATE_PUBKEY = 'MCowBQYDK2VwAyEAG12/153QJI/SePyYeJQhBSbh1ZsFgkoMkwb823NiYOU='
@@ -38,8 +42,15 @@ export interface DeliveryDeps {
    * `instance` trust root. Required whenever {@link trust} is `instance`.
    */
   pinnedPubkey?: string
-  /** Key the publisher says signed this artifact; diagnostic only, never trusted implicitly. */
+  /** Key the publisher says signed this artifact; never trusted on its word alone. */
   publisherPubkey?: string
+  /**
+   * The grant's old-key-signed path to {@link publisherPubkey} (POD-9045). A machine that moved
+   * to another server may take that server's first grant before the process holding its pin has
+   * adopted the server's key at a hello; the same chain proves the key here: trusted only when it
+   * leads, signature by signature, from {@link pinnedPubkey} to {@link publisherPubkey}.
+   */
+  updateKeyRotations?: readonly UpdateKeyRotation[]
   /**
    * WHICH KEY THIS TARGET'S SIGNATURE MUST BE UNDER.
    *
@@ -348,6 +359,18 @@ async function readArtifact(
   }
 }
 
+/**
+ * The `instance` trust root: the pinned key, or the publisher's key when the grant's rotation
+ * chain proves it from the pin (the hello's rule, `acceptsUpdateKeyRotation`).
+ */
+function instanceKey(deps: DeliveryDeps): string | undefined {
+  const { pinnedPubkey: pinned, publisherPubkey: publisher } = deps
+  if (pinned === undefined || publisher === undefined || publisher === pinned) return pinned
+  return acceptsUpdateKeyRotation(pinned, publisher, deps.updateKeyRotations ?? [])
+    ? publisher
+    : pinned
+}
+
 export async function fetchArtifact(
   asset: PlatformAsset,
   deps: DeliveryDeps,
@@ -361,7 +384,7 @@ export async function fetchArtifact(
   // now, and a quarter-gigabyte download that was always going to end in
   // "requires the server update key pinned at pairing" is minutes of a fleet
   // machine's time spent proving something knowable in a nanosecond.
-  const trustedPubkey = deps.trust === 'instance' ? deps.pinnedPubkey : deps.pubkey
+  const trustedPubkey = deps.trust === 'instance' ? instanceKey(deps) : deps.pubkey
   if (trustedPubkey === undefined) {
     throw new Error('this target requires the server update key pinned at pairing')
   }

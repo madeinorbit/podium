@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { MachineId, UserId } from '@podium/model'
-import { type DaemonHandshake, UpdateKeyRotation } from '@podium/protocol'
+import type { DaemonHandshake, UpdateKeyRotation } from '@podium/protocol'
 import { parseWirePublicKey } from '@podium/runtime/signing'
 import { TRPCError } from '@trpc/server'
 import { LimitsUnavailable, type PlanLimitReached } from '../../plan-limits'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { SettingsAuditRow } from '../../store/settings-audit'
-import { rotationsWithMove } from '../workspace-import/update-key'
+import { servedUpdateKeyRotations } from '../workspace-import/update-key'
 import { CLOUD_MACHINE_NOT_SHARED } from './cloud-custody'
 import {
   type MachineLimit,
@@ -337,23 +337,18 @@ export async function authenticateDaemon(
   return { ok: false, reason: HELLO_DENIED_REASON }
 }
 
-/**
- * The rotations a returning machine is served: the deployment's chain and, in a workspace moved
- * in from a server with its own update key, the move's rotation from that key (POD-9045,
- * `workspace-import/update-key.ts`), so a machine that still pins the source's key follows.
- * Without a deployment key nothing is served, whatever the workspace holds.
- */
+/** The rotations a returning machine is served (`servedUpdateKeyRotations`, POD-9045). */
 async function helloRotations(
   deps: MachinesDeps,
   updatePubkey: string | undefined,
 ): Promise<readonly UpdateKeyRotation[] | undefined> {
   const deployment = deps.updateKeyRotations?.()
   if (updatePubkey === undefined) return deployment
-  const stored = await deps.store.settings.moveUpdateKeyRotation()
-  if (stored === undefined) return deployment
-  const move = UpdateKeyRotation.safeParse(JSON.parse(stored))
-  if (!move.success) return deployment
-  return rotationsWithMove(deployment ?? [], move.data)
+  return servedUpdateKeyRotations(
+    updatePubkey,
+    deployment,
+    await deps.store.settings.moveUpdateKeyRotation(),
+  )
 }
 
 /** Database-owned ownership transfer. */

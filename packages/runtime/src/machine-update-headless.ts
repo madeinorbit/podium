@@ -92,6 +92,7 @@ export function createHeadlessMachineUpdateAdapter(deps: {
         pubkey: deps.pubkey ?? PODIUM_UPDATE_PUBKEY,
         pinnedPubkey: deps.pinnedPubkey(),
         publisherPubkey: grant.updatePubkey,
+        ...(grant.updateKeyRotations ? { updateKeyRotations: grant.updateKeyRotations } : {}),
         verifyDigest: plan.asset.digest !== `signature:${plan.asset.signature}`,
         trust: grant.target.trust,
         signal,

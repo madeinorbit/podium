@@ -78,6 +78,8 @@ export type DirectoryComposition = Pick<DataComposition, 'id' | 'memberOfRequest
     readonly machines: Pick<DataComposition['store']['machines'], 'proveCredential'>
     readonly machinePairingCodes: Pick<DataComposition['store']['machinePairingCodes'], 'peek'>
     readonly updateRecovery: Pick<DataComposition['store']['updateRecovery'], 'hostedGrant'>
+    /** A moved-in workspace's update key rotation, for the grant's chain (POD-9045). */
+    readonly settings: Pick<DataComposition['store']['settings'], 'moveUpdateKeyRotation'>
     readonly workspaceId: DataComposition['store']['workspaceId']
     readonly database: {
       readonly countedLimits: Pick<DataComposition['store']['database']['countedLimits'], 'count'>

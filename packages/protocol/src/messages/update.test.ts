@@ -45,6 +45,16 @@ describe('update frames', () => {
     expect(g.target.version).toBe('0.4.2')
   })
 
+  it("keeps a grant's rotation chain through every parse a machine makes (POD-9045)", () => {
+    const updateKeyRotations = [{ from: 'source-key', to: 'hosted-key', signature: 'sig' }]
+    const grant = { type: 'updateGrant', grantId: 'g1', target, updatePubkey: 'hosted-key' }
+    expect(UpdateGrantMessage.parse({ ...grant, updateKeyRotations }).updateKeyRotations).toEqual(
+      updateKeyRotations,
+    )
+    const control = ControlMessage.parse({ ...grant, updateKeyRotations })
+    expect(control.type === 'updateGrant' && control.updateKeyRotations).toEqual(updateKeyRotations)
+  })
+
   it('is routable as a server-to-daemon control frame', () => {
     const m = ControlMessage.parse({ type: 'updateGrant', grantId: 'g1', target })
     expect(m.type).toBe('updateGrant')
