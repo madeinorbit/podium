@@ -245,6 +245,7 @@ const textOf = async (page: Page, selector: string) =>
  *   RIG_SCREEN_ISSUE    an issue with a long history      RIG_SCREEN_MISSION  a task with a deck
  *   RIG_SCREEN_SESSION  a session with a long chat         RIG_SCREEN_CWD      its working folder
  *   RIG_SCREEN_SEARCH   a word search finds
+ *   RIG_SCREEN_SYNTH_SESSION, RIG_SCREEN_SYNTH_CWD  a long session on a test machine (long-session.ts)
  * Evidence is times and shots only; the report redacts the shots of a real workspace.
  */
 async function screens(mobile: boolean): Promise<void> {
@@ -313,11 +314,11 @@ async function screens(mobile: boolean): Promise<void> {
         )
       })
     }
-    await attempt(`${where}: a long session's chat, time to first content`, async () => {
-      const query = `wt=${encodeURIComponent(cwd)}&pane=${encodeURIComponent(session)}`
+    const chatOf = async (name: string, id: string, folder: string) => {
+      const query = `wt=${encodeURIComponent(folder)}&pane=${encodeURIComponent(id)}`
       const pane = await timed(
         page,
-        `${tag}-session`,
+        `${tag}-${name}`,
         () => page.goto(`${APP}/w/${SLUG}/workspace?${query}`),
         async () =>
           (await shows(page, '.xterm')) || (await shows(page, '[data-testid="chat-surface"]')),
@@ -325,7 +326,7 @@ async function screens(mobile: boolean): Promise<void> {
       const chatTab = page.getByTestId('mode-chat')
       const chat = await timed(
         page,
-        `${tag}-chat`,
+        `${tag}-${name}-chat`,
         async () => {
           if (await chatTab.isVisible().catch(() => false)) await chatTab.click()
         },
@@ -336,7 +337,18 @@ async function screens(mobile: boolean): Promise<void> {
         chatMs: chat.firstContentMs,
         screenshots: [pane.screenshot, chat.screenshot],
       }
-    })
+    }
+    await attempt(`${where}: a long session's chat, time to first content`, () =>
+      chatOf('session', session, cwd),
+    )
+    // The primary copy's own sessions keep their chat on machines the test may not reach; a long
+    // session made on a test machine before the move (long-session.ts) is timed beside them.
+    const synth = process.env.RIG_SCREEN_SYNTH_SESSION
+    if (synth !== undefined) {
+      await attempt(`${where}: a test machine's long session's chat, time to first content`, () =>
+        chatOf('synth', synth, process.env.RIG_SCREEN_SYNTH_CWD ?? RUNNING_CWD),
+      )
+    }
   } finally {
     await close()
   }
