@@ -105,9 +105,13 @@ export class LinkProxy {
         for await (const chunk of req) chunks.push(Buffer.from(chunk as Uint8Array))
         const headers = new Headers()
         for (const [name, value] of Object.entries(req.headers)) {
-          if (value !== undefined)
-            headers.set(name, Array.isArray(value) ? value.join(', ') : value)
+          if (value === undefined) continue
+          if (name === 'accept-encoding' || name === 'connection' || name === 'content-length')
+            continue
+          headers.set(name, Array.isArray(value) ? value.join(', ') : value)
         }
+        // Ask for the directory answer uncompressed: the proxy reads its base field.
+        headers.set('accept-encoding', 'identity')
         const upstream = await fetch(new URL(req.url ?? '/', upstreamHttp), {
           method: req.method,
           headers,
@@ -116,7 +120,12 @@ export class LinkProxy {
         let body = Buffer.from(await upstream.arrayBuffer())
         const responseHeaders: Record<string, string | string[]> = {}
         upstream.headers.forEach((value, name) => {
-          if (name !== 'content-length' && name !== 'content-encoding')
+          if (
+            name !== 'content-length' &&
+            name !== 'content-encoding' &&
+            name !== 'transfer-encoding' &&
+            name !== 'connection'
+          )
             responseHeaders[name] = value
         })
         // The daemon must reach the server through this proxy: point the live directory's

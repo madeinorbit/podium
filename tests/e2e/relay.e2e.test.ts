@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { startDaemon } from '../../apps/daemon/src/daemon'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
+import { liveDial } from '../../apps/server/src/test-support/live-dial'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 
 /** THIS HOST's machine id (POD-318) — read from `<stateDir>/machine.id`, the same
@@ -118,7 +119,9 @@ describe('e2e: daemon -> server -> client', () => {
       })
       const connectClient = async () => {
         const client = await openWs(
-          `ws://localhost:${srv.port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+          liveDial(
+            `ws://localhost:${srv.port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+          ),
         )
         clients.push(client)
         const collected = collect(client)

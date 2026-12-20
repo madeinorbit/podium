@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runIssueCli } from '../../cli/src/issue-cli'
 import { createAgentRelayHub, startAgentRelayServer } from '../../daemon/src/agent-relay'
 import { SessionRegistry } from './live/relay'
+import { bindFixtureMemberships } from './test-support/fixture-memberships'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 /**
@@ -38,6 +39,7 @@ describe('agent relay end-to-end (CLI → daemon relay → server capability gat
 
   beforeAll(async () => {
     registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    bindFixtureMemberships(registry.sessionStore.users)
     machineId = registry.sessionStore.hostMachine!.id
     await attachHostDaemon(registry, () => {}, { repos: [repoPath] })
 
