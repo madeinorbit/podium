@@ -173,8 +173,8 @@ move then:
    reach Podium Cloud and speaks a daemon wire version it accepts. Any refusal names
    the reason and stops the move; nothing has been frozen yet;
 2. freezes the workspace here (sessions keep running; a machine holds its reports
-   until the move ends and sends each once afterwards), writes the workspace package
-   from the frozen database, and sends it part by part over HTTPS. A move interrupted
+   until the move ends and sends each once afterwards), writes the rows and manifest,
+   and sends the package over HTTPS, reading file parts directly from storage. A move interrupted
    while sending picks up from the parts Podium Cloud already holds;
 3. hands the vault's key over sealed to Podium Cloud's handover key, so only Podium
    Cloud can open it, and Podium Cloud checks it against the package before it

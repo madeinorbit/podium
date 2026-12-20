@@ -251,6 +251,12 @@ It is typed complete: a new table of either class does not compile until it is d
 
 Memory holds one page and one part: the process never holds a table.
 
+During a server move the source keeps just the rows and manifest on disk. The portable write
+fence covers both export and upload. Each attempt to send a file part reads its range from
+the original workspace store and verifies the file size, part length and SHA-256 against the
+manifest. A missing file or a mismatch aborts the move. Standalone exports still write all
+parts and use the same manifest format.
+
 ## Import
 
 `importPackage({ database, reader, files, vaultKey, accounts?, progress? })`:
@@ -429,7 +435,7 @@ free space against the workspace's measured size.
 
 | Step | Source (`machine-target.ts`) | Target's daemon (`apps/daemon/src/server-transfer.ts`) |
 |---|---|---|
-| preflight | Measures the workspace (`estimate.ts`: the database file and the file store's listing). Refuses when the source lacks room for the package, or the target (asked with the inspect leg) lacks room for the package and the server it becomes; both figures are named | Answers its free space for the bytes asked |
+| preflight | Measures the workspace from the database, write-ahead log and file listing. The source needs room for rows and the manifest. The target needs room for the full package and the server it becomes. | Answers its free space for the bytes asked |
 | stage | Prepares a RESERVATION: a move manifest with no package | Takes the lock, refuses too little space (both figures), opens the candidate listener every machine probes |
 | final-stage (fenced) | Exports the package with its installation section, aborts the reservation, and prepares the package's stage under a new transfer id (as a changed copy always did); streams the package's manifest, then every part, over the chunk leg | Writes the stream in order; a part of no bytes is made, not sent; a chunk sent again is compared |
 | final-validate | Sends the workspace and install vault keys in the validate request; asks again while the answer is `importing` | Checks the keys against their check values, then runs the server's `importServerMove` (`modules/server-transfer/target-import.ts`), injected at the entry points: a fresh database at this build's schema level (migrating it seeds the self-hosted workspace; `clearSeededWorkspace` removes those rows on the offline file so the package's workspace takes the free id), the installation section, the workspace and its files into a candidate folder inside the stage, the server assignment moved to this machine. A refusal is reported before the commit, and the move aborts |

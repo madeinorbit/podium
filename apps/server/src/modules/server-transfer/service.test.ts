@@ -3,14 +3,16 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asIssueId, asMachineId, type MachineId } from '@podium/model'
+import { blobKey } from '@podium/blob-store'
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { asIssueId, asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
 import { type MachinesDeps, MachinesService } from '../machines/service'
-import type { PackageManifest } from '../workspace-package/format'
+import { type PackageManifest, sha256Hex } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { assertWritableServerBoot, TransferJournal } from './journal'
 import { serverMoveLegs } from './legs'
@@ -41,16 +43,37 @@ const CANDIDATE_FEED = { feedId: 'feed-candidate', feedEpoch: 'epoch-candidate' 
  */
 function fakePackage(order?: string[]) {
   const state = { content: 'rows-v1', parts: [] as Buffer[], manifest: Buffer.alloc(0) }
+  const files = new MemoryBlobStorage().forWorkspace(asWorkspaceId('local'))
   const machinePackage = {
     schemaLevel: () => 'level-1/schema-1',
-    estimateBytes: async () => 1_000,
+    files,
     sourceAvailableBytes: () => 2_000_000_000,
     validatePollMs: 0,
     exportPackage: async (writer: PackageWriter) => {
       order?.push('export')
       const parts = [Buffer.from(state.content), Buffer.alloc(0), Buffer.alloc(700_000, 7)]
-      for (const [index, bytes] of parts.entries()) await writer.writePart(index, bytes)
-      const manifest = { workspaceId: 'local', parts: parts.map((b) => ({ bytes: b.length })) }
+      const manifest = {
+        workspaceId: 'local',
+        parts: parts.map((body, index) => {
+          const entry = { index, bytes: body.length, sha256: sha256Hex(body) }
+          return index === 0
+            ? { ...entry, kind: 'rows' as const }
+            : {
+                ...entry,
+                kind: 'file' as const,
+                key: blobKey(`artifacts/f${index}`),
+                class: 'artifact' as const,
+                offset: 0,
+                size: body.length,
+                fileSha256: entry.sha256,
+              }
+        }),
+      }
+      for (const part of manifest.parts) {
+        const body = parts[part.index] as Buffer
+        if (part.kind === 'rows') await writer.writePart(part.index, body)
+        else await files.put(part.key, body)
+      }
       const bytes = Buffer.from(JSON.stringify(manifest))
       await writer.writeManifest(bytes)
       state.parts = parts
@@ -370,6 +393,29 @@ describe('ServerTransferService final-fence flow', () => {
     expect(fake.rpc.serverTransferValidate).toHaveBeenCalledTimes(3)
     // Nothing of the old file copy: no database file was read or sent.
     expect(fake.operations.some((operation) => operation.includes('podium.db'))).toBe(false)
+  })
+
+  it('resumes inside a file part by verifying its source range and sending only the tail', async () => {
+    const fake = fakeRpc()
+    const pkg = fakePackage()
+    const get = vi.spyOn(pkg.machinePackage.files, 'get')
+    const prepare = fake.rpc.serverTransferPrepare
+    const offset = 123
+    fake.rpc.serverTransferPrepare = async (request, machineId) => {
+      const answer = await prepare(request, machineId)
+      if (!answer.ok || !request.manifest.package) return answer
+      const [rows, , file] = pkg.state.parts
+      if (!rows || !file) throw new Error('missing test parts')
+      fake.chunks.get(request.transferId)?.set('2', file.subarray(0, offset))
+      return { ...answer, receivedBytes: pkg.state.manifest.length + rows.length + offset }
+    }
+    const service = makeService(fake.rpc, { machinePackage: pkg.machinePackage })
+    const result = await service.transfer(input, allow)
+    expect(result.state).toBe('committed')
+    expect(get).toHaveBeenCalledWith('artifacts/f2', { offset: 0, length: 700_000 })
+    const calls = vi.mocked(fake.rpc.serverTransferChunk).mock.calls
+    expect(calls[0]?.[0]).toMatchObject({ part: 2, offset })
+    expect(fake.chunks.get(result.transferId)?.get('2')).toEqual(pkg.state.parts[2])
   })
 
   it('refuses in preflight when the target lacks the room, naming both figures', async () => {

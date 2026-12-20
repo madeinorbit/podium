@@ -223,6 +223,32 @@ async function filledSource(on: TestStoreEngine, id: string, tag = 'a') {
 }
 
 describe('workspace package round trip', () => {
+  it('leaves file parts at the source for a move with the same manifest as a standalone export', async () => {
+    const workspaceId = asWorkspaceId('ws_src')
+    const store = await openStore(engine, workspaceId)
+    const files = new MemoryBlobStorage()
+    await putFiles(files, workspaceId)
+    const whole = await exportOf(store, workspaceId, files)
+    const writer = Object.assign(new MemoryPackage(), { fileParts: 'source' as const })
+    const move = await exportWorkspace({
+      database: store.database,
+      workspaceId,
+      files: files.forWorkspace(workspaceId),
+      vault: store.vault,
+      writer,
+      partBytes: PART,
+      packageId: whole.manifest.packageId,
+      now: () => Date.parse(whole.manifest.createdAt),
+    })
+    expect(move.digest).toBe(whole.digest)
+    expect(writer.manifest).toEqual(whole.pkg.manifest)
+    for (const part of move.manifest.parts) {
+      expect(whole.pkg.parts.has(part.index)).toBe(true)
+      if (part.kind === 'file') expect(writer.parts.has(part.index)).toBe(false)
+      else expect(writer.parts.get(part.index)).toEqual(whole.pkg.parts.get(part.index))
+    }
+  })
+
   for (const [from, to] of PAIRS) {
     it(`carries every table and file, ${from} → ${to}`, async () => {
       const ws = asWorkspaceId('ws_src')

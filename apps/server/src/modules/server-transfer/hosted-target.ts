@@ -8,7 +8,7 @@
  *                   package and its oldest daemon. A refusal leaves the source serving.
  *   (probe)         the driver has every machine reach the hosted address and check its own
  *                   wire version.
- *   final-stage     under the fence: the workspace package is exported to the state directory,
+ *   final-stage     under the fence: the rows and manifest are written to the state directory,
  *                   `begin` sends its manifest and answers the hosted workspace and its handover
  *                   key, and every part the hosted side does not hold goes up, resumable from
  *                   what it answers it holds.
@@ -24,17 +24,17 @@
  * move can be tried again with it.
  */
 
-import { statfs } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { BlobStore } from '@podium/blob-store'
 import { WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
-import { DirectoryPackage } from '../workspace-package/directory'
 import type { PackageManifest } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { transferFailure as fail, ServerTransferError } from './errors'
+import { checkSourceSpace, estimateWorkspaceBytes } from './estimate'
 import { type HostedImportClient, HostedRefusal, type HostedStatus } from './hosted-client'
 import type { HostedMoveCredentials } from './hosted-credentials'
-import { sourceRequiredBytes } from './machine-target'
+import { SourcePackage } from './source-package'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
 import {
   type HostedTargetRecord,
@@ -65,8 +65,8 @@ export interface HostedTargetDeps {
   sourceHealthy(): Promise<void>
   /** This build's package schema level (`buildSchemaLevel`). */
   schemaLevel(): string
-  /** The workspace's size in bytes, before the export. */
-  estimateBytes(): Promise<number>
+  /** The same fenced file store the exporter reads. */
+  files: BlobStore
   /** Free bytes where the package is written (tests); the state directory's file system otherwise. */
   sourceAvailableBytes?: () => Promise<number>
   /** The workspace's active members and unrevoked machines: the plan's figures. */
@@ -133,25 +133,14 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         `Podium Cloud reads workspace packages of schema level ${status.schemaLevel} and this server writes ${level}; update this server first`,
       )
     }
-    const bytes = await deps.estimateBytes()
-    if (status.maxPackageBytes !== undefined && bytes > status.maxPackageBytes) {
+    const { sourceBytes, packageBytes } = await estimateWorkspaceBytes(deps)
+    if (status.maxPackageBytes !== undefined && packageBytes > status.maxPackageBytes) {
       throw fail(
         TRANSFER_FAILURE_CODES.TARGET_TOO_SMALL,
-        `the workspace is about ${bytes} bytes; Podium Cloud takes at most ${status.maxPackageBytes}`,
+        `the workspace is about ${packageBytes} bytes; Podium Cloud takes at most ${status.maxPackageBytes}`,
       )
     }
-    // The package holds every file of the workspace, not only its rows, and is written into the
-    // state directory under the fence: a source without room would fail there, frozen.
-    const sourceNeeds = sourceRequiredBytes(bytes)
-    const sourceHas = deps.sourceAvailableBytes
-      ? await deps.sourceAvailableBytes()
-      : await statfs(deps.stateRoot).then((fs) => fs.bavail * fs.bsize)
-    if (sourceHas < sourceNeeds) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.DISK_FULL,
-        `this server has ${sourceHas} bytes free for the workspace package; it needs ${sourceNeeds}`,
-      )
-    }
+    await checkSourceSpace(deps, sourceBytes)
   }
 
   /** The grant's state at the hosted side, with a used grant refused in plain words. */
@@ -169,22 +158,23 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
     }
   }
 
-  const sendParts = async (run: MoveRun, held: ReadonlySet<number>): Promise<void> => {
+  const sendParts = async (
+    run: MoveRun,
+    source: SourcePackage,
+    manifest: PackageManifest,
+    held: ReadonlySet<number>,
+  ): Promise<void> => {
     const pkg = hostedOf(run.record()).package
     if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
-    const reader = new DirectoryPackage(pkg.dir)
-    const manifest = await readManifestOf(reader)
     const received = manifest.parts.filter((part) => held.has(part.index))
     let sent = received.reduce((sum, part) => sum + part.bytes, 0)
     let partsSent = received.length
     run.progress(sent, pkg.bytes, partsSent)
     for (const part of manifest.parts) {
       if (held.has(part.index)) continue
-      const bytes = await reader.readPart(part.index)
-      if (!bytes) {
-        throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, `package part ${part.index} is missing`)
-      }
       for (let attempt = 1; ; attempt += 1) {
+        // A source mismatch fails the move immediately, outside the network retry handler.
+        const bytes = await source.readForUpload(part)
         try {
           await client.putPart(grant(), part.index, bytes)
           break
@@ -341,7 +331,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         )
         // Journal the spool before the first part, including a partial export on failure.
         run.update({ packageDir: dir })
-        const exported = await deps.exportPackage(new DirectoryPackage(dir))
+        const exported = await deps.exportPackage(new SourcePackage(dir, deps.files))
         const bytes = exported.manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
         const rows = exported.manifest.tables.reduce((sum, table) => sum + table.rows, 0)
         const max = hostedOf(run.record()).maxPackageBytes
@@ -366,10 +356,8 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       }
       const pkg = hostedOf(run.record()).package
       if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
-      const manifestBytes = await new DirectoryPackage(pkg.dir).readManifest()
-      if (!manifestBytes) {
-        throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'the package has no manifest')
-      }
+      const source = new SourcePackage(pkg.dir, deps.files)
+      const manifestBytes = await source.manifestBytes(pkg.manifestSha256)
       const body = {
         manifest: Buffer.from(manifestBytes).toString('utf8'),
         figures: await deps.figures(),
@@ -392,7 +380,12 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         slug: begun.slug,
         handoverKey: begun.handoverKey.publicKey,
       })
-      await sendParts(run, heldSet(begun.held))
+      await sendParts(
+        run,
+        source,
+        JSON.parse(body.manifest) as PackageManifest,
+        heldSet(begun.held),
+      )
     },
 
     async finalValidate(run) {
@@ -517,10 +510,4 @@ function heldSet(ranges: ReadonlyArray<readonly [number, number]>): Set<number> 
   const out = new Set<number>()
   for (const [from, to] of ranges) for (let i = from; i <= to; i += 1) out.add(i)
   return out
-}
-
-async function readManifestOf(reader: DirectoryPackage): Promise<PackageManifest> {
-  const bytes = await reader.readManifest()
-  if (!bytes) throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'the package has no manifest')
-  return JSON.parse(Buffer.from(bytes).toString('utf8')) as PackageManifest
 }

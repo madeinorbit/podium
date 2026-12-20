@@ -91,12 +91,12 @@ export interface ServerTransferDeps {
   checkpoint(): Promise<void>
   /**
    * The workspace package of a move to a machine (POD-9043): this build's schema level, the
-   * workspace's measured size, and its export with the installation section.
+   * workspace's file store, and its export with the installation section.
    */
   machinePackage: Pick<
     MachineTargetDeps,
     | 'schemaLevel'
-    | 'estimateBytes'
+    | 'files'
     | 'exportPackage'
     | 'sourceAvailableBytes'
     | 'sleep'

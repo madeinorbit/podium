@@ -1,11 +1,12 @@
 /**
  * WHERE A WORKSPACE PACKAGE LIVES (POD-9039): its manifest and its numbered parts, written once
- * each and read in any order. The transfer between hosts is a later task's; this module has an
- * in-memory package (tests) and a folder of files (`directory.ts`, the development CLI).
+ * each and read in any order. A server move can leave file parts in the fenced source store.
  */
 
-/** Writes a package: every part, then the manifest last. */
+/** Writes a package, manifest last. */
 export interface PackageWriter {
+  /** A move reads file parts from their original ranges. Other writers get every part. */
+  readonly fileParts?: 'source'
   writePart(index: number, bytes: Uint8Array): Promise<void>
   writeManifest(bytes: Uint8Array): Promise<void>
 }

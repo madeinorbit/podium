@@ -43,7 +43,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DaemonContext } from '../../apps/daemon/src/control/context'
 import { serverEndpointHandlers } from '../../apps/daemon/src/control/server-endpoint'
 import { sealCredentialSecret, withSecret } from '../../apps/server/src/modules/credentials/vault'
-import { estimateWorkspaceBytes } from '../../apps/server/src/modules/server-transfer/estimate'
 import { TransferJournal } from '../../apps/server/src/modules/server-transfer/journal'
 import { serverMoveLegs } from '../../apps/server/src/modules/server-transfer/legs'
 import { ServerTransferService } from '../../apps/server/src/modules/server-transfer/service'
@@ -354,7 +353,7 @@ function serviceFor(source: SessionStore, links: ReturnType<typeof inProcessLink
     // The same package adapter installation-services.ts supplies.
     machinePackage: {
       schemaLevel: () => buildSchemaLevel(),
-      estimateBytes: () => estimateWorkspaceBytes({ stateRoot: sourceRoot, files }),
+      files,
       exportPackage: async (writer) =>
         await exportWorkspace({
           database: source.database,

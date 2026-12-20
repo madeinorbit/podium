@@ -38,7 +38,7 @@ import {
   vaultCheckContext,
 } from '../workspace-package/format'
 import { importPackage } from '../workspace-package/importer'
-import { MemoryPackage } from '../workspace-package/package-io'
+import { MANIFEST_NAME, MemoryPackage, partName } from '../workspace-package/package-io'
 import { AUTOINC_REFERENCES, AUTOINC_TABLES, RESET_COLUMNS } from '../workspace-package/tables'
 import { type FetchLike, hostedImportClient } from './hosted-client'
 import { HostedMoveCredentials, type MoveSecretSealer } from './hosted-credentials'
@@ -64,6 +64,8 @@ const M1 = asMachineId('machine-1')
 const M2 = asMachineId('machine-2')
 const MOVER = 'user:mover'
 const PART = 4096
+const TRANSCRIPT = blobKey('transcripts/m1/s1.jsonl')
+const transcript = new Uint8Array(PART * 4 + 9).map((_, i) => i % 251)
 
 let root: string
 const opened: SessionStore[] = []
@@ -90,14 +92,9 @@ async function openStore(workspace: string): Promise<SessionStore> {
 async function source() {
   const store = await openStore(WS)
   await store.secrets.set('integrations.linearApiKey', 'lin_api_secret', '2026-12-01T00:00:00.000Z')
-  const files = new MemoryBlobStorage()
-  await files.forWorkspace(WS).put(
-    blobKey('transcripts/m1/s1.jsonl'),
-    new Uint8Array(PART * 4 + 9).map((_, i) => i % 251),
-  )
-  await files
-    .forWorkspace(WS)
-    .put(blobKey('artifacts/i1/a1/index.html'), new TextEncoder().encode('<p>a</p>'))
+  const files = new MemoryBlobStorage().forWorkspace(WS)
+  await files.put(TRANSCRIPT, transcript)
+  await files.put(blobKey('artifacts/i1/a1/index.html'), new TextEncoder().encode('<p>a</p>'))
   return { store, files }
 }
 
@@ -412,7 +409,7 @@ async function rig(
       checkpoint: async () => {},
       machinePackage: {
         schemaLevel: () => buildSchemaLevel(),
-        estimateBytes: async () => 0,
+        files: src.files,
         exportPackage: async () => {
           throw new Error('a move to a machine is not part of this test')
         },
@@ -431,7 +428,7 @@ async function rig(
             client: (origin) => hostedImportClient(origin, cloud.fetch),
             sourceHealthy: async () => {},
             schemaLevel: () => buildSchemaLevel(),
-            estimateBytes: async () => 64 * 1024,
+            files: src.files,
             ...(sourceOptions.availableBytes !== undefined
               ? { sourceAvailableBytes: async () => sourceOptions.availableBytes as number }
               : {}),
@@ -440,7 +437,7 @@ async function rig(
               await exportWorkspace({
                 database: src.store.database,
                 workspaceId: WS,
-                files: src.files.forWorkspace(WS),
+                files: src.files,
                 vault: src.store.vault,
                 writer,
                 partBytes: PART,
@@ -585,7 +582,8 @@ function expectAborted(r: Rig, options: { grantKept: boolean }): void {
 
 describe('server move to Podium Cloud', () => {
   it('moves the workspace, every machine and the source to the hosted workspace', async () => {
-    const r = await rig()
+    // Beyond the fixed reserve, room for metadata but less than one transcript.
+    const r = await rig({}, {}, { availableBytes: 64 * 1024 ** 2 + PART })
     const vaultKey = r.source.store.vault.exportDataKey()
     expect(vaultKey).not.toBeNull()
 
@@ -594,6 +592,17 @@ describe('server move to Podium Cloud', () => {
     expect(outcome).toMatchObject({ ok: true, state: 'committed', workspaceId: WS })
     expectMoved(r)
     await expectArrived(r)
+    const spool = join(root, '.server-transfer', 'snapshots', 'op-1', 'package')
+    const local = await stateFiles(spool)
+    const rows = r.cloud.manifest?.parts.filter((p) => p.kind === 'rows') ?? []
+    expect(local.map((file) => file.path).sort()).toEqual(
+      [MANIFEST_NAME, ...rows.map((p) => partName(p.index))]
+        .map((name) => join(spool, name))
+        .sort(),
+    )
+    expect(local.reduce((sum, file) => sum + file.bytes.byteLength, 0)).toBe(
+      Buffer.byteLength(r.cloud.manifestText ?? '') + rows.reduce((sum, p) => sum + p.bytes, 0),
+    )
     const notice = r.demoteSource.mock.calls[0]?.[0]
     if (!notice?.appUrl) throw new Error('the old address has no moved notice')
     for (const accept of ['application/json', 'text/html']) {
@@ -716,7 +725,15 @@ describe('server move to Podium Cloud', () => {
       expect(r.fence).not.toHaveBeenCalled()
     })
 
-    it('when this server has no room for the workspace package', async () => {
+    it('when the hosted limit excludes the workspace files', async () => {
+      const r = await rig({ maxPackageBytes: PART })
+      await expect(r.service().transfer(r.input, allow)).rejects.toMatchObject({
+        code: 'target-too-small',
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+    })
+
+    it('when this server has no room for the rows and manifest', async () => {
       const r = await rig({}, {}, { availableBytes: 64 * 1024 })
       await expect(r.service().transfer(r.input, allow)).rejects.toMatchObject({
         code: 'disk-full',
@@ -868,6 +885,79 @@ describe('server move to Podium Cloud', () => {
     expect(outcome).toMatchObject({ ok: false, state: 'aborted' })
     expect(outcome.error?.message).toContain('Cannot read limits.')
     expect(attempts).toBe(1)
+  })
+
+  it('resumes past a held file range and rereads the next range on a lost upload', async () => {
+    const r = await rig()
+    const get = vi.spyOn(r.source.files, 'get')
+    const forward = r.cloud.fetch
+    let held: number | undefined
+    let retried = false
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      const path = new URL(url).pathname
+      if (held !== undefined && path.endsWith(`/parts/${held + 1}`) && !retried) {
+        retried = true
+        return Response.json({ error: 'bad_gateway' }, { status: 502 })
+      }
+      const response = await forward(url, init)
+      if (path.endsWith('/begin') && held === undefined) {
+        const first = r.cloud.manifest?.parts.find((p) => p.kind === 'file' && p.key === TRANSCRIPT)
+        if (!first) throw new Error('test transcript missing')
+        held = first.index
+        r.cloud.parts.set(held, transcript.slice(0, PART))
+        // Begin again with the same manifest. The reply now lists the part already held.
+        return Response.json({ error: 'bad_gateway' }, { status: 502 })
+      }
+      return response
+    })
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome.state).toBe('committed')
+    expect(r.cloud.calls).not.toContain(`PUT /parts/${held}`)
+    expect(
+      get.mock.calls
+        .filter(([key, range]) => key === TRANSCRIPT && range)
+        .map(([, range]) => range),
+    ).toEqual([
+      { offset: PART, length: PART },
+      { offset: PART, length: PART },
+      { offset: 2 * PART, length: PART },
+      { offset: 3 * PART, length: PART },
+      { offset: 4 * PART, length: 9 },
+    ])
+    expectMoved(r)
+    await expectArrived(r)
+  })
+
+  it.each([
+    'changed',
+    'grew',
+    'disappeared',
+  ])('aborts if a source file %s before upload', async (change) => {
+    const r = await rig()
+    const forward = r.cloud.fetch
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      const reply = await forward(url, init)
+      if (new URL(url).pathname.endsWith('/begin')) {
+        // Simulate an external write bypassing the portable file fence.
+        if (change === 'disappeared') await r.source.files.delete(TRANSCRIPT)
+        else if (change === 'grew')
+          await r.source.files.put(TRANSCRIPT, Buffer.concat([transcript, Buffer.of(1)]))
+        else await r.source.files.put(TRANSCRIPT, new Uint8Array(transcript.length))
+      }
+      return reply
+    })
+    const outcome = await r.service().transfer(r.input, allow)
+    expect(outcome).toMatchObject({
+      state: 'aborted',
+      error: {
+        code: 'snapshot-failed',
+        message: expect.stringContaining(
+          `source file ${TRANSCRIPT} ${change === 'disappeared' ? change : 'changed'}`,
+        ),
+      },
+    })
+    expect(r.cloud.calls).not.toContain('POST /finish')
+    expectAborted(r, { grantKept: false })
   })
 
   it('checks held parts after gateway errors and resends only the missing part', async () => {

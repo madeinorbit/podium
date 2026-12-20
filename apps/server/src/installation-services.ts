@@ -34,7 +34,6 @@ import type { MachinesService } from './modules/machines/service'
 import type { TranscriptLake } from './modules/memory/lake'
 import type { OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
-import { estimateWorkspaceBytes } from './modules/server-transfer/estimate'
 import { hostedImportClient } from './modules/server-transfer/hosted-client'
 import { hostedMoveCredentials } from './modules/server-transfer/hosted-grant'
 import { hostedTarget } from './modules/server-transfer/hosted-target'
@@ -246,7 +245,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     // exported from the fenced source and streamed over the move's chunk leg.
     machinePackage: {
       schemaLevel: () => buildSchemaLevel(),
-      estimateBytes: () => estimateWorkspaceBytes({ stateRoot: stateDir(), files: parts.files }),
+      files: parts.files,
       exportPackage: async (writer) =>
         await exportWorkspace({
           database: store.database,
@@ -291,8 +290,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           client: (origin) => hostedImportClient(origin),
           sourceHealthy: () => transferStore.checkpointForTransfer(),
           schemaLevel: () => buildSchemaLevel(),
-          estimateBytes: () =>
-            estimateWorkspaceBytes({ stateRoot: stateDir(), files: parts.files }),
+          files: parts.files,
           figures: async () => ({
             members: (await store.users.list()).length,
             machines: (await machines.listMachines()).filter((machine) => !machine.revokedAt)

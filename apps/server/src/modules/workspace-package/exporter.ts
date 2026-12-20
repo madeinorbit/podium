@@ -12,7 +12,8 @@
  *      table in the importer's order, each in keyset pages of 500 rows, then each table's
  *      self-references in a second keyset pass.
  *   3. THE FILES, after the read: every key the workspace's storage lists, read through the
- *      storage interface outside any database transaction, chunked into parts.
+ *      storage interface outside any database transaction, chunked into parts. A server move
+ *      records the same ranges and digests but leaves the bytes in the fenced file store.
  *   4. THE MANIFEST, last: a package without one is not a package.
  *
  * MEMORY is bounded by one page of rows (500), one part's buffer (at most 16 MiB) and the
@@ -79,7 +80,7 @@ export interface ExportProgress {
   readonly table?: string
   /** Rows written so far. */
   readonly rows: number
-  /** Bytes of parts written so far. */
+  /** Bytes of parts in the manifest so far, including files left at the source. */
   readonly bytes: number
   readonly parts: number
 }
@@ -161,7 +162,9 @@ class PartSink {
   ): Promise<PartEntry> {
     const index = this.entries.length
     const full = { index, ...entry, bytes: bytes.byteLength, sha256: sha256Hex(bytes) } as PartEntry
-    await this.writer.writePart(index, bytes)
+    if (entry.kind === 'rows' || this.writer.fileParts !== 'source') {
+      await this.writer.writePart(index, bytes)
+    }
     this.entries.push(full)
     this.bytes += bytes.byteLength
     this.report()

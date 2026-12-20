@@ -3,7 +3,7 @@
  * on the workspace package (docs/design/workspace-package.md, "A server move to a machine"), the
  * same mechanism as a move to Podium Cloud.
  *
- *   preflight  the source's room for the package and the target's free space for the package
+ *   preflight  the source's room for rows and manifest and the target's space for the package
  *              and the server it becomes, both from the workspace's measured size; a refusal
  *              names both figures. Nothing is changed.
  *   stage      before the fence: a RESERVATION at the target (a stage with no package), which
@@ -23,23 +23,22 @@
  */
 
 import { createHash } from 'node:crypto'
-import { statfs } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { BlobStore } from '@podium/blob-store'
 import type { MachineId } from '@podium/model'
 import {
   canonicalServerTransferManifest,
-  SERVER_TRANSFER_CAPACITY_MARGIN,
   SERVER_TRANSFER_FORMAT_VERSION,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
   type ServerBindHost,
   type ServerTransferManifest as ServerTransferManifestBody,
-  type ServerTransferPart,
 } from '@podium/protocol'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
-import { DirectoryPackage } from '../workspace-package/directory'
-import type { PackageManifest } from '../workspace-package/format'
+import type { PackageManifest, PartEntry } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { ServerTransferError } from './errors'
+import { checkSourceSpace, estimateWorkspaceBytes, targetRequiredBytes } from './estimate'
+import { SourcePackage } from './source-package'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
 import {
   type ServerTransferManifest,
@@ -52,24 +51,9 @@ import {
 } from './types'
 
 const CHUNK_BYTES = SERVER_TRANSFER_MAX_CHUNK_BYTES
-/** Room beyond the measured size: the database's own pages, the journal, the stage's files. */
-const SPACE_FLOOR_BYTES = 64 * 1024 * 1024
 
 const fail = (code: ConstructorParameters<typeof ServerTransferError>[0], message: string) =>
   new ServerTransferError(code, message)
-
-/**
- * The free bytes a target needs for a workspace of `bytes`: the package it receives and the
- * database and files the import makes of it, with the capacity margin.
- */
-export function targetRequiredBytes(bytes: number): number {
-  return Math.ceil(2 * bytes * (1 + SERVER_TRANSFER_CAPACITY_MARGIN)) + SPACE_FLOOR_BYTES
-}
-
-/** The free bytes the source needs to export a workspace of `bytes` beside its live state. */
-export function sourceRequiredBytes(bytes: number): number {
-  return Math.ceil(bytes * (1 + SERVER_TRANSFER_CAPACITY_MARGIN)) + SPACE_FLOOR_BYTES
-}
 
 export interface MachineTargetState {
   exists: boolean
@@ -107,8 +91,8 @@ export interface MachineTargetDeps {
   targetState(machineId: MachineId): MachineTargetState | Promise<MachineTargetState>
   /** This build's package schema level (`buildSchemaLevel`). */
   schemaLevel(): string
-  /** The workspace's size in bytes before the export: its rows and its files. */
-  estimateBytes(): Promise<number>
+  /** The same fenced file store the exporter reads. */
+  files: BlobStore
   /** Export the fenced workspace with its installation section into `writer`. */
   exportPackage(writer: PackageWriter): Promise<{ manifest: PackageManifest; digest: string }>
   /** Free bytes beside the source's state; default: its file system's. */
@@ -294,8 +278,9 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
   const upload = async (
     run: MoveRun,
     manifest: ServerTransferManifest,
-    packageDir: string,
-    partBytes: readonly number[],
+    source: SourcePackage,
+    manifestBytes: Uint8Array,
+    parts: readonly PartEntry[],
     resumeBytes: number,
   ): Promise<void> => {
     const pkg = manifest.package
@@ -304,21 +289,17 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
     if (resumeBytes > total) {
       throw fail(TRANSFER_FAILURE_CODES.TARGET_REJECTED, 'target resume offset exceeds the package')
     }
-    const reader = new DirectoryPackage(packageDir)
-    const stream: { part: ServerTransferPart; bytes: number }[] = [
-      { part: 'manifest', bytes: pkg.manifestBytes },
-      ...partBytes.map((bytes, index) => ({ part: index, bytes })),
-    ]
+    const stream = [{ index: 'manifest' as const, bytes: pkg.manifestBytes }, ...parts]
     let copied = 0
-    for (const { part, bytes } of stream) {
-      if (copied + bytes <= resumeBytes) {
+    for (const entry of stream) {
+      const { index: part, bytes } = entry
+      if (bytes > 0 && copied + bytes <= resumeBytes) {
         copied += bytes
         continue
       }
-      const body = part === 'manifest' ? await reader.readManifest() : await reader.readPart(part)
-      if (body === undefined || body.byteLength !== bytes) {
-        throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, `the exported package lacks ${part}`)
-      }
+      // Check even an empty file. The daemon creates its part without a chunk.
+      const body = 'kind' in entry ? await source.readForUpload(entry) : manifestBytes
+      if (bytes === 0) continue
       let offset = Math.max(0, resumeBytes - copied)
       copied += offset
       while (offset < bytes) {
@@ -352,7 +333,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
         copied += data.length
       }
     }
-    run.progress(total, total, partBytes.length)
+    run.progress(total, total, parts.length)
   }
 
   const abortStaged = async (
@@ -450,19 +431,10 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       }
       await assertTarget()
       await deps.sourceHealthy()
-      const bytes = await deps.estimateBytes()
-      const sourceNeeds = sourceRequiredBytes(bytes)
-      const sourceHas = deps.sourceAvailableBytes
-        ? await deps.sourceAvailableBytes()
-        : await statfs(deps.stateRoot).then((fs) => fs.bavail * fs.bsize)
-      if (sourceHas < sourceNeeds) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.DISK_FULL,
-          `this server has ${sourceHas} bytes free for the workspace package; it needs ${sourceNeeds}`,
-        )
-      }
+      const { sourceBytes, packageBytes } = await estimateWorkspaceBytes(deps)
+      await checkSourceSpace(deps, sourceBytes)
       const status = await deps.rpc.inspectServerTransfer(
-        { requiredBytes: targetRequiredBytes(bytes) },
+        { requiredBytes: targetRequiredBytes(packageBytes) },
         machineId,
       )
       if (!status.ok) {
@@ -481,9 +453,9 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
     async stage(run) {
       let record = run.record()
       if (!record.manifest) {
-        const bytes = await deps.estimateBytes()
+        const { packageBytes } = await estimateWorkspaceBytes(deps)
         const manifest = withDigest(
-          manifestBody(record, record.transferId, null, targetRequiredBytes(bytes)),
+          manifestBody(record, record.transferId, null, targetRequiredBytes(packageBytes)),
         )
         record = run.update({ manifest, phase: 'copying', bytesCopied: 0, totalBytes: 0 })
       }
@@ -519,13 +491,11 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       // Every writer is fenced (the owner's first, then this process's): the owner checkpoints,
       // then the package is cut.
       await deps.checkpoint()
-      const exported = await deps.exportPackage(new DirectoryPackage(packageDir))
-      const manifestBytes = await new DirectoryPackage(packageDir).readManifest()
-      if (manifestBytes === undefined) {
-        throw fail(TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED, 'the package has no manifest')
-      }
-      const partBytes = exported.manifest.parts.map((part) => part.bytes)
-      const total = partBytes.reduce((sum, bytes) => sum + bytes, 0)
+      const source = new SourcePackage(packageDir, deps.files)
+      const exported = await deps.exportPackage(source)
+      const manifestBytes = await source.manifestBytes(exported.digest)
+      const { parts } = exported.manifest
+      const total = parts.reduce((sum, part) => sum + part.bytes, 0)
       const finalTransferId = deps.uuid()
       const finalManifest = withDigest(
         manifestBody(
@@ -534,7 +504,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
           {
             digest: exported.digest,
             manifestBytes: manifestBytes.byteLength,
-            parts: partBytes.length,
+            parts: parts.length,
             partBytes: total,
             workspaceId: exported.manifest.workspaceId,
           },
@@ -560,7 +530,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       await run.reauthorize('stage')
       await assertTarget()
       const received = await prepare(run, finalManifest)
-      await upload(run, finalManifest, packageDir, partBytes, received)
+      await upload(run, finalManifest, source, manifestBytes, parts, received)
       run.update({ phase: 'validating' })
     },
 

@@ -29,7 +29,7 @@ The two computers were on one local network.
 |---|---|---|
 | Getting the import grant (account page) | a few seconds | |
 | Checking the move | under 2 s | Podium Cloud, the grant and every online machine are checked. Nothing is frozen yet. |
-| Pausing this server, Opening the import | 1 min 45 s | The workspace is frozen and the workspace package is written. |
+| Pausing this server, Opening the import | 1 min 45 s | The server freezes the workspace, saves the rows and hashes the files. |
 | Verifying the copy | 2 min | The package goes up part by part (250 parts). |
 | Switching servers | 12 min 50 s | Podium Cloud imports the package, then the old server hands over. |
 | **From start to done** | **16 min 30 s** | |
@@ -51,12 +51,11 @@ Work through this list on the self-hosted server.
 3. **Machines online.** Open Settings → Machines. Every machine you still use should be
    online. A machine that is offline during the move must be pointed at Podium Cloud by hand
    afterwards; see [A machine that was offline](#a-machine-that-was-offline).
-4. **Free space.** The move writes the workspace package into the server's state directory
-   (`.server-transfer/` inside it). The package holds every row and every file of the
-   workspace, so it needs about as much free space as the database file (`podium.db`) and the
-   `transcripts/` and `artifacts/` folders together, plus a tenth. Check with
-   `du -sh podium.db transcripts artifacts` in the state directory. "Checking the move"
-   refuses to start when the room is missing, before anything is frozen.
+4. **Free space.** The server saves database rows and a file manifest under `.server-transfer/`
+   in its state directory. It reads transcripts, artifacts and other files directly from their
+   original locations during upload. Budget roughly the size of `podium.db` and `podium.db-wal`
+   (if present), plus the manifest, 10% and 64 MiB. "Checking the move" checks the available
+   space before freezing the workspace. Leave the source files untouched until the move ends.
 5. **Backups.** Take your own backup of the state directory and the key file before you
    start: stop the server, copy both, start the server again. The move does not need the
    backup and never reads it. It is your way back if anything outside the move goes wrong.
