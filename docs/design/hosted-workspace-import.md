@@ -44,8 +44,8 @@ grant is the bearer token.
 | Route | Body | Answer |
 | --- | --- | --- |
 | `POST /import/v1/transcript-inventory` | sorted array of `[key, bytes, sha256]` | inventory digest, version and held index ranges |
-| `GET /import/v1/transcripts/:offset` | | stored file digest and receipt, or null |
-| `PUT /import/v1/transcripts/:offset` | one file | digest and receipt after read-back |
+| `GET /import/v1/transcripts/:offset` | | stored file digest and receipt, or null; for a ranged upload, the staged prefix length |
+| `PUT /import/v1/transcripts/:offset` | one file or range (`x-transcript-range-start`) | digest and receipt after whole-object read-back, or staged prefix length |
 | `POST /import/v1/transcripts/verify` | `{ receipts }` | verified `{ files, bytes, sha256 }` |
 | `POST /import/v1/begin` | `{ manifest, figures }` | the parts held, the handover public key |
 | `PUT /import/v1/parts/:index` | the part's bytes | `{ index, held }` |
@@ -84,6 +84,11 @@ copies the transcript lake under the existing bearer grant. This step leaves the
 `waiting`. Deploy the receiver and regenerate the hosted front before using the new source.
 The front needs 128 MiB at `/import/v1/transcript-inventory` and 16 MiB at
 `/import/v1/transcripts/`. A missing route stops the move while the source still serves.
+A transcript object larger than 16 MiB goes in ordered ranges of at most 16 MiB, each PUT
+carrying `x-transcript-range-start`; no front change is needed. Hosted stages the ranges under
+`import-spool/transcript-ranges/`, assembles them, and only writes the final key after the
+SHA-256 of the whole assembled object matches the inventory. An object of any size up to the
+workspace import limit is allowed; the 16 MiB limit is per request, not per object.
 
 1. With the mirror running, list `transcripts/` in ascending blob-key order and hash each
    object. The source remembers the version it read. A mirror can append, rotate, rewrite or
@@ -96,9 +101,12 @@ The front needs 128 MiB at `/import/v1/transcript-inventory` and 16 MiB at
    writes. A held range only promises that a key of the right size is present.
 3. Up to 16 workers copy missing files to their final workspace keys. Requests carry
    `x-transcript-version` and the offset of the newline preceding the tuple in the index.
-   The receiver looks up the key and checks length and SHA-256 before a conditional put.
-   It reads back the stored bytes and returns their digest and a receipt. A retry checks held
-   files with GET and only uploads files whose digest differs or whose bytes are missing.
+   A file up to 16 MiB is one PUT; a larger file is several ordered ranges, each resumable by
+   reporting its staged prefix length. The receiver looks up the key, checks the whole object's
+   length and SHA-256 before its final conditional put (ranges are assembled first), reads
+   back the stored bytes and returns their digest and a receipt. A tampered range fails the
+   whole-object check and clears the staged bytes. A retry checks held files with GET and only
+   uploads files whose digest differs or whose bytes or ranges are missing.
 4. Drain and pause just the transcript mirror. Re-list, check file versions, hash changes and
    reconcile the inventory while the workspace is still writable. A file that changed during
    its first upload gets another chance here. Compare the hosted listing against every
@@ -125,13 +133,16 @@ package. The importer refuses a mixture of a proof and transcript parts, and req
 bound proof for this form of package. Ordinary self-contained packages, including moves
 to another machine, still carry their files.
 
-A failed copy leaves the source files in place and resumes mirroring. Retry with the same
-valid waiting grant to reuse the held bytes. A process restart requires another live check
-because the mirror pause was local to the old process. Revocation or expiry of a waiting
-grant schedules `workspace-import.run` to remove the workspace prefix, including the staged
-files and index. An in-flight write that finishes after cancellation schedules cleanup again.
-After success, spool cleanup removes the index and control data along with the ordinary
-import spool. No source server process is needed after the commit.
+A failed copy leaves the source files in place and resumes mirroring. A transient failure
+leaves the waiting grant and its staged files for a retry on the same grant, which reuses the
+held bytes and ranges. A process restart requires another live check because the mirror pause
+was local to the old process. An explicit source cancellation before the fence tells hosted
+`abort` on the grant: the same `workspace-import.run` cleanup a revocation or expiry schedules
+removes the workspace prefix, including the staged files, ranges and index. Revocation or
+expiry of a waiting grant does the same. An in-flight write that finishes after cancellation
+schedules cleanup again. After success, spool cleanup removes the index, control data and range
+staging along with the ordinary import spool. No source server process is needed after the
+commit.
 
 ## Upload time and limits
 

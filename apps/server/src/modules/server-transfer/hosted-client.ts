@@ -98,6 +98,7 @@ export interface HostedImportClient {
     offset: number,
     version: string,
     bytes?: Uint8Array,
+    rangeStart?: number,
   ): Promise<TranscriptFileAnswer>
   verifyTranscripts(grant: string, receipts: string): Promise<TranscriptProof>
   begin(
@@ -226,7 +227,7 @@ export function hostedImportClient(
         ...json(entries),
         timeoutMs: PART_TIMEOUT_MS,
       }),
-    async transcriptFile(grant, offset, version, bytes) {
+    async transcriptFile(grant, offset, version, bytes, rangeStart) {
       const answer = await call(
         'transcripts',
         `/transcripts/${offset}`,
@@ -234,7 +235,11 @@ export function hostedImportClient(
         TranscriptFileAnswer,
         {
           method: bytes === undefined ? 'GET' : 'PUT',
-          headers: { 'x-transcript-version': version, 'content-type': 'application/octet-stream' },
+          headers: {
+            'x-transcript-version': version,
+            'content-type': 'application/octet-stream',
+            ...(rangeStart === undefined ? {} : { 'x-transcript-range-start': String(rangeStart) }),
+          },
           ...(bytes === undefined ? {} : { body: new Uint8Array(bytes) }),
           timeoutMs: PART_TIMEOUT_MS,
         },

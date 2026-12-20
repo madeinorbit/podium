@@ -251,12 +251,21 @@ class FakeCloud {
     if (route === '/transcripts/verify')
       return Response.json(await stage.verify(JSON.parse(String(body)).receipts))
     if (route.startsWith('/transcripts/')) {
-      const version = new Headers(init.headers).get('x-transcript-version') ?? ''
+      const headers = new Headers(init.headers)
+      const version = headers.get('x-transcript-version') ?? ''
+      const rangeStart = headers.get('x-transcript-range-start')
       const bytes =
         method === 'PUT'
           ? new Uint8Array(await new Response(body as BodyInit).arrayBuffer())
           : undefined
-      return Response.json(await stage.file(Number(route.split('/').pop()), version, bytes))
+      return Response.json(
+        await stage.file(
+          Number(route.split('/').pop()),
+          version,
+          bytes,
+          rangeStart === null ? undefined : Number(rangeStart),
+        ),
+      )
     }
     if (route === '/begin') {
       const parsed = JSON.parse(String(body)) as { manifest: string; figures: object }
@@ -330,6 +339,15 @@ class FakeCloud {
       this.grantKnown = false
       this.parts.clear()
       this.vaultKey = null
+      const store = this.target.files.forWorkspace(WS)
+      for (;;) {
+        let listed = 0
+        for await (const entry of store.list(undefined, { limit: 500 })) {
+          await store.delete(entry.key)
+          listed++
+        }
+        if (listed === 0) break
+      }
       return Response.json({ state: 'aborting' }, { status: 202 })
     }
     return this.refuse(404, 'not-found', 'No such route.')
@@ -760,6 +778,7 @@ describe('server move to Podium Cloud', () => {
     expect(interrupted).toMatchObject({ state: 'aborted', error: { code: 'target-unreachable' } })
     expect(r.fence).not.toHaveBeenCalled()
     expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+    expect(r.cloud.calls).not.toContain('POST /abort')
     expect(await r.source.files.head(first)).toBeDefined()
     expect(r.cloud.state).toBe('waiting')
     offline = false
@@ -769,6 +788,77 @@ describe('server move to Podium Cloud', () => {
     expect(r.cloud.calls).toContain('GET /transcripts/0')
     expect(r.fence).toHaveBeenCalledOnce()
   })
+
+  it('cancels a staged hosted import when the source move is canceled before the fence', async () => {
+    const r = await rig()
+    const forward = r.cloud.fetch
+    let canceled = false
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      const response = await forward(url, init)
+      if (init.method === 'PUT' && new URL(url).pathname.includes('/transcripts/')) canceled = true
+      return response
+    })
+    const outcome = await r.service().transfer(r.input, allow, { canceled: () => canceled })
+    expect(outcome).toMatchObject({
+      ok: false,
+      state: 'aborted',
+      error: { code: 'internal', message: 'server move canceled' },
+    })
+    expect(r.cloud.calls).toContain('PUT /transcripts/0')
+    expect(r.cloud.calls).toContain('POST /abort')
+    expect(r.cloud.state).toBe('aborting')
+    expectAborted(r, { grantKept: false })
+    const staged: string[] = []
+    for await (const entry of r.target.files.forWorkspace(WS).list()) staged.push(entry.key)
+    expect(staged).toEqual([])
+  })
+
+  it('copies a 40 MiB transcript in resumable ranges and verifies the whole object', async () => {
+    const r = await rig()
+    const big = new Uint8Array(randomBytes(40 * 1024 * 1024))
+    const key = blobKey('transcripts/m1/big.jsonl')
+    await r.source.files.put(key, big)
+    const forward = r.cloud.fetch
+    let offline = true
+    const rangeStarts: number[] = []
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      const headers = new Headers(init.headers)
+      const raw = headers.get('x-transcript-range-start')
+      if (
+        init.method === 'PUT' &&
+        raw !== null &&
+        new URL(url).pathname.includes('/transcripts/')
+      ) {
+        const start = Number(raw)
+        rangeStarts.push(start)
+        if (offline && start >= 16 * 1024 * 1024) throw new TypeError('connection reset')
+      }
+      return forward(url, init)
+    })
+    const interrupted = await r.service().transfer(r.input, allow)
+    expect(interrupted).toMatchObject({
+      state: 'aborted',
+      error: { code: 'target-unreachable' },
+    })
+    expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+    expect(r.cloud.calls).not.toContain('POST /abort')
+    expect(rangeStarts).toContain(0)
+    expect(rangeStarts).toContain(16 * 1024 * 1024)
+    offline = false
+    const retry = await r.service().transfer(r.input, allow)
+    expect(retry).toMatchObject({ ok: true, state: 'committed' })
+    // The first range was already staged and is not sent again on resume.
+    expect(rangeStarts.filter((start) => start === 0)).toHaveLength(1)
+    expect(rangeStarts.filter((start) => start === 32 * 1024 * 1024).length).toBeGreaterThan(0)
+    const got = await r.target.files.forWorkspace(WS).get(key)
+    expect(got?.size).toBe(big.length)
+    expect(sha256(new Uint8Array(await new Response(got?.body).arrayBuffer()))).toBe(sha256(big))
+    expect(r.cloud.manifest?.transcripts).toEqual({
+      files: 2,
+      bytes: transcript.length + big.length,
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
+  }, 60_000)
 
   it('never fences on a false set proof and releases the mirror for the next attempt', async () => {
     const r = await rig()

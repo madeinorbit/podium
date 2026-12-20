@@ -5,8 +5,12 @@
  *
  * The inventory is itself the ranged index for PUT. Its etag changes on replacement.
  * The small control object serializes pruning with verify and begin across api processes.
- * Neither object survives normal spool cleanup. Expiry/revoke removes the whole prefix.
+ * A single object larger than one request (16 MiB) arrives in ordered ranges under the
+ * spool, is assembled, and only reaches its final key after the whole object's SHA-256
+ * matches the inventory (POD-9179). Neither object survives normal spool cleanup.
+ * Expiry/revoke removes the whole prefix.
  */
+import { createHash } from 'node:crypto'
 import {
   BlobConditionFailed,
   type BlobKey,
@@ -14,6 +18,8 @@ import {
   blobKey,
   isBlobKey,
   MAX_KEY_BYTES,
+  padNumber,
+  parsePadded,
 } from '@podium/blob-store'
 import { type TranscriptEntry, TranscriptProof } from '@podium/protocol'
 import { z } from 'zod'
@@ -25,9 +31,11 @@ import { rangesOf, SPOOL_ROOT } from './spool'
 const indexKey = blobKey(`${SPOOL_ROOT}/transcripts`)
 const stateKey = blobKey(`${SPOOL_ROOT}/transcript-state`)
 const root = blobKey('transcripts')
+const rangesRoot = `${SPOOL_ROOT}/transcript-ranges`
+const RANGE_WIDTH = 16
 const entrySchema = z.tuple([
   z.string().refine((key) => isBlobKey(key) && fileClassOf(key) === 'transcript'),
-  z.number().int().min(0).max(MAX_PART_BYTES),
+  z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   TranscriptProof.shape.sha256,
 ])
 
@@ -49,6 +57,32 @@ function receipt(key: string, digest: string, etag: string) {
   return sha256Hex(JSON.stringify([key, digest, etag]))
 }
 
+const entryId = (entry: TranscriptEntry) =>
+  sha256Hex(JSON.stringify([entry[0], entry[1], entry[2]]))
+const rangesPrefix = (entry: TranscriptEntry) => blobKey(`${rangesRoot}/${entryId(entry)}`)
+const rangeKey = (entry: TranscriptEntry, start: number) =>
+  blobKey(`${rangesPrefix(entry)}/${padNumber(start, RANGE_WIDTH)}`)
+
+async function digestOf(body: ReadableStream<Uint8Array>): Promise<{
+  bytes: number
+  sha256: string
+}> {
+  const hash = createHash('sha256')
+  let bytes = 0
+  const reader = body.getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      hash.update(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return { bytes, sha256: hash.digest('hex') }
+}
+
 type Control = {
   phase: 'preparing' | 'copying' | 'verified' | 'bound'
   proof: TranscriptProof
@@ -63,6 +97,8 @@ const incomplete = () =>
     'transcript-incomplete',
     'The transcript copy is incomplete. Resume the copy.',
   )
+const digestRefusal = () =>
+  new ImportRefusal(422, 'transcript-digest', 'The transcript file does not match its inventory.')
 
 export class TranscriptStage {
   constructor(private readonly store: BlobStore) {}
@@ -126,38 +162,214 @@ export class TranscriptStage {
     return { sha256: proof.sha256, version, held: rangesOf(held) }
   }
 
-  /** No arbitrary path in a request. One ranged read, independent of inventory size. */
-  async file(offset: number, version: string, bytes?: Uint8Array) {
+  private async lookup(offset: number, version: string) {
     const index = await this.store.get(indexKey, { offset, length: MAX_KEY_BYTES + 128 })
     if (!index) throw changed()
     const text = await new Response(index.body).text()
     const end = text.indexOf('\n', 1)
     if (sha256Hex(index.etag) !== version || text[0] !== '\n' || end < 0) throw changed()
-    const [name, size, hash] = entrySchema.parse(JSON.parse(text.slice(1, end)))
-    const key = blobKey(name)
-    if (bytes) {
-      if (bytes.byteLength !== size || sha256Hex(bytes) !== hash) {
-        throw new ImportRefusal(
-          422,
-          'transcript-digest',
-          'The transcript file does not match its inventory.',
-        )
-      }
-      const head = await this.store.head(key)
-      // A late request from an older inventory may not replace a newer file.
-      const control = await this.state()
-      if (control?.phase !== 'copying' || control.version !== version) throw changed()
+    const entry = entrySchema.parse(JSON.parse(text.slice(1, end))) as TranscriptEntry
+    const key = blobKey(entry[0])
+    return { key, entry }
+  }
+
+  private async rangesOfEntry(entry: TranscriptEntry) {
+    const prefix = rangesPrefix(entry)
+    const ranges: { start: number; key: BlobKey; size: number }[] = []
+    for await (const file of this.store.list(prefix)) {
+      const segment = file.key.slice(prefix.length + 1)
+      let start: number
       try {
-        await this.store.put(key, bytes, head ? { ifMatch: head.etag } : { ifAbsent: true })
-      } catch (error) {
-        if (!(error instanceof BlobConditionFailed)) throw error
+        start = parsePadded(segment, RANGE_WIDTH)
+      } catch {
+        continue
+      }
+      ranges.push({ start, key: file.key, size: file.size })
+    }
+    ranges.sort((a, b) => a.start - b.start)
+    return ranges
+  }
+
+  private async stagedSize(entry: TranscriptEntry): Promise<number> {
+    let covered = 0
+    for (const range of await this.rangesOfEntry(entry)) {
+      if (range.start !== covered || covered + range.size > entry[1]) break
+      covered += range.size
+    }
+    return covered
+  }
+
+  private async contiguousRanges(entry: TranscriptEntry) {
+    const ranges = await this.rangesOfEntry(entry)
+    const complete: typeof ranges = []
+    let covered = 0
+    for (const range of ranges) {
+      if (range.start !== covered || covered + range.size > entry[1]) break
+      complete.push(range)
+      covered += range.size
+    }
+    return covered === entry[1] ? complete : undefined
+  }
+
+  private async removeRanges(entry: TranscriptEntry) {
+    for (const range of await this.rangesOfEntry(entry)) await this.store.delete(range.key)
+  }
+
+  private async digestRanges(ranges: { start: number; key: BlobKey; size: number }[]) {
+    const hash = createHash('sha256')
+    let bytes = 0
+    for (const range of ranges) {
+      const got = await this.store.get(range.key)
+      if (!got) throw incomplete()
+      const reader = got.body.getReader()
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          bytes += value.byteLength
+          hash.update(value)
+        }
+      } finally {
+        reader.releaseLock()
       }
     }
-    // The source compares the read-back of each stored object, including resumed files.
+    return { bytes, sha256: hash.digest('hex') }
+  }
+
+  private rangeStream(
+    ranges: { start: number; key: BlobKey; size: number }[],
+  ): ReadableStream<Uint8Array> {
+    const store = this.store
+    let index = 0
+    let current: ReadableStreamDefaultReader<Uint8Array> | undefined
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        for (;;) {
+          if (!current) {
+            const range = ranges[index++]
+            if (!range) {
+              controller.close()
+              return
+            }
+            const got = await store.get(range.key)
+            if (!got) {
+              controller.error(incomplete())
+              return
+            }
+            current = got.body.getReader()
+          }
+          const { done, value } = await current.read()
+          if (done) {
+            current.releaseLock()
+            current = undefined
+            continue
+          }
+          controller.enqueue(value)
+          return
+        }
+      },
+      async cancel(reason) {
+        await current?.cancel(reason).catch(() => undefined)
+      },
+    })
+  }
+
+  private async readBack(key: BlobKey, entry: TranscriptEntry, required: boolean) {
     const got = await this.store.get(key)
-    const digest = got && sha256Hex(new Uint8Array(await new Response(got.body).arrayBuffer()))
-    if (bytes && hash !== digest) throw incomplete()
-    return got && digest ? { sha256: digest, receipt: receipt(key, digest, got.etag) } : null
+    if (!got) {
+      if (required) throw incomplete()
+      return null
+    }
+    const digest = await digestOf(got.body)
+    if (required && (digest.bytes !== entry[1] || digest.sha256 !== entry[2])) throw incomplete()
+    return { sha256: digest.sha256, receipt: receipt(key, digest.sha256, got.etag) }
+  }
+
+  private async finishRanges(entry: TranscriptEntry, version: string) {
+    const control = await this.state()
+    if (control?.phase !== 'copying' || control.version !== version) throw changed()
+    const ranges = await this.contiguousRanges(entry)
+    if (!ranges) throw incomplete()
+    const whole = await this.digestRanges(ranges)
+    if (whole.bytes !== entry[1] || whole.sha256 !== entry[2]) {
+      // A tampered or stale range can never become the final object; clear it for a retry.
+      await this.removeRanges(entry)
+      throw digestRefusal()
+    }
+    const key = blobKey(entry[0])
+    const head = await this.store.head(key)
+    if (head) {
+      const existing = await this.readBack(key, entry, false)
+      if (existing?.sha256 === entry[2]) {
+        await this.removeRanges(entry)
+        return { ...existing, staged: entry[1] }
+      }
+    }
+    const current = await this.state()
+    if (current?.phase !== 'copying' || current.version !== version) throw changed()
+    try {
+      await this.store.put(key, this.rangeStream(ranges), head ? { ifMatch: head.etag } : {})
+    } catch (error) {
+      if (!(error instanceof BlobConditionFailed)) throw error
+    }
+    await this.removeRanges(entry)
+    const answer = await this.readBack(key, entry, true)
+    return answer ? { ...answer, staged: entry[1] } : answer
+  }
+
+  /** No arbitrary path in a request. One ranged read, independent of inventory size. */
+  async file(offset: number, version: string, bytes?: Uint8Array, rangeStart?: number) {
+    const { key, entry } = await this.lookup(offset, version)
+    if (bytes !== undefined) {
+      if (rangeStart === undefined) {
+        if (bytes.byteLength !== entry[1] || sha256Hex(bytes) !== entry[2]) throw digestRefusal()
+        const head = await this.store.head(key)
+        // A late request from an older inventory may not replace a newer file.
+        const control = await this.state()
+        if (control?.phase !== 'copying' || control.version !== version) throw changed()
+        try {
+          await this.store.put(key, bytes, head ? { ifMatch: head.etag } : { ifAbsent: true })
+        } catch (error) {
+          if (!(error instanceof BlobConditionFailed)) throw error
+        }
+        return await this.readBack(key, entry, true)
+      }
+      const end = rangeStart + bytes.byteLength
+      if (
+        !Number.isSafeInteger(rangeStart) ||
+        rangeStart < 0 ||
+        end > entry[1] ||
+        (bytes.byteLength === 0 && entry[1] > 0)
+      ) {
+        throw new ImportRefusal(
+          400,
+          'invalid-request',
+          'The transcript range is outside the inventory file.',
+        )
+      }
+      const control = await this.state()
+      if (control?.phase !== 'copying' || control.version !== version) throw changed()
+      await this.store.put(rangeKey(entry, rangeStart), bytes)
+      const staged = await this.stagedSize(entry)
+      if (staged === entry[1]) return await this.finishRanges(entry, version)
+      return { sha256: null, receipt: null, staged }
+    }
+    const got = await this.store.get(key)
+    if (got) {
+      const answer = await this.readBack(key, entry, false)
+      if (answer && entry[1] > MAX_PART_BYTES && answer.sha256 !== entry[2]) {
+        const staged = await this.stagedSize(entry)
+        if (staged === entry[1]) return await this.finishRanges(entry, version)
+        if (staged > 0) return { ...answer, staged }
+      }
+      return answer
+    }
+    if (entry[1] > MAX_PART_BYTES) {
+      const staged = await this.stagedSize(entry)
+      if (staged === entry[1]) return await this.finishRanges(entry, version)
+      if (staged > 0) return { sha256: null, receipt: null, staged }
+    }
+    return null
   }
 
   async verify(receipts: string) {

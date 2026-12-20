@@ -21,9 +21,10 @@
  *   retire          the source's daemon dials the hosted address with the hosted workspace, and
  *                   the old web address answers "This workspace moved to …".
  *
- * Abort before `finish`: the hosted `abort`, after which the grant is spent. After `finish`
- * there is no abort. Before `begin` the waiting grant keeps its staged transcripts for retry
- * until it expires or the owner revokes it.
+ * Abort before `finish`: the hosted `abort`, after which the grant is spent and the staged
+ * files are removed. A transient pre-fence failure keeps the waiting grant and its staged
+ * transcripts for a retry on the same grant; an explicit cancel aborts it too (POD-9179).
+ * After `finish` there is no abort.
  */
 
 import { join } from 'node:path'
@@ -613,41 +614,58 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       return undefined
     },
 
-    async abort(record) {
+    async abort(record, reason) {
       const hosted = hostedOf(record)
       const begun =
         hosted.workspaceId !== undefined ||
         (record.step !== undefined && BEGUN_STEPS.has(record.step))
-      // A waiting grant can resume the pre-copy. After begin, releaseFence owns the
-      // mirror and must lower the portable fence before it starts writing again.
-      if (!begun) {
+      // Before the fence a transient failure keeps the waiting grant so an explicit retry can
+      // resume the pre-copy. An explicit cancel, however, tells Podium Cloud to remove the
+      // staged transcripts and spend the grant, exactly as a revoke or expiry does.
+      if (!begun && !/cancel/i.test(reason)) {
         await deps.mirror.resume()
         return
       }
-      if (!deps.credentials.holdsGrant(grantSha256)) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.GRANT_REFUSED,
-          'the import grant is no longer held here, so the hosted import cannot be aborted from this server',
-        )
-      }
-      try {
-        await client.abort(grant())
-      } catch (error) {
-        if (error instanceof HostedRefusal && error.finished) {
+      const abortHosted = async () => {
+        if (!deps.credentials.holdsGrant(grantSha256)) {
           throw fail(
-            TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-            'Podium Cloud already finished the import; it cannot be aborted',
+            TRANSFER_FAILURE_CODES.GRANT_REFUSED,
+            'the import grant is no longer held here, so the hosted import cannot be aborted from this server',
           )
         }
-        // The grant is gone: the import was aborted before.
-        if (!(error instanceof HostedRefusal && error.grantGone)) {
-          throw error instanceof ServerTransferError
-            ? error
-            : fail(TRANSFER_FAILURE_CODES.TARGET_REJECTED, 'Podium Cloud did not confirm the abort')
+        try {
+          await client.abort(grant())
+        } catch (error) {
+          if (error instanceof HostedRefusal && error.finished) {
+            throw fail(
+              TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
+              'Podium Cloud already finished the import; it cannot be aborted',
+            )
+          }
+          // The grant is gone: the import was aborted before.
+          if (!(error instanceof HostedRefusal && error.grantGone)) {
+            throw error instanceof ServerTransferError
+              ? error
+              : fail(
+                  TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+                  'Podium Cloud did not confirm the abort',
+                )
+          }
         }
+        // An aborted import's grant is spent.
+        deps.credentials.dropGrant(grantSha256)
       }
-      // An aborted import's grant is spent.
-      deps.credentials.dropGrant(grantSha256)
+      if (!begun) {
+        // releaseFence owns the mirror after the fence; before it, resume it once the
+        // hosted cancellation has been sent (even if that send failed, the source serves).
+        try {
+          await abortHosted()
+        } finally {
+          await deps.mirror.resume()
+        }
+        return
+      }
+      await abortHosted()
     },
 
     retirement: (record) => {

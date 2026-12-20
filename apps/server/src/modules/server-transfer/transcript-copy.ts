@@ -4,18 +4,28 @@
  * A local blob's etag identifies the file version read (all mirror writes are replacements).
  * Check the final key set and every version again, re-reading changed files only. A resumed
  * run has no in-memory receipts and checks every held object against its hosted read-back.
+ *
+ * An object of any size is hashed as a stream. One larger than a request's 16 MiB limit goes
+ * in ordered ranges; each range is resumable and hosted verifies the whole object's SHA-256
+ * against the inventory before the object counts as copied (POD-9179).
  */
+import { createHash } from 'node:crypto'
 import { type BlobKey, type BlobStore, blobKey } from '@podium/blob-store'
 import type { TranscriptEntry, TranscriptFileAnswer, TranscriptProof } from '@podium/protocol'
 import { MAX_PART_BYTES, sha256Hex } from '../workspace-package/format'
 import { sameTranscripts, transcriptInventory } from '../workspace-package/transcripts'
 import { TRANSFER_FAILURE_CODES as codes, transferFailure as fail } from './errors'
-import type { HostedImportClient } from './hosted-client'
+import { type HostedImportClient, HostedRefusal } from './hosted-client'
 import type { MoveRun } from './target'
 
 interface FileVersion {
   entry: TranscriptEntry
   etag: string
+}
+
+interface Receipt {
+  sha256: string
+  receipt: string
 }
 
 interface CopyDeps {
@@ -45,10 +55,33 @@ async function windowed<T>(values: T[], work: (value: T, i: number) => Promise<v
   stop.signal.throwIfAborted()
 }
 
+async function digestOf(body: ReadableStream<Uint8Array>): Promise<{
+  bytes: number
+  sha256: string
+}> {
+  const hash = createHash('sha256')
+  let bytes = 0
+  const reader = body.getReader()
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      bytes += value.byteLength
+      hash.update(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return { bytes, sha256: hash.digest('hex') }
+}
+
+const complete = (answer: TranscriptFileAnswer): answer is Receipt =>
+  answer !== null && typeof answer.sha256 === 'string' && typeof answer.receipt === 'string'
+
 export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<TranscriptProof> {
   const { files, client, grant, request } = deps
   const versions = new Map<string, FileVersion>()
-  const receipts = new Map<string, NonNullable<TranscriptFileAnswer>>()
+  const receipts = new Map<string, Receipt>()
   let lastReport = 0
   const check = () => {
     if (run.canceled()) throw fail(codes.INTERNAL, 'server move canceled')
@@ -83,15 +116,11 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
         if (paused) throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file disappeared.')
         return
       }
-      if (got.size > MAX_PART_BYTES) {
-        await got.body.cancel()
-        throw fail(codes.SNAPSHOT_FAILED, 'A transcript object exceeds the import part limit.')
-      }
-      const bytes = new Uint8Array(await new Response(got.body).arrayBuffer())
-      if (bytes.length !== got.size)
+      const digest = await digestOf(got.body)
+      if (digest.bytes !== got.size)
         throw fail(codes.SNAPSHOT_FAILED, 'A transcript file could not be read in full.')
       count++
-      const entry: TranscriptEntry = [key, bytes.length, sha256Hex(bytes)]
+      const entry: TranscriptEntry = [key, digest.bytes, digest.sha256]
       versions.set(key, { entry, etag: got.etag })
       records[i] = entry
     })
@@ -125,20 +154,87 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
           (await request(() => client.transcriptFile(grant(), offset, plan.version))))
         : undefined
       if (answer?.sha256 !== hash) {
-        const got = await files.get(blobKey(key))
-        if (got && got.size !== size) await got.body.cancel()
-        const bytes =
-          got?.size === size && new Uint8Array(await new Response(got.body).arrayBuffer())
-        if (!bytes || bytes.length !== size || sha256Hex(bytes) !== hash) {
-          if (!paused) return // Changed under the live pass. The paused pass will catch it.
-          throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file changed during upload.')
+        if (size > MAX_PART_BYTES) {
+          if (answer === undefined) {
+            answer = await request(() => client.transcriptFile(grant(), offset, plan.version))
+            if (answer?.sha256 === hash) {
+              // Another attempt or a held read-back finished it.
+            }
+          }
+          if (answer?.sha256 !== hash) {
+            let staged = answer?.staged ?? 0
+            if (staged > size) staged = 0
+            const got = await files.get(blobKey(key))
+            if (got && got.size === size) {
+              const digest = await digestOf(got.body)
+              if (digest.bytes !== size || digest.sha256 !== hash) {
+                if (!paused) return
+                throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file changed during upload.')
+              }
+            } else {
+              if (got) await got.body.cancel()
+              if (!paused) return
+              throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file changed during upload.')
+            }
+            check()
+            try {
+              for (let start = staged; start < size; start += MAX_PART_BYTES) {
+                check()
+                const length = Math.min(MAX_PART_BYTES, size - start)
+                const range = await files.get(blobKey(key), { offset: start, length })
+                if (!range || range.size !== size) {
+                  if (range) await range.body.cancel()
+                  if (!paused) return
+                  throw fail(
+                    codes.SNAPSHOT_FAILED,
+                    'A paused transcript file changed during upload.',
+                  )
+                }
+                const bytes = new Uint8Array(await new Response(range.body).arrayBuffer())
+                if (bytes.byteLength !== length) {
+                  if (!paused) return
+                  throw fail(
+                    codes.SNAPSHOT_FAILED,
+                    'A paused transcript file changed during upload.',
+                  )
+                }
+                check()
+                answer = await request(() =>
+                  client.transcriptFile(grant(), offset, plan.version, bytes, start),
+                )
+                if (answer?.sha256 !== null && answer?.sha256 !== hash)
+                  throw fail(
+                    codes.TARGET_PROOF_MISSING,
+                    'Podium Cloud read back a different transcript.',
+                  )
+              }
+            } catch (error) {
+              // The live pass raced a rewrite: the paused pass scans and sends it again.
+              if (
+                !paused &&
+                error instanceof HostedRefusal &&
+                error.refusal === 'transcript-digest'
+              )
+                return
+              throw error
+            }
+          }
+        } else {
+          const got = await files.get(blobKey(key))
+          if (got && got.size !== size) await got.body.cancel()
+          const bytes =
+            got?.size === size && new Uint8Array(await new Response(got.body).arrayBuffer())
+          if (!bytes || bytes.length !== size || sha256Hex(bytes) !== hash) {
+            if (!paused) return // Changed under the live pass. The paused pass will catch it.
+            throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file changed during upload.')
+          }
+          check()
+          answer = await request(() => client.transcriptFile(grant(), offset, plan.version, bytes))
         }
-        check()
-        answer = await request(() => client.transcriptFile(grant(), offset, plan.version, bytes))
       }
-      if (answer?.sha256 !== hash)
+      if (answer?.sha256 !== hash || !complete(answer))
         throw fail(codes.TARGET_PROOF_MISSING, 'Podium Cloud read back a different transcript.')
-      receipts.set(key, answer)
+      receipts.set(key, { sha256: answer.sha256, receipt: answer.receipt })
       count++
       sent += size
       if (count === entries.length || Date.now() - lastReport >= 500) {

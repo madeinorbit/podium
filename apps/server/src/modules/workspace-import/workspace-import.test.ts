@@ -231,8 +231,12 @@ async function hostedSide(
     body?: unknown,
     token = TOKEN,
     version?: string,
+    extraHeaders: Record<string, string> = {},
   ) => {
-    const init: RequestInit = { method, headers: { authorization: `Bearer ${token}` } }
+    const init: RequestInit = {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...extraHeaders },
+    }
     if (version) (init.headers as Record<string, string>)['x-transcript-version'] = version
     if (body instanceof Uint8Array) init.body = new Blob([new Uint8Array(body)])
     else if (body !== undefined) {
@@ -365,6 +369,71 @@ describe('the hosted import', () => {
       sha256Hex(lakeFile),
     )
   })
+
+  it('copies a 40 MiB transcript in resumable ranges and verifies the whole object', async () => {
+    const hosted = await hostedSide()
+    const bigKey = 'transcripts/m1/big.jsonl'
+    const big = new Uint8Array(randomBytes(40 * 1024 * 1024))
+    const bigInventory = [[bigKey, big.length, sha256Hex(big)]]
+    const plan = await hosted.call('POST', 'transcript-inventory', bigInventory)
+    expect(plan.body.held).toEqual([])
+    const version = String(plan.body.version)
+    const putRange = (start: number, bytes: Uint8Array) =>
+      hosted.call('PUT', 'transcripts/0', bytes, TOKEN, version, {
+        'x-transcript-range-start': String(start),
+      })
+    const first = await putRange(0, big.subarray(0, 16 * 1024 * 1024))
+    expect(first.body).toMatchObject({ sha256: null, receipt: null, staged: 16 * 1024 * 1024 })
+    // An interrupted upload resumes from the staged prefix instead of resending range 0.
+    const progress = await hosted.call('GET', 'transcripts/0', undefined, TOKEN, version)
+    expect(progress.body).toMatchObject({ staged: 16 * 1024 * 1024 })
+    await putRange(16 * 1024 * 1024, big.subarray(16 * 1024 * 1024, 32 * 1024 * 1024))
+    const last = await putRange(32 * 1024 * 1024, big.subarray(32 * 1024 * 1024))
+    expect(last.body).toMatchObject({ sha256: sha256Hex(big), staged: big.length })
+    const receipt = String(last.body.receipt)
+    const verified = await hosted.call('POST', 'transcripts/verify', {
+      receipts: sha256Hex(receipt),
+    })
+    expect(verified.body).toEqual({
+      files: 1,
+      bytes: big.length,
+      sha256: sha256Hex(`${JSON.stringify(bigInventory[0])}\n`),
+    })
+    expect((await hosted.files.forWorkspace(TARGET).head(blobKey(bigKey)))?.size).toBe(big.length)
+  }, 60_000)
+
+  it('fails the whole-object check for a tampered range and clears the staged bytes', async () => {
+    const hosted = await hostedSide()
+    const key = 'transcripts/m1/tampered.jsonl'
+    const bytes = new Uint8Array(randomBytes(20 * 1024 * 1024))
+    const plan = await hosted.call('POST', 'transcript-inventory', [
+      [key, bytes.length, sha256Hex(bytes)],
+    ])
+    const version = String(plan.body.version)
+    const tampered = bytes.slice(0, 16 * 1024 * 1024)
+    tampered[1234] = (tampered[1234] ?? 0) ^ 0xff
+    expect(
+      (
+        await hosted.call('PUT', 'transcripts/0', tampered, TOKEN, version, {
+          'x-transcript-range-start': '0',
+        })
+      ).status,
+    ).toBe(200)
+    const last = await hosted.call(
+      'PUT',
+      'transcripts/0',
+      bytes.subarray(16 * 1024 * 1024),
+      TOKEN,
+      version,
+      { 'x-transcript-range-start': String(16 * 1024 * 1024) },
+    )
+    expect(last.status).toBe(422)
+    expect(last.body.error).toBe('transcript-digest')
+    expect(await hosted.files.forWorkspace(TARGET).head(blobKey(key))).toBeUndefined()
+    const left: string[] = []
+    for await (const entry of hosted.files.forWorkspace(TARGET).list()) left.push(entry.key)
+    expect(left.filter((name) => name.startsWith('import-spool/transcript-ranges/'))).toEqual([])
+  }, 60_000)
 
   it('refuses an inventory that cannot fit even at the grant request rate before expiry', async () => {
     let now = Date.now()

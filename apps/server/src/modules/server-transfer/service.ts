@@ -152,6 +152,13 @@ function classified(
   return { code: fallback, message: describeError(error) }
 }
 
+/** An explicit source cancellation is definite; other pre-fence failures may be retried. */
+function abortReasonOf(detail: { code: string; message?: string }): string {
+  if (detail.code === TRANSFER_FAILURE_CODES.INTERNAL && detail.message === 'server move canceled')
+    return 'canceled'
+  return detail.code
+}
+
 function pendingCleanup(
   ...parts: Array<{ result: 'pending'; detail: string } | undefined>
 ): { result: 'pending'; detail: string } | undefined {
@@ -415,7 +422,10 @@ export class ServerTransferService {
       if (entry.cleanup?.result !== 'pending') return { outcome: 'resolved-aborted' }
       await this.resumeEndpointHandoff(entry.record)
       try {
-        await this.targetOf(entry.record).abort(entry.record, 'operator-recovery')
+        await this.targetOf(entry.record).abort(
+          entry.record,
+          entry.error ? abortReasonOf(entry.error) : 'operator-recovery',
+        )
         this.journal.recordAbortCleanup(
           await this.cleanAbortedPackage(entry.record, { result: 'cleaned' }),
         )
@@ -765,7 +775,7 @@ export class ServerTransferService {
         await this.resumeEndpointHandoff(record)
         let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
         try {
-          await target.abort(record, detail.code)
+          await target.abort(record, abortReasonOf(detail))
         } catch (abortError) {
           cleanup = { result: 'pending', detail: classified(abortError).message }
         }

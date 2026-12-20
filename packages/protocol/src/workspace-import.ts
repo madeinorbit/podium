@@ -116,8 +116,11 @@ export const TranscriptPlanAnswer = z.object({
 })
 export const TranscriptFileAnswer = z
   .object({
-    sha256: TranscriptProof.shape.sha256,
-    receipt: TranscriptProof.shape.sha256,
+    /** The whole object's SHA-256 and receipt once it is assembled and verified; null while partial. */
+    sha256: TranscriptProof.shape.sha256.nullable(),
+    receipt: TranscriptProof.shape.sha256.nullable(),
+    /** Bytes staged from offset 0 for a large object sent in ranges (POD-9179). */
+    staged: z.number().int().min(0).optional(),
   })
   .nullable()
 export type TranscriptFileAnswer = z.infer<typeof TranscriptFileAnswer>

@@ -113,9 +113,10 @@ Work through this list on the self-hosted server.
 - **A transcript copy that stops before the freeze** leaves the original workspace available.
   Restore the connection or restart the source. If the move stopped, retry with the same
   unexpired grant while it is still waiting. Podium Cloud rechecks files it already has and
-  only needs missing or changed bytes sent again. No second freeze is needed for transcripts.
-  Keep the original state directory intact. To abandon the copy, cancel the grant. Cancellation
-  or expiry schedules removal of the staged files.
+  only needs missing or changed bytes or ranges sent again. No second freeze is needed for
+  transcripts. Keep the original state directory intact. A transient failure keeps the waiting
+  grant and its staged files for that retry. Canceling the move before the freeze, or canceling
+  the grant, tells Podium Cloud to remove the staged files; expiry does the same.
 - **Once the package upload begins**, the grant is bound to that package. If the move is
   aborted, or if you cancelled the grant or it expired, get a new grant before starting over.
 - **A server that stopped after pausing the workspace** waits for recovery when it restarts.

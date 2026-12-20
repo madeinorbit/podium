@@ -4,7 +4,8 @@
  * bearer token. A browser never calls them.
  *
  *   POST /import/v1/transcript-inventory    a lake inventory, before begin
- *   GET/PUT /import/v1/transcripts/:offset  check or copy one file
+ *   GET/PUT /import/v1/transcripts/:offset  check or copy one file (or one range with
+ *                                           x-transcript-range-start; POD-9179)
  *   POST /import/v1/transcripts/verify   confirm the lake inventory
  *   POST /import/v1/begin           { manifest, figures }        → the parts held, the handover key
  *   PUT  /import/v1/parts/:index    the part's bytes              → { index, held }
@@ -114,9 +115,23 @@ export function registerWorkspaceImportRoutes(app: Hono, service: WorkspaceImpor
           'Send the transcript version and file offset.',
         )
       }
+      const rawStart = c.req.header('x-transcript-range-start')
+      if (rawStart !== undefined && !/^\d{1,15}$/.test(rawStart)) {
+        throw new ImportRefusal(
+          400,
+          'invalid-request',
+          'Send the transcript range as a non-negative byte offset.',
+        )
+      }
       const bytes =
         c.req.method === 'PUT' ? await boundedBody(c.req.raw, MAX_PART_BYTES) : undefined
-      const result = await service.transcriptFile(grant, Number(raw), version, bytes)
+      const result = await service.transcriptFile(
+        grant,
+        Number(raw),
+        version,
+        bytes,
+        rawStart === undefined ? undefined : Number(rawStart),
+      )
       return Response.json(result, { headers: noStore })
     } catch (error) {
       return refusalAnswer(error, 'transcript')

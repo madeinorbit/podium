@@ -265,9 +265,14 @@ export class WorkspaceImportService {
         'The transcripts exceed the import size limit.',
       )
     }
-    // Every entry needs at least one request (a held file needs a read-back).
-    // Refuse a grant that cannot last even at the receiver's full rate.
-    const windows = Math.ceil(entries.length / this.partsPerSecond)
+    // Every entry needs at least one request (a held file needs a read-back), and an object
+    // over one request limit needs one request per range. Refuse a grant that cannot last
+    // even at the receiver's full rate.
+    const requests = entries.reduce(
+      (sum, entry) => sum + Math.max(1, Math.ceil(entry[1] / MAX_PART_BYTES)),
+      0,
+    )
+    const windows = Math.ceil(requests / this.partsPerSecond)
     if (this.now() + Math.max(0, windows - 1) * 1_000 >= grant.expiresAt) {
       throw new ImportRefusal(
         409,
@@ -284,12 +289,18 @@ export class WorkspaceImportService {
     return await this.stageWrite(grant, () => stage.prepare(entries))
   }
 
-  async transcriptFile(grant: ImportGrant, offset: number, version: string, bytes?: Uint8Array) {
+  async transcriptFile(
+    grant: ImportGrant,
+    offset: number,
+    version: string,
+    bytes?: Uint8Array,
+    rangeStart?: number,
+  ) {
     const stage = this.waiting(grant)
     await this.checkRate(grant, bytes?.byteLength ?? 0)
     return bytes === undefined
       ? await stage.file(offset, version)
-      : await this.stageWrite(grant, () => stage.file(offset, version, bytes))
+      : await this.stageWrite(grant, () => stage.file(offset, version, bytes, rangeStart))
   }
 
   async verifyTranscripts(grant: ImportGrant, input: unknown) {
