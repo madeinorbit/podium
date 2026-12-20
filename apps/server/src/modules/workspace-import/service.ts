@@ -68,8 +68,12 @@ export const IMPORT_MAX_BYTES_ENV = 'PODIUM_IMPORT_MAX_BYTES'
 export const DEFAULT_IMPORT_MAX_BYTES = 50 * 1024 ** 3
 /** Parts one grant may send a minute, across every process. */
 export const PARTS_PER_MINUTE = 600
-/** The largest begin body: a manifest names every part and table. */
-export const MAX_BEGIN_BYTES = 32 * 1024 * 1024
+/**
+ * The largest begin body: a manifest names every part and table, about 370 bytes a file part. A
+ * real primary of 101,223 files (60 GB) sends a 37.5 MB manifest (POD-9045); 128 MiB takes about
+ * 350,000 files.
+ */
+export const MAX_BEGIN_BYTES = 128 * 1024 * 1024
 
 export function importMaxBytes(env: Readonly<Record<string, string | undefined>>): number {
   const raw = env[IMPORT_MAX_BYTES_ENV]?.trim()
