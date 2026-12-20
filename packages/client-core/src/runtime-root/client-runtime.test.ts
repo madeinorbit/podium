@@ -16,7 +16,14 @@ import type { SessionView } from '../session-values'
 import { repositoryCheckouts } from '@podium/client-core/test-support/machine-records'
 import { createReplicaFixture } from '@podium/client-core/test-support/replica'
 import type { GitRepositoryWire } from '@podium/model'
-import { asArtifactId, asIssueId, asSessionId, asUserId } from '@podium/model'
+import {
+  asArtifactId,
+  asIssueId,
+  asSessionId,
+  asUserId,
+  issueUserStateRowId,
+  layoutRowId,
+} from '@podium/model'
 import { render } from '@testing-library/react'
 import { createElement } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +36,7 @@ import {
   type NavigationTopologyDelta,
 } from '../navigation-provider'
 import { asClientPrincipal } from '../principal'
+import { loadRecordDeclarations } from '../records'
 import { memoryStorage, type Replica, type StorageApi } from '../replica/contract'
 import type { SocketHub } from '../socket-transport'
 import * as notificationAudio from '../sound/cuelume'
@@ -629,6 +637,95 @@ describe('replicated layout routing', () => {
       layout('panelMode', JSON.stringify({ 'session-1': 'native' })),
     ])
     panelMode.engine.stop()
+  })
+})
+
+describe('writes while the pool attaches (POD-9176)', () => {
+  const USER = asUserId('operator')
+  const ISSUE = asIssueId('issue-1')
+  const STAMP = '2026-07-01T00:00:00.000Z'
+  const READ_AT = '2026-07-01T00:01:00.000Z'
+  const LAYOUT_KEY = 'sidebar.section.project-repo'
+
+  it('applies a warm-startup mark-read and layout set after attach, then writes directly', async () => {
+    await loadRecordDeclarations()
+    const replica = knownRepoReplica(memoryStorage())
+    replica.applySnapshot('issueProjections', [
+      {
+        id: ISSUE,
+        title: 'Warm task',
+        seq: 1,
+        audience: 'human',
+        stage: 'in_progress',
+        repoPath: '/synthetic',
+        createdAt: STAMP,
+        updatedAt: STAMP,
+      } as never,
+    ])
+    const { engine, errors } = makeEngine({ replica, networkEnabled: false })
+    let handle: ReturnType<typeof createRuntimeWorklistPool> | undefined
+    try {
+      engine.start()
+      handle = createRuntimeWorklistPool(engine, {
+        startup: { issueIds: [ISSUE], yieldToHost: async () => {} },
+      })
+      const marked = engine.commands.issues.markRead(ISSUE, READ_AT)
+      engine.layout.set(LAYOUT_KEY, true)
+      await settle()
+      expect(errors).toEqual([])
+      expect(engine.services.outbox.queue.pending()).toEqual([])
+
+      expect(await handle.startup!.finish()).toBe(true)
+      await marked
+      await settle()
+      expect(errors).toEqual([])
+      expect(engine.services.outbox.queue.pending()).toMatchObject([
+        {
+          kind: 'recordEdit',
+          input: {
+            kind: 'issueUserState',
+            id: issueUserStateRowId(USER, ISSUE),
+            patch: { readAt: READ_AT },
+          },
+        },
+        {
+          kind: 'recordEdit',
+          input: {
+            kind: 'userLayout',
+            id: layoutRowId(USER, LAYOUT_KEY),
+            patch: { value: true },
+          },
+        },
+      ])
+      expect(engine.layout.get(LAYOUT_KEY)).toBe(true)
+
+      await engine.commands.issues.markRead(ISSUE, '2026-07-01T00:02:00.000Z')
+      expect(errors).toEqual([])
+      expect(engine.services.outbox.queue.pending()).toHaveLength(3)
+    } finally {
+      handle?.dispose()
+      engine.dispose()
+    }
+  })
+
+  it('fails queued and later writes loudly only when pool attachment fails', async () => {
+    await loadRecordDeclarations()
+    const { engine, errors } = makeEngine({ networkEnabled: false })
+    try {
+      engine.start()
+      const queued = engine.commands.issues.markRead(ISSUE, READ_AT)
+      await settle()
+      expect(errors).toEqual([])
+      const failure = new Error('pool graph load failed')
+      engine.poolAttachFailed(failure)
+      await expect(queued).rejects.toBe(failure)
+      const next = engine.commands.issues.markRead(ISSUE, '2026-07-01T00:02:00.000Z')
+      await expect(next).rejects.toBe(failure)
+      await settle()
+      expect(errors).toEqual([failure.message])
+    } finally {
+      engine.dispose()
+    }
   })
 })
 

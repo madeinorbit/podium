@@ -179,6 +179,7 @@ export function createPoolHost({
     let selectionRequest: { id: string; ready: Promise<void> } | undefined
     const fail = (cause: unknown): void => {
       if (disposed) return
+      runtime.poolAttachFailed?.(cause)
       slot.error = cause instanceof Error ? cause : new Error(String(cause))
       onError(slot.error)
       notify(slot)

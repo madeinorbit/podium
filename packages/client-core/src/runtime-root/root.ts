@@ -98,6 +98,15 @@ export interface PoolWriter {
   write<K extends keyof OutboxKinds & string>(kind: K, input: OutboxKinds[K]): Promise<void>
 }
 
+interface PendingPoolWrite {
+  send(writer: PoolWriter): Promise<void>
+  resolve(): void
+  reject(error: unknown): void
+}
+
+/** Startup writes held while the pool graph loads or hydrates. */
+const MAX_PENDING_POOL_WRITES = 256
+
 export type CreateReplicaForPrincipal = (principal: ClientPrincipal) => Replica
 
 export interface ClientRuntimeInit<TApi extends PodiumClientApi = PodiumClientApi> {
@@ -400,7 +409,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     // Synced layout is a pool handle. Device state loads below, independently.
     this.layout = new LayoutAccess(
       this.principal.userId,
-      createRecordsApi((kind, input) => this.requirePoolWriter().write(kind, input)),
+      createRecordsApi((kind, input) => this.writeToPool(kind, input)),
       (error) => this.notices.error(this.formatError(error, 'Could not save view options')),
     )
     this.deviceState = createUiKeys(() => this.ui, localUi, this.layout)
@@ -650,6 +659,12 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   /** The pool's transaction log while it owns optimism for pool screens
    *  (POD-5432); null otherwise. */
   private poolWriter: PoolWriter | null = null
+  /** Writes made while the runtime is starting and its pool is still being
+   *  built (a warm startup hydrates before attaching the writer). Flushed in
+   *  order when the writer attaches. */
+  private readonly pendingPoolWrites: PendingPoolWrite[] = []
+  private poolWriterFailure: unknown = undefined
+  private flushingPoolWrites = false
 
   /** One writer per principal runtime. Queued actions paint through the pool
    * transaction log before the outbox commit; the teardown detaches that owner. */
@@ -657,9 +672,63 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     if (this.poolWriter !== null)
       throw new Error('A pool writer is already attached to this runtime')
     this.poolWriter = writer
+    this.poolWriterFailure = undefined
+    this.flushPendingPoolWrites()
     return () => {
       if (this.poolWriter === writer) this.poolWriter = null
     }
+  }
+
+  private flushPendingPoolWrites(): void {
+    const writer = this.poolWriter
+    if (writer === null || this.flushingPoolWrites) return
+    this.flushingPoolWrites = true
+    try {
+      while (this.pendingPoolWrites.length > 0) {
+        const write = this.pendingPoolWrites.shift()
+        if (write === undefined) break
+        try {
+          Promise.resolve(write.send(writer)).then(write.resolve, write.reject)
+        } catch (error) {
+          write.reject(error)
+        }
+      }
+    } finally {
+      this.flushingPoolWrites = false
+    }
+  }
+
+  /** Pool attachment itself failed; fail every write waiting for its writer
+   *  loudly and keep refusing new ones with the same cause. */
+  poolAttachFailed(cause: unknown): void {
+    if (this.poolWriter !== null) return
+    this.poolWriterFailure = cause
+    for (const write of this.pendingPoolWrites.splice(0)) write.reject(cause)
+  }
+
+  /** Write through the attached pool; before one attaches during startup, hold
+   *  the write in bounded FIFO order until the writer is ready. */
+  private writeToPool<K extends keyof OutboxKinds & string>(
+    kind: K,
+    input: OutboxKinds[K],
+  ): Promise<void> {
+    if (this.disposed) return Promise.reject(new Error('Pool transactions are not attached'))
+    if (this.poolWriter !== null && !this.flushingPoolWrites)
+      return this.poolWriter.write(kind, input)
+    if (this.poolWriterFailure !== undefined) return Promise.reject(this.poolWriterFailure)
+    if (!this.started && this.poolWriter === null)
+      return Promise.reject(new Error('Pool transactions are not attached'))
+    if (this.pendingPoolWrites.length >= MAX_PENDING_POOL_WRITES)
+      return Promise.reject(
+        new Error('Pool writes are waiting for transactions to attach and the queue is full'),
+      )
+    return new Promise<void>((resolve, reject) => {
+      this.pendingPoolWrites.push({
+        send: (writer) => writer.write(kind, input),
+        resolve,
+        reject,
+      })
+    })
   }
 
   // ------------------------------------------------------------------ lifecycle
@@ -670,6 +739,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   @actionBound start(): void {
     if (this.started || this.disposed) return
     this.started = true
+    this.poolWriterFailure = undefined
     this.drafts.start()
     const offs = this.offs
 
@@ -731,6 +801,8 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       return
     }
     this.disposed = true
+    const pendingError = new Error('Pool transactions are not attached')
+    for (const write of this.pendingPoolWrites.splice(0)) write.reject(pendingError)
     this.releaseConversations()
     this.drafts.dispose()
     this.stop()
@@ -967,9 +1039,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       notices: this.notices,
       ui: this.ui,
       write: <K extends keyof OutboxKinds & string>(kind: K, input: OutboxKinds[K]) =>
-        this.poolWriter !== null
-          ? this.poolWriter.write(kind, input)
-          : Promise.reject(new Error('Pool transactions are not attached')),
+        this.writeToPool(kind, input),
       spawnDraftAgent: (args: Parameters<Commands<TApi>['sessions']['spawnDraftAgent']>[0]) =>
         this.requirePoolWriter().spawnDraftAgent!(args),
       launchSession: (args: Parameters<Commands<TApi>['sessions']['launch']>[0]) =>
