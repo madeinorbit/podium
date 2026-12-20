@@ -43,9 +43,13 @@ export function mobileRedirectLocation(
  *    (/workspace, /session/x) still falls back to the cached shell.
  */
 export const NAVIGATION_FALLBACK_DENYLIST = [
-  // Anchored at the end (or a query string) so only these two exact endpoints
+  // Anchored at the end (or a query string) so only these exact endpoints
   // are withheld — /workspace and /desktops are ordinary SPA routes.
   /^\/(\?|$)/,
+  // Hosted workspace equivalents of `/` and `/workspace` [POD-9175]: the
+  // server must see the navigation so its phone redirect can run.
+  /^\/w\/[^/]+\/?(?:\?|$)/,
+  /^\/w\/[^/]+\/workspace\/?(?:\?|$)/,
   /^\/desktop(\?|$)/,
   /^\/desktop-stream\//,
   /^\/trpc/,

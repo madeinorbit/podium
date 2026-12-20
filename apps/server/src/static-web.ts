@@ -556,7 +556,9 @@ export function registerMobileRouting(
     }
     return mobileSessionRedirect(req) ?? mobileEntryRedirect(req)
   }
-  app.get('/', async (c, next) => {
+  // The self-hosted root/workspace and their hosted `/w/<slug>/` equivalents
+  // share one phone decision [POD-9175]. Deep links fall through to the shell.
+  const phonePage = async (c: Context, next: () => Promise<void>) => {
     const url = new URL(c.req.url)
     const away = toAppUrl(c)
     if (away) return away
@@ -569,21 +571,11 @@ export function registerMobileRouting(
       }
     }
     await next()
-  })
-  app.get('/workspace', async (c, next) => {
-    const url = new URL(c.req.url)
-    const away = toAppUrl(c)
-    if (away) return away
-    if (opts.redirectPhoneRoot !== false) {
-      const target = phoneEntryRedirect(url, c.req.header('user-agent'))
-      if (target) {
-        // A fresh server must never route a phone into either operator SPA.
-        if (opts.operatorEntryAvailable?.() === false) return c.redirect('/setup/mobile')
-        return c.redirect(target)
-      }
-    }
-    await next()
-  })
+  }
+  app.get('/', phonePage)
+  app.get('/workspace', phonePage)
+  for (const path of ['/w/:slug', '/w/:slug/', '/w/:slug/workspace', '/w/:slug/workspace/'])
+    app.get(path, phonePage)
   app.get('/desktop', (c) => toAppUrl(c) ?? toDesktopShell(c))
   const mobileFallback = async (c: Context, next: () => Promise<void>) => {
     const away = toAppUrl(c)

@@ -20,7 +20,9 @@
  * one level down [POD-4689]: the shell it loads drops the pane instead of
  * opening the session, so the same three doors answer it with
  * `mobileSessionRedirect` — `/mobile/session/<id>` — before they try the root
- * rule.
+ * rule. On a hosted workspace the desktop page lives under `/w/<slug>/`, and
+ * the phone routes stay at `/mobile/...` with the workspace carried in the
+ * `workspace=<slug>` query (the Expo base is `/mobile` on hosted too).
  */
 
 /** Network entry excluded by both the desktop and phone worker navigation rules. */
@@ -79,7 +81,7 @@ export function isPhoneUserAgent(userAgent: string | undefined | null): boolean 
 }
 
 export interface MobileEntryRequest {
-  /** URL pathname, e.g. `/` or `/session/s1`. */
+  /** URL pathname, e.g. `/`, `/workspace`, `/w/acme/workspace` or `/session/s1`. */
   pathname: string
   /** URL search string including the leading `?`, or `''`. */
   search: string
@@ -92,17 +94,70 @@ export interface MobileEntryRequest {
   mobilePresent: boolean
 }
 
+interface PhonePagePath {
+  /** Hosted workspace slug when the request is under `/w/<slug>/`. */
+  workspaceSlug?: string
+  page: '/' | '/workspace'
+}
+
+/**
+ * The phone-relevant page a pathname names: the self-hosted `/` and
+ * `/workspace`, or their hosted `/w/<slug>/` and `/w/<slug>/workspace`
+ * equivalents. Anything else is a deep link the shell keeps. A malformed
+ * slug escape is not a hosted workspace page, matching the router's own rule.
+ */
+function phonePagePath(pathname: string): PhonePagePath | null {
+  if (pathname === '/') return { page: '/' }
+  if (pathname === '/workspace') return { page: '/workspace' }
+  const match = /^\/w\/([^/]+)(\/workspace\/?|\/?)$/.exec(pathname)
+  const rawSlug = match?.[1]
+  if (!match || rawSlug === undefined) return null
+  let workspaceSlug: string
+  try {
+    workspaceSlug = decodeURIComponent(rawSlug)
+  } catch {
+    return null
+  }
+  if (!workspaceSlug) return null
+  return {
+    workspaceSlug,
+    page: match[2]?.startsWith('/workspace') ? '/workspace' : '/',
+  }
+}
+
+/**
+ * Carry a hosted workspace selection into the phone's query selector. The path
+ * slug wins over any existing query selector; the remaining query stays
+ * byte-for-byte so `?server=wss://…` keeps its encoding.
+ */
+function withHostedWorkspace(search: string, workspaceSlug: string): string {
+  const query = search.startsWith('?') ? search.slice(1) : search
+  const kept = query.split('&').filter((segment) => {
+    if (segment === '') return false
+    const eq = segment.indexOf('=')
+    const key = decodeQueryComponent(eq === -1 ? segment : segment.slice(0, eq))
+    return key !== 'workspace' && key !== 'workspaceId'
+  })
+  kept.push(`workspace=${encodeURIComponent(workspaceSlug)}`)
+  return `?${kept.join('&')}`
+}
+
 /**
  * Where a request for the web root should be sent, or null to serve it as-is.
  * Deep links (`/session/xyz`) and `?desktop` are never redirected, and the
  * query string is carried over verbatim so `?server=wss://…` keeps its encoding.
+ * On hosted, `/w/<slug>` and `/w/<slug>/` are the root and send the phone to
+ * `/mobile` with `workspace=<slug>` so the phone opens that workspace.
  */
 export function mobileEntryRedirect(req: MobileEntryRequest): string | null {
   if (!req.mobilePresent) return null
-  if (req.pathname !== '/') return null
+  const page = phonePagePath(req.pathname)
+  if (page?.page !== '/') return null
   if (hasQueryKey(req.search, DESKTOP_PARAM)) return null
   if (!isPhoneUserAgent(req.userAgent)) return null
-  return '/mobile' + req.search
+  if (page.workspaceSlug !== undefined)
+    return `/mobile${withHostedWorkspace(req.search, page.workspaceSlug)}`
+  return `/mobile${req.search}`
 }
 
 /**
@@ -128,18 +183,22 @@ function firstQueryValue(search: string, name: string): string | null {
 
 /**
  * The request's query segments that survive a hop to the phone app, byte-for-
- * byte: everything except the desktop workspace selector (`wt`) and the pane
- * the redirect consumes into the path. `?server=wss://…` keeps its encoding
- * for the same reason `mobileEntryRedirect` carries the query verbatim.
+ * byte: everything except the desktop workspace selector (`wt`), the pane the
+ * redirect consumes into the path, and (on hosted) a stale workspace selector
+ * the path slug supersedes. `?server=wss://…` keeps its encoding for the same
+ * reason `mobileEntryRedirect` carries the query verbatim.
  */
-function phoneSessionQuery(search: string): string {
+function phoneSessionQuery(search: string, workspaceSlug?: string): string {
   const query = search.startsWith('?') ? search.slice(1) : search
   const kept = query.split('&').filter((segment) => {
     if (segment === '') return false
     const eq = segment.indexOf('=')
     const key = decodeQueryComponent(eq === -1 ? segment : segment.slice(0, eq))
-    return key !== 'pane' && key !== 'wt'
+    if (key === 'pane' || key === 'wt') return false
+    if (workspaceSlug !== undefined && (key === 'workspace' || key === 'workspaceId')) return false
+    return true
   })
+  if (workspaceSlug !== undefined) kept.push(`workspace=${encodeURIComponent(workspaceSlug)}`)
   return kept.length > 0 ? `?${kept.join('&')}` : ''
 }
 
@@ -154,22 +213,25 @@ function phoneSessionQuery(search: string): string {
  * `/mobile/session/<id>`, so the link is sent there instead.
  *
  * Both `/workspace` and `/` are the workspace view (the router reads `pane`
- * on either), so both are answered; the callers check this BEFORE the root
- * rule so a `/?pane=<id>` lands on the session rather than on `/mobile?pane=`
- * (which would drop it the same way). Full ids, short-id prefixes and birth
- * refs all redirect — the phone resolves them through the server's own rule —
- * while file tabs (`file:…`, which the phone has no screen for) and an empty
- * or absent `pane` stay put, as do `?desktop`, non-phones and a missing Expo
- * build. Desktop keeps its adopt-then-wait path (POD-4642) untouched.
+ * on either), so both are answered; hosted `/w/<slug>/workspace` and
+ * `/w/<slug>/` are their workspace-path equivalents and carry `workspace=<slug>`
+ * onto the phone route. The callers check this BEFORE the root rule so a
+ * `/?pane=<id>` lands on the session rather than on `/mobile?pane=` (which
+ * would drop it the same way). Full ids, short-id prefixes and birth refs all
+ * redirect — the phone resolves them through the server's own rule — while file
+ * tabs (`file:…`, which the phone has no screen for) and an empty or absent
+ * `pane` stay put, as do `?desktop`, non-phones and a missing Expo build.
+ * Desktop keeps its adopt-then-wait path (POD-4642) untouched.
  */
 export function mobileSessionRedirect(req: MobileEntryRequest): string | null {
   if (!req.mobilePresent) return null
-  if (req.pathname !== '/workspace' && req.pathname !== '/') return null
+  const page = phonePagePath(req.pathname)
+  if (!page) return null
   if (hasQueryKey(req.search, DESKTOP_PARAM)) return null
   if (!isPhoneUserAgent(req.userAgent)) return null
   const pane = firstQueryValue(req.search, 'pane')
   if (!pane || pane.startsWith('file:')) return null
-  return `/mobile/session/${encodeURIComponent(pane)}${phoneSessionQuery(req.search)}`
+  return `/mobile/session/${encodeURIComponent(pane)}${phoneSessionQuery(req.search, page.workspaceSlug)}`
 }
 
 /**

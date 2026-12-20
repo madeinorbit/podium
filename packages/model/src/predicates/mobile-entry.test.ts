@@ -46,6 +46,22 @@ describe('mobileEntryRedirect', () => {
     expect(at('/', '', iphone, false)).toBeNull()
   })
 
+  it('recognises a hosted workspace root and keeps its slug [POD-9175]', () => {
+    expect(at('/w/acme', '')).toBe('/mobile?workspace=acme')
+    expect(at('/w/acme/', '?server=wss://x&e2e=1')).toBe(
+      '/mobile?server=wss://x&e2e=1&workspace=acme',
+    )
+    expect(at('/w/acme%20team/', '')).toBe('/mobile?workspace=acme%20team')
+    // The path slug wins over a stale selector in the query.
+    expect(at('/w/acme/', '?workspace=old&e2e=1')).toBe('/mobile?e2e=1&workspace=acme')
+    // Hosted non-root pages are deep links, not entry redirects.
+    expect(at('/w/acme/workspace', '')).toBeNull()
+    expect(at('/w/acme/issues', '')).toBeNull()
+    expect(at('/w/acme/', '', mac)).toBeNull()
+    expect(at('/w/acme/', '?desktop=1')).toBeNull()
+    expect(at('/w/acme/', '', iphone, false)).toBeNull()
+  })
+
   /**
    * The `?desktop` check used to be `new URLSearchParams(search).has(...)`, an
    * ambient global that made L0 model unbuildable under a lean lib (POD-1124).
@@ -92,9 +108,7 @@ describe('mobileSessionRedirect [POD-4689]', () => {
   })
 
   it('drops the desktop-only keys and carries the rest across byte-for-byte', () => {
-    expect(at('/workspace', `?wt=%2Frepo&pane=${full}&e2e=1`)).toBe(
-      `/mobile/session/${full}?e2e=1`,
-    )
+    expect(at('/workspace', `?wt=%2Frepo&pane=${full}&e2e=1`)).toBe(`/mobile/session/${full}?e2e=1`)
     expect(at('/workspace', `?server=wss://x&pane=1801ec74`)).toBe(
       '/mobile/session/1801ec74?server=wss://x',
     )
@@ -114,6 +128,31 @@ describe('mobileSessionRedirect [POD-4689]', () => {
     // Other deep links are not workspace session links.
     expect(at('/session/s1', '')).toBeNull()
     expect(at('/settings', `?pane=${full}`)).toBeNull()
+  })
+
+  it('answers the hosted workspace session link with its slug [POD-9175]', () => {
+    expect(at('/w/acme/workspace', `?pane=${full}`)).toBe(`/mobile/session/${full}?workspace=acme`)
+    expect(at('/w/acme/workspace', '?wt=%2Frepo&pane=1801ec74&e2e=1')).toBe(
+      '/mobile/session/1801ec74?e2e=1&workspace=acme',
+    )
+    expect(at('/w/acme/', `?pane=${full}&server=wss://x`)).toBe(
+      `/mobile/session/${full}?server=wss://x&workspace=acme`,
+    )
+    expect(at('/w/acme%20team/workspace', '?pane=POD-13-A')).toBe(
+      '/mobile/session/POD-13-A?workspace=acme%20team',
+    )
+    // The path slug wins over a stale query selector.
+    expect(at('/w/acme/workspace', `?pane=${full}&workspace=old&workspaceId=ws_old`)).toBe(
+      `/mobile/session/${full}?workspace=acme`,
+    )
+    // Same guards as self-hosted links, plus hosted deep links stay put.
+    expect(at('/w/acme/workspace', '')).toBeNull()
+    expect(at('/w/acme/workspace', '?wt=%2Frepo')).toBeNull()
+    expect(at('/w/acme/workspace', '?pane=file%3A%2Frepo%2Fa.ts')).toBeNull()
+    expect(at('/w/acme/workspace', `?pane=${full}&desktop=1`)).toBeNull()
+    expect(at('/w/acme/workspace', `?pane=${full}`, mac)).toBeNull()
+    expect(at('/w/acme/workspace', `?pane=${full}`, iphone, false)).toBeNull()
+    expect(at('/w/acme/issues', `?pane=${full}`)).toBeNull()
   })
 })
 

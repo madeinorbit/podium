@@ -78,4 +78,18 @@ describe('redirectPhoneToMobileApp [POD-359]', () => {
     desktopGlobal.__PODIUM_DESKTOP__ = { platform: 'macos' } as NativeDesktopBridge
     expect(boot('/', IPHONE).replace).not.toHaveBeenCalled()
   })
+
+  it('sends a cached hosted shell to the phone route with its workspace slug [POD-9175]', () => {
+    const full = '1801ec74-1111-4222-8333-444444444444'
+    const session = boot(`/w/acme/workspace?pane=${full}&e2e=1`, IPHONE)
+    expect(session.redirected).toBe(true)
+    expect(session.replace).toHaveBeenCalledWith(`/mobile/session/${full}?e2e=1&workspace=acme`)
+
+    const entry = boot('/w/acme/?server=wss://x', IPHONE)
+    expect(entry.redirected).toBe(true)
+    expect(entry.replace).toHaveBeenCalledWith('/mobile?server=wss://x&workspace=acme')
+
+    expect(boot('/w/acme/workspace?pane=1801ec74', MAC).replace).not.toHaveBeenCalled()
+    expect(boot('/w/acme/workspace?pane=1801ec74&desktop=1', IPHONE).replace).not.toHaveBeenCalled()
+  })
 })

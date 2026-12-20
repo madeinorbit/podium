@@ -35,9 +35,9 @@ describe('Vite mobile entry routing', () => {
       '/mobile/session/1801ec74',
     )
     // The desktop-only keys go; ?server/?e2e survive the hop.
-    expect(
-      mobileRedirectLocation(`/workspace?wt=%2Frepo&pane=${full}&e2e=1`, iphone, true),
-    ).toBe(`/mobile/session/${full}?e2e=1`)
+    expect(mobileRedirectLocation(`/workspace?wt=%2Frepo&pane=${full}&e2e=1`, iphone, true)).toBe(
+      `/mobile/session/${full}?e2e=1`,
+    )
   })
 
   it('keeps non-session workspace URLs and desktop session links on the shell [POD-4689]', () => {
@@ -52,5 +52,27 @@ describe('Vite mobile entry routing', () => {
     ).toBeNull()
     expect(mobileRedirectLocation('/workspace?pane=1801ec74&desktop=1', iphone, true)).toBeNull()
     expect(mobileRedirectLocation('/workspace?pane=1801ec74', iphone, false)).toBeNull()
+  })
+
+  it('sends a phone opening a hosted workspace link to the phone route with its slug [POD-9175]', () => {
+    const full = '1801ec74-1111-4222-8333-444444444444'
+    expect(
+      mobileRedirectLocation(`/w/acme/workspace?wt=%2Frepo&pane=${full}&e2e=1`, iphone, true),
+    ).toBe(`/mobile/session/${full}?e2e=1&workspace=acme`)
+    expect(mobileRedirectLocation('/w/acme/?server=wss://x', iphone, true)).toBe(
+      '/mobile?server=wss://x&workspace=acme',
+    )
+    // Desktop keeps the hosted shell, and ?desktop still opts out.
+    expect(
+      mobileRedirectLocation(
+        `/w/acme/workspace?pane=${full}`,
+        'Mozilla/5.0 (Macintosh) Safari/605.1.15',
+        true,
+      ),
+    ).toBeNull()
+    expect(
+      mobileRedirectLocation(`/w/acme/workspace?pane=${full}&desktop=1`, iphone, true),
+    ).toBeNull()
+    expect(mobileRedirectLocation('/w/acme/issues', iphone, true)).toBeNull()
   })
 })

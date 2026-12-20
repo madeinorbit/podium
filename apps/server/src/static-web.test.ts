@@ -563,6 +563,44 @@ ${js}
     expect(root.status).toBe(302)
     expect(root.headers.get('location')).toBe(`/mobile/session/${full}`)
   })
+  it('redirects a phone opening a hosted workspace link to the phone route with its slug [POD-9175]', async () => {
+    const app = new Hono()
+    registerMobileRouting(app, { expoMobilePresent: () => true })
+    app.get('/w/:slug', (c) => c.text('web shell'))
+    app.get('/w/:slug/workspace', (c) => c.text('web shell'))
+    app.get('/w/:slug/issues', (c) => c.text('web shell'))
+    const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148'
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15'
+    const full = '1801ec74-1111-4222-8333-444444444444'
+
+    const link = await app.request(`/w/acme/workspace?wt=%2Frepo&pane=${full}&e2e=1`, {
+      headers: { 'user-agent': iphone },
+    })
+    expect(link.status).toBe(302)
+    expect(link.headers.get('location')).toBe(`/mobile/session/${full}?e2e=1&workspace=acme`)
+    const entry = await app.request('/w/acme?server=wss://x', {
+      headers: { 'user-agent': iphone },
+    })
+    expect(entry.status).toBe(302)
+    expect(entry.headers.get('location')).toBe('/mobile?server=wss://x&workspace=acme')
+    // Desktop keeps the hosted shell, and ?desktop still opts out.
+    expect(
+      await (
+        await app.request(`/w/acme/workspace?pane=${full}`, { headers: { 'user-agent': mac } })
+      ).text(),
+    ).toBe('web shell')
+    expect(
+      await (
+        await app.request(`/w/acme/workspace?pane=${full}&desktop=1`, {
+          headers: { 'user-agent': iphone },
+        })
+      ).text(),
+    ).toBe('web shell')
+    // Hosted deep links are not entry redirects.
+    expect(
+      await (await app.request('/w/acme/issues', { headers: { 'user-agent': iphone } })).text(),
+    ).toBe('web shell')
+  })
   it('keeps workspace session links on the shell for desktops, ?desktop, and the dual-client harness [POD-4689]', async () => {
     const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148'
     const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15'
