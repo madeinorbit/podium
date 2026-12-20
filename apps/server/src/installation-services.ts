@@ -298,13 +298,20 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
             machines: (await machines.listMachines()).filter((machine) => !machine.revokedAt)
               .length,
           }),
-          exportPackage: async (writer, updateKey) =>
+          mirror: {
+            pause: () => parts.transcriptLake.pauseMirroring(),
+            resume: async () => {
+              if (!store.database.transferFenceActive) await parts.transcriptLake.resumeMirroring()
+            },
+          },
+          exportPackage: async (writer, updateKey, transcripts) =>
             await exportWorkspace({
               database: store.database,
               workspaceId: store.workspaceId,
               files: parts.files,
               vault: { exportDataKey: () => store.vault.exportDataKey() },
               writer,
+              transcripts,
               ...(updateKey === undefined ? {} : { updateKey }),
             }),
           ...(parts.updateKey === undefined ? {} : { updateKey: parts.updateKey }),

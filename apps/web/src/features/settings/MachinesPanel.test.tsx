@@ -338,7 +338,9 @@ describe('add machine choices', () => {
     await act(() => updateStatus().refresh())
     expect(screen.getByText(/The move stopped.*serving the workspace again/)).toBeTruthy()
     expect(screen.getByText('Import refused.')).toBeTruthy()
-    expect(screen.getByText('Switching servers').getAttribute('data-operation-state')).toBe('failed')
+    expect(screen.getByText('Switching servers').getAttribute('data-operation-state')).toBe(
+      'failed',
+    )
     cleanup()
     resetUpdateStatus()
     render()
@@ -346,6 +348,27 @@ describe('add machine choices', () => {
     active.mockResolvedValue({ ...switching, id: 'next' })
     await act(() => updateStatus().refresh())
     expect(screen.queryByText('Import refused.')).toBeNull()
+  })
+
+  it('shows the transcript pre-copy and its verified set before the workspace upload', () => {
+    client()
+    const status = updateStatus()
+    vi.spyOn(status, 'watch').mockReturnValue(() => {})
+    const operation = {
+      id: 'moving',
+      state: 'running',
+      kind: 'server-move',
+      steps: [{ id: 'stage', state: 'running', title: 'Copying transcripts' }],
+      details: { bytesCopied: 1048576, totalBytes: 4194304 },
+    } as NonNullable<typeof status.operation>
+    status.noteOperation(operation)
+    render()
+    expect(screen.getByText('Copying transcripts').getAttribute('aria-current')).toBe('step')
+    expect(screen.getByText('Sent 1.0 MB of 4.0 MB')).toBeTruthy()
+    const transcripts = { files: 4, bytes: 4194304, sha256: 'a'.repeat(64) }
+    act(() => status.noteOperation({ ...operation, details: { transcripts } }))
+    expect(screen.getByText('Verified 4 transcript files · 4.0 MB')).toBeTruthy()
+    expect(screen.getByText(`SHA-256 ${transcripts.sha256}`)).toBeTruthy()
   })
 
   it('updates workspace bytes and parts while the source is paused', () => {
@@ -358,7 +381,12 @@ describe('add machine choices', () => {
         state: 'running',
         kind: 'server-move',
         steps: [{ id: 'fence', state: 'running', title: 'Uploading the workspace' }],
-        details: { bytesCopied: sent * 1048576, totalBytes: 4194304, partsSent: sent, totalParts: 4 },
+        details: {
+          bytesCopied: sent * 1048576,
+          totalBytes: 4194304,
+          partsSent: sent,
+          totalParts: 4,
+        },
       }) as NonNullable<typeof status.operation>
     status.noteOperation(upload(1))
     render()

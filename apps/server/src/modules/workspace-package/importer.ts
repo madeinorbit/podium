@@ -159,6 +159,8 @@ export interface ImportOptions {
    * (the server move to a machine, `installation.ts`): then its parts are passed over.
    */
   readonly installation?: 'applied'
+  /** The hosted job has checked the grant-bound transcript proof. */
+  readonly verifiedTranscripts?: string
   readonly progress?: (progress: ImportProgress) => void
   /** Tests: called at points of a part; a throw is a crash there. */
   readonly hooks?: {
@@ -238,6 +240,22 @@ export async function readManifest(
     throw new WorkspacePackageRefusal('format', 'the package manifest is malformed')
   }
   const manifest = result.data
+  if (
+    manifest.transcripts &&
+    (manifest.installation ||
+      manifest.files.transcript?.bytes !== manifest.transcripts.bytes ||
+      manifest.files.transcript?.files !== manifest.transcripts.files ||
+      manifest.parts.some(
+        (part) =>
+          part.kind === 'file' &&
+          (part.class === 'transcript' || fileClassOf(part.key) === 'transcript'),
+      ))
+  ) {
+    throw new WorkspacePackageRefusal(
+      'format',
+      'the pre-copied transcript set conflicts with the package',
+    )
+  }
   const level = buildSchemaLevel()
   if (manifest.schemaLevel !== level) {
     throw new WorkspacePackageRefusal(
@@ -990,6 +1008,12 @@ async function digestStored(
 /** Steps 1 to 4: check, begin or resume, every part, finish. */
 export async function importPackage(options: ImportOptions): Promise<ImportResult> {
   const { manifest, digest } = await readManifest(options.reader)
+  if (manifest.transcripts && manifest.transcripts.sha256 !== options.verifiedTranscripts) {
+    throw new WorkspacePackageRefusal(
+      'verify',
+      'the package needs the verified transcript pre-copy',
+    )
+  }
   if (options.installation !== 'applied') refuseInstallationSection(manifest)
   const run = new Import(options, manifest, digest)
   const target = run.workspaceId

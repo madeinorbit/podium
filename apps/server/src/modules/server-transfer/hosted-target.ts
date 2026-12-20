@@ -6,6 +6,8 @@
  *   preflight/open  before the fence: the hosted address answers, the grant is good and unused,
  *                   and, where the hosted `status` names them, its schema level, its largest
  *                   package and its oldest daemon. A refusal leaves the source serving.
+ *   stage/validate  before the fence: copy the live lake, pause only the mirror, reconcile
+ *                   the tail and verify the hosted set. The workspace still serves writes.
  *   (probe)         the driver has every machine reach the hosted address and check its own
  *                   wire version.
  *   final-stage     under the fence: the rows and manifest are written to the state directory,
@@ -20,13 +22,17 @@
  *                   the old web address answers "This workspace moved to …".
  *
  * Abort before `finish`: the hosted `abort`, after which the grant is spent. After `finish`
- * there is no abort. Before `begin` nothing is at the hosted side and the grant is kept, so the
- * move can be tried again with it.
+ * there is no abort. Before `begin` the waiting grant keeps its staged transcripts for retry
+ * until it expires or the owner revokes it.
  */
 
 import { join } from 'node:path'
 import type { BlobStore } from '@podium/blob-store'
-import { type UpdateKeyRotation, WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
+import {
+  type TranscriptProof,
+  type UpdateKeyRotation,
+  WORKSPACE_IMPORT_HANDOVER_ALGORITHM,
+} from '@podium/protocol'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import {
   MAX_PART_BYTES,
@@ -41,6 +47,7 @@ import { type HostedImportClient, HostedRefusal, type HostedStatus } from './hos
 import type { HostedMoveCredentials } from './hosted-credentials'
 import { SourcePackage } from './source-package'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
+import { copyTranscripts } from './transcript-copy'
 import {
   type HostedTargetRecord,
   type ServerMoveStep,
@@ -85,6 +92,7 @@ export interface HostedTargetDeps {
   schemaLevel(): string
   /** The same fenced file store the exporter reads. */
   files: BlobStore
+  mirror: { pause(): Promise<void>; resume(): Promise<void> }
   /** Free bytes where the package is written (tests); the state directory's file system otherwise. */
   sourceAvailableBytes?: () => Promise<number>
   /** The workspace's active members and unrevoked machines: the plan's figures. */
@@ -93,6 +101,7 @@ export interface HostedTargetDeps {
   exportPackage(
     writer: PackageWriter,
     updateKey: ManifestUpdateKey | undefined,
+    transcripts: TranscriptProof,
   ): Promise<{ manifest: PackageManifest; digest: string }>
   /** This server's update key; absent when it has none (its machines pin nothing of it). */
   updateKey?: UpdateKeyHandover
@@ -179,6 +188,28 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       }
       throw error
     }
+  }
+
+  const stage = async (run: MoveRun) => {
+    await run.reauthorize('stage')
+    const transcripts = await copyTranscripts(run, {
+      files: deps.files,
+      client,
+      grant,
+      pause: () => deps.mirror.pause(),
+      request: async (send) => {
+        for (;;) {
+          if (run.canceled()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+          try {
+            return await retryUnreachable(send)
+          } catch (error) {
+            if (!(error instanceof HostedRefusal && error.refusal === 'rate-limited')) throw error
+            await sleep(Math.max(1, error.retryAfterSeconds ?? 5) * 1_000)
+          }
+        }
+      },
+    })
+    updateHosted(run, { transcripts })
   }
 
   const sendParts = async (
@@ -402,8 +433,13 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       })
     },
 
-    async stage() {},
-    async validate() {},
+    stage,
+    resumeStage: stage,
+    async validate(run) {
+      await run.reauthorize('validate')
+      // A revoked or expired grant must fail while this workspace still serves.
+      await statusOrRefusal()
+    },
 
     endpoint: (record) => {
       const hosted = hostedOf(record)
@@ -436,14 +472,24 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           publicKey: own.publicKey,
           rotation: target === undefined || target === own.publicKey ? null : own.signTo(target),
         }
-        const exported = await deps.exportPackage(new SourcePackage(dir, deps.files), updateKey)
+        const transcripts = hostedOf(run.record()).transcripts
+        if (!transcripts)
+          throw fail(
+            TRANSFER_FAILURE_CODES.TARGET_PROOF_MISSING,
+            'The transcript copy was not verified.',
+          )
+        const exported = await deps.exportPackage(
+          new SourcePackage(dir, deps.files),
+          updateKey,
+          transcripts,
+        )
         const bytes = exported.manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
         const rows = exported.manifest.tables.reduce((sum, table) => sum + table.rows, 0)
         const max = hostedOf(run.record()).maxPackageBytes
-        if (max !== undefined && bytes > max) {
+        if (max !== undefined && bytes + transcripts.bytes > max) {
           throw fail(
             TRANSFER_FAILURE_CODES.TARGET_TOO_SMALL,
-            `the workspace is ${bytes} bytes; Podium Cloud takes at most ${max}`,
+            `the workspace is ${bytes + transcripts.bytes} bytes; Podium Cloud takes at most ${max}`,
           )
         }
         updateHosted(run, {
@@ -457,7 +503,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
             vault: exported.manifest.vaultCheck !== null,
           },
         })
-        run.update({ totalBytes: bytes, bytesCopied: 0 })
+        run.update({ totalBytes: bytes, bytesCopied: 0, partsSent: 0 })
       }
       const pkg = hostedOf(run.record()).package
       if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
@@ -567,8 +613,12 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       const begun =
         hosted.workspaceId !== undefined ||
         (record.step !== undefined && BEGUN_STEPS.has(record.step))
-      // Not begun: nothing is at the hosted side, and the grant stays for another attempt.
-      if (!begun) return
+      // A waiting grant can resume the pre-copy. After begin, releaseFence owns the
+      // mirror and must lower the portable fence before it starts writing again.
+      if (!begun) {
+        await deps.mirror.resume()
+        return
+      }
       if (!deps.credentials.holdsGrant(grantSha256)) {
         throw fail(
           TRANSFER_FAILURE_CODES.GRANT_REFUSED,

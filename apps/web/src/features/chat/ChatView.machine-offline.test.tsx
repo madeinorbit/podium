@@ -324,6 +324,11 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     })
     await flush()
     await waitFor(() => expect(fakeHub.subscribes).toHaveLength(1))
+    // After a hosted move chat packs are already present. The history still owed by
+    // this machine is signalled until its next delivery fills the open chat.
+    expect(
+      container.querySelector('[data-testid="transcript-history-copying"]')?.textContent,
+    ).toContain('Older history is still being copied')
     // The machine reconnects: no read, no reload; the conversation follows on from rev 0.
     storeMachines = [{ id: 'm1', name: 'desk', online: true }]
     act(() => {

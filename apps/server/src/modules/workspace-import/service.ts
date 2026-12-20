@@ -59,7 +59,9 @@ import {
   type ImportGrantState,
   type WorkspaceImportGrants,
 } from './grants'
+import { ImportRefusal } from './refusal'
 import { encodePartIndex, ImportSpool, rangesOf } from './spool'
+import { TranscriptStage, transcriptPlan } from './transcripts'
 import { moveUpdateKeyRefusal } from './update-key'
 
 const log = createLogger('server:workspace-import')
@@ -89,18 +91,7 @@ export function importMaxBytes(env: Readonly<Record<string, string | undefined>>
   return value
 }
 
-/** A refused step: an HTTP status, a stable code and a plain sentence. Never a secret. */
-export class ImportRefusal extends Error {
-  constructor(
-    readonly status: 400 | 401 | 404 | 409 | 413 | 422 | 429 | 503,
-    readonly code: string,
-    message: string,
-    readonly extra: Record<string, unknown> = {},
-  ) {
-    super(message)
-    this.name = 'ImportRefusal'
-  }
-}
+export { ImportRefusal } from './refusal'
 
 const GRANT_MESSAGES: Record<GrantRefusal, [401 | 409, string]> = {
   'grant-invalid': [401, 'The import grant is not known here. Ask the owner for a new one.'],
@@ -194,6 +185,7 @@ export interface ImportTarget {
 }
 
 export interface StatusAnswer extends ImportTarget {
+  readonly grantRemainingMs?: number
   readonly failure?: ImportFailure
   readonly state: ImportGrantState
   readonly held: [number, number][]
@@ -225,6 +217,51 @@ export class WorkspaceImportService {
       )
     }
     return grant as ImportGrant
+  }
+
+  private transcripts(grant: ImportGrant) {
+    return new TranscriptStage(this.deps.files.forWorkspace(grant.workspaceId as WorkspaceId))
+  }
+
+  private waiting(grant: ImportGrant) {
+    if (grant.state !== 'waiting' || grant.packageDigest !== null) {
+      throw new ImportRefusal(
+        409,
+        'not-waiting',
+        'Transcripts must be copied before the workspace import begins.',
+      )
+    }
+    return this.transcripts(grant)
+  }
+
+  async prepareTranscripts(grant: ImportGrant, input: unknown) {
+    const stage = this.waiting(grant)
+    const entries = transcriptPlan(input)
+    const bytes = entries.reduce((sum, entry) => sum + entry[1], 0)
+    if (bytes > this.deps.maxPackageBytes) {
+      throw new ImportRefusal(
+        413,
+        'package-too-large',
+        'The transcripts exceed the import size limit.',
+      )
+    }
+    const id = grant.workspaceId as WorkspaceId
+    const state = await this.deps.database.workspaceLifecycle.stateOf(id)
+    if (state.exists || state.deletedAt !== null) {
+      throw new ImportRefusal(409, 'workspace-exists', 'The workspace already exists here.')
+    }
+    await this.checkLimits(grant, id, bytes, { members: 0, machines: 0 })
+    return await stage.prepare(entries)
+  }
+
+  async transcriptFile(grant: ImportGrant, offset: number, version: string, bytes?: Uint8Array) {
+    const stage = this.waiting(grant)
+    await this.checkRate(grant, bytes?.byteLength ?? 0)
+    return await stage.file(offset, version, bytes)
+  }
+
+  async verifyTranscripts(grant: ImportGrant) {
+    return await this.waiting(grant).verify()
   }
 
   private spool(grant: ImportGrant): ImportSpool {
@@ -300,7 +337,10 @@ export class WorkspaceImportService {
         ),
       )
     }
-    const total = manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
+    const total = manifest.parts.reduce(
+      (sum, part) => sum + part.bytes,
+      manifest.transcripts?.bytes ?? 0,
+    )
     if (total > this.deps.maxPackageBytes) {
       return await this.refuse(
         grant,
@@ -318,7 +358,12 @@ export class WorkspaceImportService {
       return await this.refuse(grant, new ImportRefusal(409, updateKey.code, updateKey.message))
     }
     const workspaceId = grant.workspaceId as WorkspaceId
-    await this.checkLimits(grant, workspaceId, manifest, figures)
+    await this.checkLimits(
+      grant,
+      workspaceId,
+      Object.values(manifest.files).reduce((sum, f) => sum + f.bytes, 0),
+      figures,
+    )
     // An id that exists here and is not this package's import in progress.
     const state = await this.deps.database.workspaceLifecycle.stateOf(workspaceId)
     if (
@@ -334,6 +379,7 @@ export class WorkspaceImportService {
         ),
       )
     }
+    await this.transcripts(grant).bind(manifest.transcripts)
     const bound = await this.deps.grants.bindPackage(grant.grantId, {
       digest,
       bytes: total,
@@ -392,7 +438,7 @@ export class WorkspaceImportService {
   private async checkLimits(
     grant: ImportGrant,
     workspaceId: WorkspaceId,
-    manifest: PackageManifest,
+    storedBytes: number,
     figures: { members: number; machines: number },
   ): Promise<void> {
     let limits: WorkspaceLimits | null
@@ -406,7 +452,6 @@ export class WorkspaceImportService {
       )
     }
     if (limits === null) return
-    const storedBytes = Object.values(manifest.files).reduce((sum, f) => sum + f.bytes, 0)
     const over: [string, number, number | undefined][] = [
       ['members', figures.members, limits.members],
       ['machines', figures.machines, limits.machines],
@@ -454,26 +499,14 @@ export class WorkspaceImportService {
     }
   }
 
-  async putPart(grant: ImportGrant, index: number, bytes: Uint8Array): Promise<void> {
-    if (grant.state !== 'receiving') {
-      throw new ImportRefusal(
-        409,
-        grant.state === 'waiting' ? 'not-begun' : 'not-receiving',
-        grant.state === 'waiting'
-          ? 'Begin the import with its manifest first.'
-          : 'The import takes no more parts: it is finishing.',
-      )
-    }
-    if (bytes.byteLength > MAX_PART_BYTES) {
-      throw new ImportRefusal(413, 'part-too-large', `A part is at most ${MAX_PART_BYTES} bytes.`)
-    }
+  private async checkRate(grant: ImportGrant, size: number) {
     // Both counters use one atomic statement across all API processes. Reject excess
     // requests before any object storage work, including replays of a held part.
     const key = JSON.stringify([grant.grantId])
     const budgets = [
       { scope: 'workspace-import.part', key, max: this.partsPerSecond, windowMs: 1_000, lockMs: 0 },
     ]
-    if (bytes.byteLength >= LARGE_PART_BYTES) {
+    if (size >= LARGE_PART_BYTES) {
       budgets.push({
         scope: 'workspace-import.large-part',
         key,
@@ -494,6 +527,22 @@ export class WorkspaceImportService {
         { retryAfterSeconds: 1 },
       )
     }
+  }
+
+  async putPart(grant: ImportGrant, index: number, bytes: Uint8Array): Promise<void> {
+    if (grant.state !== 'receiving') {
+      throw new ImportRefusal(
+        409,
+        grant.state === 'waiting' ? 'not-begun' : 'not-receiving',
+        grant.state === 'waiting'
+          ? 'Begin the import with its manifest first.'
+          : 'The import takes no more parts: it is finishing.',
+      )
+    }
+    if (bytes.byteLength > MAX_PART_BYTES) {
+      throw new ImportRefusal(413, 'part-too-large', `A part is at most ${MAX_PART_BYTES} bytes.`)
+    }
+    await this.checkRate(grant, bytes.byteLength)
     if (grant.packageDigest === null) {
       throw new ImportRefusal(409, 'not-begun', 'Begin the import with its manifest first.')
     }
@@ -529,7 +578,14 @@ export class WorkspaceImportService {
       ...(updatePubkey === undefined ? {} : { updatePubkey }),
     }
     if (grant.packageDigest === null) {
-      return { ...target, state: grant.state, held: [], missing: 0, vaultKeyHeld: false }
+      return {
+        ...target,
+        state: grant.state,
+        grantRemainingMs: Math.max(0, grant.expiresAt - this.now()),
+        held: [],
+        missing: 0,
+        vaultKeyHeld: false,
+      }
     }
     // Finish already checked completeness. Polling must work even when the worker
     // refuses the manifest itself (for example after a schema change).

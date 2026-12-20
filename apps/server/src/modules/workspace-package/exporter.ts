@@ -110,6 +110,8 @@ export interface ExportOptions {
    * signed to the target's key, written into the manifest as they are.
    */
   readonly updateKey?: ManifestUpdateKey
+  /** Only a hosted move, with a matching verified copy in the grant's workspace. */
+  readonly transcripts?: PackageManifest['transcripts']
 }
 
 export interface ExportResult {
@@ -292,9 +294,25 @@ export async function exportWorkspace(options: ExportOptions): Promise<ExportRes
         `the workspace's storage holds ${entry.key}, under a root the package does not know`,
       )
     }
-    const size = await exportFile(files, sink, entry.key, fileClass)
+    // Keep the class totals for plan limits and the importer's final inventory check.
+    // The mirror has been paused since the last pre-copy pass. Never read a lake byte here.
+    const size =
+      options.transcripts && fileClass === 'transcript'
+        ? entry.size
+        : await exportFile(files, sink, entry.key, fileClass)
     fileCounts[fileClass].files += 1
     fileCounts[fileClass].bytes += size
+  }
+
+  if (
+    options.transcripts &&
+    (fileCounts.transcript.bytes !== options.transcripts.bytes ||
+      fileCounts.transcript.files !== options.transcripts.files)
+  ) {
+    throw new WorkspacePackageRefusal(
+      'verify',
+      'the transcript inventory changed after verification',
+    )
   }
 
   // 4. THE MANIFEST, last.
@@ -311,6 +329,7 @@ export async function exportWorkspace(options: ExportOptions): Promise<ExportRes
     tables,
     files: fileCounts,
     parts: sink.entries,
+    ...(options.transcripts ? { transcripts: options.transcripts } : {}),
     ...(installation === undefined ? {} : { installation }),
     ...(options.updateKey === undefined ? {} : { updateKey: options.updateKey }),
   }

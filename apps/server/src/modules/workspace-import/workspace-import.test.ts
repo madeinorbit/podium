@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { MIN_DAEMON_WIRE_VERSION, UpdateKeyRotation } from '@podium/protocol'
+import { MIN_DAEMON_WIRE_VERSION, type TranscriptProof, UpdateKeyRotation } from '@podium/protocol'
 import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
 import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
@@ -52,6 +52,7 @@ import {
   buildSchemaLevel,
   type ManifestUpdateKey,
   type PackageManifest,
+  sha256Hex,
 } from '../workspace-package/format'
 import { importPackage } from '../workspace-package/importer'
 import { MemoryPackage } from '../workspace-package/package-io'
@@ -106,7 +107,9 @@ const FILES: Readonly<Record<string, Uint8Array>> = {
 const at = '2026-12-01T10:00:00.000Z'
 
 /** The source: five members (two invitable, one without e-mail, one removed, one disabled). */
-async function sourceWorkspace(options: { updateKey?: ManifestUpdateKey } = {}): Promise<{
+async function sourceWorkspace(
+  options: { updateKey?: ManifestUpdateKey; transcripts?: TranscriptProof } = {},
+): Promise<{
   pkg: MemoryPackage
   manifest: PackageManifest
   manifestText: string
@@ -158,6 +161,7 @@ async function sourceWorkspace(options: { updateKey?: ManifestUpdateKey } = {}):
     vault: workspace.vault,
     writer: pkg,
     partBytes: PART,
+    ...(options.transcripts ? { transcripts: options.transcripts } : {}),
     ...(options.updateKey === undefined ? {} : { updateKey: options.updateKey }),
   })
   return {
@@ -221,8 +225,15 @@ async function hostedSide(
       ...(options.updatePubkey === undefined ? {} : { updatePubkey: options.updatePubkey }),
     }),
   )
-  const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
+  const call = async (
+    method: string,
+    path: string,
+    body?: unknown,
+    token = TOKEN,
+    version?: string,
+  ) => {
     const init: RequestInit = { method, headers: { authorization: `Bearer ${token}` } }
+    if (version) (init.headers as Record<string, string>)['x-transcript-version'] = version
     if (body instanceof Uint8Array) init.body = new Blob([new Uint8Array(body)])
     else if (body !== undefined) {
       init.body = JSON.stringify(body)
@@ -290,6 +301,85 @@ async function objectsOf(files: BlobStorage, id: WorkspaceId): Promise<string[]>
 }
 
 describe('the hosted import', () => {
+  const lakeKey = 'transcripts/m1/s1.jsonl'
+  const lakeFile = FILES[lakeKey]!
+  const inventory = [[lakeKey, lakeFile.length, sha256Hex(lakeFile)]]
+  const proof = {
+    files: 1,
+    bytes: lakeFile.length,
+    sha256: sha256Hex(JSON.stringify(inventory[0]) + '\n'),
+  }
+
+  it('pre-copies verified transcripts on the waiting grant, then opens the rows and all other files', async () => {
+    const hosted = await hostedSide()
+    const source = await sourceWorkspace({ transcripts: proof })
+    expect(source.manifest.parts.some((p) => p.kind === 'file' && p.class === 'transcript')).toBe(
+      false,
+    )
+    const begin = (manifest = source.manifest) =>
+      hosted.call('POST', 'begin', { manifest: JSON.stringify(manifest), figures })
+    expect((await begin()).body.error).toBe('transcript-incomplete')
+    const plan = await hosted.call('POST', 'transcripts', inventory)
+    expect(plan.body).toMatchObject({ sha256: proof.sha256, held: [] })
+    const version = String(plan.body.version)
+    const put = (bytes: Uint8Array) => hosted.call('PUT', 'transcripts/0', bytes, TOKEN, version)
+    expect((await put(new Uint8Array(lakeFile.length))).body.error).toBe('transcript-digest')
+    expect((await hosted.call('POST', 'transcripts/verify')).body.error).toBe(
+      'transcript-incomplete',
+    )
+    expect((await put(lakeFile)).body.sha256).toBe(sha256Hex(lakeFile))
+    const retry = await hosted.call('POST', 'transcripts', inventory)
+    expect(retry.body.held).toEqual([[0, 0]])
+    expect(
+      (await hosted.call('GET', 'transcripts/0', undefined, TOKEN, String(retry.body.version))).body
+        .sha256,
+    ).toBe(sha256Hex(lakeFile))
+    expect((await hosted.call('POST', 'transcripts/verify')).body).toEqual(proof)
+    expect(
+      (await begin({ ...source.manifest, transcripts: { ...proof, sha256: '0'.repeat(64) } })).body
+        .error,
+    ).toBe('transcript-incomplete')
+    expect(hosted.grants.grants.get('grant-1')?.state).toBe('waiting')
+    await send(source, hosted)
+    expect((await put(lakeFile)).body.error).toBe('not-waiting')
+    expect((await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })).status).toBe(202)
+    await hosted.runImport()
+    expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
+    expect(await objectsOf(hosted.files, TARGET)).toEqual(Object.keys(FILES).sort())
+    const file = await hosted.files.forWorkspace(TARGET).get(blobKey(lakeKey))
+    expect(sha256Hex(new Uint8Array(await new Response(file?.body).arrayBuffer()))).toBe(
+      sha256Hex(lakeFile),
+    )
+  })
+
+  it('bounds a waiting grant to the transcript root and plan, and removes an abandoned stage on expiry', async () => {
+    const limited = await hostedSide({ limits: { storedBytes: 1 } })
+    expect((await limited.call('POST', 'transcripts', inventory)).body.error).toBe('plan-limit')
+    let now = Date.now()
+    const hosted = await hostedSide({ now: () => now })
+    for (const key of ['artifacts/a', 'import-spool/manifest.json', 'transcripts/../x']) {
+      expect((await hosted.call('POST', 'transcripts', [[key, 1, '0'.repeat(64)]])).status).toBe(
+        400,
+      )
+    }
+    const plan = await hosted.call('POST', 'transcripts', inventory)
+    expect(
+      (await hosted.call('PUT', 'transcripts/0', lakeFile, TOKEN, String(plan.body.version)))
+        .status,
+    ).toBe(200)
+    now += 2 * 60 * 60_000
+    expect((await hosted.call('POST', 'transcripts/verify')).body.error).toBe('grant-expired')
+    // The edition expires a waiting grant by requesting abort and scheduling the pool job.
+    await hosted.grants.requestAbort('grant-1')
+    await scheduleJob(hosted.target.database, WORKSPACE_IMPORT, {
+      key: TARGET,
+      payload: { workspaceId: TARGET, grantId: 'grant-1' },
+    })
+    await hosted.runImport()
+    expect(await objectsOf(hosted.files, TARGET)).toEqual([])
+    expect(hosted.grants.grants.size).toBe(0)
+  })
+
   it('moves a self-hosted workspace in through the routes and opens it', async () => {
     const source = await sourceWorkspace()
     const hosted = await hostedSide()
@@ -863,6 +953,10 @@ describe('the hosted import', () => {
 })
 
 const ROUTES: readonly [string, string][] = [
+  ['POST', 'transcripts'],
+  ['GET', 'transcripts/0'],
+  ['PUT', 'transcripts/0'],
+  ['POST', 'transcripts/verify'],
   ['POST', 'begin'],
   ['PUT', 'parts/0'],
   ['GET', 'status'],

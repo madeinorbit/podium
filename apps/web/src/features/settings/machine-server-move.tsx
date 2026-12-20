@@ -1,6 +1,6 @@
 import { observer } from '@podium/client-graph/react'
 import type { MachineId } from '@podium/model'
-import type { Operation } from '@podium/protocol'
+import { type Operation, TranscriptProof } from '@podium/protocol'
 import { useEffect, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +31,7 @@ function moveFacts(operation: Operation) {
       : undefined
   return {
     hostedOrigin: typeof hosted?.origin === 'string' ? hosted.origin : undefined,
+    transcripts: TranscriptProof.safeParse(details.transcripts).data,
     partsSent: number(details.partsSent),
     totalParts: number(details.totalParts),
     bytesCopied: number(details.bytesCopied),
@@ -66,6 +67,15 @@ function ServerMoveProgress({
             : ''}
           {facts.rows !== undefined ? ` · ${facts.rows.toLocaleString()} rows` : ''}
         </p>
+      )}
+      {facts.transcripts && (
+        <details className="settings-micro">
+          <summary>
+            Verified {facts.transcripts.files.toLocaleString()} transcript files ·{' '}
+            {megabytes(facts.transcripts.bytes)}
+          </summary>
+          <p className="break-all">SHA-256 {facts.transcripts.sha256}</p>
+        </details>
       )}
       {(facts.reached.length > 0 || facts.offline.length > 0) && (
         <ul className="settings-micro space-y-0.5" aria-label="Machines">
@@ -107,7 +117,8 @@ function ServerMoveProgress({
           </p>
           {/* The server's own reason names what refused: a machine, Podium Cloud, the grant. */}
           {operation.error.message &&
-            operation.error.message !== serverMoveErrorCopy(operation.error.code, operation.error.message) && (
+            operation.error.message !==
+              serverMoveErrorCopy(operation.error.code, operation.error.message) && (
               <p className="settings-micro mt-1">{operation.error.message}</p>
             )}
         </div>
@@ -163,27 +174,29 @@ export const ActiveServerMove = observer(function ActiveServerMove({
           .
         </p>
       )}
-      {canRecover && operation.state !== 'failed' && operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="mt-3"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true)
-            setError(null)
-            void settleServerMoveRecovery(trpc, operation.id)
-              .then(() => status.refresh())
-              .catch((cause: unknown) =>
-                setError(cause instanceof Error ? cause.message : String(cause)),
-              )
-              .finally(() => setBusy(false))
-          }}
-        >
-          {busy ? 'Checking…' : 'Check the new server'}
-        </Button>
-      )}
+      {canRecover &&
+        operation.state !== 'failed' &&
+        operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-3"
+            disabled={busy}
+            onClick={() => {
+              setBusy(true)
+              setError(null)
+              void settleServerMoveRecovery(trpc, operation.id)
+                .then(() => status.refresh())
+                .catch((cause: unknown) =>
+                  setError(cause instanceof Error ? cause.message : String(cause)),
+                )
+                .finally(() => setBusy(false))
+            }}
+          >
+            {busy ? 'Checking…' : 'Check the new server'}
+          </Button>
+        )}
       {error && (
         <p className="settings-prose mt-2 text-destructive" role="alert">
           {error}

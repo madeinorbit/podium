@@ -23,7 +23,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { UpdateKeyRotation } from '@podium/protocol'
+import { TranscriptProof, UpdateKeyRotation } from '@podium/protocol'
 import { z } from 'zod'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { PG_MIGRATIONS } from '../../migrations/pg/manifest.generated'
@@ -179,6 +179,8 @@ export const PackageManifest = z
       z.object({ files: z.number().int().min(0), bytes: z.number().int().min(0) }).strict(),
     ),
     parts: z.array(PartEntry),
+    /** A hosted move already copied these files before the fence. No transcript parts. */
+    transcripts: TranscriptProof.optional(),
     /** Only in a package for a server move to a machine; see {@link InstallationSection}. */
     installation: InstallationSection.optional(),
     /** Only in a package for a move to another update key; see {@link ManifestUpdateKey}. */

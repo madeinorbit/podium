@@ -5,6 +5,7 @@ import type {
   ServerTransferPart,
   ServerTransferProof,
   ServerTransferServingProof,
+  TranscriptProof,
 } from '@podium/protocol'
 import { SERVER_TRANSFER_FORMAT_VERSION } from '@podium/protocol'
 
@@ -67,6 +68,8 @@ export interface HostedTargetRecord {
   workspaceId?: string
   slug?: string
   handoverKey?: string
+  /** The hosted read-back of the lake, confirmed before the fence. */
+  transcripts?: TranscriptProof
   /** The package exported under the fence. */
   package?: {
     dir: string

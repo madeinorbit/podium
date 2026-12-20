@@ -10,6 +10,10 @@
  */
 
 import {
+  type TranscriptEntry,
+  TranscriptFileAnswer,
+  TranscriptPlanAnswer,
+  TranscriptProof,
   WORKSPACE_IMPORT_PATH,
   WorkspaceImportBeginAnswer,
   WorkspaceImportRefusal,
@@ -84,6 +88,17 @@ const HeldAnswer = z.object({ held: z.literal(true) }).passthrough()
 export interface HostedImportClient {
   /** Browser origin advertised by the hosted API at `/version`. */
   appUrl(): Promise<string>
+  prepareTranscripts(
+    grant: string,
+    entries: TranscriptEntry[],
+  ): Promise<z.infer<typeof TranscriptPlanAnswer>>
+  transcriptFile(
+    grant: string,
+    offset: number,
+    version: string,
+    bytes?: Uint8Array,
+  ): Promise<string | null>
+  verifyTranscripts(grant: string): Promise<TranscriptProof>
   begin(
     grant: string,
     body: { manifest: string; figures: { members: number; machines: number } },
@@ -142,7 +157,7 @@ export function hostedImportClient(
       const stepFailedThere =
         response.status === 500 && refused.success && refused.data.error === 'internal'
       if (
-        ['begin', 'part', 'finish', 'status'].includes(route) &&
+        ['begin', 'part', 'finish', 'status', 'transcripts'].includes(route) &&
         (response.status === 502 ||
           response.status === 504 ||
           stepFailedThere ||
@@ -204,6 +219,32 @@ export function hostedImportClient(
         'Podium Cloud did not advertise a valid HTTPS app address at /version',
       )
     },
+    prepareTranscripts: (grant, entries) =>
+      call('transcripts', '/transcripts', grant, TranscriptPlanAnswer, {
+        method: 'POST',
+        ...json(entries),
+        timeoutMs: PART_TIMEOUT_MS,
+      }),
+    async transcriptFile(grant, offset, version, bytes) {
+      const answer = await call(
+        'transcripts',
+        `/transcripts/${offset}`,
+        grant,
+        TranscriptFileAnswer,
+        {
+          method: bytes === undefined ? 'GET' : 'PUT',
+          headers: { 'x-transcript-version': version, 'content-type': 'application/octet-stream' },
+          ...(bytes === undefined ? {} : { body: new Uint8Array(bytes) }),
+          timeoutMs: PART_TIMEOUT_MS,
+        },
+      )
+      return answer.sha256
+    },
+    verifyTranscripts: (grant) =>
+      call('transcripts', '/transcripts/verify', grant, TranscriptProof, {
+        method: 'POST',
+        timeoutMs: PART_TIMEOUT_MS,
+      }),
     begin: (grant, body) =>
       call('begin', '/begin', grant, WorkspaceImportBeginAnswer, { method: 'POST', ...json(body) }),
     async putPart(grant, index, bytes) {

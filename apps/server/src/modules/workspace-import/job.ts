@@ -49,6 +49,7 @@ import {
 import { WORKSPACE_IMPORT } from './refs'
 import { ImportRefusal, openSealedVaultKey, VaultKeyBody } from './service'
 import { ImportSpool } from './spool'
+import { TranscriptStage } from './transcripts'
 import { moveUpdateKeyRefusal } from './update-key'
 
 const log = createLogger('server:workspace-import')
@@ -221,6 +222,7 @@ export async function runWorkspaceImport(
       ctx.signal.throwIfAborted()
       // Check presence from one paginated listing for this run, instead of a serial
       // HEAD per part. The importer still reads and verifies each part as it applies it.
+      if (manifest.transcripts) await new TranscriptStage(store).bind(manifest.transcripts)
       const held = await spool.heldParts()
       ctx.signal.throwIfAborted()
       await importPackage({
@@ -236,6 +238,7 @@ export async function runWorkspaceImport(
         accounts: () => null,
         resetColumns: HOSTED_RESETS,
         check: 'sizes',
+        ...(manifest.transcripts ? { verifiedTranscripts: manifest.transcripts.sha256 } : {}),
         by: 'workspace-import',
         progress: (progress) => {
           if (progress.phase !== 'parts') return

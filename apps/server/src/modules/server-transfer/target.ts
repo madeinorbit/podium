@@ -78,6 +78,8 @@ export interface MoveTarget {
   /** `stage`/`validate`: the copy while the source still serves; nothing when the target
    *  takes its copy only under the fence. */
   stage(run: MoveRun): Promise<void>
+  /** A process-local pause does not survive a restart. Re-stage before probing machines. */
+  resumeStage?(run: MoveRun): Promise<void>
   validate(run: MoveRun): Promise<void>
   /** Where machines are sent, once `open` (and, for a machine, the first stage) ran. */
   endpoint(record: TransferRecord): ServerEndpointTarget & {

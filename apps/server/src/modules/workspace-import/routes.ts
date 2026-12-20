@@ -3,6 +3,9 @@
  * self-hosted server moving its workspace here calls, with the one-time import grant as its
  * bearer token. A browser never calls them.
  *
+ *   POST /import/v1/transcripts    a lake inventory, before begin
+ *   GET/PUT /import/v1/transcripts/:offset  check or copy one file
+ *   POST /import/v1/transcripts/verify   confirm the lake inventory
  *   POST /import/v1/begin           { manifest, figures }        → the parts held, the handover key
  *   PUT  /import/v1/parts/:index    the part's bytes              → { index, held }
  *   GET  /import/v1/status                                        → where the import stands
@@ -88,6 +91,46 @@ const noStore = { 'cache-control': 'no-store' }
 
 export function registerWorkspaceImportRoutes(app: Hono, service: WorkspaceImportService): void {
   const token = (request: Request) => bearerOf(request.headers.get('authorization'))
+
+  app.post(`${IMPORT_ROUTE_PREFIX}/transcripts`, async (c) => {
+    try {
+      const grant = await service.authorize(token(c.req.raw), 'change')
+      const body = await jsonBody(c.req.raw, MAX_BEGIN_BYTES)
+      return Response.json(await service.prepareTranscripts(grant, body), { headers: noStore })
+    } catch (error) {
+      return refusalAnswer(error, 'transcripts')
+    }
+  })
+
+  app.on(['GET', 'PUT'], `${IMPORT_ROUTE_PREFIX}/transcripts/:offset`, async (c) => {
+    try {
+      const grant = await service.authorize(token(c.req.raw), 'change')
+      const raw = c.req.param('offset')
+      const version = c.req.header('x-transcript-version')
+      if (!/^\d{1,9}$/.test(raw) || !version) {
+        throw new ImportRefusal(
+          400,
+          'invalid-request',
+          'Send the transcript version and file offset.',
+        )
+      }
+      const bytes =
+        c.req.method === 'PUT' ? await boundedBody(c.req.raw, MAX_PART_BYTES) : undefined
+      const result = await service.transcriptFile(grant, Number(raw), version, bytes)
+      return Response.json(result, { headers: noStore })
+    } catch (error) {
+      return refusalAnswer(error, 'transcript')
+    }
+  })
+
+  app.post(`${IMPORT_ROUTE_PREFIX}/transcripts/verify`, async (c) => {
+    try {
+      const grant = await service.authorize(token(c.req.raw), 'change')
+      return Response.json(await service.verifyTranscripts(grant), { headers: noStore })
+    } catch (error) {
+      return refusalAnswer(error, 'transcripts')
+    }
+  })
 
   app.post(`${IMPORT_ROUTE_PREFIX}/begin`, async (c) => {
     try {

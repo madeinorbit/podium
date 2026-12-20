@@ -29,10 +29,13 @@ import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
 import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-handover'
+import { MirrorService, PartedLake } from '@podium/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionStore } from '../../store'
 import { transferStoreOf } from '../../transfer-store-control'
 import type { PersistedOperation } from '../operations/store'
+import { ImportSpool } from '../workspace-import/spool'
+import { TranscriptStage, transcriptPlan } from '../workspace-import/transcripts'
 import { exportWorkspace } from '../workspace-package/exporter'
 import {
   buildSchemaLevel,
@@ -66,6 +69,7 @@ const M1 = asMachineId('machine-1')
 const M2 = asMachineId('machine-2')
 const MOVER = 'user:mover'
 const PART = 4096
+const ARTIFACT = blobKey('artifacts/i1/a1/multipart.bin')
 const TRANSCRIPT = blobKey('transcripts/m1/s1.jsonl')
 const transcript = new Uint8Array(PART * 4 + 9).map((_, i) => i % 251)
 
@@ -96,6 +100,7 @@ async function source() {
   await store.secrets.set('integrations.linearApiKey', 'lin_api_secret', '2026-12-01T00:00:00.000Z')
   const files = new MemoryBlobStorage().forWorkspace(WS)
   await files.put(TRANSCRIPT, transcript)
+  await files.put(ARTIFACT, transcript)
   await files.put(blobKey('artifacts/i1/a1/index.html'), new TextEncoder().encode('<p>a</p>'))
   return { store, files }
 }
@@ -188,7 +193,11 @@ class FakeCloud {
       reader: pkg,
       files: this.target.files.forWorkspace(WS),
       vaultKey: this.vaultKey,
+      ...(this.manifest?.transcripts
+        ? { verifiedTranscripts: this.manifest.transcripts.sha256 }
+        : {}),
     })
+    await new ImportSpool(this.target.files.forWorkspace(WS)).remove()
     this.imported = true
     this.state = 'finished'
   }
@@ -236,6 +245,18 @@ class FakeCloud {
       })
     }
     const body = init.body
+    const stage = new TranscriptStage(this.target.files.forWorkspace(WS))
+    if (route === '/transcripts')
+      return Response.json(await stage.prepare(transcriptPlan(JSON.parse(String(body)))))
+    if (route === '/transcripts/verify') return Response.json(await stage.verify())
+    if (route.startsWith('/transcripts/')) {
+      const version = new Headers(init.headers).get('x-transcript-version') ?? ''
+      const bytes =
+        method === 'PUT'
+          ? new Uint8Array(await new Response(body as BodyInit).arrayBuffer())
+          : undefined
+      return Response.json(await stage.file(Number(route.split('/').pop()), version, bytes))
+    }
     if (route === '/begin') {
       const parsed = JSON.parse(String(body)) as { manifest: string; figures: object }
       if (this.manifestText !== undefined && this.manifestText !== parsed.manifest) {
@@ -245,6 +266,7 @@ class FakeCloud {
       if (manifest.schemaLevel !== (this.options.schemaLevel ?? buildSchemaLevel())) {
         return this.refuse(422, 'schema-level', 'Another schema level.')
       }
+      await stage.bind(manifest.transcripts)
       this.manifestText = parsed.manifest
       this.manifest = manifest
       this.state = 'receiving'
@@ -375,6 +397,10 @@ interface Rig {
   demoteSource: ReturnType<typeof vi.fn<ServerTransferDeps['demoteSource']>>
   fence: ReturnType<typeof vi.fn>
   releaseFence: ReturnType<typeof vi.fn>
+  mirror: {
+    pause: ReturnType<typeof vi.fn<() => Promise<void>>>
+    resume: ReturnType<typeof vi.fn<() => Promise<void>>>
+  }
   input: ServerTransferInput
 }
 
@@ -392,6 +418,7 @@ async function rig(
   const demoteSource = vi.fn<ServerTransferDeps['demoteSource']>()
   const fence = vi.fn(async () => await src.store.beginTransferFence())
   const releaseFence = vi.fn(async () => await src.store.endTransferFence())
+  const mirror = { pause: vi.fn(async () => {}), resume: vi.fn(async () => {}) }
   let counter = 0
   const service = () =>
     new ServerTransferService({
@@ -438,12 +465,14 @@ async function rig(
               ? { sourceAvailableBytes: async () => sourceOptions.availableBytes as number }
               : {}),
             figures: async () => ({ members: 1, machines: 3 }),
-            exportPackage: async (writer, updateKey) =>
+            mirror,
+            exportPackage: async (writer, updateKey, transcripts) =>
               await exportWorkspace({
                 database: src.store.database,
                 workspaceId: WS,
                 files: src.files,
                 vault: src.store.vault,
+                transcripts,
                 writer,
                 partBytes: PART,
                 ...(updateKey === undefined ? {} : { updateKey }),
@@ -458,6 +487,7 @@ async function rig(
     })
   return {
     cloud,
+    mirror,
     source: src,
     target,
     fleet: machines,
@@ -630,6 +660,14 @@ describe('server move to Podium Cloud', () => {
         })
       }
     }
+    expect(
+      r.cloud.manifest?.parts.some((part) => part.kind === 'file' && part.class === 'transcript'),
+    ).toBe(false)
+    expect(r.cloud.manifest?.transcripts).toEqual({
+      files: 1,
+      bytes: transcript.length,
+      sha256: sha256(JSON.stringify([TRANSCRIPT, transcript.length, sha256(transcript)]) + '\n'),
+    })
     // The package went up in parts; the vault key was handed over sealed and opened there.
     expect(r.cloud.calls.filter((call) => call.startsWith('PUT /parts/')).length).toBeGreaterThan(2)
     expect(r.cloud.calls).toContain('POST /vault-key')
@@ -639,6 +677,162 @@ describe('server move to Podium Cloud', () => {
     expect(r.fleet.probes.every((p) => p.minDaemonWireVersion === DAEMON_WIRE_VERSION)).toBe(true)
     await expectNoSecretsIn(root, vaultKey)
     expect(JSON.stringify(outcome)).not.toContain(GRANT)
+  })
+
+  it('reconciles rewritten, deleted and new lake objects before fencing, keeping chat files inside', async () => {
+    const r = await rig()
+    const { files, store } = r.source
+    const gone = blobKey('transcripts/m1/gone')
+    const added = blobKey('transcripts/m1/new')
+    const pack = blobKey('chat/s1/pack')
+    const body = blobKey('chat-bodies/long')
+    await files.put(gone, Buffer.from('old'))
+    await files.put(pack, Buffer.from('pack'))
+    await files.put(body, Buffer.from('body'))
+    const rewritten = new Uint8Array(transcript.length).fill(7)
+    r.mirror.pause.mockImplementation(async () => {
+      expect(store.database.transferFenceActive).toBe(false)
+      expect(r.cloud.calls).toContain('PUT /transcripts/0')
+      await files.put(TRANSCRIPT, rewritten)
+      await files.delete(gone)
+      await files.put(added, Buffer.from('new'))
+    })
+    const get = vi.spyOn(files, 'get')
+    const atFence: string[] = []
+    r.fence.mockImplementation(async () => {
+      atFence.push(...r.cloud.calls)
+      get.mockClear()
+      await store.beginTransferFence()
+    })
+    const result = await r.service().transfer(r.input, allow)
+    expect(result).toMatchObject({ state: 'committed' })
+    expect(atFence.at(-2)).toBe('POST /transcripts/verify')
+    expect(
+      r.cloud.calls.slice(atFence.length).filter((call) => call.includes('/transcripts')),
+    ).toEqual([])
+    expect(get.mock.calls.filter(([key]) => key.startsWith('transcripts/'))).toEqual([])
+    const target = r.target.files.forWorkspace(WS)
+    expect(await target.head(gone)).toBeUndefined()
+    const expected = [
+      [added, Buffer.from('new')],
+      [TRANSCRIPT, rewritten],
+    ] as const
+    for (const [key, bytes] of expected) {
+      expect(await new Response((await target.get(key))?.body).arrayBuffer()).toEqual(
+        new Uint8Array(bytes).buffer,
+      )
+    }
+    const proof = {
+      files: 2,
+      bytes: 3 + rewritten.length,
+      sha256: sha256(
+        expected
+          .map(([key, bytes]) => JSON.stringify([key, bytes.length, sha256(bytes)]) + '\n')
+          .join(''),
+      ),
+    }
+    expect(r.service().status()?.record.hosted?.transcripts).toEqual(proof)
+    expect(r.cloud.manifest?.transcripts).toEqual(proof)
+    expect(r.cloud.manifest?.parts.filter((p) => p.kind === 'file').map((p) => p.class)).toEqual(
+      expect.arrayContaining(['chat-pack', 'chat-body', 'artifact']),
+    )
+  })
+
+  it('resumes an interrupted live copy on the waiting grant, rechecking held files without resending them', async () => {
+    const r = await rig()
+    const first = blobKey('transcripts/m1/a')
+    await r.source.files.put(first, Buffer.from('kept'))
+    const forward = r.cloud.fetch
+    let offline = true
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (
+        offline &&
+        init.method === 'PUT' &&
+        url.includes('/transcripts/') &&
+        !url.endsWith('/0')
+      ) {
+        throw new TypeError('no connection')
+      }
+      return forward(url, init)
+    })
+    const interrupted = await r.service().transfer(r.input, allow)
+    expect(interrupted).toMatchObject({ state: 'aborted', error: { code: 'target-unreachable' } })
+    expect(r.fence).not.toHaveBeenCalled()
+    expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+    expect(await r.source.files.head(first)).toBeDefined()
+    expect(r.cloud.state).toBe('waiting')
+    offline = false
+    const retry = await r.service().transfer(r.input, allow)
+    expect(retry).toMatchObject({ state: 'committed' })
+    expect(r.cloud.calls.filter((call) => call === 'PUT /transcripts/0')).toHaveLength(1)
+    expect(r.cloud.calls).toContain('GET /transcripts/0')
+    expect(r.fence).toHaveBeenCalledOnce()
+  })
+
+  it('never fences on a false set proof and releases the mirror for the next attempt', async () => {
+    const r = await rig()
+    const forward = r.cloud.fetch
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      const response = await forward(url, init)
+      return url.endsWith('/transcripts/verify')
+        ? Response.json({ files: 1, bytes: transcript.length, sha256: '0'.repeat(64) })
+        : response
+    })
+    expect(await r.service().transfer(r.input, allow)).toMatchObject({
+      state: 'aborted',
+      error: { code: 'target-proof-missing' },
+    })
+    expect(r.fence).not.toHaveBeenCalled()
+    expect(r.mirror.resume).toHaveBeenCalledOnce()
+    expect(await r.source.files.head(TRANSCRIPT)).toBeDefined()
+  })
+
+  it('the hosted mirror continues at the imported cursor for output produced while paused', async () => {
+    const r = await rig()
+    const segment = { machineId: M1, nativeId: 'live', incarnation: 1 }
+    const before = Buffer.from('before\n')
+    let content = before
+    const address = {
+      machineId: M1,
+      nativeId: 'live',
+      providerId: 'claude-code-jsonl',
+      path: '/sessions/live.jsonl',
+    }
+    const source = r.source.store.conversations
+    await source.registry.ensure({ ...address, sizeBytes: before.length })
+    const part = new PartedLake(r.source.files, WS).partKey(segment, 0)
+    await r.source.files.put(part, before)
+    await source.mirror.setMirrorCursor(M1, 'live', 0, before.length, new Date().toISOString())
+    r.mirror.pause.mockImplementation(async () => {
+      content = Buffer.concat([before, Buffer.from('during the pause\n')])
+      await source.registry.ensure({ ...address, sizeBytes: content.length })
+    })
+    expect(await r.service().transfer(r.input, allow)).toMatchObject({ state: 'committed' })
+    const target = await r.target.store.database.workspace(WS)
+    const files = r.target.files.forWorkspace(WS)
+    const offsets: number[] = []
+    const mirror = new MirrorService(
+      target.conversations.mirror,
+      new PartedLake(files, WS),
+      async (_, request) => {
+        offsets.push(request.offset)
+        return {
+          data: content.subarray(request.offset).toString('base64'),
+          fileSize: content.length,
+          eof: true,
+        }
+      },
+      Date.now,
+      { chunkDelayMs: 0 },
+    )
+    try {
+      await mirror.enqueueDirty(M1)
+      await mirror.settled(M1)
+      expect(offsets).toEqual([before.length])
+      expect(await new Response((await files.get(part))?.body).text()).toBe(content.toString())
+    } finally {
+      mirror.dispose()
+    }
   })
 
   it('signs its machines over to the hosted update key in the package, never with its private key in it (POD-9045)', async () => {
@@ -964,7 +1158,7 @@ describe('server move to Podium Cloud', () => {
     let peak = 0
     const puts: string[] = []
     vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
-      if (init.method !== 'PUT') return forward(url, init)
+      if (!url.includes('/parts/')) return forward(url, init)
       const position = puts.push(url)
       peak = Math.max(peak, ++active)
       try {
@@ -1008,7 +1202,7 @@ describe('server move to Podium Cloud', () => {
     let drainedAtAbort: number | undefined
     vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
       if (url.endsWith('/abort')) drainedAtAbort = drained
-      if (init.method !== 'PUT') return forward(url, init)
+      if (!url.includes('/parts/')) return forward(url, init)
       if (++started === 16) {
         return Response.json({ error: 'part-digest', message: 'Bad part.' }, { status: 422 })
       }
@@ -1049,8 +1243,8 @@ describe('server move to Podium Cloud', () => {
       }
       const response = await forward(url, init)
       if (path.endsWith('/begin') && held === undefined) {
-        const first = r.cloud.manifest?.parts.find((p) => p.kind === 'file' && p.key === TRANSCRIPT)
-        if (!first) throw new Error('test transcript missing')
+        const first = r.cloud.manifest?.parts.find((p) => p.kind === 'file' && p.key === ARTIFACT)
+        if (!first) throw new Error('test artifact missing')
         held = first.index
         r.cloud.parts.set(held, transcript.slice(0, PART))
         r.cloud.parts.set(held + 2, transcript.slice(2 * PART, 3 * PART))
@@ -1065,7 +1259,7 @@ describe('server move to Podium Cloud', () => {
     expect(r.cloud.calls).not.toContain(`PUT /parts/${Number(held) + 2}`)
     expect(
       get.mock.calls
-        .filter(([key, range]) => key === TRANSCRIPT && range)
+        .filter(([key, range]) => key === ARTIFACT && range)
         .map(([, range]) => range)
         .sort((a, b) => (a?.offset ?? 0) - (b?.offset ?? 0)),
     ).toEqual([
@@ -1089,10 +1283,10 @@ describe('server move to Podium Cloud', () => {
       const reply = await forward(url, init)
       if (new URL(url).pathname.endsWith('/begin')) {
         // Simulate an external write bypassing the portable file fence.
-        if (change === 'disappeared') await r.source.files.delete(TRANSCRIPT)
+        if (change === 'disappeared') await r.source.files.delete(ARTIFACT)
         else if (change === 'grew')
-          await r.source.files.put(TRANSCRIPT, Buffer.concat([transcript, Buffer.of(1)]))
-        else await r.source.files.put(TRANSCRIPT, new Uint8Array(transcript.length))
+          await r.source.files.put(ARTIFACT, Buffer.concat([transcript, Buffer.of(1)]))
+        else await r.source.files.put(ARTIFACT, new Uint8Array(transcript.length))
       }
       return reply
     })
@@ -1102,7 +1296,7 @@ describe('server move to Podium Cloud', () => {
       error: {
         code: 'snapshot-failed',
         message: expect.stringContaining(
-          `source file ${TRANSCRIPT} ${change === 'disappeared' ? change : 'changed'}`,
+          `source file ${ARTIFACT} ${change === 'disappeared' ? change : 'changed'}`,
         ),
       },
     })

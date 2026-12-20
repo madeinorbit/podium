@@ -656,6 +656,7 @@ export class ServerTransferService {
       }
       let fenceHeld = false
       try {
+        if (resumable && resumable.state !== 'preparing') await target.resumeStage?.(run)
         if (this.journal.read()?.state === 'preparing') {
           await run.step('open')
           await target.open(run)

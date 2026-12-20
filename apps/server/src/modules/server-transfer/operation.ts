@@ -299,10 +299,14 @@ export function reconcileServerMoveOperation(
     const stopped = switching
       ? patchStep(operation, 'fence', { state: 'done', finishedAt: reality.now })
       : operation
-    const failed = switching ? 'cutover' : stopped.steps?.find((step) => step.state === 'running')?.id
+    const failed = switching
+      ? 'cutover'
+      : stopped.steps?.find((step) => step.state === 'running')?.id
     const error = { code: journal.error.code, message: journal.error.message }
     return {
-      ...(failed ? patchStep(stopped, failed, { state: 'failed', error, finishedAt: reality.now }) : stopped),
+      ...(failed
+        ? patchStep(stopped, failed, { state: 'failed', error, finishedAt: reality.now })
+        : stopped),
       state: 'failed',
       awaiting: [],
       error,
@@ -381,6 +385,7 @@ function transferDetails(record: TransferRecord): Record<string, unknown> {
     // The machines that proved they reach the new address and hold their reports for the move.
     reachedMachineIds: record.quiescedMachineIds ?? [],
     ...(record.hosted?.package ? { rows: record.hosted.package.rows } : {}),
+    ...(record.hosted?.transcripts ? { transcripts: record.hosted.transcripts } : {}),
     ...(record.hosted
       ? {
           hosted: {
@@ -453,7 +458,7 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
         await context.engine.recordProgress(operation.id, 'stage', {
           state: 'running',
           progress: { done: record.bytesCopied, total: record.totalBytes },
-          detail: 'Copying server state',
+          detail: record.hosted ? 'Copying transcripts' : 'Copying server state',
         })
       }
     },
@@ -465,7 +470,13 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
         ...(phase === 'stage'
           ? {
               progress: { done: record.bytesCopied, total: record.totalBytes },
-              detail: state === 'done' ? 'Server state copied.' : 'Copying server state',
+              detail: record.hosted
+                ? state === 'done'
+                  ? 'Transcripts verified.'
+                  : 'Copying transcripts'
+                : state === 'done'
+                  ? 'Server state copied.'
+                  : 'Copying server state',
             }
           : {
               detail:
@@ -523,7 +534,7 @@ export function serverMoveOperationKind(
         {
           id: 'stage',
           title:
-            context.input.target.kind === 'hosted' ? 'Opening the import' : 'Copying server state',
+            context.input.target.kind === 'hosted' ? 'Copying transcripts' : 'Copying server state',
         },
         { id: 'validate', title: 'Verifying the copy' },
         { id: 'fence', title: 'Pausing this server' },
@@ -562,7 +573,13 @@ export function serverMoveOperationKind(
         reversible: true,
         ensure: async ({ operation, context }) => {
           ensureMoveRun(operation, context)
-          return { state: 'running', detail: 'Copying server state' }
+          return {
+            state: 'running',
+            detail:
+              context.input.target.kind === 'hosted'
+                ? 'Copying transcripts'
+                : 'Copying server state',
+          }
         },
       },
       validate: {
@@ -647,7 +664,8 @@ export function serverMoveOperationKind(
     },
     deadlines: {
       preflight: { silenceMs: 60_000, totalMs: 5 * 60_000 },
-      stage: { silenceMs: 3 * 60_000, totalMs: 30 * 60_000 },
+      // A live transcript copy can take hours. The waiting grant still expires independently.
+      stage: { silenceMs: 10 * 60_000, totalMs: 24 * 60 * 60_000 },
       validate: { silenceMs: 60_000, totalMs: 5 * 60_000 },
       fence: { silenceMs: 2 * 60_000, totalMs: 10 * 60_000 },
       '#cancel': { totalMs: 60_000 },

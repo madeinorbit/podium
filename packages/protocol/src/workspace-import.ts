@@ -4,6 +4,9 @@
  * The hosted side (apps/server/src/modules/workspace-import, POD-9040) owns the contract; this
  * file is the source server's reading of it, so its client parses every answer with a schema:
  *
+ *   POST /import/v1/transcripts   the ordered transcript inventory, while the grant waits
+ *   GET/PUT /import/v1/transcripts/:offset   check or send one lake object
+ *   POST /import/v1/transcripts/verify   verify the complete inventory before freezing
  *   POST /import/v1/begin         { manifest, figures: { members, machines } }
  *   PUT  /import/v1/parts/:index  the part's bytes
  *   GET  /import/v1/status
@@ -76,6 +79,8 @@ export const WorkspaceImportStatusAnswer = z
      * hosted build's package schema level, the largest package it takes and the oldest daemon
      * wire version it admits. Absent: the preflight cannot check them before the fence.
      */
+    /** Remaining lifetime of a waiting grant, as measured on the hosted clock. */
+    grantRemainingMs: z.number().nonnegative().optional(),
     schemaLevel: z.string().optional(),
     maxPackageBytes: z.number().int().positive().optional(),
     minDaemonWireVersion: z.number().int().positive().optional(),
@@ -93,3 +98,22 @@ export const WorkspaceImportStepAnswer = z.object({ state: WorkspaceImportState 
 
 /** The algorithm of the handover key `begin` publishes (`@podium/runtime/vault-key-handover`). */
 export const WORKSPACE_IMPORT_HANDOVER_ALGORITHM = 'X25519-HKDF-SHA256-A256GCM'
+
+/** The transcript inventory is sorted by key. Each tuple names one whole lake object. */
+export type TranscriptEntry = [key: string, bytes: number, sha256: string]
+
+export const TranscriptProof = z
+  .object({
+    files: z.number().int().nonnegative(),
+    bytes: z.number().int().nonnegative(),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict()
+export type TranscriptProof = z.infer<typeof TranscriptProof>
+
+export const TranscriptPlanAnswer = z.object({
+  version: TranscriptProof.shape.sha256,
+  sha256: TranscriptProof.shape.sha256,
+  held: WorkspaceImportRanges,
+})
+export const TranscriptFileAnswer = z.object({ sha256: TranscriptProof.shape.sha256.nullable() })
