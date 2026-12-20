@@ -150,7 +150,12 @@ describe('e2e: daemon -> server -> client', () => {
 
       // 2) input typed at the client round-trips to the agent and back
       client.send(
-        encode({ type: 'input', sessionId, data: Buffer.from('a', 'utf8').toString('base64') }),
+        encode({
+          type: 'input',
+          sessionId,
+          data: Buffer.from('a', 'utf8').toString('base64'),
+          input: { stream: 'fixture', seq: 1 },
+        }),
       )
       await waitFor('input echo', () => c.text.includes('last-input=61'))
 

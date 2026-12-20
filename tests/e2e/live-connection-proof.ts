@@ -135,16 +135,18 @@ export async function liveConnectionProof() {
               return Response.json({ wireVersion: wire, wireSchemaDigest: wireSchemaDigest() })
             if (url.pathname.startsWith('/sync/')) {
               const seq = Number(url.searchParams.get('from') ?? sequence)
+              const delta = url.pathname === '/sync/delta'
               return new Response(
                 [
                   {
                     type: 'syncMeta',
                     kindTokens: {},
                     formatVersion: 1,
-                    mode: 'snapshot',
+                    mode: delta ? 'delta' : 'snapshot',
                     transferId: 'fixture',
                     feedId: 'fixture-feed',
                     epoch: 'fixture-epoch',
+                    ...(delta ? { fromSeq: seq } : {}),
                     seq,
                     minAvailableSeq: 0,
                     wireVersion: CLIENT_WIRE_VERSION,
