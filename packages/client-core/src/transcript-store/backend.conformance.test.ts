@@ -9,6 +9,20 @@ import { openIndexedDbTranscriptBackend } from './indexeddb'
 import { createMemoryTranscriptBackend } from './memory'
 import { openSqliteTranscriptBackend } from './sqlite'
 
+// fake-indexeddb implements the bounded getAllRecords request at runtime (and
+// transcript-store/indexeddb.ts uses it when present), but its exported
+// IDBIndex type is the DOM IDBIndex, which omits the method in these lib types.
+// Declare what the implementation actually has so the test can spy on its call.
+declare global {
+  interface IDBIndex {
+    getAllRecords(options: {
+      query: IDBKeyRange | IDBValidKey | IDBValidKey[] | null
+      direction?: IDBCursorDirection
+      count?: number
+    }): IDBRequest<{ value: unknown }[]>
+  }
+}
+
 /** A real SQLite engine (bun:sqlite under the repo lane, node:sqlite otherwise) — never a fake. */
 async function sqliteEngine(): Promise<(file: string) => SqlDatabaseLike> {
   for (const [specifier, name] of [

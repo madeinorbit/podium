@@ -1,5 +1,5 @@
 import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
-import { MACHINE_QUERY_KINDS } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, type Operation, type OperationStep } from '@podium/protocol'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import '@/test-support/mock-pool-store-handle'
 import { relativeTime } from '@podium/client-core/focus'
@@ -241,10 +241,12 @@ describe('add machine choices', () => {
     client()
     const status = updateStatus()
     vi.spyOn(status, 'watch').mockReturnValue(() => {})
-    status.operation = {
+    status.noteOperation({
+      id: 'recovery',
       kind: 'server-move',
+      state: 'waiting',
       awaiting: [{ id: 'server-move-recovery' }],
-    } as typeof status.operation
+    })
     state.machines = [machine({ serviceAssignment: { server: true, agentExecution: true } })]
     const panel = frame(<MachinesPanel />)
     renderSettingsPool(
@@ -278,19 +280,22 @@ describe('add machine choices', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
     expect(screen.getByText(/offline machines manually after the move/)).toBeTruthy()
     cleanup()
-    status.operation = {
+    status.noteOperation({
+      id: 'offline-move',
       kind: 'server-move',
+      state: 'running',
       details: { hosted: { origin: 'https://cloud.example' }, offlineMachineIds: ['m-1'] },
-    } as typeof status.operation
+    })
     render()
     expect(screen.getByText(/Build box: offline.*reconnect it manually/)).toBeTruthy()
   })
 
-  const switching = {
+  const cutover: OperationStep = { id: 'cutover', state: 'running', title: 'Switching servers' }
+  const switching: Operation = {
     id: 'moving',
     state: 'running',
     kind: 'server-move',
-    steps: [{ id: 'cutover', state: 'running', title: 'Switching servers' }],
+    steps: [cutover],
     details: { hosted: { origin: 'https://cloud.example' } },
   }
 
@@ -317,10 +322,10 @@ describe('add machine choices', () => {
     client()
     const active = vi.mocked(state.trpc.operations.active.query)
     active.mockResolvedValue(switching)
-    const failed = {
+    const failed: Operation = {
       ...switching,
       state: 'failed',
-      steps: [{ ...switching.steps[0], state: 'failed' }],
+      steps: [{ ...cutover, state: 'failed' }],
       error: { code: 'constraint-violation', message: 'Import refused.' },
     }
     const history = vi.fn(async ({ kind }) => (kind === 'server-move' ? [failed] : []))

@@ -10,8 +10,16 @@ import { type HarnessEnvironment, type HarnessRoots, selectedRoot } from '../../
  * every Codex module that needs a folder calls it rather than joining `.codex`
  * itself. Modules inside the adapter import it directly instead of going
  * through the registry, which imports this adapter.
+ *
+ * Codex writes full tool output inside its rollout record (`FullOutputSource`
+ * text, POD-9059), never to a side folder, so it declares no `toolOutput`
+ * root: the manifest contract fills optional roots only where the adapter
+ * keeps files. The return type names the five roots Codex does keep.
  */
-export function codexRoots(home: string, env: HarnessEnvironment): Required<HarnessRoots> {
+export function codexRoots(
+  home: string,
+  env: HarnessEnvironment,
+): Required<Pick<HarnessRoots, 'state' | 'config' | 'credentials' | 'transcripts' | 'hooks'>> {
   const state = selectedRoot(env, 'CODEX_HOME', home, '.codex')
   return {
     state,
@@ -30,6 +38,9 @@ export function codexRoots(home: string, env: HarnessEnvironment): Required<Harn
  * as the `CODEX_HOME` selector routes them through the same rule rather than a
  * separate `?? join(home, '.codex')`.
  */
-export function codexRootsFor(home: string, codexHome: string | undefined): Required<HarnessRoots> {
+export function codexRootsFor(
+  home: string,
+  codexHome: string | undefined,
+): ReturnType<typeof codexRoots> {
   return codexRoots(home, codexHome ? { CODEX_HOME: codexHome } : {})
 }
