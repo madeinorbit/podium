@@ -8,6 +8,7 @@
  */
 import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import type { HarnessContext } from '../../harness-context-types.js'
 import { type HarnessEnvironment, selectedRoot } from '../../manifest.js'
 
 /** Same shape as `GrokSessionPaths` — kept local so this file does not import the provider. */
@@ -189,6 +190,30 @@ function pathsFromHint(pathHint: string, sessionId: string): GrokSessionPaths | 
   const sessionDir = SESSION_FILES.has(base) ? dirname(pathHint) : pathHint
   if (basename(sessionDir) !== sessionId) return null
   return pathsFromDir(sessionDir, sessionId)
+}
+
+/**
+ * The native transcript beside ACP's terminal logs. Pin it from the launch account
+ * and bound session id. A resumed session may still be under its creation workdir.
+ */
+export async function grokAcpUpdatesPath(
+  account: HarnessContext,
+  cwd: string,
+  sessionId: string,
+  mode: 'new' | 'resume',
+): Promise<string | undefined> {
+  if (!sessionId || /[\\/]/.test(sessionId) || sessionId === '.' || sessionId === '..')
+    return undefined
+  if (mode === 'resume') {
+    const paths = await locateGrokSessionPaths({
+      cwd,
+      sessionId,
+      homeDir: account.home,
+      env: account.env,
+    })
+    if (paths) return paths.updatesPath
+  }
+  return derivedPaths(cwd, sessionId, account.home, account.env).updatesPath
 }
 
 function derivedPaths(

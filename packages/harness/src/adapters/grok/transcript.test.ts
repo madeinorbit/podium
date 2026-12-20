@@ -196,6 +196,53 @@ describe('grokRecordToItems', () => {
     ])
   })
 
+  it('declares the saved Bash log only for a shortened result, keeping its preview path-free', () => {
+    const toolCallId = 'call-12345678-1234-1234-1234-123456789abc-0'
+    const file = `/home/person/.grok/sessions/%2Frepo/${SESSION}/terminal/${toolCallId}.log`
+    const update = { sessionUpdate: 'tool_call_update', toolCallId, status: 'failed' }
+    const preview = 'first\n\n... (output truncated) ...\n\nlast\n'
+    const rawOutput = {
+      type: 'Bash',
+      exit_code: 1,
+      output_for_prompt: `exit: 1 [truncated: showing first/last 20.7 KB of 26.5 KB - full output at: ${file}]\n${preview}`,
+      output_file: file,
+      total_bytes: 27113,
+      truncated: true,
+    }
+    const [item] = grokRecordToItems(line({ ...update, rawOutput }))
+    expect(item).toMatchObject({
+      toolResult: preview,
+      toolExecution: { status: 'failed', exitCode: 1, output: { capture: 'truncated' } },
+    })
+    expect(item).toHaveProperty('fullOutput', { file, bytes: 27113 })
+
+    // Grok also names a log for unshortened commands. Keep the original result inline.
+    const [short] = grokRecordToItems(
+      line({
+        ...update,
+        rawOutput: {
+          ...rawOutput,
+          truncated: false,
+          output_for_prompt: 'exit: 1\nerror\n',
+          total_bytes: 6,
+        },
+      }),
+    )
+    expect(short?.toolResult).toBe('exit: 1\nerror\n')
+    expect(short).not.toHaveProperty('fullOutput')
+    expect(short?.toolExecution?.output?.capture).toBe('complete')
+
+    // A path in the prompt text alone is never permission to read it.
+    for (const output_file of [undefined, 'terminal/relative.log']) {
+      const [missing] = grokRecordToItems(
+        line({ ...update, rawOutput: { ...rawOutput, output_file } }),
+      )
+      expect(missing).not.toHaveProperty('fullOutput')
+      expect(missing?.toolResult).toBe(preview)
+      expect(missing?.toolExecution?.output?.capture).toBe('truncated')
+    }
+  })
+
   it('maps file, search and edit calls onto the shared display names', () => {
     expect(
       grokRecordToItems(

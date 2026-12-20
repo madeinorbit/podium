@@ -2394,7 +2394,8 @@ export async function createDaemonHostRuntime(args: {
     toolOutputDirOf: (sessionId) =>
       observers.toolOutputDirOf(sessionId) ??
       ctx.sessions.get(sessionId)?.harnessContext?.roots.toolOutput,
-    transcriptPathOf: (sessionId) => observers.transcriptPathOf(sessionId),
+    transcriptPathOf: (sessionId) =>
+      observers.transcriptPathOf(sessionId) ?? grokRuntime?.transcriptPathOf(sessionId),
     // Images (POD-9064) are read only from the session's own folders: where it works, where its
     // chat attachments are staged, and its harness's session folder (Grok keeps copies there).
     allowedFoldersOf: (sessionId) => {

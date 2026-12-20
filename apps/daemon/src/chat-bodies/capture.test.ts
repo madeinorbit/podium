@@ -144,6 +144,103 @@ describe('golden: Claude Code output moved to a side file', () => {
   })
 })
 
+describe('golden: Grok terminal log', () => {
+  const toolCallId = 'call-12345678-1234-1234-1234-123456789abc-0'
+  const whole = output(27_113)
+  const preview = `${whole.slice(0, 10_014)}\n\n... (output truncated) ...\n\n${whole.slice(-11_106)}`
+  let terminal: string
+  let file: string
+
+  beforeEach(() => {
+    const dir = join(root, 'sessions', '%2Frepo', 's1')
+    mkdirSync(dir, { recursive: true })
+    transcript = join(dir, 'updates.jsonl')
+    writeFileSync(transcript, '')
+    terminal = join(dir, 'terminal')
+    file = join(terminal, `${toolCallId}.log`)
+  })
+
+  // A redacted updates.jsonl result. Both inline forms omit the middle, and
+  // output_for_prompt also carries the local file name in its first line.
+  function result(path: string): TranscriptItem {
+    const mapper = transcriptRecordMapperFor('grok')
+    if (!mapper) throw new Error('no Grok mapper')
+    const [item] = mapper({
+      timestamp: 1796083200,
+      timestamp_us: 1796083200000000,
+      method: 'session/update',
+      params: {
+        sessionId: 's1',
+        update: {
+          sessionUpdate: 'tool_call_update',
+          toolCallId,
+          status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: preview } }],
+          rawOutput: {
+            type: 'Bash',
+            output: [...Buffer.from(preview)],
+            output_for_prompt: `exit: 0 [truncated: showing first/last 20.7 KB of 26.5 KB - full output at: ${path}]\n${preview}`,
+            exit_code: 0,
+            command: 'cat report.txt',
+            truncated: true,
+            signal: null,
+            timed_out: false,
+            description: 'Read the report',
+            current_dir: '/repo',
+            output_file: path,
+            total_bytes: 27_113,
+          },
+        },
+        _meta: { eventId: 's1-12', agentTimestampMs: 1796083200000 },
+      },
+    })
+    if (!item) throw new Error('no item')
+    return item
+  }
+
+  it('stores the full log as one body and rebuilds the preview from it', () => {
+    mkdirSync(terminal)
+    writeFileSync(file, whole)
+    const item = result(file)
+    expect(item).toHaveProperty('fullOutput', { file, bytes: 27_113 })
+    const done = capture(item)
+    expectPreview(done, whole)
+    expect(done.toolExecution?.output).toMatchObject({
+      capture: 'complete',
+      body: { sha256: sha(Buffer.from(whole)), bytes: 27_113 },
+    })
+    expect(storedBody().equals(Buffer.from(whole))).toBe(true)
+  })
+
+  it('keeps only the preview if the log is gone, incomplete, another call’s or outside the session', () => {
+    const other = join(root, 'sessions', '%2Frepo', 's2', 'terminal')
+    mkdirSync(other, { recursive: true })
+    const outside = join(other, `${toolCallId}.log`)
+    writeFileSync(outside, whole)
+    function expectUnreadable(path: string) {
+      const item = result(path)
+      const done = capture(item)
+      expect(done.toolResult).toBe(item.toolResult)
+      expect(done.toolResult).toBeTruthy()
+      expect(JSON.stringify(done)).not.toContain(path)
+      expect(done.toolExecution?.output?.capture).toBe('truncated')
+      expect(done.toolExecution?.output?.body).toBeUndefined()
+      expect(spool.list()).toEqual([])
+    }
+    expectUnreadable(outside)
+    symlinkSync(other, terminal, 'dir')
+    expectUnreadable(file)
+    rmSync(terminal)
+    mkdirSync(terminal)
+    expectUnreadable(file)
+    const wrongCall = join(terminal, 'call-other.log')
+    writeFileSync(wrongCall, whole)
+    expectUnreadable(wrongCall)
+    writeFileSync(file, whole.slice(0, 5000))
+    expectUnreadable(file)
+  })
+})
+
 describe('golden: Codex 5 MB command output', () => {
   it('keeps a 4 kB preview and a body equal to the recorded output', () => {
     const whole = output(5 * 1024 * 1024)

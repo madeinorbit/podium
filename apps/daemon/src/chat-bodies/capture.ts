@@ -19,7 +19,16 @@
  * in 1 MiB steps. A 120 MB output costs one read of 120 MB and one write of 50 MB.
  */
 import { createHash } from 'node:crypto'
-import { closeSync, fstatSync, openSync, readSync, realpathSync, rmSync, writeSync } from 'node:fs'
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readSync,
+  realpathSync,
+  rmSync,
+  writeSync,
+} from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import {
@@ -101,7 +110,7 @@ function createOutputCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
         const fd = deps.transcriptPathOf(sessionId) ? openTempLog(source.file) : undefined
         if (fd !== undefined) found = captureOpenFile(deps, sessionId, source, fd)
       } else {
-        found = captureFile(deps, sessionId, source)
+        found = captureFile(deps, sessionId, source, item.toolUseId)
       }
     } catch (err) {
       log.warn('a tool output body could not be stored', { sessionId, itemId: item.id, err })
@@ -208,10 +217,16 @@ function captureFile(
   deps: ChatBodyCaptureDeps,
   sessionId: SessionId,
   source: Extract<FullOutputSource, { file: string }>,
+  toolUseId: string | undefined,
 ): Captured | undefined {
   const dedicated = deps.toolOutputDirOf?.(sessionId)
   const transcript = deps.transcriptPathOf(sessionId)
-  const allowed = dedicated ?? (transcript && toolResultsDirOf(transcript))
+  // Grok writes <session>/terminal/<toolCallId>.log alongside updates.jsonl.
+  const terminal =
+    !dedicated && transcript && basename(transcript) === 'updates.jsonl'
+      ? join(dirname(transcript), 'terminal')
+      : undefined
+  const allowed = dedicated ?? terminal ?? (transcript && toolResultsDirOf(transcript))
   if (!allowed || !isAbsolute(source.file)) {
     log.warn('a side file without a known output folder or absolute path was not read', {
       sessionId,
@@ -222,19 +237,27 @@ function captureFile(
   let folder: string
   try {
     real = realpathSync(source.file)
-    // Resolve the account root but do not follow a redirected output directory outside it.
-    folder = dedicated
-      ? join(realpathSync(dirname(allowed)), basename(allowed))
-      : realpathSync(allowed)
+    // Resolve the account or session root without following a redirected output directory.
+    folder =
+      dedicated || terminal
+        ? join(realpathSync(dirname(allowed)), basename(allowed))
+        : realpathSync(allowed)
   } catch {
     log.warn('a side file was not found', { sessionId })
     return undefined
   }
-  if (dirname(real) !== folder || (dedicated && basename(real) !== basename(source.file))) {
+  if (
+    dirname(real) !== folder ||
+    (dedicated && basename(real) !== basename(source.file)) ||
+    (terminal && (!toolUseId || basename(real) !== `${toolUseId}.log`))
+  ) {
     log.warn("a side file outside the session's tool output folder was not read", { sessionId })
     return undefined
   }
-  const fd = openSync(real, 'r')
+  const fd = openSync(
+    real,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  )
   return captureOpenFile(deps, sessionId, source, fd)
 }
 
@@ -247,8 +270,9 @@ function captureOpenFile(
   try {
     const stat = fstatSync(fd)
     if (!stat.isFile()) return undefined
-    if (source.tempTail !== undefined && !matchesTempLog(fd, stat, source.tempTail, source.bytes))
-      return undefined
+    if (source.tempTail !== undefined) {
+      if (!matchesTempLog(fd, stat, source.tempTail, source.bytes)) return undefined
+    } else if (source.bytes !== undefined && source.bytes !== stat.size) return undefined
     const size = stat.size
     if (size <= OUTPUT_PREVIEW_THRESHOLD_BYTES) {
       const text = new TextDecoder().decode(readAt(fd, 0, size))

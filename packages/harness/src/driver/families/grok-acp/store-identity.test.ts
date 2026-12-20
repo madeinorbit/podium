@@ -17,7 +17,7 @@
  * shows, and the entry its receipt names, is one the Store reads.
  */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { SessionId, TranscriptItem, TranscriptItemRef } from '@podium/model'
@@ -191,6 +191,60 @@ async function completeItems(
 }
 
 describe('a Grok item has one name, live and on disk (POD-7003)', () => {
+  it('carries the same terminal log live and on disk, rooted at the session’s Grok home', async () => {
+    const w = world()
+    const runtime = createGrokAcpRuntime(w.host, createMemoryDriverSlots())
+    const home = await mkdtemp(join(tmpdir(), 'grok-log-'))
+    try {
+      const input = {
+        ...spec(),
+        harnessContext: testHarnessContext({ kind: 'grok', env: { GROK_HOME: home } }),
+      }
+      const handle = await runtime.driver.create(input)
+      const id = handle.binding.sessionId
+      const server = w.serverFor(id)
+      const dir = join(home, 'sessions', encodeURIComponent(input.workdir), server.sessionId)
+      const transcript = join(dir, 'updates.jsonl')
+      expect(runtime.transcriptPathOf(id)).toBe(transcript)
+      const before = await handle.snapshot()
+      const toolCallId = 'call-report'
+      const file = join(dir, 'terminal', `${toolCallId}.log`)
+      const text = 'first\n\n... (output truncated) ...\n\nlast\n'
+      server.toolCall({ toolCallId, kind: 'execute', title: 'run_terminal_command' })
+      server.toolCallUpdate({
+        toolCallId,
+        status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text } }],
+        rawOutput: {
+          type: 'Bash',
+          output_for_prompt: `exit: 0 [truncated: showing first/last 20.7 KB of 26.5 KB - full output at: ${file}]\n${text}`,
+          truncated: true,
+          output_file: file,
+          total_bytes: 27113,
+        },
+      })
+      const shown = await completeItems(handle, before.cursor, (items) => items.length >= 2)
+      const result = shown.items.find((item) => item.toolResult !== undefined)
+      expect(result).toMatchObject({ toolResult: text, fullOutput: { file, bytes: 27113 } })
+      await mkdir(dir, { recursive: true })
+      await writeFile(transcript, grokFile(w.sent(server.sessionId)))
+      const stored = await readFileItems(fileByteSource(transcript), 'grok-log', grokRecordToItems)
+      expect(stored.find((item) => item.id === result?.id)).toMatchObject({
+        toolResult: text,
+        fullOutput: { file, bytes: 27113 },
+      })
+
+      const resumed = await runtime.driver.resume(
+        { kind: 'grok-session', value: server.sessionId },
+        { ...input, workdir: '/tmp/other-worktree' },
+      )
+      expect(runtime.transcriptPathOf(resumed.binding.sessionId)).toBe(transcript)
+    } finally {
+      runtime.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('names every item the driver shows, and the entry its receipt names, as the Store reads them', async () => {
     const w = world()
     const runtime = createGrokAcpRuntime(w.host, createMemoryDriverSlots())

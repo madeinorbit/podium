@@ -272,9 +272,42 @@ function toolResultItem(
     role: 'tool',
     ...(ts ? { ts } : {}),
     text: '',
-    ...executionOutput(text, { status }),
+    ...grokToolOutput(update, text, status),
     toolUseId,
   }
+}
+
+/**
+ * Grok writes a terminal log even for short commands. Only a truncated Bash result needs
+ * the file. Its display content holds the first and last lines without the prompt's
+ * machine-local "full output at" header. The daemon checks the file against the session.
+ */
+export function grokToolOutput(
+  update: Record<string, unknown>,
+  text: string | undefined,
+  status: 'completed' | 'failed',
+): ReturnType<typeof executionOutput> {
+  const raw = recordField(update, 'rawOutput') ?? recordField(update, 'raw_output')
+  if (raw?.type !== 'Bash' || raw.truncated !== true) return executionOutput(text, { status })
+
+  const preview =
+    displayText(update.content) ?? text?.replace(/^exit: [^\n]*\[truncated: [^\n]*\]\r?\n?/, '')
+  const path = stringField(raw, 'output_file')
+  const bytes = raw.total_bytes
+  const file =
+    path && /^(?:\/|[A-Za-z]:[\\/])/.test(path)
+      ? {
+          path,
+          ...(typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0
+            ? { bytes }
+            : {}),
+        }
+      : undefined
+  return executionOutput(preview, {
+    status,
+    ...(typeof raw.exit_code === 'number' ? { exitCode: raw.exit_code } : {}),
+    ...(file ? { file } : { truncated: true }),
+  })
 }
 
 /** The model-facing text a tool's output variant carries (`EditsApplied`,

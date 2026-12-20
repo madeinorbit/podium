@@ -22,10 +22,12 @@ import {
   translateGrokUpdatePayload,
 } from '../../../adapters/grok/instrumentation.js'
 import { type GrokModelState, grokModelEfforts } from '../../../adapters/grok/model-state.js'
+import { grokAcpUpdatesPath } from '../../../adapters/grok/state-locate.js'
 import {
   grokPromptEntryId,
   grokReplyItemId,
   grokThinkingItemId,
+  grokToolOutput,
 } from '../../../adapters/grok/transcript.js'
 /**
  * Grok as a real server-family session over `grok agent stdio` (ACP).
@@ -280,7 +282,6 @@ interface BufferedToolResult {
   at: string
   provenance: ObservationProvenance
   native: NativeObservation
-  emitted: boolean
 }
 
 /**
@@ -336,6 +337,7 @@ interface DriverSession {
   endpoint: GrokAcpEndpoint
   client: GrokAcpClient
   grokSessionId: string
+  updatesPath: string | undefined
   binding: SessionBinding
   observerGeneration: number
   turnEpoch: number
@@ -369,7 +371,8 @@ interface DriverSession {
   /** Prompts whose entry was read, by promptId: the entry's item id. */
   recordedPromptIds: Map<string, string>
   toolCallIds: Set<string>
-  toolResults: Map<string, BufferedToolResult>
+  /** After emission keep only the id for deduplication, not the output body. */
+  toolResults: Map<string, BufferedToolResult | undefined>
   /** A user record being read: named by its first chunk's record, bound to a
    *  prompt by the update that ends it (see {@link flushUser}). */
   userBuffer: { id: string; text: string; at: string; promptIndex?: number } | undefined
@@ -402,6 +405,8 @@ export interface GrokAcpRuntime {
   driver: RuntimeDriver
   createWithId(sessionId: SessionId, spec: SessionSpec): Promise<AgentSessionHandle>
   handleFor(sessionId: SessionId): AgentSessionHandle | undefined
+  /** ACP sessions have no terminal observer to supply the daemon's side-file boundary. */
+  transcriptPathOf(sessionId: SessionId): string | undefined
   bindings(): readonly AgentSessionHandle['binding'][]
   has(sessionId: SessionId): boolean
   /**
@@ -601,8 +606,8 @@ export function createGrokAcpRuntime(
 
   function flushToolResult(session: DriverSession, toolUseId: string): void {
     const result = session.toolResults.get(toolUseId)
-    if (!result || result.emitted || !session.toolCallIds.has(toolUseId)) return
-    result.emitted = true
+    if (!result || !session.toolCallIds.has(toolUseId)) return
+    session.toolResults.set(toolUseId, undefined)
     addItem(session, result.item, result.at, result.provenance, result.native)
   }
 
@@ -1038,13 +1043,12 @@ export function createGrokAcpRuntime(
             role: 'tool',
             text: '',
             ts: at,
-            toolResult: resultText.length > 2000 ? `${resultText.slice(0, 2000)}...` : resultText,
+            ...grokToolOutput(update, resultText, status),
             toolUseId,
           },
           at,
           provenance,
           native,
-          emitted: false,
         })
         flushToolResult(session, toolUseId)
         return
@@ -1429,6 +1433,7 @@ export function createGrokAcpRuntime(
   function attachSession(input: {
     sessionId: SessionId
     spec: EngineSessionSpec
+    updatesPath: string | undefined
     endpoint: GrokAcpEndpoint
     connection: BufferedConnection
     grokSessionId: string
@@ -1449,6 +1454,7 @@ export function createGrokAcpRuntime(
       endpoint: input.endpoint,
       client: input.connection.client,
       grokSessionId: input.grokSessionId,
+      updatesPath: input.updatesPath,
       binding: {
         sessionId: input.sessionId,
         driver: GROK_ACP_DRIVER_ID,
@@ -2790,6 +2796,12 @@ export function createGrokAcpRuntime(
     const handle = attachSession({
       sessionId,
       spec,
+      updatesPath: await grokAcpUpdatesPath(
+        spec.harnessContext,
+        spec.workdir,
+        created.sessionId,
+        'new',
+      ),
       endpoint,
       connection,
       grokSessionId: created.sessionId,
@@ -2818,6 +2830,12 @@ export function createGrokAcpRuntime(
     turnEpoch?: number
   }): Promise<AgentSessionHandle> {
     const { harnessContext, grants, ...attach } = input
+    const updatesPath = await grokAcpUpdatesPath(
+      harnessContext,
+      input.spec.workdir,
+      input.grokSessionId,
+      'resume',
+    )
     const endpoint = await host.launch({
       sessionId: input.sessionId,
       workdir: input.spec.workdir,
@@ -2829,6 +2847,7 @@ export function createGrokAcpRuntime(
     const connection = await initializedConnection(endpoint, input.sessionId)
     const handle = attachSession({
       ...attach,
+      updatesPath,
       endpoint,
       connection,
     })
@@ -2939,6 +2958,7 @@ export function createGrokAcpRuntime(
     driver,
     createWithId,
     handleFor: (sessionId) => slots.get(sessionId),
+    transcriptPathOf: (sessionId) => sessions.get(sessionId)?.updatesPath,
     has: (sessionId) => slots.get(sessionId) !== undefined,
     bindings: () => slots.handles().map((handle) => handle.binding),
     reportOomKill: (sessionId, scopeUnit) => {
