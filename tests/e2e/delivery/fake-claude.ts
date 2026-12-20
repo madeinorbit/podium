@@ -65,6 +65,9 @@ if (argv[0] === '--version') {
   process.stdout.write('2.1.999 (Claude Code)\n')
   process.exit(0)
 }
+if (argv[0] === 'auth' && argv[1] === 'status') {
+  process.exit(1)
+}
 const resumeAt = argv.indexOf('--resume')
 const nativeId = resumeAt >= 0 && argv[resumeAt + 1] ? argv[resumeAt + 1] : crypto.randomUUID()
 const cwd = process.cwd()
