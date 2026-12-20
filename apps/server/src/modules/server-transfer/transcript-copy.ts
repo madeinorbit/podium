@@ -26,6 +26,7 @@ interface FileVersion {
 interface Receipt {
   sha256: string
   receipt: string
+  staged?: number
 }
 
 interface CopyDeps {

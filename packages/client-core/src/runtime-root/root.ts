@@ -940,22 +940,20 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       settingsTab: route.settingsTab,
       openIssueId: asIssueIdOrNull(route.issueId),
     }
+    const worktree = route.worktree
     const worktreeLink =
-      !!route.worktree &&
-      route.worktree !== prev?.worktree &&
-      route.worktree !== st.selectedWorktree
-    if (worktreeLink) {
+      !!worktree && worktree !== prev?.worktree && worktree !== st.selectedWorktree
+    if (worktreeLink && worktree !== null) {
       let canShow = this.replica.getCursor() === null
       if (!canShow && st.navigation.registeredWorktree && st.navigation.hasWorktreeSession) {
-        const known = st.navigation.registeredWorktree(route.worktree)
-        const anchored = known === true ? false : st.navigation.hasWorktreeSession(route.worktree)
+        const known = st.navigation.registeredWorktree(worktree)
+        const anchored = known === true ? false : st.navigation.hasWorktreeSession(worktree)
         canShow =
           known === true ||
           anchored === true ||
           known === NAVIGATION_LOADING ||
           anchored === NAVIGATION_LOADING
       } else if (!canShow) {
-        const worktree = route.worktree
         const worktrees = reposToViews(this.repositories()).flatMap((repo) => repo.worktrees)
         const crew = st.navigation.worktreeSessions?.()
         canShow =
@@ -964,7 +962,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
           (crew ?? []).some((s) => isMachinePathWithinRoot(worktree, s.cwd))
       }
       if (canShow) {
-        patch.selectedWorktree = route.worktree
+        patch.selectedWorktree = worktree
         // A followed ?wt= link selects its workspace even when a stored issue
         // workspace was selected before; the stored tab layouts still remain.
         patch.selectedIssueId = null
