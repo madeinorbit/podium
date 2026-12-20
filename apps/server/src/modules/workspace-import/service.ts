@@ -205,6 +205,10 @@ export class WorkspaceImportService {
   /** The grant a request's bearer names, or the refusal for it. */
   async authorize(token: string | undefined, route: 'change' | 'status'): Promise<ImportGrant> {
     const grant = token === undefined ? undefined : await this.deps.grants.byToken(grantHash(token))
+    return this.requireGrant(grant, route)
+  }
+
+  private requireGrant(grant: ImportGrant | undefined, route: 'change' | 'status'): ImportGrant {
     const refusal = grantRefusal(grant, this.now(), route)
     if (refusal !== undefined) {
       const [status, message] = GRANT_MESSAGES[refusal]
@@ -231,6 +235,23 @@ export class WorkspaceImportService {
       )
     }
     return this.transcripts(grant)
+  }
+
+  // Revocation and expiry can race a PUT already accepted by object storage. The
+  // abort job may have finished listing this prefix by the time the write lands.
+  // Requeue its idempotent cleanup even when the platform already removed the grant.
+  private async stageWrite<T>(grant: ImportGrant, write: () => Promise<T>): Promise<T> {
+    let current: ImportGrant | undefined
+    let result: T
+    try {
+      result = await write()
+    } finally {
+      current = await this.deps.grants.byId(grant.grantId)
+      if (!current || current.state === 'aborting')
+        await this.deps.schedule(grant.workspaceId as WorkspaceId, grant.grantId)
+    }
+    this.waiting(this.requireGrant(current, 'change'))
+    return result
   }
 
   async prepareTranscripts(grant: ImportGrant, input: unknown) {
@@ -260,13 +281,15 @@ export class WorkspaceImportService {
       throw new ImportRefusal(409, 'workspace-exists', 'The workspace already exists here.')
     }
     await this.checkLimits(grant, id, bytes, { members: 0, machines: 0 })
-    return await stage.prepare(entries)
+    return await this.stageWrite(grant, () => stage.prepare(entries))
   }
 
   async transcriptFile(grant: ImportGrant, offset: number, version: string, bytes?: Uint8Array) {
     const stage = this.waiting(grant)
     await this.checkRate(grant, bytes?.byteLength ?? 0)
-    return await stage.file(offset, version, bytes)
+    return bytes === undefined
+      ? await stage.file(offset, version)
+      : await this.stageWrite(grant, () => stage.file(offset, version, bytes))
   }
 
   async verifyTranscripts(grant: ImportGrant, input: unknown) {

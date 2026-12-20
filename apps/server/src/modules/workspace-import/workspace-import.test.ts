@@ -367,11 +367,42 @@ describe('the hosted import', () => {
   })
 
   it('refuses an inventory that cannot fit even at the grant request rate before expiry', async () => {
-    const hosted = await hostedSide({ partsPerSecond: 1, now: () => Date.now() + 3_599_500 })
+    let now = Date.now()
+    const hosted = await hostedSide({ partsPerSecond: 1, now: () => now })
+    const grant = hosted.grants.grants.get('grant-1')
+    if (!grant) throw new Error('no grant')
+    now = grant.expiresAt - 500
     const files = ['a', 'b', 'c'].map((key) => [`transcripts/${key}`, 1, '0'.repeat(64)])
     expect((await hosted.call('POST', 'transcript-inventory', files)).body.error).toBe(
       'grant-too-short',
     )
+    expect(await objectsOf(hosted.files, TARGET)).toEqual([])
+  })
+
+  it('cleans up an in-flight transcript PUT that lands after a waiting grant was purged', async () => {
+    const hosted = await hostedSide()
+    const plan = await hosted.call('POST', 'transcript-inventory', inventory)
+    const store = hosted.files.forWorkspace(TARGET)
+    const put = store.put.bind(store)
+    vi.spyOn(hosted.files, 'forWorkspace').mockReturnValue(store)
+    vi.spyOn(store, 'put').mockImplementationOnce(async (key, body, options) => {
+      // The owner cancelled after this PUT passed the waiting check.
+      expect((await hosted.call('POST', 'abort')).status).toBe(202)
+      await hosted.runImport()
+      expect(hosted.grants.grants.size).toBe(0)
+      return put(key, body, options)
+    })
+    const late = await hosted.call(
+      'PUT',
+      'transcripts/0',
+      lakeFile,
+      TOKEN,
+      String(plan.body.version),
+    )
+    expect(late.body.error).toBe('grant-invalid')
+    expect(await objectsOf(hosted.files, TARGET)).toEqual([lakeKey])
+    expect(hosted.scheduled).toEqual([TARGET, TARGET])
+    await hosted.runImport()
     expect(await objectsOf(hosted.files, TARGET)).toEqual([])
   })
 
