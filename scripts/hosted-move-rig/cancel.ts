@@ -43,10 +43,12 @@ try {
   await page.locator('input[name="password"]').fill(need('RIG_OWNER_PASSWORD'))
   await page.getByRole('button', { name: 'Sign in' }).click()
   const first = page.getByRole('link', { name: 'Get an import grant' })
-  const list = page.getByRole('heading', { name: 'Organizations' })
-  await first.or(list).first().waitFor({ timeout: 60_000 })
+  // Wait for a link to follow, not the list's heading: the workspace list shows its heading
+  // while it loads and may then send a new account on to "Name your workspace".
+  const org = page.locator('ul.link-list a[href^="/org/"]').first()
+  await first.or(org).first().waitFor({ timeout: 60_000 })
   if (await first.isVisible()) await first.click()
-  else await page.locator('ul.link-list a[href^="/org/"]').first().click()
+  else await org.click()
   const move = page
     .getByRole('list', { name: 'Moves' })
     .locator('li')

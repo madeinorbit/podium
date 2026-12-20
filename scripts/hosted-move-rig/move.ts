@@ -79,11 +79,13 @@ try {
     // The section is on the organization's page. A new account lands on "Name your workspace",
     // which links to it; an account with workspaces reaches it by Organizations → its name.
     const first = account.getByRole('link', { name: 'Get an import grant' })
-    const list = account.getByRole('heading', { name: 'Organizations' })
-    await first.or(list).first().waitFor({ timeout: 60_000 })
+    // Wait for a link to follow, not the list's heading: the workspace list shows its heading
+    // while it loads and may then send a new account on to "Name your workspace".
+    const org = account.locator('ul.link-list a[href^="/org/"]').first()
+    await first.or(org).first().waitFor({ timeout: 60_000 })
     await screenshot(account, 'hosted-landing')
     if (await first.isVisible()) await first.click()
-    else await account.locator('ul.link-list a[href^="/org/"]').first().click()
+    else await org.click()
     await account
       .getByRole('heading', { name: 'Move a self-hosted workspace here' })
       .waitFor({ timeout: 60_000 })
