@@ -185,7 +185,6 @@ export interface ImportTarget {
 }
 
 export interface StatusAnswer extends ImportTarget {
-  readonly grantRemainingMs?: number
   readonly failure?: ImportFailure
   readonly state: ImportGrantState
   readonly held: [number, number][]
@@ -245,6 +244,16 @@ export class WorkspaceImportService {
         'The transcripts exceed the import size limit.',
       )
     }
+    // Every entry needs at least one request (a held file needs a read-back).
+    // Refuse a grant that cannot last even at the receiver's full rate.
+    const windows = Math.ceil(entries.length / this.partsPerSecond)
+    if (this.now() + Math.max(0, windows - 1) * 1_000 >= grant.expiresAt) {
+      throw new ImportRefusal(
+        409,
+        'grant-too-short',
+        'This grant will expire before the transcripts can be copied. Ask the owner for a new one.',
+      )
+    }
     const id = grant.workspaceId as WorkspaceId
     const state = await this.deps.database.workspaceLifecycle.stateOf(id)
     if (state.exists || state.deletedAt !== null) {
@@ -260,8 +269,11 @@ export class WorkspaceImportService {
     return await stage.file(offset, version, bytes)
   }
 
-  async verifyTranscripts(grant: ImportGrant) {
-    return await this.waiting(grant).verify()
+  async verifyTranscripts(grant: ImportGrant, input: unknown) {
+    const body = z.object({ receipts: z.string().regex(/^[0-9a-f]{64}$/) }).safeParse(input)
+    if (!body.success)
+      throw new ImportRefusal(400, 'invalid-request', 'Send the digest of transcript receipts.')
+    return await this.waiting(grant).verify(body.data.receipts)
   }
 
   private spool(grant: ImportGrant): ImportSpool {
@@ -581,7 +593,6 @@ export class WorkspaceImportService {
       return {
         ...target,
         state: grant.state,
-        grantRemainingMs: Math.max(0, grant.expiresAt - this.now()),
         held: [],
         missing: 0,
         vaultKeyHeld: false,

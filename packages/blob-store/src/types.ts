@@ -59,6 +59,8 @@ export interface BlobGetResult extends BlobHead {
 }
 
 export interface BlobListEntry {
+  /** When the provider includes it in the listing. Fall back to head otherwise. */
+  etag?: string
   key: BlobKey
   size: number
   /**

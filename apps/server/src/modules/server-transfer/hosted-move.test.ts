@@ -175,7 +175,7 @@ class FakeCloud {
     } = {},
   ) {}
 
-  /** Nothing of the move is here: no part, no key, no imported workspace. */
+  /** No bound package, vault key or workspace. A waiting grant can retain transcript files. */
   get empty(): boolean {
     return this.parts.size === 0 && this.vaultKey === null && !this.imported
   }
@@ -246,9 +246,10 @@ class FakeCloud {
     }
     const body = init.body
     const stage = new TranscriptStage(this.target.files.forWorkspace(WS))
-    if (route === '/transcripts')
+    if (route === '/transcript-inventory')
       return Response.json(await stage.prepare(transcriptPlan(JSON.parse(String(body)))))
-    if (route === '/transcripts/verify') return Response.json(await stage.verify())
+    if (route === '/transcripts/verify')
+      return Response.json(await stage.verify(JSON.parse(String(body)).receipts))
     if (route.startsWith('/transcripts/')) {
       const version = new Headers(init.headers).get('x-transcript-version') ?? ''
       const bytes =
@@ -613,7 +614,7 @@ function expectAborted(r: Rig, options: { grantKept: boolean }): void {
   // The source serves: its fence is down, it was never demoted.
   expect(r.source.store.database.transferFenceActive).toBe(false)
   expect(r.demoteSource).not.toHaveBeenCalled()
-  // The hosted side holds nothing of the move.
+  // The hosted side has no workspace or bound package.
   expect(r.cloud.empty).toBe(true)
   expect(r.credentials.holdsGrant(r.grantSha256)).toBe(options.grantKept)
 }
@@ -708,7 +709,7 @@ describe('server move to Podium Cloud', () => {
     expect(result).toMatchObject({ state: 'committed' })
     expect(atFence.at(-2)).toBe('POST /transcripts/verify')
     expect(
-      r.cloud.calls.slice(atFence.length).filter((call) => call.includes('/transcripts')),
+      r.cloud.calls.slice(atFence.length).filter((call) => call.includes('/transcript')),
     ).toEqual([])
     expect(get.mock.calls.filter(([key]) => key.startsWith('transcripts/'))).toEqual([])
     const target = r.target.files.forWorkspace(WS)
@@ -937,7 +938,7 @@ describe('server move to Podium Cloud', () => {
 
       if (before.includes(step)) {
         expect(recovered).toEqual({ outcome: 'resolved-aborted' })
-        // Before `begin` nothing was at the hosted side, and the grant stays for another try.
+        // A waiting grant (including any copied transcripts) stays available for another try.
         const begun = ['final-stage', 'final-validate', 'promote'].includes(step)
         expectAborted(r, { grantKept: !begun })
       } else {

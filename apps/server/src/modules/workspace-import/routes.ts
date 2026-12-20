@@ -3,7 +3,7 @@
  * self-hosted server moving its workspace here calls, with the one-time import grant as its
  * bearer token. A browser never calls them.
  *
- *   POST /import/v1/transcripts    a lake inventory, before begin
+ *   POST /import/v1/transcript-inventory    a lake inventory, before begin
  *   GET/PUT /import/v1/transcripts/:offset  check or copy one file
  *   POST /import/v1/transcripts/verify   confirm the lake inventory
  *   POST /import/v1/begin           { manifest, figures }        → the parts held, the handover key
@@ -92,7 +92,7 @@ const noStore = { 'cache-control': 'no-store' }
 export function registerWorkspaceImportRoutes(app: Hono, service: WorkspaceImportService): void {
   const token = (request: Request) => bearerOf(request.headers.get('authorization'))
 
-  app.post(`${IMPORT_ROUTE_PREFIX}/transcripts`, async (c) => {
+  app.post(`${IMPORT_ROUTE_PREFIX}/transcript-inventory`, async (c) => {
     try {
       const grant = await service.authorize(token(c.req.raw), 'change')
       const body = await jsonBody(c.req.raw, MAX_BEGIN_BYTES)
@@ -126,7 +126,10 @@ export function registerWorkspaceImportRoutes(app: Hono, service: WorkspaceImpor
   app.post(`${IMPORT_ROUTE_PREFIX}/transcripts/verify`, async (c) => {
     try {
       const grant = await service.authorize(token(c.req.raw), 'change')
-      return Response.json(await service.verifyTranscripts(grant), { headers: noStore })
+      return Response.json(
+        await service.verifyTranscripts(grant, await jsonBody(c.req.raw, 1024)),
+        { headers: noStore },
+      )
     } catch (error) {
       return refusalAnswer(error, 'transcripts')
     }

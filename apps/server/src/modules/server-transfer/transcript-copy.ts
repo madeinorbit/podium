@@ -5,8 +5,8 @@
  * Check the final key set and every version again, re-reading changed files only. A resumed
  * run has no in-memory receipts and checks every held object against its hosted read-back.
  */
-import { type BlobStore, blobKey } from '@podium/blob-store'
-import type { TranscriptEntry, TranscriptProof } from '@podium/protocol'
+import { type BlobKey, type BlobStore, blobKey } from '@podium/blob-store'
+import type { TranscriptEntry, TranscriptFileAnswer, TranscriptProof } from '@podium/protocol'
 import { MAX_PART_BYTES, sha256Hex } from '../workspace-package/format'
 import { sameTranscripts, transcriptInventory } from '../workspace-package/transcripts'
 import { TRANSFER_FAILURE_CODES as codes, transferFailure as fail } from './errors'
@@ -35,7 +35,7 @@ async function windowed<T>(values: T[], work: (value: T, i: number) => Promise<v
     while (!stop.signal.aborted && index < values.length) {
       const i = index++
       try {
-        await work(values[i]!, i)
+        await work(values[i] as T, i)
       } catch (error) {
         stop.abort(error)
       }
@@ -48,14 +48,14 @@ async function windowed<T>(values: T[], work: (value: T, i: number) => Promise<v
 export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<TranscriptProof> {
   const { files, client, grant, request } = deps
   const versions = new Map<string, FileVersion>()
-  const receipts = new Map<string, string>()
+  const receipts = new Map<string, NonNullable<TranscriptFileAnswer>>()
   let lastReport = 0
   const check = () => {
     if (run.canceled()) throw fail(codes.INTERNAL, 'server move canceled')
   }
 
   const scan = async (paused: boolean) => {
-    const keys = []
+    const keys: BlobKey[] = []
     for await (const { key } of files.list(blobKey('transcripts'))) {
       check()
       keys.push(key)
@@ -105,12 +105,12 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
     run.progress(0, proof.bytes, 0)
     await windowed(entries, async ([key, size, hash], i) => {
       check()
-      const offset = offsets[i]!
-      let digest = held.has(i)
+      const offset = offsets[i] as number
+      let answer = held.has(i)
         ? (receipts.get(key) ??
           (await request(() => client.transcriptFile(grant(), offset, plan.version))))
         : undefined
-      if (digest !== hash) {
+      if (answer?.sha256 !== hash) {
         const got = await files.get(blobKey(key))
         const bytes = got && new Uint8Array(await new Response(got.body).arrayBuffer())
         if (!bytes || bytes.length !== size || sha256Hex(bytes) !== hash) {
@@ -118,11 +118,11 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
           throw fail(codes.SNAPSHOT_FAILED, 'A paused transcript file changed during upload.')
         }
         check()
-        digest = await request(() => client.transcriptFile(grant(), offset, plan.version, bytes))
+        answer = await request(() => client.transcriptFile(grant(), offset, plan.version, bytes))
       }
-      if (digest !== hash)
+      if (answer?.sha256 !== hash)
         throw fail(codes.TARGET_PROOF_MISSING, 'Podium Cloud read back a different transcript.')
-      receipts.set(key, digest)
+      receipts.set(key, answer)
       count++
       sent += size
       if (count === entries.length || Date.now() - lastReport >= 500) {
@@ -140,11 +140,17 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
   const { proof } = transcriptInventory(final)
   // Even an identical final inventory can contain a skipped live read (a tail changed
   // twice). Require a receipt for every entry before asking hosted to seal the set.
-  if (!sameTranscripts(live, proof) || final.some(([key, , hash]) => receipts.get(key) !== hash)) {
+  if (
+    !sameTranscripts(live, proof) ||
+    final.some(([key, , hash]) => receipts.get(key)?.sha256 !== hash)
+  ) {
     await copy(final, true)
   }
   check()
-  const actual = await request(() => client.verifyTranscripts(grant()))
+  // Bind the final listing to exactly the object versions hosted read back, including
+  // a held file or a same-sized replacement. The version proof is local to this copy.
+  const versionsDigest = sha256Hex(final.map(([key]) => receipts.get(key)?.receipt).join(''))
+  const actual = await request(() => client.verifyTranscripts(grant(), versionsDigest))
   if (!sameTranscripts(proof, actual))
     throw fail(
       codes.TARGET_PROOF_MISSING,

@@ -302,7 +302,7 @@ async function objectsOf(files: BlobStorage, id: WorkspaceId): Promise<string[]>
 
 describe('the hosted import', () => {
   const lakeKey = 'transcripts/m1/s1.jsonl'
-  const lakeFile = FILES[lakeKey]!
+  const lakeFile = FILES[lakeKey] as Uint8Array
   const inventory = [[lakeKey, lakeFile.length, sha256Hex(lakeFile)]]
   const proof = {
     files: 1,
@@ -319,22 +319,36 @@ describe('the hosted import', () => {
     const begin = (manifest = source.manifest) =>
       hosted.call('POST', 'begin', { manifest: JSON.stringify(manifest), figures })
     expect((await begin()).body.error).toBe('transcript-incomplete')
-    const plan = await hosted.call('POST', 'transcripts', inventory)
+    const plan = await hosted.call('POST', 'transcript-inventory', inventory)
     expect(plan.body).toMatchObject({ sha256: proof.sha256, held: [] })
     const version = String(plan.body.version)
     const put = (bytes: Uint8Array) => hosted.call('PUT', 'transcripts/0', bytes, TOKEN, version)
     expect((await put(new Uint8Array(lakeFile.length))).body.error).toBe('transcript-digest')
-    expect((await hosted.call('POST', 'transcripts/verify')).body.error).toBe(
-      'transcript-incomplete',
-    )
+    const verify = (receipt: unknown) =>
+      hosted.call('POST', 'transcripts/verify', { receipts: sha256Hex(String(receipt)) })
+    expect((await verify('missing')).body.error).toBe('transcript-incomplete')
     expect((await put(lakeFile)).body.sha256).toBe(sha256Hex(lakeFile))
-    const retry = await hosted.call('POST', 'transcripts', inventory)
+    const retry = await hosted.call('POST', 'transcript-inventory', inventory)
     expect(retry.body.held).toEqual([[0, 0]])
-    expect(
-      (await hosted.call('GET', 'transcripts/0', undefined, TOKEN, String(retry.body.version))).body
-        .sha256,
-    ).toBe(sha256Hex(lakeFile))
-    expect((await hosted.call('POST', 'transcripts/verify')).body).toEqual(proof)
+    const held = await hosted.call(
+      'GET',
+      'transcripts/0',
+      undefined,
+      TOKEN,
+      String(retry.body.version),
+    )
+    expect(held.body.sha256).toBe(sha256Hex(lakeFile))
+    // Same size, different bytes after the read-back: the version check must catch it.
+    await hosted.files.forWorkspace(TARGET).put(blobKey(lakeKey), new Uint8Array(lakeFile.length))
+    expect((await verify(held.body.receipt)).body.error).toBe('transcript-incomplete')
+    const repaired = await hosted.call(
+      'PUT',
+      'transcripts/0',
+      lakeFile,
+      TOKEN,
+      String(retry.body.version),
+    )
+    expect((await verify(repaired.body.receipt)).body).toEqual(proof)
     expect(
       (await begin({ ...source.manifest, transcripts: { ...proof, sha256: '0'.repeat(64) } })).body
         .error,
@@ -352,17 +366,28 @@ describe('the hosted import', () => {
     )
   })
 
+  it('refuses an inventory that cannot fit even at the grant request rate before expiry', async () => {
+    const hosted = await hostedSide({ partsPerSecond: 1, now: () => Date.now() + 3_599_500 })
+    const files = ['a', 'b', 'c'].map((key) => [`transcripts/${key}`, 1, '0'.repeat(64)])
+    expect((await hosted.call('POST', 'transcript-inventory', files)).body.error).toBe(
+      'grant-too-short',
+    )
+    expect(await objectsOf(hosted.files, TARGET)).toEqual([])
+  })
+
   it('bounds a waiting grant to the transcript root and plan, and removes an abandoned stage on expiry', async () => {
     const limited = await hostedSide({ limits: { storedBytes: 1 } })
-    expect((await limited.call('POST', 'transcripts', inventory)).body.error).toBe('plan-limit')
+    expect((await limited.call('POST', 'transcript-inventory', inventory)).body.error).toBe(
+      'plan-limit',
+    )
     let now = Date.now()
     const hosted = await hostedSide({ now: () => now })
     for (const key of ['artifacts/a', 'import-spool/manifest.json', 'transcripts/../x']) {
-      expect((await hosted.call('POST', 'transcripts', [[key, 1, '0'.repeat(64)]])).status).toBe(
-        400,
-      )
+      expect(
+        (await hosted.call('POST', 'transcript-inventory', [[key, 1, '0'.repeat(64)]])).status,
+      ).toBe(400)
     }
-    const plan = await hosted.call('POST', 'transcripts', inventory)
+    const plan = await hosted.call('POST', 'transcript-inventory', inventory)
     expect(
       (await hosted.call('PUT', 'transcripts/0', lakeFile, TOKEN, String(plan.body.version)))
         .status,
@@ -953,7 +978,7 @@ describe('the hosted import', () => {
 })
 
 const ROUTES: readonly [string, string][] = [
-  ['POST', 'transcripts'],
+  ['POST', 'transcript-inventory'],
   ['GET', 'transcripts/0'],
   ['PUT', 'transcripts/0'],
   ['POST', 'transcripts/verify'],

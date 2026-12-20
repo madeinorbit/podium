@@ -148,7 +148,7 @@ describe('FRONT_CONTRACT', () => {
       FRONT_CONTRACT.body.byPrefix.find((entry) => entry.prefix === prefix)?.maxBytes
     expect(limit('/import/v1/parts/')).toBe(16 * 1024 * 1024)
     expect(limit('/import/v1/transcripts/')).toBe(16 * 1024 * 1024)
-    expect(limit('/import/v1/transcripts')).toBe(128 * 1024 * 1024)
+    expect(limit('/import/v1/transcript-inventory')).toBe(128 * 1024 * 1024)
     expect(FRONT_CONTRACT.body.machineUploadMaxBytes).toBe(4 * 1024 * 1024)
     expect(FRONT_CONTRACT.frames.daemonMaxBytes).toBeGreaterThanOrEqual(16 * 1024 * 1024)
     expect(FRONT_CONTRACT.refusedPaths).toContain('/operator')

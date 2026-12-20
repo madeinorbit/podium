@@ -61,6 +61,7 @@ function failureCodeOf(refusal: string): TransferFailureCode {
     case 'grant-invalid':
     case 'grant-used':
     case 'grant-expired':
+    case 'grant-too-short':
     case 'grant-revoked':
       return TRANSFER_FAILURE_CODES.GRANT_REFUSED
     case 'schema-level':
@@ -97,8 +98,8 @@ export interface HostedImportClient {
     offset: number,
     version: string,
     bytes?: Uint8Array,
-  ): Promise<string | null>
-  verifyTranscripts(grant: string): Promise<TranscriptProof>
+  ): Promise<TranscriptFileAnswer>
+  verifyTranscripts(grant: string, receipts: string): Promise<TranscriptProof>
   begin(
     grant: string,
     body: { manifest: string; figures: { members: number; machines: number } },
@@ -153,7 +154,7 @@ export function hostedImportClient(
       // own 503 is the plan lookup refusal from begin.
       const limitsUnavailable = refused.success && refused.data.error === 'limits-unavailable'
       // The import routes' own 500 `internal` is a step that failed there and asks to be tried
-      // again (its database restarting, say): every one of these four steps replays.
+      // again (its database restarting, say): every one of these steps replays.
       const stepFailedThere =
         response.status === 500 && refused.success && refused.data.error === 'internal'
       if (
@@ -220,7 +221,7 @@ export function hostedImportClient(
       )
     },
     prepareTranscripts: (grant, entries) =>
-      call('transcripts', '/transcripts', grant, TranscriptPlanAnswer, {
+      call('transcripts', '/transcript-inventory', grant, TranscriptPlanAnswer, {
         method: 'POST',
         ...json(entries),
         timeoutMs: PART_TIMEOUT_MS,
@@ -238,11 +239,12 @@ export function hostedImportClient(
           timeoutMs: PART_TIMEOUT_MS,
         },
       )
-      return answer.sha256
+      return answer
     },
-    verifyTranscripts: (grant) =>
+    verifyTranscripts: (grant, receipts) =>
       call('transcripts', '/transcripts/verify', grant, TranscriptProof, {
         method: 'POST',
+        ...json({ receipts }),
         timeoutMs: PART_TIMEOUT_MS,
       }),
     begin: (grant, body) =>

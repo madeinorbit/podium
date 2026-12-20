@@ -4,7 +4,7 @@
  * The hosted side (apps/server/src/modules/workspace-import, POD-9040) owns the contract; this
  * file is the source server's reading of it, so its client parses every answer with a schema:
  *
- *   POST /import/v1/transcripts   the ordered transcript inventory, while the grant waits
+ *   POST /import/v1/transcript-inventory   the ordered transcript inventory, while the grant waits
  *   GET/PUT /import/v1/transcripts/:offset   check or send one lake object
  *   POST /import/v1/transcripts/verify   verify the complete inventory before freezing
  *   POST /import/v1/begin         { manifest, figures: { members, machines } }
@@ -79,8 +79,6 @@ export const WorkspaceImportStatusAnswer = z
      * hosted build's package schema level, the largest package it takes and the oldest daemon
      * wire version it admits. Absent: the preflight cannot check them before the fence.
      */
-    /** Remaining lifetime of a waiting grant, as measured on the hosted clock. */
-    grantRemainingMs: z.number().nonnegative().optional(),
     schemaLevel: z.string().optional(),
     maxPackageBytes: z.number().int().positive().optional(),
     minDaemonWireVersion: z.number().int().positive().optional(),
@@ -116,4 +114,10 @@ export const TranscriptPlanAnswer = z.object({
   sha256: TranscriptProof.shape.sha256,
   held: WorkspaceImportRanges,
 })
-export const TranscriptFileAnswer = z.object({ sha256: TranscriptProof.shape.sha256.nullable() })
+export const TranscriptFileAnswer = z
+  .object({
+    sha256: TranscriptProof.shape.sha256,
+    receipt: TranscriptProof.shape.sha256,
+  })
+  .nullable()
+export type TranscriptFileAnswer = z.infer<typeof TranscriptFileAnswer>

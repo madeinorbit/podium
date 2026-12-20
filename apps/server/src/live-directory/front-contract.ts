@@ -37,7 +37,7 @@ const BODY_LIMIT_PREFIXES = [
   '/bootstrap',
   '/import/v1/parts/',
   '/import/v1/transcripts/',
-  '/import/v1/transcripts',
+  '/import/v1/transcript-inventory',
   '/import/v1/begin',
   '/machine-upload/',
   '/trpc/sessions.uploadImage',

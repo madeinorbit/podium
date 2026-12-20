@@ -317,6 +317,7 @@ class S3BlobStore implements BlobStore {
         yield {
           key: blobKey(name.slice(this.prefix.length)),
           size: entry.Size ?? 0,
+          ...(entry.ETag ? { etag: entry.ETag } : {}),
           modifiedAt: entry.LastModified?.getTime() ?? Date.now(),
         }
         remaining--

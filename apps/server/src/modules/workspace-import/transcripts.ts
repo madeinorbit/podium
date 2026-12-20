@@ -9,6 +9,7 @@
  */
 import {
   BlobConditionFailed,
+  type BlobKey,
   type BlobStore,
   blobKey,
   isBlobKey,
@@ -32,7 +33,7 @@ const entrySchema = z.tuple([
 
 export function transcriptPlan(input: unknown): TranscriptEntry[] {
   const result = z.array(entrySchema).safeParse(input)
-  if (!result.success || result.data.some(([key], i, all) => i > 0 && key <= all[i - 1]![0])) {
+  if (!result.success || result.data.some(([key], i, all) => key <= (all[i - 1]?.[0] ?? ''))) {
     throw new ImportRefusal(
       400,
       'invalid-request',
@@ -42,10 +43,17 @@ export function transcriptPlan(input: unknown): TranscriptEntry[] {
   return result.data
 }
 
+// Only handed out for a read-back. Verify checks the same key, hash and storage version
+// against the final listing, so a stale receipt cannot cover a same-length replacement.
+function receipt(key: string, digest: string, etag: string) {
+  return sha256Hex(JSON.stringify([key, digest, etag]))
+}
+
 type Control = {
   phase: 'preparing' | 'copying' | 'verified' | 'bound'
   proof: TranscriptProof
   at: number
+  version?: string
 }
 const changed = () =>
   new ImportRefusal(409, 'transcript-plan', 'The transcript inventory changed. Resume the copy.')
@@ -66,11 +74,16 @@ export class TranscriptStage {
     return { ...control, etag: got.etag }
   }
 
-  private async mark(phase: Control['phase'], proof: TranscriptProof, previous?: string) {
+  private async mark(
+    phase: Control['phase'],
+    proof: TranscriptProof,
+    previous?: string,
+    version?: string,
+  ) {
     try {
       return await this.store.put(
         stateKey,
-        Buffer.from(JSON.stringify({ phase, proof, at: Date.now() })),
+        Buffer.from(JSON.stringify({ phase, proof, at: Date.now(), version })),
         previous === undefined ? { ifAbsent: true } : { ifMatch: previous },
       )
     } catch (error) {
@@ -83,16 +96,17 @@ export class TranscriptStage {
     const current = await this.state()
     // A crashed preparer may be replaced. A live one checks its ownership before each
     // batch of deletions. A bound inventory can never be replaced.
-    if (
-      current?.phase === 'bound' ||
-      (current?.phase === 'preparing' && Date.now() - current.at < 300_000)
-    )
-      throw changed()
+    if (current?.phase === 'bound') throw changed()
+    if (current?.phase === 'preparing' && Date.now() - current.at < 300_000) {
+      throw new ImportRefusal(429, 'rate-limited', 'The transcript inventory is being prepared.', {
+        retryAfterSeconds: 5,
+      })
+    }
     const { proof } = transcriptInventory(entries)
     const owner = await this.mark('preparing', proof, current?.etag)
     const wanted = new Map(entries.map(([key], i) => [key, i]))
     const held: number[] = []
-    const stale = []
+    const stale: BlobKey[] = []
     for await (const file of this.store.list(root)) {
       const i = wanted.get(file.key)
       if (i === undefined || entries[i]?.[1] !== file.size) stale.push(file.key)
@@ -105,9 +119,11 @@ export class TranscriptStage {
       await Promise.all(stale.slice(i, i + 16).map((key) => this.store.delete(key)))
     }
     const body = '\n' + entries.map((entry) => JSON.stringify(entry) + '\n').join('')
+    if ((await this.store.head(stateKey))?.etag !== owner.etag) throw changed()
     const index = await this.store.put(indexKey, Buffer.from(body))
-    await this.mark('copying', proof, owner.etag)
-    return { sha256: proof.sha256, version: sha256Hex(index.etag), held: rangesOf(held) }
+    const version = sha256Hex(index.etag)
+    await this.mark('copying', proof, owner.etag, version)
+    return { sha256: proof.sha256, version, held: rangesOf(held) }
   }
 
   /** No arbitrary path in a request. One ranged read, independent of inventory size. */
@@ -129,11 +145,8 @@ export class TranscriptStage {
       }
       const head = await this.store.head(key)
       // A late request from an older inventory may not replace a newer file.
-      if (
-        (await this.state())?.phase !== 'copying' ||
-        (await this.store.head(indexKey))?.etag !== index.etag
-      )
-        throw changed()
+      const control = await this.state()
+      if (control?.phase !== 'copying' || control.version !== version) throw changed()
       try {
         await this.store.put(key, bytes, head ? { ifMatch: head.etag } : { ifAbsent: true })
       } catch (error) {
@@ -144,25 +157,30 @@ export class TranscriptStage {
     const got = await this.store.get(key)
     const digest = got && sha256Hex(new Uint8Array(await new Response(got.body).arrayBuffer()))
     if (bytes && hash !== digest) throw incomplete()
-    return { sha256: digest ?? null }
+    return got && digest ? { sha256: digest, receipt: receipt(key, digest, got.etag) } : null
   }
 
-  async verify() {
+  async verify(receipts: string) {
     const state = await this.state()
     if (!state || (state.phase !== 'copying' && state.phase !== 'verified')) throw changed()
     const index = await this.store.get(indexKey)
     if (!index) throw incomplete()
     const lines = (await new Response(index.body).text()).split('\n')
     const held: TranscriptEntry[] = []
+    const versions: string[] = []
     for await (const file of this.store.list(root)) {
       const line = lines[held.length + 1]
       if (!line) throw incomplete()
       const [key, bytes, digest] = entrySchema.parse(JSON.parse(line))
       if (key !== file.key || bytes !== file.size) throw incomplete()
+      const etag = file.etag ?? (await this.store.head(file.key))?.etag
+      if (!etag) throw incomplete()
+      versions.push(receipt(key, digest, etag))
       held.push([file.key, file.size, digest])
     }
     const { proof } = transcriptInventory(held)
-    if (!sameTranscripts(state.proof, proof)) throw incomplete()
+    if (!sameTranscripts(state.proof, proof) || sha256Hex(versions.join('')) !== receipts)
+      throw incomplete()
     if (state.phase !== 'verified') await this.mark('verified', proof, state.etag)
     return proof
   }

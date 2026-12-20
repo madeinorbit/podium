@@ -267,6 +267,9 @@ describe('s3 adapter', () => {
       const second = await store.put(blobKey('e/x'), bytes('same'))
       expect(second.etag).toBe(first.etag)
       expect((await store.head(blobKey('e/x')))?.etag).toBe(first.etag)
+      const listed = []
+      for await (const entry of store.list(blobKey('e'))) listed.push(entry.etag)
+      expect(listed).toEqual([first.etag])
     }))
 
   it('refuses conditional puts without sending them when the bucket has no conditional writes', () =>

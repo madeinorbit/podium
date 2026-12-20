@@ -152,7 +152,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
 
   /** The hosted facts a move needs before the fence, or the plain reason it cannot go. */
   const checkStatus = async (status: HostedStatus): Promise<void> => {
-    if (status.state !== 'waiting' && status.state !== 'receiving') {
+    if (status.state !== 'waiting') {
       throw fail(
         TRANSFER_FAILURE_CODES.GRANT_REFUSED,
         `the import grant is ${status.state} at Podium Cloud; ask the owner for a new grant`,
@@ -438,7 +438,12 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
     async validate(run) {
       await run.reauthorize('validate')
       // A revoked or expired grant must fail while this workspace still serves.
-      await statusOrRefusal()
+      const status = await statusOrRefusal()
+      if (status.state !== 'waiting')
+        throw fail(
+          TRANSFER_FAILURE_CODES.GRANT_REFUSED,
+          'The import grant is no longer waiting for this workspace.',
+        )
     },
 
     endpoint: (record) => {
@@ -462,7 +467,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           'package',
         )
         // Journal the spool before the first part, including a partial export on failure.
-        run.update({ packageDir: dir })
+        run.update({ packageDir: dir, bytesCopied: 0, totalBytes: 0, partsSent: 0 })
         // THE MACHINES' UPDATE PIN MOVES WITH THE WORKSPACE (POD-9045): fenced, the source signs
         // one rotation from its key to the key Podium Cloud stated. The package carries it, the
         // target checks it names its current key before the switch and serves it in the hello.
