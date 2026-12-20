@@ -152,7 +152,29 @@ export async function liveConnectionProof() {
                     wireVersion: CLIENT_WIRE_VERSION,
                     wireSchemaDigest: wireSchemaDigest(),
                   },
-                  { type: 'syncComplete', transferId: 'fixture', seq, records: 0, rows: 0 },
+                  ...(delta
+                    ? []
+                    : [
+                        {
+                          type: 'feedBootstrap',
+                          feedId: 'fixture-feed',
+                          epoch: 'fixture-epoch',
+                          fromSeq: 0,
+                          seq,
+                          minAvailableSeq: 0,
+                          changes: [],
+                          last: true,
+                          totalRows: 0,
+                          countsByEntity: {},
+                        },
+                      ]),
+                  {
+                    type: 'syncComplete',
+                    transferId: 'fixture',
+                    seq,
+                    records: delta ? 0 : 1,
+                    rows: 0,
+                  },
                 ]
                   .map((row) => JSON.stringify(row) + '\n')
                   .join(''),
