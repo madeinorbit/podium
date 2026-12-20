@@ -317,7 +317,7 @@ async function screens(mobile: boolean): Promise<void> {
     }
     // A session with a task is opened the way an owner does: the work list filtered by the task's
     // title, the task clicked, its session's tab picked when the task has several. A session link
-    // (?pane=) loses to the stored layout's focus a few seconds after the load (POD-9174, r2),
+    // (?pane=) lost to the stored layout's focus a few seconds after the load (POD-9174, r2),
     // so the link is only the fallback for a session without a task (the rig's own runs).
     const shownPane = () => new URL(page.url()).searchParams.get('pane')
     const openByClick = async (id: string, task: string, title: string) => {
@@ -341,6 +341,31 @@ async function screens(mobile: boolean): Promise<void> {
       title?: string,
     ) => {
       const query = `wt=${encodeURIComponent(folder)}&pane=${encodeURIComponent(id)}`
+      // A phone opens a session in the phone app: a session link sends it to
+      // /mobile/session/<id> (hosted from POD-9175 on), whose conversation is timed.
+      if (mobile) {
+        const landed = () =>
+          new URL(page.url()).pathname === `/mobile/session/${encodeURIComponent(id)}`
+        const pane = await timed(
+          page,
+          `${tag}-${name}`,
+          () => page.goto(`${APP}/w/${SLUG}/workspace?pane=${encodeURIComponent(id)}`),
+          async () => landed() && (await shows(page, '[data-testid="conversation-viewport"]')),
+        )
+        const chat = await timed(
+          page,
+          `${tag}-${name}-chat`,
+          async () => {},
+          async () =>
+            landed() && (await textOf(page, '[data-testid="conversation-viewport"]')).length > 200,
+        )
+        return {
+          opened: 'phone app',
+          paneMs: pane.firstContentMs,
+          chatMs: chat.firstContentMs,
+          screenshots: [pane.screenshot, chat.screenshot],
+        }
+      }
       const opened = task !== undefined && title !== undefined ? 'click' : 'link'
       const pane = await timed(
         page,
