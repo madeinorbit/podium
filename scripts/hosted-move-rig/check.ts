@@ -392,9 +392,11 @@ async function screens(mobile: boolean): Promise<void> {
             : page.goto(`${APP}/w/${SLUG}/workspace?${query}`),
         async () =>
           shownPane() === id &&
-          ((await shows(page, '.xterm')) || (await shows(page, '[data-testid="chat-surface"]'))),
+          ((await shows(page, '.xterm:visible')) ||
+            (await shows(page, '[data-testid="chat-surface"]:visible'))),
       )
-      const chatTab = page.getByTestId('mode-chat')
+      // Earlier panes stay in the page, hidden (r3): only the shown pane's switch and chat count.
+      const chatTab = page.locator('[data-testid="mode-chat"]:visible').first()
       let switchedToChat = false
       const chat = await timed(
         page,
@@ -402,7 +404,7 @@ async function screens(mobile: boolean): Promise<void> {
         async () => {},
         async () => {
           // A session run as a CLI opens on its terminal; the owner switches the panel to Chat.
-          // Clicked until it holds: a click before the panel settles does not stick (r3).
+          // Clicked until it holds.
           if (
             (await chatTab.isVisible().catch(() => false)) &&
             (await chatTab.getAttribute('aria-selected').catch(() => null)) !== 'true'
@@ -411,7 +413,8 @@ async function screens(mobile: boolean): Promise<void> {
             switchedToChat = true
           }
           return (
-            shownPane() === id && (await textOf(page, '[data-testid="chat-surface"]')).length > 200
+            shownPane() === id &&
+            (await textOf(page, '[data-testid="chat-surface"]:visible')).length > 200
           )
         },
       )
