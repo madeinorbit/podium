@@ -41,6 +41,7 @@
  */
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
+import { signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { prepareLedgerBoot } from '@podium/sync'
 import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
@@ -223,6 +224,11 @@ async function composeLiveIn(
       ? {
           updatePubkey: () => updateSigningKey.publicKey,
           updateKeyRotations: () => updateSigningKey.rotations,
+          // A move signs its machines over to the target's key; the private half stays here.
+          updateKeyHandover: {
+            publicKey: updateSigningKey.publicKey,
+            signTo: (to: string) => signUpdateKeyRotation(updateSigningKey, to),
+          },
         }
       : {}),
     // Under `updateScope: 'fleet-only'` this server's binary belongs to the

@@ -234,6 +234,7 @@ import type { MemoryPrompt } from '../modules/person-memory/prompt'
 import type { PersonMemoryService } from '../modules/person-memory/service'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
 import { QuotaReports } from '../modules/quota-history/reports'
+import type { UpdateKeyHandover } from '../modules/server-transfer/hosted-target'
 import { serverMoveLegs as createServerMoveLegs } from '../modules/server-transfer/legs'
 import {
   PortableStateFence,
@@ -421,6 +422,12 @@ interface SessionRegistryOptions {
   }
   /** Signed transition path to the current update key. */
   updateKeyRotations?: () => readonly UpdateKeyRotation[]
+  /**
+   * This server's update key for a server move (POD-9045): its public half and a signer of one
+   * rotation to the target's key. Only the installation's own workspace on a server with its
+   * own signing key has one.
+   */
+  updateKeyHandover?: UpdateKeyHandover
   /**
    * Is this server's own binary the deployment's to replace rather than the
    * updater's? (PDM-26, `updateScope: 'fleet-only'`.) Stated by the composition
@@ -3174,6 +3181,7 @@ export class SessionRegistry {
       transferOwner: options.serverTransferOwner,
       updates: updatesService,
       operations: operationsModule,
+      updateKey: options.updateKeyHandover,
     })
     updateReconciliation.install({ reconciler: installation?.updatesReconciler })
     /**

@@ -26,9 +26,14 @@
 
 import { join } from 'node:path'
 import type { BlobStore } from '@podium/blob-store'
-import { WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
+import { type UpdateKeyRotation, WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
-import { MAX_PART_BYTES, type PackageManifest, type PartEntry } from '../workspace-package/format'
+import {
+  MAX_PART_BYTES,
+  type ManifestUpdateKey,
+  type PackageManifest,
+  type PartEntry,
+} from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import { checkSourceSpace, estimateWorkspaceBytes } from './estimate'
@@ -61,6 +66,15 @@ const BEGUN_STEPS: ReadonlySet<ServerMoveStep> = new Set([
   'retire',
 ])
 
+/**
+ * The source's update key, to hand its machines over to the target's (POD-9045): the public key
+ * they pin and a signer of one rotation from it. The private key stays behind the signer.
+ */
+export interface UpdateKeyHandover {
+  readonly publicKey: string
+  signTo(to: string): UpdateKeyRotation
+}
+
 /** What the hosted target needs from the source server. */
 export interface HostedTargetDeps {
   stateRoot: string
@@ -75,8 +89,13 @@ export interface HostedTargetDeps {
   sourceAvailableBytes?: () => Promise<number>
   /** The workspace's active members and unrevoked machines: the plan's figures. */
   figures(): Promise<{ members: number; machines: number }>
-  /** Export the fenced workspace into `writer` (`exportWorkspace`). */
-  exportPackage(writer: PackageWriter): Promise<{ manifest: PackageManifest; digest: string }>
+  /** Export the fenced workspace into `writer` (`exportWorkspace`), with the move's update key. */
+  exportPackage(
+    writer: PackageWriter,
+    updateKey: ManifestUpdateKey | undefined,
+  ): Promise<{ manifest: PackageManifest; digest: string }>
+  /** This server's update key; absent when it has none (its machines pin nothing of it). */
+  updateKey?: UpdateKeyHandover
   /** The workspace vault's data key, or null when it has none. The caller wipes it. */
   vaultDataKey(): Buffer | null
   sleep?: (ms: number) => Promise<void>
@@ -379,6 +398,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         ...(status.minDaemonWireVersion !== undefined
           ? { minDaemonWireVersion: status.minDaemonWireVersion }
           : {}),
+        ...(status.updatePubkey !== undefined ? { updatePubkey: status.updatePubkey } : {}),
       })
     },
 
@@ -407,7 +427,16 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         )
         // Journal the spool before the first part, including a partial export on failure.
         run.update({ packageDir: dir })
-        const exported = await deps.exportPackage(new SourcePackage(dir, deps.files))
+        // THE MACHINES' UPDATE PIN MOVES WITH THE WORKSPACE (POD-9045): fenced, the source signs
+        // one rotation from its key to the key Podium Cloud stated. The package carries it, the
+        // target checks it names its current key before the switch and serves it in the hello.
+        const target = hostedOf(run.record()).updatePubkey
+        const own = deps.updateKey
+        const updateKey: ManifestUpdateKey | undefined = own && {
+          publicKey: own.publicKey,
+          rotation: target === undefined || target === own.publicKey ? null : own.signTo(target),
+        }
+        const exported = await deps.exportPackage(new SourcePackage(dir, deps.files), updateKey)
         const bytes = exported.manifest.parts.reduce((sum, part) => sum + part.bytes, 0)
         const rows = exported.manifest.tables.reduce((sum, table) => sum + table.rows, 0)
         const max = hostedOf(run.record()).maxPackageBytes

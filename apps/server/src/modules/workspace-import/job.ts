@@ -49,6 +49,7 @@ import {
 import { WORKSPACE_IMPORT } from './refs'
 import { ImportRefusal, openSealedVaultKey, VaultKeyBody } from './service'
 import { ImportSpool } from './spool'
+import { moveUpdateKeyRefusal } from './update-key'
 
 const log = createLogger('server:workspace-import')
 
@@ -198,6 +199,13 @@ export async function runWorkspaceImport(
           'another-package',
           'The manifest does not match the package bound to this grant.',
         )
+      }
+      // The rotation's signature once more, where the workspace is about to be written: the
+      // current key was checked by begin and finish, a later rotation of it is served after it.
+      const rotation = manifest.updateKey?.rotation
+      if (rotation) {
+        const refusal = moveUpdateKeyRefusal(manifest, rotation.to)
+        if (refusal !== null) throw new ImportRefusal(409, refusal.code, refusal.message)
       }
       if (manifest.vaultCheck !== null) {
         const sealed = await spool.readSealedVaultKey()

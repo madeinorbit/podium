@@ -61,6 +61,8 @@ export interface HostedTargetRecord {
   schemaLevel?: string
   maxPackageBytes?: number
   minDaemonWireVersion?: number
+  /** The key Podium Cloud's machines pin for updates: the source signs its rotation to it. */
+  updatePubkey?: string
   /** From `begin` under the fence: the hosted workspace and the key the vault key is sealed to. */
   workspaceId?: string
   slug?: string

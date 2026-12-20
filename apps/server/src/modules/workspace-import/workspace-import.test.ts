@@ -22,7 +22,9 @@ import { randomBytes } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { MIN_DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { MIN_DAEMON_WIRE_VERSION, UpdateKeyRotation } from '@podium/protocol'
+import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
+import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
@@ -31,7 +33,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { SessionStore } from '../../store'
 import { hostedTransactionBudget, PgWriteTimeoutError } from '../../store/executor/pg-driver'
 import { INSTALL_JOB_SCOPE } from '../../store/jobs'
-import { WorkspacePackageStatements } from '../../store/workspace-package'
+import { MOVE_ROTATION_KEY, WorkspacePackageStatements } from '../../store/workspace-package'
 import { runJobNow } from '../../test-support/jobs'
 import {
   clonePgTestDatabase,
@@ -46,16 +48,21 @@ import { jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import { loadServerJobKinds } from '../jobs/server-kinds'
 import { exportWorkspace } from '../workspace-package/exporter'
-import { buildSchemaLevel, type PackageManifest } from '../workspace-package/format'
+import {
+  buildSchemaLevel,
+  type ManifestUpdateKey,
+  type PackageManifest,
+} from '../workspace-package/format'
 import { importPackage } from '../workspace-package/importer'
 import { MemoryPackage } from '../workspace-package/package-io'
-import { exportedTables } from '../workspace-package/tables'
+import { exportedTables, leftOut } from '../workspace-package/tables'
 import { MemoryImportGrants } from './grants'
 import { bindWorkspaceImport, HOSTED_RESETS } from './job'
 import { WORKSPACE_IMPORT } from './refs'
 import { registerWorkspaceImportRoutes } from './routes'
 import { grantHash, WorkspaceImportService } from './service'
 import { ImportSpool, PART_RECORD_BYTES } from './spool'
+import { moveUpdateKeyRefusal, rotationsWithMove } from './update-key'
 
 const engine = testStoreEngine()
 if (engine === 'pg') useRealMigrationChain()
@@ -99,7 +106,7 @@ const FILES: Readonly<Record<string, Uint8Array>> = {
 const at = '2026-12-01T10:00:00.000Z'
 
 /** The source: five members (two invitable, one without e-mail, one removed, one disabled). */
-async function sourceWorkspace(): Promise<{
+async function sourceWorkspace(options: { updateKey?: ManifestUpdateKey } = {}): Promise<{
   pkg: MemoryPackage
   manifest: PackageManifest
   manifestText: string
@@ -151,6 +158,7 @@ async function sourceWorkspace(): Promise<{
     vault: workspace.vault,
     writer: pkg,
     partBytes: PART,
+    ...(options.updateKey === undefined ? {} : { updateKey: options.updateKey }),
   })
   return {
     pkg,
@@ -171,6 +179,7 @@ async function hostedSide(
     now?: () => number
     limits?: object | null
     hostedWrites?: boolean
+    updatePubkey?: () => string | undefined
   } = {},
 ) {
   const target = await openStore(engine, NATIVE, options.hostedWrites)
@@ -209,6 +218,7 @@ async function hostedSide(
       maxPackageBytes: 64 * 1024 * 1024,
       partsPerSecond: options.partsPerSecond,
       now: options.now,
+      ...(options.updatePubkey === undefined ? {} : { updatePubkey: options.updatePubkey }),
     }),
   )
   const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
@@ -388,6 +398,119 @@ describe('the hosted import', () => {
     const leaked = [TOKEN, source.dataKey.toString('base64'), source.dataKey.toString('hex')]
     for (const job of jobs)
       for (const secret of leaked) expect(job.payload_json).not.toContain(secret)
+  })
+
+  it("carries the machines' update pin: a source-signed rotation to the current key opens, others are refused (POD-9045)", async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const hostedKey = mintUpdateSigningKey()
+    const earlierHosted = mintUpdateSigningKey()
+    const foreign = mintUpdateSigningKey()
+    const move = signUpdateKeyRotation(sourceKey, hostedKey.publicKey)
+    const source = await sourceWorkspace({
+      updateKey: { publicKey: sourceKey.publicKey, rotation: move },
+    })
+    expect(source.manifest.updateKey).toEqual({ publicKey: sourceKey.publicKey, rotation: move })
+    let current = hostedKey.publicKey
+    const hosted = await hostedSide({ updatePubkey: () => current })
+    expect((await hosted.call('GET', 'status')).body.updatePubkey).toBe(hostedKey.publicKey)
+
+    // Before anything is bound: a missing, a foreign and a stale rotation are refused.
+    const withKey = (updateKey: ManifestUpdateKey) =>
+      JSON.stringify({ ...(JSON.parse(source.manifestText) as object), updateKey })
+    const forged = signUpdateKeyRotation(foreign, hostedKey.publicKey)
+    for (const [updateKey, code] of [
+      [{ publicKey: sourceKey.publicKey, rotation: null }, 'update-key-rotation-missing'],
+      [
+        { publicKey: sourceKey.publicKey, rotation: { ...forged, from: sourceKey.publicKey } },
+        'update-key-rotation-invalid',
+      ],
+      [{ publicKey: sourceKey.publicKey, rotation: forged }, 'update-key-rotation-invalid'],
+      [
+        {
+          publicKey: sourceKey.publicKey,
+          rotation: signUpdateKeyRotation(sourceKey, earlierHosted.publicKey),
+        },
+        'update-key-changed',
+      ],
+    ] as const) {
+      const refused = await hosted.call('POST', 'begin', { manifest: withKey(updateKey), figures })
+      expect([code, refused.status, refused.body.error]).toEqual([code, 409, code])
+    }
+    expect(await objectsOf(hosted.files, TARGET)).toEqual([])
+
+    await send(source, hosted)
+    // The hosted key changes after begin: finish refuses, so the source goes back to serving.
+    current = earlierHosted.publicKey
+    const stale = await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+    expect([stale.status, stale.body.error]).toEqual([409, 'update-key-changed'])
+    current = hostedKey.publicKey
+    expect((await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })).status).toBe(202)
+    await hosted.runImport()
+    expect(hosted.grants.grants.get('grant-1')?.state).toBe('finished')
+
+    // Stored for the workspace, and only for it; a later export leaves it out.
+    const run = storeSql(hosted.target, engine)
+    const stored = await run.all<{ workspace_id: string; value: string }>(
+      sql`SELECT workspace_id, value FROM workspace_meta WHERE key = ${MOVE_ROTATION_KEY}`,
+    )
+    expect(stored).toEqual([{ workspace_id: TARGET, value: JSON.stringify(move) }])
+    expect(leftOut('workspace_meta', { key: MOVE_ROTATION_KEY })).toBe(true)
+
+    // A machine that still pins the source's key follows to the hosted key, and through later
+    // rotations of it while it was offline; a machine paired here keeps its walk.
+    const moved = UpdateKeyRotation.parse(JSON.parse(stored[0]?.value ?? ''))
+    expect(
+      acceptsUpdateKeyRotation(
+        sourceKey.publicKey,
+        hostedKey.publicKey,
+        rotationsWithMove([], moved),
+      ),
+    ).toBe(true)
+    const next = mintUpdateSigningKey()
+    const last = mintUpdateSigningKey()
+    const chain = [
+      signUpdateKeyRotation(earlierHosted, hostedKey.publicKey),
+      signUpdateKeyRotation(hostedKey, next.publicKey),
+      signUpdateKeyRotation(next, last.publicKey),
+    ]
+    for (const pin of [sourceKey, earlierHosted, hostedKey, next]) {
+      expect(
+        acceptsUpdateKeyRotation(pin.publicKey, last.publicKey, rotationsWithMove(chain, moved)),
+      ).toBe(true)
+    }
+    expect(
+      acceptsUpdateKeyRotation(foreign.publicKey, last.publicKey, rotationsWithMove(chain, moved)),
+    ).toBe(false)
+    // Without the move's rotation the source's pin has no way.
+    expect(acceptsUpdateKeyRotation(sourceKey.publicKey, last.publicKey, chain)).toBe(false)
+  })
+
+  it('refuses no package for its update key where neither side has one, or both have the same', () => {
+    const key = mintUpdateSigningKey()
+    expect(moveUpdateKeyRefusal({}, key.publicKey)).toBeNull()
+    expect(moveUpdateKeyRefusal({}, undefined)).toBeNull()
+    expect(
+      moveUpdateKeyRefusal({ updateKey: { publicKey: key.publicKey, rotation: null } }, undefined),
+    ).toBeNull()
+    expect(
+      moveUpdateKeyRefusal(
+        { updateKey: { publicKey: key.publicKey, rotation: null } },
+        key.publicKey,
+      ),
+    ).toBeNull()
+    // A rotation where the deployment now publishes no key: its key changed after the check.
+    const other = mintUpdateSigningKey()
+    expect(
+      moveUpdateKeyRefusal(
+        {
+          updateKey: {
+            publicKey: key.publicKey,
+            rotation: signUpdateKeyRotation(key, other.publicKey),
+          },
+        },
+        undefined,
+      )?.code,
+    ).toBe('update-key-changed')
   })
 
   it('refuses a wrong, expired and revoked grant on every route', async () => {

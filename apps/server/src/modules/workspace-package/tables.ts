@@ -20,7 +20,7 @@ import {
   type TableName,
   type WorkspaceTableName,
 } from '../../store/workspace-manifest'
-import { IMPORT_STATE_KEY } from '../../store/workspace-package'
+import { IMPORT_STATE_KEY, MOVE_ROTATION_KEY } from '../../store/workspace-package'
 import { purgeList } from '../../store/workspace-purge'
 
 /** Why a table of the workspace is, or is not, in the package. */
@@ -307,13 +307,16 @@ export const PLAINTEXT_CHECKS: Readonly<
 }
 
 /**
- * Rows of an exported table the package leaves out: the importer's own progress row, and the
- * cursor of the copy into `chat_items` (POD-9054), whose event ids are the source's.
+ * Rows of an exported table the package leaves out: the importer's own progress row, the
+ * cursor of the copy into `chat_items` (POD-9054), whose event ids are the source's, and the
+ * update key rotation of an earlier move in (POD-9045), which names this server's key.
  */
 export function leftOut(table: string, row: Readonly<Record<string, unknown>>): boolean {
   return (
     table === 'workspace_meta' &&
-    (row.key === IMPORT_STATE_KEY || row.key === CHAT_COPY_PROGRESS_KEY)
+    (row.key === IMPORT_STATE_KEY ||
+      row.key === CHAT_COPY_PROGRESS_KEY ||
+      row.key === MOVE_ROTATION_KEY)
   )
 }
 

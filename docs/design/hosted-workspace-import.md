@@ -45,7 +45,7 @@ grant is the bearer token.
 | --- | --- | --- |
 | `POST /import/v1/begin` | `{ manifest, figures }` | the parts held, the handover public key |
 | `PUT /import/v1/parts/:index` | the part's bytes | `{ index, held }` |
-| `GET /import/v1/status` | | the state, the parts held, the progress; in every state, a waiting grant included, what this server takes: `schemaLevel`, `maxPackageBytes` and `minDaemonWireVersion`, so a source refuses before it fences its workspace. It spends nothing |
+| `GET /import/v1/status` | | the state, the parts held, the progress; in every state, a waiting grant included, what this server takes: `schemaLevel`, `maxPackageBytes`, `minDaemonWireVersion` and `updatePubkey` (the update key its machines pin, when it publishes one), so a source refuses before it fences its workspace. It spends nothing |
 | `POST /import/v1/vault-key` | `{ ephemeralPublicKey, nonce, ciphertext }` | `{ state }` |
 | `POST /import/v1/finish` | `{ moverMemberId }` | 202 `{ state: 'importing' }` |
 | `POST /import/v1/abort` | | 202 `{ state: 'aborting' }` |
@@ -63,7 +63,10 @@ with a plain reason, for example:
   version, then start the move again."
 - "The workspace has 6 members; the plan allows 3. Upgrade the plan, then start the move again."
 
-A begin with another manifest than the one already bound is refused.
+A begin with another manifest than the one already bound is refused. Begin and finish also
+refuse a package whose update key rotation is missing, not signed by the key it names, or leads
+to another key than this deployment's current one (see [The hosted
+defaults](#the-hosted-defaults)).
 
 **Part** checks the length and SHA-256 with one 40-byte ranged read of the index written at
 begin. One conditional put stores the verified part. A repeated put of the same part succeeds
@@ -151,7 +154,48 @@ The rows are written with `HOSTED_RESETS`:
 
 Every machine keeps its id and its ed25519 credential. Its daemon connects with only its server
 address and workspace changed. The hosted hello applies the hosted daemon update rules from the
-first frame. The source's daemon signing key is not part of the package and is not used.
+first frame.
+
+### How the machines' update pin moves
+
+A machine pins its server's update public key when it pairs. It refuses a server that offers
+another key unless a chain of signed rotations leads from its pin to that key
+(`acceptsUpdateKeyRotation`). A self-hosted server signs its own updates, so its machines pin
+its key, and the hosted deployment offers another one. The pin moves with the workspace:
+
+1. The status route states the deployment's update key (`updatePubkey`). The source records it
+   with the move.
+2. Fenced, at export, the source signs one rotation `{ from: its key, to: the hosted key }` with
+   its update private key. The package carries the source's public key and the rotation in
+   `manifest.updateKey`. That is a signature, not a secret. The private key stays in the source's
+   process and is in no package, command row, journal or log.
+3. Begin and finish refuse a missing rotation, one not signed by the key the package names, and
+   one that leads to another key than the deployment's current one. The source then goes back
+   to serving, and the owner starts the move again. The job checks the signature once more
+   before it writes the workspace.
+4. The import stores the rotation for that workspace, in the transaction that opens it
+   (`workspace_meta`, key `server_move.update_key_rotation.v1`). A later export leaves it out.
+5. Every hello of the workspace's machines serves the deployment's chain, the move's rotation,
+   then the deployment's chain again from the key the move led to. A machine that was online
+   takes the hosted key on its first hosted hello. A machine that was offline during the move,
+   and even through later rotations of the hosted key, does the same when it connects. A
+   machine pinned to any other key stays blocked; nothing drops a pin.
+
+The hosted chain must be whole for that last point. The publisher
+(`scripts/prepare-hosted-daemon.ts`) writes the chain beside the build as `rotations.json`. A
+build that rotates the key passes the previous build's file in
+`PODIUM_HOSTED_DAEMON_PREVIOUS_ROTATIONS_FILE`, and the publication carries every rotation
+since the first key.
+
+No rotation is needed, and none is stored or served, when the source has no update key (its
+machines pin nothing of it) or the deployment publishes none.
+
+A move between self-hosted servers needs no rotation: the installation section carries the
+update signing key itself (`server_secrets`), so the new server signs with the same key.
+
+A move from Podium Cloud to a self-hosted server is not covered. The hosted key is not bound to
+one workspace, so it never signs a rotation to a customer's key. In that direction each machine
+takes the new key by hand with `podium update-key trust`.
 
 ## Limits
 
@@ -168,6 +212,11 @@ which is seeded when the workspace is provisioned.
 
 - `apps/server/src/modules/workspace-import/workspace-import.test.ts` covers the whole move
   in-process: refusals, the rate limit, a resumed upload, a mover the package does not know, and
-  aborts at three stages.
+  aborts at three stages. It also covers the update key rotation: missing, foreign and stale
+  rotations are refused, the source-signed one is stored, and its chain leads every pin to the
+  current key.
+- `apps/server/src/gateway/peer-handshake.test.ts` serves the stored rotation in a returning
+  machine's hello. `apps/server/src/modules/server-transfer/hosted-move.test.ts` checks that the
+  source signs it while fenced, and that no private key reaches the spool.
 - The multi-process proof on the hosted shape is in podium-cloud:
   `apps/hosted-server/smoke-daemon/workspace-import.proof.test.ts`.

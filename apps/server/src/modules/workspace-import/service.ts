@@ -60,6 +60,7 @@ import {
   type WorkspaceImportGrants,
 } from './grants'
 import { encodePartIndex, ImportSpool, rangesOf } from './spool'
+import { moveUpdateKeyRefusal } from './update-key'
 
 const log = createLogger('server:workspace-import')
 
@@ -155,6 +156,11 @@ export interface WorkspaceImportDeps {
   /** Schedule the import job (`job.ts`) for this grant's workspace, due now. */
   readonly schedule: (workspaceId: WorkspaceId, grantId: string) => Promise<void>
   readonly maxPackageBytes: number
+  /**
+   * The update key this deployment's machines pin now (POD-9045, `update-key.ts`); undefined
+   * when it publishes none. Read on every status and begin, never kept.
+   */
+  readonly updatePubkey?: () => string | undefined
   readonly partsPerSecond?: number
   readonly now?: () => number
 }
@@ -183,6 +189,8 @@ export interface ImportTarget {
   readonly maxPackageBytes: number
   /** The oldest daemon wire version this server admits. */
   readonly minDaemonWireVersion: number
+  /** The update key its machines pin; the source signs its machines over to it (POD-9045). */
+  readonly updatePubkey?: string
 }
 
 export interface StatusAnswer extends ImportTarget {
@@ -303,6 +311,11 @@ export class WorkspaceImportService {
           { bytes: total, limit: this.deps.maxPackageBytes },
         ),
       )
+    }
+    // The machines' update pin: the rotation must lead to this deployment's key now (POD-9045).
+    const updateKey = moveUpdateKeyRefusal(manifest, this.deps.updatePubkey?.())
+    if (updateKey !== null) {
+      return await this.refuse(grant, new ImportRefusal(409, updateKey.code, updateKey.message))
     }
     const workspaceId = grant.workspaceId as WorkspaceId
     await this.checkLimits(grant, workspaceId, manifest, figures)
@@ -508,10 +521,12 @@ export class WorkspaceImportService {
   }
 
   async status(grant: ImportGrant): Promise<StatusAnswer> {
+    const updatePubkey = this.deps.updatePubkey?.()
     const target: ImportTarget = {
       schemaLevel: buildSchemaLevel(),
       maxPackageBytes: this.deps.maxPackageBytes,
       minDaemonWireVersion: MIN_DAEMON_WIRE_VERSION,
+      ...(updatePubkey === undefined ? {} : { updatePubkey }),
     }
     if (grant.packageDigest === null) {
       return { ...target, state: grant.state, held: [], missing: 0, vaultKeyHeld: false }
@@ -626,6 +641,12 @@ export class WorkspaceImportService {
         'incomplete',
         "The workspace's vault key was not handed over yet. Send it, then finish.",
       )
+    }
+    // The hosted key may have changed since begin (a roll with a new key): the rotation must
+    // still name it, or the source goes back to serving and starts again (POD-9045).
+    const updateKey = moveUpdateKeyRefusal(manifest, this.deps.updatePubkey?.())
+    if (updateKey !== null) {
+      return await this.refuse(grant, new ImportRefusal(409, updateKey.code, updateKey.message))
     }
     const moved = await this.deps.grants.requestFinish(grant.grantId, mover)
     if (moved === 'closed') {

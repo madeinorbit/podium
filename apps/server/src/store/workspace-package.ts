@@ -388,6 +388,24 @@ const writeImportState = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * The rotation a moved-in workspace's source signed from its update key to this server's
+ * (POD-9045, `workspace_meta`): the hello serves it to the workspace's machines, which still pin
+ * the source's key. Written once, by the import that opens the workspace; never exported.
+ */
+export const MOVE_ROTATION_KEY = 'server_move.update_key_rotation.v1'
+
+const writeMoveRotation = prepared((db, t) =>
+  db
+    .insert(t.workspaceMeta)
+    .values({ workspaceId: WORKSPACE, key: MOVE_ROTATION_KEY, value: P('value') })
+    .onConflictDoUpdate({
+      target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
+      set: { value: sql`excluded.value` },
+    })
+    .prepare(),
+)
+
 const deleteImportState = prepared((db, t) =>
   db
     .delete(t.workspaceMeta)
@@ -928,6 +946,11 @@ export class WorkspacePackageStatements {
 
   async deleteImportState(): Promise<void> {
     await deleteImportState(this.db).run()
+  }
+
+  /** Record the move's update key rotation ({@link MOVE_ROTATION_KEY}), a JSON rotation. */
+  async writeMoveRotation(value: string): Promise<void> {
+    await writeMoveRotation(this.db).run({ value })
   }
 
   async hasVaultKey(): Promise<boolean> {

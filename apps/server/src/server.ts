@@ -2701,6 +2701,9 @@ async function bootServer(
         limits: async (id) => await resolvePlanLimits(opts.plugins, id),
         schedule: scheduleImport,
         maxPackageBytes: importMaxBytes(process.env),
+        // The key this deployment's machines pin: a moved workspace's source signs its machines
+        // over to it (POD-9045).
+        ...(daemonRelease ? { updatePubkey: () => daemonRelease.publicKey } : {}),
       }),
     )
     started.add('workspace-import.routes')

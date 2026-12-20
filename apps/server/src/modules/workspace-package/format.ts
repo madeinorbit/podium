@@ -23,6 +23,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { UpdateKeyRotation } from '@podium/protocol'
 import { z } from 'zod'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { PG_MIGRATIONS } from '../../migrations/pg/manifest.generated'
@@ -142,6 +143,22 @@ export const InstallationSection = z
   .strict()
 export type InstallationSection = z.infer<typeof InstallationSection>
 
+/**
+ * THE MOVE'S UPDATE KEY RECORD (POD-9045): the source's update public key, which its machines
+ * pin, and the rotation it signed with that key to the target's update key while fenced. A
+ * signature, not a secret: the private key never leaves the source. The target serves the
+ * rotation in the hello of the moved workspace, so a machine reaches the target's key by the
+ * one rule it already has (`acceptsUpdateKeyRotation`). `rotation` is null when the target
+ * publishes no update key.
+ */
+export const ManifestUpdateKey = z
+  .object({
+    publicKey: z.string().min(1),
+    rotation: UpdateKeyRotation.strict().nullable(),
+  })
+  .strict()
+export type ManifestUpdateKey = z.infer<typeof ManifestUpdateKey>
+
 export const PackageManifest = z
   .object({
     format: z.literal(PACKAGE_FORMAT),
@@ -164,6 +181,8 @@ export const PackageManifest = z
     parts: z.array(PartEntry),
     /** Only in a package for a server move to a machine; see {@link InstallationSection}. */
     installation: InstallationSection.optional(),
+    /** Only in a package for a move to another update key; see {@link ManifestUpdateKey}. */
+    updateKey: ManifestUpdateKey.optional(),
   })
   .strict()
 export type PackageManifest = z.infer<typeof PackageManifest>

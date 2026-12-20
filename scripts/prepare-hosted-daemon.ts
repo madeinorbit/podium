@@ -8,7 +8,10 @@ import {
   type HeadlessPlatform,
 } from '../packages/protocol/src/update/platforms'
 import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
-import { updateKeyRotationPayload } from '../packages/runtime/src/update-key-trust'
+import {
+  updateKeyRotationPayload,
+  verifyUpdateKeyRotation,
+} from '../packages/runtime/src/update-key-trust'
 import {
   bundledDaemonMigrations,
   headlessAsset,
@@ -24,6 +27,36 @@ export function hostedDaemonVersion(base: string, commitSeconds: string, sha: st
     )
   // The next patch's development train is newer than the last public stable build.
   return `${core[1]}.${core[2]}.${Number(core[3]) + 1}-dev.${commitSeconds}+${sha.slice(0, 7)}`
+}
+
+interface Rotation {
+  from: string
+  to: string
+  signature: string
+}
+
+/**
+ * THE WHOLE CHAIN, not only the latest step (POD-9045): every rotation since the deployment's
+ * first key, then this build's, each signed by its `from` and leading to the next. A machine
+ * offline through several rotations, or one moved in from a self-hosted server and offline since,
+ * walks it from its pin. `earlier` is the previous build's `rotations.json`; it must end at the
+ * key this build rotates from (or at this build's key when it does not rotate).
+ */
+export function hostedRotationChain(
+  earlier: readonly Rotation[],
+  step: Rotation | undefined,
+  publicKey: string,
+): Rotation[] {
+  const chain = [...earlier, ...(step ? [step] : [])]
+  chain.forEach((rotation, index) => {
+    if (!verifyUpdateKeyRotation(rotation))
+      throw new Error(`hosted update key rotation ${index} is not signed by its own from key`)
+    if (index > 0 && chain[index - 1]?.to !== rotation.from)
+      throw new Error(`hosted update key rotation ${index} does not continue the chain`)
+  })
+  if (chain.length > 0 && chain.at(-1)?.to !== publicKey)
+    throw new Error('the hosted update key chain does not end at the signing key of this build')
+  return chain
 }
 
 function readSigningKey(path: string) {
@@ -42,6 +75,8 @@ export async function prepareHostedDaemon(input: {
   directory: string
   signingKeyFile: string
   previousSigningKeyFile?: string
+  /** The previous build's `rotations.json` (public); absent: the chain starts at this build. */
+  previousRotationsFile?: string
   platforms?: readonly HeadlessPlatform[]
 }): Promise<void> {
   const root = resolve(import.meta.dir, '..')
@@ -92,20 +127,23 @@ export async function prepareHostedDaemon(input: {
     if (priorKey === undefined) delete process.env.PODIUM_UPDATE_SIGNING_KEY
     else process.env.PODIUM_UPDATE_SIGNING_KEY = priorKey
   }
-  const rotations =
+  const rotations = hostedRotationChain(
+    input.previousRotationsFile
+      ? (JSON.parse(readFileSync(input.previousRotationsFile, 'utf8')) as Rotation[])
+      : [],
     previous && previousPublic && previousPublic !== publicKey
-      ? [
-          {
-            from: previousPublic,
-            to: publicKey,
-            signature: sign(
-              null,
-              updateKeyRotationPayload(previousPublic, publicKey),
-              previous,
-            ).toString('base64'),
-          },
-        ]
-      : []
+      ? {
+          from: previousPublic,
+          to: publicKey,
+          signature: sign(
+            null,
+            updateKeyRotationPayload(previousPublic, publicKey),
+            previous,
+          ).toString('base64'),
+        }
+      : undefined,
+    publicKey,
+  )
   const publication = {
     version,
     sourceDigest: sha,
@@ -141,6 +179,8 @@ export async function prepareHostedDaemon(input: {
       ...(previousPublic && previousPublic !== publicKey ? [previousPublic] : []),
     ]),
   )
+  // The chain for the next build's PODIUM_HOSTED_DAEMON_PREVIOUS_ROTATIONS_FILE: public.
+  writeFileSync(resolve(directory, 'rotations.json'), `${JSON.stringify(rotations, null, 2)}\n`)
   cpSync(resolve(root, 'install.sh'), resolve(directory, 'install.sh'))
   console.log(`[hosted-daemon] prepared ${version} from ${sha} (${platforms.join(', ')})`)
 }
@@ -156,5 +196,6 @@ if (import.meta.main) {
     directory,
     signingKeyFile,
     previousSigningKeyFile: process.env.PODIUM_HOSTED_DAEMON_PREVIOUS_SIGNING_KEY_FILE,
+    previousRotationsFile: process.env.PODIUM_HOSTED_DAEMON_PREVIOUS_ROTATIONS_FILE,
   })
 }

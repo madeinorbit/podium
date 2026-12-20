@@ -936,6 +936,10 @@ class Import {
           if (ref === undefined) throw new Error(`workspace package: no job kind ${name}`)
           jobs[name] = await statements.scheduleImplied(name, { kind: name, lane: ref.lane }, now)
         }
+        // A move's update key rotation (POD-9045): the hello serves it to the machines that
+        // still pin the source's key. Checked by the caller before the import began.
+        const rotation = this.manifest.updateKey?.rotation
+        if (rotation) await statements.writeMoveRotation(JSON.stringify(rotation))
         await statements.deleteImportState()
         await statements.discardCapture()
       },

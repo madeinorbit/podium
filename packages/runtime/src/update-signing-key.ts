@@ -314,6 +314,29 @@ export function readOrCreateUpdateSigningKey(
   return withDatabase(source, (db) => transaction(db, () => readOrCreate(db, opts)))
 }
 
+/**
+ * A rotation from `key` to the public key `to`, signed with `key`'s private half: what a pinned
+ * machine accepts (`acceptsUpdateKeyRotation`). A deliberate rotation signs one to its new key; a
+ * server move signs one to its target's key (POD-9045). Only the signature leaves this function.
+ */
+export function signUpdateKeyRotation(
+  key: Pick<UpdateSigningKey, 'privateKey' | 'publicKey'>,
+  to: string,
+): UpdateKeyRotation {
+  const privateKey = createPrivateKey({
+    key: Buffer.from(key.privateKey, 'base64'),
+    format: 'der',
+    type: 'pkcs8',
+  })
+  return {
+    from: key.publicKey,
+    to,
+    signature: sign(null, updateKeyRotationPayload(key.publicKey, to), privateKey).toString(
+      'base64',
+    ),
+  }
+}
+
 /** Deliberate rotation preserves the full old-key-signed path for offline pins. */
 export function rotateUpdateSigningKey(
   source: SqlDatabase | string,
@@ -324,20 +347,7 @@ export function rotateUpdateSigningKey(
       const secrets = codecFor(db, opts.secrets)
       const current = readOrCreate(db, { allowCreate: false, secrets })
       const next = mintUpdateSigningKey()
-      const privateKey = createPrivateKey({
-        key: Buffer.from(current.privateKey, 'base64'),
-        format: 'der',
-        type: 'pkcs8',
-      })
-      const rotation: UpdateKeyRotation = {
-        from: current.publicKey,
-        to: next.publicKey,
-        signature: sign(
-          null,
-          updateKeyRotationPayload(current.publicKey, next.publicKey),
-          privateKey,
-        ).toString('base64'),
-      }
+      const rotation = signUpdateKeyRotation(current, next.publicKey)
       const rotated = { ...next, rotations: [...current.rotations, rotation] }
       writeKey(db, secrets, JSON.stringify(rotated))
       return rotated

@@ -76,6 +76,7 @@ import {
 import { jobDatabaseNow } from './job-clock'
 import { MachineRecordWrites } from './machine-record-writes'
 import { isPersonalPreferenceKey, UserPreferencesRepository } from './user-preferences'
+import { MOVE_ROTATION_KEY } from './workspace-package'
 
 /** What the environment and config.json say about telemetry; `undefined` = no say. */
 interface TelemetryAboveDatabase {
@@ -439,6 +440,15 @@ export class SettingsRepository {
 
   async saveNoticeMailState(user: UserId, kind: string, state: NoticeMailState) {
     await this.writeMeta(`notice_mail:${kind}:${user}`, JSON.stringify(state))
+  }
+
+  /**
+   * The update key rotation a server move into this workspace carried (POD-9045,
+   * {@link MOVE_ROTATION_KEY}), as stored JSON; undefined when the workspace was not moved in
+   * or its source had no update key.
+   */
+  async moveUpdateKeyRotation(): Promise<string | undefined> {
+    return (await workspaceValue(this.db).get({ key: MOVE_ROTATION_KEY }))?.value
   }
 
   /** Setup enrollment receipts share the database transaction with their machine row. */

@@ -1,6 +1,11 @@
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
+import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
+import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
+import { sql } from 'drizzle-orm'
 import { memberFacts } from '../store/fixtures/test-support'
+import { MOVE_ROTATION_KEY } from '../store/workspace-package'
 import { seedSessionRow } from '../test-support/session-row-seed'
+import { storeSql } from '../test-support/store-sql'
 /**
  * THE GATEWAY END, THROUGH THE REAL SOCKET PATH. `wsServer.daemon.test.ts` already
  * pins today's daemon behaviour and still passes unchanged over the new framing;
@@ -27,6 +32,7 @@ import {
   decodeBinaryEnvelope,
   encodeBinaryEnvelope,
   machineUseAllowed,
+  type UpdateKeyRotation,
 } from '@podium/protocol'
 import { CAP_DELIVERY_ACCEPTED } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
@@ -101,8 +107,14 @@ function fakeWs() {
   }
 }
 
-const registryWithMachine = async (id = 'm1', token = 'tok', updatePubkey?: string) => {
+const registryWithMachine = async (
+  id = 'm1',
+  token = 'tok',
+  updatePubkey?: string,
+  seed?: (store: SessionStore) => Promise<unknown>,
+) => {
   const store = await openTestStore(':memory:')
+  await seed?.(store)
   await store.machines.upsertMachine({
     id,
     name: 'box',
@@ -115,6 +127,12 @@ const registryWithMachine = async (id = 'm1', token = 'tok', updatePubkey?: stri
     ...(updatePubkey === undefined ? {} : { updatePubkey: () => updatePubkey }),
   })
 }
+
+/** The row a hosted import writes for a workspace moved in from a server with its own key. */
+const seedMoveRotation = (rotation: UpdateKeyRotation) => async (store: SessionStore) =>
+  await storeSql(store, 'sqlite').run(
+    sql`INSERT INTO workspace_meta (workspace_id, key, value) VALUES (${store.workspaceId}, ${MOVE_ROTATION_KEY}, ${JSON.stringify(rotation)})`,
+  )
 
 interface EnrollmentHandshakeWorldOptions {
   readonly queryOnly?: boolean
@@ -597,6 +615,71 @@ describe('the daemon socket speaks the permanent envelope', () => {
       type: 'peerHelloOk',
       updatePubkey: 'server-key-1',
     })
+  })
+
+  it('serves a moved-in workspace its move rotation, so a machine offline through the move follows (POD-9045)', async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const hostedKey = mintUpdateSigningKey()
+    // What the import stored when the workspace opened here.
+    const move = signUpdateKeyRotation(sourceKey, hostedKey.publicKey)
+    const reg = await registryWithMachine('m1', 'tok', hostedKey.publicKey, seedMoveRotation(move))
+    const ws = fakeWs()
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+    await ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: DAEMON_WIRE_VERSION,
+        caps: [],
+        credential: { kind: 'machineToken', token: 'tok', machineHint: 'm1' },
+        claims: { hostname: 'box' },
+      }),
+    )
+    const reply = JSON.parse(ws.sent[0] ?? '{}') as {
+      type: string
+      updatePubkey: string
+      updateKeyRotations: UpdateKeyRotation[]
+    }
+    expect(reply).toMatchObject({ type: 'peerHelloOk', updatePubkey: hostedKey.publicKey })
+    expect(reply.updateKeyRotations).toEqual([move])
+    // The machine's own rule takes it: pinned to the source's key, it reaches the hosted key.
+    expect(
+      acceptsUpdateKeyRotation(sourceKey.publicKey, reply.updatePubkey, reply.updateKeyRotations),
+    ).toBe(true)
+    // A machine pinned to any other key stays blocked.
+    expect(
+      acceptsUpdateKeyRotation(
+        mintUpdateSigningKey().publicKey,
+        reply.updatePubkey,
+        reply.updateKeyRotations,
+      ),
+    ).toBe(false)
+  })
+
+  it('serves no move rotation where the server publishes no update key (POD-9045)', async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const reg = await registryWithMachine(
+      'm1',
+      'tok',
+      undefined,
+      seedMoveRotation(signUpdateKeyRotation(sourceKey, mintUpdateSigningKey().publicKey)),
+    )
+    const ws = fakeWs()
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+    await ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: DAEMON_WIRE_VERSION,
+        caps: [],
+        credential: { kind: 'machineToken', token: 'tok', machineHint: 'm1' },
+        claims: { hostname: 'box' },
+      }),
+    )
+    const reply = JSON.parse(ws.sent[0] ?? '{}') as Record<string, unknown>
+    expect(reply.type).toBe('peerHelloOk')
+    expect(reply).not.toHaveProperty('updatePubkey')
+    expect(reply).not.toHaveProperty('updateKeyRotations')
   })
 
   it('refuses an envelope hello on an unsupported wire version, before auth', async () => {

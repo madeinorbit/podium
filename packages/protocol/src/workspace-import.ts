@@ -79,6 +79,12 @@ export const WorkspaceImportStatusAnswer = z
     schemaLevel: z.string().optional(),
     maxPackageBytes: z.number().int().positive().optional(),
     minDaemonWireVersion: z.number().int().positive().optional(),
+    /**
+     * The public key this deployment's machines pin for daemon updates (POD-9045). A source
+     * with its own update key signs a rotation to it into the package, so its machines take
+     * the hosted key with no hand step. Absent: the deployment publishes no update key.
+     */
+    updatePubkey: z.string().min(1).optional(),
   })
   .passthrough()
 export type WorkspaceImportStatusAnswer = z.infer<typeof WorkspaceImportStatusAnswer>

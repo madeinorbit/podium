@@ -36,7 +36,7 @@ import type { OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
 import { hostedImportClient } from './modules/server-transfer/hosted-client'
 import { hostedMoveCredentials } from './modules/server-transfer/hosted-grant'
-import { hostedTarget } from './modules/server-transfer/hosted-target'
+import { hostedTarget, type UpdateKeyHandover } from './modules/server-transfer/hosted-target'
 import type { ServerMoveLegs } from './modules/server-transfer/legs'
 import {
   restartSourceAfterRecovery,
@@ -86,6 +86,8 @@ export interface InstallationServiceParts {
   readonly updates: UpdatesService
   /** The workspace's operations: the installation's kinds are registered on it. */
   readonly operations: OperationsModule
+  /** This server's update key, for a move to another key (POD-9045); none without one. */
+  readonly updateKey: UpdateKeyHandover | undefined
 }
 
 /** What {@link buildInstallationServices} built; its operation kinds are registered. */
@@ -296,14 +298,16 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
             machines: (await machines.listMachines()).filter((machine) => !machine.revokedAt)
               .length,
           }),
-          exportPackage: async (writer) =>
+          exportPackage: async (writer, updateKey) =>
             await exportWorkspace({
               database: store.database,
               workspaceId: store.workspaceId,
               files: parts.files,
               vault: { exportDataKey: () => store.vault.exportDataKey() },
               writer,
+              ...(updateKey === undefined ? {} : { updateKey }),
             }),
+          ...(parts.updateKey === undefined ? {} : { updateKey: parts.updateKey }),
           vaultDataKey: () => store.vault.exportDataKey(),
         },
         target,

@@ -25,6 +25,8 @@ import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { DAEMON_WIRE_VERSION } from '@podium/protocol'
 import { movedNoticeResponse } from '@podium/runtime/moved-notice'
+import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
+import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -42,7 +44,7 @@ import { MANIFEST_NAME, MemoryPackage, partName } from '../workspace-package/pac
 import { AUTOINC_REFERENCES, AUTOINC_TABLES, RESET_COLUMNS } from '../workspace-package/tables'
 import { type FetchLike, hostedImportClient } from './hosted-client'
 import { HostedMoveCredentials, type MoveSecretSealer } from './hosted-credentials'
-import { hostedTarget } from './hosted-target'
+import { hostedTarget, type UpdateKeyHandover } from './hosted-target'
 import { TransferJournal } from './journal'
 import { type ServerTransferDeps, ServerTransferService } from './service'
 import {
@@ -160,6 +162,8 @@ class FakeCloud {
       schemaLevel?: string
       maxPackageBytes?: number
       minDaemonWireVersion?: number
+      /** The update key the hosted deployment's machines pin (POD-9045). */
+      updatePubkey?: string
       grant?: string
       /** A front's request size limit, answered as a front answers it: not an import refusal. */
       frontLimit?: number
@@ -223,6 +227,7 @@ class FakeCloud {
         schemaLevel: this.options.schemaLevel ?? buildSchemaLevel(),
         maxPackageBytes: this.options.maxPackageBytes ?? 1024 ** 3,
         minDaemonWireVersion: this.options.minDaemonWireVersion ?? DAEMON_WIRE_VERSION,
+        ...(this.options.updatePubkey ? { updatePubkey: this.options.updatePubkey } : {}),
       })
     }
     if (this.state === 'finished') {
@@ -376,7 +381,7 @@ interface Rig {
 async function rig(
   cloudOptions: ConstructorParameters<typeof FakeCloud>[1] = {},
   fleetOptions: Parameters<typeof fleet>[0] = {},
-  sourceOptions: { availableBytes?: number } = {},
+  sourceOptions: { availableBytes?: number; updateKey?: UpdateKeyHandover } = {},
 ): Promise<Rig> {
   const src = await source()
   const target = { store: await openStore('ws_boot'), files: new MemoryBlobStorage() }
@@ -433,7 +438,7 @@ async function rig(
               ? { sourceAvailableBytes: async () => sourceOptions.availableBytes as number }
               : {}),
             figures: async () => ({ members: 1, machines: 3 }),
-            exportPackage: async (writer) =>
+            exportPackage: async (writer, updateKey) =>
               await exportWorkspace({
                 database: src.store.database,
                 workspaceId: WS,
@@ -441,7 +446,9 @@ async function rig(
                 vault: src.store.vault,
                 writer,
                 partBytes: PART,
+                ...(updateKey === undefined ? {} : { updateKey }),
               }),
+            ...(sourceOptions.updateKey ? { updateKey: sourceOptions.updateKey } : {}),
             vaultDataKey: () => src.store.vault.exportDataKey(),
             sleep: async () => {},
             finishPollMs: 0,
@@ -632,6 +639,63 @@ describe('server move to Podium Cloud', () => {
     expect(r.fleet.probes.every((p) => p.minDaemonWireVersion === DAEMON_WIRE_VERSION)).toBe(true)
     await expectNoSecretsIn(root, vaultKey)
     expect(JSON.stringify(outcome)).not.toContain(GRANT)
+  })
+
+  it('signs its machines over to the hosted update key in the package, never with its private key in it (POD-9045)', async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const hostedKey = mintUpdateSigningKey()
+    const signTo = vi.fn((to: string) => signUpdateKeyRotation(sourceKey, to))
+    const r = await rig(
+      { updatePubkey: hostedKey.publicKey },
+      {},
+      { updateKey: { publicKey: sourceKey.publicKey, signTo } },
+    )
+    const outcome = await r.service().transfer(r.input, allow, { operationId: 'op-1' })
+    expect(outcome).toMatchObject({ ok: true, state: 'committed' })
+    // Signed once, fenced, to the key the hosted status stated.
+    expect(signTo.mock.calls).toEqual([[hostedKey.publicKey]])
+    expect(r.fence).toHaveBeenCalled()
+    const carried = r.cloud.manifest?.updateKey
+    expect(carried).toMatchObject({
+      publicKey: sourceKey.publicKey,
+      rotation: { from: sourceKey.publicKey, to: hostedKey.publicKey },
+    })
+    expect(
+      acceptsUpdateKeyRotation(
+        sourceKey.publicKey,
+        hostedKey.publicKey,
+        carried?.rotation ? [carried.rotation] : [],
+      ),
+    ).toBe(true)
+    // The private key is in no package, journal or state file, and in no answer.
+    const secret = Buffer.from(sourceKey.privateKey)
+    const found = (await stateFiles(root)).filter((file) => file.bytes.includes(secret))
+    expect(found.map((file) => file.path)).toEqual([])
+    expect(r.cloud.manifestText).not.toContain(sourceKey.privateKey)
+    expect(JSON.stringify(outcome)).not.toContain(sourceKey.privateKey)
+  })
+
+  it('moves as before when the hosted side publishes no update key, or the source has none (POD-9045)', async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const signTo = vi.fn((to: string) => signUpdateKeyRotation(sourceKey, to))
+    const keyless = await rig({}, {}, { updateKey: { publicKey: sourceKey.publicKey, signTo } })
+    expect(
+      await keyless.service().transfer(keyless.input, allow, { operationId: 'op-1' }),
+    ).toMatchObject({ ok: true, state: 'committed' })
+    expect(signTo).not.toHaveBeenCalled()
+    expect(keyless.cloud.manifest?.updateKey).toEqual({
+      publicKey: sourceKey.publicKey,
+      rotation: null,
+    })
+    await rm(root, { recursive: true, force: true })
+    root = await mkdtemp(join(tmpdir(), 'podium-hosted-move-'))
+    // A source without an update key: its machines pin nothing of it, the package says nothing.
+    const unpinned = await rig({ updatePubkey: mintUpdateSigningKey().publicKey })
+    expect(
+      await unpinned.service().transfer(unpinned.input, allow, { operationId: 'op-2' }),
+    ).toMatchObject({ ok: true, state: 'committed' })
+    expect(unpinned.cloud.manifest).toBeDefined()
+    expect(unpinned.cloud.manifest?.updateKey).toBeUndefined()
   })
 
   const before: readonly ServerMoveStep[] = [

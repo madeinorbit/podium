@@ -97,6 +97,11 @@ Work through this list on the self-hosted server.
 
 - Settings → Machines on Podium Cloud lists every machine under the same name as before. All
   of them are online except any that were offline during the move.
+- The machines take updates from Podium Cloud with no step on them. Each machine trusted your
+  server's update key. During the move your server signed a handover from that key to Podium
+  Cloud's, and Podium Cloud gives it to each machine when it connects. You do not need
+  `podium update-key trust`. A machine that says "server update key changed outside pairing"
+  trusted another key than your server's; trust Podium Cloud's key on it by hand.
 - The running sessions are still running. Their output from before, during and after the move
   is in one history.
 - Send a prompt to a session, send a mail, upload an artifact and search for an issue.
@@ -143,8 +148,9 @@ On the old computer, these stay:
 - **The old address.** It answers every request with "This workspace moved to …". Browsers get
   a short page with a link, and apps and machines get the same answer as data.
 
-These are gone from the old computer: server updates, the installation's signing key and
-every self-hosted-only service.
+These are gone from the old computer: server updates, the installation's own use of its
+signing key and every self-hosted-only service. The key's handover to Podium Cloud's key, signed
+during the move, stays valid on Podium Cloud for the workspace's machines.
 
 ## A machine that was offline
 
@@ -158,6 +164,8 @@ repeat these steps for each offline machine.
 2. On the existing machine, run `podium set-server <token>`, then restart the daemon with
    `podium stop && podium`. A bare API address leaves the old workspace ID in place.
 3. Check that the original machine appears online in Settings → Machines on Podium Cloud.
+   It takes Podium Cloud's update key on that first connection, as the other machines did; it
+   needs no `podium update-key trust`.
    If it stays offline, create a fresh command and use its token to join again with
    `podium join-config <token>`, then restart the daemon. If a second entry appears, verify
    which one is online before removing the old entry. Session history stays in the workspace.

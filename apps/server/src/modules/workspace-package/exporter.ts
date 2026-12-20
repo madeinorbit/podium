@@ -54,6 +54,7 @@ import {
   installationCheckContext,
   installationSealName,
   MAX_PART_BYTES,
+  type ManifestUpdateKey,
   PACKAGE_FORMAT,
   PACKAGE_FORMAT_VERSION,
   PART_BYTES,
@@ -104,6 +105,11 @@ export interface ExportOptions {
    * caller wipes nothing (the key is wiped here).
    */
   readonly installation?: { exportInstallDataKey(): Buffer | null }
+  /**
+   * A move to another update key (POD-9045): the source's update public key and the rotation it
+   * signed to the target's key, written into the manifest as they are.
+   */
+  readonly updateKey?: ManifestUpdateKey
 }
 
 export interface ExportResult {
@@ -306,6 +312,7 @@ export async function exportWorkspace(options: ExportOptions): Promise<ExportRes
     files: fileCounts,
     parts: sink.entries,
     ...(installation === undefined ? {} : { installation }),
+    ...(options.updateKey === undefined ? {} : { updateKey: options.updateKey }),
   }
   const bytes = encoder.encode(JSON.stringify(manifest))
   await writer.writeManifest(bytes)
