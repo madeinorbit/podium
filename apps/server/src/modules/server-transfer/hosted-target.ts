@@ -28,7 +28,7 @@ import { join } from 'node:path'
 import type { BlobStore } from '@podium/blob-store'
 import { WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
-import type { PackageManifest } from '../workspace-package/format'
+import { MAX_PART_BYTES, type PackageManifest, type PartEntry } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import { checkSourceSpace, estimateWorkspaceBytes } from './estimate'
@@ -47,6 +47,10 @@ const FINISH_POLL_MS = 2_000
 /** The import job of the largest workspace measured runs well inside this (POD-9039). */
 const FINISH_TIMEOUT_MS = 6 * 60 * 60_000
 const REQUEST_ATTEMPTS = 5
+// Keep small parts moving across a long round trip without reading 16 large parts at once.
+const UPLOAD_WORKERS = 16
+const UPLOAD_BYTES = 4 * MAX_PART_BYTES
+const PROGRESS_INTERVAL_MS = 500
 
 /** The steps from which the hosted side may hold something of the move: `begin` and after. */
 const BEGUN_STEPS: ReadonlySet<ServerMoveStep> = new Set([
@@ -166,19 +170,51 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
   ): Promise<void> => {
     const pkg = hostedOf(run.record()).package
     if (!pkg) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'the package was not exported')
-    const received = manifest.parts.filter((part) => held.has(part.index))
-    let sent = received.reduce((sum, part) => sum + part.bytes, 0)
-    let partsSent = received.length
-    run.progress(sent, pkg.bytes, partsSent)
+    let sent = 0
+    let partsSent = 0
     for (const part of manifest.parts) {
-      if (held.has(part.index)) continue
+      if (held.has(part.index)) {
+        sent += part.bytes
+        partsSent++
+      }
+    }
+    run.progress(sent, pkg.bytes, partsSent)
+    let reportedAt = Date.now()
+    const stop = new AbortController()
+    const checkStopped = () => {
+      stop.signal.throwIfAborted()
+      if (run.canceled()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+    }
+
+    // One lost connection can affect the whole window. A status request lists the spool,
+    // so share it. A positive answer is final. A negative one from a request already in
+    // flight may predate this PUT, so join or start a fresh read before replaying it.
+    let checking: Promise<HostedStatus | undefined> | undefined
+    const alreadyHeld = async (index: number) => {
+      const includes = (status: HostedStatus | undefined) =>
+        status?.held.some(([from, to]) => from <= index && index <= to)
+      if (checking && includes(await checking)) return true
+      checkStopped()
+      checking ??= client
+        .status(grant())
+        .catch(() => undefined)
+        .finally(() => {
+          checking = undefined
+        })
+      return includes(await checking)
+    }
+
+    const upload = async (part: PartEntry) => {
       for (let attempt = 1; ; attempt += 1) {
+        checkStopped()
         // A source mismatch fails the move immediately, outside the network retry handler.
         const bytes = await source.readForUpload(part)
+        checkStopped()
         try {
           await client.putPart(grant(), part.index, bytes)
-          break
+          return
         } catch (error) {
+          checkStopped()
           if (error instanceof HostedRefusal && error.refusal === 'rate-limited') {
             await sleep(Math.max(1, error.retryAfterSeconds ?? 5) * 1_000)
             continue
@@ -190,15 +226,55 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
             (error instanceof ServerTransferError &&
               error.code === TRANSFER_FAILURE_CODES.TARGET_REJECTED)
           if (answered || attempt >= REQUEST_ATTEMPTS) throw error
-          const status = await client.status(grant()).catch(() => undefined)
-          if (status && heldSet(status.held).has(part.index)) break
+          if (await alreadyHeld(part.index)) return
+          checkStopped()
           await sleep(Math.min(30_000, 1_000 * 2 ** attempt))
         }
       }
-      sent += part.bytes
-      partsSent += 1
-      run.progress(sent, pkg.bytes, partsSent)
     }
+
+    // Claim a part and reserve its bytes before the first await. A slow part occupies just
+    // its own slot. On failure stop dispatching, then drain every read and PUT before the
+    // driver can abort the import, release the fence or remove the source package.
+    let next = 0
+    let reserved = 0
+    const waiting: (() => void)[] = []
+    const worker = async () => {
+      while (!stop.signal.aborted) {
+        const part = manifest.parts[next]
+        if (!part) return
+        if (held.has(part.index)) {
+          next++
+          continue
+        }
+        if (reserved + part.bytes > UPLOAD_BYTES) {
+          await new Promise<void>((resume) => waiting.push(resume))
+          continue
+        }
+        next++
+        reserved += part.bytes
+        try {
+          await upload(part)
+          checkStopped()
+          sent += part.bytes
+          partsSent++
+          // A progress update fsyncs the journal. Only the receiver's held ranges decide
+          // what to skip on resume, so intermediate display updates can be coalesced.
+          const now = Date.now()
+          if (partsSent === pkg.parts || now - reportedAt >= PROGRESS_INTERVAL_MS) {
+            run.progress(sent, pkg.bytes, partsSent)
+            reportedAt = now
+          }
+        } catch (error) {
+          stop.abort(error)
+        } finally {
+          reserved -= part.bytes
+          for (const resume of waiting.splice(0)) resume()
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: UPLOAD_WORKERS }, worker))
+    stop.signal.throwIfAborted()
   }
 
   const finishUntilDone = async (): Promise<PromoteOutcome> => {

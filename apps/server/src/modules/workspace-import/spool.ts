@@ -87,6 +87,13 @@ export class ImportSpool implements PackageReader {
     return await this.putOnce(partIndexKey(digest), bytes)
   }
 
+  /** After finish verified every part, a poll needs only the length of the bound index. */
+  async partCount(digest: string): Promise<number | undefined> {
+    const index = await this.store.head(partIndexKey(digest))
+    if (!index || index.size % PART_RECORD_BYTES !== 0) return undefined
+    return index.size / PART_RECORD_BYTES
+  }
+
   /**
    * Part `index` of the manifest `digest`, read from its part index: `no-index` when there is
    * no index for that digest, `undefined` when the package has no such part.

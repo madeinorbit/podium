@@ -211,9 +211,17 @@ export async function runWorkspaceImport(
         )
       }
       ctx.signal.throwIfAborted()
+      // Check presence from one paginated listing for this run, instead of a serial
+      // HEAD per part. The importer still reads and verifies each part as it applies it.
+      const held = await spool.heldParts()
+      ctx.signal.throwIfAborted()
       await importPackage({
         database: ctx.database,
-        reader: spool,
+        reader: {
+          readManifest: async () => manifestBytes,
+          hasPart: async (index) => held.has(index),
+          readPart: (index) => spool.readPart(index),
+        },
         files: store,
         vaultKey,
         workspaceId,

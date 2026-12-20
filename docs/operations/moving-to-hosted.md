@@ -17,20 +17,28 @@ How the move works inside is in [data-and-upgrades.md](../data-and-upgrades.md) 
 
 ## Times to expect
 
-Measured on a test rig with a workspace the size of a large real one:
+For a **58 GB workspace with about 102,000 parts**, the planning target is **about 40 minutes
+frozen** on a link with an 85 ms round trip. This is an estimate. It assumes the upload
+sustains about 48 MB/s (roughly 400 Mbit/s) and 85 parts per second for 20 minutes, with
+another 20 minutes for preparing the package, importing it and switching servers. The source
+sends up to 16 parts at once. Many small files, slower storage or more database rows can
+extend the freeze. At 100 Mbit/s, the bytes alone take at least 77 minutes.
+
+Check that the plan allows the stored files and that the hosted service accepts a package
+this large. Its default package limit is 50 GiB. A 58 GB move needs a higher limit.
+
+An earlier test on a local network measured a smaller workspace with the following contents.
 
 - about 4,900 issues and 4,300 ended sessions;
 - a delivery ledger of 700,000 messages;
 - 2.0 GB of data, 714,603 rows.
-
-The two computers were on one local network.
 
 | Phase (as the screen names it) | Time | What happens |
 |---|---|---|
 | Getting the import grant (account page) | a few seconds | |
 | Checking the move | under 2 s | Podium Cloud, the grant and every online machine are checked. Nothing is frozen yet. |
 | Pausing this server, Opening the import | 1 min 45 s | The server freezes the workspace, saves the rows and hashes the files. |
-| Verifying the copy | 2 min | The package goes up part by part (250 parts). |
+| Verifying the copy | 2 min | The source uploads 250 parts. |
 | Switching servers | 12 min 50 s | Podium Cloud imports the package, then the old server hands over. |
 | **From start to done** | **16 min 30 s** | |
 

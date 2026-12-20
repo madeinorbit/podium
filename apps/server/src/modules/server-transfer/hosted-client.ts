@@ -209,7 +209,7 @@ export function hostedImportClient(
     async putPart(grant, index, bytes) {
       const answer = await call('part', `/parts/${index}`, grant, PartAnswer, {
         method: 'PUT',
-        body: new Blob([new Uint8Array(bytes)]),
+        body: new Uint8Array(bytes),
         headers: { 'content-type': 'application/octet-stream' },
         timeoutMs: PART_TIMEOUT_MS,
       })

@@ -539,6 +539,7 @@ function expectMoved(r: Rig): void {
   const entry = new TransferJournal(join(root, '.server-transfer')).read()
   expect(entry?.state).toBe('committed')
   expect(entry?.record.partsSent).toBe(entry?.record.hosted?.package?.parts)
+  expect(entry?.record.bytesCopied).toBe(entry?.record.hosted?.package?.bytes)
   // Every machine but the source was told the hosted address and the hosted workspace.
   expect(r.fleet.commits.map((c) => c.machineId).sort()).toEqual([M1, M2])
   for (const commit of r.fleet.commits) {
@@ -887,7 +888,90 @@ describe('server move to Podium Cloud', () => {
     expect(attempts).toBe(1)
   })
 
-  it('resumes past a held file range and rereads the next range on a lost upload', async () => {
+  it('fills a free upload slot while 15 PUTs are pending and retries a throttled part', async () => {
+    const r = await rig()
+    await r.source.files.put(blobKey('artifacts/i1/a1/many.bin'), new Uint8Array(PART * 32))
+    const forward = r.cloud.fetch
+    let release!: () => void
+    const paused = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let active = 0
+    let peak = 0
+    const puts: string[] = []
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (init.method !== 'PUT') return forward(url, init)
+      const position = puts.push(url)
+      peak = Math.max(peak, ++active)
+      try {
+        if (position <= 15) await paused
+        if (position === 16) {
+          return Response.json(
+            { error: 'rate-limited', message: 'Wait and retry.' },
+            { status: 429, headers: { 'retry-after': '1' } },
+          )
+        }
+        return await forward(url, init)
+      } finally {
+        active--
+      }
+    })
+    const move = r.service().transfer(r.input, allow)
+    try {
+      await vi.waitFor(() => expect(r.cloud.parts.size).toBeGreaterThan(16), { timeout: 10_000 })
+      expect(peak).toBe(16)
+      expect(puts[16]).toBe(puts[15])
+      expect(r.cloud.calls).not.toContain('POST /finish')
+    } finally {
+      release()
+    }
+    expect(await move).toMatchObject({ ok: true, state: 'committed' })
+    expect(puts.length).toBe(r.cloud.parts.size + 1)
+    expectMoved(r)
+    await expectArrived(r)
+  })
+
+  it('stops dispatch after a permanent refusal and drains outstanding PUTs before abort', async () => {
+    const r = await rig()
+    await r.source.files.put(blobKey('artifacts/i1/a1/many.bin'), new Uint8Array(PART * 32))
+    const forward = r.cloud.fetch
+    let release!: () => void
+    const paused = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let started = 0
+    let drained = 0
+    let drainedAtAbort: number | undefined
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (url.endsWith('/abort')) drainedAtAbort = drained
+      if (init.method !== 'PUT') return forward(url, init)
+      if (++started === 16) {
+        return Response.json({ error: 'part-digest', message: 'Bad part.' }, { status: 422 })
+      }
+      await paused
+      const response = await forward(url, init)
+      drained++
+      return response
+    })
+    const move = r.service().transfer(r.input, allow)
+    try {
+      await vi.waitFor(() => expect(started).toBe(16), { timeout: 10_000 })
+      expect(r.source.store.database.transferFenceActive).toBe(true)
+      expect(drainedAtAbort).toBeUndefined()
+    } finally {
+      release()
+    }
+    expect(await move).toMatchObject({
+      state: 'aborted',
+      error: { code: 'target-rejected', message: expect.stringContaining('Bad part.') },
+    })
+    expect(started).toBe(16)
+    expect(drainedAtAbort).toBe(15)
+    expect(r.cloud.calls).not.toContain('POST /finish')
+    expectAborted(r, { grantKept: false })
+  })
+
+  it('resumes a partially held batch and rereads only the missing range on a lost upload', async () => {
     const r = await rig()
     const get = vi.spyOn(r.source.files, 'get')
     const forward = r.cloud.fetch
@@ -905,7 +989,8 @@ describe('server move to Podium Cloud', () => {
         if (!first) throw new Error('test transcript missing')
         held = first.index
         r.cloud.parts.set(held, transcript.slice(0, PART))
-        // Begin again with the same manifest. The reply now lists the part already held.
+        r.cloud.parts.set(held + 2, transcript.slice(2 * PART, 3 * PART))
+        // Begin again with two noncontiguous ranges already verified at the receiver.
         return Response.json({ error: 'bad_gateway' }, { status: 502 })
       }
       return response
@@ -913,14 +998,15 @@ describe('server move to Podium Cloud', () => {
     const outcome = await r.service().transfer(r.input, allow)
     expect(outcome.state).toBe('committed')
     expect(r.cloud.calls).not.toContain(`PUT /parts/${held}`)
+    expect(r.cloud.calls).not.toContain(`PUT /parts/${Number(held) + 2}`)
     expect(
       get.mock.calls
         .filter(([key, range]) => key === TRANSCRIPT && range)
-        .map(([, range]) => range),
+        .map(([, range]) => range)
+        .sort((a, b) => (a?.offset ?? 0) - (b?.offset ?? 0)),
     ).toEqual([
       { offset: PART, length: PART },
       { offset: PART, length: PART },
-      { offset: 2 * PART, length: PART },
       { offset: 3 * PART, length: PART },
       { offset: 4 * PART, length: 9 },
     ])
@@ -983,17 +1069,12 @@ describe('server move to Podium Cloud', () => {
 
     const outcome = await r.service().transfer(r.input, allow)
     expect(outcome).toMatchObject({ ok: true, state: 'committed' })
-    const start = calls.indexOf('/parts/0')
-    expect(calls.slice(start, start + 8)).toEqual([
-      '/parts/0',
-      '/status',
-      '/parts/0',
-      '/parts/1',
-      '/status',
-      '/parts/2',
-      '/status',
-      '/parts/2',
-    ])
+    // Order across parts is free. Each unanswered PUT checks status before replay.
+    for (const route of ['/parts/0', '/parts/2']) {
+      expect(calls.filter((call) => call === route)).toHaveLength(2)
+      expect(calls.slice(calls.indexOf(route), calls.lastIndexOf(route))).toContain('/status')
+    }
+    expect(calls.filter((call) => call === '/parts/1')).toHaveLength(1)
     expectMoved(r)
     await expectArrived(r)
   })
@@ -1038,8 +1119,10 @@ describe('server move to Podium Cloud', () => {
     const outcome = await r.service().transfer(r.input, allow, { operationId: operation.id })
     expect(outcome).toMatchObject({ ok: false, state: 'aborted', cleanup: { result: 'cleaned' } })
     expect(outcome.error?.message).toContain('HTTP 413')
-    // A refusal is an answer: the part is not sent again.
-    expect(r.cloud.calls.filter((call) => call === 'PUT /parts/0')).toHaveLength(1)
+    // Whichever part the front refuses first, no PUT is repeated.
+    const puts = r.cloud.calls.filter((call) => call.startsWith('PUT /parts/'))
+    expect(puts.length).toBeGreaterThan(0)
+    expect(new Set(puts).size).toBe(puts.length)
     expect(r.fleet.handoff.cancelClientRelocations).toHaveBeenCalledOnce()
     await child.operations.update({ ...operation, state: 'failed', finishedAt: 2000 })
     await child.operations.sweepRetention(operation.kind)

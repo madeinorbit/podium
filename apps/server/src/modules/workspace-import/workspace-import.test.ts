@@ -166,7 +166,12 @@ const TOKEN = `pwi_${randomBytes(32).toString('base64url')}`
 
 /** The hosted side: a database with a native workspace, the routes, a grant. */
 async function hostedSide(
-  options: { partsPerMinute?: number; limits?: object | null; hostedWrites?: boolean } = {},
+  options: {
+    partsPerSecond?: number
+    now?: () => number
+    limits?: object | null
+    hostedWrites?: boolean
+  } = {},
 ) {
   const target = await openStore(engine, NATIVE, options.hostedWrites)
   const files = new MemoryBlobStorage()
@@ -202,7 +207,8 @@ async function hostedSide(
         })
       },
       maxPackageBytes: 64 * 1024 * 1024,
-      ...(options.partsPerMinute === undefined ? {} : { partsPerMinute: options.partsPerMinute }),
+      partsPerSecond: options.partsPerSecond,
+      now: options.now,
     }),
   )
   const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
@@ -289,7 +295,22 @@ describe('the hosted import', () => {
 
     const finish = await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
     expect(finish).toEqual({ status: 202, body: { state: 'importing' } })
-    await hosted.runImport()
+    const listing = vi.spyOn(ImportSpool.prototype, 'heldParts')
+    const head = vi.spyOn(ImportSpool.prototype, 'hasPart')
+    try {
+      expect((await hosted.call('GET', 'status')).body).toMatchObject({
+        state: 'importing',
+        held: [[0, source.manifest.parts.length - 1]],
+        missing: 0,
+      })
+      expect(listing).not.toHaveBeenCalled()
+      await hosted.runImport()
+      expect(listing).toHaveBeenCalledOnce()
+      expect(head).not.toHaveBeenCalled()
+    } finally {
+      listing.mockRestore()
+      head.mockRestore()
+    }
 
     const lifecycle = await hosted.target.database.workspaceLifecycle.stateOf(TARGET)
     expect(lifecycle.exists).toBe(true)
@@ -418,7 +439,8 @@ describe('the hosted import', () => {
 
   it('refuses a wrong part, a wrong vault key, a fast sender and an early finish', async () => {
     const source = await sourceWorkspace()
-    const hosted = await hostedSide({ partsPerMinute: 3 })
+    let now = Date.now()
+    const hosted = await hostedSide({ partsPerSecond: 3, now: () => now })
     const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
     const first = source.pkg.parts.get(0) as Uint8Array
     const bent = new Uint8Array(first)
@@ -427,7 +449,13 @@ describe('the hosted import', () => {
     expect((await hosted.call('PUT', 'parts/0', first)).status).toBe(200)
     expect((await hosted.call('PUT', 'parts/0', first)).status).toBe(200)
     const limited = await hosted.call('PUT', 'parts/0', first)
-    expect([limited.status, limited.body.error]).toEqual([429, 'rate-limited'])
+    expect([limited.status, limited.body.error, limited.body.retryAfterSeconds]).toEqual([
+      429,
+      'rate-limited',
+      1,
+    ])
+    now += 1_000
+    expect((await hosted.call('PUT', 'parts/0', first)).status).toBe(200)
     const handover = begun.body.handoverKey as { publicKey: string }
     const wrong = sealVaultKeyHandover(handover.publicKey, randomBytes(32), {
       workspaceId: TARGET,
@@ -440,6 +468,48 @@ describe('the hosted import', () => {
     for (const answer of [refused, early, limited]) {
       expect(JSON.stringify(answer.body)).not.toContain(TOKEN)
     }
+  })
+
+  it('accepts concurrent parts and replays with one ranged read and conditional write each', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+    expect(begun.body.rate).toEqual({ partsPerMinute: 12_000 })
+    const store = hosted.files.forWorkspace(TARGET)
+    vi.spyOn(hosted.files, 'forWorkspace').mockReturnValue(store)
+    const get = vi.spyOn(store, 'get')
+    const put = vi.spyOn(store, 'put')
+    const indexes = Array.from({ length: 16 }, (_, i) => (i % 3) * 2)
+    const results = await Promise.all(
+      indexes.map((i) => hosted.call('PUT', `parts/${i}`, source.pkg.parts.get(i))),
+    )
+    expect(results.map((r) => r.status)).toEqual(indexes.map(() => 200))
+    expect(get).toHaveBeenCalledTimes(indexes.length)
+    expect(put).toHaveBeenCalledTimes(indexes.length)
+    for (const [key, range] of get.mock.calls) {
+      expect(key).toBe(`import-spool/part-index-${source.digest}`)
+      expect(range?.length).toBe(PART_RECORD_BYTES)
+    }
+    for (const [, , options] of put.mock.calls) expect(options).toEqual({ ifAbsent: true })
+    expect((await hosted.call('GET', 'status')).body.held).toEqual([
+      [0, 0],
+      [2, 2],
+      [4, 4],
+    ])
+  })
+
+  it('bounds large requests separately and still accepts a small part in the same window', async () => {
+    const source = await sourceWorkspace()
+    const now = Date.now()
+    const hosted = await hostedSide({ now: () => now })
+    await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+    // Even invalid and repeated bodies spend the grant's budget before the index is read.
+    const large = new Uint8Array(1024 * 1024)
+    for (let i = 0; i < 32; i++) {
+      expect((await hosted.call('PUT', 'parts/0', large)).body.error).toBe('part-digest')
+    }
+    expect((await hosted.call('PUT', 'parts/0', large)).status).toBe(429)
+    expect((await hosted.call('PUT', 'parts/0', source.pkg.parts.get(0))).status).toBe(200)
   })
 
   it('checks a part against its part index, not the whole manifest (POD-9045)', async () => {

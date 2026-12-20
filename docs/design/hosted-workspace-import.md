@@ -65,10 +65,32 @@ with a plain reason, for example:
 
 A begin with another manifest than the one already bound is refused.
 
-**Part** checks the part's length and SHA-256 against the manifest, read from a part index that
-begin writes beside it (40 bytes a part, one ranged read; the whole manifest is not read per part). The size is bounded (16 MiB a
-part, 129 MiB a begin (a manifest of at most 128 MiB), `edge-limits.ts`), and so is the rate per grant. A part already held
-is answered as held and not written again.
+**Part** checks the length and SHA-256 with one 40-byte ranged read of the index written at
+begin. One conditional put stores the verified part. A repeated put of the same part succeeds
+without replacing the object. The edge allows 16 MiB per part and 129 MiB per begin, including
+a manifest of at most 128 MiB.
+
+## Upload time and limits
+
+The source keeps up to **16 uploads and 64 MiB of part data** in flight. A free slot takes
+the next missing part as soon as the byte budget permits. The source checks each range again
+on every attempt. A lost reply triggers a status check before retry. A permanent failure
+stops new work and drains outstanding requests before abort. The journal records progress
+at most twice a second plus initial and final totals. A repeated begin uses the receiver's
+held ranges, including gaps, so a delayed progress update cannot skip an upload.
+
+At 85 ms round-trip time, 16 slots can cover about 188 small parts per second before storage
+and transfer costs. The grant allows **200 attempts per second**, including at most **32
+of 1 MiB or more**. The counters share one database statement across all API processes.
+Begin advertises the overall rate as 12,000 parts per minute for existing sources. Excess
+requests receive HTTP 429 with `Retry-After: 1` before any object storage work.
+
+For 58 GB across about 102,000 parts, the planning target is **about 40 minutes frozen**.
+That allows 20 minutes for upload at an effective 85 parts/s and 48 MB/s, and 20 minutes
+for export, import and cutover combined. This estimate assumes the plan and the operator's
+package limit admit the workspace. The actual time also depends on row count and storage
+latency. Version 1 assigns one file range per part. Packing multiple files together would
+require negotiating support with the receiver.
 
 ## The spool
 
@@ -94,10 +116,12 @@ at the route, before any row is written.
 
 ## The job
 
-Finish moves the grant to `importing` and schedules `workspace-import.run`, an install-level job
+Finish verifies every part is present, moves the grant to `importing` and schedules
+`workspace-import.run`, an install-level job
 keyed by the workspace id, on the background worker. No row is written in a web request. Each
-run reads the grant and does what its state asks, so a repeated run or a crash anywhere resumes
-from the data:
+poll during import can report the complete range from the byte length of the part index.
+The job checks presence from one paginated spool listing per run and verifies every part's
+length and digest when reading it. Each run reads the grant and resumes from stored state.
 
 - **importing**: the importer reads the spool into the pools' database and the workspace's object
   storage. It can resume at any part through its progress row. Once every part is in, and before

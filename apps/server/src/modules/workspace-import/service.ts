@@ -66,8 +66,11 @@ const log = createLogger('server:workspace-import')
 /** The operator's limit on one package's bytes (rows and files), `PODIUM_IMPORT_MAX_BYTES`. */
 export const IMPORT_MAX_BYTES_ENV = 'PODIUM_IMPORT_MAX_BYTES'
 export const DEFAULT_IMPORT_MAX_BYTES = 50 * 1024 ** 3
-/** Parts one grant may send a minute, across every process. */
-export const PARTS_PER_MINUTE = 600
+// Sixteen uploads at 85 ms RTT can send up to 188 small parts/s. Keep the burst
+// window short and count MiB-sized bodies against a second, tighter budget.
+const PARTS_PER_SECOND = 200
+const LARGE_PART_BYTES = 1024 * 1024
+const LARGE_PARTS_PER_SECOND = 32
 /**
  * The largest begin body: a manifest names every part and table, about 370 bytes a file part. A
  * real primary of 101,223 files (60 GB) sends a 37.5 MB manifest (POD-9045); 128 MiB takes about
@@ -152,7 +155,7 @@ export interface WorkspaceImportDeps {
   /** Schedule the import job (`job.ts`) for this grant's workspace, due now. */
   readonly schedule: (workspaceId: WorkspaceId, grantId: string) => Promise<void>
   readonly maxPackageBytes: number
-  readonly partsPerMinute?: number
+  readonly partsPerSecond?: number
   readonly now?: () => number
 }
 
@@ -353,7 +356,7 @@ export class WorkspaceImportService {
       held: rangesOf(held),
       vaultKeyHeld: await spool.hasSealedVaultKey(),
       handoverKey: { algorithm: WORKSPACE_IMPORT_HANDOVER_ALGORITHM, publicKey },
-      rate: { partsPerMinute: this.partsPerMinute },
+      rate: { partsPerMinute: this.partsPerSecond * 60 },
     }
   }
 
@@ -368,8 +371,8 @@ export class WorkspaceImportService {
     }
   }
 
-  private get partsPerMinute(): number {
-    return this.deps.partsPerMinute ?? PARTS_PER_MINUTE
+  private get partsPerSecond(): number {
+    return this.deps.partsPerSecond ?? PARTS_PER_SECOND
   }
 
   /** The plan's limits against the package's figures; refused with the figure. */
@@ -451,24 +454,31 @@ export class WorkspaceImportService {
     if (bytes.byteLength > MAX_PART_BYTES) {
       throw new ImportRefusal(413, 'part-too-large', `A part is at most ${MAX_PART_BYTES} bytes.`)
     }
-    const [budget] = await this.deps.database.countedLimits.count(
-      [
-        {
-          scope: 'workspace-import.part',
-          key: JSON.stringify([grant.grantId]),
-          max: this.partsPerMinute,
-          windowMs: 60_000,
-          lockMs: 0,
-        },
-      ],
-      this.now(),
+    // Both counters use one atomic statement across all API processes. Reject excess
+    // requests before any object storage work, including replays of a held part.
+    const key = JSON.stringify([grant.grantId])
+    const budgets = [
+      { scope: 'workspace-import.part', key, max: this.partsPerSecond, windowMs: 1_000, lockMs: 0 },
+    ]
+    if (bytes.byteLength >= LARGE_PART_BYTES) {
+      budgets.push({
+        scope: 'workspace-import.large-part',
+        key,
+        max: LARGE_PARTS_PER_SECOND,
+        windowMs: 1_000,
+        lockMs: 0,
+      })
+    }
+    const counts = await this.deps.database.countedLimits.count(budgets, this.now())
+    const limited = budgets.find((budget) =>
+      counts.some((c) => c.scope === budget.scope && c.count > budget.max),
     )
-    if (budget !== undefined && budget.count > this.partsPerMinute) {
+    if (limited) {
       throw new ImportRefusal(
         429,
         'rate-limited',
-        `At most ${this.partsPerMinute} parts a minute. Wait, then send the part again.`,
-        { retryAfterSeconds: 60 },
+        `At most ${limited.max} ${limited === budgets[0] ? 'parts' : 'large parts'} per second. Wait, then send the part again.`,
+        { retryAfterSeconds: 1 },
       )
     }
     if (grant.packageDigest === null) {
@@ -510,11 +520,20 @@ export class WorkspaceImportService {
     // refuses the manifest itself (for example after a schema change).
     if (grant.state === 'importing' || grant.state === 'failed') {
       const spool = this.spool(grant)
+      // Avoid listing the entire spool every two seconds for the duration of the job.
+      // Keep the actual listing for failures and imports begun without an index.
+      const count =
+        grant.state === 'importing' ? await spool.partCount(grant.packageDigest) : undefined
       return {
         ...target,
         state: grant.state,
         ...(grant.state === 'failed' && grant.failure ? { failure: grant.failure } : {}),
-        held: rangesOf(await spool.heldParts()),
+        held:
+          count === undefined
+            ? rangesOf(await spool.heldParts())
+            : count > 0
+              ? [[0, count - 1]]
+              : [],
         missing: 0,
         vaultKeyHeld: await spool.hasSealedVaultKey(),
       }

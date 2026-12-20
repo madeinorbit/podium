@@ -849,6 +849,18 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "One publication of this installation's Connect record at a time; a repeat is accepted by Connect and a newer installation generation wins there (modules/connect/publisher.ts).",
   },
   {
+    file: 'apps/server/src/modules/server-transfer/hosted-target.ts',
+    name: 'sendParts:checking',
+    reason: 'coalescing',
+    why: 'Lost upload replies within a move share a status read of the hosted spool (modules/workspace-import/spool.ts), whose conditional puts make repeat uploads harmless.',
+  },
+  {
+    file: 'apps/server/src/modules/server-transfer/hosted-target.ts',
+    name: 'sendParts:reserved',
+    reason: 'own-transactions',
+    why: 'Limits the bytes this source process reads concurrently for a single hosted move.',
+  },
+  {
     file: 'apps/server/src/modules/server-transfer/lock.ts',
     name: 'TransferLock.handle',
     reason: 'own-transactions',
