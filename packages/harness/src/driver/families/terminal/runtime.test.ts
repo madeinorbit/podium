@@ -3369,6 +3369,45 @@ describe('adopt', () => {
 })
 
 describe('observation translation', () => {
+  it('joins a provider segment to the driver-local cursor on the first published event after a state-only observation', async () => {
+    const world = makeWorld()
+    const handle = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = handle.binding.sessionId
+    world.runtime.observe({
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: { kind: 'claude-session', value: 'native-id' },
+      confidence: 'exact',
+      observerGeneration: 1,
+      bindingVersion: handle.binding.bindingVersion,
+    })
+    const provider = { segmentId: 'claude:native-id', components: { transcript: 0, hook: 0 } }
+    // A state-only observation is emitted locally but dropped before the server; it
+    // must not hide the driver-local binding cursor the next turn has to follow.
+    world.observe(sessionId, { providerSessionId: 'native-id', providerCursor: provider })
+    world.observe(sessionId, {
+      providerSessionId: 'native-id',
+      providerCursor: { segmentId: 'claude:native-id', components: { transcript: 0, hook: 1 } },
+      transitionKind: 'turn_opened',
+      priorPhase: 'idle',
+      nextPhase: 'working',
+      turnEpoch: 1,
+    })
+    const turn = world.frames.find(
+      (frame) =>
+        frame.type === 'runtimeEvent' &&
+        frame.event.t === 'turn' &&
+        frame.event.ev.ev === 'started',
+    )
+    expect(turn).toBeDefined()
+    if (!turn || turn.type !== 'runtimeEvent') throw new Error('turn frame missing')
+    expect(turn.event.cursor).toMatchObject({
+      segmentId: 'claude:native-id',
+      predecessorSegmentId: `driver:${sessionId}`,
+    })
+    world.runtime.dispose()
+  })
+
   const base: AgentObservation = {
     podiumSessionId: 'session-1' as SessionId,
     provider: 'claude-code',
