@@ -344,6 +344,21 @@ async function screens(mobile: boolean): Promise<void> {
       // A phone opens a session in the phone app: a session link sends it to
       // /mobile/session/<id> (hosted from POD-9175 on), whose conversation is timed.
       if (mobile) {
+        const phoneConversationText = () =>
+          page.evaluate(() => {
+            const viewport = document.querySelector('[data-testid="conversation-viewport"]')
+            if (!(viewport instanceof HTMLElement)) return 0
+            let chrome = 0
+            for (const id of [
+              'conversation-composer-layer',
+              'machine-offline-banner',
+              'transcript-empty',
+            ]) {
+              const node = viewport.querySelector(`[data-testid="${id}"]`)
+              if (node instanceof HTMLElement) chrome += node.innerText.trim().length
+            }
+            return viewport.innerText.trim().length - chrome
+          })
         const landed = () =>
           new URL(page.url()).pathname === `/mobile/session/${encodeURIComponent(id)}`
         const pane = await timed(
@@ -356,8 +371,9 @@ async function screens(mobile: boolean): Promise<void> {
           page,
           `${tag}-${name}-chat`,
           async () => {},
-          async () =>
-            landed() && (await textOf(page, '[data-testid="conversation-viewport"]')).length > 200,
+          // The conversation itself: the banner, the composer and the lifecycle card do not count,
+          // nor do the grey placeholder bubbles shown while the transcript loads.
+          async () => landed() && (await phoneConversationText()) > 200,
         )
         return {
           opened: 'phone app',
@@ -379,17 +395,29 @@ async function screens(mobile: boolean): Promise<void> {
           ((await shows(page, '.xterm')) || (await shows(page, '[data-testid="chat-surface"]'))),
       )
       const chatTab = page.getByTestId('mode-chat')
+      let switchedToChat = false
       const chat = await timed(
         page,
         `${tag}-${name}-chat`,
+        async () => {},
         async () => {
-          if (await chatTab.isVisible().catch(() => false)) await chatTab.click()
+          // A session run as a CLI opens on its terminal; the owner switches the panel to Chat.
+          // Clicked until it holds: a click before the panel settles does not stick (r3).
+          if (
+            (await chatTab.isVisible().catch(() => false)) &&
+            (await chatTab.getAttribute('aria-selected').catch(() => null)) !== 'true'
+          ) {
+            await chatTab.click().catch(() => {})
+            switchedToChat = true
+          }
+          return (
+            shownPane() === id && (await textOf(page, '[data-testid="chat-surface"]')).length > 200
+          )
         },
-        async () =>
-          shownPane() === id && (await textOf(page, '[data-testid="chat-surface"]')).length > 200,
       )
       return {
         opened,
+        switchedToChat,
         paneMs: pane.firstContentMs,
         chatMs: chat.firstContentMs,
         screenshots: [pane.screenshot, chat.screenshot],
