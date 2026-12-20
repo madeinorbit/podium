@@ -58,7 +58,9 @@ try {
   await page.screenshot({ path: join(OUT, 'cancel-1-before.png') })
   await move.getByRole('button', { name: 'Cancel the move' }).click()
   await move.locator('form').getByRole('button', { name: 'Cancel the move' }).click()
-  await move.getByRole('button', { name: 'Cancel the move' }).waitFor({ state: 'detached' })
+  // The confirm button turns into "Please wait…" while the request runs: done is when the
+  // confirmation form itself has gone (the move then shows its new condition).
+  await move.locator('form').waitFor({ state: 'detached', timeout: 120_000 })
   event('cancelled', { condition: (await move.locator('p').first().textContent())?.trim() })
   await page.screenshot({ path: join(OUT, 'cancel-2-after.png') })
 } catch (error) {
