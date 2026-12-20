@@ -11,6 +11,8 @@
  *     screens   the deck, the board, an issue with a long history, search and a long session's
  *               chat: time to first content of each, on web (1600×1000) and phone web (iPhone 13)
  *     session   a new session on a moved machine starts and gets a prompt through
+ *     machines  the manifest's machines online under their ids, every other one offline (a real
+ *               workspace's own machines), and a pairing code mints
  *     worklist  the owner's Work list shows their own open tasks and keeps them for 30 s
  *     join      the runbook's "A machine that was offline" step 1: Settings → Machines → Add
  *               machine → Create command; the token after `--join` goes to RIG_OUT/join.token
@@ -694,6 +696,28 @@ if (step === 'owner') {
   } finally {
     await phone.close()
   }
+} else if (step === 'machines') {
+  // A real workspace (the primary copy): its own machines must stay offline, the paired test
+  // machines (manifest.sessions) online under their ids. Counts only: the names are private.
+  const cookie = await signIn(ownerEmail, ownerPassword)
+  const api = rpc(cookie, await workspaceIdFor(cookie))
+  const want: string[] = manifest.sessions.map((s: Loose) => s.machineId)
+  await attempt('the test machines are online under their ids, the others offline', async () => {
+    const rows: Loose[] = await until('the test machines online', 600_000, async () => {
+      const list: Loose[] = await api.machines.list.query()
+      return want.every((id) => list.some((m) => m.id === id && m.online)) ? list : undefined
+    })
+    const others = rows.filter((m) => !want.includes(m.id))
+    if (others.some((m) => m.online))
+      throw new Error(`${others.filter((m) => m.online).length} other machine(s) online`)
+    return { testMachinesOnline: want.length, otherMachines: others.length, otherOnline: 0 }
+  })
+  await attempt('a pairing code mints', async () => {
+    const answer: Loose = await api.machines.pairingCode.mutate({})
+    if (typeof answer?.code !== 'string' || answer.code.length < 8)
+      throw new Error(`machines.pairingCode answered without a code (${Object.keys(answer ?? {})})`)
+    return { codeChars: answer.code.length }
+  })
 } else if (step === 'screens') {
   await screens(false)
   await screens(true)
