@@ -447,13 +447,18 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         worktree: this.ui.selectedWorktree,
         pane: this.ui.paneA,
       })
-    else
+    else {
+      // An explicit ?wt= link names a different worktree than the stored
+      // selection: it wins over the stored issue workspace's focus.
+      const explicitWorktree = !!parsed.worktree && parsed.worktree !== this.ui.selectedWorktree
       this.ui.patch({
         view: parsed.view,
         settingsTab: parsed.settingsTab,
         openIssueId: parsed.issueId,
         ...(parsed.worktree ? { selectedWorktree: parsed.worktree } : {}),
+        ...(explicitWorktree ? { selectedIssueId: null } : {}),
       })
+    }
     this.urlMirror = new UrlMirror(
       this.ui,
       this.router,
@@ -863,11 +868,11 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       settingsTab: route.settingsTab,
       openIssueId: asIssueIdOrNull(route.issueId),
     }
-    if (
-      route.worktree &&
+    const worktreeLink =
+      !!route.worktree &&
       route.worktree !== prev?.worktree &&
       route.worktree !== st.selectedWorktree
-    ) {
+    if (worktreeLink) {
       let canShow = this.replica.getCursor() === null
       if (!canShow && st.navigation.registeredWorktree && st.navigation.hasWorktreeSession) {
         const known = st.navigation.registeredWorktree(route.worktree)
@@ -886,7 +891,12 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
           crew === NAVIGATION_LOADING ||
           (crew ?? []).some((s) => isMachinePathWithinRoot(worktree, s.cwd))
       }
-      if (canShow) patch.selectedWorktree = route.worktree
+      if (canShow) {
+        patch.selectedWorktree = route.worktree
+        // A followed ?wt= link selects its workspace even when a stored issue
+        // workspace was selected before; the stored tab layouts still remain.
+        patch.selectedIssueId = null
+      }
     }
     // A pane the state is not already showing is a LINK (deep link, back/forward),
     // not this runtime's own mirror write.

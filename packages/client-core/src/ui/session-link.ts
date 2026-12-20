@@ -34,7 +34,7 @@ export function sessionLinkSelection(
   repositories: readonly CheckoutRepository[],
   session: Pick<SessionMeta, 'cwd' | 'issueId'>,
   linkedWorktree?: string | null,
-): { selectedIssueId?: IssueId; selectedWorktree?: string } {
+): { selectedIssueId?: IssueId | null; selectedWorktree?: string } {
   const holds = (path: string | null | undefined): path is string =>
     !!path && isMachinePathWithinRoot(path, session.cwd)
   const registered = reposToViews(repositories)
@@ -50,7 +50,10 @@ export function sessionLinkSelection(
         ? st.selectedWorktree
         : session.cwd)
   return {
-    ...(session.issueId ? { selectedIssueId: session.issueId as IssueId } : {}),
+    // An unassigned session belongs to no issue workspace: clear the previous
+    // selection so the link lands in the worktree's workspace, never another
+    // issue's (where pruning would drop the linked tab and restore its old focus).
+    selectedIssueId: session.issueId ? (session.issueId as IssueId) : null,
     ...(selectedWorktree ? { selectedWorktree } : {}),
   }
 }

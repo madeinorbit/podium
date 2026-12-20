@@ -1678,3 +1678,163 @@ describe('notification sound phase-source lifecycle', () => {
     }
   })
 })
+
+describe('explicit pane links beat the stored layout', () => {
+  const WT = '/tmp/known-repo/.worktrees/wt1'
+  const OTHER = '/tmp/other-repo'
+  const LINKED = '00000000-0000-4000-8000-000000000001'
+  const OLD = 'old-session'
+  const EXTRA = 'stored-extra-tab'
+
+  function layout(key: string, ...tabs: string[]) {
+    let ws = emptyWorkspace(key)
+    for (const tab of tabs) ws = openTab(ws, tab, { permanent: true })
+    return ws
+  }
+
+  function stored(storage: StorageApi) {
+    storage.setItem(
+      'podium.kernel-replica.ui.v1',
+      JSON.stringify({
+        version: 1,
+        selectedWorktree: WT,
+        selectedIssueId: 'iss-old',
+        dockShells: { [WT]: OLD },
+        workspaces: {
+          'mission:iss-old': layout('mission:iss-old', EXTRA, OLD),
+          [`wt:${OTHER}`]: layout(`wt:${OTHER}`, 'stored-other'),
+        },
+      }),
+    )
+  }
+
+  function replicaWithLinked(storage: StorageApi, withLinked = true) {
+    const replica = createReplicaFixture({ storage })
+    replica.applySnapshot(
+      'checkouts',
+      repositoryCheckouts(KNOWN_REPO, 'm-known').map((r) => r.value) as never,
+    )
+    replica.applySnapshot('issueProjections', [
+      {
+        id: 'iss-old',
+        updatedAt: '2026-07-01T00:00:00.000Z',
+        archived: false,
+        worktreePath: WT,
+      } as never,
+    ])
+    const rows: unknown[] = [{ ...session(OLD, WT), issueId: 'iss-old' }]
+    if (withLinked) rows.push(session(LINKED, OTHER))
+    replica.applySnapshot('sessions', rows as never)
+    return replica
+  }
+
+  it('keeps a URL pane link over the stored issue workspace', async () => {
+    const storage = memoryStorage()
+    stored(storage)
+    const replica = replicaWithLinked(storage)
+    const { engine, rw } = makeEngine({
+      storage,
+      replica,
+      url: `/workspace?wt=${encodeURIComponent(OTHER)}&pane=${LINKED}`,
+      networkEnabled: false,
+    })
+    engine.start()
+    await settle(60)
+    expect(engine.ui.paneA).toBe(LINKED)
+    expect(engine.ui.selectedIssueId).toBeNull()
+    expect(engine.ui.selectedWorktree).toBe(OTHER)
+    expect(rw.url()).toContain(`pane=${LINKED}`)
+    expect(rw.url()).toContain(`wt=${encodeURIComponent(OTHER)}`)
+    // The stored layout is still restored — only its old focus does not win.
+    expect(allTabIds(engine.ui.workspaces['mission:iss-old']!)).toEqual([EXTRA, OLD])
+    expect(engine.ui.workspaces[`wt:${OTHER}`]).toBeDefined()
+    engine.dispose()
+  })
+
+  it('keeps a followed link after the stored layout is already active', async () => {
+    const storage = memoryStorage()
+    stored(storage)
+    const replica = replicaWithLinked(storage)
+    const { engine, rw } = makeEngine({
+      storage,
+      replica,
+      url: '/workspace',
+      networkEnabled: false,
+    })
+    engine.start()
+    await settle(60)
+    expect(engine.ui.paneA).toBe(OLD)
+    expect(engine.ui.selectedIssueId).toBe('iss-old')
+
+    rw.popTo(`/workspace?wt=${encodeURIComponent(OTHER)}&pane=${LINKED}`)
+    await settle(60)
+    expect(engine.ui.paneA).toBe(LINKED)
+    expect(engine.ui.selectedIssueId).toBeNull()
+    expect(engine.ui.selectedWorktree).toBe(OTHER)
+    expect(rw.url()).toContain(`pane=${LINKED}`)
+    expect(allTabIds(engine.ui.workspaces['mission:iss-old']!)).toEqual([EXTRA, OLD])
+    engine.dispose()
+  })
+
+  it('keeps a link followed before its session row arrives', async () => {
+    const storage = memoryStorage()
+    stored(storage)
+    const replica = replicaWithLinked(storage, false)
+    const { engine, rw } = makeEngine({
+      storage,
+      replica,
+      url: `/workspace?wt=${encodeURIComponent(OTHER)}&pane=${LINKED}`,
+      networkEnabled: false,
+    })
+    engine.start()
+    await settle(30)
+    expect(rw.url()).toContain(`pane=${LINKED}`)
+
+    replica.applyChanges('sessions', [session(LINKED, OTHER) as never], [])
+    await settle(60)
+    expect(engine.ui.paneA).toBe(LINKED)
+    expect(engine.ui.selectedIssueId).toBeNull()
+    expect(engine.ui.selectedWorktree).toBe(OTHER)
+    expect(rw.url()).toContain(`pane=${LINKED}`)
+    engine.dispose()
+  })
+
+  it('restores the stored focus on a plain load without pane=', async () => {
+    const storage = memoryStorage()
+    stored(storage)
+    const replica = replicaWithLinked(storage)
+    const { engine, rw } = makeEngine({
+      storage,
+      replica,
+      url: '/workspace',
+      networkEnabled: false,
+    })
+    engine.start()
+    await settle(60)
+    expect(engine.ui.paneA).toBe(OLD)
+    expect(engine.ui.selectedIssueId).toBe('iss-old')
+    expect(engine.ui.selectedWorktree).toBe(WT)
+    expect(rw.url()).toContain(`pane=${OLD}`)
+    expect(engine.ui.dockShells[WT]).toBe(OLD)
+    engine.dispose()
+  })
+
+  it('selects an explicit worktree link without dropping stored layouts', async () => {
+    const storage = memoryStorage()
+    stored(storage)
+    const replica = replicaWithLinked(storage)
+    const { engine } = makeEngine({
+      storage,
+      replica,
+      url: `/workspace?wt=${encodeURIComponent(OTHER)}`,
+      networkEnabled: false,
+    })
+    engine.start()
+    await settle(60)
+    expect(engine.ui.selectedIssueId).toBeNull()
+    expect(engine.ui.selectedWorktree).toBe(OTHER)
+    expect(engine.ui.paneA).toBe('stored-other')
+    expect(allTabIds(engine.ui.workspaces['mission:iss-old']!)).toEqual([EXTRA, OLD])
+    engine.dispose()
+  })
+})
