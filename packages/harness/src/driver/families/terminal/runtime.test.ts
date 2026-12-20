@@ -3240,6 +3240,56 @@ describe('adopt', () => {
     expect(adopted.event.provenance).toBe('live')
     expect(Number(adopted.event.cursor.components.seq)).toBeGreaterThan(lastSeq)
   })
+  it('restores a durable provider cursor and turn epoch on a fresh daemon rebind', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    const lastSeq = Number((await session.snapshot()).cursor.components.seq)
+    const restarted = createTerminalRuntime(
+      { ...world.host, now: () => world.host.now() + 10_000 },
+      undefined,
+      createMemoryDriverSlots(),
+    )
+    const before = world.frames.length
+    restarted.register(
+      {
+        sessionId,
+        agentKind: 'claude-code',
+        cwd: SPEC.workdir,
+        resume: null,
+        observerGeneration: 2,
+        bindingVersion: 2,
+        rebind: true,
+        providerCursor: { segmentId: 'claude:restored', components: { transcript: 12, hook: 4 } },
+        turnEpoch: 3,
+        closedTurnEpoch: 2,
+      },
+      CLAUDE,
+    )
+    const adopted = world.frames
+      .slice(before)
+      .find(
+        (frame) =>
+          frame.type === 'runtimeEvent' &&
+          frame.event.t === 'process' &&
+          frame.event.ev.ev === 'adopted',
+      )
+    expect(adopted).toMatchObject({
+      type: 'runtimeEvent',
+      event: {
+        t: 'process',
+        ev: { ev: 'adopted', bindingVersion: 2 },
+        turnEpoch: 3,
+        cursor: {
+          segmentId: 'claude:restored',
+          components: { transcript: 12, hook: 4 },
+        },
+      },
+    })
+    if (adopted?.type === 'runtimeEvent')
+      expect(Number(adopted.event.cursor.components.seq)).toBeGreaterThan(lastSeq)
+    restarted.dispose()
+  })
   it('composes the host before returning adoption and propagates reconstruction failure', async () => {
     const world = makeWorld()
     const driver = world.runtime.driverFor('claude-code', CLAUDE)

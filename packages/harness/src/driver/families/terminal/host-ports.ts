@@ -33,6 +33,7 @@
  */
 
 import type { AgentKind, AgentRuntimeState, ResumeRef, SessionId } from '@podium/model'
+import type { ProviderCursor } from '@podium/protocol'
 import type {
   DaemonMessage,
   MachineDiagnosticReport,
@@ -130,6 +131,10 @@ export interface TerminalLaunched {
 export interface TerminalObservationLease {
   observerGeneration?: number
   bindingVersion?: number
+  /** The durable observation position, so a fresh daemon's first events continue it. */
+  providerCursor?: ProviderCursor
+  turnEpoch?: number
+  closedTurnEpoch?: number
 }
 
 /** What the terminal host re-attaches one surviving session from. */
