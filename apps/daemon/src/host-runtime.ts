@@ -2391,6 +2391,9 @@ export async function createDaemonHostRuntime(args: {
   const chatBodySpool = new ChatBodySpool(join(stateDir(), 'chat-body-spool'))
   chatBodyCapture = createChatBodyCapture({
     spool: chatBodySpool,
+    toolOutputDirOf: (sessionId) =>
+      observers.toolOutputDirOf(sessionId) ??
+      ctx.sessions.get(sessionId)?.harnessContext?.roots.toolOutput,
     transcriptPathOf: (sessionId) => observers.transcriptPathOf(sessionId),
     // Images (POD-9064) are read only from the session's own folders: where it works, where its
     // chat attachments are staged, and its harness's session folder (Grok keeps copies there).

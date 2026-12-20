@@ -188,6 +188,7 @@ describe('adapter roots', () => {
         config: `${HOME}/.config/opencode`,
         credentials: `${HOME}/.local/share/opencode`,
         transcripts: `${HOME}/.local/share/opencode`,
+        toolOutput: `${HOME}/.local/share/opencode/tool-output`,
       },
       selected: {
         env: { XDG_DATA_HOME: '/xdg/data', XDG_CONFIG_HOME: '/xdg/config' },
@@ -196,6 +197,7 @@ describe('adapter roots', () => {
           config: '/xdg/config/opencode',
           credentials: '/xdg/data/opencode',
           transcripts: '/xdg/data/opencode',
+          toolOutput: '/xdg/data/opencode/tool-output',
         },
       },
     },

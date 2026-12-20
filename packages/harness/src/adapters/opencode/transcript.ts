@@ -1,3 +1,4 @@
+import { basename, isAbsolute } from 'node:path'
 import type { TranscriptItem, TranscriptToolBatch } from '@podium/model'
 import {
   encodeCursor,
@@ -170,6 +171,11 @@ export function opencodePartToItems(
         },
       ]
       if (done || output !== undefined) {
+        const metadata =
+          role === 'assistant' && status === 'completed' && state
+            ? recordField(state, 'metadata')
+            : undefined
+        const saved = metadata && savedToolOutput(metadata, output)
         items.push({
           id: itemId(1),
           role: 'tool',
@@ -177,8 +183,13 @@ export function opencodePartToItems(
           text: '',
           toolName,
           ...executionOutput(
-            output ?? (typeof state?.error === 'string' ? state.error : undefined),
+            saved?.preview ??
+              output ??
+              (typeof state?.error === 'string' ? state.error : undefined),
             {
+              ...(saved
+                ? { file: { path: saved.path } }
+                : { truncated: metadata?.truncated === true }),
               ...(status === 'running' || status === 'pending'
                 ? { status: 'running' as const }
                 : status === 'error'
@@ -196,6 +207,25 @@ export function opencodePartToItems(
     }
     default:
       return []
+  }
+}
+
+/**
+ * OpenCode writes the whole output to tool-output/tool_<id> before completing the part.
+ * Only the structured metadata can name a file. Bash keeps a separate preview in
+ * metadata.output even when state.output is a file notice followed by "(no output)".
+ * Other tools (e.g. webfetch) put the notice in the preview itself.
+ */
+function savedToolOutput(
+  metadata: Record<string, unknown>,
+  output: string | undefined,
+): { path: string; preview: string | undefined } | undefined {
+  if (metadata.truncated !== true) return undefined
+  const path = stringField(metadata, 'outputPath')
+  if (!path || !isAbsolute(path) || !/^tool_[a-zA-Z0-9]+$/.test(basename(path))) return undefined
+  return {
+    path,
+    preview: (stringField(metadata, 'output') ?? output)?.replaceAll(path, '[local file]'),
   }
 }
 

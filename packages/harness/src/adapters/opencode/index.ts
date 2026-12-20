@@ -69,6 +69,7 @@ export const opencodeManifest: AgentManifest = {
       config: join(selectedRoot(env, 'XDG_CONFIG_HOME', home, '.config'), 'opencode'),
       credentials: state,
       transcripts: state,
+      toolOutput: join(state, 'tool-output'),
     }
   },
   // The XDG base dirs OpenCode keeps its data, config, state and cache under.

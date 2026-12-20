@@ -1,9 +1,14 @@
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { decodeCursor, encodeCursor } from '../../store/cursor-codec.js'
-import type { OpencodeMessagePartRow } from './transcript.js'
-import { classifyOpencodeIdleText, opencodePartToItems, opencodeRowsToItems } from './transcript.js'
-import { opencodeFileId } from './transcript.js'
 import { stampOpencodeItems } from '../../store/sources/sqlite.js'
+import type { OpencodeMessagePartRow } from './transcript.js'
+import {
+  classifyOpencodeIdleText,
+  opencodeFileId,
+  opencodePartToItems,
+  opencodeRowsToItems,
+} from './transcript.js'
 
 function row(
   overrides: Partial<OpencodeMessagePartRow> & {
@@ -60,6 +65,79 @@ describe('opencodePartToItems', () => {
     expect(items).toHaveLength(2)
     expect(items[0]).toMatchObject({ role: 'tool', toolName: 'read', toolUseId: 'call-1' })
     expect(items[1]).toMatchObject({ role: 'tool', toolResult: 'hello', toolUseId: 'call-1' })
+  })
+
+  it('declares a saved webfetch result from metadata even when its preview is short', () => {
+    // Redacted OpenCode SQLite part.data. Unlike bash, webfetch has no metadata.output.
+    const outputPath = join(
+      '/account',
+      'opencode',
+      'tool-output',
+      'tool_0123456789abCDefgh12345678',
+    )
+    const [call, result] = opencodePartToItems(
+      row({
+        messageData: '{"role":"assistant"}',
+        partData: JSON.stringify({
+          type: 'tool',
+          tool: 'webfetch',
+          callID: 'call-1',
+          state: {
+            status: 'completed',
+            input: { url: 'https://example.com', format: 'text' },
+            output: `Page heading\n\n...61500 bytes truncated...\n\nThe tool call succeeded but the output was truncated. Full output saved to: ${outputPath}\nUse Grep to search the full content or Read with offset/limit to view specific sections.`,
+            metadata: { truncated: true, outputPath },
+            title: 'https://example.com',
+            time: { start: 1000, end: 1090 },
+          },
+        }),
+      }),
+    )
+    expect(call).not.toHaveProperty('fullOutput')
+    expect(result).toMatchObject({
+      toolUseId: 'call-1',
+      toolResult: expect.stringContaining('Page heading'),
+      toolExecution: { status: 'completed', durationMs: 90, output: { capture: 'truncated' } },
+      fullOutput: { file: outputPath },
+    })
+    expect(result?.toolResult).not.toContain(outputPath)
+  })
+
+  it('never promotes a printed path, a partial result or malformed metadata to a file', () => {
+    const outputPath = '/account/opencode/tool-output/tool_abc123'
+    const output = `...output truncated...\n\nFull output saved to: ${outputPath}\n\nexample`
+    for (const state of [
+      { status: 'completed' },
+      { status: 'running', metadata: { truncated: true, outputPath } },
+      { status: 'error', metadata: { truncated: true, outputPath } },
+      { status: 'completed', metadata: { truncated: false, outputPath } },
+      { status: 'completed', metadata: { truncated: true, outputPath: 'tool_abc123' } },
+      { status: 'completed', metadata: { truncated: true, outputPath: '/tmp/other' } },
+    ]) {
+      const [, result] = opencodePartToItems(
+        row({
+          messageData: '{"role":"assistant"}',
+          partData: JSON.stringify({ type: 'tool', tool: 'bash', state: { ...state, output } }),
+        }),
+      )
+      expect(result?.toolResult).toBe(output)
+      expect(result).not.toHaveProperty('fullOutput')
+    }
+  })
+
+  it('keeps an inline result marked truncated when OpenCode saved no file', () => {
+    const output = 'matching line\n'.repeat(500)
+    const [, result] = opencodePartToItems(
+      row({
+        messageData: '{"role":"assistant"}',
+        partData: JSON.stringify({
+          type: 'tool',
+          tool: 'grep',
+          state: { status: 'completed', output, metadata: { truncated: true } },
+        }),
+      }),
+    )
+    expect(result).toMatchObject({ fullOutput: { text: output, truncated: true } })
   })
 
   it('carries a file-edit payload on edit parts', () => {

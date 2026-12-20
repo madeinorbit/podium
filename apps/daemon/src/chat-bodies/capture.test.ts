@@ -7,7 +7,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { transcriptRecordMapperFor } from '@podium/harness'
+import { harnessRoots, stampOpencodeItems, transcriptRecordMapperFor } from '@podium/harness'
 import { codexThreadItemToItems } from '@podium/harness/driver/testing'
 import {
   type FullOutputCarrier,
@@ -167,6 +167,112 @@ describe('golden: Codex 5 MB command output', () => {
       body: { sha256: sha(Buffer.from(whole)), bytes: Buffer.byteLength(whole), lines },
     })
     expect(storedBody().equals(Buffer.from(whole))).toBe(true)
+  })
+})
+
+describe('OpenCode saved tool output', () => {
+  // Redacted SQLite part.data from a completed bash command.
+  // The shortened state.output can say "(no output)" despite a nonempty saved file.
+  function bashResult(outputPath: string): TranscriptItem {
+    const [, item] = stampOpencodeItems(
+      [
+        {
+          sessionId: 'ses-1',
+          messageId: 'msg-1',
+          partId: 'prt-1',
+          timeCreated: 1000,
+          timeUpdated: 1030,
+          messageData: '{"role":"assistant"}',
+          partData: JSON.stringify({
+            type: 'tool',
+            tool: 'bash',
+            callID: 'call-1',
+            state: {
+              status: 'completed',
+              input: { command: 'cat report', description: 'Read report' },
+              output: `...output truncated...\n\nFull output saved to: ${outputPath}\n\n(no output)`,
+              metadata: {
+                output: 'report preview',
+                exit: 0,
+                description: 'Read report',
+                truncated: true,
+                outputPath,
+              },
+              title: 'Read report',
+              time: { start: 1000, end: 1030 },
+            },
+          }),
+        },
+      ],
+      'ses-1',
+    )
+    if (!item) throw new Error('missing tool result')
+    return item
+  }
+
+  function setup() {
+    const roots = harnessRoots('opencode', root, { XDG_DATA_HOME: join(root, 'account') })
+    const dir = join(root, 'account', 'opencode', 'tool-output')
+    const file = join(dir, 'tool_0123456789abCDefgh12345678')
+    const into = createChatBodyCapture({
+      spool,
+      transcriptPathOf: () => undefined, // SQLite sessions have no transcript tail.
+      toolOutputDirOf: () => roots.toolOutput,
+    })
+    return { dir, file, into }
+  }
+
+  it('stores the exact saved bytes and rebuilds the preview without a transcript file', () => {
+    const { dir, file, into } = setup()
+    mkdirSync(dir, { recursive: true })
+    const whole = output(64_000)
+    writeFileSync(file, whole)
+    const item = bashResult(file)
+    expect(item).toMatchObject({ fullOutput: { file }, toolResult: 'report preview' })
+    const done = into(SESSION, item)
+    expectPreview(done, whole)
+    expect(done.toolExecution).toMatchObject({
+      status: 'completed',
+      durationMs: 30,
+      output: { capture: 'complete', body: { sha256: sha(Buffer.from(whole)), bytes: 64_000 } },
+    })
+    expect(storedBody().equals(Buffer.from(whole))).toBe(true)
+    expect(JSON.stringify(done)).not.toContain(file)
+  })
+
+  it('keeps only the preview for expired, foreign or linked files', () => {
+    const { dir, file, into } = setup()
+    const other = join(root, 'other', 'opencode', 'tool-output')
+    const outside = join(other, 'tool_123')
+    mkdirSync(other, { recursive: true })
+    writeFileSync(outside, output(9000))
+    mkdirSync(dir, { recursive: true })
+    const linked = join(dir, 'tool_link')
+    symlinkSync(outside, linked)
+    const alias = join(dir, 'tool_alias')
+    writeFileSync(join(dir, 'tool_other'), output(9000))
+    symlinkSync(join(dir, 'tool_other'), alias)
+    for (const path of [file, outside, linked, alias]) {
+      const done = into(SESSION, bashResult(path))
+      expect(done.toolResult).toBe('report preview')
+      expect(done.toolExecution?.output).toEqual({
+        capture: 'truncated',
+        note: 'The whole output could not be read.',
+      })
+      expect(done).not.toHaveProperty('fullOutput')
+    }
+    expect(spool.list()).toEqual([])
+  })
+
+  it('does not follow a redirected output folder into another account', () => {
+    const { dir, file, into } = setup()
+    const other = join(root, 'other')
+    mkdirSync(other)
+    mkdirSync(join(root, 'account', 'opencode'), { recursive: true })
+    symlinkSync(other, dir, 'dir')
+    writeFileSync(file, output(9000))
+    expect(into(SESSION, bashResult(file)).toolResult).toBe('report preview')
+    expect(spool.list()).toEqual([])
   })
 })
 

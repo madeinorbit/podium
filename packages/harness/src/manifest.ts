@@ -249,6 +249,8 @@ export interface HarnessRoots {
   credentials?: string
   /** Root of its native transcript store. */
   transcripts?: string
+  /** Dedicated folder for tool output files when they live apart from the transcript. */
+  toolOutput?: string
   /** Where its global hook declarations live. */
   hooks?: string
 }

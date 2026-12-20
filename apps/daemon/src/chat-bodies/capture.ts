@@ -20,7 +20,7 @@
  */
 import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync, realpathSync, rmSync, writeSync } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import {
   decodeWindow,
@@ -52,6 +52,8 @@ export interface ChatBodyCaptureDeps {
   readonly spool: ChatBodySpool
   /** The session's harness transcript, whose side files lie beside it; undefined when unknown. */
   transcriptPathOf(sessionId: SessionId): string | undefined
+  /** A dedicated tool output directory from the session's pinned harness roots. */
+  toolOutputDirOf?(sessionId: SessionId): string | undefined
   /** The folders the session's images may be read from (POD-9064, `image-capture.ts`); none
    *  when absent, so only images held in the record are stored. */
   allowedFoldersOf?(sessionId: SessionId): readonly (string | undefined)[]
@@ -201,28 +203,35 @@ function captureBytes(
   })
 }
 
-/** The output is in a side file: read it only inside the session's tool-results folder. */
+/** The allowed folder comes from the session, never from the item's path. */
 function captureFile(
   deps: ChatBodyCaptureDeps,
   sessionId: SessionId,
   source: Extract<FullOutputSource, { file: string }>,
 ): Captured | undefined {
+  const dedicated = deps.toolOutputDirOf?.(sessionId)
   const transcript = deps.transcriptPathOf(sessionId)
-  if (!transcript) {
-    log.warn('a side file of a session without a known transcript was not read', { sessionId })
+  const allowed = dedicated ?? (transcript && toolResultsDirOf(transcript))
+  if (!allowed || !isAbsolute(source.file)) {
+    log.warn('a side file without a known output folder or absolute path was not read', {
+      sessionId,
+    })
     return undefined
   }
   let real: string
   let folder: string
   try {
     real = realpathSync(source.file)
-    folder = realpathSync(toolResultsDirOf(transcript))
+    // Resolve the account root but do not follow a redirected output directory outside it.
+    folder = dedicated
+      ? join(realpathSync(dirname(allowed)), basename(allowed))
+      : realpathSync(allowed)
   } catch {
     log.warn('a side file was not found', { sessionId })
     return undefined
   }
-  if (dirname(real) !== folder) {
-    log.warn("a side file outside the session's tool-results folder was not read", { sessionId })
+  if (dirname(real) !== folder || (dedicated && basename(real) !== basename(source.file))) {
+    log.warn("a side file outside the session's tool output folder was not read", { sessionId })
     return undefined
   }
   const fd = openSync(real, 'r')
