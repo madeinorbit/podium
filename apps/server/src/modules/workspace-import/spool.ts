@@ -3,6 +3,9 @@
  * storage under the target workspace's own prefix, in `import-spool/`:
  *
  *   import-spool/manifest.json    the package's manifest, byte for byte as the source wrote it
+ *   import-spool/part-index-<d>   each part's length and SHA-256 from the manifest of digest <d>,
+ *                                 {@link PART_RECORD_BYTES} a part: a part is checked with one
+ *                                 ranged read, not the whole manifest (POD-9045)
  *   import-spool/parts/NNNNNN     each part, put once its length and SHA-256 matched the manifest
  *   import-spool/handover-key     the handover private key, wrapped by the vault key provider
  *   import-spool/vault-key        the source's sealed vault key (opened only by the import job)
@@ -24,6 +27,27 @@ const handoverKey = () => blobKey(`${SPOOL_ROOT}/handover-key`)
 const vaultKey = () => blobKey(`${SPOOL_ROOT}/vault-key`)
 const partsPrefix = () => blobKey(`${SPOOL_ROOT}/parts`)
 const partKey = (index: number) => blobKey(`${SPOOL_ROOT}/${partName(index)}`)
+const partIndexKey = (digest: string) => blobKey(`${SPOOL_ROOT}/part-index-${digest}`)
+
+/** One part's record in the part index: its length (8 bytes, big-endian), then its SHA-256. */
+export const PART_RECORD_BYTES = 40
+
+/** What the part index says of one part. */
+export interface PartRecord {
+  readonly bytes: number
+  readonly sha256: string
+}
+
+/** The part index of a manifest's parts, in their index order. */
+export function encodePartIndex(parts: readonly PartRecord[]): Uint8Array {
+  const out = Buffer.alloc(parts.length * PART_RECORD_BYTES)
+  parts.forEach((part, i) => {
+    const at = i * PART_RECORD_BYTES
+    out.writeBigUInt64BE(BigInt(part.bytes), at)
+    out.write(part.sha256, at + 8, 32, 'hex')
+  })
+  return new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+}
 
 async function readAll(store: BlobStore, key: ReturnType<typeof blobKey>) {
   const found = await store.get(key)
@@ -56,6 +80,26 @@ export class ImportSpool implements PackageReader {
   /** The manifest's bytes, once; a different manifest is `different`. */
   async putManifest(bytes: Uint8Array): Promise<PutOnce> {
     return await this.putOnce(manifestKey(), bytes)
+  }
+
+  /** The part index of the manifest `digest` (from {@link encodePartIndex}), once. */
+  async putPartIndex(digest: string, bytes: Uint8Array): Promise<PutOnce> {
+    return await this.putOnce(partIndexKey(digest), bytes)
+  }
+
+  /**
+   * Part `index` of the manifest `digest`, read from its part index: `no-index` when there is
+   * no index for that digest, `undefined` when the package has no such part.
+   */
+  async partRecord(digest: string, index: number): Promise<PartRecord | 'no-index' | undefined> {
+    const got = await this.store.get(partIndexKey(digest), {
+      offset: index * PART_RECORD_BYTES,
+      length: PART_RECORD_BYTES,
+    })
+    if (got === undefined) return 'no-index'
+    const record = Buffer.from(await new Response(got.body).arrayBuffer())
+    if (record.byteLength !== PART_RECORD_BYTES) return undefined
+    return { bytes: Number(record.readBigUInt64BE(0)), sha256: record.toString('hex', 8) }
   }
 
   /** A part the caller checked against the manifest. A part key holds only verified bytes. */

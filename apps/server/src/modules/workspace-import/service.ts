@@ -59,7 +59,7 @@ import {
   type ImportGrantState,
   type WorkspaceImportGrants,
 } from './grants'
-import { ImportSpool, rangesOf } from './spool'
+import { encodePartIndex, ImportSpool, rangesOf } from './spool'
 
 const log = createLogger('server:workspace-import')
 
@@ -342,6 +342,7 @@ export class WorkspaceImportService {
         'This grant was begun with another package. Abort it, or ask for a new grant.',
       )
     }
+    await this.putPartIndex(spool, digest, manifest)
     const publicKey = await this.handoverKey(grant, spool)
     const held = await spool.heldParts()
     return {
@@ -353,6 +354,17 @@ export class WorkspaceImportService {
       vaultKeyHeld: await spool.hasSealedVaultKey(),
       handoverKey: { algorithm: WORKSPACE_IMPORT_HANDOVER_ALGORITHM, publicKey },
       rate: { partsPerMinute: this.partsPerMinute },
+    }
+  }
+
+  /** The part index of the bound manifest: derived from it, so a repeat writes the same bytes. */
+  private async putPartIndex(
+    spool: ImportSpool,
+    digest: string,
+    manifest: PackageManifest,
+  ): Promise<void> {
+    if ((await spool.putPartIndex(digest, encodePartIndex(manifest.parts))) === 'different') {
+      throw new Error(`the import spool holds another part index for manifest ${digest}`)
     }
   }
 
@@ -459,8 +471,19 @@ export class WorkspaceImportService {
         { retryAfterSeconds: 60 },
       )
     }
-    const { manifest, spool } = await this.boundManifest(grant)
-    const entry = manifest.parts[index]
+    if (grant.packageDigest === null) {
+      throw new ImportRefusal(409, 'not-begun', 'Begin the import with its manifest first.')
+    }
+    // One ranged read of the part index, not the whole manifest: a real primary's manifest is
+    // 37.5 MB for 102,349 parts, and reading it for each part took a second of an api's CPU.
+    const spool = this.spool(grant)
+    let entry = await spool.partRecord(grant.packageDigest, index)
+    if (entry === 'no-index') {
+      // Begin stopped between the manifest and its index: write the index now.
+      const { manifest } = await this.boundManifest(grant)
+      await this.putPartIndex(spool, grant.packageDigest, manifest)
+      entry = manifest.parts[index]
+    }
     if (entry === undefined) {
       throw new ImportRefusal(404, 'no-part', `The package has no part ${index}.`)
     }

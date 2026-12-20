@@ -55,7 +55,7 @@ import { bindWorkspaceImport, HOSTED_RESETS } from './job'
 import { WORKSPACE_IMPORT } from './refs'
 import { registerWorkspaceImportRoutes } from './routes'
 import { grantHash, WorkspaceImportService } from './service'
-import { ImportSpool } from './spool'
+import { ImportSpool, PART_RECORD_BYTES } from './spool'
 
 const engine = testStoreEngine()
 if (engine === 'pg') useRealMigrationChain()
@@ -440,6 +440,34 @@ describe('the hosted import', () => {
     for (const answer of [refused, early, limited]) {
       expect(JSON.stringify(answer.body)).not.toContain(TOKEN)
     }
+  })
+
+  it('checks a part against its part index, not the whole manifest (POD-9045)', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
+    expect(begun.status).toBe(200)
+    const store = hosted.files.forWorkspace(TARGET)
+    const index = blobKey(`import-spool/part-index-${source.digest}`)
+    expect((await store.head(index))?.size).toBe(source.manifest.parts.length * PART_RECORD_BYTES)
+    // Without the manifest object a part is still checked and taken: it is not read per part.
+    await store.delete(blobKey('import-spool/manifest.json'))
+    const first = source.pkg.parts.get(0) as Uint8Array
+    const bent = new Uint8Array(first)
+    bent[0] = (bent[0] ?? 0) ^ 1
+    expect((await hosted.call('PUT', 'parts/0', bent)).body.error).toBe('part-digest')
+    expect((await hosted.call('PUT', 'parts/0', first)).status).toBe(200)
+    const last = source.manifest.parts.length
+    expect((await hosted.call('PUT', `parts/${last}`, first)).body.error).toBe('no-part')
+    // Begin stopped before the index: the first part writes it from the bound manifest.
+    await store.put(
+      blobKey('import-spool/manifest.json'),
+      new TextEncoder().encode(source.manifestText),
+    )
+    await store.delete(index)
+    const second = source.pkg.parts.get(1) as Uint8Array
+    expect((await hosted.call('PUT', 'parts/1', second)).status).toBe(200)
+    expect((await store.head(index))?.size).toBe(source.manifest.parts.length * PART_RECORD_BYTES)
   })
 
   it('resumes promptly after repeated database restarts and a wrapped write timeout', async () => {

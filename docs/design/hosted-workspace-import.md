@@ -65,7 +65,8 @@ with a plain reason, for example:
 
 A begin with another manifest than the one already bound is refused.
 
-**Part** checks the part's length and SHA-256 against the manifest. The size is bounded (16 MiB a
+**Part** checks the part's length and SHA-256 against the manifest, read from a part index that
+begin writes beside it (40 bytes a part, one ranged read; the whole manifest is not read per part). The size is bounded (16 MiB a
 part, 129 MiB a begin (a manifest of at most 128 MiB), `edge-limits.ts`), and so is the rate per grant. A part already held
 is answered as held and not written again.
 
