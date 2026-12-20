@@ -9,6 +9,7 @@
  *     machines                                the workspace's machines and whether each is online
  *     wait-machines <n>                       wait until n machines are online
  *     setup                                   first-run setup (RIG_PASSWORD, RIG_PUBLIC_URL)
+ *     connect [mode]                          a set-up server enrolls its own machine (default all-in-one)
  *
  * RIG_SERVER (default http://127.0.0.1:18787). Prints JSON on stdout.
  */
@@ -103,6 +104,13 @@ if (import.meta.main) {
     // biome-ignore lint/suspicious/noExplicitAny: the first-run call, as the setup screen makes it
     await (trpc('').setup as any).complete.mutate({ publicUrl, password })
     console.log(JSON.stringify({ setup: 'complete', publicUrl }))
+  } else if (command === 'connect') {
+    // A set-up server without its own machine (a copy of one started in server mode): the
+    // settings screen's host mode choice, which enrolls this server's machine for the admin.
+    const mode = args[0] ?? 'all-in-one'
+    // biome-ignore lint/suspicious/noExplicitAny: the settings screen's call
+    await (trpc(await login()).setup as any).connect.mutate({ mode })
+    console.log(JSON.stringify({ connect: mode }))
   } else if (command === 'wait-machines') {
     const want = Number(args[0] ?? 3)
     const cookie = await login()
