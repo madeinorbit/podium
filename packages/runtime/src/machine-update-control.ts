@@ -14,6 +14,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { MachineUpdateExecutor } from './machine-update'
 import type { NativeMachineUpdateAdapter } from './machine-update-native'
+import { prepareUserSocketPath } from './user-socket'
 
 interface Endpoint {
   socketPath: string
@@ -129,6 +130,11 @@ export async function startMachineUpdateControl(
     process.platform === 'win32'
       ? createNetServer((socket) => server.emit('connection', socket))
       : server
+  if (process.platform !== 'win32') {
+    // A killed parent can leave its PID-named socket behind (a container restart reuses the
+    // PID). Remove it only when nothing answers; a live listener stays refused with EADDRINUSE.
+    await prepareUserSocketPath(endpoint.socketPath, 'machine update control socket')
+  }
   await new Promise<void>((resolve, reject) => {
     listener.once('error', reject)
     listener.listen(endpoint.socketPath, resolve)

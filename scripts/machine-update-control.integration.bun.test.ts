@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { UpdateGrantMessage } from '@podium/protocol'
@@ -68,6 +76,36 @@ describe.skipIf(process.platform === 'win32')('persistent supervisor update cont
     }
     expect(existsSync(descriptor)).toBe(false)
     expect(existsSync(runtimeDir)).toBe(true)
+  })
+
+  it('replaces a stale update socket file a killed parent left behind', async () => {
+    const { runtimeDir, executor } = setup()
+    const socketPath = join(runtimeDir, 'updates', `${process.pid}.sock`)
+    mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 })
+    writeFileSync(socketPath, '')
+    const control = await startMachineUpdateControl(runtimeDir, executor)
+    try {
+      expect(
+        JSON.parse(readFileSync(join(runtimeDir, 'machine-update-control.json'), 'utf8'))
+          .socketPath,
+      ).toBe(socketPath)
+      expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
+    } finally {
+      await control.close()
+    }
+  })
+
+  it('refuses to steal a live update socket listener', async () => {
+    const { runtimeDir, executor } = setup()
+    const first = await startMachineUpdateControl(runtimeDir, executor)
+    try {
+      await expect(startMachineUpdateControl(runtimeDir, executor)).rejects.toMatchObject({
+        code: 'EADDRINUSE',
+      })
+      expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
+    } finally {
+      await first.close()
+    }
   })
 
   it('keeps deep state roots reachable through a short persistent socket path', async () => {
