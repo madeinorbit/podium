@@ -106,7 +106,42 @@ async function world(size: number, delta = false): Promise<World> {
   const dir = mkdtempSync(join(tmpdir(), 'pod-6227-sync-feed-'))
   const path = join(dir, 'podium.db')
   const store = await openTestStore(path)
+  // A Postgres NOTIFY is delivered to this process's listener asynchronously and can outlive
+  // world setup, waking a feed tail or a nudge read inside a counted admission. Mute the
+  // wake-up publishers while the fixture writes and restores them once it is settled.
+  const wakeUps = store.database.wakeUps
+  const muted = {
+    publish: wakeUps.publish,
+    publishMachineNudge: wakeUps.publishMachineNudge,
+    publishJob: wakeUps.publishJob,
+    publishEffects: wakeUps.publishEffects,
+    publishCredentials: wakeUps.publishCredentials,
+    publishMemberAccess: wakeUps.publishMemberAccess,
+    publishVisibility: wakeUps.publishVisibility,
+    publishWorkspaceState: wakeUps.publishWorkspaceState,
+    publishSavedReadings: wakeUps.publishSavedReadings,
+    publishMachineLinks: wakeUps.publishMachineLinks,
+    publishClientLogLevels: wakeUps.publishClientLogLevels,
+  }
+  wakeUps.publish = () => {}
+  wakeUps.publishMachineNudge = () => {}
+  wakeUps.publishJob = () => {}
+  wakeUps.publishEffects = () => {}
+  wakeUps.publishCredentials = () => {}
+  wakeUps.publishMemberAccess = () => {}
+  wakeUps.publishVisibility = () => {}
+  wakeUps.publishWorkspaceState = () => {}
+  wakeUps.publishSavedReadings = () => {}
+  wakeUps.publishMachineLinks = () => {}
+  wakeUps.publishClientLogLevels = () => {}
+  const restoreWakeUps = () => Object.assign(wakeUps, muted)
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // A session's handed-over start triggers login propagation fire-and-forget; it belongs to
+  // the start, not this feed pin, and its opt-in read would otherwise race the admission.
+  reg.live.loginPropagation.schedule = async () => ({
+    status: 'skipped',
+    reason: 'feed admission pin',
+  })
   // The daemon runs no `session.run`: a run it played would poll its session's state every
   // 20 ms until the session bound, which a test daemon never does, so a counted window caught
   // one read per session at the large size, more the longer the window (POD-7769).
@@ -160,6 +195,7 @@ async function world(size: number, delta = false): Promise<World> {
   // A delayed nudge from the setup's commands must not hand commands over inside a pin's
   // window, and admission reads the store only.
   await reg.machineCommands.close()
+  restoreWakeUps()
   return { dir, path, store, reg, owner, issues, from }
 }
 

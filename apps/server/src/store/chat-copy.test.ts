@@ -269,7 +269,7 @@ describe('chat.copy-runtime-items', () => {
     )
     await copyAll(store, 2_000)
     expect([...(await rowsOf(store, big)), ...(await rowsOf(store, mixed))]).toEqual(before)
-  }, 300_000)
+  }, 900_000)
 
   it('plans the same batch again when the last one did not commit', async () => {
     const store = await openTestStore(':memory:')

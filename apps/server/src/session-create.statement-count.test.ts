@@ -81,6 +81,10 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     wakeUp: { pollIntervalMs: 0 },
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // GitRefWatchRefresh debounces two seconds after the saved records hydration and the attach
+  // below write; its pass would land inside the 5-session count but not the 200-session one.
+  // This pin measures session create, so the watch recheck takes no statements here.
+  reg.gitRefWatch.landingBasesChanged = async () => {}
   // A handed-over start triggers login propagation fire-and-forget. Hold its
   // schedule until the run reaches a known point, then execute it sequentially:
   // otherwise its reads race the operation's other root statements differently

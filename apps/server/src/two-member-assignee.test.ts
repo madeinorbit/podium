@@ -15,13 +15,15 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 
 import { asIssueId, type SessionId, type UserId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { afterCommit } from './store/executor/executor'
 import { localRefreshOf } from './modules/local-refresh'
+import { afterCommit } from './store/executor/executor'
 import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
 import {
   countStatements,
+  muteWakeUpPublishing,
   quietBackgroundWork,
   settledCommand,
+  settlePostCommitWork,
 } from './test-support/statement-count'
 import {
   MEMBERS,
@@ -227,46 +229,66 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
     // land inside one size's window); restart it after, since a later test runs `issues.stop`,
     // an effect record whose runner is woken by this feed.
     await quietBackgroundWork(reg)
-    await store.database.effectsSettled()
-    await reg.changeLedger.authority.settled()
     const deps = reg.issues.reports.store.deps
     const hook = deps.onIssueReassigned
     if (!hook) throw new Error('the reassignment notice hook is not composed')
-    const measure = async (defer: boolean) => {
-      const task = await aliceTask(`notice statement probe ${defer}`)
-      const spy = defer
-        ? vi.spyOn(deps, 'onIssueReassigned').mockImplementation(async (_writer, facts) => {
-            afterCommit(
-              () =>
-                outsideWriteProvenance(() => hook(reg.issues.reports.store.serverWriter, facts)),
-              'test-old-reassignment-notices',
-            )
+    const unmute = muteWakeUpPublishing(store)
+    const originalGitWatch = reg.gitRefWatch.landingBasesChanged
+    reg.gitRefWatch.landingBasesChanged = async () => {}
+    const originalNudgeCheck = reg.machineNudges.check
+    reg.machineNudges.check = () => {}
+    let saved!: Awaited<ReturnType<typeof countStatements>>
+    let deferred!: Awaited<ReturnType<typeof countStatements>>
+    try {
+      await reg.machineNudges.settled()
+      await settlePostCommitWork(store)
+      await reg.changeLedger.authority.settled()
+      const measure = async (defer: boolean) => {
+        const task = await aliceTask(`notice statement probe ${defer}`)
+        // The task's own commit publishes asynchronously; drain it before the next count.
+        await settlePostCommitWork(store)
+        await reg.changeLedger.authority.settled()
+        const spy = defer
+          ? vi.spyOn(deps, 'onIssueReassigned').mockImplementation(async (_writer, facts) => {
+              afterCommit(
+                () =>
+                  outsideWriteProvenance(() => hook(reg.issues.reports.store.serverWriter, facts)),
+                'test-old-reassignment-notices',
+              )
+            })
+          : undefined
+        try {
+          const tally = await countStatements(store, async () => {
+            await settledCommand(async () => {
+              await reg.issues.crud.update(
+                reg.issues.reports.store.serverWriter,
+                task.id,
+                {},
+                { owner: bob, caller: alice },
+              )
+            })
+            // Include the commit's own publication deterministically in both arms.
+            await settlePostCommitWork(store)
+            await reg.changeLedger.authority.settled()
           })
-        : undefined
-      try {
-        const tally = await countStatements(store, () =>
-          settledCommand(async () => {
-            await reg.issues.crud.update(
-              reg.issues.reports.store.serverWriter,
-              task.id,
-              {},
-              { owner: bob, caller: alice },
-            )
-          }),
-        )
-        expect(
-          (await store.messages.listMessagesFor({ kind: 'operator' })).filter(
-            (row) => row.fromName === 'issue-reassign' && row.body.includes(`#${task.seq} `),
-          ),
-        ).toHaveLength(2)
-        return tally
-      } finally {
-        spy?.mockRestore()
+          expect(
+            (await store.messages.listMessagesFor({ kind: 'operator' })).filter(
+              (row) => row.fromName === 'issue-reassign' && row.body.includes(`#${task.seq} `),
+            ),
+          ).toHaveLength(2)
+          return tally
+        } finally {
+          spy?.mockRestore()
+        }
       }
+      saved = await measure(false)
+      deferred = await measure(true)
+    } finally {
+      reg.machineNudges.check = originalNudgeCheck
+      reg.gitRefWatch.landingBasesChanged = originalGitWatch
+      unmute()
+      localRefreshOf(store).on([], () => {})
     }
-    const saved = await measure(false)
-    const deferred = await measure(true)
-    localRefreshOf(store).on([], () => {})
     const delta = [...new Set([...saved.byQuery.keys(), ...deferred.byQuery.keys()])].flatMap(
       (key) => {
         const difference = (saved.byQuery.get(key) ?? 0) - (deferred.byQuery.get(key) ?? 0)
