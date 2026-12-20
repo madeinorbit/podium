@@ -16,7 +16,8 @@
  * browser or code is ever honoured by the copy or by what it moves.
  *
  * Reach: ntfy topics are cleared, the notification e-mail and every invited address become
- * example.com addresses, provider-login addresses inside JSON become example.com addresses,
+ * example.com addresses, provider-login addresses (in JSON and in the usage windows) become
+ * example.com addresses (one per real address),
  * sign-in sessions and carried sign-ins are deleted, every automation is disabled.
  *
  * Prints counts by table and column only, never a value.
@@ -93,9 +94,15 @@ function dummySecret(plaintext: Buffer): Buffer {
 }
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
-let addressCounter = 0
-const exampleAddress = () => `person${++addressCounter}@example.com`
-const scrubAddresses = (text: string) => text.replace(EMAIL, () => exampleAddress())
+// One dummy per real address, so rows that named the same address still name the same one.
+const addresses = new Map<string, string>()
+const exampleAddress = (address: string) => {
+  const real = address.toLowerCase()
+  let dummy = addresses.get(real)
+  if (!dummy) addresses.set(real, (dummy = `person${addresses.size + 1}@example.com`))
+  return dummy
+}
+const scrubAddresses = (text: string) => text.replace(EMAIL, exampleAddress)
 
 // ---- the database ----
 
@@ -312,6 +319,8 @@ db.transaction(() => {
   addressColumn('credentials', 'identity')
   addressColumn('credential_sign_in_attempts', 'outcome_json')
   addressColumn('machines', 'inventory_json')
+  // Provider logins (harness::address) of the usage windows.
+  addressColumn('quota_windows', 'account_key')
 
   if (tableExists('automations'))
     count(
