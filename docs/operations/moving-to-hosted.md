@@ -15,37 +15,28 @@ server becomes an ordinary machine of the hosted workspace.
 How the move works inside is in [data-and-upgrades.md](../data-and-upgrades.md) under
 "Moving the server to Podium Cloud". You do not need it to follow these steps.
 
-## Times to expect
+## When the workspace is frozen
 
-For a **58 GB workspace with about 102,000 parts**, the planning target is **about 40 minutes
-frozen** on a link with an 85 ms round trip. This is an estimate. It assumes the upload
-sustains about 48 MB/s (roughly 400 Mbit/s) and 85 parts per second for 20 minutes, with
-another 20 minutes for preparing the package, importing it and switching servers. The source
-sends up to 16 parts at once. Many small files, slower storage or more database rows can
-extend the freeze. At 100 Mbit/s, the bytes alone take at least 77 minutes.
+Allow time for a live copy first. In a 58 GB example, the server could copy 50,865 transcript
+files (46.45 GB) before the freeze. The remaining work still included 13.23 GB of artifacts,
+about 825,000 rows and the switch to Podium Cloud. Plan for a quiet period. The number of rows,
+storage speed and network speed all affect the length of the freeze.
 
-Check that the plan allows the stored files and that the hosted service accepts a package
-this large. Its default package limit is 50 GiB. A 58 GB move needs a higher limit.
-
-An earlier test on a local network measured a smaller workspace with the following contents.
-
-- about 4,900 issues and 4,300 ended sessions;
-- a delivery ledger of 700,000 messages;
-- 2.0 GB of data, 714,603 rows.
-
-| Phase (as the screen names it) | Time | What happens |
+| Step on the move screen | Can people make changes? | What happens |
 |---|---|---|
-| Getting the import grant (account page) | a few seconds | |
-| Checking the move | under 2 s | Podium Cloud, the grant and every online machine are checked. Nothing is frozen yet. |
-| Pausing this server, Opening the import | 1 min 45 s | The server freezes the workspace, saves the rows and hashes the files. |
-| Verifying the copy | 2 min | The source uploads 250 parts. |
-| Switching servers | 12 min 50 s | Podium Cloud imports the package, then the old server hands over. |
-| **From start to done** | **16 min 30 s** | |
+| Checking the move | Yes | Check the grant, versions, space and online machines. |
+| Copying transcripts | Yes | Copy and read back session transcript files. At the end, pause only transcript mirroring to catch changes and verify the whole set. |
+| Verifying the copy | Yes | Check that the grant is still valid. |
+| Pausing this server | No | Freeze the source, prepare and upload the rows and all remaining files, then verify the package. |
+| Switching servers | No, until the switch finishes | Import the workspace and hand over to Podium Cloud. |
 
-The workspace is frozen from "Pausing this server" to the end: people can still open it, but
-every change is refused until the move ends. Sessions keep running. The machines hold their
-sessions' output and send it to Podium Cloud afterwards, so nothing is lost. Plan the move for
-a quiet time. A smaller workspace is faster; the import time grows with the number of rows.
+During the freeze people can still view the source. Sessions keep running on their machines.
+Output produced while mirroring is paused stays on the machines. When they connect to Podium
+Cloud, mirroring continues from the last position copied with the workspace. If the move stops
+before the switch, the original server resumes mirroring instead.
+
+Check the plan and the hosted import limit against the **whole** workspace, including the
+transcripts. The default limit is 50 GiB. A 58 GB move needs a higher limit.
 
 ## Before the move
 
@@ -78,14 +69,18 @@ Work through this list on the self-hosted server.
 1. **Get an import grant.** On the Podium Cloud account page, open your organization and find
    **Move a self-hosted workspace here**. Issue a grant and copy it. The grant is a secret, so
    treat it as a password: it lets anyone who has it move a workspace into your account. It
-   is used once.
+   is used once. Issue it close to the start. Allow enough time for both the live copy and the
+   package upload before the grant expires (24 hours by default).
 2. **Start the move.** On the self-hosted server, sign in as an administrator and open
    Settings → Machines → **Move server** → **Podium Cloud**. Copy the **Podium Cloud API
    address** shown beside the grant into the field with the same name, then paste the grant.
    The account page URL won’t work.
 3. **Confirm.** Type `MOVE TO PODIUM CLOUD` and press **Move to Podium Cloud**.
 4. **Watch the steps.** The screen shows the phases from the table above, each with its state.
-   The move does not need the tab: you can close it and come back.
+   During **Copying transcripts**, watch the number of files checked and then the byte count.
+   The count can restart as the server checks files changed during the live copy. Look for
+   **Verified** with the file count and byte total. Expand it to see the SHA-256 digest that
+   both servers agreed on. You can close the tab and come back.
 5. **When it is done**, the screen says the workspace is on Podium Cloud and links to it. A tab
    that was open on the old address shows "This workspace moved to Podium Cloud". The desktop
    app asks once whether to switch to the new address, then opens it.
@@ -104,6 +99,8 @@ Work through this list on the self-hosted server.
   trusted another key than your server's; trust Podium Cloud's key on it by hand.
 - The running sessions are still running. Their output from before, during and after the move
   is in one history.
+- Open an older session and a running one. Chat history comes with the workspace. A message
+  that older history is still copying clears as the missing messages arrive.
 - Send a prompt to a session, send a mail, upload an artifact and search for an issue.
 
 ## Stopping a move
@@ -113,12 +110,16 @@ Work through this list on the self-hosted server.
   drops everything it received. Within seconds the self-hosted server lifts the freeze and
   serves the workspace as before. Nothing in the workspace is lost. The self-hosted move screen
   has no cancel button.
-- **A grant that was used is spent.** If the move had started sending, get a new grant from
-  the account page before you try again. A move that stopped during "Checking the move" can use
-  the same grant again.
-- **A server that stopped during the move** (a crash, a power cut, a restart) does not serve
-  the workspace when it starts again. It waits for the move's recovery: it asks Podium Cloud
-  how far the import got, then either finishes the move or stops it and serves the workspace
+- **A transcript copy that stops before the freeze** leaves the original workspace available.
+  Restore the connection or restart the source. If the move stopped, retry with the same
+  unexpired grant while it is still waiting. Podium Cloud rechecks files it already has and
+  only needs missing or changed bytes sent again. No second freeze is needed for transcripts.
+  Keep the original state directory intact. To abandon the copy, cancel the grant. Cancellation
+  or expiry schedules removal of the staged files.
+- **Once the package upload begins**, the grant is bound to that package. If the move is
+  aborted, or if you cancelled the grant or it expired, get a new grant before starting over.
+- **A server that stopped after pausing the workspace** waits for recovery when it restarts.
+  It asks Podium Cloud how far the import got, then finishes the move or serves the workspace
   again. If the move screen is open, use **Check the new server**. After a restart the web
   address may answer "not found". Leave the original server running and run
   **`podium move-recover`** on that computer as the OS user that runs the server. Select the
@@ -139,9 +140,13 @@ direction, not an undo.
 
 On the old computer, these stay:
 
-- **The old database, frozen.** It holds the workspace as it was at the start of the move.
+- **The old database, frozen.** It holds the workspace as it was at the freeze.
   Nothing writes to it again.
 - **The workspace package** that was sent, under `.server-transfer/` in the state directory.
+- **The original transcript files.** The package records their verified count, size and digest.
+  It contains no copy of their bytes. Keep the originals until you have checked the hosted
+  workspace. The same confirmation is in `.server-transfer/journal.json` under
+  `record.hosted.transcripts`.
 - **Your own backup** from before the move.
 - **The daemon.** The computer is now a machine of the hosted workspace and runs sessions as
   any machine does.

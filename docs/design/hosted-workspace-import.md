@@ -43,6 +43,10 @@ grant is the bearer token.
 
 | Route | Body | Answer |
 | --- | --- | --- |
+| `POST /import/v1/transcript-inventory` | sorted array of `[key, bytes, sha256]` | inventory digest, version and held index ranges |
+| `GET /import/v1/transcripts/:offset` | | stored file digest and receipt, or null |
+| `PUT /import/v1/transcripts/:offset` | one file | digest and receipt after read-back |
+| `POST /import/v1/transcripts/verify` | `{ receipts }` | verified `{ files, bytes, sha256 }` |
 | `POST /import/v1/begin` | `{ manifest, figures }` | the parts held, the handover public key |
 | `PUT /import/v1/parts/:index` | the part's bytes | `{ index, held }` |
 | `GET /import/v1/status` | | the state, the parts held, the progress; in every state, a waiting grant included, what this server takes: `schemaLevel`, `maxPackageBytes`, `minDaemonWireVersion` and `updatePubkey` (the update key its machines pin, when it publishes one), so a source refuses before it fences its workspace. It spends nothing |
@@ -50,9 +54,9 @@ grant is the bearer token.
 | `POST /import/v1/finish` | `{ moverMemberId }` | 202 `{ state: 'importing' }` |
 | `POST /import/v1/abort` | | 202 `{ state: 'aborting' }` |
 
-Every route is idempotent. A repeated step finds its effect in the spool or in the grant and
-gives the same answer. Any api process may take any step: the state is the grant (the edition's
-database) and the spool (object storage).
+A retry can reach any api process. The grant lives in the edition's database. The spool and
+the transcript files live in workspace object storage. Repeating an inventory returns a new
+view of the files already held.
 
 **Begin** checks the manifest as the importer would: format, schema level and tables. It then
 checks the operator's size limit (`PODIUM_IMPORT_MAX_BYTES`) and the plan's counted limits with
@@ -73,6 +77,62 @@ begin. One conditional put stores the verified part. A repeated put of the same 
 without replacing the object. The edge allows 16 MiB per part and 129 MiB per begin, including
 a manifest of at most 128 MiB.
 
+## Transcripts before the freeze
+
+A hosted move has one fence and one commit. Before either, `server-transfer/transcript-copy.ts`
+copies the transcript lake under the existing bearer grant. This step leaves the grant
+`waiting`. Deploy the receiver and regenerate the hosted front before using the new source.
+The front needs 128 MiB at `/import/v1/transcript-inventory` and 16 MiB at
+`/import/v1/transcripts/`. A missing route stops the move while the source still serves.
+
+1. With the mirror running, list `transcripts/` in ascending blob-key order and hash each
+   object. The source remembers the version it read. A mirror can append, rotate, rewrite or
+   remove a file. The inventory never assumes that a key is immutable.
+2. The receiver accepts only unique, ordered transcript keys. It checks the workspace is
+   unused, the size limit, plan and remaining grant lifetime at the maximum request rate.
+   One inventory per workspace in `import-spool/transcripts` doubles as a ranged index.
+   A conditional write to `import-spool/transcript-state` coordinates replacement, verification
+   and binding. Replacement deletes obsolete and differently sized files before accepting
+   writes. A held range only promises that a key of the right size is present.
+3. Up to 16 workers copy missing files to their final workspace keys. Requests carry
+   `x-transcript-version` and the offset of the newline preceding the tuple in the index.
+   The receiver looks up the key and checks length and SHA-256 before a conditional put.
+   It reads back the stored bytes and returns their digest and a receipt. A retry checks held
+   files with GET and only uploads files whose digest differs or whose bytes are missing.
+4. Drain and pause just the transcript mirror. Re-list, check file versions, hash changes and
+   reconcile the inventory while the workspace is still writable. A file that changed during
+   its first upload gets another chance here. Compare the hosted listing against every
+   tuple. The receipt for each read-back is SHA-256 of `JSON.stringify([key, digest, etag])`.
+   Both ends hash the concatenated lowercase hex receipts in key order. This checks that the
+   listed versions are the ones read back, including same-size replacements.
+5. The portable proof is the file count, byte total and SHA-256 of the concatenation of
+   `JSON.stringify([key, bytes, sha256]) + '\n'` in that same order. Keys are ASCII and
+   hashes are lowercase hex. The index's extra leading newline is excluded. Both sides must
+   agree before the source proceeds. The move screen shows scan and copy progress and the
+   verified proof, also saved as `record.hosted.transcripts` in the source journal.
+
+The mirror remains paused through the switch. New machine output stays on the machines.
+On reconnect they send it to the hosted mirror from the cursor imported with the rows.
+The proof covers the set at that cursor. Later mirroring may immediately extend it.
+Chat reads the imported history rows, packs and bodies. Those travel inside the fence.
+Hosted opens only after the raw transcript set has been verified. A chat still awaiting
+older history displays the existing copying message and fills in as history arrives.
+
+The frozen export checks class totals and puts the proof in `manifest.transcripts`.
+No transcript bytes are read or sent in that package. `manifest.files.transcript` retains
+the full counts for quota and import checks. Begin binds exactly the verified proof to the
+package. The importer refuses a mixture of a proof and transcript parts, and requires the
+bound proof for this form of package. Ordinary self-contained packages, including moves
+to another machine, still carry their files.
+
+A failed copy leaves the source files in place and resumes mirroring. Retry with the same
+valid waiting grant to reuse the held bytes. A process restart requires another live check
+because the mirror pause was local to the old process. Revocation or expiry of a waiting
+grant schedules `workspace-import.run` to remove the workspace prefix, including the staged
+files and index. An in-flight write that finishes after cancellation schedules cleanup again.
+After success, spool cleanup removes the index and control data along with the ordinary
+import spool. No source server process is needed after the commit.
+
 ## Upload time and limits
 
 The source keeps up to **16 uploads and 64 MiB of part data** in flight. A free slot takes
@@ -88,12 +148,11 @@ of 1 MiB or more**. The counters share one database statement across all API pro
 Begin advertises the overall rate as 12,000 parts per minute for existing sources. Excess
 requests receive HTTP 429 with `Retry-After: 1` before any object storage work.
 
-For 58 GB across about 102,000 parts, the planning target is **about 40 minutes frozen**.
-That allows 20 minutes for upload at an effective 85 parts/s and 48 MB/s, and 20 minutes
-for export, import and cutover combined. This estimate assumes the plan and the operator's
-package limit admit the workspace. The actual time also depends on row count and storage
-latency. Version 1 assigns one file range per part. Packing multiple files together would
-require negotiating support with the receiver.
+Transcript PUTs and read-back requests share the grant's upload counters. The import byte
+limit includes the verified transcript bytes once, in addition to the package parts.
+The frozen upload contains rows, artifacts, chat packs and bodies and every other required
+file class. Its duration depends on their size, the row count and storage and network
+latency. Version 1 assigns one file range per part.
 
 ## The spool
 
@@ -216,6 +275,12 @@ upgrade and ask to finish again. Stored bytes are measured by the ordinary `usag
 which is seeded when the workspace is provisioned.
 
 ## Evidence
+
+- `server-transfer/hosted-move.test.ts` covers the live copy, changed files, a lost connection,
+  a rejected proof before fencing, the frozen package and mirroring from the imported cursor.
+  `workspace-import/workspace-import.test.ts` covers read-back, binding, expiry, quotas and
+  cleanup of a waiting grant. `MachinesPanel.test.tsx` checks the progress and proof.
+  `ChatView.machine-offline.test.tsx` checks pending history and its arrival.
 
 - `apps/server/src/modules/workspace-import/workspace-import.test.ts` covers the whole move
   in-process: refusals, the rate limit, a resumed upload, a mover the package does not know, and
