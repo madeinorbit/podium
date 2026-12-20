@@ -103,6 +103,8 @@ describe('server update signing key', () => {
             getMachineByToken: async () => ({ id: machineId }),
             getMachine: async () => ({ id: machineId, name: 'joined', revokedAt: null }),
           },
+          // Not a moved-in workspace: no move rotation (POD-9045).
+          settings: { moveUpdateKeyRotation: async () => undefined },
         },
         updatePubkey: () =>
           readOrCreateUpdateSigningKey(db, { secrets: instanceInstallSecrets }).publicKey,
