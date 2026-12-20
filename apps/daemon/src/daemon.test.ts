@@ -91,7 +91,7 @@ import {
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { WebSocketServer, type WebSocket as WS } from 'ws'
+import type { WebSocketServer, WebSocket as WS } from 'ws'
 import type { DaemonContext } from './control/context'
 import { launchServerDriverSession, sessionHandlers, stopSessionProcess } from './control/session'
 import {
@@ -106,6 +106,7 @@ import {
 } from './daemon'
 import { type MemoryBreakdownJobInput, runMemoryBreakdownJob } from './discovery-jobs'
 import { parseBackendArg } from './durable-backend'
+import { serveFakeLiveWhere } from './fixtures/fake-live-where'
 import {
   answerMachineReports,
   type FakeReportServerState,
@@ -127,6 +128,13 @@ import { createSessionObservers, type ReattachControl } from './session-observer
 import { sessionRuntimeDir } from './session-posture'
 import { TopicWatchRegistry } from './topics/watch-registry'
 import { DiscoveryWorkerClient, type WorkerLike } from './worker-client'
+
+/** A fake daemon server that also answers the live directory (POD-9105). */
+function fakeServer(port = 0): WebSocketServer {
+  const wss = fakeServer(port)
+  serveFakeLiveWhere(wss)
+  return wss
+}
 
 // POD-518: every mkdtemp in this file is tracked and removed when the file's
 // tests finish, so a suite run leaves nothing behind in tmp.
@@ -407,7 +415,7 @@ describe('daemon multi-bridge', () => {
   beforeEach(async () => {
     received = []
     launchOpts = []
-    wss = new WebSocketServer({ port: 0 })
+    wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const connected = new Promise<void>((r) => {
@@ -845,7 +853,7 @@ describe('daemon multi-bridge', () => {
   }, 10_000)
 
   it('processes control frames sent immediately after helloOk', async () => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const root = trackTmp('podium-immediate-control-')
@@ -1508,7 +1516,7 @@ describe('default server-driver spawn integration', () => {
 
     const sent: DaemonMessage[] = []
     const productionSessionId = asSessionId('production-grace-home')
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     let daemon: DaemonHandle | undefined
     let serverSocket: WS | undefined
     try {
@@ -1954,7 +1962,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
   it('keeps the host session alive after the daemon closes, reattaches, and fails for a missing label', async () => {
     const sessionId = asSessionId(`ab-survive-${process.pid}`)
     const label = `podium-${sessionId}`
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
@@ -2071,7 +2079,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
   it('a daemon restarted while the server is unreachable recovers the agent, typable after the link returns', async () => {
     const sessionId = asSessionId(`ab-held-${process.pid}`)
     const label = `podium-${sessionId}`
-    let wss = new WebSocketServer({ port: 0 })
+    let wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const received: ReceivedFrame[] = []
@@ -2132,7 +2140,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       expect(await hostHasSession(label)).toBe(true)
 
       // The link returns. The server only asks what the daemon holds; it orders no reattach.
-      wss = new WebSocketServer({ port })
+      wss = fakeServer(port)
       connected = accept(wss)
       await connected
       // A machine that connects is told `attached` for its sessions (POD-7760); a device
@@ -2184,7 +2192,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     // the bridge returns early and never attaches at all.
     const sessionId = asSessionId(`ab-reattach-size-${process.pid}`)
     const label = `podium-${sessionId}`
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
@@ -2337,7 +2345,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       send: (msg: unknown) => void
       ready: Promise<void>
     }> => {
-      const wss = new WebSocketServer({ port: 0 })
+      const wss = fakeServer()
       await new Promise<void>((r) => wss.once('listening', () => r()))
       const received: ReceivedFrame[] = []
       let socket!: WS
@@ -2462,7 +2470,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
         send: (msg: unknown) => void
         ready: Promise<void>
       }> => {
-        const wss = new WebSocketServer({ port: 0 })
+        const wss = fakeServer()
         await new Promise<void>((r) => wss.once('listening', () => r()))
         const received: ReceivedFrame[] = []
         let socket!: WS
@@ -2561,7 +2569,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
   it('close({ reapSessions: true }) kills the durable sessions instead of detaching', async () => {
     const sessionId = asSessionId(`ab-reap-${process.pid}`)
     const label = `podium-${sessionId}`
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
@@ -2683,7 +2691,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
   it('re-adopts a running session after a daemon restart with no abduco binary on PATH', async () => {
     const sessionId = asSessionId(`ab-mixed-${process.pid}`)
     const label = `podium-${sessionId}`
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const received: ReceivedFrame[] = []
@@ -2816,7 +2824,7 @@ describe.skipIf(!hasLegacyAbduco)('daemon adopts a running abduco session', () =
     // require the surviving master to remain live without an agentExit.
     const sessionId = asSessionId(`ab-noexit-${process.pid}`)
     const label = `podium-${sessionId}`
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
 
@@ -2901,7 +2909,7 @@ describe('daemon conversation discovery', () => {
         title: 'Cached session',
       },
     ]
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const received: ReceivedFrame[] = []
@@ -2946,7 +2954,7 @@ describe('daemon conversation discovery', () => {
   it('an all-empty worker delta produces no conversation value report', async () => {
     // The common case every 15s: nothing moved. An empty delta must not fan a
     // pointless conversation report out to every client.
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const received: ReceivedFrame[] = []
@@ -2998,7 +3006,7 @@ describe('daemon conversation discovery', () => {
       removed: [],
       diagnostics: [],
     })
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const received: ReceivedFrame[] = []
@@ -3051,7 +3059,7 @@ describe('daemon conversation discovery', () => {
 describe('daemon host metrics', () => {
   it('pushes hostMetrics immediately on connect and again on the interval', async () => {
     const received: ReceivedFrame[] = []
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     wss.on('connection', (ws) => {
@@ -3093,7 +3101,7 @@ describe('daemon host metrics', () => {
 
   it('on a topics.v1 link samples only while the server demands machine.metrics', async () => {
     const received: ReceivedFrame[] = []
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     let server: WS | undefined
@@ -3162,7 +3170,7 @@ describe('daemon host metrics', () => {
     // The REAL registry the host runtime builds: caught as it registers its producers.
     const register = vi.spyOn(TopicWatchRegistry.prototype, 'register')
     const received: ReceivedFrame[] = []
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const servers: WS[] = []
@@ -3281,7 +3289,7 @@ describe('daemon host metrics', () => {
 
   it('stays silent when metrics.background is false', async () => {
     const received: ReceivedFrame[] = []
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     wss.on('connection', (ws) => {
@@ -3319,7 +3327,7 @@ describe('daemon memory breakdown', () => {
     'attributes a live session by its process tree and answers the request',
     async () => {
       const received: ReceivedFrame[] = []
-      const wss = new WebSocketServer({ port: 0 })
+      const wss = fakeServer()
       await new Promise<void>((r) => wss.once('listening', () => r()))
       const port = (wss.address() as { port: number }).port
       let serverWs: WS | undefined
@@ -3398,7 +3406,7 @@ describe('Codex identity receipt recovery', () => {
       await mkdir(receiptDir, { recursive: true })
       await writeFile(receiptPath, JSON.stringify({ session_id: 'thread-a' }))
 
-      const wss = new WebSocketServer({ port: 0 })
+      const wss = fakeServer()
       await new Promise<void>((resolve) => wss.once('listening', resolve))
       const received: ReceivedFrame[] = []
       let serverSocket!: WS
@@ -3495,7 +3503,7 @@ describe('agent state instrumentation', () => {
   beforeEach(async () => {
     received = []
     settingsDir = trackTmp('podium-hooks-')
-    wss = new WebSocketServer({ port: 0 })
+    wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const port = (wss.address() as { port: number }).port
     const connected = new Promise<void>((r) => {
@@ -3923,7 +3931,7 @@ describe('daemon transcript read + delta (cursor protocol)', () => {
   const daemons: DaemonHandle[] = []
 
   const startServer = async (): Promise<TestServer> => {
-    const wss = new WebSocketServer({ port: 0 })
+    const wss = fakeServer()
     await new Promise<void>((r) => wss.once('listening', () => r()))
     const received: ReceivedFrame[] = []
     let socket!: WS

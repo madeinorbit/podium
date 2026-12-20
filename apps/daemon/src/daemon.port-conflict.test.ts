@@ -8,6 +8,7 @@ import { CAP_MACHINE_REPORTS_V1, parseDaemonMessage } from '@podium/protocol/dae
 import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocketServer, type WebSocket as WS } from 'ws'
 import { type DaemonHandle, startDaemon } from './daemon'
+import { serveFakeLiveWhere } from './fixtures/fake-live-where'
 import {
   answerMachineReports,
   fakeReportServerState,
@@ -57,6 +58,7 @@ describe('daemon boot with a taken hook port', () => {
     const received: ReceivedFrame[] = []
     const reports = fakeReportServerState()
     const wss = new WebSocketServer({ port: 0 })
+    serveFakeLiveWhere(wss)
     await new Promise<void>((r) => wss.once('listening', () => r()))
     wss.on('connection', (ws: WS) => {
       let authed = false
