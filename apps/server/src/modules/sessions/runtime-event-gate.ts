@@ -96,10 +96,12 @@ export type RuntimeEventGateResult =
     }
   | { kind: 'fine-live-only' }
   /**
-   * A complete item from an OLDER observer generation (POD-9053): stored in the session's item
-   * store, insert-only (an older process never overwrites what a newer one stored), and nothing
-   * else: no event row, no checkpoint move, not published. Its cursor is another process's
-   * position. Acknowledged as committed, as an accepted event is.
+   * A complete item whose cursor does not advance the session's checkpoint (POD-9053): from an
+   * older observer generation, or from before the checkpoint inside the same generation because a
+   * later item arrived first. Stored in the session's item store, insert-only (an older process
+   * never overwrites what a newer one stored), and nothing else: no event row and no checkpoint
+   * move. Acknowledged as committed, as an accepted event is; a newly stored item is published
+   * from its store position like any other.
    */
   | { kind: 'item-stored'; chatItems: readonly ChatItemPosition[] }
   /** A delivery report, applied to its message by row id (POD-4796). It is
@@ -970,6 +972,11 @@ export class RuntimeEventGate {
       return { kind: 'rejected', reason: 'unproven-segment-rotation' }
     }
     if (order === 'same_or_before') {
+      // A complete item behind the checkpoint may still be one the store never took: a later
+      // item in the same segment can be accepted while an earlier one is lost and replayed from
+      // the outbox afterwards. Store it insert-only rather than dropping it as a duplicate; the
+      // store still answers `same` for an item it already holds, so a replay publishes nothing.
+      if (item && this.ports.chatItems) return { kind: 'store-only' }
       return { kind: 'duplicate', rebaseGeneration: replacing }
     }
     if (

@@ -3168,6 +3168,48 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
     }
   })
 
+  it('stores a complete item that arrives behind the checkpoint, without rewinding the checkpoint', async () => {
+    const f = await opened()
+    try {
+      await f.send('later', itemAt({ key: 'later', seq: 5, turnEpoch: 2 }))
+      expect(f.ack('later')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'later', outcome: 'committed' },
+      ])
+      const events = (await f.store.events.listRuntimeEvents(f.sessionId, 100)).length
+      const seen: { keys: (string | undefined)[]; changes: (string | undefined)[] }[] = []
+      f.registry.live.sessions.runtimeGateway.onEvents(async (_id, batch, positions) => {
+        seen.push({
+          keys: batch.map((event) =>
+            event.t === 'item' && event.item.kind === 'complete' ? event.item.item.id : undefined,
+          ),
+          changes: positions.map((entry) => entry?.[0]?.change),
+        })
+      })
+      // The earlier item was lost while the later one reached the server; its outbox replay
+      // follows the checkpoint and must still be able to store and publish it.
+      await f.send('earlier', itemAt({ key: 'earlier', seq: 4, turnEpoch: 2 }))
+      expect(f.ack('earlier')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'earlier', outcome: 'committed' },
+      ])
+      expect(await f.stored()).toEqual(['first', 'later', 'earlier'])
+      expect(seen).toEqual([{ keys: ['earlier'], changes: ['new'] }])
+      expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+        observerGeneration: 1,
+        cursor: { segmentId: 'runtime-segment', components: { seq: 5 } },
+      })
+      expect(await f.store.events.listRuntimeEvents(f.sessionId, 100)).toHaveLength(events)
+      // A replay of the same item is still acknowledged, writes nothing, and publishes nothing.
+      await f.send('earlier-again', itemAt({ key: 'earlier', seq: 4, turnEpoch: 2 }))
+      expect(f.ack('earlier-again')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'earlier-again', outcome: 'committed' },
+      ])
+      expect(await f.stored()).toEqual(['first', 'later', 'earlier'])
+      expect(seen).toHaveLength(1)
+    } finally {
+      await f.close()
+    }
+  })
+
   it('a crash before the commit leaves neither the checkpoint nor the rows; the retry stores each item once (acceptance 5)', async () => {
     const f = await opened()
     try {
