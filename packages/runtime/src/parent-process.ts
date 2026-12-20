@@ -35,7 +35,14 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'
-import { LOGGING_MODE_ENV, resolveInstallDir, resolveLoggingMode, stateDir } from './config'
+import {
+  forgetConfig,
+  LOGGING_MODE_ENV,
+  loadConfig,
+  resolveInstallDir,
+  resolveLoggingMode,
+  stateDir,
+} from './config'
 import { readDaemonHealth } from './daemon-health'
 import {
   attachChildChannel,
@@ -51,6 +58,7 @@ import {
   readAppliedUpdateMigrations,
   readMachineUpdateJournal,
 } from './machine-update'
+import { type MovedNoticeServer, serveMovedNotice } from './moved-notice'
 import {
   clearParentRequest,
   PARENT_HANDOVER_SIGNAL,
@@ -526,6 +534,8 @@ export class ParentProcess {
    */
   private readonly bootGeneration: number
   private readonly topologyStops = new Set<SupervisedChild>()
+  /** Fallback moved-notice listener when a committed move's topology cannot prove its child. */
+  private movedNotice: MovedNoticeServer | undefined
   /**
    * The shape each live child was spawned in, keyed by the process itself
    * (POD-3774). The gate asserts this beside the ready frame because a child
@@ -1171,32 +1181,75 @@ export class ParentProcess {
           !desired.includes(child) ||
           (child === 'daemon' && restartDaemon && desired.includes(child)),
       )
-    for (const child of toStop) await this.stopChildForTopology(child)
-    for (const child of desired) {
-      if (!this.childProcs.has(child)) await this.spawnChild(child)
-    }
-    const deadline = this.deps.now() + 45_000
-    while (health !== 'none' && this.deps.now() < deadline) {
-      const healthy =
-        health === 'server'
-          ? await this.deps.probeServerReady(this.deps.port)
-          : (await this.deps.probeDaemonHealth()).connected
-      if (healthy) {
-        this.snap = {
-          ...this.snap,
-          phase: Object.keys(this.snap.refusals).length > 0 ? 'degraded' : 'running',
-        }
-        this.publish()
-        return
+    try {
+      for (const child of toStop) await this.stopChildForTopology(child)
+      for (const child of desired) {
+        if (!this.childProcs.has(child)) await this.spawnChild(child)
       }
-      await this.deps.sleep(200)
+      const deadline = this.deps.now() + 45_000
+      while (health !== 'none' && this.deps.now() < deadline) {
+        const healthy =
+          health === 'server'
+            ? await this.deps.probeServerReady(this.deps.port)
+            : (await this.deps.probeDaemonHealth()).connected
+        if (healthy) {
+          this.snap = {
+            ...this.snap,
+            phase: Object.keys(this.snap.refusals).length > 0 ? 'degraded' : 'running',
+          }
+          this.publish()
+          return
+        }
+        await this.deps.sleep(200)
+      }
+      if (health !== 'none') throw new Error('topology health gate timed out')
+      this.snap = {
+        ...this.snap,
+        phase: Object.keys(this.snap.refusals).length > 0 ? 'degraded' : 'running',
+      }
+      this.publish()
+    } catch (error) {
+      // A committed hosted move demoted this box to daemon mode. If the new topology cannot
+      // prove its child, the stopped server cannot be restarted as a workspace either: leave
+      // the old address serving the moved notice instead of a dead port.
+      try {
+        await this.serveMovedNoticeFallback()
+      } catch (fallbackError) {
+        log.error('could not fall back to the moved notice after topology failure', {
+          err: fallbackError,
+        })
+      }
+      throw error
     }
-    if (health !== 'none') throw new Error('topology health gate timed out')
-    this.snap = {
-      ...this.snap,
-      phase: Object.keys(this.snap.refusals).length > 0 ? 'degraded' : 'running',
-    }
-    this.publish()
+  }
+
+  /** Bind the committed move's old address when the healthy child did not. */
+  private async serveMovedNoticeFallback(): Promise<void> {
+    if (this.movedNotice) return
+    const path = join(this.deps.stateDir ?? stateDir(), 'config.json')
+    forgetConfig(path)
+    const config = loadConfig(path)
+    const movedTo = config.movedTo
+    if (!movedTo) return
+    const server = serveMovedNotice({
+      movedTo: movedTo.url,
+      appUrl: movedTo.appUrl,
+      ...(movedTo.workspaceSlug ? { workspaceSlug: movedTo.workspaceSlug } : {}),
+      ...(config.workspaceId ? { workspaceId: config.workspaceId } : {}),
+      hostname: movedTo.bindHost,
+      port: movedTo.port,
+    })
+    this.movedNotice = server
+    if (await server.ready) return
+    if (this.movedNotice === server) this.movedNotice = undefined
+    server.stop()
+    log.warn(
+      'the parent could not serve the moved notice; another process may hold the old address',
+      {
+        hostname: movedTo.bindHost,
+        port: movedTo.port,
+      },
+    )
   }
 
   private async stopChildForTopology(child: SupervisedChild): Promise<void> {
@@ -2076,6 +2129,8 @@ export class ParentProcess {
           pruneOldBundle(this.installDir)
           clearParentRequest()
           this.stopping = true
+          this.movedNotice?.stop()
+          this.movedNotice = undefined
           if (this.tickTimer) clearInterval(this.tickTimer)
           // Successor owns children; do not SIGTERM them — just exit.
           this.childProcs.clear()
@@ -2447,6 +2502,8 @@ export class ParentProcess {
 
   async stop(): Promise<void> {
     this.bootAbort.abort()
+    this.movedNotice?.stop()
+    this.movedNotice = undefined
     if (this.bootDeadlineTimer) clearTimeout(this.bootDeadlineTimer)
     if (this.tickTimer) {
       clearInterval(this.tickTimer)

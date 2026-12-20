@@ -11,6 +11,7 @@
 import type { SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,16 +24,16 @@ import {
   type ParentIdentity,
 } from './lifecycle-channel'
 import { configureProcessLogging } from './logging'
+import { PARENT_GENERATION_ENV } from './machine-supervisor'
 import {
-  MachineUpdateExecutor,
   beginMachineUpdateMigrations,
   MACHINE_UPDATE_GRANT_ENV,
+  MachineUpdateExecutor,
 } from './machine-update'
-import { PARENT_GENERATION_ENV } from './machine-supervisor'
 import { type ParentOutcome, readParentOutcome } from './parent-control'
 import {
-  detachSupervisedChild,
   defaultProbeDaemonHealth,
+  detachSupervisedChild,
   PARENT_HANDOVER_DEADLINE_CAP_ENV,
   PARENT_HANDOVER_DEADLINE_ENV,
   PARENT_HANDOVER_EXPECTED_VERSION_ENV,
@@ -356,6 +357,74 @@ describe('ParentProcess', () => {
     expect(replacement?.env?.[PARENT_HAS_SERVER_ENV]).toBe('0')
   })
 
+  it('serves the moved notice at the old address when a committed move topology gate times out', async () => {
+    const state = mkdtempSync(join(tmpdir(), 'podium-moved-parent-'))
+    roots.push(state)
+    const port = await new Promise<number>((resolve) => {
+      const probe = createServer().listen(0, '127.0.0.1', () => {
+        const address = probe.address()
+        probe.close(() => resolve(typeof address === 'object' && address ? address.port : 0))
+      })
+    })
+    writeFileSync(
+      join(state, 'config.json'),
+      JSON.stringify({
+        configVersion: 3,
+        mode: 'daemon',
+        serverUrl: 'wss://cloud.example.test',
+        workspaceId: 'ws_moved',
+        movedTo: {
+          url: 'https://api.cloud.example.test',
+          appUrl: 'https://app.cloud.example.test',
+          workspaceSlug: 'acme',
+          bindHost: '127.0.0.1',
+          port,
+          at: new Date(1_000).toISOString(),
+        },
+      }),
+    )
+    const clock = fakeClock()
+    let daemonHealthyNow = true
+    let nextPid = 160
+    const parent = track(
+      new ParentProcess({
+        stateDir: state,
+        port: 19099,
+        installBinary: '/opt/podium/podium',
+        env: { PODIUM_APP_VERSION: '1.0.0' },
+        spawn: ((_cmd, args, options) => {
+          return channelChild(nextPid++, args, options) as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeHealth: async () => healthy('1.0.0'),
+        probeServerReady: async () => true,
+        probeDaemonHealth: async () =>
+          daemonHealthyNow
+            ? daemonHealthy('1.0.0')
+            : { connected: false, appVersion: '1.0.0', convergedVersion: null },
+        notify: () => {},
+        sleep: async (ms) => clock.advance(ms),
+        now: clock.now,
+        exit: () => {},
+      }),
+    )
+    await parent.start()
+    expect(parent.isBootHealthy()).toBe(true)
+    daemonHealthyNow = false
+
+    await expect(parent.reconcileTopology(['daemon'], 'daemon', true)).rejects.toThrow(
+      'topology health gate timed out',
+    )
+
+    const answer = await fetch(`http://127.0.0.1:${port}/health`)
+    expect(answer.status).toBe(410)
+    expect(await answer.json()).toMatchObject({
+      error: 'workspace-moved',
+      movedTo: 'https://api.cloud.example.test',
+      appUrl: 'https://app.cloud.example.test',
+      workspaceId: 'ws_moved',
+    })
+  })
+
   /**
    * POD-3762, the defect this gate exists for. A SAME-VERSION handover: the
    * predecessor is still serving on the port, answering `/version` with the very
@@ -524,7 +593,9 @@ describe('ParentProcess', () => {
           clock.advance(ms)
           const elapsed = clock.now() - began
           if (elapsed >= (stage + 1) * 20_000) {
-            server.deliver(encodeLifecycle({ type: 'progress', stage: `migration index ${++stage}` }))
+            server.deliver(
+              encodeLifecycle({ type: 'progress', stage: `migration index ${++stage}` }),
+            )
           }
           if (becomesReady && elapsed >= 140_000) {
             server.reportReady({ role: 'server', version: '2.0.0', port: 19099 })
@@ -1254,10 +1325,12 @@ describe('ParentProcess', () => {
         false,
         report,
       )
-      expect(report).toHaveBeenCalledWith(expect.objectContaining({
-        reasonCode: 'rollback-refused-migrations',
-        detail: expect.stringContaining('20260916065900_new_schema'),
-      }))
+      expect(report).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reasonCode: 'rollback-refused-migrations',
+          detail: expect.stringContaining('20260916065900_new_schema'),
+        }),
+      )
       expect(versionAt(install), 'rolled back across a MIGRATING release').toBe('2.0.0')
       expect(existsSync(`${install}.old`), 'the backup must be left alone').toBe(true)
       const outcome = outcomeIn(state)
@@ -1407,7 +1480,8 @@ describe('ParentProcess', () => {
           writeFileSync(
             join(state, 'run', `supervisor-gate-${child.pid}.json`),
             JSON.stringify({
-              deadline, until: deadline,
+              deadline,
+              until: deadline,
               detail: { refusedBy: { child: 'server', because: 'stopping', reason: deps.refusal } },
             }),
           )
@@ -1757,7 +1831,9 @@ describe('delayed successor boot ownership', () => {
                   successorServer = undefined
                 }
               },
-              onSnapshot: (snap) => { incomingPhases.push(snap.phase) },
+              onSnapshot: (snap) => {
+                incomingPhases.push(snap.phase)
+              },
               notify: () => {},
               claimRole: claims,
               exit: () => {},
@@ -1888,7 +1964,10 @@ describe('delayed successor boot ownership', () => {
         exit: predecessorExit,
       }),
     )
-    outgoing.setUpdateReporter((failure) => reported.push(failure), () => {})
+    outgoing.setUpdateReporter(
+      (failure) => reported.push(failure),
+      () => {},
+    )
     await outgoing.start()
     updating = true
     const startedAt = clock.now()
@@ -1986,7 +2065,10 @@ describe('delayed successor boot ownership', () => {
         exit,
       }),
     )
-    outgoing.setUpdateReporter((failure) => reported.push(failure), () => {})
+    outgoing.setUpdateReporter(
+      (failure) => reported.push(failure),
+      () => {},
+    )
     outgoing.setUpdateMigrationKnowledge(true, 'parent-update')
     await outgoing.start()
     // The swap: the new bundle is on disk, the old one retained beside it.
@@ -2162,7 +2244,9 @@ describe('delayed successor boot ownership', () => {
     await starting
     expect(parent.isBootHealthy()).toBe(false)
     expect(finalize).not.toHaveBeenCalled()
-    expect(notify.mock.calls.every(([state]) => state.startsWith('EXTEND_TIMEOUT_USEC='))).toBe(true)
+    expect(notify.mock.calls.every(([state]) => state.startsWith('EXTEND_TIMEOUT_USEC='))).toBe(
+      true,
+    )
     expect(confirmed).not.toHaveBeenCalled()
     expect(existsSync(join(state, 'run/supervisor-ready.json'))).toBe(false)
   })
@@ -2787,14 +2871,19 @@ describe('control requests on a child line', () => {
   })
 })
 
-
 it('daemon health only includes a blocked reason for the expected process', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'daemon-refusal-'))
   const prior = process.env.PODIUM_STATE_DIR
   process.env.PODIUM_STATE_DIR = dir
   try {
-    writeDaemonHealth({ state: 'blocked', processId: 12345, blockedReason: 'protocol-mismatch: too new' }, dir)
-    expect(await defaultProbeDaemonHealth({ pid: 12345 })).toMatchObject({ connected: false, blockedReason: 'protocol-mismatch: too new' })
+    writeDaemonHealth(
+      { state: 'blocked', processId: 12345, blockedReason: 'protocol-mismatch: too new' },
+      dir,
+    )
+    expect(await defaultProbeDaemonHealth({ pid: 12345 })).toMatchObject({
+      connected: false,
+      blockedReason: 'protocol-mismatch: too new',
+    })
     expect((await defaultProbeDaemonHealth({ pid: 54321 })).blockedReason).toBeUndefined()
   } finally {
     if (prior === undefined) delete process.env.PODIUM_STATE_DIR
@@ -2806,15 +2895,34 @@ it('daemon health only includes a blocked reason for the expected process', asyn
 it('observes idle daemon refusal even before the child reports ready', async () => {
   const clock = fakeClock()
   const refusal = vi.fn()
-  const probe = vi.fn(async () => ({ connected: false, appVersion: '1.0.0', convergedVersion: null, blockedReason: 'protocol-mismatch: too new' }))
-  const parent = track(new ParentProcess({
-    port: 19099, installDir: '/unused/podium', installBinary: '/unused/podium/podium',
-    children: ['daemon'], env: { PODIUM_APP_VERSION: '1.0.0' },
-    spawn: (() => new FakeChild(12345)) as unknown as SpawnChildFn,
-    probeDaemonHealth: probe,
-    probeHealth: async () => ({ serverRunning: false, serverVersion: null, daemonConnected: false }),
-    now: clock.now, sleep: async (ms) => { clock.advance(ms) }, notify: () => {}, exit: () => {},
+  const probe = vi.fn(async () => ({
+    connected: false,
+    appVersion: '1.0.0',
+    convergedVersion: null,
+    blockedReason: 'protocol-mismatch: too new',
   }))
+  const parent = track(
+    new ParentProcess({
+      port: 19099,
+      installDir: '/unused/podium',
+      installBinary: '/unused/podium/podium',
+      children: ['daemon'],
+      env: { PODIUM_APP_VERSION: '1.0.0' },
+      spawn: (() => new FakeChild(12345)) as unknown as SpawnChildFn,
+      probeDaemonHealth: probe,
+      probeHealth: async () => ({
+        serverRunning: false,
+        serverVersion: null,
+        daemonConnected: false,
+      }),
+      now: clock.now,
+      sleep: async (ms) => {
+        clock.advance(ms)
+      },
+      notify: () => {},
+      exit: () => {},
+    }),
+  )
   parent.setUpdateReporter(() => {}, refusal)
   await parent.start()
   expect(parent.isBootHealthy()).toBe(false)

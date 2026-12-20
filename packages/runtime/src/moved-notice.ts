@@ -25,6 +25,8 @@ export interface MovedNoticeOptions extends MovedNotice {
 }
 
 export interface MovedNoticeServer {
+  /** Resolves true when the listener bound, false when it could not (for example the port is held). */
+  ready: Promise<boolean>
   stop(): void
 }
 
@@ -96,6 +98,28 @@ export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer
       )}`,
     )
   })
+  let settleReady!: (listening: boolean) => void
+  const ready = new Promise<boolean>((resolve) => {
+    settleReady = resolve
+  })
+  const onError = (): void => settleReady(false)
+  server.once('error', onError)
+  server.once('listening', () => {
+    server.off('error', onError)
+    settleReady(true)
+  })
   server.listen(options.port, options.hostname)
-  return { stop: () => void server.close() }
+  let stopped = false
+  return {
+    ready,
+    stop: () => {
+      if (stopped) return
+      stopped = true
+      try {
+        server.close()
+      } catch {
+        /* never bound, or already closed */
+      }
+    },
+  }
 }
