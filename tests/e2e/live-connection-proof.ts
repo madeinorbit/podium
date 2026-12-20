@@ -344,20 +344,28 @@ export async function liveConnectionProof() {
             undefined,
             { timeout: 20_000 },
           )
+        const sharedFeed = app === 'web' ? 0 : 2
+        const feedReconnected = () =>
+          feedSockets.size === (app === 'web' ? 1 : 2) &&
+          feedDials.get('one') === 2 &&
+          (feedDials.get('two') ?? 0) === sharedFeed
+        // The `/client` socket recovering is what the page observes; its `/feed`
+        // companion reconnects independently and can land a little later.
+        const feedDeadline = Date.now() + 20_000
+        while (!feedReconnected() && Date.now() < feedDeadline)
+          await new Promise((resolve) => setTimeout(resolve, 25))
         const after = await Promise.all([snapshot(first), snapshot(second)])
         const reconnects = after.map(
           (state, index) => state.versionReads - before[index]!.versionReads,
         )
-        const sharedFeed = app === 'web' ? 0 : 2
         if (
           dials.get('one') !== 2 ||
           dials.get('two') !== 2 ||
-          feedDials.get('one') !== 2 ||
-          (feedDials.get('two') ?? 0) !== sharedFeed ||
+          !feedReconnected() ||
           reconnects.some((n) => n !== 1)
         )
           throw new Error(
-            `unexpected reconnect count: ${JSON.stringify({ dials: [...dials], feedDials: [...feedDials], reconnects })}`,
+            `unexpected reconnect count for ${app}: ${JSON.stringify({ dials: [...dials], feedDials: [...feedDials], feedSockets: [...feedSockets.keys()], reconnects })}`,
           )
         if (errors.length) throw new Error(errors.join('\n'))
         step('both tabs reconnected exactly once')
