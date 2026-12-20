@@ -5,11 +5,18 @@ import {
   checkWireVersion,
   createSocketLogin,
   observeLiveConnection,
+  SharedFeedLink,
 } from '@podium/client-core/live-connection'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { retainReplicaEntity } from '@podium/client-core/replica'
 import { browserFollowAdopt, followHub } from '@podium/client-core/server-follow'
-import { FeedSocket, feedSocketUrl, SocketHub } from '@podium/client-core/socket-transport'
+import {
+  type FeedSinkPort,
+  FeedSocket,
+  type FeedSocketHealth,
+  feedSocketUrl,
+  SocketHub,
+} from '@podium/client-core/socket-transport'
 import { asUserId } from '@podium/model'
 import { type IdbFactoryLike, IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { openMobileReplica } from '../../apps/mobile/src/client/MobileClientProvider'
@@ -92,19 +99,36 @@ const login = { credentials: cookieCredentials, httpOrigin: location.origin, bea
 const clientUrl = `${location.origin.replace('http', 'ws')}/client?tab=${tab}`
 const makeSocket = app === 'web' ? createSocketLogin(login) : makePlatformSocketLogin(login)
 // Two sockets, as the app opens them (POD-7768): saved data on `/feed`, the rest on `/client`.
+// The web app shares one `/feed` socket per browser profile (POD-7889); mobile web relays
+// deltas from its replica feed across tabs.
+const feedShare = 'feedShare' in assembly ? assembly.feedShare : undefined
+const feedUrl = feedSocketUrl(clientUrl)
 const hub = new SocketHub({
   url: clientUrl,
   feedSubscription: true,
   onAccessMoved: (listener) => assembly.feed.onAccessMoved?.(listener),
   makeSocket,
-  companion: (reports) =>
-    new FeedSocket({
-      url: feedSocketUrl(clientUrl),
-      sink: assembly.feed,
-      makeSocket,
-      onLink: reports.link,
-      onSkew: reports.skew,
-    }),
+  companion: (reports) => {
+    const socketOver = (sink: FeedSinkPort, onHealth?: (health: FeedSocketHealth) => void) =>
+      new FeedSocket({
+        url: feedUrl,
+        sink,
+        makeSocket,
+        onLink: reports.link,
+        onSkew: reports.skew,
+        ...(onHealth ? { onHealth } : {}),
+      })
+    return feedShare
+      ? new SharedFeedLink({
+          share: feedShare,
+          sink: assembly.feed,
+          reports,
+          onHealth: () => {},
+          url: feedUrl,
+          createSocket: socketOver,
+        })
+      : socketOver(assembly.feed)
+  },
 })
 // The same follower and browser adoption path as the app, including pushed transfers.
 const stopFollowing = followHub(

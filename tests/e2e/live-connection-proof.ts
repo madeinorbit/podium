@@ -283,26 +283,28 @@ export async function liveConnectionProof() {
           description: { value: '' },
         })
         sequence = 1
-        // Saved data travels on the feed socket only (POD-7768).
-        feedSockets.get('one')!.send(
-          JSON.stringify({
-            type: 'feedDelta',
-            feedId: 'fixture-feed',
-            epoch: 'fixture-epoch',
-            fromSeq: 0,
-            seq: 1,
-            minAvailableSeq: 0,
-            changes: [
-              {
-                seq: 1,
-                entity: 'issueProjection',
-                entityId: 'fixture-issue',
-                op: 'upsert',
-                value: row,
-              },
-            ],
-          }),
-        )
+        // Saved data travels on the feed socket only (POD-7768). A shared web
+        // profile has one leader socket; mobile web relays each tab's frames.
+        for (const socket of feedSockets.values())
+          socket.send(
+            JSON.stringify({
+              type: 'feedDelta',
+              feedId: 'fixture-feed',
+              epoch: 'fixture-epoch',
+              fromSeq: 0,
+              seq: 1,
+              minAvailableSeq: 0,
+              changes: [
+                {
+                  seq: 1,
+                  entity: 'issueProjection',
+                  entityId: 'fixture-issue',
+                  op: 'upsert',
+                  value: row,
+                },
+              ],
+            }),
+          )
         for (const page of [first, second])
           await page
             .waitForFunction(
@@ -346,11 +348,12 @@ export async function liveConnectionProof() {
         const reconnects = after.map(
           (state, index) => state.versionReads - before[index]!.versionReads,
         )
+        const sharedFeed = app === 'web' ? 0 : 2
         if (
           dials.get('one') !== 2 ||
           dials.get('two') !== 2 ||
           feedDials.get('one') !== 2 ||
-          feedDials.get('two') !== 2 ||
+          (feedDials.get('two') ?? 0) !== sharedFeed ||
           reconnects.some((n) => n !== 1)
         )
           throw new Error(
