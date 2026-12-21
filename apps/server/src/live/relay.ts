@@ -901,9 +901,9 @@ export class SessionRegistry {
     options: SessionRegistryOptions,
   ): Promise<SessionRegistry> {
     const resolvedStore = store ?? (await SessionStore.open(':memory:'))
-    // A registry built without a supplied store has no identity open to bind its roster;
-    // read the bare store's own active member rows as a one-person fixture does.
-    if (store === undefined) {
+    // A registry built without an identity open (tests and scripts, with or without a
+    // supplied store) reads the store's own active member rows as a one-person fixture does.
+    if (!resolvedStore.users.hasBoundMemberships()) {
       const users = resolvedStore.users
       users.setMemberships({
         async firstTwoActiveMembers() {
