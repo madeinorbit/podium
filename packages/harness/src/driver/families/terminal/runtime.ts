@@ -82,6 +82,7 @@ import { asSessionId, isProofOnlyItem, transcriptItemRefOf } from '@podium/model
 import type { AgentObservation, ObservationProvenance, ProviderCursor } from '@podium/protocol'
 import {
   type DaemonMessage,
+  isHumanInputOrigin,
   isRuntimeFineEvent,
   type RuntimeHistoryPage,
 } from '@podium/protocol/daemon'
@@ -198,6 +199,8 @@ const EXIT_HISTORY_READ_LIMIT = 500
  * +6..10 s busy/dequeue hooks. A hook still needs a matching saved id. */
 export const SUBMIT_HOOK_LINK_WINDOW_MS = 1_000
 const LATER_PROMPT_LIMIT = 4
+/** Open sends tried as one merged entry (POD-9033): runs among the oldest this many. */
+const MERGED_SEND_SEARCH_LIMIT = 8
 const PROOF_WATCH_MS = 30 * 60_000
 
 /**
@@ -370,7 +373,7 @@ interface DriverSession {
   publishedCursor: ProviderCursor | null
   /**
    * The provider segment that took over from this session's driver-local prefix,
-   * and that prefix (POD-9169). Every event on that segment names the prefix as
+   * and that prefix (POD-9169, POD-9065). Every event on that segment names the prefix as
    * its predecessor, not only the first: the daemon keeps some events on the
    * machine (state changes, POD-7682), and a link carried by one of those alone
    * never reached the server, which then refused the whole segment as an
@@ -414,6 +417,9 @@ interface DriverSession {
   echoWaiters: Set<AcceptWaiter>
   /** Deltas arriving while restart recovery reads back to its time floor. */
   restoringProofItems?: TranscriptItem[]
+  /** The history read after the program exited, while it runs: teardown waits
+   *  for it before closing the watches it settles (POD-9033). */
+  exitSettling?: Promise<void>
   /** The furthest transcript position a delta has shown; each watch copies it
    *  when armed. See {@link TranscriptPosition}. */
   transcriptPosition: TranscriptPosition
@@ -512,6 +518,31 @@ export interface TerminalHarnessProfile {
 // ---------------------------------------------------------------------------
 // Observation → RuntimeEvent translation
 // ---------------------------------------------------------------------------
+
+/**
+ * WHICH ROWS A TERMINAL SESSION STOPPED ON AN ERROR TAKES (POD-9036).
+ *
+ * The CLI's prompt takes input again after a failed turn: the error is drawn
+ * above it and the composer waits. Held for an `idle` that only a new turn
+ * brings, every continue waited out the delivery queue's 60 s ceiling and
+ * failed as "agent not accepting input"; auto-continue reached the agent only
+ * when a screen reading flipped back to `idle` inside that minute.
+ *
+ * So two senders are typed into an `errored` session at once:
+ * - auto-continue, whose only job is to answer a retryable error. A
+ *   non-retryable one keeps the wait, as the server never arms it there.
+ * - a person (`human`, `controller`), whatever the error: they see the screen
+ *   and choose to answer it (`continue`, `/compact` after an overflow, …).
+ *
+ * MAIL AND OTHER SENDERS STILL WAIT, with the short ceiling (POD-7624). A
+ * reading of `errored` off a screen is weaker than a headless driver's, and an
+ * agent's mail is not an answer to the error: it fails as not accepting input
+ * and the sender can resend once the session is running again.
+ */
+export function erroredTerminalTakesRow(options: SendOptions, state: AgentRuntimeState): boolean {
+  if (options.origin === 'auto_continue') return state.error?.retryable === true
+  return isHumanInputOrigin(options.origin)
+}
 
 /** An observation already contains the folded state, including identity and
  * phase details that cannot be reconstructed from its transition label. This
@@ -613,6 +644,9 @@ export interface TerminalRuntime {
   bindings(): readonly RuntimeSessionBinding[]
   /** Is this session behind the contract right now? The flag-off fast path. */
   has(sessionId: SessionId): boolean
+  /** Whether the session's input box holds sends this daemon typed that never
+   *  submitted (POD-9033): parking it would throw them away. */
+  holdsUnsentSend(sessionId: SessionId): Promise<boolean>
   /** Refresh the handed terminal — reattach hands one, steal/park replaces it —
    *  without a lookup. A parked or missing terminal reads as detached. */
   setTerminal(sessionId: SessionId, terminal: TerminalTransport | undefined): void
@@ -820,7 +854,7 @@ export function createTerminalRuntime(
         predecessorSegmentId: previous.segmentId,
       }
     }
-    // STICKY FOR THE WHOLE SUCCESSOR SEGMENT (POD-9169): see `segmentHandover`. A later
+    // STICKY FOR THE WHOLE SUCCESSOR SEGMENT (POD-9169, POD-9065): see `segmentHandover`. A later
     // provider rotation carries the adapter's own link and is left alone.
     const handover = session.segmentHandover
     const predecessor =
@@ -1408,7 +1442,10 @@ export function createTerminalRuntime(
         session.answerScript?.cancel('the process ended')
         session.alive = false
         session.live = false
-        void settleExited(session)
+        const settling = settleExited(session).finally(() => {
+          if (session.exitSettling === settling) delete session.exitSettling
+        })
+        session.exitSettling = settling
         // The process tree is gone. Its stream position dies with it for the
         // same reason `clear` drops one: a later process under this session is a
         // different conversation, and carrying a position across would fence out
@@ -1972,8 +2009,11 @@ export function createTerminalRuntime(
    * A proof-only `queued` record (Claude's `enqueue`) is judged by the same
    * two rules and only HOLDS a send: `accepted`, not delivered.
    */
-  function creditEchoWaiters(session: DriverSession, items: readonly TranscriptItem[]): void {
-    const profile = profiles.get(session.sessionId)
+  function creditEchoWaiters(
+    session: DriverSession,
+    items: readonly TranscriptItem[],
+    profile = profiles.get(session.sessionId),
+  ): void {
     const correlation = profile?.acceptCorrelation?.['transcript-echo']
     if (!correlation || session.echoWaiters.size === 0) return
     const timestamps = profile?.transcriptTimestamps ?? 'absent'
@@ -2001,6 +2041,7 @@ export function createTerminalRuntime(
               ),
             )
           : []
+      const spentBefore = queued ? undefined : after.map((waiter) => waiter.orderSpent)
       // This entry spends every unwrapped watch's first-entry order, including
       // when its native id supplies the proof for a different watch.
       const ordered = creditOne(session, correlation, item, typed, after, queued)
@@ -2009,7 +2050,16 @@ export function createTerminalRuntime(
         if (credited) credited.hold()
         continue
       }
-      if (credited) {
+      // Several sends submitted as one entry (POD-9033): each is in it.
+      const merged = creditMerged(session, correlation, item, after, credited)
+      if (merged) {
+        for (const waiter of merged) confirmRecorded(session, waiter, item)
+        // The entry is provably those sends': like an entry credited to one
+        // other watch, it leaves every other watch's order unspent.
+        after.forEach((waiter, n) => {
+          if (!merged.includes(waiter)) waiter.orderSpent = spentBefore?.[n] ?? waiter.orderSpent
+        })
+      } else if (credited) {
         confirmRecorded(session, credited, item)
       }
       // Every other watch this prompt came after has been passed by it
@@ -2024,9 +2074,9 @@ export function createTerminalRuntime(
       const itemFrameId = podiumFrameId(typed)
       for (const waiter of after) {
         waiter.seenPrompts.set(item.id, item)
-        if (waiter === credited) continue
+        if (waiter === credited || merged?.includes(waiter)) continue
         if (itemFrameId !== null && itemFrameId !== waiter.frameId) continue
-        if (credited !== undefined) continue
+        if (credited !== undefined || merged !== undefined) continue
         waiter.unexplainedSeen += 1
         if (waiter.unexplainedSeen >= LATER_PROMPT_LIMIT) {
           waiter.pass()
@@ -2135,7 +2185,8 @@ export function createTerminalRuntime(
       return
     }
     const readable = page.items.filter((item) => !isProofOnlyItem(item))
-    creditEchoWaiters(session, readable)
+    // The profile as of the exit: teardown may have dropped it meanwhile.
+    creditEchoWaiters(session, readable, profile)
     const timestamps = profile.transcriptTimestamps
     const oldest = readable[0]
     for (const waiter of open) {
@@ -2166,6 +2217,66 @@ export function createTerminalRuntime(
     const { entryMatches, textMatches } = correlation
     if (entryMatches) return (submitted) => entryMatches(submitted, item)
     return textMatches ? (submitted) => textMatches(submitted, typed) : undefined
+  }
+
+  /**
+   * SEVERAL SENDS IN ONE ENTRY (POD-9033). A send whose Enter the program
+   * swallowed stays in its input box, and the next send's Enter submits both;
+   * queued prompts Claude pulled back into the box (`popAll`) go in together
+   * too. Live: two operator sends four minutes apart recorded as one entry;
+   * neither alone matched it. The entry proves every send of the run when it
+   * equals their texts in typing order, joined by a line break (or nothing),
+   * under the program's measured matcher, attachments included. Never a
+   * guess: two or more open sends, consecutive in typing order; the only run
+   * that matches; no other open send with a member's words; and a send the
+   * entry already proved by itself (a frame id) must be part of the run.
+   */
+  function creditMerged(
+    session: DriverSession,
+    correlation: TerminalEchoCorrelation,
+    item: TranscriptItem,
+    after: readonly AcceptWaiter[],
+    credited: AcceptWaiter | undefined,
+  ): AcceptWaiter[] | undefined {
+    if (!correlation.entryMatches && !correlation.textMatches) return undefined
+    const typed = correlation.typedText(item)
+    // An entry one unwrapped send matched by itself is that send alone.
+    if (credited && podiumFrameId(typed) === null) return undefined
+    const open = [...after]
+      .filter((waiter) => waiter.text.trim().length > 0)
+      .sort((a, b) => a.start.atMs - b.start.atMs)
+      .slice(0, MERGED_SEND_SEARCH_LIMIT)
+    if (open.length < 2) return undefined
+    const matches = entryMatcher(correlation, item, typed)
+    if (!matches) return undefined
+    const runs: AcceptWaiter[][] = []
+    for (let first = 0; first < open.length - 1; first++) {
+      for (let last = first + 1; last < open.length; last++) {
+        const run = open.slice(first, last + 1)
+        const texts = run.map((waiter) => waiter.text.trim())
+        if (matches(texts.join('\n')) || matches(texts.join(''))) runs.push(run)
+      }
+    }
+    if (runs.length !== 1) {
+      if (runs.length > 1)
+        log.warn('merged entry not attributed: more than one run of sends matches', {
+          sessionId: session.sessionId,
+        })
+      return undefined
+    }
+    const run = runs[0]!
+    if (credited && !run.includes(credited)) return undefined
+    const twin = [...session.echoWaiters].some(
+      (waiter) => !run.includes(waiter) && run.some((member) => member.text === waiter.text),
+    )
+    if (twin) {
+      log.warn('merged entry not attributed: another open send has the same text', {
+        sessionId: session.sessionId,
+      })
+      return undefined
+    }
+    log.info('one entry proved several sends', { sessionId: session.sessionId, sends: run.length })
+    return run
   }
 
   /** The one waiter `item` (a prompt entry, or a queue record) is, or none.
@@ -2486,6 +2597,13 @@ export function createTerminalRuntime(
         live: () => session.live && session.alive && terminalFor(session) !== undefined,
         phase: () => host.trackedState(session.sessionId)?.phase,
         ...(host.readInput ? { readInput: () => host.readInput!(session.sessionId) } : {}),
+        inputHeld: (notice) =>
+          log[notice.kind === 'gave-up' ? 'warn' : 'info'](
+            notice.kind === 'gave-up'
+              ? 'a send gave up on an input box holding text; not typed'
+              : 'a send waits: the input box holds text',
+            { sessionId: session.sessionId, ...notice },
+          ),
         foreignWriteCount: () =>
           host.foreignWrites?.orderTrustworthy(session.sessionId)
             ? host.foreignWrites.count(session.sessionId)
@@ -3305,6 +3423,16 @@ export function createTerminalRuntime(
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
       () => profile?.queuesBusyInput === true,
+      erroredTerminalTakesRow,
+      // What `deliveryReady` reads, said when a row gives up at the ceiling (POD-9032).
+      () => ({
+        live: session.live,
+        sessionAlive: session.alive,
+        liveAtMs: session.liveAtMs,
+        lastOutputAtMs: session.lastOutputAtMs,
+        terminalAttached: terminalFor(session) !== undefined,
+        trackedPhase: host.trackedState(session.sessionId)?.phase,
+      }),
     )
   }
 
@@ -3352,7 +3480,16 @@ export function createTerminalRuntime(
       contextFor(session).dispose()
       session.disposed = true
       session.injection.dispose()
-      for (const waiter of [...session.echoWaiters, ...session.hookWaiters]) waiter.cancel()
+      for (const waiter of session.hookWaiters) waiter.cancel()
+      // A STOP RIGHT AFTER THE EXIT (POD-9033): the history read after it is
+      // still out, and it alone can say a typed send never reached the
+      // conversation — not delivered, safe to resend — rather than leave it
+      // unconfirmed. Its watches close once it returns.
+      const closeEchoes = () => {
+        for (const waiter of [...session.echoWaiters]) waiter.cancel()
+      }
+      if (session.exitSettling) void session.exitSettling.finally(closeEchoes)
+      else closeEchoes()
       // The PROCESS is gone — `clear` is called from the daemon's teardown path
       // and on exit — so its stream position goes with it. Retaining it would
       // leak one entry per session for the daemon's life AND would fence out the
@@ -3543,6 +3680,8 @@ export function createTerminalRuntime(
     handleFor: (sessionId) => slots.get(sessionId),
     bindings: () => slots.handles().map((handle) => handle.binding),
     has: (sessionId) => sessions.has(sessionId),
+    holdsUnsentSend: async (sessionId) =>
+      (await sessions.get(sessionId)?.injection.holdsUnsentSend()) ?? false,
     setTerminal: (sessionId, terminal) => {
       const session = sessions.get(sessionId)
       if (session && !session.disposed) session.terminal = terminal

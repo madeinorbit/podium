@@ -3,7 +3,7 @@ import { act, createRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildChatRows, type ChatRow, pairToolResults } from './chat'
-import { Minimap } from './Minimap'
+import { drawnMinimap, Minimap, type MinimapShape } from './Minimap'
 
 // THE MAP AGAINST A LIST THAT SHRANK.
 //
@@ -76,14 +76,14 @@ function render(
   })
 }
 
-/** Each tick as `kind@top%`, in the order they PAINT — later wins the overlap. */
-const painted = (): string[] =>
-  [...host.querySelectorAll<HTMLElement>('.minimap-tick')].map((el) => {
-    const kind = [...el.classList]
-      .find((c) => c.startsWith('minimap-tick--') && c !== 'minimap-tick--hover')
-      ?.slice('minimap-tick--'.length)
-    return `${kind ?? '?'}@${el.style.top}`
-  })
+/** The bands the map last drew, in the order they PAINT — later wins the overlap. */
+const bands = (): Extract<MinimapShape, { shape: 'tick' }>[] =>
+  (drawnMinimap(host.querySelector('canvas'))?.shapes ?? []).filter(
+    (shape): shape is Extract<MinimapShape, { shape: 'tick' }> => shape.shape === 'tick',
+  )
+
+/** Each band as `kind@top%`, in paint order. */
+const painted = (): string[] => bands().map((band) => `${band.kind}@${band.top * 100}%`)
 
 /** Run the frames the map asked for — i.e. let it measure. Withholding this is
  *  how the test holds the map one frame behind its rows. */
@@ -116,20 +116,20 @@ describe('Minimap', () => {
   it('draws one tick per measured row', () => {
     render(rowsFor(5))
     flushFrames()
-    expect(host.querySelectorAll('.minimap-tick')).toHaveLength(5)
+    expect(bands()).toHaveLength(5)
   })
 
   it('reads the viewport in normal top-to-bottom scroll coordinates', () => {
     scroller.scrollTop = 250
     render(rowsFor(5))
     flushFrames()
-    expect(host.querySelector<HTMLElement>('.minimap-view')?.style.top).toBe('50%')
+    expect(drawnMinimap(host.querySelector('canvas'))?.view.top).toBe(0.5)
   })
 
   it('survives the frame where rows shrink under already-measured ticks', () => {
     render(rowsFor(5))
     flushFrames()
-    expect(host.querySelectorAll('.minimap-tick')).toHaveLength(5)
+    expect(bands()).toHaveLength(5)
 
     // The shrinking commit, with the measure frame WITHHELD: five ticks in
     // state, two rows to name them with. Rendering this at all is the bug.
@@ -137,7 +137,7 @@ describe('Minimap', () => {
 
     // And the three ticks with nothing behind them are gone rather than drawn
     // in some fallback colour — a tick that names no row is not a band.
-    expect(host.querySelectorAll('.minimap-tick')).toHaveLength(2)
+    expect(bands()).toHaveLength(2)
   })
 
   it('keeps the flyout off a band whose row no longer exists', () => {
@@ -171,11 +171,11 @@ describe('Minimap', () => {
 
     // Four windowed rows, four bands — the continuation is a REPEAT of a row
     // above the window and gets no band of its own.
-    expect(host.querySelectorAll('.minimap-tick')).toHaveLength(4)
+    expect(bands()).toHaveLength(4)
     // Row 10 is the prompt, and it sits where row 10 was measured: the second of
     // five mounted blocks, i.e. 20% down the scroll range.
-    const you = host.querySelector<HTMLElement>('.minimap-tick--you')
-    expect(you?.style.top).toBe('20%')
+    const you = bands().filter((band) => band.kind === 'you')
+    expect(you.map((band) => band.top)).toEqual([0.2])
   })
 
   // A LANDMARK IS NOT ALLOWED TO BE PAINTED OVER.
@@ -217,7 +217,7 @@ describe('Minimap', () => {
     render(rows, { isOperatorPromptRow: (r) => r === rows[0] })
     flushFrames()
 
-    expect(host.querySelectorAll('.minimap-tick--you')).toHaveLength(1)
-    expect(host.querySelector<HTMLElement>('.minimap-tick--you')?.style.top).toBe('0%')
+    const you = bands().filter((band) => band.kind === 'you')
+    expect(you.map((band) => band.top)).toEqual([0])
   })
 })

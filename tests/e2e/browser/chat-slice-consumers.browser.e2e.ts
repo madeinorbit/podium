@@ -222,12 +222,25 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   await expect(page.locator('input[placeholder="Find in transcript…"]:visible')).toHaveCount(0)
 
   // ---- 2. MINIMAP ----------------------------------------------------------
-  // Ticks are pointer-events-none colour guides; the TRACK is the scrub surface.
+  // The painted bands take no pointer input; the TRACK is the scrub surface.
   const minimap = page.locator('.minimap-track').locator('visible=true').first()
   await expect(minimap).toBeVisible({ timeout: 15_000 })
+  // The bands are painted on a canvas (POD-9097): count the painted pixels
+  // down the track's centre column.
   await expect
-    .poll(async () => minimap.locator('.minimap-tick').count(), { timeout: 15_000 })
-    .toBeGreaterThan(2)
+    .poll(
+      async () =>
+        minimap.locator('canvas.minimap-canvas').evaluate((canvas: HTMLCanvasElement) => {
+          const context = canvas.getContext('2d')
+          if (!context || canvas.width === 0 || canvas.height === 0) return 0
+          const { data } = context.getImageData(Math.floor(canvas.width / 2), 0, 1, canvas.height)
+          let painted = 0
+          for (let at = 3; at < data.length; at += 4) if ((data[at] ?? 0) > 0) painted += 1
+          return painted
+        }),
+      { timeout: 15_000 },
+    )
+    .toBeGreaterThan(10)
 
   const scroller = page
     .locator('div.overflow-y-auto')

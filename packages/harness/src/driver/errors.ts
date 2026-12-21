@@ -137,6 +137,7 @@ export const REFUSAL_REASONS = [
   'no_archive_yet',
   'invalid_value',
   'turn_ended',
+  'input_held',
 ] as const satisfies readonly RefusalReason[]
 
 /**

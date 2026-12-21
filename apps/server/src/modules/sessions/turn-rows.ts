@@ -302,6 +302,42 @@ export async function retractTurnOnRows(
 }
 
 /**
+ * THE RECIPIENT READ ITS MAIL IN THE INBOX (POD-9031): the copy queued for the agent must not be
+ * typed after it. The message is already confirmed, so nothing here moves it. A row no machine
+ * was given is deleted; a running session's machine is asked to withdraw the row it holds
+ * (`session.retract`, whose end deletes it, or leaves it to its typing that already began); a
+ * session that is not running holds the row in no live queue, so the row is deleted and nothing
+ * hands it over again on a resume.
+ */
+export async function withdrawReadTurnOnRows(
+  parts: Pick<TurnRowParts, 'store' | 'now'>,
+  sessionId: SessionId,
+  sourceMessageId: string,
+): Promise<void> {
+  const { store } = parts
+  await store.transact(async () => {
+    const session = await store.sessions.getSession(sessionId)
+    if (!session || session.deletedAt) return
+    const row = (await store.sync.listQueuedMessages(sessionId)).find(
+      (entry) => entry.sourceMessageId === sourceMessageId,
+    )
+    if (row === undefined) return
+    if (session.status === 'live' || session.status === 'starting') {
+      await withdrawQueuedRow(
+        store,
+        { id: sessionId, machineId: session.machineId },
+        inboxRowOf(row),
+        { now: parts.now() },
+      )
+      return
+    }
+    await store.sync.deleteQueuedMessage(row.id)
+    if ((await store.sync.listQueuedMessages(sessionId)).length === 0)
+      await store.messages.clearTurnHop(sessionId)
+  })
+}
+
+/**
  * WAKE A PARKED AGENT FOR A QUEUED ROW (POD-8383; the machine's `enqueueWithWake`, on rows). The
  * sender is checked as at every apply, and the credential the run would start on is judged as
  * the run's request judges it; then the row (when `queuedRow` is new), the `session.run` and the

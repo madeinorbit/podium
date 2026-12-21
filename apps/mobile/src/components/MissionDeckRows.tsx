@@ -77,6 +77,9 @@ export const DeckPhaseHeading = observer(function DeckPhaseHeading({
   )
 })
 
+/** The long press opens the task sheet by id: a drawn task row never builds the task's issue model (POD-9075). */
+export const DECK_ROW_MENU_AHEAD = false
+
 export const DeckTaskRow = observer(function DeckTaskRow({
   task,
   indent,

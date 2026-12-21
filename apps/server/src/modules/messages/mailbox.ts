@@ -31,6 +31,7 @@
  * This is the shape POD-320 established for `issues/service`.
  */
 
+import { createLogger, describeError } from '@podium/logger'
 import type { IssueId, SessionId, SessionMeta } from '@podium/model'
 import { asIssueId, asSessionId, isMessagePending } from '@podium/model'
 import type { MessageKind, MessageLifecycle, MessageRow, MessageUrgency } from '../../store'
@@ -41,6 +42,8 @@ import type { QueuedRetract } from '../sessions/inbox'
 import { MailRefusal } from './refusal'
 import type { MessageSender, MessageSendInput, MessageSendResult } from './types'
 import { commitMessages, type MessageWriter } from './writer'
+
+const log = createLogger('server:mailbox')
 
 /**
  * Ports, narrowed from the real collaborators rather than restated.
@@ -91,6 +94,9 @@ export interface MessageMailboxDeps {
   /** Ask the session holding the message to withdraw its queued row; see
    *  {@link QueuedRetract}. `not-queued` when no session queue holds it. */
   retractQueuedInput(message: MessageRow, writer: MessageWriter): Promise<QueuedRetract>
+  /** The recipient read it (POD-9031): withdraw the copy still queued for the agent, so a
+   *  later resume does not type it. Optional for test wirings without a session queue. */
+  withdrawReadCopy?(message: MessageRow): Promise<void>
   /** The transition ledger — a read is a status transition like any other. */
   emitTransition(
     message: MessageRow,
@@ -367,6 +373,7 @@ export class MessageMailbox {
         continue
       }
       await this.retireNotificationFact(m, at)
+      await this.withdrawReadCopy(m)
       if (m.toKind === 'issue' && m.toId) {
         try {
           await this.deps.mirrorMarkIssueMailRead?.(asIssueId(m.toId), [m.id], opts.consume ?? null)
@@ -415,9 +422,24 @@ export class MessageMailbox {
       }
     }
     const dismissed = (await this.deps.messages.getMessage(messageId)) ?? message
-    if (firstRead) await this.deps.emitTransition(dismissed, 'message.read')
+    if (firstRead) {
+      await this.deps.emitTransition(dismissed, 'message.read')
+      await this.withdrawReadCopy(dismissed)
+    }
     await this.retireNotificationFact(message, at)
     return dismissed
+  }
+
+  /** A read message's queued copy goes (POD-9031); a failure loses nothing the read needs. */
+  private async withdrawReadCopy(message: MessageRow): Promise<void> {
+    try {
+      await this.deps.withdrawReadCopy?.(message)
+    } catch (error) {
+      log.warn('the queued copy of a read message could not be withdrawn', {
+        messageId: message.id,
+        err: describeError(error),
+      })
+    }
   }
 
   /**

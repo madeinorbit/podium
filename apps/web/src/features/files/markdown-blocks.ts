@@ -4,7 +4,12 @@ import { marked } from 'marked'
 import '@/lib/markdown-renderer'
 // The file preview additionally shares the path linkifier and new-tab rewriter
 // with the chat render path.
-import { externalizeLinks, linkifyCodePaths, sanitizeMarkdownHtml } from '@/lib/markdown'
+import {
+  addCodeCopyButtons,
+  externalizeLinks,
+  linkifyCodePaths,
+  sanitizeMarkdownHtml,
+} from '@/lib/markdown'
 
 export interface RenderBlocksOptions {
   /** Map a relative image src to a servable URL; return null to leave it as-is. */
@@ -69,8 +74,11 @@ export function assembleMarkdownBlocksUnsafe(text: string, opts: RenderBlocksOpt
  * Markdown → sanitized HTML for rendering in the browser. `opts` (e.g. `resolveAsset`)
  * are applied during assembly, before sanitization. Uses the shared Markdown
  * sanitizer, which blocks forms and styles and keeps validated `podium:` anchor
- * hrefs, <div>, class, and data-source-line anchors.
+ * hrefs, <div>, class, and data-source-line anchors. Code blocks get their copy
+ * button after sanitizing.
  */
 export function renderMarkdownBlocks(text: string, opts: RenderBlocksOptions = {}): string {
-  return externalizeLinks(sanitizeMarkdownHtml(assembleMarkdownBlocksUnsafe(text, opts)))
+  return externalizeLinks(
+    addCodeCopyButtons(sanitizeMarkdownHtml(assembleMarkdownBlocksUnsafe(text, opts))),
+  )
 }

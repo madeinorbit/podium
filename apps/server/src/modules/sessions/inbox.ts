@@ -37,7 +37,7 @@ import {
   type NotInConversationCause,
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
-import { asDelegationRef, type DelegationRef } from '@podium/protocol'
+import { asDelegationRef, type DelegationRef, MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
 import { sessionRunStatus } from '@podium/protocol/command-status'
 import type { MessageFailedCause, RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { LedgerWriter } from '@podium/sync'
@@ -237,7 +237,29 @@ export interface InboxQueuePort {
    * for the caller whose mark was written; false when it was already marked or the row is gone.
    */
   markFailureReported(id: string, at: number): Promise<boolean>
+  /**
+   * THE AGENT TOOK NO INPUT; THE ROW GOES AGAIN (POD-9032). Its machine waited out the stuck
+   * ceiling and typed nothing: the machine's custody lapses (attempts and journal stay, so the
+   * next hand-over is a recovery the daemon answers as a new try), the row reads waiting with
+   * {@link NOT_ACCEPTING_INPUT_WAIT} until it is typed, and the queued input retry is scheduled
+   * as the safety net. One transaction. The caller then asks for the next delivery: the pace of
+   * the tries is the daemon's stuck ceiling, one minute a try, so nothing spins.
+   */
+  waitForInput(id: string): Promise<void>
 }
+
+/** The waiting reason of a row whose agent took no input (POD-9032); see `waitForInput`. */
+export const NOT_ACCEPTING_INPUT_WAIT = 'not-accepting-input'
+
+/**
+ * HOW LONG A ROW NO PERSON SENT KEEPS TRYING AN AGENT THAT TAKES NO INPUT (POD-9032): the
+ * normal life of waiting mail, {@link MESSAGE_WAIT_TTL_MS}, and no attempt cap. Mail is written
+ * to wait for the agent: an agent stopped on an error screen takes input again once auto-continue
+ * or a person answers the error, however long that outage lasts, and a failure after one minute
+ * lost every message sent to it meanwhile. The message's own expiry covers only mail not handed
+ * on yet, so this bound is where a handed-on row to an agent that never comes back ends.
+ */
+export const NOT_ACCEPTING_INPUT_RETRY_MS = MESSAGE_WAIT_TTL_MS
 
 /**
  * THE DELIVERY COMMANDS (POD-8062, `deliver-command.ts`): what hands a queued row to its
@@ -252,6 +274,11 @@ export interface InboxDeliveriesPort {
   ensure(sessionId: SessionId, opts?: { readonly rebound?: boolean }): Promise<void>
   /** Withdraw a row: deleted here (`cancelled`), or a `session.retract` asks its machine. */
   withdraw(session: Session, row: QueuedInboxMessage): Promise<'cancelled' | 'waiting'>
+  /**
+   * Ask the session's machine which rows it holds (POD-9031, `custody-command.ts`) when a row it
+   * was given is still open: a row it lost goes again as a recovery. Rows only.
+   */
+  checkCustody?(sessionId: SessionId): Promise<void>
 }
 
 export type InboxEnqueueRow = Parameters<InboxQueuePort['enqueue']>[0]
@@ -288,8 +315,8 @@ export interface InboxAuthorizationPort {
      */
     principal?: InboxPrincipalReference
     reason: string
-    /** Why, when the daemon said so: `never-live` = the agent was not
-     *  accepting input, so nothing was typed. Absent = no cause known. */
+    /** Why, when the daemon said so: `not-accepting-input` = the agent was not
+     *  taking input, so nothing was typed. Absent = no cause known. */
     cause?: MessageFailedCause
   }): Promise<void>
   /** The row was handed on and nobody can say any more whether it arrived:
@@ -1159,6 +1186,21 @@ export class SessionInbox {
         sessionId,
         sourceMessageId: row.sourceMessageId,
       })
+    } else if (
+      event.cause === 'not-accepting-input' &&
+      !sentByAPerson(row) &&
+      !isInitialPromptRow(sessionId, row) &&
+      this.deps.now() - row.queuedAt < NOT_ACCEPTING_INPUT_RETRY_MS
+    ) {
+      // NOT TYPED, AND NOT GIVEN UP ON (POD-9032). The agent took no input for the daemon's
+      // stuck ceiling (an `errored` screen, typically, which ends only when something types
+      // into it). Mail and notifications are written to wait for the agent, so the row waits
+      // for the next try instead of failing its sender a minute after it was sent. A person's
+      // own words still fail at once, back into the composer, so nobody waits on a silent row;
+      // so does a new session's task, whose spawner must hear at once that it never started.
+      await this.deps.queue.waitForInput(row.id)
+      await this.drain(sessionId)
+      return
     } else if (event.cause === 'unconfirmed' || !failureCauseKnown(event.cause)) {
       // The daemon may have typed it and could not prove it landed: `unknown`,
       // never failed, and never written back into the draft (POD-4775). Keyed
@@ -1182,7 +1224,7 @@ export class SessionInbox {
       const reason = event.reason ?? "the agent's machine could not deliver it"
       const cause: MessageFailedCause =
         event.cause === 'not-accepting-input'
-          ? 'never-live'
+          ? 'not-accepting-input'
           : isNotInConversationCause(event.cause)
             ? event.cause
             : 'delivery-failed'
@@ -1194,7 +1236,12 @@ export class SessionInbox {
         cause,
       })
       if (sentByAPerson(row)) await this.restoreDraft(sessionId, row)
-      failure = promptFailure(row, reason, false, sentByAPerson(row) || cause === 'never-live')
+      failure = promptFailure(
+        row,
+        reason,
+        false,
+        sentByAPerson(row) || cause === 'not-accepting-input',
+      )
     }
     const settled = await this.deps.transact(async () => {
       if (!(await this.deps.queue.claim(row.id))) return false
@@ -1273,6 +1320,18 @@ export class SessionInbox {
     } catch (error) {
       log.warn('the next delivery could not be created', { sessionId, err: error })
     }
+    // A daemon that lists a session it already ran (its link came back, or it started again and
+    // adopted the process) may have lost the delivery queue that held rows (POD-9031).
+    if (opts?.justBound === false) await this.checkCustody(sessionId)
+  }
+
+  /** Ask which rows the machine holds (POD-9031); a failure loses nothing, the next asks again. */
+  private async checkCustody(sessionId: SessionId): Promise<void> {
+    try {
+      await this.deps.deliveries?.checkCustody?.(sessionId)
+    } catch (error) {
+      log.warn('a custody check could not be created', { sessionId, err: error })
+    }
   }
 
   async answerAskUserQuestion(input: {
@@ -1334,6 +1393,12 @@ export class SessionInbox {
       // fails loses nothing — the row is durable and the next bind, reconnect,
       // enqueue or queued input retry re-arms a fresh one (rule 57; see `dispose`).
       void this.drain(input.sessionId)
+    }
+    // A TURN BOUNDARY (POD-9031): the delivery queue types its next row now, so a row the machine
+    // was given and still holds settles soon. Asking which rows it holds finds one it lost: that
+    // row goes again. Not awaited, for the same reason as the re-arm above.
+    if (input.next.phase === 'idle' && input.prev?.phase !== 'idle') {
+      void this.checkCustody(input.sessionId)
     }
     const ownerUserId = await this.deps.ownerOf(input.sessionId)
     if (!ownerUserId) return

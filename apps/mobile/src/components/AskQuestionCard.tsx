@@ -14,8 +14,15 @@ import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } fr
 import { color, font, leading, radius, sans, space } from '../theme/theme'
 import { decisionTile } from './decision-tile'
 import { Icon } from './Icon'
-import { Pencil } from './icons'
+import { Pencil, SquareTerminal } from './icons'
+import { useOpenTerminal } from './open-terminal'
 import { PressableScale } from './PressableScale'
+
+/**
+ * How long a card waits for the driver to report the menu before it offers the
+ * terminal (POD-9065). The report normally lands within a second of the hook.
+ */
+export const MENU_WAIT_MS = 4_000
 
 /**
  * What the card submits — the mobile mirror of the web card's answer shape and
@@ -46,12 +53,19 @@ export function AskQuestionCard({
   live,
   onAnswer,
   interactionId,
+  awaitingMenu: menuNotReported = false,
   presentation = 'card',
   compact = false,
 }: {
   item: TranscriptItem
   live: boolean
   interactionId?: string
+  /**
+   * The ask is live, but the driver has not reported its menu yet, so there is
+   * no interaction id to answer (POD-9065). An answer without one cannot land:
+   * the card waits for the report, then offers the terminal.
+   */
+  awaitingMenu?: boolean
   onAnswer?: (answer: AskQuestionAnswer) => Promise<void>
   presentation?: 'card' | 'band'
   askedAt?: string
@@ -82,7 +96,19 @@ export function AskQuestionCard({
   }, [compact])
   const band = presentation === 'band'
   const answerSent = state === 'sent' && !resultDetail
-  const locked = !pending || state === 'sending' || answerSent
+  const awaitingMenu = pending && !codex && menuNotReported
+  const [menuLate, setMenuLate] = useState(false)
+  useEffect(() => {
+    if (!awaitingMenu) {
+      setMenuLate(false)
+      return
+    }
+    const timer = setTimeout(() => setMenuLate(true), MENU_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [awaitingMenu])
+  const openTerminal = useOpenTerminal()
+  const offerTerminal = (awaitingMenu && menuLate) || (state === 'failed' && !codex)
+  const locked = !pending || state === 'sending' || answerSent || awaitingMenu
 
   const typed = (source: Record<number, string>, qi: number) => source[qi]?.trim() ?? ''
 
@@ -269,6 +295,32 @@ export function AskQuestionCard({
           <Text style={styles.metaError} accessibilityLiveRegion="polite">
             {resultDetail}
           </Text>
+        ) : null}
+        {awaitingMenu && !menuLate ? (
+          <Text testID="ask-awaiting-menu" style={styles.meta} accessibilityLiveRegion="polite">
+            Waiting for the menu…
+          </Text>
+        ) : null}
+        {offerTerminal ? (
+          <View testID="ask-terminal-fallback" style={styles.terminalFallback}>
+            <Text style={[styles.meta, styles.terminalFallbackText]}>
+              {openTerminal
+                ? 'This menu can be answered in the terminal.'
+                : "This menu can be answered in the session's terminal."}
+            </Text>
+            {openTerminal ? (
+              <PressableScale
+                testID="ask-open-terminal"
+                accessibilityRole="button"
+                accessibilityLabel="Answer in terminal"
+                onPress={openTerminal}
+                style={styles.terminalButton}
+              >
+                <Icon as={SquareTerminal} size={14} color={color.accentTint} />
+                <Text style={styles.confirmText}>Answer in terminal</Text>
+              </PressableScale>
+            ) : null}
+          </View>
         ) : null}
         {state !== 'idle' && !(state === 'sent' && resultDetail) ? (
           <Text
@@ -567,6 +619,19 @@ const styles = StyleSheet.create({
   },
   // Bordered rather than bare text: alone on its row (the single-select case)
   // an unframed word does not read as the tap target it is.
+  terminalFallback: { gap: space.sm, width: '100%' },
+  terminalFallbackText: { flexShrink: 1 },
+  terminalButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: space.xs,
+    minHeight: 44,
+    paddingHorizontal: space.md,
+    borderColor: color.border,
+    borderWidth: 1,
+    borderRadius: radius.control,
+  },
   skip: {
     borderColor: color.border,
     borderWidth: 1,

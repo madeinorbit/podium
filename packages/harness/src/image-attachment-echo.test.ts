@@ -87,33 +87,31 @@ describe.each(LANES)('$label: attachment sends', ({ label, program }) => {
   const items = itemsByCase(label, program)
   const echo = echoFor(program)
 
-  it.each(cases.map((row) => [row.case, row] as const))(
-    '%s: exactly one prompt entry, and it is the send',
-    (_, row) => {
-      const entries = (items.get(row.case) ?? []).filter(
-        (item) => item.queued !== true && echo.accepts(item),
+  it.each(
+    cases.map((row) => [row.case, row] as const),
+  )('%s: exactly one prompt entry, and it is the send', (_, row) => {
+    const entries = (items.get(row.case) ?? []).filter(
+      (item) => item.queued !== true && echo.accepts(item),
+    )
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]!
+    expect(echo.entryMatches?.(row.typed, entry)).toBe(true)
+    // Only its own send, or one no record could tell apart from it.
+    for (const other of cases) {
+      expect(echo.entryMatches?.(other.typed, entry), `${row.case} vs ${other.case}`).toBe(
+        indistinguishable(row, other),
       )
-      expect(entries).toHaveLength(1)
-      const entry = entries[0]!
-      expect(echo.entryMatches?.(row.typed, entry)).toBe(true)
-      // Only its own send, or one no record could tell apart from it.
-      for (const other of cases) {
-        expect(echo.entryMatches?.(other.typed, entry), `${row.case} vs ${other.case}`).toBe(
-          indistinguishable(row, other),
-        )
-      }
-    },
-  )
+    }
+  })
 
-  it.each(cases.filter((row) => row.busy).map((row) => [row.case, row] as const))(
-    '%s: a queue record typed while busy holds that send',
-    (_, row) => {
-      const queued = (items.get(row.case) ?? []).filter((item) => item.queued === true)
-      if (program !== 'claude') return expect(queued).toEqual([])
-      expect(queued).toHaveLength(1)
-      expect(echo.entryMatches?.(row.typed, queued[0]!)).toBe(true)
-    },
-  )
+  it.each(
+    cases.filter((row) => row.busy).map((row) => [row.case, row] as const),
+  )('%s: a queue record typed while busy holds that send', (_, row) => {
+    const queued = (items.get(row.case) ?? []).filter((item) => item.queued === true)
+    if (program !== 'claude') return expect(queued).toEqual([])
+    expect(queued).toHaveLength(1)
+    expect(echo.entryMatches?.(row.typed, queued[0]!)).toBe(true)
+  })
 })
 
 describe("Claude's image prompt text", () => {
@@ -127,7 +125,7 @@ describe("Claude's image prompt text", () => {
     )
   })
 
-  it("names the image the record carries and the path from its companion record", () => {
+  it('names the image the record carries and the path from its companion record', () => {
     const all = items.get('two-images') ?? []
     expect(entry('two-images')).toMatchObject({
       text: 'IMG2 compare these two images',
@@ -140,7 +138,9 @@ describe("Claude's image prompt text", () => {
   })
 
   it('a text file path stays a line of the text', () => {
-    expect(entry('text-file-then-image')?.text).toMatch(/^\/.*\.txt\nMIX2 a text file then an image$/)
+    expect(entry('text-file-then-image')?.text).toMatch(
+      /^\/.*\.txt\nMIX2 a text file then an image$/,
+    )
   })
 })
 
@@ -178,8 +178,11 @@ describe('promptEntryMatches refuses what the program did not do', () => {
     expect(matches(`${path}\nlook`, entry('look', 0))).toBe(false)
   })
 
-  it('the rest of the text must still be the same words, spaces included', () => {
-    expect(matches(`${path}\nlook \nmore`, entry('look\nmore', 1))).toBe(false)
+  it('the rest of the text must still be the same words and line breaks', () => {
+    // Blank lines and trailing spaces are layout Claude rewrites (POD-9033).
+    expect(matches(`${path}\nlook \n\nmore`, entry('look\nmore', 1))).toBe(true)
+    expect(matches(`${path}\nlook \nmore`, entry('look more', 1))).toBe(false)
+    expect(matches(`${path}\nlook\nmore`, entry('lookmore', 1))).toBe(false)
     expect(matches(`${path}\nlook\nmore`, entry('look', 1))).toBe(false)
     expect(matches(`${path}\nlook`, entry('', 1))).toBe(false)
     expect(matches(path, entry('look', 1))).toBe(false)

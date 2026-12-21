@@ -245,7 +245,7 @@ export interface RuntimeEventGatePorts {
 }
 
 /**
- * THE SESSION'S OWN PLACEHOLDER HANDS OVER TO ITS PROVIDER (POD-9169).
+ * THE SESSION'S OWN PLACEHOLDER HANDS OVER TO ITS PROVIDER (POD-9169, POD-9065).
  *
  * A terminal driver stamps the events it sends before its observer binds with
  * `driver:<sessionId>`, a segment that is not a provider position at all: there
@@ -253,7 +253,7 @@ export interface RuntimeEventGatePorts {
  * driver links the provider segment that follows it, but a checkpoint left on the
  * placeholder by an older daemon, or one whose linking event stayed on the
  * machine, otherwise rejected every later event of the session for its whole
- * life, its turns and transcript items among them. Leaving that placeholder for
+ * life, including turns, transcript items and questions. Leaving it for
  * a provider segment is therefore admitted unproven. Only this session's own
  * placeholder, and only towards a provider segment: provider-to-provider
  * rotations still need their link.

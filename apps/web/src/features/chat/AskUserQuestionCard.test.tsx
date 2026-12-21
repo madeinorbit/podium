@@ -3,8 +3,9 @@ import { fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AskUserQuestionCard } from './AskUserQuestionCard'
+import { AskUserQuestionCard, MENU_WAIT_MS } from './AskUserQuestionCard'
 import type { ChatBlock } from './chat'
+import { OpenTerminalContext } from './open-terminal'
 
 // ---------------------------------------------------------------------------
 // The transcript's decision surface (POD-594). A multi-question ask opens ONE
@@ -505,5 +506,119 @@ it('submits the identity and question captured by the rendered card', async () =
     interactionId: 'ask:rendered',
     question: block.item.toolInputJson,
     choices: [{ optionIndices: [2] }],
+  })
+})
+
+describe('a menu the driver has not reported yet (POD-9065)', () => {
+  const PICK = [{ question: 'Pick', options: [{ label: 'One' }, { label: 'Two' }] }]
+
+  it('shows the options without taking them, then offers the terminal', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const onAnswer = vi.fn(async () => {})
+      const openTerminal = vi.fn()
+      act(() =>
+        root.render(
+          <OpenTerminalContext.Provider value={openTerminal}>
+            <AskUserQuestionCard
+              block={ask(PICK)}
+              cls=""
+              index={0}
+              livePending
+              awaitingMenu
+              onAnswer={onAnswer}
+            />
+          </OpenTerminalContext.Provider>,
+        ),
+      )
+      expect(container.querySelector('[data-testid="ask-live"]')).not.toBeNull()
+      expect(container.textContent).toContain('waiting for the menu')
+      expect(options().every((button) => button.disabled)).toBe(true)
+      await act(async () => options()[1]?.click())
+      expect(onAnswer).not.toHaveBeenCalled()
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+      expect(container.querySelector('[data-testid="ask-open-terminal"]')).toBeNull()
+
+      await act(async () => {
+        vi.advanceTimersByTime(MENU_WAIT_MS)
+      })
+      const open = container.querySelector<HTMLButtonElement>('[data-testid="ask-open-terminal"]')
+      expect(open?.textContent).toContain('Answer in terminal')
+      await act(async () => open?.click())
+      expect(openTerminal).toHaveBeenCalledTimes(1)
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('names the terminal without a button where there is no terminal to switch to', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      act(() =>
+        root.render(
+          <AskUserQuestionCard
+            block={ask(PICK)}
+            cls=""
+            index={0}
+            livePending
+            awaitingMenu
+            onAnswer={async () => {}}
+          />,
+        ),
+      )
+      await act(async () => {
+        vi.advanceTimersByTime(MENU_WAIT_MS)
+      })
+      expect(
+        container.querySelector('[data-testid="ask-terminal-fallback"]')?.textContent,
+      ).toContain("session's terminal")
+      expect(container.querySelector('[data-testid="ask-open-terminal"]')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('offers the terminal after a send that did not land', async () => {
+    const openTerminal = vi.fn()
+    act(() =>
+      root.render(
+        <OpenTerminalContext.Provider value={openTerminal}>
+          <AskUserQuestionCard
+            block={ask(PICK)}
+            cls=""
+            index={0}
+            livePending
+            interactionId="ask:gone"
+            onAnswer={async () => {
+              throw new Error('already-answered')
+            }}
+          />
+        </OpenTerminalContext.Provider>,
+      ),
+    )
+    await act(async () => options()[0]?.click())
+    expect(container.querySelector('[data-testid="ask-open-terminal"]')).not.toBeNull()
+  })
+
+  it('never holds a Codex interview, which is answered by a chat reply', async () => {
+    const block = ask(PICK)
+    block.item.toolName = 'request_user_input_async'
+    const onAnswer = vi.fn(async () => {})
+    act(() =>
+      root.render(
+        <AskUserQuestionCard
+          block={block}
+          cls=""
+          index={0}
+          livePending
+          awaitingMenu
+          onAnswer={onAnswer}
+        />,
+      ),
+    )
+    expect(container.querySelector('[data-testid="ask-live"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('waiting for the menu')
+    expect(options().some((button) => button.disabled)).toBe(false)
   })
 })

@@ -120,6 +120,7 @@ async function codexBootEvents(opts: {
   cwd: string
   resumeValue?: string
   account: HarnessAccountScope
+  processStartedAtMs?: number
 }): Promise<AgentStateEvent[]> {
   if (opts.resumeValue) {
     try {
@@ -128,7 +129,10 @@ async function codexBootEvents(opts: {
         homeDir: opts.account.home,
       })
       if (rollout) {
-        const seed = classifyResumedRollout(await readFile(rollout, 'utf8'))
+        const seed = endDeadTurn(
+          classifyResumedRollout(await readFile(rollout, 'utf8')),
+          opts.processStartedAtMs,
+        )
         if (seed) {
           if (seed.at === undefined) {
             // Old rollouts without per-record timestamps: the file mtime is the
@@ -144,6 +148,61 @@ async function codexBootEvents(opts: {
     }
   }
   return [{ kind: 'session_started' }]
+}
+
+/**
+ * A TURN THE PROCESS BEFORE THIS ONE LEFT OPEN (POD-9031). A Codex started on a resumed rollout
+ * comes up at its prompt: a turn the rollout leaves open (no `task_complete`, a question never
+ * answered) died with the process that wrote it, parked or killed mid-turn. Read as working, it
+ * held every queued row of the resumed session behind a turn that never ends. A boundary written
+ * before `processStartedAtMs` (this process's spawn) reads as an interrupted turn instead; one
+ * written after belongs to this process and stands. No start time (a reattach to a running
+ * process): the reading stands.
+ */
+function endDeadTurn(
+  seed: AgentStateEvent | undefined,
+  processStartedAtMs: number | undefined,
+): AgentStateEvent | undefined {
+  if (!seed || processStartedAtMs === undefined || processStartedAtMs <= 0) return seed
+  if (seed.kind !== 'prompt_submitted' && seed.kind !== 'needs_user') return seed
+  const at = seed.at === undefined ? Number.NaN : Date.parse(seed.at)
+  if (!Number.isFinite(at) || at >= processStartedAtMs) return seed
+  return {
+    kind: 'turn_completed',
+    verdict: { kind: 'interrupted', summary: DEAD_TURN_SUMMARY },
+    ...(seed.at ? { at: seed.at } : {}),
+  }
+}
+
+const DEAD_TURN_SUMMARY = 'turn ended with the previous process'
+
+/** {@link endDeadTurn} for a causal bootstrap fold: the open turn closes as interrupted. */
+function endDeadBootstrapTurn(
+  bootstrap: CodexRolloutBootstrap,
+  processStartedAtMs: number | undefined,
+): CodexRolloutBootstrap {
+  if (processStartedAtMs === undefined || processStartedAtMs <= 0) return bootstrap
+  const { phase } = bootstrap.state
+  if (!bootstrap.turnOpen && phase !== 'working' && phase !== 'needs_user') return bootstrap
+  const at = bootstrap.providerAt === null ? Number.NaN : Date.parse(bootstrap.providerAt)
+  if (!Number.isFinite(at) || at >= processStartedAtMs) return bootstrap
+  const when = bootstrap.providerAt ?? bootstrap.state.since
+  return {
+    ...bootstrap,
+    turnOpen: false,
+    state: reduceAgentState(
+      bootstrap.state,
+      withStateChannelEvent(
+        {
+          kind: 'turn_completed',
+          verdict: { kind: 'interrupted', summary: DEAD_TURN_SUMMARY },
+          at: when,
+        },
+        'poll',
+      ),
+      when,
+    ),
+  }
 }
 
 /**
@@ -1089,10 +1148,13 @@ export function observeCodexState(opts: {
     if (causalObserver) return true
     const activePath = rolloutPath
     opts.onBootstrapFold?.()
-    const folded = await foldCodexRolloutBootstrap(
-      activePath,
-      causalAcceptedCheckpoint,
-      causalPredecessorCursor,
+    const folded = endDeadBootstrapTurn(
+      await foldCodexRolloutBootstrap(
+        activePath,
+        causalAcceptedCheckpoint,
+        causalPredecessorCursor,
+      ),
+      opts.startedAtMs,
     )
     if (stopped || rolloutPath !== activePath) return true
     const config: CodexCausalObserverConfig = {
@@ -1322,6 +1384,7 @@ export function observeCodexState(opts: {
           return
         }
         const { size } = info
+        const seeding = first
         if (first) {
           // Seed from the recent tail only — state cares about the latest event,
           // and bootEvents already classified the resumed turn.
@@ -1369,6 +1432,12 @@ export function observeCodexState(opts: {
               if (lastEmittedTitle === undefined) sendTitle(promptTitle)
             }
           }
+        }
+        if (seeding) {
+          // The tail's open turn may be one the previous process left (POD-9031).
+          const seed = classifyResumedRollout(lines.join('\n'))
+          const ended = endDeadTurn(seed, opts.startedAtMs)
+          if (ended && ended !== seed) events.push(ended)
         }
         if (events.length > 0) opts.onEvents(events)
       } finally {

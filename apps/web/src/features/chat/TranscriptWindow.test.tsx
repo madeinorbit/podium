@@ -2,19 +2,29 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { useMemo, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
+import { TranscriptWindowRow, transcriptGeometry, useTranscriptWindow } from './TranscriptWindow'
 
 let host: HTMLDivElement, root: Root, top = 0
-let frames: FrameRequestCallback[], rowHeight = 80
+let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
+let observers: ResizeObserverCallback[] = []
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', open = 0 }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; open?: number }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', open = 0, duplicate, ghost, images = false }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean }) {
   const scroll = useRef<HTMLDivElement | null>(null)
   const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
-  const windowing = useTranscriptWindow(keys, scroll, mode, open)
+  // A second row under an existing key, as the feed's preview seed is while its
+  // item has already landed on the transcript (POD-9066). A ghost is a key the
+  // window is given before any row registers under it.
+  const ordered = useMemo(() => {
+    const list = duplicate === undefined ? keys : [...keys, `row-${duplicate}`]
+    return ghost === undefined ? list : [...list.slice(0, ghost), 'ghost', ...list.slice(ghost)]
+  }, [keys, duplicate, ghost])
+  const windowing = useTranscriptWindow(ordered, scroll, mode, open)
+  const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
+    {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button>{images && index === 1 && <img alt="" src="/sized.png" width="10" height="10" />}{images && index === 2 && <img alt="" src="/unsized.png" />}{images && index === 3 && <span data-transcript-sized=""><img alt="" src="/framed.png" /></span>}</div>}
+  </TranscriptWindowRow>
   return <div ref={scroll} data-scroller>
-    {keys.map((key, index) => <TranscriptWindowRow key={key} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
-      {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button></div>}
-    </TranscriptWindowRow>)}
+    {keys.map((key, index) => row(key, index))}
+    {duplicate !== undefined && row(`row-${duplicate}`, count, 'duplicate')}
   </div>
 }
 const paint = () => act(() => { const pending = frames; frames = []; pending.forEach(callback => callback(0)) })
@@ -23,8 +33,14 @@ const scroll = (value: number) => {
   host.querySelector('[data-scroller]')!.dispatchEvent(new Event('scroll'))
   paint()
 }
+/** The scroller's width changes (or the pane hides at 0) and its observers run. */
+const resize = (next: number, nextHeight = height) => {
+  width = next; height = nextHeight
+  act(() => observers.forEach(callback => callback([], {} as ResizeObserver)))
+}
+const richRows = () => host.querySelectorAll('[data-message]').length
 beforeEach(() => {
-  top = 0; frames = []; rowHeight = 80
+  top = 0; frames = []; rowHeight = 80; width = 600; height = 400; observers = []
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function(this: HTMLElement) {
     const key = this.dataset.transcriptRow
@@ -32,14 +48,17 @@ beforeEach(() => {
     const height = this.hasAttribute('data-transcript-placeholder') ? Number.parseFloat(this.style.height) : rowHeight
     return rect(index === undefined ? 0 : index * rowHeight - top, index === undefined ? 400 : height) as DOMRect
   })
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(400)
-  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => height)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => width)
   const style = getComputedStyle
   vi.spyOn(globalThis, 'getComputedStyle').mockImplementation(node => node.hasAttribute('data-transcript-row')
     ? { height: node.hasAttribute('data-transcript-placeholder') ? (node as HTMLElement).style.height : `${rowHeight}px` } as CSSStyleDeclaration : style(node))
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
   vi.stubGlobal('cancelAnimationFrame', () => {})
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) { observers.push(callback) }
+    observe() {} disconnect() {} unobserve() {}
+  })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   act(() => root.render(<Fixture />))
 })
@@ -141,13 +160,71 @@ it('keeps the preceding prompt mounted after a jump deep into one long turn', ()
   expect(host.querySelector('[data-transcript-row="row-900"] [data-message]')).not.toBeNull()
   expect(host.querySelectorAll('[data-message]').length).toBeLessThan(40)
 })
-it('remeasures changed display geometry once and returns to the buffer', () => {
+it('measures changed display geometry in the buffer and each stale shell when it mounts', () => {
   scroll(40_000)
   rowHeight = 120
   act(() => root.render(<Fixture mode="expanded" />))
+  // No commit mounts the loaded transcript to measure it (POD-9017).
+  expect(richRows()).toBeLessThan(40)
   paint()
-  expect((host.querySelector('[data-transcript-row="row-0"]') as HTMLElement).style.height).toBe('120px')
-  expect(host.querySelectorAll('[data-message]').length).toBeLessThan(40)
+  expect(richRows()).toBeLessThan(40)
+  const far = host.querySelector('[data-transcript-row="row-0"]') as HTMLElement
+  // A stale shell keeps its size until it enters the buffer.
+  expect(far.style.height).toBe('80px')
+  scroll(0)
+  expect(far.querySelector('[data-message]')).not.toBeNull()
+  scroll(40_000)
+  expect(far.style.height).toBe('120px')
+})
+
+it('rewraps on a width change without mounting the loaded transcript', () => {
+  scroll(40_000)
+  rowHeight = 100
+  resize(480)
+  expect(richRows()).toBeLessThan(40)
+  paint()
+  expect(richRows()).toBeLessThan(40)
+  expect((host.querySelector('[data-transcript-row="row-0"]') as HTMLElement).style.height).toBe('80px')
+  // Rows that leave the buffer carry the height they had at the new width.
+  scroll(30_000)
+  expect((host.querySelector('[data-transcript-row="row-500"]') as HTMLElement).style.height).toBe('100px')
+})
+
+it('leaves every row alone while the pane is hidden and when it comes back', () => {
+  scroll(40_000)
+  const mounted = richRows()
+  resize(0, 0)
+  paint()
+  resize(600, 400)
+  expect(richRows()).toBe(mounted)
+  paint()
+  expect(richRows()).toBeLessThan(40)
+})
+
+it('ignores a font load that changes no mounted row', () => {
+  const fonts = new EventTarget()
+  Object.defineProperty(document, 'fonts', { value: fonts, configurable: true })
+  try {
+    act(() => root.render(<Fixture key="fonts" />))
+    scroll(40_000)
+    act(() => { fonts.dispatchEvent(new Event('loadingdone')) })
+    expect(richRows()).toBeLessThan(40)
+    rowHeight = 96
+    act(() => { fonts.dispatchEvent(new Event('loadingdone')) })
+    expect(richRows()).toBeLessThan(40)
+    paint()
+    expect(richRows()).toBeLessThan(40)
+    expect((host.querySelector('[data-transcript-row="row-0"]') as HTMLElement).style.height).toBe('80px')
+  } finally {
+    Reflect.deleteProperty(document, 'fonts')
+  }
+})
+
+it('reads a key without a row as no geometry, not as the window edge', () => {
+  act(() => root.render(<Fixture key="ghost" count={100} ghost={25} />))
+  scroll(1_920)
+  for (const index of [24, 25, 26, 27, 28])
+    expect(host.querySelector(`[data-transcript-row="row-${index}"] [data-message]`)).not.toBeNull()
 })
 
 it('measures a changed offscreen paging seam after its real content mounts', () => {
@@ -163,7 +240,7 @@ it('retains the resolved subpixel flow size rather than rounded deep-document re
   const style = getComputedStyle
   vi.spyOn(globalThis, 'getComputedStyle').mockImplementation(node => node.hasAttribute('data-transcript-row')
     ? { height: '80.328' } as CSSStyleDeclaration : style(node))
-  act(() => root.render(<Fixture mode="subpixel" />))
+  act(() => root.render(<Fixture key="subpixel" />))
   paint()
   expect((host.querySelector('[data-transcript-row="row-600"]') as HTMLElement).style.height).toBe('80.328125px')
 })
@@ -291,4 +368,122 @@ it('gives Select All every row of an open, deferred ones included', () => {
   act(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true })))
   expect(rich(0)).not.toBeNull()
   expect(rich(500)).not.toBeNull()
+})
+
+it('keeps windowing a row after a duplicate of its key unmounts (POD-9066)', () => {
+  act(() => root.render(<Fixture count={100} />))
+  // The duplicate registers last under row-25, then unmounts again.
+  act(() => root.render(<Fixture count={100} duplicate={25} />))
+  act(() => root.render(<Fixture count={100} />))
+  // Rows 24-28 fill the viewport. The window's bottom boundary probes row-25.
+  scroll(1_920)
+  for (const index of [24, 25, 26, 27, 28])
+    expect(host.querySelector(`[data-transcript-row="row-${index}"] [data-message]`)).not.toBeNull()
+  // Far away, row-25 is released like every other row.
+  scroll(6_000)
+  expect(host.querySelector('[data-transcript-row="row-25"] [data-message]')).toBeNull()
+  expect(host.querySelector('[data-transcript-row="row-75"] [data-message]')).not.toBeNull()
+})
+
+it('keeps an offset table that agrees with shell and mounted heights', () => {
+  act(() => root.render(<Fixture key="table" operator />))
+  scroll(40_000)
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  const layout = transcriptGeometry(scroller)!.read()!
+  expect(layout.keys).toHaveLength(1000)
+  expect(layout.top(500) - layout.top(0)).toBe(40_000)
+  expect(layout.rowAt(layout.top(0) + 40_010)).toBe(500)
+  expect(layout.rowAt(layout.top(0) - 1)).toBe(-1)
+  expect(layout.indexOf('row-700')).toBe(700)
+  expect(layout.prompts).toEqual([0])
+  expect(layout.block(42)).toBe(42)
+  // A mounted row that grows moves every row below it in the table; shells
+  // keep the height they were measured at.
+  rowHeight = 100
+  const after = transcriptGeometry(scroller)!.read()!
+  expect(after.height(500)).toBe(100)
+  // Row 0 is the preceding prompt, kept mounted; row 1 is a shell.
+  expect(after.height(1)).toBe(80)
+  let sum = 0
+  for (let at = 0; at < 999; at++) sum += after.height(at)
+  expect(after.top(999) - after.top(0)).toBe(sum)
+})
+
+it('releases a row whose unloaded image has a reserved box, and holds one whose image has none', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', { get: () => false, configurable: true })
+  try {
+    act(() => root.render(<Fixture key="images" images />))
+    scroll(40_000)
+    // Sized or framed: the row's height does not wait for the image.
+    expect(host.querySelector('[data-transcript-row="row-1"] [data-message]')).toBeNull()
+    expect(host.querySelector('[data-transcript-row="row-3"] [data-message]')).toBeNull()
+    // Unsized: kept until it loads, so its shell gets the loaded height.
+    expect(host.querySelector('[data-transcript-row="row-2"] [data-message]')).not.toBeNull()
+  } finally {
+    if (descriptor) Object.defineProperty(HTMLImageElement.prototype, 'complete', descriptor)
+    else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete')
+  }
+})
+
+it('gives an unsized image that comes back with its row the size it loaded at', () => {
+  let complete = true
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'complete')
+  Object.defineProperty(HTMLImageElement.prototype, 'complete', { get: () => complete, configurable: true })
+  try {
+    act(() => root.render(<Fixture key="natural" images />))
+    const image = host.querySelector<HTMLImageElement>('[data-transcript-row="row-2"] img')!
+    Object.defineProperty(image, 'naturalWidth', { value: 640 })
+    Object.defineProperty(image, 'naturalHeight', { value: 360 })
+    act(() => { image.dispatchEvent(new Event('load')) })
+    scroll(40_000)
+    expect(host.querySelector('[data-transcript-row="row-2"] img')).toBeNull()
+    // Back in the buffer, the new image has not decoded yet.
+    complete = false
+    scroll(0)
+    const back = host.querySelector<HTMLImageElement>('[data-transcript-row="row-2"] img')!
+    expect(back).not.toBe(image)
+    expect([back.getAttribute('width'), back.getAttribute('height')]).toEqual(['640', '360'])
+  } finally {
+    if (descriptor) Object.defineProperty(HTMLImageElement.prototype, 'complete', descriptor)
+    else Reflect.deleteProperty(HTMLImageElement.prototype, 'complete')
+  }
+})
+
+it('holds the column height across a switch without browser anchoring, then lets go', () => {
+  act(() => root.render(<Fixture />))
+  paint()
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  scroller.style.overflowAnchor = 'none'
+  // WebKit can lay the switched rows out short once and clamp the offset to
+  // that range (POD-9097): the column keeps its height until two frames later.
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('400px')
+  for (let i = 0; i < 10 && frames.length; i++) paint()
+  expect(scroller.style.minHeight).toBe('')
+})
+
+it('holds the column only in a frame that switches rows, and lets go at the next that switches none', () => {
+  act(() => root.render(<Fixture />))
+  paint()
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  scroller.style.overflowAnchor = 'none'
+  // No row switches: nothing to hold, so no read or style write either.
+  scroll(0)
+  expect(scroller.style.minHeight).toBe('')
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('400px')
+  // A real shrink must not stay held below the tail: the next frame that
+  // switches no row lets go at once, not two frames later.
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('')
+})
+
+it('leaves the column alone while the browser anchors', () => {
+  act(() => root.render(<Fixture />))
+  paint()
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  scroller.style.overflowAnchor = 'auto'
+  scroll(4000)
+  expect(scroller.style.minHeight).toBe('')
 })

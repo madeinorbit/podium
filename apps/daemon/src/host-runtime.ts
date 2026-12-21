@@ -231,9 +231,14 @@ import { MachineQuotaReporting } from './quota-reporting'
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
+import { isWorktreeOfSessionRepository } from './repo-root-check'
 import { sessionAnswerCommand } from './runtime/answer-command'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
-import { sessionDeliverCommand, sessionRetractCommand } from './runtime/deliver-command'
+import {
+  sessionCustodyCommand,
+  sessionDeliverCommand,
+  sessionRetractCommand,
+} from './runtime/deliver-command'
 import { driverTiming } from './runtime/driver-timing'
 import { sendRuntimeTurn } from './runtime/handlers'
 import { handoffCommandKinds } from './runtime/handoff-commands'
@@ -1677,6 +1682,18 @@ export async function createDaemonHostRuntime(args: {
       'session.retract',
       sessionRetractCommand({ handle: sessionHandle }),
     )
+    // Which rows the session's delivery queue holds (POD-9031): a lost row goes again.
+    const deliveryJournal = args.deliveryJournal
+    args.machineCommandKinds.register(
+      'session.custody',
+      sessionCustodyCommand({
+        handle: sessionHandle,
+        ...(deliveryJournal ? { journal: (sessionId) => deliveryJournal(sessionId) } : {}),
+        ...(agentStateOwner
+          ? { onStateChange: (listener) => agentStateOwner.onChange((id) => listener(id)) }
+          : {}),
+      }),
+    )
     // An answer to an agent's question reaches the session's driver as a machine command
     // (POD-8064).
     args.machineCommandKinds.register(
@@ -1996,6 +2013,7 @@ export async function createDaemonHostRuntime(args: {
     facts: claudeFacts,
     engine: claudeEngine,
     stageAttachment,
+    isSessionWorktree: (workdir, path) => isWorktreeOfSessionRepository(workdir, path),
     annotations: transcriptAnnotations(),
     transcript: {
       readHistory: contractHost.readHistory,
@@ -2456,6 +2474,8 @@ export async function createDaemonHostRuntime(args: {
           reclaimableAttachments: clientTerminals?.reclaimable() ?? 0,
         }),
         endProcess: (sessionId) => endSessionProcess(ctx, sessionId),
+        inputHeld: async (sessionId) =>
+          (await terminalRuntime?.holdsUnsentSend(sessionId)) ?? false,
         ...(clientTerminals ? { clientTerminals } : {}),
       })
       ctx.hibernation = hibernation

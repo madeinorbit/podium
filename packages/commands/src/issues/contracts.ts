@@ -136,7 +136,26 @@ export const AssigneeFilterField = z.string().trim().min(1).max(320)
 
 const assigneeScoped = { assignee: AssigneeFilterField.optional() }
 
-export const listInput = repoScoped.extend(assigneeScoped)
+/**
+ * How many issues `issues.list` and `issues.search` return (POD-9010). Their answer is
+ * one frame to the asking agent's daemon, and an unbounded one (every issue of a repo
+ * with thousands) took the machine process seconds to build and ended the daemon's
+ * link. A caller that names no limit gets {@link ISSUE_LISTING_LIMIT_DEFAULT}. The
+ * schema admits one more than {@link ISSUE_LISTING_LIMIT_MAX}, so a caller that shows
+ * at most the maximum can ask for one extra row and tell that there are more.
+ */
+export const ISSUE_LISTING_LIMIT_DEFAULT = 100
+export const ISSUE_LISTING_LIMIT_MAX = 1000
+const listingLimit = {
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(ISSUE_LISTING_LIMIT_MAX + 1)
+    .optional(),
+}
+
+export const listInput = repoScoped.extend(assigneeScoped).extend(listingLimit)
 
 export const primeInput = repoScoped.extend(assigneeScoped).optional()
 
@@ -194,6 +213,7 @@ export const searchInput = z.object({
   assignee: AssigneeFilterField.optional(),
   label: z.string().max(4096).optional(),
   parentId: IssueIdField.optional(),
+  ...listingLimit,
 })
 
 /** The page a search answer holds when the caller names none (POD-7108). */

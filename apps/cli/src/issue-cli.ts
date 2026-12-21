@@ -204,6 +204,19 @@ export async function resolveRepoArg(
   return args
 }
 
+/** The refusal for positional words a command has no place for: names them, says what
+ *  the command does take, and points at quoting for text with spaces. */
+function unexpectedPositionals(
+  cmd: { name: string; positionals?: string[] },
+  words: readonly string[],
+): string {
+  const quoted = words.map((word) => JSON.stringify(word)).join(' ')
+  const takes = cmd.positionals?.length
+    ? `takes ${cmd.positionals.map((p) => `<${p}>`).join(' ')} (quote text that has spaces)`
+    : 'takes no positional arguments, only --flags'
+  return `podium issue ${cmd.name}: unexpected argument${words.length > 1 ? 's' : ''} ${quoted}; it ${takes}. See podium issue ${cmd.name} --help.`
+}
+
 /** Resolve + run one issue command; returns the text to print. Failures (unknown
  *  command, invalid args, server errors) THROW — the caller maps them to a non-zero
  *  exit. `--json` renders `{command, ok, data, text}` on one line instead of text. */
@@ -244,6 +257,11 @@ export async function runIssueCliOutcome(
     const rest = positionals.slice(cmd.positionals?.length ?? 0)
     if (rest.length) args[cmd.restKey] = rest.join(',')
   }
+  // A word the command has no place for is an ERROR, as an unknown flag is (POD-3836),
+  // never dropped (POD-9010): `search scroll` ran with no text at all, read every issue,
+  // and its reply cut the machine's link.
+  const unplaced = cmd.restKey ? [] : positionals.slice(cmd.positionals?.length ?? 0)
+  if (unplaced.length) throw new IssueCliError(unexpectedPositionals(cmd, unplaced))
   // Fill in --repoPath from the cwd when the command takes one and it was omitted.
   // Daemon readiness can precede its first repository report. Wait on
   // reported roots only: never turn the local host or cwd into a placement.

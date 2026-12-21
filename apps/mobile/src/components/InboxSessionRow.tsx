@@ -1,7 +1,12 @@
 import { useCommands } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
-import { pendingAskFromState, sessionCardModel } from '@podium/client-core/values'
+import {
+  matchesQuestionInteraction,
+  pendingAskFromState,
+  sessionCardModel,
+  sessionTerminalOutlook,
+} from '@podium/client-core/values'
 import { readPageIssue } from '@podium/client-graph/issue-page'
 import { LOADING } from '@podium/client-graph/loading'
 import { isGone } from '@podium/client-graph/lookup'
@@ -16,6 +21,7 @@ import { menuAnswer, useAnswerSession } from '../lib/answer-session'
 import { sessionHref } from '../lib/session-route'
 import { color, font, radius, sans, space } from '../theme/theme'
 import { AskQuestionCard } from './AskQuestionCard'
+import { OpenTerminalContext } from './open-terminal'
 import { PressableScale } from './PressableScale'
 import { SessionCard } from './SessionCard'
 
@@ -36,14 +42,14 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
   const answerSession = useAnswerSession()
   const continueSession = useCommands<MobileTrpc>().sessions.continueSession
   const needsQuestion = session.agentState?.phase === 'needs_user'
-  // The open question row is part of the revision (POD-9056): a state change can reach the
-  // server before the question's item is stored, and the server asks again once it is, which
-  // replaces the row. The page read on that change has the item.
-  const questionRow = useSessionContextQuestion(session.sessionId)
+  // The driver reports the menu and the id required to answer it (POD-9065).
+  // Include that id in the revision (POD-9056) so we refetch when the stored
+  // question arrives after the state change and the server replaces the row.
+  const question = useSessionContextQuestion(session.sessionId)
   const fromTranscript = usePendingQuestion(
     session.sessionId,
     needsQuestion,
-    `${session.agentState?.since ?? ''}|${questionRow?.id ?? ''}`,
+    `${session.agentState?.since ?? ''}|${question?.id ?? ''}`,
   )
   // Claude Code writes an AskUserQuestion into its transcript only once the call
   // RESOLVES, so for the whole time the agent is actually waiting the fetch above
@@ -57,6 +63,7 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
     session.status,
     session.agentState?.phase,
     fromTranscript !== null,
+    question,
   )
   const pending = fromTranscript ?? fromState?.item ?? null
   const retryable = session.agentState?.phase === 'errored' && session.agentState.error?.retryable
@@ -74,16 +81,34 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
     >
       {pending ? (
         <View style={styles.inlineQuestion}>
-          <AskQuestionCard
-            item={pending}
-            live
-            onAnswer={async (answer) => {
-              if ('reply' in answer) throw new Error('This question requires a session chat.')
-              // A `session.answer` record (POD-6415).
-              const sent = await answerSession(session.sessionId, menuAnswer(answer))
-              if (!sent.ok) throw new Error(sent.reason ?? 'answer not delivered')
-            }}
-          />
+          <OpenTerminalContext.Provider
+            value={
+              sessionTerminalOutlook(session) !== 'none'
+                ? () => router.push(`/session/${encodeURIComponent(session.sessionId)}/terminal`)
+                : undefined
+            }
+          >
+            <AskQuestionCard
+              key={question?.id}
+              item={pending}
+              live
+              interactionId={question?.id}
+              awaitingMenu={question === undefined}
+              onAnswer={async (answer) => {
+                if ('reply' in answer) throw new Error('This question requires a session chat.')
+                if (
+                  question &&
+                  (answer.interactionId !== question.id ||
+                    !answer.question ||
+                    !matchesQuestionInteraction(question, answer.question))
+                )
+                  throw new Error('The question changed; wait for the current menu.')
+                // A `session.answer` record (POD-6415).
+                const sent = await answerSession(session.sessionId, menuAnswer(answer))
+                if (!sent.ok) throw new Error(sent.reason ?? 'answer not delivered')
+              }}
+            />
+          </OpenTerminalContext.Provider>
         </View>
       ) : null}
       {retryable ? (

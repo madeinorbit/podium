@@ -1508,6 +1508,7 @@ function sortListing(rows: IssueRow[], order: IssueListingShape['order']): Issue
   const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
   return rows.sort((a, b) => {
     if (order === 'repo-seq') return text(a.repoId ?? '', b.repoId ?? '') || a.seq - b.seq
+    if (order === 'repo-seq-desc') return text(b.repoId ?? '', a.repoId ?? '') || b.seq - a.seq
     if (order === 'path-seq')
       return text(a.repoPath, b.repoPath) || a.seq - b.seq || text(a.id, b.id)
     if (order === 'updated')

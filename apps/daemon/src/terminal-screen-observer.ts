@@ -79,7 +79,9 @@ export function createTerminalScreenObserver(
       lastScreen = signature
       cancelRestate()
 
-      const observation: AgentScreenObservation | undefined = provider.screen?.(lines)
+      const observation: AgentScreenObservation | undefined = provider.screen?.(lines, () =>
+        screenReader.lines(true),
+      )
       if (!observation) return
 
       const events = [...observation.events]
@@ -157,7 +159,7 @@ export function createTerminalScreenObserver(
       try {
         await screenReader.flush()
         if (disposed) return undefined
-        return provider.screen?.(screenReader.lines(false))
+        return provider.screen?.(screenReader.lines(false), () => screenReader.lines(true))
       } catch {
         return undefined
       }

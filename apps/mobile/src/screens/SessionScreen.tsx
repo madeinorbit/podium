@@ -58,6 +58,7 @@ import {
   XOctagon,
 } from '../components/icons'
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
+import { OpenTerminalContext } from '../components/open-terminal'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
 import { EmptyState } from '../components/ui'
@@ -216,14 +217,20 @@ export function SessionScreen() {
       // takes the bottom edge [POD-502].
       menu={menuHandlers}
     >
-      <HeaderInsetConversation
-        session={session}
-        issue={issue}
-        findRequest={findRequest}
-        initialPendingText={optimisticFirstPrompt}
-        onInitialPendingSettled={settleOptimisticFirstPrompt}
-        deferInitialTranscript={spawnPending}
-      />
+      {/* A question card whose menu the driver never reports offers this
+          session's terminal (POD-9065); a headless session has none to offer. */}
+      <OpenTerminalContext.Provider
+        value={sessionTerminalOutlook(session) !== 'none' ? openTerminal : undefined}
+      >
+        <HeaderInsetConversation
+          session={session}
+          issue={issue}
+          findRequest={findRequest}
+          initialPendingText={optimisticFirstPrompt}
+          onInitialPendingSettled={settleOptimisticFirstPrompt}
+          deferInitialTranscript={spawnPending}
+        />
+      </OpenTerminalContext.Provider>
       <SessionMenus ref={menus} issue={issue} onDeleted={goBack} />
     </SessionChrome>
   )

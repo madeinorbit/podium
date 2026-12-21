@@ -3656,6 +3656,7 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
   --chat-mail-bg: color-mix(in srgb, var(--live) 5%, transparent);
 }
 
+/* Transcript layout rules: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md). */
 /* THE BEAT, RESET TO THE DELIVERED DESIGN (POD-993 round 2). 11px each side,
    then 13, were both tuned against a feed where every row carried the same
    padding and the only structural signal was how much of it there was. The
@@ -3675,10 +3676,14 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
 }
 
 /* Keep the existing seam after the operator's bubble. Other process starts
-   share prose's ordinary beat, including a stretch after an answer. */
+   share prose's ordinary beat, including a stretch after an answer. The
+   window marks a prompt row itself, so the seam holds while the prompt above
+   is an unmounted shell; otherwise the start row is 4 px shorter until the
+   prompt mounts, and the change moves everything below it. */
 :where(
     [data-transcript-row]:has(> .transcript-row[data-operator-prompt="true"])
-      + [data-transcript-row]
+      + [data-transcript-row],
+    [data-transcript-row][data-transcript-operator] + [data-transcript-row]
   )
   > .transcript-process-start {
   padding-top: 10px;
@@ -4341,6 +4346,23 @@ html[data-density="compact"] .brief-shelf {
   background: color-mix(in oklab, var(--foreground) 5%, transparent);
   cursor: pointer;
   touch-action: none;
+}
+/* The bands, marks and viewport box are painted on this canvas (POD-9097: on
+   WebKit, boxes changing beside the feed after a tail write let the scroll
+   offset fall short of the tail). It reaches 8px past the track on every side,
+   where the marks, the viewport box and the active glow overhang. The rules
+   below still define how each looks: the canvas reads them from hidden
+   swatches. */
+.minimap-canvas {
+  position: absolute;
+  top: -8px;
+  left: -8px;
+  width: calc(100% + 16px);
+  height: calc(100% + 16px);
+  pointer-events: none;
+}
+.minimap-swatches {
+  display: none;
 }
 .minimap-tick {
   position: absolute;
@@ -8021,7 +8043,7 @@ html[data-density="compact"] .chat-md {
   color: var(--muted-foreground);
 }
 
-/* Copy button injected into every rendered code block (COPY_BUTTON in markdown.ts).
+/* Copy button added to every sanitized code block (addCodeCopyButtons in markdown.ts).
    Icon is a CSS mask (an inline lucide "copy" SVG) so it never depends on DOMPurify
    keeping inline SVG markup. Hover-revealed, top-right, inside the pre's window bar. */
 .chat-md pre > .code-copy,

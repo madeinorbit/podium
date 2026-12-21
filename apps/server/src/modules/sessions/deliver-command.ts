@@ -32,6 +32,7 @@ import { createLogger, describeError } from '@podium/logger'
 import {
   asSessionId,
   type IssueId,
+  isMessagePending,
   type MachineId,
   machinePathBasename,
   type SessionId,
@@ -69,7 +70,12 @@ import {
   viewOfRow,
 } from '../machine-commands'
 import { commitMessages } from '../messages/writer'
-import { isInitialPromptRow, type QueuedInboxMessage, sentByAPerson } from './inbox'
+import {
+  isInitialPromptRow,
+  NOT_ACCEPTING_INPUT_WAIT,
+  type QueuedInboxMessage,
+  sentByAPerson,
+} from './inbox'
 import { credentialNamedBy } from './launch-config'
 import { scheduleQueuedInputRetry } from './queued-input-retry'
 import { inboxRowOf } from './queued-row'
@@ -93,7 +99,7 @@ export const triesPrefix = (kind: 'deliver' | 'retract', rowId: string): string 
  * among them (never a count: the purge removes old ones first, so a count could name an id that
  * still exists).
  */
-async function triesOf(
+export async function triesOf(
   store: SessionStore,
   sessionId: SessionId,
   kind: 'deliver' | 'retract',
@@ -535,8 +541,10 @@ async function createDeliver(
       log.error('a fresh delivery id named an ended command', { id })
       return undefined
     }
-    // It goes now: no longer waiting for a refusal.
-    if (row.deliveryWaitingReason) await store.sync.markQueuedWaiting(row.id, null)
+    // It goes now: no longer waiting for a refusal. An agent that took no input keeps its reason
+    // across the tries (POD-9032): the message reads why it waits until it is typed.
+    if (row.deliveryWaitingReason && row.deliveryWaitingReason !== NOT_ACCEPTING_INPUT_WAIT)
+      await store.sync.markQueuedWaiting(row.id, null)
     return command
   } catch (error) {
     if (!(error instanceof MachineCommandRefusedError)) throw error
@@ -581,6 +589,7 @@ const REFUSAL_REASONS: ReadonlySet<string> = new Set<string>([
   'no_archive_yet',
   'invalid_value',
   'turn_ended',
+  'input_held',
 ])
 
 /**
@@ -854,6 +863,18 @@ onCommandEnded(SESSION_RETRACT_KIND, async (command, ctx) => {
       command.state === 'succeeded' ? SessionRetractCommandResult.safeParse(command.result) : null
     if (!result?.success || !result.data.withdrawn) {
       await store.sync.markQueuedRetract(parsed.data.rowId, 'failed')
+    }
+    if (command.state === 'failed' && command.reason === 'not_running') {
+      // The session stopped before its machine was asked (POD-9031): no live queue holds the
+      // row. One whose message already ended (read in the inbox) goes, so no resume types it.
+      const row = await queuedRow(store, sessionId, parsed.data.rowId)
+      const message = row?.sourceMessageId
+        ? await store.messages.getMessage(row.sourceMessageId)
+        : undefined
+      if (row && message && !isMessagePending(message.deliveryStatus)) {
+        await store.sync.claimQueuedMessage(row.id)
+        await ensureDeliverCommands(store, sessionId)
+      }
     }
     if (!result?.success) return
     if (result.data.withdrawn) {

@@ -133,9 +133,59 @@ function poolBooting(pool: MobxPool): boolean {
 }
 
 /**
- * One opening of the mission a phone route shows. The route's root component
- * owns it: the view model is created for the mission root the selection opens
- * (archived roots included) and closed, with its companions, on unmount.
+ * POD-9075 — ONE MISSION SCREEN PER MISSION ROOT. On the web build the deck is
+ * its own route, pushed over the mission's chat, which stays mounted under it.
+ * Each route used to build its own screen, so the deck route derived the
+ * mission's task models a second time (about 17 MiB of phone heap for a
+ * 1,286-task mission, on top of the chat's). The routes now share one screen
+ * per root; the last route to let go closes it.
+ */
+interface SharedMission {
+  readonly screen: MissionScreen
+  holders: number
+}
+const sharedMissions = new WeakMap<MobxPool, Map<string, SharedMission>>()
+
+function sharedMission(pool: MobxPool, rootId: string, ui: () => RoutedUiState): SharedMission {
+  let byRoot = sharedMissions.get(pool)
+  if (!byRoot) {
+    byRoot = new Map()
+    sharedMissions.set(pool, byRoot)
+  }
+  const known = byRoot.get(rootId)
+  if (known) return known
+  const shared: SharedMission = {
+    // The phone draws the shared Full deck only, as the desktop does: the
+    // older row roll-ups and mode tabs it would warm otherwise are never shown.
+    screen: new MissionScreen(pool, rootId, {
+      fullOnly: true,
+      setPreference: (key, raw) => ui().set(key, raw),
+    }),
+    holders: 0,
+  }
+  byRoot.set(rootId, shared)
+  // A render that never commits holds nothing: close what nobody took.
+  releaseLater(byRoot, rootId, shared)
+  return shared
+}
+
+/** Close the screen once no route holds it, after a route that replaces another has mounted. */
+function releaseLater(
+  byRoot: Map<string, SharedMission>,
+  rootId: string,
+  shared: SharedMission,
+): void {
+  setTimeout(() => {
+    if (shared.holders > 0 || byRoot.get(rootId) !== shared) return
+    byRoot.delete(rootId)
+    shared.screen.close()
+  }, 0)
+}
+
+/**
+ * One opening of the mission a phone route shows: the mission root's shared
+ * screen (archived roots included), held while the route is mounted and closed,
+ * with its companions, when the last route showing that mission unmounts.
  * `resolved` keeps the old contract: a root has settled, or the pool is past
  * its boot and the mission is simply not there.
  */
@@ -153,19 +203,21 @@ export function useMissionOpening(selectedId: string): {
   )
   const rootId = useMobilePoolProjection(readRoot, LOADING)
   const booting = useMobilePoolProjection(poolBooting, true)
-  const screen = useMemo(
+  const shared = useMemo(
     () =>
-      pool && typeof rootId === 'string'
-        ? new MissionScreen(pool, rootId, {
-            setPreference: (key, raw) => uiRef.current.set(key, raw),
-          })
-        : null,
+      pool && typeof rootId === 'string' ? sharedMission(pool, rootId, () => uiRef.current) : null,
     [pool, rootId],
   )
   useEffect(() => {
-    if (!screen) return
-    return () => screen.close()
-  }, [screen])
+    if (!pool || !shared) return
+    shared.holders++
+    return () => {
+      shared.holders--
+      const byRoot = sharedMissions.get(pool)
+      if (byRoot) releaseLater(byRoot, shared.screen.rootId, shared)
+    }
+  }, [pool, shared])
+  const screen = shared?.screen ?? null
   return { screen, resolved: missionOpeningResolved(screen, rootId, booting) }
 }
 

@@ -142,6 +142,8 @@ function read(scroller: HTMLElement, top: number): void {
   fireEvent.wheel(scroller, { deltaY: top - scroller.scrollTop })
   scroller.scrollTop = top
   fireEvent.scroll(scroller)
+  // The reader stops: a correction held back during input lands now.
+  scroller.dispatchEvent(new Event('scrollend'))
 }
 
 function resized(): void {
@@ -284,6 +286,8 @@ describe('phone web viewport', () => {
     const scroller = getByTestId('transcript-scroller')
     const header = container.querySelector('[data-row-key="row-56"]')!
     const top = header.getBoundingClientRect().top
+    // The disclosure's own press precedes the host's retain call.
+    fireEvent.pointerDown(header)
     act(() => ref.current?.retainPosition?.())
     const expanded = [
       ...data.slice(0, 57),

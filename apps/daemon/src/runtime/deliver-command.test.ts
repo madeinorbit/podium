@@ -17,6 +17,7 @@ import type { CommandRunContext } from '../machine-commands/kinds'
 import {
   SESSION_DELIVER_WAIT_MS,
   type SessionDeliverCommandDeps,
+  sessionCustodyCommand,
   sessionDeliverCommand,
   sessionRetractCommand,
 } from './deliver-command'
@@ -446,5 +447,95 @@ describe('session.retract on the daemon', () => {
       state: 'failed',
       reason: 'busy',
     })
+  })
+})
+
+/**
+ * WHICH ROWS THIS MACHINE HOLDS (POD-9031). A check answers the live queue's rows and the named
+ * rows whose outcome is journaled; a release answers which named rows typing started for, takes
+ * a row a still-running queue holds out silently, and forgets the journal records only once its
+ * answer is saved.
+ */
+describe('session.custody on the daemon', () => {
+  type Record = { typingStarted: boolean; outcome?: { outcome: string } }
+  const journalOf = (records: { [rowId: string]: Record }) => {
+    const forgotten: string[] = []
+    return {
+      forgotten,
+      journal: {
+        read: (rowId: string) => records[rowId] as never,
+        forget: (rowId: string) => {
+          forgotten.push(rowId)
+        },
+      },
+    }
+  }
+
+  it('a check answers the rows the queue holds and the named rows it settled a moment ago', async () => {
+    const { journal } = journalOf({
+      'row-settled': { typingStarted: true, outcome: { outcome: 'delivered' } },
+      'row-lost': { typingStarted: false },
+    })
+    const kind = sessionCustodyCommand({
+      handle: () => ({ heldDeliveries: () => ['row-held'] }),
+      journal: () => journal,
+    })
+    const end = await kind.run(
+      { sessionId: SESSION, rowIds: ['row-held', 'row-settled', 'row-lost'] },
+      context({}),
+    )
+    expect(end).toEqual({ state: 'succeeded', result: { held: ['row-held', 'row-settled'] } })
+  })
+
+  it('a check with no driver ends not_running, after waiting for one', async () => {
+    const kind = sessionCustodyCommand({ handle: () => undefined, waitMs: 20, checkMs: 5 })
+    expect(await kind.run({ sessionId: SESSION, rowIds: ['row-1'] }, context({}))).toEqual({
+      state: 'failed',
+      reason: 'not_running',
+    })
+  })
+
+  it('a release says which rows typing started for, and forgets them once its answer is saved', async () => {
+    const { journal, forgotten } = journalOf({
+      'row-started': { typingStarted: true },
+      'row-stored': { typingStarted: false },
+    })
+    const kind = sessionCustodyCommand({ handle: () => undefined, journal: () => journal })
+    const release = {
+      sessionId: SESSION,
+      release: true,
+      rowIds: ['row-started', 'row-stored', 'row-unknown'],
+    }
+    expect(await kind.run(release, context({}))).toEqual({
+      state: 'succeeded',
+      result: { held: [], started: ['row-started'] },
+    })
+    // A release a restart interrupted runs again on the same records.
+    expect(forgotten).toEqual([])
+    await kind.resultSaved?.(release, context({}))
+    expect(forgotten).toEqual(['row-started', 'row-stored', 'row-unknown'])
+  })
+
+  it('a release takes a row out of a still-running queue, and leaves one being typed', async () => {
+    const { journal, forgotten } = journalOf({ 'row-waiting': { typingStarted: false } })
+    const queue = new Set(['row-waiting', 'row-typing'])
+    const kind = sessionCustodyCommand({
+      handle: () => ({
+        heldDeliveries: () => [...queue],
+        releaseDelivery: (rowId: string) => {
+          if (rowId === 'row-typing') return 'typing'
+          queue.delete(rowId)
+          return 'released'
+        },
+      }),
+      journal: () => journal,
+    })
+    const release = { sessionId: SESSION, release: true, rowIds: ['row-waiting', 'row-typing'] }
+    expect(await kind.run(release, context({}))).toEqual({
+      state: 'succeeded',
+      result: { held: ['row-typing'], started: [] },
+    })
+    await kind.resultSaved?.(release, context({}))
+    expect(forgotten).toEqual(['row-waiting'])
   })
 })

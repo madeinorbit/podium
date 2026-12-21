@@ -26,6 +26,7 @@ import {
   asc,
   type Column,
   count,
+  desc,
   eq,
   inArray,
   isNotNull,
@@ -125,8 +126,9 @@ export interface IssueListingShape {
   /** At most `:limit` rows. */
   limit?: boolean
   /** `path-seq`: the boot map's order (repository path, sequence);
-   *  `updated`: oldest update first. */
-  order: 'repo-seq' | 'path-seq' | 'priority-seq' | 'seq' | 'updated'
+   *  `updated`: oldest update first; `repo-seq-desc`: `repo-seq` backwards, so a
+   *  limited `list` reads the newest issues (POD-9010). */
+  order: 'repo-seq' | 'repo-seq-desc' | 'path-seq' | 'priority-seq' | 'seq' | 'updated'
 }
 
 const FLAGS = [
@@ -258,6 +260,11 @@ function listingOrder(t: StoreTables, shape: IssueListingShape, dialect: StoreDi
       return dialect === 'pg'
         ? [sql`${t.issues.repoId} asc nulls first`, asc(t.issues.seq)]
         : [asc(t.issues.repoId), asc(t.issues.seq)]
+    // The same index read backwards: a limited `list` keeps the newest rows (POD-9010).
+    case 'repo-seq-desc':
+      return dialect === 'pg'
+        ? [sql`${t.issues.repoId} desc nulls last`, desc(t.issues.seq)]
+        : [desc(t.issues.repoId), desc(t.issues.seq)]
     // Work queues: priority, then sequence; the repository path and id only
     // break ties between repositories, in the order the boot load read them.
     case 'priority-seq':

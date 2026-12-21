@@ -1,5 +1,6 @@
+// Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
 import type { JSX, ReactNode, RefObject } from 'react'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 /** Three viewports on either side cover compositor/wheel bursts (POD-5880).
@@ -37,19 +38,75 @@ const measuredHeight = (node: HTMLElement) => {
   // writing it back, or thousands of spacers accumulate a 1/64px truncation.
   return resolved ? Math.round(resolved / unit) * unit : node.getBoundingClientRect().height
 }
+/** Geist and Geist Mono come in five unicode-range subsets each. A browser
+ * loads a subset the first time a row shows one of its characters, which is
+ * mid-scroll for an older row in another script, and every mounted row then
+ * rewraps under the reader. Load them all once, after the first transcript
+ * paints, so they are in place before the reader gets there (POD-9017). */
+const preloadedFonts = new WeakSet<Document>()
+function preloadFeedFonts(doc: Document) {
+  if (preloadedFonts.has(doc) || !doc.fonts) return
+  preloadedFonts.add(doc)
+  const load = () => {
+    doc.fonts?.forEach?.((face) => {
+      if (face.status === 'unloaded' && /^["']?Geist/.test(face.family)) face.load().catch(() => {})
+    })
+  }
+  const idle = doc.defaultView?.requestIdleCallback
+  if (idle) idle.call(doc.defaultView, load, { timeout: 2000 })
+  else setTimeout(load, 500)
+}
+/** An image whose box does not depend on loading it: a fixed frame (a
+ * gallery tile) or width and height attributes. A row is kept mounted until
+ * its other images load, so its shell gets the loaded height. A sized image
+ * does not need that, and a lazy one far from the viewport never loads: it
+ * held its row rich for the rest of the session (POD-9017). */
+export const sizedImage = (image: HTMLImageElement) =>
+  Boolean(image.closest('[data-transcript-sized]')) ||
+  (image.hasAttribute('width') && image.hasAttribute('height'))
+/** Natural sizes of images that loaded in a transcript, by URL. An unsized
+ * image (markdown without width and height) that comes back with its row is a
+ * zero-height box until it decodes again, so the row would mount shorter than
+ * its shell and grow a frame later (POD-9017). Its remembered size reserves the
+ * box in the frame it mounts. Bounded: the oldest entries go first. */
+const naturalSizes = new Map<string, readonly [number, number]>()
+const NATURAL_SIZES_CAP = 2_000
+export function rememberNaturalSize(target: EventTarget | null) {
+  if (!(target instanceof HTMLImageElement) || !target.naturalWidth || !target.naturalHeight) return
+  naturalSizes.delete(target.src)
+  naturalSizes.set(target.src, [target.naturalWidth, target.naturalHeight])
+  if (naturalSizes.size > NATURAL_SIZES_CAP)
+    naturalSizes.delete(naturalSizes.keys().next().value as string)
+}
+export function reserveImageBoxes(row: HTMLElement) {
+  for (const image of row.querySelectorAll('img')) {
+    if (image.complete || sizedImage(image)) continue
+    const size = naturalSizes.get(image.src)
+    if (!size) continue
+    image.setAttribute('width', String(size[0]))
+    image.setAttribute('height', String(size[1]))
+  }
+}
 interface Entry {
+  key: string
+  /** The row's absolute index, as its `data-block` carries it. */
+  index: number
   node: HTMLDivElement
   mounted: boolean
   height: number
+  /** The window's layout generation when `height` was measured. A shell from an
+   *  older generation is stale: it keeps that height until it enters the buffer,
+   *  mounts and is measured in the same frame. */
+  generation: number
   text: string
   publish: (mounted: boolean, finding?: boolean) => void
   finding: boolean
   nativeProxy: boolean
   revealing: boolean
-  operator: boolean
   /** Not measured yet: an open deferred it. It stays out of flow (height 0)
    * until the reader comes near it, or a reveal, Find or Select All mounts it. */
   deferred: boolean
+  operator: boolean
 }
 function boundary(
   keys: readonly string[],
@@ -61,18 +118,84 @@ function boundary(
     high = keys.length
   while (low < high) {
     const mid = (low + high) >>> 1
-    const box = entries.get(keys[mid]!)?.node.getBoundingClientRect()
-    if (box && (bottom ? box.bottom : box.top) < edge) low = mid + 1
+    // A key without a registered row has no geometry. Probe the next row that
+    // has one instead of reading the gap as the edge (POD-9066).
+    let probe = mid
+    while (probe < high && !entries.has(keys[probe]!)) probe++
+    const box = probe < high ? entries.get(keys[probe]!)!.node.getBoundingClientRect() : undefined
+    if (box && (bottom ? box.bottom : box.top) < edge) low = probe + 1
     else high = mid
   }
   return low
 }
-interface TranscriptWindow {
+/**
+ * The window's offset table (POD-9017): every loaded row's measured height and
+ * its offset in scroll coordinates (the space of `scrollTop`), from prefix sums
+ * kept up to date on measure. Readers that need where rows are (the transcript
+ * map, the pinned prompt, the harness) binary-search it instead of reading a
+ * rect per row on every frame. Shells hold their heights in style, so the table
+ * and the DOM agree; the harness checks that.
+ */
+export interface TranscriptLayout {
+  /** Row keys in feed order. */
+  readonly keys: readonly string[]
+  /** Positions in `keys` of operator prompt rows, in order. */
+  readonly prompts: readonly number[]
+  /** Shells measured under an older layout generation (see `Entry`). */
+  readonly stale: number
+  /** Scroll-space top of row `i`. */
+  top(i: number): number
+  height(i: number): number
+  /** Position of a key in `keys`, or -1. */
+  indexOf(key: string): number
+  /** The row holding a scroll-space offset: -1 above the first row, the last
+   *  row below the end. */
+  rowAt(offset: number): number
+  /** The row's absolute index (`data-block`). */
+  block(i: number): number
+  node(i: number): HTMLElement | undefined
+}
+export interface TranscriptGeometry {
+  /** Measure the mounted rows and return the table, or null while the
+   *  scroller is hidden or empty. Rows that did not change cost nothing. */
+  read(): TranscriptLayout | null
+}
+const geometries = new WeakMap<Element, TranscriptGeometry>()
+/** The offset table of the transcript window that owns `scroller`, if any. */
+export function transcriptGeometry(scroller: Element | null | undefined) {
+  return scroller ? geometries.get(scroller) : undefined
+}
+/** A row rendered and measured off-screen before it enters the feed (POD-9018). */
+export interface PreparedRow {
+  height: number
+  text: string
+  geometryKey: string | undefined
+  generation: number
+  /** The row holds an operator prompt (the shelf's lookup). */
+  operator: boolean
+}
+const OPERATOR_PROMPT = '[data-operator-prompt="true"]'
+const PREPARED_CAP = 600
+/** The style of a row's own box, shared by the off-screen preparation. */
+export const TRANSCRIPT_ROW_STYLE = {
+  flexShrink: 0,
+  display: 'flow-root',
+  position: 'relative',
+  minWidth: 0,
+} as const
+export interface TranscriptWindow {
   register: (key: string, entry: Entry) => () => void
   /** Whether a row draws its rich content on its first render. */
   opensMounted: (key: string) => boolean
   /** A deferred row was measured; continue filling the open. */
   settled: () => void
+  /** Measure a row rendered off-screen under `key`. It then enters the feed
+   *  as a shell of this height, with no rich mount, unless it lands in the
+   *  buffer around the viewport. */
+  prepare: (key: string, node: HTMLElement, geometryKey: string | undefined) => void
+  /** The still valid off-screen measurement of a row, if any. */
+  prepared: (key: string, geometryKey: string | undefined) => PreparedRow | undefined
+  measure: (entry: Entry) => void
   refresh: () => void
   schedule: () => void
   remeasure: (key: string) => void
@@ -90,7 +213,11 @@ export function useTranscriptWindow(
   const ordered = useRef<readonly string[]>(keys)
   const mounted = useRef(new Set<string>())
   const operators = useRef<readonly string[]>([])
+  const promptPositions = useRef<readonly number[]>([])
   const previousLayoutKey = useRef(layoutKey)
+  // Bumped when the measured heights stop matching the layout: a width,
+  // font or presentation change. Only mounted rows are measured again then.
+  const generation = useRef(0)
   const frame = useRef<number | null>(null)
   const selectingAll = useRef(false)
   const armingSelectAll = useRef(false)
@@ -115,14 +242,71 @@ export function useTranscriptWindow(
     (key: string) => !opening.current || opening.current.has(key) || entries.current.has(key),
     [],
   )
-  const register = useCallback((key: string, entry: Entry) => {
-    entries.current.set(key, entry)
-    if (entry.mounted) mounted.current.add(key)
-    return () => {
-      entries.current.delete(key)
-      mounted.current.delete(key)
-    }
+  // Every live row registered under a key, newest last. The feed can briefly
+  // render two rows under one key: its preview seed while the same item has
+  // already landed (POD-9066). Unmounting one must hand the key back to the
+  // other, or that row has no entry: it never unmounts and boundary() reads it
+  // as past the edge, leaving every later row in view a blank shell.
+  const owners = useRef(new Map<string, Entry[]>())
+  // The offset table: positions of keys, prefix sums of heights, and the
+  // first row whose height changed since the sums were last built.
+  const positions = useRef(new Map<string, number>())
+  const starts = useRef(new Float64Array(1))
+  const validTo = useRef(0)
+  const preparedRows = useRef(new Map<string, PreparedRow>())
+  const prepare = useCallback((key: string, node: HTMLElement, geometryKey: string | undefined) => {
+    const rows = preparedRows.current
+    rows.delete(key)
+    rows.set(key, {
+      height: measuredHeight(node as HTMLDivElement),
+      text: node.innerText ?? node.textContent ?? '',
+      geometryKey,
+      generation: generation.current,
+      operator: Boolean(node.querySelector(OPERATOR_PROMPT)),
+    })
+    if (rows.size > PREPARED_CAP) rows.delete(rows.keys().next().value as string)
   }, [])
+  const prepared = useCallback((key: string, geometryKey: string | undefined) => {
+    const row = preparedRows.current.get(key)
+    if (!row) return undefined
+    if (row.generation !== generation.current) {
+      preparedRows.current.delete(key)
+      return undefined
+    }
+    return row.geometryKey === geometryKey ? row : undefined
+  }, [])
+  const changed = useCallback((key: string) => {
+    const at = positions.current.get(key)
+    if (at !== undefined && at < validTo.current) validTo.current = at
+  }, [])
+  const register = useCallback(
+    (key: string, entry: Entry) => {
+      entry.generation = generation.current
+      entry.key = key
+      changed(key)
+      owners.current.set(key, [...(owners.current.get(key) ?? []), entry])
+      entries.current.set(key, entry)
+      // A prepared row enters as a shell: it is not in the mounted buffer.
+      if (entry.mounted) mounted.current.add(key)
+      preparedRows.current.delete(key)
+      return () => {
+        changed(key)
+        const rest = (owners.current.get(key) ?? []).filter((owner) => owner !== entry)
+        const current = rest.at(-1)
+        if (!current) {
+          owners.current.delete(key)
+          entries.current.delete(key)
+          mounted.current.delete(key)
+          return
+        }
+        owners.current.set(key, rest)
+        entries.current.set(key, current)
+        if (current.mounted) mounted.current.add(key)
+        else mounted.current.delete(key)
+      }
+    },
+    [changed],
+  )
   const backfillStep = useRef<() => void>(() => {})
   const kickBackfill = useCallback(() => {
     if (backfillTimer.current !== null) return
@@ -144,106 +328,189 @@ export function useTranscriptWindow(
       }
     })
   }, [scrollRef])
-  const refresh = useCallback(() => {
-    const scroll = scrollRef.current
-    if (!scroll || scroll.clientHeight <= 0) return
-    const viewport = scroll.getBoundingClientRect()
-    const buffer = scroll.clientHeight * BUFFER
-    const list = ordered.current
-    // Shells stay in normal flow. Read only the logarithmic boundary probes and
-    // the mounted buffer; a scroll never walks the loaded transcript's DOM.
-    const first = boundary(list, entries.current, viewport.top - buffer, true)
-    const last = boundary(list, entries.current, viewport.bottom + buffer, false)
-    const next = new Set(list.slice(first, last))
-    const selection = scroll.ownerDocument.getSelection()
-    const range =
-      selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
-    // Some native Find paths scroll before beforematch. Capture a committed
-    // range in the inert text before replacing that exact browser-owned node.
-    const proxy = selection?.anchorNode?.parentElement?.closest<HTMLElement>(
-      '[data-transcript-find-proxy]',
-    )
-    const foundKey = proxy?.parentElement?.dataset.transcriptRow
-    const found = foundKey ? entries.current.get(foundKey) : undefined
-    if (range && found && !found.mounted) {
-      found.finding = true
-      found.mounted = true
-      mounted.current.add(foundKey!)
-      found.publish(true, true)
-    }
-    if (!range && !armingSelectAll.current) selectingAll.current = false
-    if (selectingAll.current || nativeFinding.current) for (const key of list) next.add(key)
-    // The shelf needs the preceding prompt even across a scrollbar jump into
-    // a long turn. Prompt shells are ordered and measured like every other row.
-    let low = 0,
-      high = operators.current.length
-    while (low < high) {
-      const mid = (low + high) >>> 1
-      const node = entries.current.get(operators.current[mid]!)?.node
-      if (node && node.getBoundingClientRect().bottom < viewport.top + 6) low = mid + 1
-      else high = mid
-    }
-    const prompt = operators.current[low - 1]
-    if (prompt) next.add(prompt)
+  const measure = useCallback(
+    (entry: Entry) => {
+      const height = measuredHeight(entry.node)
+      entry.generation = generation.current
+      if (height === entry.height) return
+      entry.height = height
+      changed(entry.key)
+    },
+    [changed],
+  )
+  /** Measure every mounted row again, now. Shells keep their heights and turn
+   *  stale; each is measured when it next mounts. Returns whether any mounted
+   *  row's height changed. */
+  const remeasureMounted = useCallback(() => {
+    let changed = false
     for (const key of mounted.current) {
       const entry = entries.current.get(key)
-      if (!entry) continue
-      const node = entry.node
-      // Preserve both selection endpoints and the entire selected interval,
-      // focused controls, and user-opened tool/detail state across scrolling.
-      if (
-        range?.intersectsNode(node) ||
-        node.contains(scroll.ownerDocument.activeElement) ||
-        node.querySelector(
-          '[data-transcript-retain], [aria-expanded="true"]:not([data-transcript-run-toggle]), [data-open="true"]:not([data-transcript-run-view]), dialog[open], details[open]',
-        ) ||
-        [...node.querySelectorAll('img')].some((image) => !image.complete)
+      if (!entry || entry.node.hasAttribute('data-transcript-placeholder')) continue
+      const before = entry.height
+      measure(entry)
+      if (Math.abs(entry.height - before) > 0.01) changed = true
+    }
+    return changed
+  }, [measure])
+  // The prompt in a deferred row is unknown until its first rich render.
+  // Refresh both consumers together after a batch, before the next lookup.
+  const promptsChanged = useRef(true)
+  const updatePrompts = useCallback(() => {
+    if (!promptsChanged.current) return
+    promptsChanged.current = false
+    operators.current = ordered.current.filter((key) => entries.current.get(key)?.operator)
+    promptPositions.current = operators.current.map((key) => positions.current.get(key) ?? -1)
+  }, [])
+  /** Mounts the rows near the viewport and shells the rest. `beforeSwitch`
+   *  runs once, after every read and before the first row switches; the
+   *  result is the number of rows that switched. */
+  const refresh = useCallback(
+    (beforeSwitch?: () => void): number => {
+      const scroll = scrollRef.current
+      if (!scroll || scroll.clientHeight <= 0) return 0
+      const viewport = scroll.getBoundingClientRect()
+      const buffer = scroll.clientHeight * BUFFER
+      const list = ordered.current
+      // Shells stay in normal flow. Read only the logarithmic boundary probes and
+      // the mounted buffer; a scroll never walks the loaded transcript's DOM.
+      const first = boundary(list, entries.current, viewport.top - buffer, true)
+      const last = boundary(list, entries.current, viewport.bottom + buffer, false)
+      const next = new Set(list.slice(first, last))
+      const selection = scroll.ownerDocument.getSelection()
+      const range =
+        selection && !selection.isCollapsed && selection.rangeCount ? selection.getRangeAt(0) : null
+      // Some native Find paths scroll before beforematch. Capture a committed
+      // range in the inert text before replacing that exact browser-owned node.
+      const proxy = selection?.anchorNode?.parentElement?.closest<HTMLElement>(
+        '[data-transcript-find-proxy]',
       )
-        next.add(key)
-    }
-    // A selection may span shells, including a Select All from the browser's
-    // menu. Materialise the complete selected interval before native Copy.
-    if (range?.intersectsNode(scroll)) {
-      const endpoint = (node: Node) =>
-        (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
-          '[data-transcript-row]',
-        )?.dataset.transcriptRow
-      const a = endpoint(range.startContainer),
-        b = endpoint(range.endContainer)
-      const start = a ? list.indexOf(a) : 0
-      const end = b ? list.indexOf(b) : list.length - 1
-      for (let i = Math.max(0, start); i <= end; i++) if (list[i]) next.add(list[i]!)
-    }
-    let deferred = false
-    for (const key of new Set([...mounted.current, ...next])) {
-      const entry = entries.current.get(key)
-      if (!entry) continue
-      // A deferred row has no height to fold to yet; the backfill mounts it,
-      // those nearest the viewport first.
-      if (entry.deferred && !entry.mounted) {
-        deferred = true
-        continue
+      const foundKey = proxy?.parentElement?.dataset.transcriptRow
+      const found = foundKey ? entries.current.get(foundKey) : undefined
+      if (range && found && !found.mounted) {
+        found.finding = true
+        found.mounted = true
+        mounted.current.add(foundKey!)
+        found.publish(true, true)
       }
-      if (
-        entry.mounted &&
-        entry.height <= 0 &&
-        !entry.node.hasAttribute('data-transcript-placeholder')
-      )
-        entry.height = measuredHeight(entry.node)
-      if (next.has(key)) entry.revealing = false
-      const show = next.has(key) || entry.revealing || entry.height <= 0
-      if (show === entry.mounted) continue
-      if (!show) {
-        entry.height = measuredHeight(entry.node)
-        if (!entry.finding) entry.text = entry.node.innerText ?? entry.node.textContent ?? ''
+      if (!range && !armingSelectAll.current) selectingAll.current = false
+      if (selectingAll.current || nativeFinding.current) for (const key of list) next.add(key)
+      updatePrompts()
+      // The shelf needs the preceding prompt even across a scrollbar jump into
+      // a long turn. Prompt shells are ordered and measured like every other row.
+      let low = 0,
+        high = operators.current.length
+      while (low < high) {
+        const mid = (low + high) >>> 1
+        const node = entries.current.get(operators.current[mid]!)?.node
+        if (node && node.getBoundingClientRect().bottom < viewport.top + 6) low = mid + 1
+        else high = mid
       }
-      entry.mounted = show
-      if (show) mounted.current.add(key)
-      else mounted.current.delete(key)
-      entry.publish(show)
+      const prompt = operators.current[low - 1]
+      if (prompt) next.add(prompt)
+      for (const key of mounted.current) {
+        const entry = entries.current.get(key)
+        if (!entry) continue
+        const node = entry.node
+        // Preserve both selection endpoints and the entire selected interval,
+        // focused controls, and user-opened tool/detail state across scrolling.
+        if (
+          range?.intersectsNode(node) ||
+          node.contains(scroll.ownerDocument.activeElement) ||
+          node.querySelector(
+            '[data-transcript-retain], [aria-expanded="true"]:not([data-transcript-run-toggle]), [data-open="true"]:not([data-transcript-run-view]), dialog[open], details[open]',
+          ) ||
+          [...node.querySelectorAll('img')].some((image) => !image.complete && !sizedImage(image))
+        )
+          next.add(key)
+      }
+      // A selection may span shells, including a Select All from the browser's
+      // menu. Materialise the complete selected interval before native Copy.
+      if (range?.intersectsNode(scroll)) {
+        const endpoint = (node: Node) =>
+          (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+            '[data-transcript-row]',
+          )?.dataset.transcriptRow
+        const a = endpoint(range.startContainer),
+          b = endpoint(range.endContainer)
+        const start = a ? list.indexOf(a) : 0
+        const end = b ? list.indexOf(b) : list.length - 1
+        for (let i = Math.max(0, start); i <= end; i++) if (list[i]) next.add(list[i]!)
+      }
+      // Measure every row first and switch after, so no read follows a write.
+      let deferred = false
+      const switches: [string, Entry, boolean][] = []
+      for (const key of new Set([...mounted.current, ...next])) {
+        const entry = entries.current.get(key)
+        if (!entry) continue
+        // Unmeasured rows wait for the nearest-first backfill.
+        if (entry.deferred && !entry.mounted) {
+          deferred = true
+          continue
+        }
+        if (
+          entry.mounted &&
+          entry.height <= 0 &&
+          !entry.node.hasAttribute('data-transcript-placeholder')
+        )
+          measure(entry)
+        if (next.has(key)) entry.revealing = false
+        const show = next.has(key) || entry.revealing || entry.height <= 0
+        if (show === entry.mounted) continue
+        if (!show) {
+          measure(entry)
+          if (!entry.finding) entry.text = entry.node.innerText ?? entry.node.textContent ?? ''
+        }
+        switches.push([key, entry, show])
+      }
+      if (switches.length > 0) beforeSwitch?.()
+      for (const [key, entry, show] of switches) {
+        entry.mounted = show
+        if (show) mounted.current.add(key)
+        else mounted.current.delete(key)
+        entry.publish(show)
+      }
+      if (deferred) kickBackfill()
+      return switches.length
+    },
+    [scrollRef, measure, kickBackfill, updatePrompts],
+  )
+  // Without scroll anchoring (WebKit), the scroll range can come out short for
+  // a layout after rows switch between shell and rich at their measured
+  // height, and WebKit clamps the offset to it, as if a switched row had no
+  // height: a jump of tens to hundreds of pixels while reading (POD-9097).
+  // Hold the column at its height across the switch, only in a frame that
+  // switches rows, and let go at the next refresh that switches none, or two
+  // frames later. A real change then lands and the controller holds it. The
+  // hold reads the column after refresh's own reads, so it forces no layout.
+  const held = useRef<{ column: HTMLElement; frame: number } | null>(null)
+  const releaseColumn = useCallback(() => {
+    const current = held.current
+    if (!current) return
+    held.current = null
+    cancelAnimationFrame(current.frame)
+    current.column.style.minHeight = ''
+  }, [])
+  const holdColumn = useCallback(() => {
+    const scroll = scrollRef.current
+    if (!scroll || scroll.style.overflowAnchor !== 'none' || scroll.clientHeight <= 0) return
+    const column = scroll.querySelector<HTMLElement>('[data-transcript-row]')?.parentElement
+    if (!column) return
+    const previous = held.current
+    if (previous) {
+      cancelAnimationFrame(previous.frame)
+      if (previous.column !== column) previous.column.style.minHeight = ''
     }
-    if (deferred) kickBackfill()
-  }, [scrollRef, kickBackfill])
+    // While held, the column measures at least the held height: a run of
+    // switches keeps it until two frames after the last one.
+    column.style.minHeight = `${column.getBoundingClientRect().height}px`
+    held.current = {
+      column,
+      frame: requestAnimationFrame(() => {
+        if (held.current) held.current.frame = requestAnimationFrame(releaseColumn)
+      }),
+    }
+  }, [scrollRef, releaseColumn])
+  useEffect(() => releaseColumn, [releaseColumn])
   /** Deferred rows not mounted yet, in list order. */
   const pendingRows = useCallback(() => {
     const list = ordered.current
@@ -269,7 +536,10 @@ export function useTranscriptWindow(
   const fillOpen = useCallback(() => {
     fillQueued.current = false
     const pending = pendingRows()
-    if (!pending.length) return
+    if (!pending.length) {
+      filling.current = false
+      return
+    }
     const scroll = scrollRef.current
     // A hidden scroller has no viewport to fill: measure every row as before.
     if (!scroll || scroll.clientHeight <= 0) {
@@ -291,6 +561,7 @@ export function useTranscriptWindow(
     else filling.current = false
   }, [scrollRef, pendingRows, mountRows])
   const settled = useCallback(() => {
+    promptsChanged.current = true
     if (fillQueued.current || !filling.current) return
     fillQueued.current = true
     queueMicrotask(fillOpen)
@@ -315,8 +586,7 @@ export function useTranscriptWindow(
     const chosen = reachable.slice(-batch)
     const started = performance.now()
     flushSync(() => mountRows(chosen))
-    flushSync(refresh)
-    operators.current = list.filter((key) => entries.current.get(key)?.operator)
+    flushSync(() => refresh(holdColumn))
     const spent = performance.now() - started
     backfillBatch.current = Math.max(
       OPEN_BATCH,
@@ -328,47 +598,48 @@ export function useTranscriptWindow(
     if (frame.current !== null) return
     frame.current = requestAnimationFrame(() => {
       frame.current = null
-      flushSync(refresh)
+      // Content that really gets shorter must not stay held: a frame that
+      // switches no row lets go at once.
+      if (flushSync(() => refresh(holdColumn)) === 0) releaseColumn()
     })
-  }, [refresh])
+  }, [refresh, holdColumn, releaseColumn])
   const remeasure = useCallback(
     (key: string) => {
       const entry = entries.current.get(key)
       if (!entry) return
       entry.height = 0
+      changed(key)
       entry.mounted = true
       mounted.current.add(key)
       entry.publish(true)
       schedule()
     },
-    [schedule],
+    [schedule, changed],
   )
   useLayoutEffect(() => {
+    if (ordered.current !== keys || positions.current.size !== keys.length) {
+      positions.current = new Map(keys.map((key, at) => [key, at]))
+      starts.current = new Float64Array(keys.length + 1)
+      validTo.current = 0
+    }
     ordered.current = keys
-    operators.current = keys.filter((key) => entries.current.get(key)?.operator)
+    promptsChanged.current = true
+    // A presentation change (compact, expanded runs, collapsed context, the
+    // shelf) makes every measured shell stale. It does not mount them: the
+    // buffer is measured below, and each shell when it next enters it.
     if (previousLayoutKey.current !== layoutKey) {
       previousLayoutKey.current = layoutKey
-      for (const [key, entry] of entries.current) {
-        entry.height = 0
-        entry.mounted = true
-        mounted.current.add(key)
-        entry.publish(true)
-      }
-      schedule()
-      return
+      generation.current += 1
     }
     // New page rows are measured once before paint, then immediately reduced
     // to the viewport buffer. Existing shell/row identities survive prepends.
-    for (const key of mounted.current) {
-      const entry = entries.current.get(key)
-      if (entry && !entry.node.hasAttribute('data-transcript-placeholder'))
-        entry.height = measuredHeight(entry.node)
-    }
+    // A hidden scroller has no layout: keep the last heights.
+    if ((scrollRef.current?.clientHeight ?? 0) > 0) remeasureMounted()
     // The shared controller restores the reading anchor before we choose the
     // new buffer. Otherwise a large prepend folds the retained viewport away
     // using the old scrollTop, then paints shells at the corrected position.
     scrollRef.current?.dispatchEvent(new Event('podium-transcript-layout'))
-    refresh()
+    refresh(holdColumn)
     if (openTail) {
       // The first round runs in this commit, so a hidden scroller (or a tail
       // short of the viewport) has its rows before anyone reads the DOM.
@@ -376,10 +647,11 @@ export function useTranscriptWindow(
       fillRound.current = 0
       fillOpen()
     }
-  }, [keys, refresh, layoutKey, schedule, scrollRef, openTail, fillOpen])
+  }, [keys, refresh, layoutKey, scrollRef, remeasureMounted, holdColumn, openTail, fillOpen])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return
+    preloadFeedFonts(scroll.ownerDocument)
     const update = schedule
     const selectAll = (event: KeyboardEvent) => {
       if (
@@ -430,25 +702,31 @@ export function useTranscriptWindow(
     }
     const resize = new ResizeObserver(update)
     resize.observe(scroll)
-    // Width changes invalidate measured wrapping; remeasure all loaded rows
-    // once at the new width instead of reusing heights from another layout.
+    // A width change rewraps every row. Mounting all loaded rows to measure
+    // them froze the page for seconds and let WebKit clamp the offset on the
+    // briefly short content (POD-9017). The mounted buffer is measured at the
+    // new width now; every shell turns stale and is measured when it mounts.
+    // A hidden pane (width 0) changes nothing: it comes back at the width its
+    // rows were measured at.
     let width = scroll.clientWidth
-    const remeasure = () => {
-      for (const [key, entry] of entries.current) {
-        entry.height = 0
-        entry.mounted = true
-        mounted.current.add(key)
-        entry.publish(true)
-      }
-      update()
-    }
     const measureWidth = new ResizeObserver(() => {
-      if (scroll.clientWidth === width) return
+      if (scroll.clientWidth <= 0 || scroll.clientHeight <= 0 || scroll.clientWidth === width)
+        return
       width = scroll.clientWidth
-      remeasure()
+      generation.current += 1
+      remeasureMounted()
+      update()
     })
     measureWidth.observe(scroll)
-    document.fonts?.addEventListener('loadingdone', remeasure)
+    // A font face that loads late (a Geist unicode-range subset, the first
+    // time a row shows a character from it) can change wrapping. Only when the
+    // mounted rows actually changed height are the shells stale.
+    const fontsLoaded = () => {
+      if (scroll.clientHeight <= 0) return
+      if (remeasureMounted()) generation.current += 1
+      update()
+    }
+    document.fonts?.addEventListener('loadingdone', fontsLoaded)
     const copy = () => flushSync(refresh)
     let findTimer: ReturnType<typeof setTimeout> | undefined
     const beginNativeFind = (event: KeyboardEvent) => {
@@ -494,7 +772,11 @@ export function useTranscriptWindow(
     document.addEventListener('copy', copy, true)
     scroll.addEventListener('scroll', update, { passive: true })
     scroll.addEventListener('podium-transcript-reveal', reveal)
-    scroll.addEventListener('load', update, true)
+    const loaded = (event: Event) => {
+      rememberNaturalSize(event.target)
+      update()
+    }
+    scroll.addEventListener('load', loaded, true)
     document.addEventListener('selectionchange', update)
     document.addEventListener('keydown', selectAll, true)
     document.addEventListener('focusin', update)
@@ -505,11 +787,11 @@ export function useTranscriptWindow(
       clearTimeout(findTimer)
       resize.disconnect()
       measureWidth.disconnect()
-      document.fonts?.removeEventListener('loadingdone', remeasure)
+      document.fonts?.removeEventListener('loadingdone', fontsLoaded)
       document.removeEventListener('copy', copy, true)
       scroll.removeEventListener('scroll', update)
       scroll.removeEventListener('podium-transcript-reveal', reveal)
-      scroll.removeEventListener('load', update, true)
+      scroll.removeEventListener('load', loaded, true)
       document.removeEventListener('selectionchange', update)
       document.removeEventListener('keydown', selectAll, true)
       document.removeEventListener('focusin', update)
@@ -521,10 +803,75 @@ export function useTranscriptWindow(
       if (backfillTimer.current !== null) clearTimeout(backfillTimer.current)
       backfillTimer.current = null
     }
-  }, [refresh, schedule, scrollRef, beginFind])
+  }, [refresh, schedule, scrollRef, beginFind, remeasureMounted])
+  const read = useCallback((): TranscriptLayout | null => {
+    const scroll = scrollRef.current
+    const list = ordered.current
+    if (!scroll || scroll.clientHeight <= 0 || list.length === 0) return null
+    // Mounted rows grow and shrink on their own (streaming, images, a fold
+    // opening); shells only change when measured. The buffer is small.
+    for (const key of mounted.current) {
+      const entry = entries.current.get(key)
+      if (entry && !entry.node.hasAttribute('data-transcript-placeholder')) measure(entry)
+    }
+    updatePrompts()
+    const sums = starts.current
+    const heightOf = (at: number) => entries.current.get(list[at]!)?.height ?? 0
+    for (let at = validTo.current; at < list.length; at++) sums[at + 1] = sums[at]! + heightOf(at)
+    validTo.current = list.length
+    // One rect pair places the table: the first registered row's offset.
+    let origin = 0
+    for (let at = 0; at < list.length; at++) {
+      const node = entries.current.get(list[at]!)?.node
+      if (!node) continue
+      origin =
+        node.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top +
+        scroll.scrollTop -
+        sums[at]!
+      break
+    }
+    return {
+      keys: list,
+      prompts: promptPositions.current,
+      // Counted only when asked (the harness): it walks every entry.
+      get stale() {
+        let count = 0
+        for (const entry of entries.current.values())
+          if (!entry.mounted && entry.generation < generation.current) count++
+        return count
+      },
+      top: (at) => origin + sums[at]!,
+      height: heightOf,
+      indexOf: (key) => positions.current.get(key) ?? -1,
+      rowAt(offset) {
+        const target = offset - origin
+        if (target < 0) return -1
+        let low = 0,
+          high = list.length - 1
+        while (low < high) {
+          const mid = (low + high + 1) >>> 1
+          if (sums[mid]! <= target) low = mid
+          else high = mid - 1
+        }
+        return low
+      },
+      block: (at) => entries.current.get(list[at]!)?.index ?? -1,
+      node: (at) => entries.current.get(list[at]!)?.node,
+    }
+  }, [scrollRef, measure, updatePrompts])
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    if (!scroll) return
+    const geometry = { read }
+    geometries.set(scroll, geometry)
+    return () => {
+      if (geometries.get(scroll) === geometry) geometries.delete(scroll)
+    }
+  }, [scrollRef, read])
   return useMemo(
-    () => ({ register, opensMounted, settled, refresh, schedule, remeasure, beginFind }),
-    [register, opensMounted, settled, refresh, schedule, remeasure, beginFind],
+    () => ({ register, opensMounted, settled, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
+    [register, opensMounted, settled, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
   )
 }
 
@@ -545,7 +892,16 @@ export function TranscriptWindowRow({
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
   const proxy = useRef<HTMLDivElement | null>(null)
-  const [mounted, setMounted] = useState(() => windowing.opensMounted(rowKey))
+  // A row measured off-screen enters as a shell of its known height: older
+  // history then costs no rich mount and no measure in its commit (POD-9018).
+  const initial = useRef<PreparedRow | undefined | null>(null)
+  if (initial.current === null) {
+    const prepared = windowing.prepared(rowKey, geometryKey)
+    // A zero-height row (a folded member) renders nothing: mount it as is.
+    initial.current = prepared && prepared.height > 0 ? prepared : undefined
+  }
+  const shell = initial.current
+  const [mounted, setMounted] = useState(() => shell === undefined && windowing.opensMounted(rowKey))
   const [finding, setFinding] = useState(false)
   const entry = useRef<Entry | null>(null)
   const wasMounted = useRef(mounted)
@@ -556,23 +912,31 @@ export function TranscriptWindowRow({
     setMounted(show)
     if (found !== undefined) setFinding(found)
   }, [])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: an entry is created once per row; later mount changes go through publish.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the effect below keeps the index current; a new index must not re-register the row
   useLayoutEffect(() => {
+    // Only the first registration can be a prepared shell.
+    const first = entry.current === null ? shell : undefined
     const value: Entry = {
+      key: rowKey,
+      index,
       node: ref.current!,
       mounted,
-      height: 0,
-      text: '',
+      deferred: !mounted && first === undefined,
+      height: first?.height ?? 0,
+      generation: 0,
+      text: first?.text ?? '',
       publish,
       finding: false,
       nativeProxy: false,
       revealing: false,
-      operator: Boolean(ref.current!.querySelector('[data-operator-prompt="true"]')),
-      deferred: !mounted,
+      operator: first?.operator ?? Boolean(ref.current!.querySelector(OPERATOR_PROMPT)),
     }
     entry.current = value
     return windowing.register(rowKey, value)
   }, [rowKey, windowing, publish])
+  useLayoutEffect(() => {
+    if (entry.current) entry.current.index = index
+  }, [index])
   useLayoutEffect(() => {
     if (previousGeometryKey.current === geometryKey) return
     previousGeometryKey.current = geometryKey
@@ -585,13 +949,13 @@ export function TranscriptWindowRow({
       wasMounted.current = mounted
       return
     }
-    entry.current.height = measuredHeight(ref.current!)
+    // A shell that comes back is measured in the frame it mounts, so a height
+    // that changed while it was a shell (a stale generation) lands at once.
+    if (!wasMounted.current) reserveImageBoxes(ref.current!)
+    windowing.measure(entry.current)
     if (entry.current.deferred) {
-      // Its first rich render: what an open deferred is known only now.
       entry.current.deferred = false
-      entry.current.operator = Boolean(
-        entry.current.node.querySelector('[data-operator-prompt="true"]'),
-      )
+      entry.current.operator = Boolean(entry.current.node.querySelector(OPERATOR_PROMPT))
       windowing.settled()
     }
     if (!wasMounted.current) windowing.schedule()
@@ -690,14 +1054,14 @@ export function TranscriptWindowRow({
       ref={ref}
       data-transcript-row={rowKey}
       data-transcript-placeholder={!mounted ? '' : undefined}
+      // An operator prompt row, also while it is a shell: the seam after it in
+      // styles.css must not depend on the prompt's markup being mounted.
+      data-transcript-operator={(entry.current?.operator ?? shell?.operator) ? '' : undefined}
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}
       style={{
-        flexShrink: 0,
-        display: 'flow-root',
-        position: 'relative',
-        height: mounted ? undefined : (entry.current?.height ?? 0),
-        minWidth: 0,
+        ...TRANSCRIPT_ROW_STYLE,
+        height: mounted ? undefined : (entry.current?.height ?? shell?.height ?? 0),
       }}
     >
       {mounted && (typeof children === 'function' ? children(remounted.current) : children)}
@@ -716,15 +1080,15 @@ export function TranscriptWindowRow({
             whiteSpace: 'pre-wrap',
           }}
         >
-          {entry.current?.text}
+          {entry.current?.text ?? shell?.text}
         </div>
       )}
-      {!mounted && entry.current && !entry.current.deferred && (
+      {!mounted && (entry.current ? !entry.current.deferred : shell !== undefined) && (
         <button
           data-pressable
           type="button"
           className="sr-only"
-          aria-label={entry.current?.text}
+          aria-label={entry.current?.text ?? shell?.text}
           onFocus={(event) => {
             const reverse =
               event.relatedTarget instanceof Node &&

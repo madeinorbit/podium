@@ -1,3 +1,4 @@
+// Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
 import {
   type ConversationRetract,
   retractLine,
@@ -54,6 +55,8 @@ import {
 } from './ChatBlockView'
 import { ItemAttachments } from './ChatUploadThumb'
 import type { PendingItem } from './chat'
+import { ConversationPresentation } from './conversation-presentation'
+import { HistoryReveal, type PrepItem } from './history-reveal'
 import type { OpenChatImage } from './ImageLightbox'
 import { IssueOutcomeCard } from './IssueOutcomeCard'
 import { MetaGlyph } from './MetaGlyph'
@@ -74,6 +77,7 @@ import {
   isProcessRow,
   NO_FOLDS,
   TurnFoldState,
+  type TurnFolds,
   turnFolds,
 } from './turn-fold'
 import { PresentedTurn } from './turn-line-model'
@@ -700,9 +704,13 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   const seedId = seedFacts?.id,
     seedRole = seedFacts?.role,
     seedToolName = seedFacts?.toolName
+  // The preview keeps an item for a frame or more after it lands on the
+  // transcript. A seed for a landed item would render a second row under that
+  // row's key (POD-9066), so the landed row stands in for it.
+  const landedIds = useMemo(() => new Set(rows.map(({ row }) => rowIdentity(row))), [rows])
   const seed = useMemo<RenderableRow | undefined>(
     () =>
-      seedId && seedRole
+      seedId && seedRole && !landedIds.has(seedId)
         ? {
             index: (rows.at(-1)?.index ?? -1) + 1,
             row: {
@@ -712,7 +720,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
             },
           }
         : undefined,
-    [seedId, seedRole, seedToolName, rows],
+    [seedId, seedRole, seedToolName, rows, landedIds],
   )
   const feedRows = useMemo(() => (seed ? [...rows, seed] : rows), [rows, seed])
   const folds = useMemo(
@@ -726,13 +734,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   // use-feed-arrivals. Identity is per row and index-free, so paging older
   // messages in above does not read as the whole feed arriving at once.
   const windowKeys = useMemo(
-    () =>
-      feedRows.map(({ row }) => {
-        const fold = folds.byStart.get(rowIdentity(row))
-        return fold && !(row.kind === 'tools' && row.blocks[0]?.item.role === 'user')
-          ? `turn:${fold.key}`
-          : rowIdentity(row)
-      }),
+    () => feedRows.map(({ row }) => windowKeyOf(row, folds)),
     [feedRows, folds],
   )
   const sourceKeys = useMemo(() => feedRows.map(({ row }) => rowIdentity(row)), [feedRows])
@@ -755,9 +757,17 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   const searchMatches = useMemo(() => new Set(search.matches), [search.matches])
   // Recomputed with the rows rather than on a clock: "Today" only goes stale at
   // midnight, and by the time it does the next row to land refreshes it.
+  // The feed's first row is laid out against the loaded row above it, a shell
+  // or a row being prepared: its day mark, seam and turn air then stay the same
+  // when older rows enter above it (POD-9018).
+  const paged = presentation instanceof ConversationPresentation ? presentation : undefined
+  const feedContext: ListContext = {
+    above: paged?.rowBefore(feedRows[0]?.index),
+    top: !moreAbove,
+  }
   const dayMarks = useMemo(
-    () => dayMarksByPosition(feedRows, new Date(), ({ row }) => rowTimestamp(row)),
-    [feedRows],
+    () => marksAfter(feedContext.above, feedRows),
+    [feedContext.above, feedRows],
   )
   const previousFolds = useRef(NO_FOLDS)
   useLayoutEffect(() => {
@@ -765,6 +775,80 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     foldState.prime()
   }, [folds, foldState])
   const narrowActions = useNarrowMessageActions(windowScroller)
+  /** A row's element, from its place in `list`: the feed, or the rows being
+   *  prepared above it (POD-9018). */
+  // foldLayout builds new line objects on every render. Hand a row the one it
+  // had while its fold and state are unchanged, so its memo holds.
+  const lines = useRef(new WeakMap<object, FoldLine[]>())
+  const steadyLine = (line: FoldLine | undefined): FoldLine | undefined => {
+    if (!line) return line
+    const known = lines.current.get(line.fold) ?? []
+    const same = known.find((k) => k.open === line.open && k.expanded === line.expanded)
+    if (same) return same
+    lines.current.set(line.fold, [...known, line])
+    return line
+  }
+  const feedRow = (
+    list: readonly RenderableRow[],
+    pos: number,
+    marks: ReadonlyMap<number, string>,
+    context: ListContext,
+    rowFolds: TurnFolds,
+    shape: ReturnType<typeof foldLayout>,
+    arrived: boolean,
+    revealAnswer: boolean,
+  ) => {
+    const { row, index } = list[pos]!
+    return (
+      <TurnFeedRow
+        props={props}
+        template={row}
+        index={index}
+        first={pos === 0 && context.top}
+        last={list === feedRows && pos === props.rows.length - 1}
+        previous={pos > 0 ? list[pos - 1]!.row : context.above}
+        arrived={arrived}
+        dayMark={marks.get(pos)}
+        searchMatches={searchMatches}
+        hidden={shape.hidden.has(index)}
+        line={steadyLine(shape.lines.get(index))}
+        foldState={foldState}
+        newest={shape.lines.get(index)?.fold === rowFolds.trailing}
+        standIn={rowFolds.standIns.has(index)}
+        externalAsk={rowFolds.byMember.get(index)?.asks.has(index) === true}
+        revealAnswer={revealAnswer}
+      />
+    )
+  }
+  // Older rows waiting above the window are rendered and measured off-screen
+  // in small slices, then enter the feed as shells of known height.
+  const preparing = paged?.preparingRows ?? NO_ROWS
+  const prepContext: ListContext = {
+    above: paged?.rowBefore(preparing[0]?.index),
+    top: preparing[0]?.index === 0 && !paged?.olderExists,
+  }
+  const prepMarks = useMemo(
+    () => marksAfter(prepContext.above, preparing),
+    [prepContext.above, preparing],
+  )
+  const prepShape =
+    folds === baseFolds
+      ? foldShape
+      : foldLayout(baseFolds, foldState, [search.activeRow, revealedRow], expandRuns)
+  const prepItems: PrepItem[] = preparing.map(({ row, index }, pos) => ({
+    key: windowKeyOf(row, baseFolds),
+    geometryKey: geometryKeyAt(
+      preparing,
+      pos,
+      prepMarks,
+      prepContext,
+      prepShape,
+      isOperatorPromptRow,
+    ),
+    index,
+    prompt: paged?.isPromptRow(row) ?? false,
+    element: feedRow(preparing, pos, prepMarks, prepContext, baseFolds, prepShape, false, false),
+  }))
   const feed = (
     <div
       data-feed-container=""
@@ -864,19 +948,24 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               className="transcript-pager"
               aria-live="polite"
             >
-              {loadingOlder ? (
-                <>
-                  <ArrowUp size={11} aria-hidden="true" />
-                  <strong>Earlier transcript</strong>
-                  <span>loading…</span>
-                </>
-              ) : (
-                <>
-                  <ArrowUp size={11} aria-hidden="true" />
-                  <strong>Earlier transcript</strong>
-                  <span>loads automatically · click to retry</span>
-                </>
-              )}
+              <ArrowUp size={11} aria-hidden="true" />
+              <strong>Earlier transcript</strong>
+              {/* Both states occupy one box, so the pager keeps its height
+                when a page starts or ends loading. On a phone the idle line
+                wraps and the loading one does not; the change moved a reader
+                held at the top (POD-9018). */}
+              <span style={{ display: 'inline-grid' }}>
+                <span
+                  style={{ gridArea: '1 / 1', visibility: loadingOlder ? 'visible' : 'hidden' }}
+                >
+                  loading…
+                </span>
+                <span
+                  style={{ gridArea: '1 / 1', visibility: loadingOlder ? 'hidden' : 'visible' }}
+                >
+                  loads automatically · click to retry
+                </span>
+              </span>
             </button>
           )}
           {/* A harness that records no thinking says so once, at the start (POD-9063). */}
@@ -887,33 +976,29 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               window={windowing}
               rowKey={windowKeys[pos]!}
               index={index}
-              geometryKey={`${dayMarks.get(pos) ?? ''}:${pos > 0 && isOperatorPromptRow(row) ? 'open' : turnPosition(row)}:${processPosition(row, feedRows[pos - 1]?.row)}:${foldShape.hidden.has(index)}:${foldShape.lines.get(index)?.open}:${foldShape.lines.get(index)?.fold.key ?? ''}`}
-            >
-              {(remounted) => (
-                <TurnFeedRow
-                  props={props}
-                  template={row}
-                  index={index}
-                  pos={pos}
-                  previous={feedRows[pos - 1]?.row}
-                  arrived={
-                    !remounted && arriving.has(rowIdentity(row)) && !handOvers.handedOver(row)
-                  }
-                  dayMark={dayMarks.get(pos)}
-                  searchMatches={searchMatches}
-                  hidden={foldShape.hidden.has(index)}
-                  line={foldShape.lines.get(index)}
-                  foldState={foldState}
-                  newest={foldShape.lines.get(index)?.fold === folds.trailing}
-                  standIn={folds.standIns.has(index)}
-                  externalAsk={folds.byMember.get(index)?.asks.has(index) === true}
-                  revealAnswer={
-                    foldState.primed &&
-                    folds.endings.has(index) &&
-                    (arriving.has(rowIdentity(row)) || previousFolds.current.byMember.has(index))
-                  }
-                />
+              geometryKey={geometryKeyAt(
+                feedRows,
+                pos,
+                dayMarks,
+                feedContext,
+                foldShape,
+                isOperatorPromptRow,
               )}
+            >
+              {(remounted) =>
+                feedRow(
+                  feedRows,
+                  pos,
+                  dayMarks,
+                  feedContext,
+                  folds,
+                  foldShape,
+                  !remounted && arriving.has(rowIdentity(row)) && !handOvers.handedOver(row),
+                  foldState.primed &&
+                    folds.endings.has(index) &&
+                    (arriving.has(rowIdentity(row)) || previousFolds.current.byMember.has(index)),
+                )
+              }
             </TranscriptWindowRow>
           ))}
           <Observer>
@@ -1066,10 +1151,59 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           </Observer>
         </div>
       </div>
+      {paged && (
+        <HistoryReveal
+          presentation={paged}
+          windowing={windowing}
+          scroller={windowScroller}
+          items={prepItems}
+        />
+      )}
     </div>
   )
   return <NarrowMessageActions.Provider value={narrowActions}>{feed}</NarrowMessageActions.Provider>
 })
+
+const NO_ROWS: readonly RenderableRow[] = []
+/** The window key of a row: a folded turn's line keeps its fold's key. */
+function windowKeyOf(row: ChatRow, folds: TurnFolds): string {
+  const fold = folds.byStart.get(rowIdentity(row))
+  return fold && !(row.kind === 'tools' && row.blocks[0]?.item.role === 'user')
+    ? `turn:${fold.key}`
+    : rowIdentity(row)
+}
+/** What a list of rows is laid out against: the loaded row above its first
+ *  row, and whether that first row opens the transcript. */
+interface ListContext {
+  above: ChatRow | undefined
+  top: boolean
+}
+/** Day marks by position in `list`, judged against the row above it. */
+function marksAfter(
+  above: ChatRow | undefined,
+  list: readonly RenderableRow[],
+): ReadonlyMap<number, string> {
+  const now = new Date()
+  if (!above) return dayMarksByPosition(list, now, ({ row }) => rowTimestamp(row))
+  const marks = dayMarksByPosition([above, ...list.map(({ row }) => row)], now, rowTimestamp)
+  return new Map([...marks].filter(([at]) => at > 0).map(([at, mark]) => [at - 1, mark]))
+}
+/** What a row's height depends on beyond its own content: its day mark, its
+ *  seam with the row above, and its fold state. */
+function geometryKeyAt(
+  list: readonly RenderableRow[],
+  pos: number,
+  marks: ReadonlyMap<number, string>,
+  context: ListContext,
+  shape: ReturnType<typeof foldLayout>,
+  isPrompt: (row: ChatRow) => boolean,
+): string {
+  const { row, index } = list[pos]!
+  const line = shape.lines.get(index)
+  const previous = pos > 0 ? list[pos - 1]!.row : context.above
+  const opens = (pos > 0 || !context.top) && isPrompt(row)
+  return `${marks.get(pos) ?? ''}:${opens ? 'open' : turnPosition(row)}:${processPosition(row, previous)}:${shape.hidden.has(index)}:${line?.open}:${line?.fold.key ?? ''}`
+}
 
 const TurnFeedRow = observer(function TurnFeedRow({
   line,
@@ -1158,7 +1292,8 @@ const TranscriptRow = observer(function TranscriptRow({
   props,
   template,
   index: idx,
-  pos,
+  first,
+  last,
   previous,
   arrived,
   dayMark,
@@ -1170,7 +1305,11 @@ const TranscriptRow = observer(function TranscriptRow({
   props: TranscriptFeedProps
   template: ChatRow
   index: number
-  pos: number
+  /** The row opens the mounted list. Booleans rather than the position, so a
+   * batch entering above does not re-render every row below it. */
+  first: boolean
+  /** The row closes the list, the trailing row the tail's live phrase owns. */
+  last: boolean
   previous?: ChatRow
   arrived: boolean
   dayMark?: string
@@ -1221,11 +1360,11 @@ const TranscriptRow = observer(function TranscriptRow({
   const row = base
 
   // An operator prompt opens an exchange — except at the very top of the
-  // mounted window, where the air would only pad the scrollport (and
-  // where the row is often the sticky continuation of an exchange whose
-  // opening is scrolled away above).
+  // transcript, where the air would only pad the scrollport. While older rows
+  // exist above, the first row keeps its air, so its height does not change
+  // when they enter (POD-9018).
   const turn: TurnPosition | undefined =
-    pos > 0 && isOperatorPromptRow(displayRow) ? 'open' : turnPosition(displayRow)
+    !first && isOperatorPromptRow(displayRow) ? 'open' : turnPosition(displayRow)
   const process = processPosition(displayRow, previous)
   const identity = rowIdentity(row)
   // THE DAY MARK (POD-701). A per-row clock is ambiguous the moment a
@@ -1255,7 +1394,7 @@ const TranscriptRow = observer(function TranscriptRow({
         // owns its live phrase and timer. MOUNT POSITION, not `idx`: `rows`
         // is the bounded trailing window while `idx` is the absolute index.
         live={
-          pos === props.rows.length - 1 &&
+          last &&
           trailingRunIsLive(
             props.chat?.view.activity ?? props.activity ?? null,
             presentation?.tailRow(row) ?? row,

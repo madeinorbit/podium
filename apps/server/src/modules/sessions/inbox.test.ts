@@ -25,6 +25,8 @@ import {
   type InboxPrincipalReference,
   isInitialPromptRow,
   MESSAGE_ENDED_REASON,
+  NOT_ACCEPTING_INPUT_RETRY_MS,
+  NOT_ACCEPTING_INPUT_WAIT,
   type QueuedInboxMessage,
   type QueuedWake,
   SessionInbox,
@@ -213,6 +215,7 @@ function harness(
   } as unknown as Session
   const getSession = vi.fn((id: SessionId) => (id === SID ? session : undefined))
   const failureReported = new Set<string>()
+  const waitedForInput: string[] = []
   const listQueue = vi.fn(async (id: SessionId) =>
     rows.filter((row) => row.sessionId === id).sort((a, b) => a.queuedAt - b.queuedAt),
   )
@@ -242,6 +245,13 @@ function harness(
         failureReported.add(id)
         row.failureReportedAt = Date.now()
         return true
+      },
+      waitForInput: async (id: string) => {
+        const row = rows.find((candidate) => candidate.id === id)
+        if (!row) return
+        row.deliveryOwner = null
+        row.deliveryWaitingReason = NOT_ACCEPTING_INPUT_WAIT
+        waitedForInput.push(id)
       },
     },
     authorization: {
@@ -332,6 +342,7 @@ function harness(
     listQueue,
     session,
     rows,
+    waitedForInput,
     contractCalls,
     ensured,
     withdraw,
@@ -2273,7 +2284,7 @@ describe('agent drain via the runtime contract', () => {
     expect(h.rows).toEqual([])
   })
 
-  it('a daemon that says the agent was not accepting input fails the row as never-live', async () => {
+  it("a daemon that says the agent was not accepting input fails a person's row as not-accepting-input (POD-9032)", async () => {
     vi.useFakeTimers()
     const h = harness()
     await h.inbox.queueText({
@@ -2290,8 +2301,9 @@ describe('agent drain via the runtime contract', () => {
       cause: 'not-accepting-input',
     })
     expect(h.rejected).toEqual([
-      expect.objectContaining({ sourceMessageId: 'msg_stuck', cause: 'never-live' }),
+      expect.objectContaining({ sourceMessageId: 'msg_stuck', cause: 'not-accepting-input' }),
     ])
+    expect(h.waitedForInput).toEqual([])
     expect(h.unconfirmed).not.toHaveBeenCalled()
     expect(h.promptFailed).toHaveBeenCalledWith(expect.objectContaining({ unconfirmed: false }))
   })
@@ -2460,7 +2472,10 @@ describe('agent drain via the runtime contract', () => {
     expect(h.getDraft()).toBe('mine')
   })
 
-  it("an agent's message to a target waiting on a person still tells the owner, without a draft", async () => {
+  // POD-9032: mail is written to wait for the agent. An agent that took no input for the daemon's
+  // stuck ceiling (an error screen, typically) keeps the row for the retry job's next try, and
+  // nobody is told anything; the message stays handed on.
+  it("an agent's message to a target not taking input waits for another try instead of failing", async () => {
     vi.useFakeTimers()
     const h = harness()
     await h.inbox.queueText({
@@ -2478,9 +2493,38 @@ describe('agent drain via the runtime contract', () => {
       reason: 'agent not accepting input',
       cause: 'not-accepting-input',
     })
+    expect(h.waitedForInput).toEqual(['msg_agent'])
+    expect(h.rows.map((row) => row.id)).toEqual(['msg_agent'])
+    expect(h.rows[0]?.deliveryWaitingReason).toBe(NOT_ACCEPTING_INPUT_WAIT)
+    expect(h.rejected).toEqual([])
+    expect(h.promptFailed).not.toHaveBeenCalled()
+    expect(h.setSessionDraft).not.toHaveBeenCalled()
+  })
+
+  it("an agent's message whose target took no input for the whole mail life fails and tells the owner, without a draft", async () => {
+    vi.useFakeTimers()
+    const h = harness()
+    await h.inbox.queueText({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'from another agent',
+      sourceMessageId: 'msg_agent',
+      inputOrigin: 'mail',
+      principal: agentPrincipal(),
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    // The clock only: the row was queued a whole mail life ago.
+    vi.setSystemTime(Date.now() + NOT_ACCEPTING_INPUT_RETRY_MS)
+    await h.inbox.deliveryOutcome(SID, {
+      rowId: 'msg_agent',
+      outcome: 'failed',
+      reason: 'agent not accepting input',
+      cause: 'not-accepting-input',
+    })
+    expect(h.waitedForInput).toEqual([])
     expect(h.promptFailed).toHaveBeenCalledOnce()
     expect(h.setSessionDraft).not.toHaveBeenCalled()
-    expect(h.rejected).toEqual([expect.objectContaining({ cause: 'never-live' })])
+    expect(h.rejected).toEqual([expect.objectContaining({ cause: 'not-accepting-input' })])
   })
 
   it("a person's message that was never typed names its cause and goes back to the draft", async () => {
@@ -2547,6 +2591,33 @@ describe('a drain asks for its next delivery (POD-8062)', () => {
     await vi.advanceTimersByTimeAsync(10)
     expect(h.ensured).toEqual([SID])
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('asks which rows the machine holds on a relist and at a turn boundary, never on a fresh bind (POD-9031)', async () => {
+    const h = harness()
+    const asked: SessionId[] = []
+    const deps = (h.inbox as unknown as { deps: { deliveries: { checkCustody?: unknown } } }).deps
+    deps.deliveries.checkCustody = async (sessionId: SessionId) => {
+      asked.push(sessionId)
+    }
+    // A fresh bind's process holds none of the rows: they go again as recoveries instead.
+    await h.inbox.drain(SID, { justBound: true })
+    await h.inbox.drain(SID)
+    expect(asked).toEqual([])
+    // A daemon that lists a session it ran already may have lost its queue.
+    await h.inbox.drain(SID, { justBound: false })
+    expect(asked).toEqual([SID])
+    // A turn boundary.
+    const working = { phase: 'working', since: 't' } as never
+    const idle = { phase: 'idle', since: 't' } as never
+    await h.inbox.stateChanged({ sessionId: SID, prev: working, next: idle })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toEqual([SID, SID])
+    // Idle to idle is no boundary; neither is starting a turn.
+    await h.inbox.stateChanged({ sessionId: SID, prev: idle, next: idle })
+    await h.inbox.stateChanged({ sessionId: SID, prev: idle, next: working })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked).toEqual([SID, SID])
   })
 
   it('a drain whose ask throws logs it and never throws to its caller', async () => {

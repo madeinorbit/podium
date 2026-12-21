@@ -1473,6 +1473,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     const contextGeneration = contextTracker?.observerGeneration
     let contextDriverGeneration = deps.contextIdentity?.(sessionId)?.observerGeneration
     let contextTail: TranscriptTailer | undefined
+    let tailEmitted = false
     const ownsContextTail = () => {
       const identity = deps.contextIdentity?.(sessionId)
       contextDriverGeneration ??= identity?.observerGeneration
@@ -1538,12 +1539,19 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         maxInitialItems: TAIL_SEED_MAX_ITEMS,
         onStatus: (event) => {
           if (event.kind === 'first-emission') {
+            tailEmitted = true
             log.info('transcript tail first emission', {
               sessionId,
               path: event.path,
               items: event.items,
               reset: event.reset,
             })
+            return
+          }
+          // A new Claude session's file does not exist until its first
+          // record (POD-9033): the tailer retries, and no context was lost.
+          if (!tailEmitted && (event.error as { code?: unknown } | null)?.code === 'ENOENT') {
+            log.debug('transcript tail file not created yet', { sessionId, path: event.path })
             return
           }
           if (ownsContextTail()) deps.onContextLost?.(sessionId)
@@ -1764,6 +1772,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     resumeValue: string | undefined,
     pathHint: string | undefined,
     account: HarnessAccountScope,
+    processStartedAtMs?: number,
   ): Promise<void> => {
     if (!provider.bootEvents) return
     const originalTracker = trackers.get(sessionId)
@@ -1775,6 +1784,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         account,
         ...(resumeValue ? { resumeValue } : {}),
         ...(pathHint ? { pathHint } : {}),
+        ...(processStartedAtMs !== undefined ? { processStartedAtMs } : {}),
       })
     } catch {
       return
@@ -2153,6 +2163,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             msg.resume?.value,
             pathHintOf(msg),
             init.harnessContext ?? accountFor(msg.agentKind),
+            // A spawn's start: a resumed turn written before it died with the old process.
+            msg.type === 'spawn' ? init.startedAtMs : undefined,
           )
         // Reattach can enqueue 100+ full-rollout reads/classifications at once.
         // Pace those boot-state seeds with transcript backfills so their synchronous

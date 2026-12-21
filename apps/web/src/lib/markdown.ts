@@ -74,6 +74,31 @@ const MARKDOWN_SANITIZE_CONFIG = {
 }
 
 /**
+ * Give every code block (`<pre>` holding a `<code>`) its copy button. The button
+ * is app chrome, not Markdown content, so it is added to ALREADY-SANITIZED HTML:
+ * the sanitizer forbids `<button>` in authored Markdown, and a button emitted
+ * before sanitizing is stripped with the rest. `handleCodeCopyClick` reads the
+ * code text at click time; the hover styling is `.chat-md pre > .code-copy`.
+ */
+export function addCodeCopyButtons(html: string): string {
+  if (!html.includes('<pre')) return html
+  const template = document.createElement('template')
+  template.innerHTML = html
+  let added = false
+  for (const pre of template.content.querySelectorAll('pre')) {
+    if (!pre.querySelector(':scope > code') || pre.querySelector(':scope > .code-copy')) continue
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'code-copy'
+    button.setAttribute('aria-label', 'Copy code')
+    button.title = 'Copy'
+    pre.append(button)
+    added = true
+  }
+  return added ? template.innerHTML : html
+}
+
+/**
  * Keep validated `podium:` navigation hrefs and inert file hrefs through DOMPurify. A global
  * URI-regexp override would also allow the scheme in image/form attributes;
  * the hook is deliberately limited to an anchor href that the shared parser
@@ -198,7 +223,7 @@ export function linkifyRefs(html: string): string {
  */
 export function sanitizeRenderedMarkdown(unsafeHtml: string): string {
   const rendered = linkifyCodePaths(unsafeHtml)
-  return externalizeLinks(linkifyRefs(sanitizeMarkdownHtml(rendered)))
+  return externalizeLinks(addCodeCopyButtons(linkifyRefs(sanitizeMarkdownHtml(rendered))))
 }
 
 export function renderMarkdown(text: string): string {

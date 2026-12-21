@@ -1,12 +1,28 @@
 import { createLogger } from '@podium/logger'
 import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
-import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
+import {
+  type ControlMessage,
+  type DaemonMessage,
+  encodeDaemonMessage,
+} from '@podium/protocol/daemon'
 import { CLIENT_ERROR_DIAGNOSTICS, failureForClient } from '../../client-error-diagnostics'
 import type { Capability } from '../../issue-authz'
 import { planLimitIn } from '../../plan-limits'
 import { machineCommandKinds } from '../machine-commands/kinds'
 
 const log = createLogger('server:issues')
+
+/**
+ * THE LARGEST ANSWER A RELAYED AGENT COMMAND SENDS (POD-9010), encoded. The answer is one
+ * frame on the asking agent's daemon link, and that link ends when more than its send
+ * budget (16 MiB, `DAEMON_PLANE_LIVENESS`) is still waiting at the next send: an
+ * unbounded `issues.list` answered with tens of MB and cut the machine off. This leaves
+ * a quarter of the budget for the link's other traffic while the answer drains. A larger
+ * answer is refused in words the agent can act on, and the link stays up.
+ */
+export const AGENT_RELAY_REPLY_MAX_BYTES = 12 * 1024 * 1024
+
+const MIB = 1024 * 1024
 
 /** Routers/procs a relayed agent may invoke. `issues.*` is capability-gated by the shared
  *  command guard (guardIssueCommand over the registry defs); everything else is an explicit
@@ -268,6 +284,8 @@ export interface AgentRelayGateDeps {
   /** Whether an unexpected failure's reply carries its cause chain
    *  ({@link CLIENT_ERROR_DIAGNOSTICS}, the default). */
   diagnostics?: boolean
+  /** The largest encoded answer sent; {@link AGENT_RELAY_REPLY_MAX_BYTES} by default. */
+  maxReplyBytes?: number
 }
 
 /**
@@ -346,7 +364,31 @@ export class AgentRelayGate {
       // even when the reply could not be sent: the command succeeded, and a self-stop's mark in
       // the lifecycle controller ends only here (POD-8158).
       try {
-        reply({ ok: true, result: value })
+        const answer: ControlMessage = {
+          type: 'agentRelayResult',
+          requestId: msg.requestId,
+          ok: true,
+          result: value,
+        }
+        const bytes = Buffer.byteLength(encodeDaemonMessage(answer))
+        const maxBytes = this.deps.maxReplyBytes ?? AGENT_RELAY_REPLY_MAX_BYTES
+        if (bytes <= maxBytes) this.deps.toMachine(machineId, answer)
+        else {
+          log.warn('an agent command answer is too large to send', {
+            router: msg.router,
+            proc: msg.proc,
+            sessionId: msg.sessionId,
+            bytes,
+            maxBytes,
+          })
+          reply({
+            ok: false,
+            error:
+              `The answer to ${msg.router}.${msg.proc} is ${(bytes / MIB).toFixed(1)} MB, over the ` +
+              `${(maxBytes / MIB).toFixed(0)} MB an agent command may return. Ask for less: ` +
+              'narrow it with filters or a smaller --limit.',
+          })
+        }
       } finally {
         const done = submittedCommand(msg, value)
         if (done !== undefined) this.deps.afterSuccessfulReply?.(done.msg, done.result)

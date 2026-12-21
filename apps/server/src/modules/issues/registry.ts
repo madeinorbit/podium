@@ -663,6 +663,7 @@ const defs = {
         input.repoPath,
         ctx.issueReader(),
         await assigneeScope(ctx, input.assignee, 'all'),
+        input.limit,
       ),
   }),
   prime: def('prime', {

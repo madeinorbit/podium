@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { ISSUE_LISTING_LIMIT_DEFAULT, ISSUE_LISTING_LIMIT_MAX } from '@podium/commands'
 import {
   HOST_REPOS,
   ISSUE_TYPES,
@@ -351,6 +352,33 @@ const listResult = (rows: Row[], empty: string): IssueCommandResult => ({
   data: rows,
 })
 
+/** `--limit` of `list` and `search` (POD-9010): how many issues to show. */
+const limitArg = {
+  limit: z.coerce.number().int().min(1).max(ISSUE_LISTING_LIMIT_MAX).optional(),
+}
+
+/**
+ * A limited listing's rows and the line that says it was cut. The command asks the
+ * server for one row more than it shows: that row only says there are more. `list`
+ * shows the newest issues oldest first, so its extra row is the first; a search's is
+ * the last.
+ */
+function limitedResult(
+  rows: Row[],
+  shown: number,
+  extraAt: 'first' | 'last',
+  empty: string,
+  narrow: string,
+): IssueCommandResult {
+  if (rows.length <= shown) return listResult(rows, empty)
+  const kept = extraAt === 'first' ? rows.slice(rows.length - shown) : rows.slice(0, shown)
+  const result = listResult(kept, empty)
+  return {
+    ...result,
+    text: `${result.text}\n(showing ${shown}; there are more: ${narrow})`,
+  }
+}
+
 /** The slice of an issue wire the show renderer reads. */
 /**
  * The issue as this client's `show` renderer reads it.
@@ -660,13 +688,21 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   },
   {
     name: 'list',
-    summary: `List all issues in the repo, everyone's by default; ${ASSIGNEE_HELP}.`,
-    args: z.strictObject({ ...optRepo, ...assigneeArg }),
+    summary: `List the repo's newest issues (--limit, default ${ISSUE_LISTING_LIMIT_DEFAULT}, at most ${ISSUE_LISTING_LIMIT_MAX}), everyone's by default; ${ASSIGNEE_HELP}. Use search to find older ones.`,
+    args: z.strictObject({ ...optRepo, ...assigneeArg, ...limitArg }),
     async run(c, a) {
-      const rows = (await c.issues.list.query(
-        a as { repoPath?: string; assignee?: string },
-      )) as Row[]
-      return listResult(rows, '(no issues)')
+      const shown = (a.limit as number | undefined) ?? ISSUE_LISTING_LIMIT_DEFAULT
+      const rows = (await c.issues.list.query({
+        ...(a as { repoPath?: string; assignee?: string }),
+        limit: shown + 1,
+      })) as Row[]
+      return limitedResult(
+        rows,
+        shown,
+        'first',
+        '(no issues)',
+        'these are the newest; use search --text … to find older ones',
+      )
     },
   },
   {
@@ -1541,19 +1577,30 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   },
   {
     name: 'search',
-    summary: `Search issues (--text --status --priority --type --label --assignee …), everyone's by default; ${ASSIGNEE_HELP}.`,
+    summary: `Search issues: search <text> or --text, plus --status --priority --type --label --assignee …; everyone's by default; ${ASSIGNEE_HELP}. Shows the first --limit hits (default ${ISSUE_LISTING_LIMIT_DEFAULT}, at most ${ISSUE_LISTING_LIMIT_MAX}).`,
     args: z.strictObject({
       ...optRepo,
       ...assigneeArg,
+      ...limitArg,
       text: z.string().optional(),
       status: z.string().optional(),
       priority: z.coerce.number().int().optional(),
       type: z.string().optional(),
       label: z.string().optional(),
     }),
+    // `search scroll` ≡ `search --text scroll` (POD-9010): the word was dropped before, and
+    // the search ran with no filter at all.
+    positionals: ['text'],
     async run(c, a) {
-      const rows = (await c.issues.search.query(a as never)) as Row[]
-      return listResult(rows, '(no matches)')
+      const shown = (a.limit as number | undefined) ?? ISSUE_LISTING_LIMIT_DEFAULT
+      const rows = (await c.issues.search.query({ ...a, limit: shown + 1 } as never)) as Row[]
+      return limitedResult(
+        rows,
+        shown,
+        'last',
+        '(no matches)',
+        'narrow the search or raise --limit',
+      )
     },
   },
   {

@@ -131,6 +131,7 @@ vi.mock('./use-pool-notices', async (original) => ({
 vi.mock('@/lib/markdown', () => ({ renderMarkdown: (t: string) => `<p>${t}</p>` }))
 
 const { ChatView } = await import('./ChatView')
+const { MENU_WAIT_MS } = await import('./AskUserQuestionCard')
 
 const INTERVIEW = {
   questions: [
@@ -220,6 +221,27 @@ async function show(session: SessionMeta, items: TranscriptItem[]): Promise<void
   await flush()
 }
 
+/** The ask the session's driver reported for the waiting question. */
+const reportedAsk = (id: string) =>
+  PendingInteractionWire.parse({
+    id,
+    sessionId: 's1',
+    askedAt: '2026-11-13T12:00:00Z',
+    source: 'hook',
+    answerable: 'keystroke-emulated',
+    fingerprint: id,
+    kind: 'question',
+    status: 'asked',
+    payload: {
+      v: 1,
+      questions: INTERVIEW.questions.map((question) => ({
+        ...question,
+        multiSelect: false,
+        previewLayout: false,
+      })),
+    },
+  })
+
 const optionButtons = (): HTMLButtonElement[] => [
   ...container.querySelectorAll<HTMLButtonElement>('button[role="radio"], button[role="checkbox"]'),
 ]
@@ -306,13 +328,19 @@ describe('a pending question the transcript does not carry', () => {
       expect(oldHistory?.textContent).toContain('not answered')
       await act(async () => optionButtons()[0]?.click())
       await flush()
-      expect(answerMutate).toHaveBeenCalledTimes(1)
-      if (authority === 'interaction')
+      if (authority === 'interaction') {
+        expect(answerMutate).toHaveBeenCalledTimes(1)
         // The answer is a session.answer record: (sessionId, answer) (POD-6415).
         expect(answerMutate).toHaveBeenCalledWith(
           's1',
           expect.objectContaining({ interactionId: 'new-live' }),
         )
+      } else {
+        // POD-9065: a need with no reported ask has nothing to answer by; the card
+        // waits for the menu instead of sending what the server would refuse.
+        expect(answerMutate).not.toHaveBeenCalled()
+        expect(container.querySelector('[data-testid="ask-awaiting-menu"]')).not.toBeNull()
+      }
       act(() => {
         held.conversation.transcript.merge([
           ...claudeRecordToItems({
@@ -429,7 +457,8 @@ describe('a pending question the transcript does not carry', () => {
     ])
   })
 
-  it('answers through the same route a transcript card does', async () => {
+  it('answers through the same route a transcript card does, by the reported ask', async () => {
+    storeInteractions = [reportedAsk('reported-ask')]
     await show(waiting(), [])
     await act(async () => {
       optionButtons()[0]?.click()
@@ -438,8 +467,46 @@ describe('a pending question the transcript does not carry', () => {
     expect(answerMutate).toHaveBeenCalledTimes(1)
     expect(answerMutate.mock.calls[0]?.[1]).toMatchObject({
       via: 'menu',
+      interactionId: 'reported-ask',
       choices: [{ optionIndices: [1] }],
     })
+  })
+
+  // POD-9065: the server answers a menu only by the ask its driver reported. Without
+  // one a click could only end in "not delivered", so the card waits instead, then
+  // points at the terminal, and opens itself the moment the ask arrives.
+  it('waits for the reported ask instead of sending an answer that cannot land', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await show(waiting(), [])
+      expect(container.querySelector('[data-testid="ask-awaiting-menu"]')).not.toBeNull()
+      expect(optionButtons().every((button) => button.disabled)).toBe(true)
+      await act(async () => optionButtons()[0]?.click())
+      expect(answerMutate).not.toHaveBeenCalled()
+      expect(container.querySelector('[role="alert"]')).toBeNull()
+
+      expect(container.querySelector('[data-testid="ask-terminal-fallback"]')).toBeNull()
+      await act(async () => {
+        vi.advanceTimersByTime(MENU_WAIT_MS)
+      })
+      expect(container.querySelector('[data-testid="ask-terminal-fallback"]')).not.toBeNull()
+
+      storeInteractions = [reportedAsk('late-ask')]
+      act(() => {
+        root.render(<ChatView sessionId={asSessionId('s1')} />)
+      })
+      await flush()
+      expect(container.querySelector('[data-testid="ask-awaiting-menu"]')).toBeNull()
+      expect(container.querySelector('[data-testid="ask-terminal-fallback"]')).toBeNull()
+      await act(async () => optionButtons()[1]?.click())
+      await flush()
+      expect(answerMutate.mock.calls[0]?.[1]).toMatchObject({
+        interactionId: 'late-ask',
+        choices: [{ optionIndices: [2] }],
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('hands the question back when the transcript item lands, not showing it twice', async () => {

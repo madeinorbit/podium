@@ -342,6 +342,33 @@ it.each([
       },
     },
   )
+  // The driver's report of the open menu: without it the card waits (POD-9065).
+  act(() =>
+    view.replica.applySnapshot('pendingInteractions', [
+      PendingInteractionWire.parse({
+        id: `menu-${kind}`,
+        sessionId,
+        askedAt: '2026-11-13T12:00:00Z',
+        source: 'hook',
+        answerable: 'keystroke-emulated',
+        fingerprint: `menu-${kind}`,
+        kind: 'question',
+        status: 'asked',
+        payload: {
+          v: 1,
+          questions: [
+            {
+              question: 'Pick a colour',
+              options: [{ label: 'Red' }, { label: 'Blue' }],
+              multiSelect: false,
+              previewLayout: false,
+            },
+          ],
+        },
+      }),
+    ]),
+  )
+  await waitFor(() => expect(screen.queryByTestId('ask-awaiting-menu')).toBeNull())
   await screen.findByTestId('ask-question-tile')
   if (kind === 'option') fireEvent.click(screen.getByLabelText('Red'))
   else {
@@ -362,6 +389,8 @@ it.each([
   ]
   items.push(...arrived)
   act(() => view.emit('transcriptFollow', sessionId, { kind: 'items', items: arrived }))
+  // The delivered answer settles the reported menu too.
+  act(() => view.replica.applySnapshot('pendingInteractions', []))
   await waitFor(() => expect(screen.queryByTestId('ask-question-tile')).toBeNull())
   expect(screen.queryByText('Not delivered. Try again.')).toBeNull()
 })

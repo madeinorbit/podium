@@ -121,6 +121,13 @@ export interface SessionLifecycleDeps {
     sessionIds: readonly SessionId[],
     opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ): Promise<void>
+  /** A released queued row's machine answered (POD-9031): end its message with the sender's
+   *  notice, `unknown` when typing may have started. */
+  endHandedMessage?(
+    messageId: string,
+    sessionId: SessionId,
+    end: { why: 'issue-ended' | 'expired'; endedIssueId?: IssueId; mayHaveArrived: boolean },
+  ): Promise<void>
   /** Store a spawn's task prompt as the parent session's message to the child
    *  (POD-4778); answers its id. */
   recordSpawnPrompt?(

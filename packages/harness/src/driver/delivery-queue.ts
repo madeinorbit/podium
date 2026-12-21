@@ -1,4 +1,6 @@
+import { createLogger } from '@podium/logger'
 import {
+  type AgentRuntimeState,
   type HarnessRef,
   mergeHarnessRefs,
   type NotInConversationCause,
@@ -33,11 +35,26 @@ import type { SendOptions, TurnInput, TurnReceipt } from './turns.js'
  * protocol, which works after a failed turn exactly as after a finished one,
  * and that new turn is the only thing that ever leaves `errored`. Held back,
  * every row (a continue included) failed a minute later and the session was
- * stranded. A driver says so with `erroredTakesTurn`; the terminal driver,
- * which reads `errored` off a screen, keeps the short ceiling.
+ * stranded. A driver says so with `erroredTakesTurn`.
+ *
+ * A TERMINAL DRIVER DECIDES PER ROW (POD-9036). It reads `errored` off a
+ * screen, and the CLI's prompt takes input again after a failed turn, so a
+ * row whose sender means to answer the error is typed at once: an
+ * auto-continue, and a person's own message. Every other sender (mail, the
+ * steward, the system) keeps the short ceiling there. `erroredTakesTurn` is
+ * then a predicate over the row's send options and the state read.
  */
 const ENDS_ON_ITS_OWN: ReadonlySet<string> = new Set(['working', 'compacting', 'needs_user'])
 const STUCK_CEILING_MS = 60_000
+const log = createLogger('harness:delivery-queue')
+
+/**
+ * A ROW THAT FAILED BEFORE ANY BYTE WAS TYPED, AT THE STUCK CEILING (POD-9032). The server may
+ * keep such a row and hand it over again later (mail written to wait), so a second hand-over
+ * of the same row id is a new try, never a replay of that failure.
+ */
+const neverTypedForNoInput = (outcome: DeliveryOutcome | undefined): boolean =>
+  outcome?.outcome === 'failed' && outcome.cause === 'not-accepting-input'
 const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
   'claude-uuid',
   'codex-client-message',
@@ -47,6 +64,12 @@ const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
 ])
 
 export type DeliveryOutcome = Extract<RuntimeEventBody, { t: 'delivery' }>
+
+/** Whether an `errored` agent takes this row now: for every row, or decided per
+ *  row from its send options and the state just read. */
+export type ErroredTakesTurn =
+  | boolean
+  | ((options: SendOptions, state: AgentRuntimeState) => boolean)
 
 /** The daemon's existing runtime-event journal, scoped to this session. A
  * retained stored record proves coverage of a row's first admission. A missing
@@ -72,6 +95,11 @@ export interface DeliveryJournal {
   /** A driver refusal proved that this attempt wrote nothing. */
   clear(rowId: string): void
   record(outcome: DeliveryOutcome): void
+  /**
+   * The server will never hand this row over again (POD-9031: its issue ended, or it expired),
+   * and has settled it from what {@link read} said: the record goes.
+   */
+  forget?(rowId: string): void
 }
 
 /** Disposable daemon delivery state. Admission belongs to the server; when to
@@ -96,8 +124,12 @@ export function withDeliveryQueue(
   alive: () => boolean = () => true,
   journal?: DeliveryJournal,
   steersBusyTurn: () => boolean = () => false,
-  erroredTakesTurn = false,
+  erroredTakesTurn: ErroredTakesTurn = false,
+  /** The driver's own readiness readings, logged when a row hits the stuck ceiling (POD-9032). */
+  readiness?: () => Record<string, unknown>,
 ): AgentSessionHandle {
+  const takesErroredTurn = (options: SendOptions, state: AgentRuntimeState): boolean =>
+    typeof erroredTakesTurn === 'function' ? erroredTakesTurn(options, state) : erroredTakesTurn
   type Row = {
     input: TurnInput
     options: SendOptions
@@ -210,6 +242,7 @@ export function withDeliveryQueue(
     harnessRef?: HarnessRef,
   ) {
     if (finished.has(id)) return
+    if (outcome !== 'failed' || cause !== 'not-accepting-input') ceilingLogged.delete(id)
     const named = outcome === 'delivered' ? (transcriptItem ?? namedEarly.get(id)) : undefined
     const ids = mergeHarnessRefs(idsOf.get(id), harnessRef)
     namedEarly.delete(id)
@@ -347,6 +380,34 @@ export function withDeliveryQueue(
     rows.clear()
     for (const [key, value] of entries) rows.set(key, value)
   }
+  /**
+   * SAID WHEN A ROW GIVES UP AT THE CEILING (POD-9032): the state read and the readiness behind
+   * it, so the next "not accepting input" names its own cause instead of leaving it to inference.
+   */
+  function logCeiling(id: string, why: 'stuck' | 'not-running', phase: string | undefined): void {
+    // A row handed over again hits the ceiling once a minute while its agent stays stopped:
+    // the first hit is a warning, the repeats are debug.
+    const first = !ceilingLogged.has(id)
+    ceilingLogged.add(id)
+    let readings: Record<string, unknown> = {}
+    try {
+      readings = readiness?.() ?? {}
+    } catch {
+      // A reading that throws says nothing more; the failure itself is still logged.
+    }
+    log[first ? 'warn' : 'debug']('a queued row hit the stuck ceiling', {
+      sessionId: handle.binding?.sessionId,
+      rowId: id,
+      why,
+      phase,
+      ready: ready(),
+      alive: alive(),
+      ceilingMs: STUCK_CEILING_MS,
+      ...readings,
+    })
+  }
+  /** Rows whose ceiling hit was said at warn already; forgotten when the row ends otherwise. */
+  const ceilingLogged = new Set<string>()
   async function drain() {
     if (draining) return
     draining = true
@@ -359,7 +420,7 @@ export function withDeliveryQueue(
           rows.clear()
           return
         }
-        const [id, row] = rows.entries().next().value!
+        let [id, row] = rows.entries().next().value!
         if (row.abort.signal.aborted) {
           rows.delete(id)
           continue
@@ -397,8 +458,30 @@ export function withDeliveryQueue(
           // busy/lease boundary for deliveryAttempt instead of creating a second queue.
           const state = await handle.state()
           if (row.abort.signal.aborted) continue
-          const accepting =
-            (state.phase === 'idle' || (erroredTakesTurn && state.phase === 'errored')) && ready()
+          let accepting =
+            (state.phase === 'idle' ||
+              (state.phase === 'errored' && takesErroredTurn(row.options, state))) &&
+            ready()
+          if (!accepting && state.phase === 'errored' && ready()) {
+            // AN ANSWER TO THE ERROR DOES NOT WAIT BEHIND A ROW THAT CANNOT
+            // LAND (POD-9036): mail at the head of an errored terminal session
+            // waits out its ceiling, and a continue behind it would wait the
+            // same minute. The first row the session takes now is typed
+            // instead; the rows ahead keep their place and their own ceiling,
+            // and the turn it opens lets them land at its end.
+            const taker = [...rows].find(
+              ([, waiting]) =>
+                waiting !== row &&
+                !waiting.abort.signal.aborted &&
+                !waiting.input.deliveryRecovery &&
+                takesErroredTurn(waiting.options, state),
+            )
+            if (taker) {
+              row.stuckSince ??= Date.now()
+              ;[id, row] = taker
+              accepting = true
+            }
+          }
           // A STEER INTO A RUNNING TURN (POD-5855): the program takes input
           // mid-turn into its own queue and fits it in itself — at its next
           // step, or as the next turn — so holding the row for the boundary
@@ -432,6 +515,7 @@ export function withDeliveryQueue(
               // The composer has been stuck for the whole ceiling, not
               // mid-turn: nothing will end this state on its own. The row's
               // failure stays recoverable for an operator retry.
+              logCeiling(id, 'stuck', state.phase)
               settle(id, 'failed', 'agent not accepting input', 'not-accepting-input')
             } else {
               await pause(200)
@@ -533,6 +617,7 @@ export function withDeliveryQueue(
           const now = Date.now()
           row.notRunningSince ??= now
           if (now - row.notRunningSince >= STUCK_CEILING_MS) {
+            logCeiling(id, 'not-running', undefined)
             settle(id, 'failed', 'agent not accepting input', 'not-accepting-input')
           } else {
             await pause(200)
@@ -643,6 +728,15 @@ export function withDeliveryQueue(
         },
       }
     }
+    // HANDED OVER AGAIN AFTER A NEVER-TYPED CEILING FAILURE (POD-9032): the server kept the row
+    // for a later try. Nothing of it was typed, so this hand-over is a new try of the same row.
+    const earlier = journal?.read(input.rowId)
+    const retry =
+      !rows.has(input.rowId) &&
+      !held.has(input.rowId) &&
+      earlier?.typingStarted !== true &&
+      neverTypedForNoInput(finished.get(input.rowId) ?? earlier?.outcome)
+    if (retry) finished.delete(input.rowId)
     // A RECOVERY ROW THIS JOURNAL NEVER SAW (POD-7957). The server reserves a
     // row before it forwards it, so a frame lost with a dying link comes back
     // as a recovery. When the server first handed it to this journal and the
@@ -662,26 +756,29 @@ export function withDeliveryQueue(
     if (fresh && unseen) journal?.store(input.rowId)
     const recovered = journal?.read(input.rowId)
     const recorded = recovered?.outcome
-    const prior =
-      finished.get(input.rowId) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined)
+    const prior = retry
+      ? undefined
+      : (finished.get(input.rowId) ?? (recorded?.outcome !== 'accepted' ? recorded : undefined))
     if (prior) finished.set(input.rowId, prior)
     if (prior) emit(prior)
     if (!prior && !rows.has(input.rowId) && !held.has(input.rowId)) {
       // Answered `queued` AT ONCE: the reply must land inside the server's
       // RPC window, never after the turn the row waits on.
       admit(input.rowId, {
-        input: journal
-          ? {
-              ...input,
-              deliveryRecovery:
-                recovered?.typingStarted === true ||
-                recorded?.outcome === 'accepted' ||
-                (!fresh && (!recovered || input.held === 'durable')),
-              ...(recorded?.outcome === 'accepted' && recorded.held === 'durable'
-                ? { held: 'durable' }
-                : {}),
-            }
-          : input,
+        input: retry
+          ? { ...input, deliveryRecovery: false }
+          : journal
+            ? {
+                ...input,
+                deliveryRecovery:
+                  recovered?.typingStarted === true ||
+                  recorded?.outcome === 'accepted' ||
+                  (!fresh && (!recovered || input.held === 'durable')),
+                ...(recorded?.outcome === 'accepted' && recorded.held === 'durable'
+                  ? { held: 'durable' }
+                  : {}),
+              }
+            : input,
         options,
         abort: new AbortController(),
         interrupt: options.delivery === 'interrupt',
@@ -732,6 +829,23 @@ export function withDeliveryQueue(
     return prior.outcome === 'delivered'
       ? { reason: 'busy', detail: 'the row was already delivered', tooLate: 'delivered' }
       : { reason: 'busy', detail: 'the row already settled as a failure', tooLate: 'failed' }
+  }
+  // WHAT THE QUEUE HOLDS (POD-9031), for the server's custody check: a row it handed over and this
+  // lacks was lost here (a dropped hand-over, a queue a restart replaced) and goes again.
+  handle.heldDeliveries = () => [...new Set([...rows.keys(), ...held.keys()])]
+  // A ROW THE SERVER RELEASED (POD-9031): it will never be handed over again and its message
+  // ends on the server. Taken out silently, with no `dropped` event that would race that end;
+  // too late once typing began.
+  handle.releaseDelivery = (id) => {
+    const row = rows.get(id)
+    if (row?.inFlight || held.has(id)) return 'typing'
+    row?.abort.abort()
+    rows.delete(id)
+    namedEarly.delete(id)
+    idsOf.delete(id)
+    unrecordedEarly.delete(id)
+    ceilingLogged.delete(id)
+    return 'released'
   }
   for (const method of ['stop', 'kill', 'hibernate'] as const) {
     if (!handle[method]) continue

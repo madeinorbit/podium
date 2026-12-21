@@ -1,8 +1,8 @@
 import { toast } from 'sonner'
 
 /**
- * Click handler for the copy button the markdown code renderer injects into every
- * `<pre>` (see COPY_BUTTON in markdown.ts). Returns true when the click targeted a
+ * Click handler for the copy button `addCodeCopyButtons` (markdown.ts) adds to every
+ * sanitized code block. Returns true when the click targeted a
  * copy button, so a container's delegated onClick can stop after handling it (and
  * before its file-link logic). The code text is read from the sibling `<code>` at
  * click time — never duplicated into the markup — so it always matches what's shown.

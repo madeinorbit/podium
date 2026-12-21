@@ -1,4 +1,7 @@
-import { forgetTranscriptPositions } from '@podium/client-core/react/transcript-scroll'
+import {
+  forgetTranscriptPositions,
+  setTranscriptAnchoringForTests,
+} from '@podium/client-core/react/transcript-scroll'
 import { asSessionId } from '@podium/model'
 import { act, type ReactNode, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -13,6 +16,7 @@ let viewport = 400
 let tail = 40
 let heights = new Map<string, number>()
 let observers: Array<{ notify: () => void; targets: Set<Element> }> = []
+let clock = 0
 const held = Array.from({ length: 12 }, (_, index) => `row-${index}`)
 
 function rect(top: number, height: number): DOMRect {
@@ -99,7 +103,9 @@ const scroller = (): HTMLDivElement => host.firstElementChild as HTMLDivElement
 const row = (key: string): HTMLElement => host.querySelector(`[data-row-key="${key}"]`)!
 const top = (key: string): number => row(key).getBoundingClientRect().top
 
-function scrollTo(offset: number): void {
+/** Reader input: a wheel notch and its scroll. By default the reader then stops
+ *  (`scrollend`); `{ rest: false }` leaves the input in progress. */
+function scrollTo(offset: number, { rest: stop = true }: { rest?: boolean } = {}): void {
   act(() => {
     scroller().dispatchEvent(
       new WheelEvent('wheel', { deltaY: offset - scroller().scrollTop, bubbles: true }),
@@ -107,6 +113,15 @@ function scrollTo(offset: number): void {
     scroller().scrollTop = offset
     scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
   })
+  if (stop) rest()
+}
+
+/** The reader's input and its momentum are over: the wheel's quiet period and
+ *  the window for a movement still waiting for its event have passed. Tests
+ *  that mock `performance.now` themselves keep their own clock. */
+function rest(): void {
+  clock += 1200
+  act(() => scroller().dispatchEvent(new Event('scrollend')))
 }
 
 /** Browsers round scroll writes and clamp an old offset when the range shrinks. */
@@ -158,6 +173,9 @@ it('lets native Find leave the tail without restoring the old anchor or requesti
 
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  clock = 0
+  const realNow = performance.now.bind(performance)
+  vi.spyOn(performance, 'now').mockImplementation(() => realNow() + clock)
   viewport = 400
   tail = 40
   heights = new Map()
@@ -185,6 +203,9 @@ beforeEach(() => {
       }
       observe(element: Element) {
         this.targets.add(element)
+      }
+      unobserve(element: Element) {
+        this.targets.delete(element)
       }
       disconnect() {
         this.targets.clear()
@@ -262,6 +283,24 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(true)
   })
 
+  it('waits for a focused composer only while the visual viewport (keyboard) changes', () => {
+    const visual = new EventTarget()
+    vi.stubGlobal('visualViewport', visual)
+    renderHarness(<Harness />)
+    const textarea = host.querySelector('textarea')!
+    act(() => textarea.focus())
+    // A pane resize with no keyboard transition keeps the tail at once.
+    viewport = 300
+    resize()
+    expect(scroller().scrollTop).toBe(940)
+    // The keyboard opening resizes the visual viewport first: wait for a row change.
+    act(() => visual.dispatchEvent(new Event('resize')))
+    viewport = 220
+    resize()
+    expect(scroller().scrollTop).toBe(940)
+    expect(document.activeElement).toBe(textarea)
+  })
+
   it('continues following real content growth while the composer is focused', () => {
     renderHarness(<Harness />)
     const textarea = host.querySelector('textarea')!
@@ -305,6 +344,21 @@ describe('transcript scrolling', () => {
     expect(api.atBottom).toBe(false)
   })
 
+  it('holds the reader when a row above it goes while the composer is focused', async () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    expect(top('row-4')).toBe(80)
+    const textarea = host.querySelector('textarea')!
+    act(() => textarea.focus())
+    // A history page replaces the loading row: it leaves with no resize entry
+    // of its own, only a shorter content box, as keyboard chrome would.
+    await act(async () => root.render(<Harness keys={held.slice(1)} />))
+    resize()
+    expect(top('row-4')).toBe(80)
+    expect(scroller().scrollTop).toBe(220)
+    expect(document.activeElement).toBe(textarea)
+  })
+
   it('opens and reconciles new row identities without reading geometry during a commit', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
     const viewportReads = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get')
@@ -324,6 +378,25 @@ describe('transcript scrolling', () => {
     expect(bounds).not.toHaveBeenCalled()
     resize()
     expect(scroller().scrollTop).toBe(840)
+  })
+
+  it('observes a streamed row as it mounts instead of every loaded row again', async () => {
+    renderHarness(<Harness />)
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe')
+    const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve')
+    await act(async () => root.render(<Harness keys={[...held, 'row-12']} />))
+    const content = scroller().firstElementChild
+    expect(observe.mock.calls.map(([target]) => target)).toEqual(
+      expect.arrayContaining([content, row('row-12')]),
+    )
+    expect(observe).toHaveBeenCalledTimes(2)
+    await act(async () => root.render(<Harness keys={held.slice(1)} />))
+    expect(
+      unobserve.mock.calls.map(([target]) => (target as HTMLElement).dataset.rowKey).sort(),
+    ).toEqual(['row-0', 'row-12'])
+    expect(observe).toHaveBeenCalledTimes(3)
+    resize()
+    expect(scroller().scrollTop).toBe(scroller().scrollHeight - viewport)
   })
 
   it('does not request history from a browser clamp after a page becomes short', () => {
@@ -512,7 +585,8 @@ describe('transcript scrolling', () => {
     it('retains a fractional reading position when its row is rekeyed', () => {
       renderHarness(<Harness />)
       useRoundedScrollOffsets()
-      scrollTo(320)
+      // row-3 is on the reading line.
+      scrollTo(220)
       heights.set('row-0', 100.4)
       resize()
       renderHarness(
@@ -526,7 +600,7 @@ describe('transcript scrolling', () => {
         resize()
         deliverScroll()
       }
-      expect(Math.abs(top('merged') + 20)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(top('merged') - 80)).toBeLessThanOrEqual(0.5)
       expect(api.atBottom).toBe(false)
     })
 
@@ -545,6 +619,9 @@ describe('transcript scrolling', () => {
     })
   })
   it('finds the retained item when prepending merges it into a differently keyed tool row', () => {
+    // The merged row is the one on the reading line.
+    heights.set('row-0', 400)
+    heights.set('regrouped', 400)
     renderHarness(<Harness />)
     scrollTo(80)
     renderHarness(
@@ -559,6 +636,8 @@ describe('transcript scrolling', () => {
   })
 
   it('resolves a rekeyed anchor through the retained model without a DOM alias list', () => {
+    heights.set('row-0', 400)
+    heights.set('regrouped', 400)
     renderHarness(<Harness />)
     scrollTo(80)
     const lookupAnchorRow = vi.fn((key: string) => (key === 'row-0' ? 2 : undefined))
@@ -626,6 +705,63 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(840)
   })
 
+  describe('an older offset at the first upward touch while following', () => {
+    const touch = (type: string, clientY: number) =>
+      scroller().dispatchEvent(
+        Object.assign(new Event(type, { bubbles: true }), { touches: [{ clientY }] }),
+      )
+
+    it('returns to the tail it wrote, keeping the finger travel', () => {
+      renderHarness(<Harness />)
+      expect(scroller().scrollTop).toBe(840)
+      // WebKit answers the tail write with an offset clamped to an older range,
+      // and its scroll event has not arrived when the finger moves.
+      scroller().scrollTop = 794
+      act(() => {
+        touch('touchstart', 100)
+        touch('touchmove', 110)
+      })
+      expect(api.atBottom).toBe(false)
+      expect(scroller().scrollTop).toBe(840)
+    })
+
+    it('leaves an offset the finger travel explains', () => {
+      renderHarness(<Harness />)
+      // The browser has already applied this move.
+      scroller().scrollTop = 830
+      act(() => {
+        touch('touchstart', 100)
+        touch('touchmove', 110)
+      })
+      expect(api.atBottom).toBe(false)
+      expect(scroller().scrollTop).toBe(830)
+    })
+
+    it('does not act on a wheel notch', () => {
+      renderHarness(<Harness />)
+      scroller().scrollTop = 794
+      act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
+      expect(api.atBottom).toBe(false)
+      expect(scroller().scrollTop).toBe(794)
+    })
+
+    it('does not act with browser anchoring', () => {
+      setTranscriptAnchoringForTests(true)
+      try {
+        renderHarness(<Harness />)
+        scroller().scrollTop = 794
+        act(() => {
+          touch('touchstart', 100)
+          touch('touchmove', 110)
+        })
+        expect(api.atBottom).toBe(false)
+        expect(scroller().scrollTop).toBe(794)
+      } finally {
+        setTranscriptAnchoringForTests(undefined)
+      }
+    })
+  })
+
   it('requests older rows within two viewports of the mounted history edge', () => {
     renderHarness(<Harness moreAbove />)
     scrollTo(viewport * 2 - 20)
@@ -661,6 +797,8 @@ describe('transcript scrolling', () => {
   })
 
   it('anchors to the stable window shell when its rich row is folded away', () => {
+    // Tall enough to be the row on the reading line.
+    heights.set('row-0', 400)
     renderHarness(<Harness />)
     const rich = row('row-0')
     const shell = document.createElement('div')
@@ -694,6 +832,8 @@ describe('transcript scrolling', () => {
 
   it('resolves a rekeyed window anchor to its shell rather than the inset rich body', () => {
     const lookupAnchorRow = () => 0
+    heights.set('row-0', 400)
+    heights.set('merged', 400)
     renderHarness(<Harness lookupAnchorRow={lookupAnchorRow} />)
     row('row-0').dataset.transcriptRow = 'row-0'
     scrollTo(80)
@@ -723,8 +863,9 @@ describe('transcript scrolling', () => {
     renderHarness(<Harness moreAbove />)
     scrollTo(80)
     renderHarness(<Harness moreAbove loadingOlder />)
-    scrollTo(320)
+    scrollTo(320, { rest: false })
     renderHarness(<Harness keys={['older-a', 'older-b', ...held]} />)
+    // Without browser anchoring the controller holds at once, during input.
     expect(scroller().scrollTop).toBe(520)
     expect(top('row-3')).toBe(-20)
     expect(loadOlder).toHaveBeenCalledTimes(1)
@@ -748,6 +889,57 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(395)
     expect(top('row-3')).toBe(-20)
     expect(api.atBottom).toBe(false)
+  })
+
+  it('holds growth above the reader that input reads before its resize delivery', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    // An image above the reader decodes; the next wheel notch reads that layout
+    // before the ResizeObserver reports it.
+    heights.set('row-0', 175)
+    act(() => scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true })))
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-3')).toBe(-20)
+    resize()
+    expect(scroller().scrollTop).toBe(395)
+    // A net-zero reflow seen first by the notch's scroll event: the reader's own
+    // 50 px step stays, the growth above is held.
+    heights.set('row-1', 150)
+    heights.set('row-11', 50)
+    scroller().scrollTop = 345
+    deliverScroll()
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-3')).toBe(-20 + 50)
+    resize()
+    expect(scroller().scrollTop).toBe(395)
+  })
+
+  it('holds the row on the reading line when a row between it and the top edge grows', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    // row-3 is cut by the top edge; row-4 is on the reading line at 40 %.
+    expect(top('row-4')).toBe(80)
+    heights.set('row-3', 160)
+    resize()
+    expect(top('row-4')).toBe(80)
+    expect(scroller().scrollTop).toBe(380)
+  })
+
+  it('keeps a pressed row in place while it grows, until the reader scrolls', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    act(() => row('row-3').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    heights.set('row-3', 300)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-3')).toBe(-20)
+    // After a scroll the row being read is held again.
+    scrollTo(500)
+    expect(top('row-4')).toBe(100)
+    heights.set('row-3', 340)
+    resize()
+    expect(top('row-4')).toBe(100)
+    expect(scroller().scrollTop).toBe(540)
   })
 
   it('does not resume follow merely because shrinking content comes near the reader', () => {
@@ -886,6 +1078,29 @@ describe('transcript scrolling', () => {
     expect(scroller().scrollTop).toBe(940)
   })
 
+  it('jumps to the tail at once from a focused composer, without a row change', () => {
+    renderHarness(<Harness />)
+    scrollTo(200)
+    act(() => host.querySelector('textarea')!.focus())
+    act(() => api.jumpToBottom())
+    expect(scroller().scrollTop).toBe(840)
+    expect(api.atBottom).toBe(true)
+    expect(document.activeElement).toBe(host.querySelector('textarea'))
+  })
+
+  it('puts the tail back when the browser moves a follower away without input', () => {
+    renderHarness(<Harness />)
+    act(() => host.querySelector('textarea')!.focus())
+    // WebKit's scrolling thread answers a tail write with an older clamped offset.
+    act(() => {
+      scroller().scrollTop = 300
+      scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    expect(scroller().scrollTop).toBe(840)
+    expect(api.atBottom).toBe(true)
+    expect(loadOlder).not.toHaveBeenCalled()
+  })
+
   it('keeps following when the end settles back a few pixels without upward input', () => {
     renderHarness(<Harness />)
     act(() => {
@@ -955,4 +1170,343 @@ it('centers the selected member when two commands share a row address', () => {
   expect(top('row-6') + second.getBoundingClientRect().height / 2).toBe(viewport / 2)
   act(() => api.scrollToBlock(3, { instant: true, memberKey: 'first-command' }))
   expect(top('row-3') + first.getBoundingClientRect().height / 2).toBe(viewport / 2)
+})
+
+it('keeps a scrollbar drag where the thumb puts it, right after a hold', () => {
+  renderHarness(<Harness />)
+  scrollTo(320)
+  const edge = scroller().getBoundingClientRect().right - 2
+  act(() => {
+    scroller().dispatchEvent(new MouseEvent('pointerdown', { clientX: edge, bubbles: true }))
+  })
+  // A page lands above the reader mid-drag; the controller holds it.
+  heights.set('row-0', 700)
+  resize()
+  expect(scroller().scrollTop).toBe(920)
+  // The thumb moves the view far at once: that is the reader's drag.
+  act(() => {
+    scroller().scrollTop = 20
+    scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+  })
+  expect(scroller().scrollTop).toBe(20)
+})
+
+describe('with browser scroll anchoring', () => {
+  beforeEach(() => setTranscriptAnchoringForTests(true))
+  afterEach(() => setTranscriptAnchoringForTests(undefined))
+
+  /** What an anchoring engine does in layout: the row it anchors keeps its place. */
+  function browserHolds(growthAbove: number): void {
+    scroller().scrollTop += growthAbove
+    deliverScroll()
+  }
+
+  it('keeps a touch in progress across a render that re-binds the input listeners', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    touch('touchstart', 100)
+    touch('touchmove', 110)
+    // A history page mounting re-renders with new callbacks mid-touch.
+    act(() => root.render(<Harness lookupAnchorRow={() => undefined} />))
+    heights.set('row-0', 175)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    touch('touchend')
+    rest()
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-4')).toBe(80)
+  })
+
+  it('hands layout changes to the browser while reading and takes them back on follow', () => {
+    renderHarness(<Harness />)
+    const content = scroller().firstElementChild as HTMLElement
+    expect(scroller().style.overflowAnchor).toBe('none')
+    expect(content.hasAttribute('data-transcript-anchoring')).toBe(false)
+    scrollTo(320)
+    expect(scroller().style.overflowAnchor).toBe('auto')
+    expect(content.hasAttribute('data-transcript-anchoring')).toBe(true)
+    // The row on the reading line is the only anchor candidate.
+    expect(host.querySelectorAll('[data-reading-anchor]')).toHaveLength(1)
+    expect(row('row-4').hasAttribute('data-reading-anchor')).toBe(true)
+    act(() => api.jumpToBottom())
+    expect(scroller().style.overflowAnchor).toBe('none')
+    expect(content.hasAttribute('data-transcript-anchoring')).toBe(false)
+  })
+
+  it('writes nothing for a change the browser holds, during input or at rest', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    const writes = vi.spyOn(scroller(), 'scrollTop', 'set')
+    heights.set('row-0', 175)
+    act(() => {
+      scroller().scrollTop += 75
+    })
+    writes.mockClear()
+    resize()
+    deliverScroll()
+    rest()
+    expect(writes).not.toHaveBeenCalled()
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-4')).toBe(80)
+    // At rest, too.
+    heights.set('row-1', 150)
+    browserHolds(50)
+    writes.mockClear()
+    resize()
+    expect(writes).not.toHaveBeenCalled()
+    expect(top('row-4')).toBe(80)
+  })
+
+  it('repairs at rest a change the browser did not hold, never during input', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    // A suppressed adjustment (the anchor row removed or resized): the row moves.
+    heights.set('row-0', 175)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    rest()
+    expect(scroller().scrollTop).toBe(395)
+    expect(top('row-4')).toBe(80)
+    // At rest the repair lands in the same frame as the change.
+    heights.set('row-1', 160)
+    resize()
+    expect(scroller().scrollTop).toBe(455)
+    expect(top('row-4')).toBe(80)
+  })
+
+  it('does not undo reader movement whose scroll event a long frame delays', () => {
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    // The reader's next movement is applied; a long frame outlasts the quiet
+    // period before its scroll event, and rows below resize meanwhile.
+    act(() => {
+      scroller().scrollTop = 200
+    })
+    now += 400
+    tail += 30
+    resize()
+    expect(scroller().scrollTop).toBe(200)
+    deliverScroll()
+    expect(scroller().scrollTop).toBe(200)
+    now += 1000
+    rest()
+    expect(scroller().scrollTop).toBe(200)
+  })
+
+  it('keeps a touch scroll whose event a blocked frame never delivered before a repair', () => {
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    renderHarness(<Harness />)
+    scrollTo(320)
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    touch('touchstart', 100)
+    touch('touchmove', 150)
+    act(() => {
+      scroller().scrollTop = 270
+    })
+    touch('touchend')
+    // The main thread is blocked for seconds; then a page lands above that the
+    // browser does not hold, before the scroll event for the reader's 50 px.
+    now += 4000
+    heights.set('row-0', 400)
+    resize()
+    expect(scroller().scrollTop).toBe(570)
+    expect(top('row-4')).toBe(130)
+  })
+
+  it('keeps a touch step that cancels a held change in the offset', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    const before = top('row-4')
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    touch('touchstart', 100)
+    touch('touchmove', 150)
+    // A long task: a row above grows 50 px and the browser holds it, while the
+    // compositor applies the reader's held-back 50 px step up in the same
+    // layout. The offset ends where it was, with no scroll event.
+    heights.set('row-0', 150)
+    resize()
+    touch('touchend')
+    rest()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(before + 50)
+  })
+
+  it('keeps the reader scroll that arrives in the same frame as a held change', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    // One wheel notch up while a page lands above; the browser holds the row,
+    // so the scroll event carries both the input and the adjustment.
+    act(() => {
+      scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -50, bubbles: true }))
+    })
+    heights.set('row-0', 200)
+    act(() => {
+      scroller().scrollTop = 320 - 50 + 100
+      scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    resize()
+    rest()
+    expect(scroller().scrollTop).toBe(370)
+    expect(top('row-4')).toBe(130)
+  })
+
+  it('keeps a held change smaller than the wheel notch it came with', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    act(() => {
+      scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+    })
+    // A row above grows by 40 px and the browser holds it: the notch's 100 px
+    // and the 40 px adjustment arrive as one 60 px scroll.
+    heights.set('row-0', 140)
+    act(() => {
+      scroller().scrollTop = 320 - 100 + 40
+      scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    resize()
+    rest()
+    expect(scroller().scrollTop).toBe(260)
+    expect(top('row-4')).toBe(180)
+  })
+
+  it('repairs at rest a change the browser missed in the frame of a wheel notch', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    act(() => {
+      scroller().dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+    })
+    // A row above shrinks in the same frame; the scroll is the notch alone.
+    heights.set('row-0', 50)
+    act(() => {
+      scroller().scrollTop = 220
+      scroller().dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    resize()
+    expect(scroller().scrollTop).toBe(220)
+    rest()
+    expect(scroller().scrollTop).toBe(170)
+    expect(top('row-4')).toBe(180)
+  })
+
+  it('repairs a rewrap at rest that the browser scrolls for but does not hold', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    // A width change rewraps a row above. No engine anchors a rewrap; the
+    // browser's own scroll is not the row's displacement, and no input
+    // explains the rest.
+    heights.set('row-0', 40)
+    scroller().scrollTop = 280
+    deliverScroll()
+    resize()
+    expect(scroller().scrollTop).toBe(260)
+    expect(top('row-4')).toBe(80)
+  })
+
+  it('takes back a rest repair when input starts in the frame the rest timer fires', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    heights.set('row-0', 175)
+    resize()
+    expect(top('row-4')).toBe(155)
+    const touch = (type: string, clientY?: number) =>
+      act(() => {
+        scroller().dispatchEvent(
+          Object.assign(new Event(type, { bubbles: true }), {
+            touches: clientY === undefined ? [] : [{ clientY }],
+          }),
+        )
+      })
+    // The rest timer repairs; a touch lands before that frame is painted.
+    rest()
+    expect(scroller().scrollTop).toBe(395)
+    touch('touchstart', 100)
+    // The reader starts from what they saw, and the repair is not carried on.
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(155)
+    touch('touchend')
+    rest()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(155)
+  })
+
+  it('drops a pending rest repair when new input starts before rest', () => {
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    heights.set('row-0', 175)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    // A key press after the wheel's quiet period, before the timer: new input.
+    now += 400
+    act(() => {
+      scroller().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    })
+    now += 1000
+    rest()
+    expect(scroller().scrollTop).toBe(320)
+    expect(top('row-4')).toBe(155)
+  })
+
+  it('waits for rest even with a page the browser missed during input', () => {
+    renderHarness(<Harness />)
+    scrollTo(320, { rest: false })
+    expect(top('row-4')).toBe(80)
+    // A page lands above the reader and the browser does not adjust for it.
+    // Only the top edge is written during input on this path.
+    heights.set('row-0', 700)
+    resize()
+    expect(scroller().scrollTop).toBe(320)
+    rest()
+    expect(scroller().scrollTop).toBe(920)
+    expect(top('row-4')).toBe(80)
+  })
+
+  it('holds a prepend at the top edge, where no engine anchors', () => {
+    renderHarness(<Harness moreAbove />)
+    scrollTo(0, { rest: false })
+    expect(loadOlder).toHaveBeenCalled()
+    const reading = top('row-1')
+    renderHarness(<Harness keys={['older-a', 'older-b', ...held]} moreAbove />)
+    expect(scroller().scrollTop).toBe(200)
+    expect(top('row-1')).toBe(reading)
+  })
+
+  it('leaves a browser scroll without input where it lands (native Find, focus)', () => {
+    renderHarness(<Harness />)
+    scrollTo(320)
+    act(() => {
+      scroller().scrollTop = 600
+    })
+    deliverScroll()
+    heights.set('row-0', 120)
+    browserHolds(20)
+    resize()
+    expect(scroller().scrollTop).toBe(620)
+  })
 })

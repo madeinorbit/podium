@@ -76,3 +76,31 @@ export async function checkRepoOpRoot(
     ? { ok: true, cwd: sandbox.real }
     : { ok: false, error: 'git data outside repository' }
 }
+
+/**
+ * IS `path` A WORKING TREE OF THE SESSION FOLDER'S REPOSITORY? (POD-9028)
+ *
+ * Claude's `EnterWorktree` on a model-supplied path outside `.claude/worktrees/`
+ * is a safety check that auto mode cannot clear, and Podium's issue worktrees
+ * live in `.worktrees/`. A move is allowed without a person only when the
+ * target is the top of a working tree (the main checkout or a linked
+ * worktree) that shares the session folder's repository data. Any failure is
+ * a no, so the person decides.
+ */
+export async function isWorktreeOfSessionRepository(
+  workdir: string,
+  path: string,
+  revParse: RevParse = gitRevParse,
+): Promise<boolean> {
+  let target: string
+  try {
+    target = await realpath(resolve(workdir, path))
+  } catch {
+    return false
+  }
+  const here = await resolvedLines(revParse, target, ['--show-toplevel', '--git-common-dir'])
+  const own = await resolvedLines(revParse, workdir, ['--git-common-dir'])
+  if (here === undefined || own === undefined) return false
+  const [toplevel, common] = here as [string, string]
+  return toplevel === target && common === own[0]
+}

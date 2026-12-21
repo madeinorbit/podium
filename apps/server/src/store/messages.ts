@@ -2427,6 +2427,24 @@ export class MessagesRepository {
   }
 
   /**
+   * → unknown, with the sender's notice saved in the same write (POD-9031): the row will never be
+   * handed over again (its session's issue ended, or it expired) and typing may have started, so
+   * nobody can say any more whether it arrived. The notice is added only when the row moved.
+   */
+  async markUnknownNoticed(
+    scope: WriteScope,
+    id: string,
+    deliveredTo: SessionId,
+    notice: MessageRow | null,
+  ): Promise<MoveOutcome<MessageDeliveryStatus>> {
+    return await this.failWith(
+      scope,
+      notice,
+      async () => await this.markUnknown(scope, id, deliveredTo),
+    )
+  }
+
+  /**
    * → failed, because a driver queue gave up: the session never went live
    * before its ready deadline (`never-live`), it was torn down with the turn
    * still undelivered (`teardown`), or a server-family driver took the turn off

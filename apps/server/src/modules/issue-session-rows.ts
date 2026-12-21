@@ -36,6 +36,7 @@ import { afterCommit } from '../store/executor/executor'
 import type { IssueService } from './issues/service'
 import { IssueNotFound } from './issues/service/not-found'
 import { endStartWait } from './sessions/clone-start'
+import { releaseQueuedInput, type SessionMailEnds } from './sessions/custody-command'
 import type { SessionRecordReads } from './sessions/records'
 import {
   cancelWaitingRemovals,
@@ -68,6 +69,8 @@ export interface IssueSessionRowsDeps extends Omit<StopRowsPorts, 'writer'> {
   readonly records: Pick<SessionRecordReads, 'issueMembers'>
   /** The issue revision arbitration, applied to a command's own writer. */
   readonly arbitrate: (writer: IssueRowsWriter) => IssueRowsWriter
+  /** End the mail of stopped sessions whose issue ended, in the end's transaction (POD-9031). */
+  readonly endMailOfStoppedSessions?: SessionMailEnds['stoppedSessions']
   /** Fail the mail still waiting for removed sessions, in the removal's transaction (POD-4816). */
   failMessagesToRemovedSessions?(
     scope: WriteScope,
@@ -122,6 +125,41 @@ export class IssueSessionRows {
       ownedBy: input.closedBy ?? current.closedByUserId ?? current.ownerUserId ?? undefined,
       closing: true,
       principal: systemPrincipal(this.deps.workspaceId, 'issue-close'),
+    })
+    await this.endIssueMail(writer, issueId)
+  }
+
+  /**
+   * THE ISSUE ENDED, AND SO DOES THE MAIL OF ITS STOPPED SESSIONS (POD-9031), in the close's or
+   * the archive's transaction. Every member session that is not running (a stop just parked it,
+   * or it was parked before) will never take its queued rows: each is released, and each open
+   * message bound to it ends with its sender's notice, those a machine was given once that
+   * machine says whether typing started. A member still running (another person's) keeps its
+   * mail. Keyed on the issue, never on a stop reason: an archive parks with `parent` too.
+   */
+  async endIssueMail(writer: IssueRowsWriter, issueRef: IssueId | string): Promise<void> {
+    const ends = this.deps.endMailOfStoppedSessions
+    if (!ends) return
+    const issueId = await this.deps.issues.reports.resolveRef(issueRef)
+    const issue = await this.deps.store.issues.getIssue(issueId)
+    if (!issue) return
+    const members = await this.deps.records.issueMembers(
+      issue.worktreePath ?? null,
+      issue.id,
+      'endIssueMail',
+    )
+    if (members.length === 0) return
+    const rows = await this.deps.store.sessions.getSessions(members.map((m) => m.sessionId))
+    const stopped = [...rows.values()]
+      .filter((row) => !row.deletedAt && row.status !== 'live' && row.status !== 'starting')
+      .map((row) => row.id)
+    if (stopped.length === 0) return
+    await writer.commit({
+      write: async (scope) =>
+        await releaseQueuedInput(this.deps.store, scope, { stoppedSessions: ends }, stopped, {
+          why: 'issue-ended',
+          endedIssueId: issue.id,
+        }),
     })
   }
 

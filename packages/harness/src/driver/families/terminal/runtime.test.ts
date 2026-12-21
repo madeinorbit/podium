@@ -51,6 +51,7 @@ import {
   type PendingInteraction,
   RAW_FIRST_TURN_ATTACHMENT_REFUSAL,
   type RuntimeEvent,
+  type SendOptions,
   type TerminalInstrumentationSections,
 } from '@podium/harness/driver/host'
 import { decodeCursor, encodeCursor, fileByteSource, readFileItems } from '@podium/harness/store'
@@ -83,6 +84,7 @@ import type { TerminalWriteRole } from './injection.js'
 import {
   createTerminalRuntime,
   EVENT_LOG_LIMIT,
+  erroredTerminalTakesRow,
   RECONCILE_CATCH_UP_LIMIT,
   stateEventForObservation,
   type TerminalHarnessProfile,
@@ -5406,6 +5408,210 @@ describe('the history entry a delivered send became', () => {
     world.runtime.dispose()
   })
 
+  /** Post raw Claude records through the real mappers, as the live tail does. */
+  const postClaude = (world: World, sessionId: SessionId, records: unknown[]): void => {
+    const receipts = transcriptReceiptMapperFor('claude-code')!
+    world.runtime.observe({
+      type: 'transcriptDelta',
+      sessionId,
+      items: records.flatMap((record, n) =>
+        [...claudeRecordToItems(record), ...receipts(record)].map((item) => ({
+          ...item,
+          cursor: `cursor-${item.id || `q${n}-${world.now()}`}`,
+        })),
+      ),
+    })
+  }
+  const userRecord = (world: World, uuid: string, content: unknown) => ({
+    type: 'user',
+    uuid,
+    timestamp: new Date(world.now()).toISOString(),
+    promptSource: 'typed',
+    message: { role: 'user', content },
+  })
+  const pngBlock = {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+  }
+  const wrap = (body: string) => `<pasted_content id="2af9">\n${body}\n</pasted_content id="2af9">`
+
+  /**
+   * POD-9033, cause 1. Live: a 440-character operator message with an image
+   * was recorded as `[Image #2]` + the paste envelope with the blank lines
+   * between its paragraphs gone (3, 5 and 8). Text replaced.
+   */
+  it('confirms a Claude send with an image whose blank lines Claude dropped', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    const body = 'First paragraph.\n\nSecond paragraph,\nstill second.\n\nThird one.\n\nEnd.'
+    world.onSubmit(sessionId, () =>
+      postClaude(world, sessionId, [
+        userRecord(world, 'collapsed', [
+          { type: 'text', text: `[Image #2]\n\n${wrap(body.replace(/\n\n/g, '\n'))}\n` },
+          pngBlock,
+        ]),
+      ]),
+    )
+    const receipt = await session.send(
+      {
+        text: body,
+        attachments: [
+          {
+            id: 'a',
+            path: '/home/u/.podium/uploads/9033/shot.png',
+            filename: 'shot.png',
+            mediaType: 'image/png',
+            kind: 'image',
+          },
+        ],
+      },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    expect(receipt).toMatchObject({
+      outcome: 'accepted',
+      provenBy: 'transcript-echo',
+      transcriptItem: { id: 'collapsed' },
+    })
+    world.runtime.dispose()
+  })
+
+  /**
+   * POD-9033, cause 2. Live, 2026-12-14: an operator send with images sat in
+   * Claude's box after its Enter; the next send's Enter submitted both,
+   * recorded as one entry: the placeholders, the first envelope (blank lines
+   * gone), "\n\n\n", the second envelope. Text replaced. Both sends are open
+   * when the entry lands (the world's virtual clock would otherwise run the
+   * first one's watch out before the second is typed).
+   */
+  it('confirms both sends Claude recorded as one entry, in typing order', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    const first = 'Also these messages show.\n\n1. the one in cli view\n2. you are working'
+    const second = 'fix 8804, 8815 with sol max.\n\nthe ones you did not name in full.'
+    world.onSubmit(sessionId, (pasted) => {
+      if (!pasted.startsWith('fix 8804')) return
+      postClaude(world, sessionId, [
+        userRecord(world, 'merged', [
+          {
+            type: 'text',
+            text: `[Image #3634]\n\n${wrap(first.replace(/\n\n/g, '\n'))}\n\n\n${wrap(second)}\n`,
+          },
+          pngBlock,
+        ]),
+      ])
+    })
+    const receipts = await Promise.all([
+      session.send(
+        {
+          text: first,
+          attachments: [
+            {
+              id: 'a',
+              path: '/home/u/.podium/uploads/9033/a.png',
+              filename: 'a.png',
+              mediaType: 'image/png',
+              kind: 'image',
+            },
+          ],
+        },
+        { origin: 'human', delivery: 'when-ready' },
+      ),
+      session.send({ text: second }, { origin: 'human', delivery: 'when-ready' }),
+    ])
+    expect(receipts).toMatchObject([
+      { outcome: 'accepted', transcriptItem: { id: 'merged' } },
+      { outcome: 'accepted', transcriptItem: { id: 'merged' } },
+    ])
+    world.runtime.dispose()
+  })
+
+  /**
+   * POD-9033, cause 3. Live, 2026-12-10: three operator sends typed into a
+   * busy Claude were each queued (`enqueue`), then pulled back into the box
+   * together by the Up key (`popAll`). Submitted again, they are one prompt.
+   */
+  it('confirms queued sends Claude pulled back (popAll) and recorded as one prompt', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    const texts = ['Yes delete both', 'Delete both', 'Delete both!!']
+    const named: Record<string, string | undefined> = {}
+    world.onSubmit(sessionId, (pasted) =>
+      postClaude(world, sessionId, [
+        {
+          type: 'queue-operation',
+          operation: 'enqueue',
+          timestamp: new Date(world.now()).toISOString(),
+          content: pasted,
+        },
+      ]),
+    )
+    // One second apart, as typed live; the pull-back and the prompt a minute
+    // later, all on the world's virtual clock.
+    const receipts: Promise<Awaited<ReturnType<typeof session.send>>>[] = []
+    texts.forEach((text, n) =>
+      world.host.setTimer(() => {
+        receipts.push(
+          session.send(
+            { text },
+            {
+              origin: 'human',
+              delivery: 'when-ready',
+              onTranscriptItem: (item) => {
+                named[text] = item.id
+              },
+            },
+          ),
+        )
+      }, n * 1_000),
+    )
+    world.host.setTimer(() => {
+      const at = new Date(world.now()).toISOString()
+      postClaude(world, sessionId, [
+        ...texts.map((content) => ({
+          type: 'queue-operation',
+          operation: 'popAll',
+          timestamp: at,
+          content,
+        })),
+        userRecord(world, 'popped', texts.join('\n')),
+      ])
+    }, 60_000)
+    await new Promise<void>((resolve) => world.host.setTimer(resolve, 120_000))
+    for (const receipt of await Promise.all(receipts))
+      expect(receipt).toMatchObject({ outcome: 'accepted', held: 'memory' })
+    expect(named).toEqual({
+      'Yes delete both': 'popped',
+      'Delete both': 'popped',
+      'Delete both!!': 'popped',
+    })
+    world.runtime.dispose()
+  })
+
+  it('does not credit a merged entry to sends whose texts are not all in it', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    world.onSubmit(sessionId, (pasted) => {
+      if (pasted !== 'second words') return
+      postClaude(world, sessionId, [
+        userRecord(world, 'other', 'first words\nsecond words, edited'),
+      ])
+    })
+    const receipts = await Promise.all([
+      session.send({ text: 'first words' }, { origin: 'human', delivery: 'when-ready' }),
+      session.send({ text: 'second words' }, { origin: 'human', delivery: 'when-ready' }),
+    ])
+    expect(receipts.map((receipt) => receipt.outcome)).toEqual(['unverified', 'unverified'])
+    world.runtime.dispose()
+  })
+
   it('a record that does not match leaves the send unverified, naming nothing', async () => {
     const world = makeWorld()
     const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
@@ -5463,6 +5669,119 @@ describe('the history entry a delivered send became', () => {
       transcriptItem: { id: 'claude-uuid-3', cursor: 'cursor-claude-uuid-3' },
     })
     expect(shownUserIds(world)).toEqual(['claude-uuid-3'])
+    world.runtime.dispose()
+  })
+})
+
+/**
+ * A TERMINAL SESSION STOPPED ON AN ERROR TAKES AN ANSWER TO IT (POD-9036).
+ *
+ * Claude's prompt takes input again after a failed turn. Held for an `idle`
+ * only a new turn brings, auto-continue and a person's "Continue" waited out
+ * the delivery queue's 60 s ceiling and failed as not accepting input. They
+ * are typed at once now and proven by their record like any send; mail keeps
+ * the short ceiling.
+ */
+describe('continue into an errored terminal session (POD-9036)', () => {
+  const RETRYABLE: AgentRuntimeState = {
+    phase: 'errored',
+    since: '2026-08-14T00:00:00.000Z',
+    nativeSubagentCount: 0,
+    error: { class: 'overloaded', retryable: true },
+  }
+  const opts = (origin: SendOptions['origin']): SendOptions => ({
+    origin,
+    delivery: 'when-ready',
+  })
+
+  it('takes auto-continue on a retryable error and a person on any error, never mail', () => {
+    const fatal: AgentRuntimeState = {
+      ...RETRYABLE,
+      error: { class: 'authentication', retryable: false },
+    }
+    expect(erroredTerminalTakesRow(opts('auto_continue'), RETRYABLE)).toBe(true)
+    expect(erroredTerminalTakesRow(opts('auto_continue'), fatal)).toBe(false)
+    expect(erroredTerminalTakesRow(opts('auto_continue'), { ...RETRYABLE, error: undefined })).toBe(
+      false,
+    )
+    for (const origin of ['human', 'controller'] as const) {
+      expect(erroredTerminalTakesRow(opts(origin), RETRYABLE)).toBe(true)
+      expect(erroredTerminalTakesRow(opts(origin), fatal)).toBe(true)
+    }
+    for (const origin of ['mail', 'steward', 'system', 'provider', 'unknown'] as const) {
+      expect(erroredTerminalTakesRow(opts(origin), RETRYABLE)).toBe(false)
+    }
+  })
+
+  const claudeRecordToItems = transcriptRecordMapperFor('claude-code')!
+  const deliveries = (world: World) =>
+    world.frames.flatMap((frame) =>
+      frame.type === 'runtimeEvent' && frame.event.t === 'delivery' ? [frame.event] : [],
+    )
+  const waitFor = async (done: () => boolean): Promise<void> => {
+    for (let i = 0; i < 80 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  /** A Claude session whose turn ended on a retryable provider error, with
+   *  its prompt's record landing a second after the submit hook. */
+  const erroredClaude = async (prompt: string) => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    world.ready(sessionId)
+    world.observe(sessionId, {
+      transitionKind: 'turn_terminal',
+      priorPhase: 'working',
+      nextPhase: 'errored',
+      state: { ...RETRYABLE, since: new Date(world.now()).toISOString() },
+    })
+    expect((await session.state()).phase).toBe('errored')
+    world.hookOnSubmit(sessionId)
+    const onHook = world.runtime.onHookPayload.bind(world.runtime)
+    world.runtime.onHookPayload = (id, payload) => {
+      onHook(id, payload)
+      world.host.setTimer(() => {
+        world.runtime.observe({
+          type: 'transcriptDelta',
+          sessionId: id,
+          items: claudeRecordToItems({
+            type: 'user',
+            uuid: 'continue-record',
+            timestamp: '2026-08-14T00:00:01.000Z',
+            message: { role: 'user', content: prompt },
+          }).map((item) => ({ ...item, cursor: `cursor-${item.id}` })),
+        })
+      }, 1_000)
+    }
+    return { world, session }
+  }
+
+  for (const [label, origin, text] of [
+    ['auto-continue', 'auto_continue', 'continue'],
+    ['a person', 'human', 'Continue'],
+  ] as const) {
+    it(`types ${label}'s continue at once and confirms it by its record`, async () => {
+      const { world, session } = await erroredClaude(text)
+      const receipt = await session.send({ text, rowId: 'row-continue' }, opts(origin))
+      expect(receipt.outcome).toBe('queued')
+      await waitFor(() => deliveries(world).some((event) => event.transcriptItem !== undefined))
+      expect(deliveries(world)).toEqual([
+        expect.objectContaining({
+          rowId: 'row-continue',
+          outcome: 'delivered',
+          transcriptItem: expect.objectContaining({ id: 'continue-record' }),
+        }),
+      ])
+      world.runtime.dispose()
+    })
+  }
+
+  it('does not type mail into the errored session', async () => {
+    const { world, session } = await erroredClaude('mail')
+    const before = world.written.length
+    await session.send({ text: 'mail', rowId: 'row-mail' }, opts('mail'))
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(world.written.slice(before)).toEqual([])
+    expect(deliveries(world)).toEqual([])
     world.runtime.dispose()
   })
 })
@@ -6756,6 +7075,39 @@ describe('terminal receipts from the history (POD-4905)', () => {
       expect(heard).toEqual([exited])
     })
 
+    /**
+     * POD-9033 (flatblock, 2026-12-12): sends typed into a session that was
+     * then stopped, never recorded. The stop tears the session down right
+     * after the exit, while the history read after it is still out; the read
+     * must still answer for the send.
+     */
+    it('Claude: a stop right after the exit still reports a typed send not delivered', async () => {
+      const world = makeWorld({ readItems: async () => [] })
+      const profile = testProfileFor('claude-code')
+      if (!profile) throw new Error('no terminal profile for claude-code')
+      const handle = await world.runtime.driverFor('claude-code', profile).create(SPEC)
+      const sessionId = handle.binding.sessionId
+      world.ready(sessionId)
+      world.onSubmit(sessionId, () => {
+        world.runtime.observe({ type: 'agentExit', sessionId, code: 143 })
+        world.runtime.clear(sessionId)
+      })
+      const heard: unknown[] = []
+      const receipt = await handle.send(
+        { id: 'msg-stopped', text: 'typed, then the session was stopped' },
+        {
+          origin: 'human',
+          delivery: 'when-ready',
+          onLateProof: (seen) => heard.push({ entry: seen.transcriptItem?.id }),
+          onUnrecorded: (reason, proof) => heard.push({ unrecorded: reason, proof }),
+        },
+      )
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(receipt.outcome).toBe('unverified')
+      expect(heard).toEqual([exited])
+      world.runtime.dispose()
+    })
+
     it('Codex: the prompt a kill at +43 ms left out of the rollout is not delivered', async () => {
       // tui/t-kill-early: `task_started` and a history.jsonl line only, then
       // the resume's own records; never a `UserMessage`.
@@ -6997,7 +7349,7 @@ it.each([
   expect(archive.files[0]?.path).toBe('sessions/session.jsonl')
 })
 
-describe('the driver-local prefix hands over to the provider segment (POD-9169)', () => {
+describe('the driver-local prefix hands over to the provider segment (POD-9169, POD-9065)', () => {
   it('links every event of the successor segment after a real Claude bootstrap keeps its link local', async () => {
     const world = makeWorld()
     const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
@@ -7070,5 +7422,83 @@ describe('the driver-local prefix hands over to the provider segment (POD-9169)'
     const serverVisible = events.filter((event) => event.t !== 'state')
     expect(serverVisible.map((event) => event.t)).toEqual(['binding', 'turn'])
     expect(compareProviderCursor(serverVisible[0]!.cursor, serverVisible[1]!.cursor)).toBe('after')
+  })
+
+  it('links every event of the successor segment, so the handover survives the daemon keeping state events', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    const prefix = `driver:${sessionId}`
+    // The harness names its conversation before any observer binds: that binding is the
+    // session's first event, on the driver-local prefix (as the live server stored it).
+    world.runtime.observe({
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: { kind: 'claude-session', value: `native-${sessionId}` },
+      confidence: 'exact',
+      observerGeneration: 1,
+      bindingVersion: session.binding.bindingVersion,
+    })
+    // SessionStart: the first event on the provider segment is a state change, which the
+    // daemon keeps on the machine (POD-7682) — its link must not be the only one.
+    world.observe(sessionId, {
+      transitionKind: 'activity',
+      priorPhase: 'idle',
+      nextPhase: 'idle',
+      providerCursor: { segmentId: 'seg', components: { transcript: 1 } },
+      state: { phase: 'idle', since: new Date(world.now()).toISOString(), nativeSubagentCount: 0 },
+    })
+    world.observe(sessionId, {
+      transitionKind: 'turn_opened',
+      priorPhase: 'idle',
+      nextPhase: 'working',
+      providerCursor: { segmentId: 'seg', components: { transcript: 2 } },
+    })
+    world.observe(sessionId, {
+      transitionKind: 'activity',
+      priorPhase: 'working',
+      nextPhase: 'needs_user',
+      transitionId: 'ask-color',
+      providerCursor: { segmentId: 'seg', components: { transcript: 3 } },
+      state: {
+        phase: 'needs_user',
+        since: new Date(world.now()).toISOString(),
+        nativeSubagentCount: 0,
+        need: {
+          kind: 'question',
+          summary: 'Pick a color',
+          interview: {
+            questions: [
+              {
+                question: 'Pick a color',
+                header: 'Color',
+                multiSelect: false,
+                options: [{ label: 'Red' }, { label: 'Green' }, { label: 'Blue' }],
+              },
+            ],
+          },
+        },
+      },
+    })
+
+    const events = world.frames.flatMap((frame) =>
+      frame.type === 'runtimeEvent' && frame.sessionId === sessionId ? [frame.event] : [],
+    )
+    expect(events[0]?.cursor.segmentId).toBe(prefix)
+    const successor = events.filter((event) => event.cursor.segmentId === 'seg')
+    expect(successor.map((event) => event.t)).toEqual(
+      expect.arrayContaining(['state', 'turn', 'interaction']),
+    )
+    for (const event of successor) expect(event.cursor.predecessorSegmentId).toBe(prefix)
+
+    // What the server sees: everything but the state events, each admitted against the
+    // checkpoint before it, the way its gate orders them.
+    let checkpoint: (typeof events)[number]['cursor'] | null = null
+    for (const event of events.filter((e) => e.t !== 'state')) {
+      expect(compareProviderCursor(checkpoint, event.cursor)).not.toBe('incomparable')
+      if (compareProviderCursor(checkpoint, event.cursor) === 'after') checkpoint = event.cursor
+    }
+    const asked = events.find((event) => event.t === 'interaction')
+    expect(asked).toMatchObject({ ev: { ev: 'asked', interaction: { kind: 'question' } } })
   })
 })

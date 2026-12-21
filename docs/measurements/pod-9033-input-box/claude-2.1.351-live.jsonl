@@ -1,0 +1,7 @@
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"boot","atMs":12,"requests":2,"inputDraft":"","inputDraftRowsOnly":"","inputDraftDimDropped":"","turnRunning":false,"box":["❯  "],"boxDimDropped":["❯"]}
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"after-turn-1","atMs":6,"requests":5,"inputDraft":"","inputDraftRowsOnly":"","inputDraftDimDropped":"","turnRunning":false,"box":["❯  "],"boxDimDropped":["❯"]}
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"after-turn-2","atMs":11,"requests":7,"inputDraft":"","inputDraftRowsOnly":"","inputDraftDimDropped":"","turnRunning":false,"box":["❯  "],"boxDimDropped":["❯"]}
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"after-turn-3","atMs":3,"requests":8,"inputDraft":"","inputDraftRowsOnly":"","inputDraftDimDropped":"","turnRunning":false,"box":["❯  "],"boxDimDropped":["❯"]}
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"typed-draft","atMs":5,"requests":8,"inputDraft":"half typed words","inputDraftRowsOnly":"half typed words","inputDraftDimDropped":"half typed words","turnRunning":false,"box":["❯ half typed words "],"boxDimDropped":["❯ half typed words"]}
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"erased","atMs":6,"requests":8,"inputDraft":"","inputDraftRowsOnly":"","inputDraftDimDropped":"","turnRunning":false,"box":["❯  "],"boxDimDropped":["❯"]}
+{"label":"claude-2.1.351-live","version":"2.1.351 (Claude Code)","state":"end","requests":8,"running":true}

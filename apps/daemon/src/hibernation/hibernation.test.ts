@@ -102,6 +102,7 @@ function daemon(dir: string) {
   let samples = 0
   const sample = { usedPct: 10, reclaimable: 0 }
   const states = new Map<string, AgentRuntimeState>()
+  const unsent = new Set<string>()
   let reclaimed = 0
   const held: HeldSessions = new HeldSessions({
     store,
@@ -144,6 +145,7 @@ function daemon(dir: string) {
       ended.push(id)
       return endConfirms.value
     },
+    inputHeld: async (id) => unsent.has(id),
     clientTerminals: {
       close: async () => {},
       reclaimUnwatched: () => {
@@ -173,6 +175,8 @@ function daemon(dir: string) {
     endConfirms,
     sample,
     states,
+    /** Sessions whose input box holds sends never submitted (POD-9033). */
+    unsent,
     close,
     samples: () => samples,
     reclaimed: () => reclaimed,
@@ -291,6 +295,19 @@ describe("the daemon's hibernation", () => {
     await vi.advanceTimersByTimeAsync(2 * HIBERNATION_SAMPLE_INTERVAL_MS)
     expect(d.samples()).toBe(3)
     expect(d.endReports()).toHaveLength(1)
+  })
+
+  it('does not park a session whose box holds a send that never submitted (POD-9033)', async () => {
+    const d = daemon(tempDir())
+    const id = asSessionId('agent-0')
+    await readyAgents(d, [id])
+    d.unsent.add(id)
+    await d.policy(POLICY)
+    await vi.advanceTimersByTimeAsync(HIBERNATION_SAMPLE_INTERVAL_MS)
+    expect(d.ended).toEqual([])
+    d.unsent.delete(id)
+    await vi.advanceTimersByTimeAsync(HIBERNATION_SAMPLE_INTERVAL_MS)
+    expect(d.ended).toEqual([id])
   })
 
   it('protects a session whose parking facts have not arrived', async () => {

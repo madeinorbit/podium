@@ -69,6 +69,13 @@ describe('renderMarkdownBlocks', () => {
     expect(template.content.textContent).toContain('Session expired')
   })
 
+  it('gives code blocks a copy button after sanitizing', () => {
+    const template = document.createElement('template')
+    template.innerHTML = renderMarkdownBlocks('# t\n\n```ts\nconst x = 1\n```\n')
+    const button = template.content.querySelector('pre > code + .code-copy')
+    expect(button?.getAttribute('aria-label')).toBe('Copy code')
+  })
+
   it('renders benign markdown structure', () => {
     const html = renderMarkdownBlocks('# ok\n\nParagraph content.\n')
     expect(html).toContain('<h1')
