@@ -248,13 +248,15 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
         // The task's own commit publishes asynchronously; drain it before the next count.
         await settlePostCommitWork(store)
         await reg.changeLedger.authority.settled()
+        let deferredRun: Promise<void> | undefined
         const spy = defer
           ? vi.spyOn(deps, 'onIssueReassigned').mockImplementation(async (_writer, facts) => {
-              afterCommit(
-                () =>
-                  outsideWriteProvenance(() => hook(reg.issues.reports.store.serverWriter, facts)),
-                'test-old-reassignment-notices',
-              )
+              afterCommit(() => {
+                deferredRun = outsideWriteProvenance(() =>
+                  hook(reg.issues.reports.store.serverWriter, facts),
+                )
+                return deferredRun
+              }, 'test-old-reassignment-notices')
             })
           : undefined
         try {
@@ -269,6 +271,15 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
             })
             // Include the commit's own publication deterministically in both arms.
             await settlePostCommitWork(store)
+            if (defer) {
+              // The after-commit callback starts the old notice save as an external effect.
+              // Await its completion and the delivery work its own commit starts, inside the
+              // counted window, so neither arm races the end of the measurement.
+              while (deferredRun === undefined)
+                await new Promise((resolve) => setImmediate(resolve))
+              await deferredRun
+              await settlePostCommitWork(store)
+            }
             await reg.changeLedger.authority.settled()
           })
           expect(
