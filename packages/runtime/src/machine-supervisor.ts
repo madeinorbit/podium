@@ -1182,9 +1182,15 @@ export function createMachineSupervisorConnection(
           usePairCode = true
           liveWait = 'now'
         } else if (answer.refusal === 'not-found' && selected.kind === 'pairCode') {
-          // The directory does not disclose whether an unknown pair code exists. Dial once so
-          // the handshake can return its own actionable pairing refusal.
-          open(endpoint, undefined)
+          // The directory refuses an unknown or expired pair code without saying whether the
+          // workspace exists. A pairing client shows the ceremony's own refusal.
+          closed = true
+          registration('rejected', recoveryRequest())
+          reportConnectivity({
+            state: 'unauthorized',
+            authorizationReason: 'peerHelloRejected: invalid or expired code',
+          })
+          settleFirst(false)
           return
         }
         if (answer.refusal === 'update-required') {
