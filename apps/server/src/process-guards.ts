@@ -867,6 +867,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "This process's handle of the transfer lock file; between processes the exclusive create of the file decides.",
   },
   {
+    file: 'apps/server/src/modules/server-transfer/service.ts',
+    name: 'ServerTransferService.recovery',
+    reason: 'own-transactions',
+    why: "Host and client calls join the installation host's ongoing recovery of its local transfer journal (modules/server-transfer/journal.ts), owned by the single host service in installation-services.ts.",
+  },
+  {
     file: 'apps/server/src/modules/server-transfer/portable-fence.ts',
     name: 'PortableStateFence.held',
     reason: 'own-transactions',
@@ -1253,6 +1259,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     name: 'observeOpencodeState:lastPollMtimeMs',
     reason: 'own-links',
     why: "State of one agent's state observer in the process that runs the agent (the daemon); the server loads this file through the harness registry (packages/harness/src/registry.ts) and runs no agent.",
+  },
+  {
+    file: 'packages/runtime/src/parent-process.ts',
+    name: 'ParentProcess.movedNotice',
+    reason: 'own-links',
+    why: 'The installation parent holds its own fallback HTTP listener on the old address until handover or shutdown.',
   },
   {
     file: 'packages/runtime/src/parent-process.ts',
