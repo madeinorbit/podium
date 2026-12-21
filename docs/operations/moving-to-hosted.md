@@ -19,8 +19,11 @@ How the move works inside is in [data-and-upgrades.md](../data-and-upgrades.md) 
 
 Allow time for a live copy first. In a 58 GB example, the server could copy 50,865 transcript
 files (46.45 GB) before the freeze. The remaining work still included 13.23 GB of artifacts,
-about 825,000 rows and the switch to Podium Cloud. Plan for a quiet period. The number of rows,
-storage speed and network speed all affect the length of the freeze.
+about 825,000 rows and the switch to Podium Cloud. In test moves of that example the live copy
+took 26 to 28 minutes and the freeze 47 to 50 minutes: about 16 minutes to prepare and upload
+the package (13.9 GB, 51,439 parts) and 31 to 34 minutes for the import and the switch. Plan for
+a quiet period. The number of rows, storage speed and network speed all affect the length of
+the freeze.
 
 | Step on the move screen | Can people make changes? | What happens |
 |---|---|---|
@@ -99,8 +102,11 @@ Work through this list on the self-hosted server.
   trusted another key than your server's; trust Podium Cloud's key on it by hand.
 - The running sessions are still running. Their output from before, during and after the move
   is in one history.
-- Open an older session and a running one. Chat history comes with the workspace. A message
-  that older history is still copying clears as the missing messages arrive.
+- Open an older session and a running one. The transcript files come with the workspace, but
+  a session's chat comes from its machine: until that machine connects to Podium Cloud and
+  sends the older messages, the session shows that older history is still being copied from
+  the machine. The message clears as the missing messages arrive. A session whose machine
+  never connects again shows no older chat.
 - Send a prompt to a session, send a mail, upload an artifact and search for an issue.
 
 ## Stopping a move
