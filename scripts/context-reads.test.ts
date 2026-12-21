@@ -164,14 +164,18 @@ async function fixture(caps: readonly string[] = [CAP_MACHINE_QUERIES_V1]) {
   }
   const reads = new SessionContextReads({ store: store as never, queries: { ask } as never })
   const context = {
-    registry: {
-      sessionStore: store,
-      services: { contextReads: reads },
+    workspace: {
+      id: SELF_HOSTED_WORKSPACE_ID,
+      store,
+      services: {
+        contextReads: reads,
+        sessionHistory: { concurrency: async () => ({ peak: 0 }) },
+        machines: {},
+      },
+      capabilities: {},
     },
-    live: {
-      sessions: { agentConcurrencyHistory: async () => ({ peak: 0 }) },
-      machines: {},
-    },
+    repos: {},
+    machineQueries: () => ({ ask }),
     capability: {
       role: 'member',
       scope: { kind: 'owned', userId: owner },

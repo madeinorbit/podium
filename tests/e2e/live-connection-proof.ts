@@ -135,23 +135,46 @@ export async function liveConnectionProof() {
               return Response.json({ wireVersion: wire, wireSchemaDigest: wireSchemaDigest() })
             if (url.pathname.startsWith('/sync/')) {
               const seq = Number(url.searchParams.get('from') ?? sequence)
+              const delta = url.pathname === '/sync/delta'
               return new Response(
                 [
                   {
                     type: 'syncMeta',
                     kindTokens: {},
                     formatVersion: 1,
-                    mode: 'delta',
+                    mode: delta ? 'delta' : 'snapshot',
                     transferId: 'fixture',
                     feedId: 'fixture-feed',
                     epoch: 'fixture-epoch',
-                    fromSeq: seq,
+                    ...(delta ? { fromSeq: seq } : {}),
                     seq,
                     minAvailableSeq: 0,
                     wireVersion: CLIENT_WIRE_VERSION,
                     wireSchemaDigest: wireSchemaDigest(),
                   },
-                  { type: 'syncComplete', transferId: 'fixture', seq, records: 0, rows: 0 },
+                  ...(delta
+                    ? []
+                    : [
+                        {
+                          type: 'feedBootstrap',
+                          feedId: 'fixture-feed',
+                          epoch: 'fixture-epoch',
+                          fromSeq: 0,
+                          seq,
+                          minAvailableSeq: 0,
+                          changes: [],
+                          last: true,
+                          totalRows: 0,
+                          countsByEntity: {},
+                        },
+                      ]),
+                  {
+                    type: 'syncComplete',
+                    transferId: 'fixture',
+                    seq,
+                    records: delta ? 0 : 1,
+                    rows: 0,
+                  },
                 ]
                   .map((row) => JSON.stringify(row) + '\n')
                   .join(''),
@@ -260,26 +283,28 @@ export async function liveConnectionProof() {
           description: { value: '' },
         })
         sequence = 1
-        // Saved data travels on the feed socket only (POD-7768).
-        feedSockets.get('one')!.send(
-          JSON.stringify({
-            type: 'feedDelta',
-            feedId: 'fixture-feed',
-            epoch: 'fixture-epoch',
-            fromSeq: 0,
-            seq: 1,
-            minAvailableSeq: 0,
-            changes: [
-              {
-                seq: 1,
-                entity: 'issueProjection',
-                entityId: 'fixture-issue',
-                op: 'upsert',
-                value: row,
-              },
-            ],
-          }),
-        )
+        // Saved data travels on the feed socket only (POD-7768). A shared web
+        // profile has one leader socket; mobile web relays each tab's frames.
+        for (const socket of feedSockets.values())
+          socket.send(
+            JSON.stringify({
+              type: 'feedDelta',
+              feedId: 'fixture-feed',
+              epoch: 'fixture-epoch',
+              fromSeq: 0,
+              seq: 1,
+              minAvailableSeq: 0,
+              changes: [
+                {
+                  seq: 1,
+                  entity: 'issueProjection',
+                  entityId: 'fixture-issue',
+                  op: 'upsert',
+                  value: row,
+                },
+              ],
+            }),
+          )
         for (const page of [first, second])
           await page
             .waitForFunction(
@@ -319,6 +344,16 @@ export async function liveConnectionProof() {
             undefined,
             { timeout: 20_000 },
           )
+        const sharedFeed = app === 'web' ? 0 : 2
+        const feedReconnected = () =>
+          feedSockets.size === (app === 'web' ? 1 : 2) &&
+          feedDials.get('one') === 2 &&
+          (feedDials.get('two') ?? 0) === sharedFeed
+        // The `/client` socket recovering is what the page observes; its `/feed`
+        // companion reconnects independently and can land a little later.
+        const feedDeadline = Date.now() + 20_000
+        while (!feedReconnected() && Date.now() < feedDeadline)
+          await new Promise((resolve) => setTimeout(resolve, 25))
         const after = await Promise.all([snapshot(first), snapshot(second)])
         const reconnects = after.map(
           (state, index) => state.versionReads - before[index]!.versionReads,
@@ -326,12 +361,11 @@ export async function liveConnectionProof() {
         if (
           dials.get('one') !== 2 ||
           dials.get('two') !== 2 ||
-          feedDials.get('one') !== 2 ||
-          feedDials.get('two') !== 2 ||
+          !feedReconnected() ||
           reconnects.some((n) => n !== 1)
         )
           throw new Error(
-            `unexpected reconnect count: ${JSON.stringify({ dials: [...dials], feedDials: [...feedDials], reconnects })}`,
+            `unexpected reconnect count for ${app}: ${JSON.stringify({ dials: [...dials], feedDials: [...feedDials], feedSockets: [...feedSockets.keys()], reconnects })}`,
           )
         if (errors.length) throw new Error(errors.join('\n'))
         step('both tabs reconnected exactly once')

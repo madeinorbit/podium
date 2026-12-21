@@ -88,6 +88,8 @@ describe('e2e: two-daemon pairing + routing', () => {
     saveSupervisorState(tmp2, supervisorState)
     let daemon2: Awaited<ReturnType<typeof startDaemon>> | undefined
     const supervisor = createMachineSupervisorConnection({
+      // Every live dial resolves its address through /live/where (POD-9105).
+      liveDirectory: true,
       serverUrl,
       stateDir: tmp2,
       state: supervisorState,

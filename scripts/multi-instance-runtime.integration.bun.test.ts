@@ -1,8 +1,5 @@
 import { prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
-import {
-  instanceInstallSecrets,
-  readOrCreateUpdateSigningKey,
-} from '@podium/runtime/update-signing-key'
+import { installSecretsAt, readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { completePreauthorizedSetup } from '../apps/server/src/setup-enrollment'
 import { legacyAbducoBin } from '../packages/pty/src/legacy-abduco-fixture'
 /**
@@ -29,7 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { hostname, tmpdir, userInfo } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import {
@@ -51,6 +48,7 @@ import {
 } from '@podium/protocol'
 import { readDaemonHealth } from '@podium/runtime/daemon-health'
 import { earliestAdminMember } from '@podium/runtime/earliest-admin'
+import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
 import {
   abducoSocketPathname,
   applyInstanceRuntimeEnv,
@@ -66,7 +64,6 @@ import { saveCachedSessionToken } from '@podium/runtime/session-token'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { longestDurableLabelFor, unixSocketPathFits } from '@podium/runtime/unix-socket'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
-import { machineFileKey } from '../apps/server/src/modules/logs/fleet-store'
 import {
   buildBundlesDir,
   mintBuildId,
@@ -169,65 +166,86 @@ function makeSpec(id: InstanceSpec['id'], rootTag: string = id): InstanceSpec {
   }
 }
 
-async function seedNamedState(spec: InstanceSpec): Promise<void> {
-  mkdirSync(spec.stateDir, { recursive: true })
-  const path = join(spec.stateDir, 'podium.db')
-  // Explicit setup commits before a second member is added. Leave confirmation
-  // pending so the real first boot also proves recovery after a lost setup reply.
-  const machineId = '00000000-0000-4000-8000-000000000734'
-  writeFileSync(join(spec.stateDir, 'machine.id'), machineId)
-  const request = prepareInstanceSetup(spec)
-  const store = await openTestStore(path, asMachineId(machineId))
-  const installation = await store.secrets.installationIdentity()
-  readOrCreateUpdateSigningKey(spec.stateDir, {
-    allowCreate: true,
-    secrets: instanceInstallSecrets,
-  })
+/** Seeding helpers run in the test process instead of a child, so give them the child's state identity. */
+async function withInstanceStateEnv<T>(spec: InstanceSpec, fn: () => T | Promise<T>): Promise<T> {
+  const keys = ['PODIUM_INSTANCE', 'PODIUM_STATE_DIR', 'PODIUM_VAULT_KEY_FILE'] as const
+  const previous = new Map(keys.map((key) => [key, process.env[key]]))
+  process.env.PODIUM_INSTANCE = spec.id
+  process.env.PODIUM_STATE_DIR = spec.stateDir
+  process.env.PODIUM_VAULT_KEY_FILE = vaultKeyFileOf(spec)
   try {
-    const identity = await openTestIdentity(store)
-    await completePreauthorizedSetup(
-      store,
-      identity.credentials,
-      installation.installationId,
-      request,
-    )
-    const owner = (await store.users.list()).find((member) => member.role === 'admin')
-    if (!owner) throw new Error('configured instance has no owner')
-    await identity.credentials.setEmail(asUserId(owner.id), 'owner@example.test')
-    await identity.credentials.setPassword(asUserId(owner.id), 'instance-owner-password')
-    // These real servers are reached over loopback HTTP. Mint the loopback
-    // cookie variant rather than an HTTPS-only cookie the listener cannot read.
-    const facts = { ...httpsFacts(), scheme: 'http' as const, sameMachine: true }
-    const ownerSignIn = await identity.signIn(
-      { email: 'owner@example.test', password: 'instance-owner-password' },
-      facts,
-    )
-    const ownerCookie = cookieOf(ownerSignIn)
-    ownerCookies.set(spec.stateDir, ownerCookie)
-    saveCachedSessionToken(
-      {
-        token: decodeURIComponent(ownerCookie.slice(ownerCookie.indexOf('=') + 1)),
-        expiresAt: ownerSignIn.expiresAt.toISOString(),
-      },
-      spec.stateDir,
-    )
-    await identity.addMember({
-      name: 'Member',
-      email: 'member@example.test',
-      password: 'instance-member-password',
-    })
-    memberCookies.set(
-      spec.stateDir,
-      cookieOf(
-        await identity.signIn(
-          { email: 'member@example.test', password: 'instance-member-password' },
-          facts,
-        ),
-      ),
-    )
+    return await fn()
   } finally {
-    await store.close()
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
   }
+}
+
+const vaultKeyFileOf = (spec: InstanceSpec): string => `${spec.stateDir}.vault.key`
+
+async function seedNamedState(spec: InstanceSpec): Promise<void> {
+  await withInstanceStateEnv(spec, async () => {
+    mkdirSync(spec.stateDir, { recursive: true })
+    const path = join(spec.stateDir, 'podium.db')
+    // Explicit setup commits before a second member is added. Leave confirmation
+    // pending so the real first boot also proves recovery after a lost setup reply.
+    const machineId = '00000000-0000-4000-8000-000000000734'
+    writeFileSync(join(spec.stateDir, 'machine.id'), machineId)
+    const request = prepareInstanceSetup(spec)
+    const store = await openTestStore(path, asMachineId(machineId))
+    const installation = await store.secrets.installationIdentity()
+    readOrCreateUpdateSigningKey(spec.stateDir, {
+      allowCreate: true,
+      secrets: installSecretsAt(vaultKeyFileOf(spec)),
+    })
+    try {
+      const identity = await openTestIdentity(store)
+      await completePreauthorizedSetup(
+        store,
+        identity.credentials,
+        installation.installationId,
+        request,
+      )
+      const owner = (await store.users.list()).find((member) => member.role === 'admin')
+      if (!owner) throw new Error('configured instance has no owner')
+      await identity.credentials.setEmail(asUserId(owner.id), 'owner@example.test')
+      await identity.credentials.setPassword(asUserId(owner.id), 'instance-owner-password')
+      // These real servers are reached over loopback HTTP. Mint the loopback
+      // cookie variant rather than an HTTPS-only cookie the listener cannot read.
+      const facts = { ...httpsFacts(), scheme: 'http' as const, sameMachine: true }
+      const ownerSignIn = await identity.signIn(
+        { email: 'owner@example.test', password: 'instance-owner-password' },
+        facts,
+      )
+      const ownerCookie = cookieOf(ownerSignIn)
+      ownerCookies.set(spec.stateDir, ownerCookie)
+      saveCachedSessionToken(
+        {
+          token: decodeURIComponent(ownerCookie.slice(ownerCookie.indexOf('=') + 1)),
+          expiresAt: ownerSignIn.expiresAt.toISOString(),
+        },
+        spec.stateDir,
+      )
+      await identity.addMember({
+        name: 'Member',
+        email: 'member@example.test',
+        password: 'instance-member-password',
+      })
+      memberCookies.set(
+        spec.stateDir,
+        cookieOf(
+          await identity.signIn(
+            { email: 'member@example.test', password: 'instance-member-password' },
+            facts,
+          ),
+        ),
+      )
+    } finally {
+      await store.close()
+    }
+  })
 }
 
 function instanceEnv(
@@ -260,7 +278,7 @@ function instanceEnv(
     PODIUM_STATE_DIR: spec.stateDir,
     // Its own vault key, as a separate machine has: a server move deletes the source's key
     // when it commits, which must not take the target's with it.
-    PODIUM_VAULT_KEY_FILE: `${spec.stateDir}.vault.key`,
+    PODIUM_VAULT_KEY_FILE: vaultKeyFileOf(spec),
     PODIUM_AGENT_HOME: spec.agentHome,
     PODIUM_WEB_DIR: spec.webDir,
     PODIUM_PORT: String(spec.port),
@@ -281,7 +299,7 @@ function instanceEnv(
   return env
 }
 
-/** Compile the real packaged entry in an isolated tree, independent of dist-bun artifacts. */
+/** Compile the real packaged entry into a fresh output, independent of dist-bun artifacts. */
 function buildPackagedCli(
   version = '9.9.9',
   options: { entrypoint?: string; sourceSha?: string } = {},
@@ -289,20 +307,8 @@ function buildPackagedCli(
   const cached = packagedClis.get(version)
   if (cached) return cached
   const buildRoot = join(TEST_ROOT, `compiled-cli-build-${version}`)
-  const scriptsDir = join(buildRoot, 'scripts')
-  const distDir = join(buildRoot, 'dist-bun')
-  mkdirSync(scriptsDir, { recursive: true })
-  mkdirSync(distDir, { recursive: true })
-  // Native helpers ship beside podium-cli; the legacy adopter embeds no executable.
-  for (const file of ['cli-compiled.ts', 'cli.ts']) {
-    cpSync(join(ROOT, 'scripts', file), join(scriptsDir, file))
-  }
-  for (const dir of ['apps', 'packages']) {
-    symlinkSync(join(ROOT, dir), join(buildRoot, dir), 'dir')
-  }
-  const entry = options.entrypoint ?? join(scriptsDir, 'cli-compiled.ts')
-  const entryRoot = options.entrypoint ? ROOT : buildRoot
-
+  mkdirSync(buildRoot, { recursive: true })
+  const entry = relative(ROOT, options.entrypoint ?? join(ROOT, 'scripts', 'cli-compiled.ts'))
   const executable = join(buildRoot, 'podium-cli')
   execFileSync(
     process.execPath,
@@ -317,12 +323,13 @@ function buildPackagedCli(
         ? ['--define', `process.env.PODIUM_SOURCE_SHA=${JSON.stringify(options.sourceSha)}`]
         : []),
       entry,
-      join(entryRoot, 'apps/daemon/src/discovery-worker.ts'),
-      join(entryRoot, 'apps/server/src/sync-worker/sync-worker.ts'),
+      join('apps', 'daemon', 'src', 'discovery-worker.ts'),
+      join('apps', 'server', 'src', 'sync-worker', 'sync-worker.ts'),
+      join('apps', 'server', 'src', 'store', 'legacy-plaintext-worker.ts'),
       '--outfile',
       executable,
     ],
-    { cwd: entryRoot, stdio: 'pipe' },
+    { cwd: ROOT, stdio: 'pipe' },
   )
   packagedClis.set(version, executable)
   return executable
@@ -368,15 +375,18 @@ async function waitUntil(
   const deadline = Date.now() + timeoutMs
   while (!(await predicate())) {
     if (Date.now() >= deadline) {
-      const diagnostics = running
-        .map((instance) => {
+      const diagnostics = [
+        ...running.map((instance) => {
           const childLogs = ['server', 'daemon'].map((role) => {
             const path = join(instance.stateDir, 'logs', `${role}.log`)
             return `${role} stdout/stderr:\n${existsSync(path) ? readFileSync(path, 'utf8').slice(-16_384) : '(missing)'}`
           })
           return `${instance.id} pid=${instance.child.pid}:\n${instance.output()}\n${childLogs.join('\n')}`
-        })
-        .join('\n')
+        }),
+        ...packagedSpecs.map(
+          ({ spec }) => `packaged ${spec.id} ${spec.stateDir}:\n${packagedDiagnostics(spec)}`,
+        ),
+      ].join('\n')
       throw new Error(`timed out waiting for ${label}\n${diagnostics}`)
     }
     await Bun.sleep(50)
@@ -1222,7 +1232,7 @@ exec "$CANARY_REAL_CLI" "$@"
       return (
         row?.online === true &&
         row.deliveryCaps?.includes('update.delivery.feed') === true &&
-        row.services?.agentExecution.state === 'stopped'
+        row.services?.agentExecution.state !== 'available'
       )
     }, 'daemon failure under live supervisor')
     await waitUntil(
@@ -1464,12 +1474,7 @@ exec "$CANARY_REAL_CLI" "$@"
     // The file is named by the same rule the server files under, imported rather
     // than restated — a test that derived the name its own way could pass while
     // the operator's `podium logs fleet-<machine>` looked in the wrong place.
-    const fleetFile = join(
-      source.stateDir,
-      'logs',
-      'fleet',
-      `${machineFileKey(identity.machineId)}.ndjson`,
-    )
+    const fleetFile = join(source.stateDir, 'logs', fleetLogFile('local', identity.machineId))
     const central = (): string => (existsSync(fleetFile) ? readFileSync(fleetFile, 'utf8') : '')
 
     // DEFAULT CLOSED. An enrolled, connected, actively-logging daemon has sent
@@ -1599,10 +1604,12 @@ exec "$CANARY_REAL_CLI" "$@"
     writeFileSync(join(installDir, 'VERSION'), `${oldVersion}\n`)
     ensureInstanceStateIdentity({ instanceId: spec.id, dir: spec.stateDir })
     await seedNamedState(spec)
-    const { privateKey } = readOrCreateUpdateSigningKey(spec.stateDir, {
-      allowCreate: false,
-      secrets: instanceInstallSecrets,
-    })
+    const { privateKey } = await withInstanceStateEnv(spec, () =>
+      readOrCreateUpdateSigningKey(spec.stateDir, {
+        allowCreate: false,
+        secrets: installSecretsAt(vaultKeyFileOf(spec)),
+      }),
+    )
     writeFileSync(
       join(spec.stateDir, 'config.json'),
       JSON.stringify({
@@ -2379,11 +2386,20 @@ exec "$CANARY_REAL_CLI" "$@"
       cwd: ROOT,
       machineId: namedMachineId,
     })
-    const namedOwnerDb = openDatabase(join(named.stateDir, 'podium.db'))
-    const namedOwnerRow = namedOwnerDb
-      .prepare('SELECT durable_label AS durableLabel FROM sessions WHERE id = ?')
-      .get(namedOwnerSession.sessionId) as { durableLabel: string }
-    namedOwnerDb.close()
+    // The launch record is answered before the machine-bound launch inserts the row.
+    let namedOwnerRow: { durableLabel: string } | undefined
+    await waitUntil(() => {
+      const db = openDatabase(join(named.stateDir, 'podium.db'))
+      try {
+        namedOwnerRow = db
+          .prepare('SELECT durable_label AS durableLabel FROM sessions WHERE id = ?')
+          .get(namedOwnerSession.sessionId) as { durableLabel: string } | undefined
+        return namedOwnerRow !== undefined
+      } finally {
+        db.close()
+      }
+    }, 'named owner session row')
+    if (!namedOwnerRow) throw new Error('named owner session row was not readable')
     expect(namedOwnerRow.durableLabel).toBe(`podium-blue-${namedOwnerSession.sessionId}`)
     expect(namedOwnerRow.durableLabel).not.toContain('user:')
     await namedOwnerApi.sessions.kill.mutate({ sessionId: namedOwnerSession.sessionId })

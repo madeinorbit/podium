@@ -2440,5 +2440,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
      *  open classification) reach harness-specific behavior. */
     adapterFor: (sessionId: SessionId): HarnessAdapter | undefined =>
       observations.get(sessionId)?.adapter,
+    /** The durable observation position, so a fresh daemon's terminal stream resumes it. */
+    observationCheckpoint: (sessionId: SessionId): SessionObservationCheckpointV1 | undefined =>
+      checkpoints.read(sessionId)?.checkpoint ?? undefined,
   }
 }

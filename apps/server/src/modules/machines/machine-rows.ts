@@ -62,14 +62,13 @@ export class MachineRows extends MachineReads {
   protected override async presenceNow(): Promise<MachinePresence> {
     const linked = await this.connectedIds()
     const linkedSet = new Set(linked)
-    // The supervisor plane the link holder saw, saved on the row, while some process holds the
-    // machine's link.
-    const supervisor = (machine: MachineRecord) =>
-      linkedSet.has(machine.id) && machine.availability?.supervisor === true
+    // The supervisor plane the link holder saw, saved on the row. A supervisor-only machine
+    // (mode server) has no daemon link row, and is still online through its supervisor.
+    const supervisor = (machine: MachineRecord) => machine.availability?.supervisor === true
     return {
       daemon: (machineId) => linkedSet.has(machineId),
       linkedIds: () => [...linked],
-      online: (machineId) => linkedSet.has(machineId),
+      online: (machine) => linkedSet.has(machine.id) || supervisor(machine),
       supervisor,
       availability: (machine) => ({
         epoch: machine.availability?.epoch ?? '',

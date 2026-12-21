@@ -17,6 +17,7 @@ import { type ControlMessage, parseControlMessage } from '@podium/protocol/daemo
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import { SessionRegistry } from '../../server/src/live/relay'
+import { bindFixtureMemberships } from '../../server/src/test-support/fixture-memberships'
 import { assignHostMachine } from '../../server/src/test-support/host-daemon'
 import { buildReport } from './build-report'
 import { createDaemonConnection, type DaemonConnection } from './connection-state'
@@ -89,6 +90,7 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
    */
   it('replays after reconnect until acknowledged, and the durable row stays queued', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    bindFixtureMemberships(registry.sessionStore.users)
     const machineId: MachineId = registry.sessionStore.hostMachine!.id
     // The host machine must be enrolled for agent execution, or no session can
     // be placed on it ("no assigned and available daemon").

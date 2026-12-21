@@ -45,6 +45,8 @@ describe('the outbox commands on sync.submit', () => {
           ...SESSION_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
           // An issue's agent mail (POD-6525).
           ...MAIL_ISSUE_COMMANDS.map((proc) => `issues.${proc}`),
+          // The retired per-user cursor write (LEGACY remove-after 2027-03).
+          'records.userReadPosition.edit',
         ]),
       ].sort(),
     )

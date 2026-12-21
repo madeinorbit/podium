@@ -3280,6 +3280,7 @@ describe('Grok accepted rebind transcript bridge', () => {
         message.type === 'transcriptDelta',
     )!
     expect(live.items.map((item) => [item.role, item.text])).toEqual([
+      ['thinking', 'hidden'],
       ['user', 'user token'],
       ['assistant', 'assistant token'],
     ])
@@ -3393,6 +3394,7 @@ describe('Grok accepted rebind transcript bridge', () => {
     })
     const live = itemDeltas()[0]!
     expect(live.items.map((item) => [item.role, item.text])).toEqual([
+      ['thinking', 'hidden'],
       ['user', 'user token'],
       ['assistant', 'assistant token'],
     ])

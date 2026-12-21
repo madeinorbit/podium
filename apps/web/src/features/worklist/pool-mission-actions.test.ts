@@ -32,12 +32,13 @@ it('selects a spin-off pane through the cached mission with zero legacy mission 
     sessionId: 'headless',
     issueId: 'root',
     cwd: '/synthetic',
-    status: 'live',
+    status: 'exited',
+    archived: true,
     agentKind: 'codex',
     createdAt: stamp,
     lastActiveAt: stamp,
   } satisfies SliceSession
-  const pane = { ...sender, sessionId: 'pane', issueId: 'spin' }
+  const pane = { ...sender, sessionId: 'pane', issueId: 'spin', status: 'live', archived: false }
   const unrelated = { ...root, id: 'unrelated' }
   const unrelatedPane = { ...pane, sessionId: 'unrelated-pane', issueId: unrelated.id }
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
@@ -91,7 +92,7 @@ it('selects a spin-off pane through the cached mission with zero legacy mission 
     expect(missions(pool).stats).toEqual(before)
     expect(missionIndexStats()).toEqual(legacy)
     expect(reads.mock.calls.filter(([entity]) => entity === 'session').map(([, id]) => id)).toEqual(
-      ['pane'],
+      ['headless', 'pane'],
     )
     reads.mockRestore()
   } finally {

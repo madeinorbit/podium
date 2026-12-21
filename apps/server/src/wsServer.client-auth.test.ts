@@ -314,7 +314,9 @@ describe('/client WS auth gate', () => {
     valid = false
     ticks[0]?.()
     await until(() => socket.readyState === WebSocket.CLOSED, 1_000)
-    expect(checks).toBe(2)
+    // A revoked sign-in refreshes access and then rechecks the role, so the
+    // revocation tick asks the provider twice; a failed provider check throws once.
+    expect(checks).toBe(failure === 'revoked' ? 3 : 2)
     // POD-8449: an ended sign-in closes in words the app shows; a failed check only drops it.
     expect(await closed).toEqual(
       failure === 'revoked' ? SIGN_IN_ENDED_CLOSE.signedOut : { code: 1006, reason: '' },

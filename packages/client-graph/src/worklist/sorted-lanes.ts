@@ -27,6 +27,10 @@ export class SortedLanes<K, S> {
   }
   lane(key: K): readonly string[] {
     this.demand?.()
+    return this.borrow(key)
+  }
+  /** Read a filed lane without reporting demand: for a derived value that rides the list. */
+  borrow(key: K): readonly string[] {
     const lane = this.lanes.get(key)
     if (!lane) return EMPTY
     lane.atom.reportObserved()

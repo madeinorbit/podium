@@ -150,7 +150,11 @@ const defaultExec: ModelProbeExec = async (argv, timeoutMs, env, cwd, stdin) => 
     env: env ?? {},
     ...(cwd ? { cwd } : {}),
   })
-  if (stdin !== undefined) result.child.stdin?.end(stdin)
+  if (stdin !== undefined) {
+    // A probe that exits before reading its stdin closes the pipe; its result still counts.
+    result.child.stdin?.once('error', () => undefined)
+    result.child.stdin?.end(stdin)
+  }
   const { stdout } = await result
   return stdout
 }

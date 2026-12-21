@@ -51,6 +51,7 @@ import type { MobxPool } from './pool'
 import type { SeatRelation } from './session-seats'
 import { holdingCheckFor } from './shared/holding-relations'
 import { createRowOverlay } from './shared/overlay-row'
+import { sameIssueStatus } from './shared/predicates'
 import { SCHEMA } from './shared/schema'
 import { displayRefOf } from './views'
 import { LOADING, type Loaded } from './worklist/rollup'
@@ -731,7 +732,11 @@ export class MissionDeckIssueModel implements FlightDeckRow {
     return this.canonical.ownDisplayRef
   }
   /** What the status glyph reads. */
-  @lazy({ equals: compareShallow }) private get ownStatus(): {
+  @lazy<{
+    stage: IssueNavigationModel['stage']
+    closedReason: IssueNavigationModel['closedReason']
+  }>({ equals: sameIssueStatus })
+  private get ownStatus(): {
     stage: IssueNavigationModel['stage']
     closedReason: IssueNavigationModel['closedReason']
   } {

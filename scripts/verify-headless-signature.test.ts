@@ -74,10 +74,11 @@ describe('the script itself', () => {
   /** Runs the script, returning its exit status and combined output. */
   const run = (args: string[]): { status: number; output: string } => {
     try {
-      const output = execFileSync('bun', ['scripts/verify-headless-signature.ts', ...args], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
+      const output = execFileSync(
+        'bun',
+        ['--conditions=@podium/source', 'scripts/verify-headless-signature.ts', ...args],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      )
       return { status: 0, output }
     } catch (error) {
       const e = error as { status?: number; stdout?: string; stderr?: string }

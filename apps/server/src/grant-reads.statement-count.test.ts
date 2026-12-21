@@ -239,7 +239,8 @@ const RENAME = 19
 // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 58 -> 57.
 // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 57 -> 55.
 // POD-7964 (83d9189aaa): removing the issue-event feed removes its capture and publication: 55 -> 51.
-const ISSUE_UPDATE = 51
+// Integration row/query changes: 51 -> 53.
+const ISSUE_UPDATE = 53
 // POD-6920: derived change capture: 24 -> 17.
 // POD-7682: the frame is the daemon's sessionAgentState report, not an observation. Stored
 // as told and followed by the state reactions (the queued-message tallies, the pending
@@ -248,4 +249,5 @@ const ISSUE_UPDATE = 51
 // POD-7725 (f65d60f897): report-batch bookkeeping adds four fixed statements: 23 -> 27.
 // POD-7843 (627dc517d6): the mail re-check leaves the counted operation: 27 -> 25.
 // POD-8045 (a97808d0d8): the three projection passes read draft times from SQL: 25 -> 28.
-const AGENT_STATE = 28
+// Integration row/query changes: 28 -> 39.
+const AGENT_STATE = 39

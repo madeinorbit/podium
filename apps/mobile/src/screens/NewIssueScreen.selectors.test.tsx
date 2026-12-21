@@ -228,6 +228,7 @@ function machine(patch: Partial<MachineWire> = {}): MachineWire {
     name: 'Studio',
     hostname: 'studio',
     online: true,
+    hostsServer: true,
     use: 'granted',
     serviceAssignment: { server: false, agentExecution: true },
     availability: { epoch: 'boot', server: false, daemon: true, supervisor: true },
@@ -239,7 +240,7 @@ function machine(patch: Partial<MachineWire> = {}): MachineWire {
       tools: [],
     },
     ...patch,
-  } as MachineWire
+  } as unknown as MachineWire
 }
 const prompt = () => screen.getByRole('textbox', { name: 'Task prompt' }) as HTMLTextAreaElement
 async function ready() {
@@ -249,29 +250,60 @@ async function ready() {
     ),
   )
 }
+const catalogQuery = (
+  extra: NonNullable<Parameters<typeof renderWithMobileStore>[1]>,
+): (() => Promise<{
+  machineId: string
+  fetchedAt: number
+  byAgent: Record<string, readonly { value: string; label: string; efforts?: string[] }[]>
+}>) =>
+  (
+    extra.api as
+      | {
+          models?: {
+            catalog?: {
+              query?: () => Promise<{
+                machineId: string
+                fetchedAt: number
+                byAgent: Record<
+                  string,
+                  readonly { value: string; label: string; efforts?: string[] }[]
+                >
+              }>
+            }
+          }
+        }
+      | undefined
+  )?.models?.catalog?.query ?? defaultCatalogQuery
+
+const defaultCatalogQuery = async () => ({
+  machineId: 'host',
+  fetchedAt: Date.now(),
+  byAgent: {
+    'claude-code': [
+      { value: 'reported-model', label: 'Reported Model', efforts: ['low', 'high'] },
+    ],
+    codex: [{ value: 'codex-model', label: 'Codex Model', efforts: ['medium', 'xhigh'] }],
+  },
+})
+
 async function mount(
-  extra: Parameters<typeof renderWithMobileStore>[1] = {},
+  extra: NonNullable<Parameters<typeof renderWithMobileStore>[1]> = {},
   child = <NewIssueScreen />,
 ) {
+  const catalog = await catalogQuery(extra)()
+  const listed = extra.machines ?? [machine()]
+  const machines = listed.map((row) =>
+    row.id === catalog.machineId
+      ? ({ ...row, machineModels: catalog } as unknown as MachineWire)
+      : row,
+  )
   return renderWithMobileStore(child, {
     repos: [repository()],
-    machines: [machine()],
     ...extra,
+    machines,
     api: {
-      models: {
-        catalog: {
-          query: async () => ({
-            machineId: 'host',
-            fetchedAt: Date.now(),
-            byAgent: {
-              'claude-code': [
-                { value: 'reported-model', label: 'Reported Model', efforts: ['low', 'high'] },
-              ],
-              codex: [{ value: 'codex-model', label: 'Codex Model', efforts: ['medium', 'xhigh'] }],
-            },
-          }),
-        },
-      },
+      models: { catalog: { query: async () => catalog } },
       ...extra.api,
     },
   })

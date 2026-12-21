@@ -183,7 +183,8 @@ describe('shared replica reconnect recovery', () => {
       online = true
       dom.dispatchEvent(new Event('online'))
       await loader.flush()
-      expect(loader.status(instance)).toBe('complete')
+      // A failed fetch waits one retry interval before asking again.
+      await vi.waitFor(() => expect(loader.status(instance)).toBe('complete'), { timeout: 3_000 })
       expect(fetch).toHaveBeenCalledTimes(3)
       expect(connections).toEqual([false, true])
 

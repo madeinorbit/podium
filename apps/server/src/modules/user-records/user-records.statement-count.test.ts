@@ -16,6 +16,7 @@ import {
   userPreferencesRowId,
 } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
+import { relayFeed } from '../../test-support/relay-feed'
 import { seedRows } from '../../test-support/seed-rows'
 import {
   expectArmed,
@@ -40,6 +41,9 @@ interface Fixture {
 
 async function fixture(size: number): Promise<Fixture> {
   const o = await makeOracle()
+  // The oracle's client feed keeps a log tail that catches up after commits and
+  // lands in the counted window on some runs; this pin counts the write only.
+  await relayFeed(o.reg).stop()
   const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
   // Finish the fixture daemon's run: its unbound-process poll must not land in a write count.
   await o.reg.gateway.routeDaemonFrame(o.store.hostMachine!.id, {
@@ -83,6 +87,7 @@ async function fixture(size: number): Promise<Fixture> {
  * moved with the host's speed.
  */
 async function delivered<T>(f: Fixture, result: T): Promise<T> {
+  await f.o.store.database.effectsSettled()
   await f.o.reg.changeLedger.authority.settled()
   return result
 }
@@ -127,13 +132,10 @@ const preferencesEdit = write('records.userPreferences.edit', (_f, n) =>
 )
 
 // Each proposal is ahead of the last, so every run moves the cursor and writes.
-// Postgres delivery catches up through a log-tail range read and two additional head checks;
-// SQLite delivers inline with one head read. All three differences are fixed at both sizes.
-const PG_DELIVERY =
-  'Postgres includes its log-tail range read and two extra feed-head checks; SQLite delivers inline.'
-const PIN_STATEMENTS = { sqlite: 12, pg: 15, reason: PG_DELIVERY }
-const TAB_ORDER_STATEMENTS = { sqlite: 11, pg: 14, reason: PG_DELIVERY }
-const PREFERENCE_STATEMENTS = { sqlite: 13, pg: 16, reason: PG_DELIVERY }
+// With the test feed stopped (fixture), delivery has no trailing log-tail pass on either engine.
+const PIN_STATEMENTS = 12
+const TAB_ORDER_STATEMENTS = 11
+const PREFERENCE_STATEMENTS = 13
 
 describe('statement counts of the per-user record writes', () => {
   it('a pin does not grow with the pins the table holds', async () => {

@@ -294,8 +294,8 @@ function parkedQueuePin(): StatementPin<Instance> {
 // POD-7955: covered queue/steward deadlines and job-only policy restore the
 // whole-operation budgets after retaining the retry upsert (POD-7916): 40/41 -> 37/38.
 const PARKED_QUEUE_STATEMENTS = {
-  sqlite: 50,
-  pg: 51,
+  sqlite: 48,
+  pg: 49,
   reason: 'The session upsert re-reads its row on Postgres, where SQLite write hints are disabled.',
 }
 
@@ -346,7 +346,7 @@ function heldQueuePin(): StatementPin<Instance> {
 // The parked queue now saves its durable session.run, including the partition checks,
 // command heads and machine nudge, in this transaction. It is 38 on both engines at
 // both queue sizes; the whole-operation pin includes admission and publication too.
-const HELD_QUEUE_STATEMENTS = 38
+const HELD_QUEUE_STATEMENTS = 37
 
 it('pins statements held by the queueing transaction', async () => {
   await expectConstantStatements(heldQueuePin(), HELD_QUEUE_STATEMENTS)

@@ -12,6 +12,7 @@ import { acquireStateRootLock } from '@podium/runtime/instance-guard'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { startDaemon } from '../daemon'
+import { serveFakeLiveWhere } from '../fixtures/fake-live-where'
 import { daemonDatabaseIdentity, daemonDatabasePath, openDaemonDatabase } from '.'
 
 const cleanups: (() => void | Promise<void>)[] = []
@@ -31,6 +32,7 @@ describe('startDaemon and the daemon database', () => {
   beforeEach(async () => {
     // A server that answers the handshake and nothing else.
     const wss = new WebSocketServer({ port: 0 })
+    serveFakeLiveWhere(wss)
     await new Promise<void>((resolve) => wss.once('listening', () => resolve()))
     wss.on('connection', (ws) => {
       ws.once('message', () => {

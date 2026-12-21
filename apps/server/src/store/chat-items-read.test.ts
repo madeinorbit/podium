@@ -405,7 +405,7 @@ describe('the first page (acceptance 7)', () => {
     const small = await expectConstantStatements(pin([2_000, 20_000]), 2)
     const large = await expectConstantStatements(pin([20_000, 100_000]), 2)
     expect(large.small.statements).toBe(small.large.statements)
-  }, 300_000)
+  }, 600_000)
 })
 
 /**

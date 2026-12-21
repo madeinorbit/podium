@@ -100,6 +100,7 @@ const agentWrite = <In extends z.ZodTypeAny>(input: In, summary: string): Comman
   exposure: RELAY_ONLY,
   conflict: 'single-writer',
   visibility: 'personal',
+  policy: { resource: 'session', scope: 'owner-or-grant', action: 'write' },
   cli: { summary },
 })
 
@@ -109,6 +110,7 @@ const personWrite = <In extends z.ZodTypeAny>(input: In, summary: string): Comma
   exposure: TRPC_ONLY,
   conflict: 'single-writer',
   visibility: 'personal',
+  policy: { resource: 'session', scope: 'owner-or-grant', action: 'write' },
   cli: { summary },
 })
 

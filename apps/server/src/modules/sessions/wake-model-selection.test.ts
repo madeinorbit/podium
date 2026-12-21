@@ -282,7 +282,12 @@ describe('an explicit wake on the one write path (POD-6415)', () => {
     })
     await vi.waitFor(() => expect(spawns(o)).toHaveLength(1))
     expect(spawns(o)[0]).toMatchObject({ sessionId, model: 'gpt-5.6', effort: 'high' })
-    expect(await o.store.sync.listQueuedMessages(sessionId)).toHaveLength(1)
+    // The message is kept, not dead-lettered: held until the session's bind hands it on.
+    const sent = (await o.store.messages.listLedger({ sessionId })).filter((row) =>
+      JSON.stringify(row).includes('hello'),
+    )
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.deliveryStatus).not.toBe('failed')
 
     expect(await submit(o, env)).toMatchObject({ outcome: 'applied', replayed: true })
     await new Promise((resolve) => setTimeout(resolve, 50))

@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import type { DaemonControlPeer } from '../../server/src/gateway/daemon-ports'
 import { SessionRegistry } from '../../server/src/live/relay'
+import { bindFixtureMemberships } from '../../server/src/test-support/fixture-memberships'
 import { assignHostMachine, attachCommandDaemon } from '../../server/src/test-support/host-daemon'
 import { runStarted } from '../../server/src/test-support/session-run'
 import { buildReport } from './build-report'
@@ -75,6 +76,7 @@ class FakeSocket extends EventEmitter {
 describe('coarse runtime events across a daemon disconnect', () => {
   it('retains a disconnected coarse event, replays it after reconnect, and retires it on commit ack', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    bindFixtureMemberships(registry.sessionStore.users)
     await assignHostMachine(registry.sessionStore)
     const machineId: MachineId = registry.sessionStore.hostMachine!.id
     const runtimeOutbox = createRuntimeEventOutbox(testReportStore(temp()))
@@ -423,6 +425,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
 describe('text in progress across a daemon disconnect (POD-9051)', () => {
   it('shows the whole text written so far once the link is back, never one with its middle missing', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    bindFixtureMemberships(registry.sessionStore.users)
     await assignHostMachine(registry.sessionStore)
     const machineId: MachineId = registry.sessionStore.hostMachine!.id
     const sockets = [new FakeSocket(), new FakeSocket()]

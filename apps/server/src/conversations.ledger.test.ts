@@ -121,6 +121,14 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
       cwd: '/owned-conversation',
     })
     await registry.gateway.routeDaemonFrame('m1', {
+      type: 'bind',
+      sessionId,
+      cmd: 'claude',
+      cwd: '/owned-conversation',
+      agentKind: 'claude-code',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await registry.gateway.routeDaemonFrame('m1', {
       type: 'sessionResumeRef',
       sessionId,
       resume: { kind: 'claude-session', value: conversationId },

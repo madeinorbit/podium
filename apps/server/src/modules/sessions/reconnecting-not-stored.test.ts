@@ -25,6 +25,10 @@ const ALLOWED = new Set([
   // A machine's link state as a placement refusal (fd65f289b0): the machine is reconnecting,
   // so work is not routed to it. Read from the link, never a session status.
   'modules/machines/service.ts',
+  'modules/machines/machine-reads.ts',
+  'modules/machines/small-queries.ts',
+  'modules/fleet/dir-browse.ts',
+  'modules/files/machine-queries.ts',
 ])
 
 function sources(dir: string): string[] {

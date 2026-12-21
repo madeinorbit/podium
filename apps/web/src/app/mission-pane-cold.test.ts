@@ -16,7 +16,7 @@ it.each([
   // The scenario engine supplies every row, with no CollectionLoader.
   fullDevice(handle.pool)
   const input = {
-    selectedIssueId: scale === 1 ? 'i1766' : 'i13916',
+    selectedIssueId: ctx.targets.visibleRootId,
     paneA: 's0',
     paneB: null,
     split: false,

@@ -137,6 +137,8 @@ it('hands a live worktree session back and forth between independent daemons', a
     targetState.generation = 1
     saveSupervisorState(targetStateDir, targetState)
     supervisor = createMachineSupervisorConnection({
+      // Every live dial resolves its address through /live/where (POD-9105).
+      liveDirectory: true,
       serverUrl,
       stateDir: targetStateDir,
       state: targetState,

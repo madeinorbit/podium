@@ -164,8 +164,8 @@ describe('declaring a live control kind (POD-8123)', () => {
 })
 
 describe('the frames', () => {
-  it('has twelve reasons', () => {
-    expect(MACHINE_QUERY_REASONS).toHaveLength(12)
+  it('has thirteen reasons', () => {
+    expect(MACHINE_QUERY_REASONS).toHaveLength(13)
   })
 
   it('a query id is a UUID and its time limit at most 130 s', () => {

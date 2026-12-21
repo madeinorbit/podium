@@ -61,6 +61,10 @@ const EXEMPT = new Map<string, string>([
     'apps/server/src/store/identity-upgrade.ts',
     'LEGACY boot import of pre-identity SQLite tables (identity-import-schema); SQLite only, removed with its LEGACY date',
   ],
+  [
+    'apps/server/src/store/workspace-package.ts',
+    "POD-9039: the workspace package reads every table's Postgres and SQLite plan from its schema object; the binding will expose the plans when the package moves off the drizzle table metadata",
+  ],
 ])
 
 function sourcesUnder(dir: string): string[] {

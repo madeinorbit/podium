@@ -171,7 +171,7 @@ async function bootStack(
   extraEnv: Record<string, string> = {},
   options?: { instanceId?: string; config?: Record<string, unknown> },
 ): Promise<Stack> {
-  const root = await mkdtemp(join(tmpdir(), 'podium-parent-stack-'))
+  const root = await mkdtemp(join(tmpdir(), 'pps-'))
   roots.push(root)
   const home = join(root, 'home')
   const instanceId = options?.instanceId ?? (takeover ? 'supervised-takeover' : 'supervised-normal')

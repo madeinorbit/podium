@@ -194,5 +194,9 @@ describe('the old routes answer through the records', () => {
       result: { operationId },
     })
     expect((await o.reg.live.operations.engine.get(operationId))?.kind).toBe('server-move')
+    // The started operation's drive reports progress asynchronously; stop the engine and
+    // let its queued work quiesce before the fixture closes the store.
+    o.reg.live.operations.engine.stop()
+    await o.reg.live.operations.engine.whenSettled(operationId)
   })
 })

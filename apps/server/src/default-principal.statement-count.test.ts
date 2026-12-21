@@ -5,8 +5,8 @@
  * This originally pinned the default principal of a runtime state snapshot.
  * POD-7597 (bd9965a2a4) removed the ambient admin from projections, and
  * POD-7682 (9d4701738f) moved state transitions to daemon reports. Send that
- * report for a non-admin's session: its reactions read the owner's preferences
- * once, and never choose the first admin as a recipient.
+ * report for a non-admin's session: its notification reaction reads the owner's
+ * preferences once, and never chooses the first admin as a recipient.
  */
 import { asUserId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
@@ -107,7 +107,13 @@ const expectReads = (counts: PinnedCounts, table: RegExp, expected: number): voi
 
 const at = '2026-10-17T12:00:20.000Z'
 
-const working = { phase: 'working' as const, since: at, workingMsTotal: 0, nativeSubagentCount: 0 }
+const asking = {
+  phase: 'needs_user' as const,
+  since: at,
+  workingMsTotal: 0,
+  nativeSubagentCount: 0,
+  need: { kind: 'question' as const, summary: 'Which file?' },
+}
 
 const pin: StatementPin<Fixture> = {
   name: 'sessionAgentState for its non-admin owner',
@@ -118,14 +124,14 @@ const pin: StatementPin<Fixture> = {
       f.reg,
       f.reg.sessionStore.hostMachine!.id,
       'sessionAgentState',
-      { sessionId: f.ids[0]!, state: working },
+      { sessionId: f.ids[0]!, state: asking },
     )
     await settle(f.reg)
     return refusal
   },
   check: (refusal, f) => {
     expect(refusal).toBeUndefined()
-    expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(working)
+    expect(f.reg.live.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(asking)
     f.checkOwnerReads()
   },
   teardown: async (f) => {
@@ -146,4 +152,6 @@ describe('the owner per state report: pinned at 5 and 200 sessions', () => {
 // POD-7682 (9d4701738f) rejects runtime state events; pin the accepted report and its reactions instead.
 // POD-7725 (f65d60f897) adds batch bookkeeping; POD-8045 (a97808d0d8) reads draft times in projections.
 // POD-7301 (30dc2fa3d9): the first phase events also schedule housekeeping.steward-poll (+1).
-const AGENT_STATE = 27
+// A needs_user report runs the owner notification and attention reactions, reading the
+// owner's settings once: the integrated report costs 42 statements at both sizes.
+const AGENT_STATE = 42

@@ -44,5 +44,8 @@ export default defineConfig({
     ],
     retry: 1,
     testTimeout: 20_000,
+    // Real servers, daemons and PTYs start in hooks; under the shared host's load a
+    // startup can outlast Vitest's 10s default.
+    hookTimeout: 60_000,
   },
 })

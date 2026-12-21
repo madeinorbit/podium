@@ -21,7 +21,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test'
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
-import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   copyFileSync,
   existsSync,
@@ -35,9 +35,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asMachineId } from '@podium/model'
-import type { UpdateStatusMessage } from '@podium/protocol'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { INSTANCE_UUID_PATTERN, readInstanceStateIdentity } from '@podium/runtime/instance'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { runDrizzleMigrations } from '../apps/server/src/migrations'
@@ -51,7 +49,6 @@ import {
   writeIdentityShape,
 } from '../packages/runtime/src/fixtures/customer-upgrade'
 import { developmentSourceVersion } from '../packages/runtime/src/source-version'
-import { readPendingGrant } from '../packages/runtime/src/update-pending'
 import { mintUpdateSigningKey } from '../packages/runtime/src/update-signing-key'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -333,7 +330,7 @@ describe('customer upgrade skew lane', () => {
     oldServerCli = requireCheckout(OLD_SERVER, 'v0.1.1-edge.4')
   })
 
-  it('already-enrolled v0.1.0 daemon confirms its first grant after supervisor takeover', async () => {
+  it('refuses an enrolled v0.1.0 daemon after upgrading its server without altering the legacy row', async () => {
     // Obtain a genuine v0.1.0 token with the real old server/daemon ceremony.
     const old = await bootServer(oldDaemonCli, OLD_DAEMON, 'enroll-v010')
     const pairing = await old.api.machines.pairingCode.mutate()
@@ -422,25 +419,14 @@ describe('customer upgrade skew lane', () => {
       undefined,
       installDir,
     )
-    const online = await waitFor(
-      async () =>
-        (await server.api.machines.list.query()).find(
-          (m) => m.id === identity.machineId && m.online,
-        ),
-      () => `enrolled v0.1.0 ready after upgrade\n${daemon.log()}`,
+    await waitFor(
+      async () => daemon.log().includes('protocol mismatch') || undefined,
+      () => daemon.log(),
     )
-    expect(online.id).toBe(asMachineId(identity.machineId))
-    // v0.1.0 predates daemonReadiness telemetry, and machine queries (POD-8022).
-    // A folder listing asked of it is refused as too old, which the server can
-    // only say of a link it holds to this exact daemon: an offline machine is
-    // refused `machine-offline` instead.
-    const asked = await server.api.machineQueries.ask.query({
-      machineId: asMachineId(identity.machineId),
-      kind: 'dir.browse',
-      request: { path: daemon.stateDir },
-    })
-    expect(asked).toMatchObject({ ok: false, reason: 'machine-too-old' })
-    expect(daemon.exitCode(), daemon.log()).toBeNull()
+    expect(
+      (await server.api.machines.list.query()).find((m) => m.id === identity.machineId)?.online,
+    ).toBe(false)
+    expect(await server.reachable()).toBe(true)
     const upgraded = openDatabase(join(stateDir, 'podium.db'))
     try {
       expect(
@@ -452,153 +438,6 @@ describe('customer upgrade skew lane', () => {
       upgraded.close()
     }
     expect(existsSync(join(stateDir, 'enrollment.ledger'))).toBe(false)
-
-    // Deliver through the real v0.1.0 verifier, swapper and pending-marker writer.
-    // The payload launches this candidate's real CLI and supervisor from source;
-    // only packaging is synthetic, neither old code nor its wire is relabelled.
-    const targetVersion = developmentSourceVersion(ROOT)
-    const staged = join(TEST_ROOT, 'takeover-bundle')
-    mkdirSync(join(staged, 'headless'), { recursive: true })
-    const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
-    const launcher = `#!/bin/sh
-export PODIUM_APP_VERSION=${shell(targetVersion)}
-if [ "$PODIUM_UNDER_PARENT" = 1 ]; then
-  echo boot >> "$PODIUM_STATE_DIR/candidate-daemon-boots"
-else
-  echo boot >> "$PODIUM_STATE_DIR/candidate-boots"
-fi
-# Source-mode parent commands already include Bun's flags and the entrypoint.
-if [ "$1" = --conditions=@podium/source ]; then exec ${shell(process.execPath)} "$@"; fi
-exec ${shell(process.execPath)} --conditions=@podium/source ${shell(currentCli)} "$@"
-`
-    for (const name of ['podium', 'podium-cli'])
-      writeFileSync(join(staged, 'headless', name), launcher, { mode: 0o755 })
-    writeFileSync(join(staged, 'headless', 'VERSION'), targetVersion + '\n')
-    const archivePath = join(TEST_ROOT, 'takeover.tar.gz')
-    execFileSync('tar', ['-czf', archivePath, '-C', staged, 'headless'])
-    const archive = readFileSync(archivePath)
-    // Candidate startup consolidates its copy into SQLite and retires the JSON.
-    const key = JSON.parse(
-      readFileSync(join(TEST_ROOT, 'srv-enroll-v010', 'update-signing-key.json'), 'utf8'),
-    ) as { privateKey: string }
-    const artifact = Bun.serve({
-      hostname: '127.0.0.1',
-      port: 0,
-      fetch: () => new Response(archive),
-    })
-    try {
-      const outcome = await (
-        await fetch(`http://127.0.0.1:${server.controlPort}`, {
-          method: 'POST',
-          body: JSON.stringify({
-            machineId: identity.machineId,
-            target: {
-              version: targetVersion,
-              critical: false,
-              artifacts: {
-                headless: {
-                  delivery: 'bundle',
-                  platforms: {
-                    'linux-x86_64': {
-                      url: `http://127.0.0.1:${artifact.port}/bundle`,
-                      digest: 'sha256-' + createHash('sha256').update(archive).digest('base64'),
-                      signature: sign(
-                        null,
-                        archive,
-                        createPrivateKey({
-                          key: Buffer.from(key.privateKey, 'base64'),
-                          format: 'der',
-                          type: 'pkcs8',
-                        }),
-                      ).toString('base64'),
-                    },
-                  },
-                },
-              },
-            },
-          }),
-        })
-      ).json()
-      expect(outcome).toMatchObject({ result: 'granted' })
-      await waitFor(
-        async () => daemon.exitCode() !== null || undefined,
-        () => `old daemon applies first grant\n${daemon.log()}`,
-      )
-      expect(daemon.exitCode(), daemon.log()).toBe(0)
-      // This is the marker location produced by the actual old bootstrap, not
-      // one seeded by the test. Default installs use ~/.podium/runtime too.
-      const runtimeDir = join(daemon.stateDir, 'runtime')
-      const pending = readPendingGrant(runtimeDir)
-      expect(pending).toMatchObject({ targetVersion, previousVersion: '0.1.0' })
-      expect(existsSync(join(runtimeDir, 'machine-update.json'))).toBe(false)
-      expect(readInstanceStateIdentity(daemon.stateDir)).toEqual({
-        version: 1,
-        instanceId: 'skew-enrolled',
-      })
-      const restartedAt = Date.now()
-      const candidate = await launchDaemon(
-        currentCli,
-        ROOT,
-        'enrolled',
-        server.port,
-        undefined,
-        identity,
-        undefined,
-        installDir,
-      )
-      const evidence = await waitFor(
-        async () => {
-          const result = (await (await fetch(`http://127.0.0.1:${server.controlPort}`)).json()) as {
-            grants: { grantId: string }[]
-            statuses: { machineId: string; message: UpdateStatusMessage }[]
-            fleet: { id: string; state: string; presenceSource?: string }[]
-          }
-          return result.fleet.some((m) => m.id === identity.machineId && m.state === 'current') &&
-            result.statuses.some(
-              ({ machineId, message }) =>
-                machineId === identity.machineId &&
-                message.grantId === pending!.grantId &&
-                message.state === 'current' &&
-                message.phaseDetail === 'current',
-            )
-            ? result
-            : undefined
-        },
-        () => `FIRST grant confirmation after supervisor takeover\n${candidate.log()}`,
-        45_000,
-      )
-      expect(Date.now() - restartedAt).toBeLessThan(45_000)
-      expect(evidence.fleet.find((m) => m.id === identity.machineId)?.presenceSource).toBe(
-        'supervisor',
-      )
-      expect(evidence.grants.map((g) => g.grantId)).toEqual([pending!.grantId])
-      expect(readPendingGrant(runtimeDir)).toBeNull()
-      expect(existsSync(join(runtimeDir, 'machine-update.json'))).toBe(false)
-      expect(
-        readFileSync(join(daemon.stateDir, 'candidate-boots'), 'utf8').trim().split('\n'),
-      ).toHaveLength(1)
-      expect(
-        readFileSync(join(daemon.stateDir, 'candidate-daemon-boots'), 'utf8').trim().split('\n'),
-      ).toHaveLength(1)
-      expect(candidate.exitCode(), candidate.log()).toBeNull()
-      expect(readInstanceStateIdentity(daemon.stateDir)).toEqual({
-        version: 2,
-        instanceId: 'skew-enrolled',
-        instanceUuid: expect.stringMatching(INSTANCE_UUID_PATTERN),
-      })
-      console.log(
-        JSON.stringify({
-          firstGrantConfirmed: pending!.grantId,
-          confirmationMs: Date.now() - restartedAt,
-          grants: evidence.grants.length,
-          supervisorBoots: 1,
-          daemonBoots: 1,
-        }),
-      )
-    } finally {
-      artifact.stop(true)
-    }
-    expect(await server.reachable()).toBe(true)
   }, 120_000)
 
   it('fresh v0.1.0 pairing refuses actionably and preserves the code for a current daemon', async () => {
@@ -697,11 +536,12 @@ exec ${shell(process.execPath)} --conditions=@podium/source ${shell(currentCli)}
       identity,
     )
 
-    // The current daemon's HELLO now carries a protocol window the old
-    // release cannot acknowledge. Its refusal must preserve the old service
-    // and credential, rather than quarantine or silently enroll another row.
+    // The current daemon asks the server's live directory before dialing; an
+    // old server has none, so the daemon refuses to bare-dial and backs off.
+    // That refusal must preserve the old service and credential, rather than
+    // quarantine or silently enroll another row.
     await waitFor(
-      async () => daemon.log().includes('protocol mismatch') || undefined,
+      async () => daemon.log().includes('the server is older than this daemon') || undefined,
       () => daemon.log(),
     )
     expect(await server.reachable()).toBe(true)
@@ -728,13 +568,6 @@ exec ${shell(process.execPath)} --conditions=@podium/source ${shell(currentCli)}
         ),
       () => restored.log(),
     )
-    // The retained v0.1.0 daemon holds the link again: refused as too old, not offline.
-    const asked = await server.api.machineQueries.ask.query({
-      machineId: asMachineId(restored.machineId),
-      kind: 'dir.browse',
-      request: { path: restored.stateDir },
-    })
-    expect(asked).toMatchObject({ ok: false, reason: 'machine-too-old' })
     expect(await server.reachable()).toBe(true)
   }, 120_000)
 

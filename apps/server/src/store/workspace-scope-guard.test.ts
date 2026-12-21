@@ -98,6 +98,10 @@ const WORKSPACE_MINTERS = new Map<string, string>([
     'apps/server/src/modules/cloud/operation-ended-route.ts',
     'authenticated control-plane report edge: the parsed workspace id is admitted before its store is opened',
   ],
+  [
+    'apps/server/src/modules/server-transfer/target-import.ts',
+    'authenticated server-transfer import: the verified package manifest names the workspace before its database is opened',
+  ],
 ])
 
 /**
@@ -112,6 +116,10 @@ const PENDING = new Map<string, string>([
   [
     'apps/server/src/sync/record-sources.ts',
     'B7 (POD-7021): the record sources name their tables for change capture; they take them from the binding when B7 adds workspace_id to their keys and POD-6958 adds their Postgres forms',
+  ],
+  [
+    'apps/server/src/store/workspace-package.ts',
+    "POD-9039: the workspace package reads every table's Postgres and SQLite plan from its schema object; the binding will expose the plans when the package moves off the drizzle table metadata",
   ],
 ])
 

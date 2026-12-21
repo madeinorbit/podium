@@ -713,6 +713,11 @@ export class UsersRepository {
     this.memberships = memberships
   }
 
+  /** Whether an identity or the standalone registry bound the membership roster. */
+  hasBoundMemberships(): boolean {
+    return this.memberships !== undefined
+  }
+
   private activeMembers() {
     if (!this.memberships) throw new Error('Memberships have not been bound to this workspace')
     return this.memberships.firstTwoActiveMembers()

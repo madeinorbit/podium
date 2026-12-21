@@ -223,7 +223,8 @@ export function linkifyRefs(html: string): string {
  */
 export function sanitizeRenderedMarkdown(unsafeHtml: string): string {
   const rendered = linkifyCodePaths(unsafeHtml)
-  return externalizeLinks(addCodeCopyButtons(linkifyRefs(sanitizeMarkdownHtml(rendered))))
+  const sanitized = externalizeLinks(linkifyRefs(sanitizeMarkdownHtml(rendered)))
+  return addCodeCopyButtons(sanitized)
 }
 
 export function renderMarkdown(text: string): string {

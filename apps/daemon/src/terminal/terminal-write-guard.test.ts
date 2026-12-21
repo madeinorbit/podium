@@ -39,6 +39,10 @@ type Sink =
   | 'screen emulator'
   | 'file handle'
   | 'journal'
+  | 'state store'
+  | 'byte buffer'
+  | 'desktop helper stdin (no pty)'
+  | 'X11 protocol socket'
   | 'headless engine stdin (no pty)'
   | 'codex hook-trust probe stdin (no pty)'
 
@@ -56,7 +60,6 @@ const INVENTORY: Record<string, Sink> = {
     'terminal',
   'control/native-terminal-input.ts: bridge.write(bytes)': 'terminal',
   'control/legacy-terminal-input.ts: bridge.write(bytes)': 'terminal',
-  'control/session.ts: else terminal.write(CTRL_L)': 'terminal',
   'runtime/opencode-attach.ts: for (const data of buffered) started.write(data)': 'terminal',
   'runtime/opencode-attach.ts: terminal.write(data)': 'terminal',
   // The harness terminal driver's only way in: its TerminalTransport, adapted
@@ -64,8 +67,6 @@ const INVENTORY: Record<string, Sink> = {
   "runtime/terminal-transport.ts: terminal.writeBase64(dataBase64, role === 'message' ? MESSAGE_WRITE : undefined),":
     'terminal',
   'terminal-screen-observer.ts: if (ownsScreen) screenReader.write(data)': 'screen emulator',
-  'handoff-package.ts: await handle.write(input.data, 0, input.data.length, input.offset)':
-    'file handle',
   'server-transfer.ts: const result = await handle.write(data, written, data.length - written, offset + written)':
     'file handle',
   'session/engines.ts: journal.write({ ...facts, ...(address !== undefined ? { address } : {}) })':
@@ -75,6 +76,34 @@ const INVENTORY: Record<string, Sink> = {
   'control/access.ts: this.options.markers.write({': 'journal',
   'session/engines.ts: write: (data) => session.connection.write(data),':
     'headless engine stdin (no pty)',
+  // Session records, agent state and command files are durable rows or files.
+  'session/journal.ts: records.write(namespace, entry.sessionId, JSON.stringify(entry))': 'journal',
+  'agent-state/owner.ts: deps.store.write(sessionId, value, replayed)': 'state store',
+  'machine-commands/command-files.ts: const { bytesWritten } = await handle.write(': 'file handle',
+  'machine-commands/runner.ts: return await this.deps.fileWriter.write(commandId, name, source, either(opts?.signal))':
+    'file handle',
+  // Headed input goes through the session's Terminal, under its counter.
+  'host-runtime.ts: terminal.write(bytes)': 'terminal',
+  'control/session.ts: if (msg.hard && terminal && !hardPicture) terminal.write(CTRL_L)':
+    'terminal',
+  "runtime/deliver-command.ts: shell.write(encoder.encode('continue\\r'), body.origin)":
+    'terminal',
+  "runtime/deliver-command.ts: shell.write(encoder.encode('\\r'), body.origin)": 'terminal',
+  'runtime/deliver-command.ts: shell.write(encoder.encode(harnessInterrupt(\'shell\').bytes), body.origin)':
+    'terminal',
+  'runtime/deliver-command.ts: shell.write(encoder.encode(injectionPayload(text, { rawFirstTurn: false }).bytes), body.origin)':
+    'terminal',
+  // The desktop helpers' credential pipes and the X11 protocol socket are not terminals.
+  'desktop/home.ts: child.stdin.write(`${credential}\\n`)': 'desktop helper stdin (no pty)',
+  'desktop/stream-worker.ts: child.stdin.write(`${credential}\\n`)':
+    'desktop helper stdin (no pty)',
+  "desktop/png.ts: head.write(type, 4, 'latin1')": 'byte buffer',
+  "desktop/x11.ts: socket.once('connect', () => socket.write(setupRequest(options.auth)))":
+    'X11 protocol socket',
+  'desktop/x11.ts: this.write(opcode, data, body, false, undefined)': 'X11 protocol socket',
+  'desktop/x11.ts: this.write(opcode, data, body, true, { resolve, reject })':
+    'X11 protocol socket',
+  'desktop/x11.ts: this.socket.write(encodeRequest(opcode, data, body))': 'X11 protocol socket',
 }
 
 function* walk(dir: string): Generator<string> {

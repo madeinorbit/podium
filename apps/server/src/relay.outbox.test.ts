@@ -922,12 +922,12 @@ describe('framework idempotency (modules.mutations)', () => {
   })
 
   /**
-   * RE-PINNED ON THE CONTRACT (358ad0ffb POD-4427, POD-4279). A replay must
-   * never put a second copy in front of the agent. For an agent that means ONE
-   * durable row handed on as ONE write; a plain shell (POD-4278) still types,
-   * so there it means exactly one paste and one CR.
+   * RE-PINNED ON THE CONTRACT (POD-4279, POD-8383). Every send is a durable
+   * queue row handed on as ONE `session.deliver` command; the daemon's
+   * delivery queue does the typing for agents and shells alike. A replay must
+   * never hand on a second copy.
    */
-  it('a replayed sendText writes exactly once (one durable send to an agent; one paste + CR into a shell)', async () => {
+  it('a replayed sendText writes exactly once to an agent and to a shell', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     try {
       const daemon: ControlMessage[] = []
@@ -970,10 +970,13 @@ describe('framework idempotency (modules.mutations)', () => {
         'only-once',
       ])
 
-      expect(await send('send-2', shell)).toEqual({ ok: true })
-      expect(await send('send-2', shell)).toEqual({ ok: true })
-      // One paste + one CR — nothing else went to the PTY.
-      expect(decodedInputs(daemon)).toEqual(['\x1b[200~only-once\x1b[201~', '\r'])
+      expect(await send('send-2', shell)).toEqual({ ok: true, queued: true })
+      expect(await send('send-2', shell)).toEqual({ ok: true, queued: true })
+      await vi.waitFor(() => expect(durableSends(daemon, shell)).toHaveLength(1))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect((await sendsWithText(reg, daemon, shell)).map((s) => s.text)).toEqual(['only-once'])
+      // The server hands the row to the daemon's queue; it types nothing itself.
+      expect(decodedInputs(daemon)).toEqual([])
     } finally {
       await reg.dispose()
     }

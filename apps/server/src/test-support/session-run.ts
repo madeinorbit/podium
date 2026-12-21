@@ -288,8 +288,16 @@ async function step(registry?: SessionRegistry): Promise<void> {
   await pause(2)
 }
 
-/** The run commands a fixture daemon has started a process for, or ended. */
-const reachedStart = new Set<string>()
+/** The run commands a fixture daemon has started a process for, or ended, per registry. */
+const reachedStarts = new WeakMap<SessionRegistry, Set<string>>()
+const reachedStartFor = (registry: SessionRegistry): Set<string> => {
+  let reached = reachedStarts.get(registry)
+  if (reached === undefined) {
+    reached = new Set<string>()
+    reachedStarts.set(registry, reached)
+  }
+  return reached
+}
 /** How far a fixture daemon got with a run command, for a wait's failure message. */
 const progress = new Map<string, string>()
 
@@ -475,7 +483,7 @@ export async function runStarted(
       `session:${sessionId}`,
       'session.run',
     )
-    if (open && reachedStart.has(open.id)) return
+    if (open && reachedStartFor(registry).has(open.id)) return
     if (!open) {
       // A run the server ended before any daemon started it (a refused hand-over) is a wait
       // that can never be met: say so rather than let the test read an empty frame list.
@@ -516,7 +524,7 @@ export async function machineRunsStarted(
       machineId as MachineId,
       'session.run',
     )
-    const waiting = open.filter((command) => !reachedStart.has(command.id))
+    const waiting = open.filter((command) => !reachedStartFor(registry).has(command.id))
     if (waiting.length === 0) return
     if (realNow() > deadline) {
       throw new Error(`runs did not reach their start: ${waiting.map((c) => c.id).join(', ')}`)
@@ -650,7 +658,7 @@ export function runningSessionRuns(
     result: SessionRunCommandResult,
     reason?: string,
   ): Promise<void> => {
-    reachedStart.add(command.id)
+    reachedStartFor(registry).add(command.id)
     await reportToServer(registry, machineId, 'machineCommandResult', {
       epoch: command.epoch,
       id: command.id,
@@ -748,7 +756,7 @@ export function runningSessionRuns(
     }
     watched.set(body.sessionId, watcher)
     transport(processStart(body, cwd, material) as ControlMessage)
-    reachedStart.add(command.id)
+    reachedStartFor(registry).add(command.id)
     const deadline = realNow() + 60_000
     while (!ended) {
       await pause(20)

@@ -135,7 +135,21 @@ function start(test: ReturnType<typeof fixture>, script = test.driver) {
   const exited = new Promise<{ code: number | null; signal: string | null; stderr: string }>(
     (resolve, reject) => {
       runner.once('error', reject)
-      runner.once('close', (code, signal) => resolve({ code, signal, stderr }))
+      let settled = false
+      let afterExit: ReturnType<typeof setTimeout> | undefined
+      const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(afterExit)
+        resolve({ code, signal, stderr })
+      }
+      // A background child that briefly outlives the runner (a reaped renewer's sleep) can
+      // hold the inherited stderr pipe open after the runner has exited. The runner's exit is
+      // the fact under test; give stderr a moment to drain, then stop waiting for close.
+      runner.once('exit', (code, signal) => {
+        afterExit = setTimeout(() => finish(code, signal), 250)
+      })
+      runner.once('close', finish)
     },
   )
   return { runner, exited }

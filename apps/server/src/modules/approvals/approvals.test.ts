@@ -23,10 +23,13 @@ import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EffectsRunner } from '../../live/effects-runner'
 import { afterCommit } from '../../store/executor/executor'
+import { relayFeed } from '../../test-support/relay-feed'
 import {
   countStatements,
+  muteWakeUpPublishing,
   quietBackgroundWork,
   settledCommand,
+  settlePostCommitWork,
 } from '../../test-support/statement-count'
 import { outsideWriteProvenance } from '../../write-provenance'
 import { localRefreshOf } from '../local-refresh'
@@ -266,31 +269,50 @@ describe('the person decides with records.effect.edit', () => {
 
   it('saving denial mail uses no more statements than sending it after commit', async () => {
     const measure = async (defer: boolean) => {
-      const o = await makeOracle()
-      const { id } = await askFor(o, { kind: 'update' })
-      // Local refresh runs after the cause commits; count the command and its
-      // mail write, without unrelated refresh reads racing the probe.
-      await quietBackgroundWork(o.reg)
-      const notify = approvalDeps(o).notifyIssue.bind(approvalDeps(o))
-      if (defer)
-        vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (issue, body) => {
-          afterCommit(
-            () => outsideWriteProvenance(() => notify(issue, body)),
-            'test-old-denial-mail',
-          )
+      const o = await makeOracle({ runSessionRuns: false, machineCommandMark: false })
+      const unmute = muteWakeUpPublishing(o.store)
+      try {
+        // Background work belongs to the setup fixtures, not the denial's mail cost.
+        o.reg.live.loginPropagation.schedule = async () => ({
+          status: 'skipped',
+          reason: 'statement pin',
         })
-      const tally = await countStatements(o.store, () =>
-        settledCommand(async () => {
-          expect(await decide(o, id, 'deny')).toMatchObject({ outcome: 'applied' })
-        }),
-      )
-      const issueId = inputOf(await record(o, id)).issueId!
-      expect(
-        (await o.store.messages.listMessagesFor({ kind: 'issue', id: issueId })).filter(
-          (row) => row.fromName === 'approval-broker',
-        ),
-      ).toHaveLength(1)
-      return tally
+        o.reg.gitRefWatch.landingBasesChanged = async () => {}
+        const { id } = await askFor(o, { kind: 'update' })
+        // Local refresh, the feed tail and nudge handovers run after the cause commits;
+        // count the command and its mail write, without unrelated reads racing the probe.
+        await quietBackgroundWork(o.reg)
+        await relayFeed(o.reg).stop()
+        await o.reg.machineCommands.close()
+        await o.reg.machineNudges.close()
+        await settlePostCommitWork(o.store)
+        await o.reg.changeLedger.authority.settled()
+        const notify = approvalDeps(o).notifyIssue.bind(approvalDeps(o))
+        if (defer)
+          vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (issue, body) => {
+            afterCommit(
+              () => outsideWriteProvenance(() => notify(issue, body)),
+              'test-old-denial-mail',
+            )
+          })
+        const tally = await countStatements(o.store, async () => {
+          await settledCommand(async () => {
+            expect(await decide(o, id, 'deny')).toMatchObject({ outcome: 'applied' })
+          })
+          // Include the commit's own publication deterministically in both arms.
+          await settlePostCommitWork(o.store)
+          await o.reg.changeLedger.authority.settled()
+        })
+        const issueId = inputOf(await record(o, id)).issueId!
+        expect(
+          (await o.store.messages.listMessagesFor({ kind: 'issue', id: issueId })).filter(
+            (row) => row.fromName === 'approval-broker',
+          ),
+        ).toHaveLength(1)
+        return tally
+      } finally {
+        unmute()
+      }
     }
     const saved = await measure(false)
     const deferred = await measure(true)

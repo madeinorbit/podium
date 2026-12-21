@@ -9,6 +9,7 @@ import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ServerHandle } from './server'
 import { startServer } from './test-support/enrolled-server'
+import { liveDial } from './test-support/live-dial'
 
 const LARGE_JSON = JSON.stringify({
   rows: Array.from({ length: 2_000 }, (_, i) => ({ id: i, value: 'transport-proof-value' })),
@@ -374,7 +375,8 @@ describe('transport compression on real Bun wires', () => {
   })
 
   it('negotiates and selects compression per frame on the authenticated daemon wire', async () => {
-    const daemon = await openRawWebSocket(server.port, '/daemon')
+    const dial = new URL(liveDial(`ws://127.0.0.1:${server.port}/daemon`))
+    const daemon = await openRawWebSocket(server.port, `${dial.pathname}${dial.search}`)
     expect(daemon.responseHeaders.get('sec-websocket-extensions')).toContain('permessage-deflate')
     const machineId = server.registry.live.machines.hostMachine!.id
     daemon.socket.write(

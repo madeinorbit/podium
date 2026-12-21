@@ -17,6 +17,7 @@ import {
   testStoreEngine,
 } from '../test-support/pg-test-database'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { VAULT_REWRAP } from '../modules/credentials/vault-rewrap'
 import { StoreUnhealthyError } from './executor/errors'
 import { applyAfterCommit } from './executor/executor'
 import type { StatementObservation } from './executor/statement-probe'
@@ -373,12 +374,13 @@ describe.runIf(testStoreEngine() === 'pg')(
       const { database, statements } = await openProbed(undefined)
       expect(statements.filter(provisions)).toEqual([])
       expect(statements.filter(readsSettings)).toEqual([])
-      // Opening the install vault schedules sealing of the template's plain
-      // install secrets (POD-8454). This is one install job, not a workspace load.
+      // Opening the install vault checks its outside key needs rewrapping
+      // (POD-8743). This is one install job, not a workspace load. A template
+      // with plaintext install secrets would also schedule `secrets.seal`.
       expect(statements.filter(schedulesJob)).toHaveLength(1)
-      expect(await database.jobs.get('', 'secrets.seal', '')).toMatchObject({
+      expect(await database.jobs.get('', VAULT_REWRAP.kind, '')).toMatchObject({
         workspaceId: '',
-        kind: 'secrets.seal',
+        kind: VAULT_REWRAP.kind,
       })
       expect(database.searchIndexEnabled).toBe(false)
       expect(database.workspaceDiagnostics.stores).toBe(0)

@@ -182,8 +182,10 @@ function paths(cwd: string): string[] {
       ...machinePathAncestors(machinePathKey(cwd)).map((path) => `within:${path}`),
     ]
   const out = new Set([`exact:${cwd}`, `within:${cwd}`])
-  for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1))
-    out.add(`within:${cwd.slice(0, at)}`)
+  for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1)) {
+    if (at > 0) out.add(`within:${cwd.slice(0, at)}`)
+    out.add(`within:${cwd.slice(0, at + 1)}`)
+  }
   return [...out]
 }
 function same(a: SessionQuestionFacts | undefined, b: SessionQuestionFacts | undefined): boolean {

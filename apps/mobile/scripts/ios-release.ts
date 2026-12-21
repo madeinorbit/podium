@@ -13,9 +13,10 @@
  * Credentials: APPLE_API_KEY (key ID), APPLE_API_ISSUER, and APPLE_API_KEY_PATH (the .p8 file).
  */
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const appJsonPath = join(import.meta.dir, '..', 'app.json')
+const appJsonPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'app.json')
 const api = 'https://api.appstoreconnect.apple.com'
 /** The App Store provisioning profile CI signs with. It must contain the Apple Distribution certificate in APPLE_CERTIFICATE. */
 export const PROFILE_NAME = 'Podium App Store'

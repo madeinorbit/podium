@@ -1,4 +1,5 @@
 import { MobxPool } from '@podium/client-graph'
+import { asMachineId } from '@podium/model'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useFileDocument } from './features/files/useFileDocument'
@@ -12,9 +13,17 @@ const f = vi.hoisted(() => ({
   files: vi.fn(),
   pool: null as MobxPool | null,
 }))
+const machineId = asMachineId('machine-a')
 const trpc = {
   conversations: { search: { query: f.search } },
-  files: { search: { query: f.files } },
+  machineQueries: {
+    ask: {
+      query: async (input: { kind: string; request: unknown }) => ({
+        ok: true,
+        answer: await f.files(input.request),
+      }),
+    },
+  },
 }
 vi.mock('@podium/client-core/react', async () => {
   const { fixtureRuntimeHooks } = await import('@podium/client-core/test-support/command-hooks')
@@ -81,11 +90,11 @@ it('debounces file mentions, keeps the bounded query and drops a response after 
   f.files.mockReturnValue(late.promise)
   const hook = renderHook(
     ({ enabled, query }) =>
-      useFileMentions({ query, root: '/repo', enabled, limit: 6, debounceMs: 0 }),
+      useFileMentions({ query, root: '/repo', machineId, enabled, limit: 6, debounceMs: 0 }),
     { initialProps: { enabled: true, query: 'src' } },
   )
   await waitFor(() => expect(f.files).toHaveBeenCalledOnce())
-  expect(f.files).toHaveBeenCalledWith({ root: '/repo', query: 'src', limit: 6 })
+  expect(f.files).toHaveBeenCalledWith({ cwd: '/repo', query: 'src', limit: 6 })
   hook.rerender({ enabled: false, query: 'src' })
   await act(async () => {
     late.resolve({ paths: ['src/late.ts'] })

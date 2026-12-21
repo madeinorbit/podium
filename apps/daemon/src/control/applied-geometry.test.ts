@@ -112,7 +112,7 @@ describe('only the size event reports', () => {
 describe('no other daemon source builds a bind or a geometryApplied frame', () => {
   const root = join(import.meta.dirname, '..')
 
-  it.each(["type: 'bind'", "type: 'geometryApplied'"])('%s appears in one file only', (literal) => {
+  it.each(["type: 'bind',", "type: 'geometryApplied',"])('%s appears in one file only', (literal) => {
     const writers = sources(root)
       .filter((path) => readFileSync(path, 'utf8').includes(literal))
       .map((path) => path.slice(root.length + 1))

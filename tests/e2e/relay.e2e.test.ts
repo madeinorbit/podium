@@ -8,6 +8,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { startDaemon } from '../../apps/daemon/src/daemon'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
+import { liveDial } from '../../apps/server/src/test-support/live-dial'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 
 /** THIS HOST's machine id (POD-318) — read from `<stateDir>/machine.id`, the same
@@ -118,7 +119,9 @@ describe('e2e: daemon -> server -> client', () => {
       })
       const connectClient = async () => {
         const client = await openWs(
-          `ws://localhost:${srv.port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+          liveDial(
+            `ws://localhost:${srv.port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+          ),
         )
         clients.push(client)
         const collected = collect(client)
@@ -147,7 +150,12 @@ describe('e2e: daemon -> server -> client', () => {
 
       // 2) input typed at the client round-trips to the agent and back
       client.send(
-        encode({ type: 'input', sessionId, data: Buffer.from('a', 'utf8').toString('base64') }),
+        encode({
+          type: 'input',
+          sessionId,
+          data: Buffer.from('a', 'utf8').toString('base64'),
+          input: { stream: 'fixture', seq: 1 },
+        }),
       )
       await waitFor('input echo', () => c.text.includes('last-input=61'))
 

@@ -40,7 +40,9 @@ import {
   describeGrowth,
   expectConstantStatements,
   measureAtSizes,
+  muteWakeUpPublishing,
   type StatementPin,
+  settlePostCommitWork,
 } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../jobs/kinds'
@@ -76,6 +78,9 @@ async function openStore(reactions: ReactionRegistry, path = ':memory:'): Promis
   })
   await opened.attachChangeLog()
   composeLedger(opened, options(reactions))
+  // The statement pins count a commit's own SQL. Its job wake-up is a Postgres NOTIFY sent on a
+  // background turn, not part of what a reaction costs.
+  muteWakeUpPublishing(opened)
   return opened
 }
 
@@ -1334,12 +1339,18 @@ describe('the cost', () => {
         composeLedger(store, options(reactions))
         batch += 1
         const ids = Array.from({ length: size }, (_, i) => `s-pin-${batch}-${i}`)
-        // Warm the statement shapes of this size, outside the count.
+        // Warm the statement shapes of this size, outside the count, and drain the commit's
+        // post-commit broadcast so it cannot land inside the counted commit.
         await insertSessionCommit(ids.map((id) => sessionRow(`${id}-warm`)))
+        await settlePostCommitWork(store)
         return { ids }
       },
       target: () => store,
-      run: async ({ ids }) => await insertSessionCommit(ids.map((id) => sessionRow(id))),
+      run: async ({ ids }) => {
+        await insertSessionCommit(ids.map((id) => sessionRow(id)))
+        // Include the commit's own post-commit work in the count, deterministically.
+        await settlePostCommitWork(store)
+      },
     })
     const none = createReactionRegistry({ jobKinds: createJobKinds() })
     const unrelated = createReactionRegistry({ jobKinds: createJobKinds() })
@@ -1390,9 +1401,10 @@ describe('the cost', () => {
 
   it('adds exactly one statement to a commit that touches a watched kind, none otherwise', async () => {
     const write = async (prefix: string) =>
-      await countStatements(store, () =>
-        insertSessionCommit(Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`))),
-      )
+      await countStatements(store, async () => {
+        await insertSessionCommit(Array.from({ length: 5 }, (_, i) => sessionRow(`${prefix}-${i}`)))
+        await settlePostCommitWork(store)
+      })
     // Warm the shapes, so no first-use statement is counted.
     await write('warm')
     const without = await write('without')

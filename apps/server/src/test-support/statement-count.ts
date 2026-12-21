@@ -366,3 +366,51 @@ export async function quietBackgroundWork(
   reg.memberAccess.stopPolling()
   if (!options.keepLocalRefresh) await localRefreshOf(reg.sessionStore).stopReading()
 }
+
+/**
+ * Drain root-dispatched post-commit effects (the Authority's broadcast and any other retained
+ * effect): `effectsSettled()` alone can see an empty map while the runner's first drain turn is
+ * still queued, letting the work land in the next counted window. A few turns let every
+ * dispatch start and its own effects finish.
+ */
+export async function settlePostCommitWork(store: SessionStore): Promise<void> {
+  for (let turn = 0; turn < 4; turn++) {
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await store.database.effectsSettled()
+    await store.database.wakeUps.settled()
+  }
+}
+
+/**
+ * Keep a counted fixture free of wake-up traffic: publishing schedules a Postgres NOTIFY on a
+ * later turn and its delivery can wake a feed tail or a nudge read inside the count window.
+ * Returns the restore for the test's teardown.
+ */
+export function muteWakeUpPublishing(store: SessionStore): () => void {
+  const wakeUps = store.database.wakeUps
+  const saved = {
+    publish: wakeUps.publish,
+    publishMachineNudge: wakeUps.publishMachineNudge,
+    publishJob: wakeUps.publishJob,
+    publishEffects: wakeUps.publishEffects,
+    publishCredentials: wakeUps.publishCredentials,
+    publishMemberAccess: wakeUps.publishMemberAccess,
+    publishVisibility: wakeUps.publishVisibility,
+    publishWorkspaceState: wakeUps.publishWorkspaceState,
+    publishSavedReadings: wakeUps.publishSavedReadings,
+    publishMachineLinks: wakeUps.publishMachineLinks,
+    publishClientLogLevels: wakeUps.publishClientLogLevels,
+  }
+  wakeUps.publish = () => {}
+  wakeUps.publishMachineNudge = () => {}
+  wakeUps.publishJob = () => {}
+  wakeUps.publishEffects = () => {}
+  wakeUps.publishCredentials = () => {}
+  wakeUps.publishMemberAccess = () => {}
+  wakeUps.publishVisibility = () => {}
+  wakeUps.publishWorkspaceState = () => {}
+  wakeUps.publishSavedReadings = () => {}
+  wakeUps.publishMachineLinks = () => {}
+  wakeUps.publishClientLogLevels = () => {}
+  return () => Object.assign(wakeUps, saved)
+}

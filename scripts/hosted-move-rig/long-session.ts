@@ -15,6 +15,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 import { submitNow } from '@podium/protocol'
 import { login, trpc } from './admin'
 
@@ -72,7 +73,7 @@ await submitNow(api, 'effects.create', {
     repoPath: CWD,
     title,
     parentBranch: 'master',
-    defaultAgent: 'claude-code',
+    defaultAgent: CLAUDE_CODE_HARNESS_KIND,
     machineId: machine.id,
     sessionId,
   },

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PodiumClientApi } from '../../api'
 import { LiveFrameQueue, type LiveFrameScheduler } from '../../live/frame-queue'
 import { LiveFeed } from '../../live/live-feed'
-import { LiveStore } from '../../live/live-store'
+import { knownReading, LiveStore } from '../../live/live-store'
 import type { Replica } from '../../replica/kernel/facade'
 import type { FeedSinkPort, SocketHub } from '../../socket-transport'
 import type { ConnectionHealth, ServerIdentity } from '../../socket-transport/socket-hub'
@@ -165,11 +165,7 @@ describe('the connection condition in the LiveStore', () => {
     const { hub, frames, live, connection, topics } = setup()
     topics.start()
     connection.start()
-    hub.state('account.quota:me', {
-      status: 'value',
-      value: { machines: [] },
-      position,
-    })
+    live.applyTopic('account.quota', 'me', knownReading({ machines: [] }, 2_000))
     hub.connected = true
     hub.emit('connectionHealth', hub.health)
     frames.flush()
@@ -183,7 +179,11 @@ describe('the connection condition in the LiveStore', () => {
     // The hub is the one owner of "a loss makes values unknown": the reading
     // changes when its topic does, never behind it.
     expect(live.quota.known).toBe(true)
-    hub.state('account.quota:me', { status: 'unknown', last: { machines: [] }, since: 3_000 })
+    live.applyTopic('account.quota', 'me', {
+      known: false,
+      last: { machines: [] },
+      since: 3_000,
+    })
     frames.flush()
     expect(live.quota).toEqual({ known: false, last: { machines: [] }, since: 3_000 })
   })

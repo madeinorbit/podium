@@ -96,11 +96,58 @@ export class LinkProxy {
   /** `upstreamUrl` is the server's base (`ws://127.0.0.1:<port>`); the daemon's
    *  path and query are appended per connection. */
   static async start(upstreamUrl: string): Promise<LinkProxy> {
-    const http = createServer((_req, res) => {
-      res.writeHead(404).end()
+    let proxy!: LinkProxy
+    const upstreamHttp = new URL(upstreamUrl)
+    upstreamHttp.protocol = upstreamHttp.protocol === 'wss:' ? 'https:' : 'http:'
+    const http = createServer(async (req, res) => {
+      try {
+        const chunks: Buffer[] = []
+        for await (const chunk of req) chunks.push(Buffer.from(chunk as Uint8Array))
+        const headers = new Headers()
+        for (const [name, value] of Object.entries(req.headers)) {
+          if (value === undefined) continue
+          if (name === 'accept-encoding' || name === 'connection' || name === 'content-length')
+            continue
+          headers.set(name, Array.isArray(value) ? value.join(', ') : value)
+        }
+        // Ask for the directory answer uncompressed: the proxy reads its base field.
+        headers.set('accept-encoding', 'identity')
+        const upstream = await fetch(new URL(req.url ?? '/', upstreamHttp), {
+          method: req.method,
+          headers,
+          ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
+        })
+        let body = Buffer.from(await upstream.arrayBuffer())
+        const responseHeaders: Record<string, string | string[]> = {}
+        upstream.headers.forEach((value, name) => {
+          if (
+            name !== 'content-length' &&
+            name !== 'content-encoding' &&
+            name !== 'transfer-encoding' &&
+            name !== 'connection'
+          )
+            responseHeaders[name] = value
+        })
+        // The daemon must reach the server through this proxy: point the live directory's
+        // answer at the proxy and forward the upgraded live socket below.
+        if (new URL(req.url ?? '/', 'http://proxy').pathname === '/live/where' && upstream.ok) {
+          try {
+            const answer = JSON.parse(body.toString('utf8')) as { base?: string }
+            if (typeof answer.base === 'string') answer.base = `http://127.0.0.1:${proxy.port}`
+            body = Buffer.from(JSON.stringify(answer))
+          } catch {
+            /* a non-JSON answer passes through as it arrived */
+          }
+        }
+        responseHeaders['content-length'] = String(body.length)
+        res.writeHead(upstream.status, responseHeaders)
+        res.end(body)
+      } catch {
+        res.writeHead(502).end()
+      }
     })
     const wss = new WebSocketServer({ noServer: true, autoPong: false })
-    const proxy = new LinkProxy(http, wss, upstreamUrl)
+    proxy = new LinkProxy(http, wss, upstreamUrl)
     http.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
       if (proxy.mode === 'cut') {
         socket.destroy()

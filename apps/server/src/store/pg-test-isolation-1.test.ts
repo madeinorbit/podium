@@ -3,7 +3,7 @@
  * pair, run beside `pg-test-isolation-2.test.ts`. See `test-support/pg-worker-isolation.ts`.
  */
 
-import { describe, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import {
   PARTNER_TIMEOUT_MS,
@@ -19,4 +19,9 @@ describe.skipIf(testStoreEngine() !== 'pg' || !pairCanRun())('postgres worker is
     },
     PARTNER_TIMEOUT_MS * 2 + 10_000,
   )
+})
+
+
+it.runIf(testStoreEngine() !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
+  expect(testStoreEngine()).toBe('sqlite')
 })

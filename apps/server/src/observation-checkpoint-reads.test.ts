@@ -16,6 +16,7 @@ import { SessionRegistry } from './live/relay'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { runStarted } from './test-support/session-run'
 
 const at = (second: number) => `2026-07-18T12:00:${String(second).padStart(2, '0')}.000Z`
 const idle: AgentRuntimeState = {
@@ -36,6 +37,7 @@ const identity = (sessionId: SessionId, generation: number, providerSessionId: s
 
 async function boundSession(reg: SessionRegistry, cwd: string): Promise<SessionId> {
   const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'codex', cwd })
+  await runStarted(reg, sessionId)
   await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
     type: 'bind',
     sessionId,

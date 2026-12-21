@@ -1,5 +1,6 @@
 import { memberFacts } from '../../store/fixtures/test-support'
 import { reportFoundConversations } from '../../test-support/machine-reports'
+import { runStarted } from '../../test-support/session-run'
 /**
  * THE SYNC FAMILY BUILDER AND ITS FIRST FAMILIES (POD-6412, plan Task 16).
  *
@@ -131,6 +132,7 @@ describe('the sync families on the entry point', () => {
       agentKind: 'claude-code',
       cwd: '/owned-conversation',
     })
+    await runStarted(o.reg, sessionId)
     await o.reg.gateway.routeDaemonFrame(machineId, {
       type: 'sessionResumeRef',
       sessionId,

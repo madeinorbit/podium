@@ -466,7 +466,11 @@ function daemonAddressSpaceRoots(): string[] {
     // 3. IS a worker entry. A worker_threads Worker shares this process's address
     //    space and RSS ceiling, so its graph is the daemon's graph. `parentPort`
     //    is the signature of being one — derived, so a new worker is covered.
-    if (/parentPort/.test(src) && /node:worker_threads/.test(src)) roots.add(file)
+    //    Standalone build/lint tools are not daemon hosts merely because they use
+    //    a worker thread; a script that boots or imports the daemon is still a
+    //    root through rules 1 and 2 above.
+    if (!file.startsWith('scripts/') && /parentPort/.test(src) && /node:worker_threads/.test(src))
+      roots.add(file)
   }
   return [...roots].sort()
 }
@@ -815,7 +819,7 @@ describe('the Claude Agent SDK does not run in any process that hosts the daemon
           walk(full)
           continue
         }
-        if (!/\.tsx?$/.test(entry) || isTestFile(entry)) continue
+        if (!/\.tsx?$/.test(entry) || isTestFile(relative(repoRoot, full))) continue
         const source = stripComments(readFileSync(full, 'utf8'))
         if (
           /^\s*import\s+[^'"]*from\s+['"]node:child_process['"]/m.test(source) ||

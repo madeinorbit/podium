@@ -135,6 +135,8 @@ export class LocalRefreshFeed {
   private following: Following | undefined
   /** The pass of a feed stopped while it ran, so {@link settled} still waits for it. */
   private stopping: Promise<void> | undefined
+  /** Completed passes, for {@link drain}'s wait for a throttled Postgres wake-up. */
+  private passes = 0
   private closed = false
 
   constructor(private readonly deps: LocalRefreshDeps) {}
@@ -178,6 +180,39 @@ export class LocalRefreshFeed {
    */
   async positioned(): Promise<void> {
     await this.following?.positioned
+  }
+
+  /**
+   * Wait for pending wake-ups to arrive and their listener passes to settle.
+   *
+   * Tests on Postgres cannot rely on `settled()` alone: a commit's NOTIFY is delivered
+   * asynchronously, so `settled()` can return before the wake-up reaches the feed and the
+   * listener runs later, inside a counted operation. This lets the transport deliver and the
+   * feed pass, waiting briefly for quiet without issuing a statement of its own.
+   */
+  async drain(): Promise<void> {
+    if (this.following === undefined) return
+    await this.following?.positioned
+    const startPasses = this.passes
+    let lastPasses = startPasses
+    let quiet = 0
+    for (let turn = 0; turn < 2_000; turn++) {
+      await this.settled()
+      if (this.following?.active !== undefined) {
+        quiet = 0
+        await new Promise<void>((resolve) => setTimeout(resolve, 5))
+        continue
+      }
+      if (this.passes !== lastPasses) {
+        lastPasses = this.passes
+        quiet = 0
+      } else {
+        quiet += 1
+      }
+      if (lastPasses > startPasses && quiet >= 6) return
+      if (lastPasses === startPasses && quiet >= 240) return
+      await new Promise<void>((resolve) => setTimeout(resolve, 5))
+    }
   }
 
   /**
@@ -277,6 +312,7 @@ export class LocalRefreshFeed {
 
   private async pass(following: Following): Promise<void> {
     try {
+      this.passes += 1
       if (following.allEffects || following.effectIds.size > 0) {
         const change: LocalRefreshChange = following.allEffects
           ? { kind: 'effect', all: true }

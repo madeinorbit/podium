@@ -531,6 +531,9 @@ export const logsSetDaemonLevelContract = {
       'registered machine assigned to run agents. The whole command requires an administrator.',
   },
   conflict: 'cmd',
+  conflictRule:
+    'The newest saved raise wins under its absolute deadline; a null level resets the machines ' +
+    'it reaches, and delivery never extends a raise window.',
 } as const satisfies CommandContract<typeof logsSetDaemonLevelInput>
 
 export const LOGS_CONTRACTS = {

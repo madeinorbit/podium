@@ -59,7 +59,7 @@ export interface MachinePresence {
   /** The machines with a daemon link, as {@link daemon} answers. */
   linkedIds(): MachineId[]
   /** Any plane of the machine is attached (daemon, supervisor, update participant, grace). */
-  online(machineId: MachineId): boolean
+  online(machine: MachineRecord): boolean
   /** Its supervisor is attached. */
   supervisor(machine: MachineRecord): boolean
   /** Which planes are attached, as the listing reports them. */
@@ -603,7 +603,7 @@ export abstract class MachineReads {
         : m.serviceReport
     return {
       id: m.id,
-      online: !m.revokedAt && presence.online(m.id),
+      online: !m.revokedAt && presence.online(m),
       revokedAt: m.revokedAt,
       supersededBy: m.supersededBy,
       ...(services ? { services } : {}),

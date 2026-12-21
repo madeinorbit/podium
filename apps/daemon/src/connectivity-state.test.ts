@@ -9,6 +9,7 @@ import { connectivityPath, readConnectivityForTest } from '@podium/runtime/conne
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { type ReconnectTimers, startDaemon } from './daemon'
+import { serveFakeLiveWhere } from './fixtures/fake-live-where'
 import { loadIdentity, saveToken } from './identity'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR!
@@ -28,6 +29,7 @@ describe('daemon connectivity state (#19)', () => {
     // re-dial from the daemon's backoff loop to disconnect on its own.
     httpServer = createServer()
     wss = new WebSocketServer({ server: httpServer })
+    serveFakeLiveWhere(wss, {}, httpServer)
     await new Promise<void>((r) => httpServer.listen(0, () => r()))
     port = (httpServer.address() as { port: number }).port
   })

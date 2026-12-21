@@ -901,6 +901,18 @@ export class SessionRegistry {
     options: SessionRegistryOptions,
   ): Promise<SessionRegistry> {
     const resolvedStore = store ?? (await SessionStore.open(':memory:'))
+    // A registry built without an identity open (tests and scripts, with or without a
+    // supplied store) reads the store's own active member rows as a one-person fixture does.
+    if (!resolvedStore.users.hasBoundMemberships()) {
+      const users = resolvedStore.users
+      users.setMemberships({
+        async firstTwoActiveMembers() {
+          return (await users.recordMembers())
+            .flatMap(({ id, role }) => (role === 'support' ? [] : [{ id, role }]))
+            .slice(0, 2)
+        },
+      })
+    }
     // The registry's Ledger reads the store's change capture (POD-6920).
     await resolvedStore.attachChangeLog()
     // WHAT THE DATA COMPOSITION BUILT (POD-8101, POD-8102, POD-8186): its ledger, feed
@@ -2374,7 +2386,16 @@ export class SessionRegistry {
       resident: (sessionId) => sessionsSvc.sessions.has(sessionId),
       residentIds: () => sessionsSvc.sessions.keys(),
       reactions: {
-        drop: (session) => sessionsSvc.repository.evictResident(session),
+        // A row parked by a write from any process: the resident copy goes, then its parking
+        // facts (and its parent's, whose child stopped running) are worked out again; the facts
+        // read the resident copies, so they must be dropped after the copy is gone.
+        drop: async (session) => {
+          const parent = parkingFactsView(session).parentSessionId
+          sessionsSvc.repository.evictResident(session)
+          await this.parkingFacts.refresh(
+            parent ? [session.sessionId, parent] : [session.sessionId],
+          )
+        },
         // A delete written by rows only, in any process (POD-8066): this process's resident
         // copy goes, then its parking facts (and its parent's, whose child stopped running) are
         // worked out again; the facts read the resident copies.
@@ -2389,6 +2410,12 @@ export class SessionRegistry {
         // desktop service is composed later; a reaction runs once the modules exist.
         desktopCleared: async (session) => {
           await this.services.desktop.markCleared(session.sessionId).catch(() => {})
+        },
+        // A session's issue attachment or detach moves its parking facts once the follower has
+        // installed the row's value into the resident copy; local refresh alone can race that
+        // install and read the old issue.
+        parkingFactsChanged: async (session) => {
+          await this.parkingFacts.refresh([session.sessionId])
         },
       },
     })

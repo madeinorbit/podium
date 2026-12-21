@@ -37,7 +37,8 @@ describe('context contract import boundaries', () => {
       expect(ref.specifier).not.toMatch(
         /(?:node:|bun:|families\/|adapters\/|model-catalog|node_modules)/,
       )
-      if (file.startsWith('packages/model/')) expect(ref.specifier).toBe('zod')
+      if (file.startsWith('packages/model/'))
+        expect(['zod', './wire-bounds']).toContain(ref.specifier)
     }
     expect(source).not.toMatch(/\b(?:process|Bun)\./)
   })

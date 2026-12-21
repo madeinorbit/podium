@@ -15,10 +15,10 @@ export interface HarnessBoundaryAllowlistEntry {
 }
 
 // POD-5544 retired two cursor homonyms; POD-7196 removes five obsolete entries.
-// Constants must equal the seeded sums (policy 29, total 48), so lowering the list lowers them too.
-export const HARNESS_BASELINE_LEAK_COUNT = 19
-export const HARNESS_BASELINE_POLICY_COUNT = 29
-export const HARNESS_BASELINE_TOTAL = 48
+// Constants must equal the seeded sums (leak 20, policy 33, total 53), so lowering the list lowers them too.
+export const HARNESS_BASELINE_LEAK_COUNT = 20
+export const HARNESS_BASELINE_POLICY_COUNT = 33
+export const HARNESS_BASELINE_TOTAL = 53
 
 export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[] = [
   {
@@ -136,6 +136,14 @@ export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[
     policy: 'scripts/agent-smoke-reporter.ts',
   },
   {
+    file: 'scripts/server-data-bench/chat-corpus.ts',
+    count: 1,
+    category: 'leak',
+    reason:
+      'homonym: synthetic pagination word in the conversation latency corpus, not the Cursor harness; needs a lint rule for non-harness spellings (POD-4437)',
+    issue: 'POD-4437',
+  },
+  {
     file: 'scripts/audit-god-objects.ts',
     count: 1,
     category: 'policy',
@@ -155,6 +163,22 @@ export const HARNESS_BOUNDARY_ALLOWLIST: readonly HarnessBoundaryAllowlistEntry[
     category: 'policy',
     reason: 'build/lint tooling enumerates harnesses; stays in scripts build tier',
     policy: 'scripts/harness-environment-container-probe.ts',
+  },
+  {
+    file: 'scripts/hosted-move-rig/check.ts',
+    count: 1,
+    category: 'policy',
+    reason:
+      'hosted-move rig checks its scripted sessions through a production harness kind; stays in the rig script',
+    policy: 'scripts/hosted-move-rig/check.ts',
+  },
+  {
+    file: 'scripts/hosted-move-rig/setup.ts',
+    count: 3,
+    category: 'policy',
+    reason:
+      'hosted-move rig starts its scripted agent sessions through a production harness kind; stays in the rig script',
+    policy: 'scripts/hosted-move-rig/setup.ts',
   },
   {
     file: 'scripts/lint-harness-versions.ts',

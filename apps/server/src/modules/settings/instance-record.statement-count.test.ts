@@ -101,11 +101,11 @@ describe('statement counts of the instance settings edit', () => {
     // settings and secret reads, the blob write and its audit, the capture and
     // drain, the change row and the feed head; nothing per member.
     // e789b0a6d2: the operation memo shares the settings blob read with setSettings: 18 -> 17.
-    await expectConstantStatements(instanceEdit, 17)
+    await expectConstantStatements(instanceEdit, 15)
   })
 
   it('is armed: a read per member on the edit path fails it', async () => {
-    await expectArmed(instanceEdit, 17, (o, size) => {
+    await expectArmed(instanceEdit, 15, (o, size) => {
       const users = o.store.users
       const original = users.roleOf.bind(users)
       users.roleOf = async (user) => {

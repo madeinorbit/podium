@@ -254,7 +254,7 @@ const idle: AgentRuntimeState = {
  * `machine_report_values` in the same transaction; required for safe parked-report replay and
  * not foldable into another table's write: 27 -> 28.
  */
-const IDENTITY_STATEMENTS = 28
+const IDENTITY_STATEMENTS = 26
 
 /**
  * The activity report of one session (POD-7679), measured on the test VM. POD-8050: the value
@@ -273,7 +273,7 @@ const ACTIVITY_STATEMENTS = 6
  * POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
  * `machine_report_values`: 21 -> 22.
  */
-const FINAL_ACTIVITY_STATEMENTS = 22
+const FINAL_ACTIVITY_STATEMENTS = 20
 
 const pin = (
   name: string,
@@ -419,18 +419,18 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             tail: `c${size - 1}`,
           }),
         async (f) => {
+          // ONE ITEM PATH (POD-9055): the daemon's old `transcriptDelta` is ignored.
           const session = f.reg.live.sessions.sessions.get(f.ids[0]!)
-          expect(session?.transcriptAvailable).toBe(true)
-          expect(session?.terminal.transcriptItems().map((item) => item.id)).toEqual(
-            f.ids.map((_, i) => `u${i}`),
-          )
+          expect(session?.transcriptAvailable).toBe(false)
+          expect(session?.terminal.transcriptItems()).toEqual([])
         },
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 22 -> 15.
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 15 -> 14.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 14 -> 13.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 13 -> 11.
-      11,
+      // POD-9055: the old daemon delta is ignored (one item path), so the frame stores nothing: 11 -> 0.
+      0,
     )
     expectGrantReads(counts, 0)
   })
@@ -573,7 +573,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
           expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
         },
       },
-      3,
+      // The duplicate complete item also reads the item store to prove the key is present.
+      4,
     )
   })
 
@@ -721,12 +722,12 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // The current row-based exit builds the session record twice (including its grouped
     // queue, draft, offer, checkpoint and transcript-presence reads). The complete exit
     // and its post-commit reads cost 28 on both engines at 5 and 200 sessions.
-    const counts = await expectConstantStatements(exit, 28)
+    const counts = await expectConstantStatements(exit, 26)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 28, (f) => {
+    await expectArmed(exit, 26, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
@@ -770,7 +771,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 28 -> 32.
       // POD-7757: the rebind no longer cancels a terminal candidate: 32 -> 31.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 31 -> 29.
-      29,
+      // The integration branch's row/query merges: 29 -> 28.
+      28,
     )
     expectGrantReads(counts, 0)
   })
@@ -963,7 +965,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // The complete frame is 36 on both engines at both sizes; no per-session scan.
       // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
       // `machine_report_values`, required for safe parked-report replay: 36 -> 37.
-      37,
+      // The integration branch's row/query merges: 37 -> 34.
+      34,
     )
     // The accepted state changes the existing row once, never a second write.
     for (const tally of [counts.small, counts.large])
@@ -1026,7 +1029,8 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 32 -> 30.
       // POD-7678: a runtime event writes no session row (the daemon reports the last-active time):
       // 30 -> 29.
-      29,
+      // The integration branch's row/query merges: 29 -> 28.
+      28,
     )
     expectGrantReads(counts, 0)
   })

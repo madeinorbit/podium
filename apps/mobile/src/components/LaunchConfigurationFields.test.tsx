@@ -92,11 +92,12 @@ const value: LaunchConfiguration = {
 }
 
 function launchFixture() {
-  const machine: MachineWire = {
+  const machine = {
     id: asMachineId('launch-host'),
     name: 'Launch host',
     hostname: 'launch-host',
     online: true,
+    hostsServer: true,
     lastSeenAt: new Date().toISOString(),
     use: 'granted',
     serviceAssignment: { server: false, agentExecution: true },
@@ -110,7 +111,7 @@ function launchFixture() {
         { kind: 'claude-code', installed: true, login: { state: 'in' } },
       ],
     },
-  }
+  } as unknown as MachineWire
   const repo: GitRepositoryWire = {
     path: '/synthetic',
     kind: 'repository',
@@ -348,27 +349,28 @@ it.each([
 ] as const)('republishes a %s when an authoritative catalog arrives', async (_case, model, effort, expectedModel, expectedEffort) => {
   const fixture = launchFixture()
   const configuration = { ...value, modelPick: encodeModelPick('codex', model), effort }
-  let resolveCatalog!: (snapshot: unknown) => void
-  const pending = new Promise((resolve) => {
-    resolveCatalog = resolve
-  })
   const published = vi.fn()
-  await renderWithMobileStore(
+  const app = await renderWithMobileStore(
     <LaunchConfigurationFields
       repoPath="/synthetic"
       value={configuration}
       onChange={() => {}}
       onPlan={published}
     />,
-    { ...fixture, api: { models: { catalog: { query: () => pending } } } },
+    fixture,
   )
   await waitFor(() => expect(published).toHaveBeenLastCalledWith({ configuration }))
   await act(async () => {
-    resolveCatalog({
-      machineId: fixture.machine.id,
-      fetchedAt: Date.now(),
-      byAgent: { codex: [{ value: 'current', label: 'Current', efforts: ['high'] }] },
-    })
+    app.setMachines([
+      {
+        ...fixture.machine,
+        machineModels: {
+          machineId: fixture.machine.id,
+          fetchedAt: Date.now(),
+          byAgent: { codex: [{ value: 'current', label: 'Current', efforts: ['high'] }] },
+        },
+      } as unknown as MachineWire,
+    ])
   })
   await waitFor(() =>
     expect(published).toHaveBeenLastCalledWith({

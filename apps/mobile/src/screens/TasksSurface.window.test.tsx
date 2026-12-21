@@ -387,7 +387,11 @@ it.each([
       view.getAllByText(issueDisplayRef(device.pool.issueObject('parent'))).length,
     ).toBeGreaterThan(0)
     await act(() => device.untilIdle())
-    expect(device.requested()).toEqual([])
+    expect(device.requested()).toEqual(
+      offline
+        ? []
+        : [{ collection: 'issueProjection.tree', args: { root: 'parent' }, part: 'main' }],
+    )
     for (const kind of BODY_KINDS)
       for (const id of ['parent', 'child', 'leaf'])
         expect(device.liveHolds(bodyOf(kind, id))).toBe(0)

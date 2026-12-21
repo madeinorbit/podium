@@ -203,32 +203,35 @@ describe('frames that can carry a credential', () => {
     expect(logged).not.toContain(Buffer.from(PLANTED).toString('base64'))
   })
 
-  it('a malformed promote frame holding the vault key is warned about by type and path only', () => {
+  it('a malformed validate frame holding the vault keys is warned about by type and path only', () => {
     const warn = vi.fn()
-    // Obviously fake: a well-formed base64 string of 32 bytes, as the schema wants.
+    // Obviously fake: well-formed base64 strings of 32 bytes, as the schema wants.
     const plantedKey = Buffer.from('FAKE-planted-vault-data-key-0042').toString('base64')
+    const plantedInstallKey = Buffer.from('FAKE-planted-install-key-0000431').toString('base64')
     createFrameGuard(context(), { warn }).receive(
       Buffer.from(
         JSON.stringify({
-          type: 'serverTransferPromoteRequest',
+          type: 'serverTransferValidateRequest',
           requestId: 'st-1',
           transferId: '00000000-0000-4000-8000-000000000042',
-          manifestDigest: 'a'.repeat(64),
-          publicUrl: 'https://podium.example',
-          bindHost: '0.0.0.0',
-          port: 'not-a-port',
-          targetMode: 'server',
-          idempotencyKey: '00000000-0000-4000-8000-000000000042',
+          manifestDigest: 'not-a-digest',
           vaultDataKey: plantedKey,
+          installVaultDataKey: plantedInstallKey,
         }),
       ),
     )
     expect(warn).toHaveBeenCalledWith(
       'dropped a malformed control frame',
-      expect.objectContaining({ direction: 'inbound', type: 'serverTransferPromoteRequest' }),
+      expect.objectContaining({
+        direction: 'inbound',
+        type: 'serverTransferValidateRequest',
+        paths: expect.arrayContaining(['manifestDigest']),
+      }),
     )
     expect(warn.mock.calls[0]?.[1]).not.toHaveProperty('err')
-    expect(JSON.stringify(warn.mock.calls)).not.toContain(plantedKey)
+    const logged = JSON.stringify(warn.mock.calls)
+    expect(logged).not.toContain(plantedKey)
+    expect(logged).not.toContain(plantedInstallKey)
   })
 
   it('a malformed frame of another type still carries its error (canary)', () => {

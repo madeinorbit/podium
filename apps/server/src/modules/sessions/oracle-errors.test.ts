@@ -102,7 +102,7 @@ async function queueHandoff(o: Oracle, sessionId: SessionId, machineId: MachineI
 }
 
 describe('oracle: not-found shape, per write', () => {
-  it('rename and archive report NOT_FOUND while the other session-state writes stay silent', async () => {
+  it(`${SESSION_STATE_CLOSED_DEFAULT}: rename and archive report NOT_FOUND while the other session-state writes stay silent`, async () => {
     const o = await makeOracle()
 
     await expect(o.call.sessions.rename({ sessionId: GHOST, name: 'x' })).rejects.toMatchObject({

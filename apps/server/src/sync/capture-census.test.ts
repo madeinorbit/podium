@@ -120,6 +120,7 @@ const PLAIN_BY_DESIGN: ReadonlyMap<string, string> = new Map(
         'apps/server/src/store/workspace-package.ts:insertRows',
         'apps/server/src/store/workspace-package.ts:setSelfReferences',
         'apps/server/src/store/workspace-package.ts:writeImportState',
+        'apps/server/src/store/workspace-package.ts:writeMoveRotation',
         'apps/server/src/store/workspace-package.ts:deleteImportState',
       ].map((key) => [
         key,

@@ -248,6 +248,10 @@ export interface TerminalSessionRegistration {
   /** Set when this record is REPLACING one for the same session (a reattach, or
    *  an adopt after a daemon restart) rather than opening a fresh one. */
   rebind?: boolean
+  /** The durable observation position a fresh daemon restores for this rebind. */
+  providerCursor?: ProviderCursor | null
+  turnEpoch?: number
+  closedTurnEpoch?: number
 }
 
 // ---------------------------------------------------------------------------
@@ -2739,10 +2743,10 @@ export function createTerminalRuntime(
       resumeConfidence: registration.resume ? 'exact' : undefined,
       bindingVersion: registration.bindingVersion ?? 1,
       observerGeneration: registration.observerGeneration ?? 1,
-      turnEpoch: carried?.turnEpoch ?? 0,
-      fencedTurnEpoch: carried?.fencedTurnEpoch ?? 0,
+      turnEpoch: carried?.turnEpoch ?? registration.turnEpoch ?? 0,
+      fencedTurnEpoch: carried?.fencedTurnEpoch ?? registration.closedTurnEpoch ?? 0,
       epochOpen: false,
-      providerCursor: null,
+      providerCursor: registration.providerCursor ?? null,
       publishedCursor: null,
       seq: carried?.seq ?? seqFloor,
       log: [],
@@ -3789,12 +3793,18 @@ export function createTerminalRuntime(
 function leaseFields(lease: TerminalObservationLease | undefined): {
   observerGeneration?: number
   bindingVersion?: number
+  providerCursor?: ProviderCursor | null
+  turnEpoch?: number
+  closedTurnEpoch?: number
 } {
   return {
     ...(lease?.observerGeneration !== undefined
       ? { observerGeneration: lease.observerGeneration }
       : {}),
     ...(lease?.bindingVersion !== undefined ? { bindingVersion: lease.bindingVersion } : {}),
+    ...(lease?.providerCursor !== undefined ? { providerCursor: lease.providerCursor } : {}),
+    ...(lease?.turnEpoch !== undefined ? { turnEpoch: lease.turnEpoch } : {}),
+    ...(lease?.closedTurnEpoch !== undefined ? { closedTurnEpoch: lease.closedTurnEpoch } : {}),
   }
 }
 

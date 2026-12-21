@@ -362,7 +362,8 @@ describe('a daemon link on a real Bun server (POD-8714)', () => {
     const during = rtts.slice(idle.length)
 
     const inflatedSent = sent * (MIB - 64)
-    const closed = { code: closes[0] }
+    const protocolCloses = closes.filter((code) => code !== -1)
+    const closed = { code: protocolCloses[0] }
     const p99 = (values: number[]) =>
       [...values].sort((a, b) => a - b)[
         Math.min(values.length - 1, Math.floor(values.length * 0.99))
@@ -375,8 +376,10 @@ describe('a daemon link on a real Bun server (POD-8714)', () => {
     expect(wireBytes).toBeLessThan(inflatedSent / 100)
     // Every link of A's was closed for its budget, and A was handled at its workspace's byte
     // rate: its burst and the rate for the time it sent, never what it sent.
-    expect(closes.length).toBeGreaterThan(0)
-    expect(new Set(closes)).toEqual(new Set([WORKSPACE_RATE_LIMITED_CLOSE.code]))
+    // A raw socket may observe a transport reset (`-1`) while it still writes into
+    // a link the server is closing; every protocol close is the workspace budget's.
+    expect(protocolCloses.length).toBeGreaterThan(0)
+    expect(new Set(protocolCloses)).toEqual(new Set([WORKSPACE_RATE_LIMITED_CLOSE.code]))
     expect(closed.code).toBe(WORKSPACE_RATE_LIMITED_CLOSE.code)
     const workspaceRate = DEFAULT_WORKSPACE_RATES.daemonWorkspaceBytes
     expect(seen.handledBytes.ws_flood ?? 0).toBeLessThanOrEqual(

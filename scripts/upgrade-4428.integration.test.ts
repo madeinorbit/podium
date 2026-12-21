@@ -63,7 +63,7 @@
  * screens — and must never touch the developer's ~/.claude), and restores the
  * process env afterwards. Child envs are built from the scrubbed set.
  */
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -97,6 +97,7 @@ import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { startServer } from '../apps/server/src/test-support/enrolled-server'
+import { liveDial } from '../apps/server/src/test-support/live-dial'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const BUN = process.execPath
@@ -111,6 +112,7 @@ const PASSWORD = 'upgrade-4428-proof'
 const BUN_CONDITIONS = '--conditions=@podium/source'
 
 const savedEnv: Record<string, string | undefined> = {}
+let savedPath: string | undefined
 let stateDir = ''
 let runLogDir = ''
 let sockDirForCleanup = ''
@@ -159,6 +161,7 @@ function scrubEnv(): NodeJS.ProcessEnv {
     'PODIUM_HOST_SOCKET_DIR',
     'PODIUM_HOOK_PORT',
     'PODIUM_AGENT_RELAY_PORT',
+    'PODIUM_LIVE_CONNECT_KEY',
     'PODIUM_LOG',
     'XDG_RUNTIME_DIR',
     'HOME',
@@ -612,7 +615,7 @@ async function attachCollector(
   // cookie (bare sockets are refused with a non-101, as the first new-phase
   // run showed).
   const ws = new WebSocket(
-    `ws://127.0.0.1:${port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+    liveDial(`ws://127.0.0.1:${port}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`),
     cookie ? { headers: { cookie } } : undefined,
   )
   await new Promise<void>((resolve, reject) => {
@@ -669,9 +672,40 @@ beforeAll(() => {
   mkdirSync(sockDir, { recursive: true })
   mkdirSync(join(stateDir, 'home'), { recursive: true })
   mkdirSync(join(stateDir, 'xdg'), { recursive: true })
+  // The proof needs a logged-out CLI for each harness, not a model turn. Stage a
+  // minimal one for an agent this box does not have installed, so the upgrade
+  // proof does not depend on developer tools.
+  const fakeBin = join(stateDir, 'bin')
+  let staged = false
+  const stage = (name: string, source: string): void => {
+    const present =
+      spawnSync('sh', ['-c', `command -v ${name}`], {
+        encoding: 'utf8',
+      }).status === 0
+    if (present) return
+    mkdirSync(fakeBin, { recursive: true })
+    const path = join(fakeBin, name)
+    writeFileSync(path, source, { mode: 0o755 })
+    staged = true
+  }
+  stage(
+    'claude',
+    '#!/bin/sh\ncase "$1" in --version) echo "2.1.330 (Claude Code)"; exit 0;; auth) if [ "$2" = status ]; then exit 1; fi;; esac\nexec /bin/sleep 3600\n',
+  )
+  stage(
+    'grok',
+    '#!/bin/sh\ncase "$1" in --version) echo "grok 1.0.44"; exit 0;; esac\nexec /bin/sleep 3600\n',
+  )
+  if (staged) {
+    savedPath = process.env.PATH
+    process.env.PATH = `${fakeBin}:${process.env.PATH ?? ''}`
+  }
   writeFileSync(join(stateDir, 'config.json'), JSON.stringify({ mode: 'all-in-one' }))
   for (const k of Object.keys(process.env)) {
     if (k.startsWith('PODIUM_')) delete process.env[k]
+  }
+  if (savedEnv.PODIUM_LIVE_CONNECT_KEY !== undefined) {
+    process.env.PODIUM_LIVE_CONNECT_KEY = savedEnv.PODIUM_LIVE_CONNECT_KEY
   }
   process.env.PODIUM_STATE_DIR = stateDir
   process.env.PODIUM_INSTANCE = INSTANCE
@@ -692,6 +726,10 @@ afterAll(() => {
   if (sockDirForCleanup) rmSync(sockDirForCleanup, { recursive: true, force: true })
   for (const [k, v] of Object.entries(savedEnv)) {
     if (v !== undefined) process.env[k] = v
+  }
+  if (savedPath !== undefined) {
+    process.env.PATH = savedPath
+    savedPath = undefined
   }
   if (stateDir) rmSync(stateDir, { recursive: true, force: true })
 })

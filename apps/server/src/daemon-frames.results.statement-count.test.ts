@@ -16,6 +16,7 @@ import { foundConversationReport } from './modules/machine-reports/definitions'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { testStoreEngine } from './test-support/pg-test-database'
 import {
   describeGrowth,
   expectArmed,
@@ -145,7 +146,10 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       `foundConversation (${rescan ? 'known' : 'new'} conversations)`,
       async (size) => {
         const f = await fixture(size)
-        if (rescan) await applyConversations(f, size)
+        if (rescan) {
+          await applyConversations(f, size)
+          await f.reg.changeLedger.authority.settled()
+        }
         return f
       },
       applyConversations,
@@ -172,7 +176,10 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     expect([latest(counts.large), appended(counts.large)], detail).toEqual([0, 2])
     for (const tally of [counts.small, counts.large]) {
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 10 -> 9.
-      expect(tally.statements - latest(tally) - appended(tally), detail).toBe(9)
+      // Postgres capture bookkeeping costs one fewer statement (one session read instead of two).
+      expect(tally.statements - latest(tally) - appended(tally), detail).toBe(
+        testStoreEngine() === 'pg' ? 8 : 9,
+      )
     }
   })
 

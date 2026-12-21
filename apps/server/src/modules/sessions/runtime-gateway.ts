@@ -282,9 +282,17 @@ export class SessionRuntimeGateway {
     const positions: (readonly ChatItemPosition[] | undefined)[] = []
     for (const [index, event] of events.entries()) {
       const result = results[index]
-      if (result?.kind !== 'accepted' && result?.kind !== 'fine-live-only') continue
+      const storedItem =
+        result?.kind === 'item-stored' &&
+        result.publish &&
+        result.chatItems.some(
+          (position) => position.change === 'new' || position.change === 'changed',
+        )
+      if (result?.kind !== 'accepted' && result?.kind !== 'fine-live-only' && !storedItem) continue
       published.push(event)
-      positions.push(result.kind === 'accepted' ? result.chatItems : undefined)
+      positions.push(
+        result.kind === 'accepted' || result.kind === 'item-stored' ? result.chatItems : undefined,
+      )
     }
     if (published.length === 0) return results
     for (const listener of [...this.listeners]) {

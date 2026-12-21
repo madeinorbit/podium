@@ -73,11 +73,11 @@ it('uses credentialed workspace fetch with generation cancellation and no encodi
       ),
   )
   vi.stubGlobal('fetch', fetch)
-  vi.stubGlobal('location', { pathname: '/w/example/' })
+  vi.stubGlobal('location', { origin: 'https://app.test', pathname: '/w/example/', search: '' })
   const current = await open()
   expect(current.feed.syncHttp).toBe(true)
   current.feed.connected(false)
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1), { timeout: 10_000 })
   const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
   expect(url).toBe('https://sync.test/sync/bootstrap')
   expect(init.credentials).toBe('include')

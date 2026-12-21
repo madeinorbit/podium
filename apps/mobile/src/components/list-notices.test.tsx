@@ -14,7 +14,10 @@ const native = vi.hoisted(() => ({
 }))
 vi.mock('expo-router', () => ({ useRouter: () => ({ push: continuity.push }) }))
 vi.mock('expo-haptics', () => ({ ImpactFeedbackStyle: { Light: 'light' } }))
-vi.mock('../client/hooks', () => ({ useConnected: () => continuity.connected }))
+vi.mock('../client/hooks', () => ({
+  useConnected: () => continuity.connected,
+  useConnectionReason: () => undefined,
+}))
 vi.mock('../client/workspace-refresh', () => ({
   useWorkspaceSyncPhase: () => continuity.phase,
 }))

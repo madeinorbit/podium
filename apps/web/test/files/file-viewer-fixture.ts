@@ -44,9 +44,70 @@ export function createFileViewerFixture(count = 12, sessionCount = count) {
             : '# File preview\n\nSaved through the existing owner.\n',
     }
   }
+  const gitRead = async (
+    request: Record<string, unknown>,
+  ): Promise<{ ok: true; output: string }> => {
+    calls.git.push(request)
+    return { ok: true, output: VIEWER_DIFF }
+  }
   Object.assign(fixture.api, {
+    machineQueries: {
+      ask: {
+        query: async ({
+          machineId,
+          kind,
+          request,
+        }: {
+          machineId: string
+          kind: string
+          request: Record<string, unknown>
+        }) => {
+          if (kind === 'file.read') {
+            const answer = await read({
+              ...request,
+              ...(typeof request.root === 'string' ? { machineId } : {}),
+            })
+            return { ok: true, answer }
+          }
+          if (kind === 'file.list') {
+            const answer = { ok: true, path: request.path ?? request.root, entries: [{ name: 'notes.md', isDir: false }] }
+            calls.list.push({ ...request, machineId })
+            return { ok: true, answer }
+          }
+          if (kind === 'file.search') return { ok: true, answer: { paths: ['notes.md'] } }
+          if (kind === 'git.read') {
+            const op = String(request.op)
+            if (op === 'statusProbe') {
+              calls.git.push(request)
+              return { ok: true, answer: { ok: true, output: '## main\n M changed.ts\n?? untracked.txt\n' } }
+            }
+            if (op === 'logPanel') {
+              calls.git.push(request)
+              return {
+                ok: true,
+                answer: {
+                  ok: true,
+                  output: 'abc1234\tabc1234ffff\t2026-10-01T09:00:00Z\tSynthetic\tSaved change\n',
+                },
+              }
+            }
+            if (op === 'commitFiles') {
+              calls.git.push(request)
+              return { ok: true, answer: { ok: true, output: 'M\tchanged.ts\n' } }
+            }
+            return { ok: true, answer: await gitRead(request) }
+          }
+          throw new Error(`unexpected machine query ${kind}`)
+        },
+      },
+    },
     files: {
-      read: { query: read },
+      read: {
+        query: async (args: Record<string, unknown>) => {
+          const answer = await read(args)
+          return answer
+        },
+      },
       write: {
         mutate: async (args: Record<string, unknown>) => {
           calls.write.push(args)

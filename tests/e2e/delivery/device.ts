@@ -60,6 +60,7 @@ import { InMemoryOutboxStore } from '@podium/sync/outbox'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../../../apps/server/src/router'
+import { liveDial } from '../../../apps/server/src/test-support/live-dial'
 
 export type DeviceApi = ReturnType<typeof createTRPCClient<AppRouter>>
 
@@ -561,7 +562,9 @@ export class Device {
     this.openFeedSocket()
     if (this.closed || !this.online || this.socket) return
     const ws = new WebSocket(
-      `ws://127.0.0.1:${this.options.serverPort}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+      liveDial(
+        `ws://127.0.0.1:${this.options.serverPort}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+      ),
       {
         headers: { cookie: this.options.cookie },
       },

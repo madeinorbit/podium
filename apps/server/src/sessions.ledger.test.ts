@@ -29,6 +29,7 @@ import { seedRows } from './test-support/seed-rows'
 import { rowIssueId, sessionColumns } from './test-support/session-columns'
 import { nameSessionRow } from './test-support/session-name'
 import { seedSessionRow } from './test-support/session-row-seed'
+import { runStarted } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
 
 type ProjectionEvent = {
@@ -539,62 +540,60 @@ describe('session writes on the write-seam Ledger (#256)', () => {
       agentKind: 'shell',
       cwd: '/w',
     })
+    const machineId = registry.sessionStore.hostMachine!.id
+    await runStarted(registry, sessionId)
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'bind',
+      sessionId,
+      cmd: 'bash',
+      cwd: '/w',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+    })
+    await registry.live.sessions.flushBroadcasts()
     const afterCreate = registry.live.sessions.sessionsGeneration()
 
     // The report counts only from the machine the session runs on (POD-7682).
-    await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionAgentState', {
+    await reportToServer(registry, machineId, 'sessionAgentState', {
       sessionId,
       state: { phase: 'working', since: '2026-07-10T00:00:00.000Z', nativeSubagentCount: 0 },
     })
+    await registry.live.sessions.flushBroadcasts()
     const afterPersist = registry.live.sessions.sessionsGeneration()
 
-    const clientId = attachTestClient(registry.clientGateway, () => {})
-    await registry.clientGateway.routeClientFrame(clientId, { type: 'attach', sessionId })
-    await registry.live.sessions.flushBroadcasts()
-    const afterAttach = registry.live.sessions.sessionsGeneration()
-    await registry.clientGateway.routeClientFrame(clientId, {
-      type: 'viewState',
-      visible: [sessionId],
-      focused: sessionId,
-    })
-    await registry.clientGateway.routeClientFrame(clientId, {
-      type: 'resize',
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'geometryApplied',
       sessionId,
-      cols: 110,
-      rows: 42,
+      geometry: { cols: 110, rows: 42 },
+      cause: 'request',
     })
     await registry.live.sessions.flushBroadcasts()
     const afterResize = registry.live.sessions.sessionsGeneration()
-    const secondClientId = attachTestClient(registry.clientGateway, () => {})
-    await registry.clientGateway.routeClientFrame(secondClientId, { type: 'attach', sessionId })
-    await registry.live.sessions.flushBroadcasts()
-    const afterSecondAttach = registry.live.sessions.sessionsGeneration()
-    await registry.clientGateway.routeClientFrame(secondClientId, {
-      type: 'requestControl',
-      sessionId,
-    })
-    await registry.live.sessions.flushBroadcasts()
-    const afterControl = registry.live.sessions.sessionsGeneration()
     // A no-op repeat must not fabricate work.
     const eventCountBeforeNoop = events.length
-    await registry.clientGateway.routeClientFrame(secondClientId, {
-      type: 'requestControl',
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'geometryApplied',
       sessionId,
+      geometry: { cols: 110, rows: 42 },
+      cause: 'request',
     })
     await registry.live.sessions.flushBroadcasts()
     expect(events).toHaveLength(eventCountBeforeNoop)
-    await registry.clientGateway.routeClientFrame(secondClientId, { type: 'detach', sessionId })
+    expect(registry.live.sessions.sessionsGeneration()).toBe(afterResize)
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'geometryApplied',
+      sessionId,
+      geometry: { cols: 120, rows: 44 },
+      cause: 'request',
+    })
     await registry.live.sessions.flushBroadcasts()
-    const afterDetach = registry.live.sessions.sessionsGeneration()
+    const afterSecondResize = registry.live.sessions.sessionsGeneration()
     off()
 
     expect(afterCreate).toBeGreaterThan(0)
     expect(afterPersist).toBeGreaterThan(afterCreate)
-    expect(afterAttach).toBeGreaterThan(afterPersist)
-    expect(afterResize).toBeGreaterThan(afterAttach)
-    expect(afterSecondAttach).toBeGreaterThan(afterResize)
-    expect(afterControl).toBeGreaterThan(afterSecondAttach)
-    expect(afterDetach).toBeGreaterThan(afterControl)
+    expect(afterResize).toBeGreaterThan(afterPersist)
+    expect(afterSecondResize).toBeGreaterThan(afterResize)
     expect(events.map((event) => event.generation)).toEqual(
       events.map((event) => event.generation).sort((a, b) => a - b),
     )

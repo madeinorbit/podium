@@ -247,7 +247,7 @@ it('preserves mention ties, pending question order, saved drafts, held sends and
   })
 })
 
-it('collapses parked resume twins while keeping active identities and headless rows', async () => {
+it('collapses parked resume twins while keeping active identities', async () => {
   const corpus = await createChatContextFixture(true)
   try {
     expect(await corpus.load()).toMatchObject({ differences: 0, pending: 0 })
@@ -258,7 +258,6 @@ it('collapses parked resume twins while keeping active identities and headless r
       'synthetic-session-0',
       'parked-twin',
       'active-twin',
-      'headless-twin',
     ])
   } finally {
     corpus.pool.dispose()

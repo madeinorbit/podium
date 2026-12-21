@@ -104,11 +104,12 @@ describe('server transfer lifecycle', () => {
       publicUrl: 'https://promoted.example',
       bindHost: '0.0.0.0',
     })
-    expect(loadSupervisorState(root).assignment).toEqual({ server: true, agentExecution: false })
+    // The target ran agents as a daemon and keeps that assignment when it becomes the server.
+    expect(loadSupervisorState(root).assignment).toEqual({ server: true, agentExecution: true })
     expect(loadConfig().serverUrl).toBe('wss://target.example')
     finalizeTargetServerPromotion()
     expect(loadConfig().serverUrl).toBeUndefined()
-    expect(loadSupervisorState(root).assignment).toEqual({ server: true, agentExecution: false })
+    expect(loadSupervisorState(root).assignment).toEqual({ server: true, agentExecution: true })
     expect(loadSupervisorState(root).machineId).toBe(state.machineId)
   })
 

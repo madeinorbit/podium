@@ -1625,14 +1625,14 @@ export class VisibleCollection {
     this.demand.reportObserved()
   }
 
-  /** Borrow the filed children, without walking hidden historical branches. */
+  /** Borrow the filed children, without walking hidden historical branches or starting filing. */
   children(id: string): readonly string[] {
-    return this.nested.lane(id)
+    return this.nested.borrow(id)
   }
 
   /** Borrow every filed row, including nested rows, in the maintained order. */
   ids(): readonly string[] {
-    return this.visible.lane(VISIBLE)
+    return this.visible.borrow(VISIBLE)
   }
 
   /**

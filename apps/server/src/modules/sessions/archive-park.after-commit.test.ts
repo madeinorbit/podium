@@ -98,10 +98,11 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
 
     await expect(
       reg.sessionStore.transact(async () => {
-        await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
+        await reg.services.sessionColumns.setArchived(
+          reg.live.sessions.serverWriter,
           sessionId,
-          archived: true,
-        })
+          true,
+        )
         throw new Error('forced rollback')
       }),
     ).rejects.toThrow('forced rollback')
@@ -119,12 +120,14 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
 
     let parksInsideTheUnitOfWork = -1
     await reg.sessionStore.transact(async () => {
-      await sessionColumns(reg).setArchived(reg.live.sessions.serverWriter, {
+      await reg.services.sessionColumns.setArchived(
+        reg.live.sessions.serverWriter,
         sessionId,
-        archived: true,
-      })
+        true,
+      )
       parksInsideTheUnitOfWork = (await parksOf(reg, sessionId)).length
     })
+    await reg.sessionFollower.catchUp(sessionId)
 
     expect(parksInsideTheUnitOfWork).toBe(1)
     await new Promise((resolve) => setTimeout(resolve, 50))

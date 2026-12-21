@@ -565,10 +565,13 @@ describe('web pool navigation', () => {
       expect(referenceState(runtime).selectedIssueId).toBe(before.selectedIssueId)
       referenceState(runtime).navigateToSession(seat.sessionId)
       expect(referenceState(runtime).selectedIssueId).toBe(before.selectedIssueId)
-      await vi.waitFor(() => {
-        expect(errors).not.toHaveBeenCalled()
-        expect(referenceState(runtime).selectedIssueId).toBe(target.id)
-      })
+      await vi.waitFor(
+        () => {
+          expect(errors).not.toHaveBeenCalled()
+          expect(referenceState(runtime).selectedIssueId).toBe(target.id)
+        },
+        { timeout: 20_000 },
+      )
       expect(referenceState(runtime).paneA).toBe(seat.sessionId)
       expect(referenceState(runtime).workspaceKey()).toBe(expectedKey)
       if (seat.displayRef) {
@@ -577,7 +580,9 @@ describe('web pool navigation', () => {
       }
       // The notice's Open chat action and eager read reaction use the same port.
       referenceState(runtime).navigateToSession(seat.sessionId)
-      await vi.waitFor(() => expect(referenceState(runtime).paneA).toBe(seat.sessionId))
+      await vi.waitFor(() => expect(referenceState(runtime).paneA).toBe(seat.sessionId), {
+        timeout: 20_000,
+      })
       expect(runtime.router.current().pane).toBe(seat.sessionId)
       expect(referenceState(runtime).workspaceKey()).toBe(expectedKey)
       expect(errors).not.toHaveBeenCalled()

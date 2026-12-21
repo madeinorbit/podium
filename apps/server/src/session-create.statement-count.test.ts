@@ -38,6 +38,7 @@ interface Fixture {
   frames: ControlMessage[]
   followEffects: boolean
   finishParkingRefreshes(): Promise<void>
+  finishLoginPropagation(): Promise<void>
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
@@ -80,6 +81,40 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     wakeUp: { pollIntervalMs: 0 },
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // GitRefWatchRefresh debounces two seconds after the saved records hydration and the attach
+  // below write; its pass would land inside the 5-session count but not the 200-session one.
+  // This pin measures session create, so the watch recheck takes no statements here.
+  reg.gitRefWatch.landingBasesChanged = async () => {}
+  // A handed-over start triggers login propagation fire-and-forget. Hold its
+  // schedule until the run reaches a known point, then execute it sequentially:
+  // otherwise its reads race the operation's other root statements differently
+  // on each engine and fixture size, moving the round-trip pin.
+  type LoginPropagationInput = Parameters<typeof reg.live.loginPropagation.schedule>[0]
+  type LoginPropagationResult = Awaited<ReturnType<typeof reg.live.loginPropagation.schedule>>
+  const scheduleLoginPropagation = reg.live.loginPropagation.schedule.bind(
+    reg.live.loginPropagation,
+  )
+  const deferredLoginPropagation: Array<{
+    input: LoginPropagationInput
+    resolve: (result: LoginPropagationResult) => void
+    reject: (error: unknown) => void
+  }> = []
+  vi.spyOn(reg.live.loginPropagation, 'schedule').mockImplementation(
+    (input) =>
+      new Promise<LoginPropagationResult>((resolve, reject) => {
+        deferredLoginPropagation.push({ input, resolve, reject })
+      }),
+  )
+  const finishLoginPropagation = async () => {
+    while (deferredLoginPropagation.length > 0) {
+      const { input, resolve, reject } = deferredLoginPropagation.shift()!
+      try {
+        resolve(await scheduleLoginPropagation(input))
+      } catch (error) {
+        reject(error)
+      }
+    }
+  }
   // POD-7681: root-level parking triggers are not retained database effects; await their real work.
   const parkingRefreshes = new Set<Promise<void>>()
   const refresh = reg.parkingFacts.refresh.bind(reg.parkingFacts)
@@ -152,6 +187,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     await settle(reg)
   }
   await finishParkingRefreshes()
+  await finishLoginPropagation()
   // The driver probe counts completions, including reads setup already issued.
   await (store.database as unknown as { executor: RootStoreExecutor }).executor.scheduler.settled()
   return {
@@ -164,6 +200,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     frames,
     followEffects,
     finishParkingRefreshes,
+    finishLoginPropagation,
   }
 }
 
@@ -179,6 +216,7 @@ const pin = (
     // POD-7758: await actual hand-over, without adding SQL polling to the measured window.
     await nextRunCommand(f.frames, created.sessionId)
     await settle(f.reg)
+    await f.finishLoginPropagation()
     if (f.followEffects) {
       await settledEffects(f.store, f.reg.live.effects?.runner)
       await settle(f.reg)
@@ -274,7 +312,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // observation-checkpoint join and command-cancel read (+5): 67 -> 72.
     // POD-8378: run in an operation, as production does (a tRPC call or the launch effect): the
     // operation's memos (the repo registry, accounts, grants, settings) are shared: 72 -> 67.
-    const counts = await expectConstantStatements(draft, 67)
+    // The integration branch's row/query merges: 67 -> 65.
+    const counts = await expectConstantStatements(draft, 65)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -294,7 +333,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
 
   it('in-process pin is armed', async () => {
     // POD-7758/POD-7759: match the draft's first-start command and completed hand-over.
-    await expectArmed(draft, 67, plantPerSession)
+    await expectArmed(draft, 65, plantPerSession)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -311,7 +350,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7758: include command creation and completed hand-over, excluding the daemon's start-material request: 60 -> 85.
     // POD-8238: the five statements above, less the parking-facts transaction (begin, commit): 85 -> 88.
     // POD-8378: in an operation, the same five statements fewer: 88 -> 83.
-    await expectConstantRoundTrips(draft, 83)
+    // The integration branch's row/query merges: 83 -> 81.
+    await expectConstantRoundTrips(draft, 81)
   }, 90_000)
 
   it('in process, a session on an issue', async () => {
@@ -340,7 +380,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-8238: measured 77 at c67725f614, the same +5 as a draft (no reference list was
       // captured for this pin at dd7fd24a1a): 72 -> 77.
       // POD-8378: run in an operation, as production does: 77 -> 71.
-      71,
+      // The integration branch's row/query merges: 71 -> 69.
+      69,
     )
   })
 
@@ -396,7 +437,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     120_000,
   )
 
-  const trpcStatements = 156
+  const trpcStatements = 148
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
@@ -451,7 +492,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-8238: the five statements, less the parking-facts transaction: 201 -> 204.
       // POD-8365: the same eleven statements as above, one round trip each: 204 -> 215.
       // POD-8378: the same nine statements, one round trip each: 215 -> 206.
-      await expectConstantRoundTrips(trpc, 206)
+      await expectConstantRoundTrips(trpc, 196)
     },
     60_000,
   )

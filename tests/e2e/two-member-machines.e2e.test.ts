@@ -83,6 +83,8 @@ describe('two members on independent machine processes', () => {
       supervisorState.generation = 1
       saveSupervisorState(state, supervisorState)
       const supervisor = createMachineSupervisorConnection({
+        // Every live dial resolves its address through /live/where (POD-9105).
+        liveDirectory: true,
         serverUrl: `ws://127.0.0.1:${f.handle.port}`,
         stateDir: state,
         state: supervisorState,

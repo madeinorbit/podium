@@ -3242,6 +3242,56 @@ describe('adopt', () => {
     expect(adopted.event.provenance).toBe('live')
     expect(Number(adopted.event.cursor.components.seq)).toBeGreaterThan(lastSeq)
   })
+  it('restores a durable provider cursor and turn epoch on a fresh daemon rebind', async () => {
+    const world = makeWorld()
+    const session = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = session.binding.sessionId
+    const lastSeq = Number((await session.snapshot()).cursor.components.seq)
+    const restarted = createTerminalRuntime(
+      { ...world.host, now: () => world.host.now() + 10_000 },
+      undefined,
+      createMemoryDriverSlots(),
+    )
+    const before = world.frames.length
+    restarted.register(
+      {
+        sessionId,
+        agentKind: 'claude-code',
+        cwd: SPEC.workdir,
+        resume: null,
+        observerGeneration: 2,
+        bindingVersion: 2,
+        rebind: true,
+        providerCursor: { segmentId: 'claude:restored', components: { transcript: 12, hook: 4 } },
+        turnEpoch: 3,
+        closedTurnEpoch: 2,
+      },
+      CLAUDE,
+    )
+    const adopted = world.frames
+      .slice(before)
+      .find(
+        (frame) =>
+          frame.type === 'runtimeEvent' &&
+          frame.event.t === 'process' &&
+          frame.event.ev.ev === 'adopted',
+      )
+    expect(adopted).toMatchObject({
+      type: 'runtimeEvent',
+      event: {
+        t: 'process',
+        ev: { ev: 'adopted', bindingVersion: 2 },
+        turnEpoch: 3,
+        cursor: {
+          segmentId: 'claude:restored',
+          components: { transcript: 12, hook: 4 },
+        },
+      },
+    })
+    if (adopted?.type === 'runtimeEvent')
+      expect(Number(adopted.event.cursor.components.seq)).toBeGreaterThan(lastSeq)
+    restarted.dispose()
+  })
   it('composes the host before returning adoption and propagates reconstruction failure', async () => {
     const world = makeWorld()
     const driver = world.runtime.driverFor('claude-code', CLAUDE)
@@ -3371,6 +3421,45 @@ describe('adopt', () => {
 })
 
 describe('observation translation', () => {
+  it('joins a provider segment to the driver-local cursor on the first published event after a state-only observation', async () => {
+    const world = makeWorld()
+    const handle = await world.runtime.driverFor('claude-code', CLAUDE).create(SPEC)
+    const sessionId = handle.binding.sessionId
+    world.runtime.observe({
+      type: 'sessionResumeRef',
+      sessionId,
+      resume: { kind: 'claude-session', value: 'native-id' },
+      confidence: 'exact',
+      observerGeneration: 1,
+      bindingVersion: handle.binding.bindingVersion,
+    })
+    const provider = { segmentId: 'claude:native-id', components: { transcript: 0, hook: 0 } }
+    // A state-only observation is emitted locally but dropped before the server; it
+    // must not hide the driver-local binding cursor the next turn has to follow.
+    world.observe(sessionId, { providerSessionId: 'native-id', providerCursor: provider })
+    world.observe(sessionId, {
+      providerSessionId: 'native-id',
+      providerCursor: { segmentId: 'claude:native-id', components: { transcript: 0, hook: 1 } },
+      transitionKind: 'turn_opened',
+      priorPhase: 'idle',
+      nextPhase: 'working',
+      turnEpoch: 1,
+    })
+    const turn = world.frames.find(
+      (frame) =>
+        frame.type === 'runtimeEvent' &&
+        frame.event.t === 'turn' &&
+        frame.event.ev.ev === 'started',
+    )
+    expect(turn).toBeDefined()
+    if (!turn || turn.type !== 'runtimeEvent') throw new Error('turn frame missing')
+    expect(turn.event.cursor).toMatchObject({
+      segmentId: 'claude:native-id',
+      predecessorSegmentId: `driver:${sessionId}`,
+    })
+    world.runtime.dispose()
+  })
+
   const base: AgentObservation = {
     podiumSessionId: 'session-1' as SessionId,
     provider: 'claude-code',

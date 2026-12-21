@@ -21,6 +21,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { loggedRows } from './test-support/logged-rows'
 import { StoreModelLedger as Ledger } from './test-support/model-ledger'
 import { requestPartsOf } from './test-support/request-parts'
+import { runStarted } from './test-support/session-run'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */
@@ -79,6 +80,7 @@ describe('characterization: session roundtrip across daemon reconnect (contract 
       agentKind: 'claude-code',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     // Spawn control message shape — the daemon-facing half of the contract.
     expect(daemon1).toContainEqual(
       expect.objectContaining({ type: 'spawn', sessionId, agentKind: 'claude-code', cwd: '/proj' }),

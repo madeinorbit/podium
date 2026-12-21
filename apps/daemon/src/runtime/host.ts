@@ -85,6 +85,15 @@ export function daemonRuntimeHost(
     observationLease: (sessionId) => {
       const frame = ctx.sessions.get(sessionId)?.order?.frame
       if (!frame) return undefined
+      const checkpoint = ctx.observers.observationCheckpoint?.(sessionId)
+      const restored =
+        checkpoint &&
+        (frame.observationGeneration === undefined ||
+          checkpoint.lifecycleObservationGeneration <= frame.observationGeneration) &&
+        (frame.observationBindingVersion === undefined ||
+          checkpoint.bindingVersion <= frame.observationBindingVersion)
+          ? checkpoint
+          : undefined
       return {
         ...(frame.observationGeneration !== undefined
           ? { observerGeneration: frame.observationGeneration }
@@ -92,6 +101,9 @@ export function daemonRuntimeHost(
         ...(frame.observationBindingVersion !== undefined
           ? { bindingVersion: frame.observationBindingVersion }
           : {}),
+        ...(restored?.providerCursor ? { providerCursor: restored.providerCursor } : {}),
+        ...(restored ? { turnEpoch: restored.turnEpoch } : {}),
+        ...(restored?.terminalFence ? { closedTurnEpoch: restored.terminalFence.turnEpoch } : {}),
       }
     },
     recover: (input) => recoverTerminalProcess(ctx, input),

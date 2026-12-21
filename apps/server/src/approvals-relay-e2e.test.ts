@@ -9,6 +9,7 @@ import { expireDueCommands } from './modules/machine-commands'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { settledEffects } from './test-support/effects'
+import { bindFixtureMemberships } from './test-support/fixture-memberships'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 
@@ -32,6 +33,7 @@ describe('approval broker relay e2e (#410)', () => {
 
   beforeEach(async () => {
     registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    bindFixtureMemberships(registry.sessionStore.users)
     registries.push(registry)
     machineId = registry.sessionStore.hostMachine!.id
     daemonInbox = []

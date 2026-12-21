@@ -20,9 +20,11 @@
  *     remove), which must find nothing to change;
  */
 
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asSessionId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
+import { bindFileJobStorage } from '../modules/files/job-storage'
 import type { SessionStore } from '../store'
 import { seedSessionRow, seedSessionRows } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
@@ -65,6 +67,9 @@ afterEach(async () => {
 async function twoSeeded(): Promise<readonly [SessionStore, SessionStore]> {
   const stores = await openWorkspaceStores([WS.a, WS.b], { path: ':memory:' })
   opened = stores[0]
+  bindFileJobStorage(stores[0]!.database, new MemoryBlobStorage(), {
+    runWriter: async (run) => await run(),
+  })
   await seed(stores[0], 'a')
   await seed(stores[1], 'b')
   return stores

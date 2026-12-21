@@ -48,9 +48,10 @@ const SPLIT = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_workspace-me
 const keysOf = (patterns: readonly KeyPattern[]): string[] =>
   patterns.map((p) => ('key' in p ? p.key : `${p.prefix}example`))
 
-// Session tool tokens arrived after the frozen split (POD-7776). That secret did not
-// exist at the split; a look-ahead fixture key stays in server_secrets like any unknown key.
-const SECRETS_AFTER_SPLIT = ['sessionTools.tokenKey']
+// Session and machine-upload token keys arrived after the frozen split (POD-7776, POD-9060).
+// Those secrets did not exist at the split; a look-ahead fixture key stays in server_secrets
+// like any unknown key.
+const SECRETS_AFTER_SPLIT = ['sessionTools.tokenKey', 'machineUploads.tokenKey']
 const WORKSPACE_SECRETS_AT_SPLIT = keysOf(WORKSPACE_SECRET_KEYS).filter(
   (key) => !SECRETS_AFTER_SPLIT.includes(key),
 )

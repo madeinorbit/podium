@@ -561,7 +561,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // its queue row. Measured on the agents VM at both sizes: 104 -> 110, still fixed.
   // POD-8335: one unit for the message, turn and receipt removes four registry
   // reads and the separate apply check: 110 -> 105, measured at both sizes on the VM.
-  const trpcSessionStatements = 105
+  const trpcSessionStatements = 99
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -644,7 +644,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 138; with POD-8378 140. 190 -> 140.
       // POD-7808: the saved outcome and atomic admission add six fixed round trips.
       // POD-8335: one unit shares the registry and apply check: 146 -> 141.
-      141,
+      // The integration branch's row/query merges: 141 -> 135.
+      135,
     )
   })
 
@@ -758,7 +759,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // observation checkpoints: +3) and who is connected from machine_links (+2): 20 -> 25.
       // POD-8378: the repo registry read (+2): 25 -> 27.
       // POD-7808: the adapter reads its saved outcome once: 27 -> 28.
-      28,
+      // The integration branch's row/query merges: 28 -> 27.
+      27,
     )
   })
 
@@ -794,7 +796,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 97; with POD-8378 99. 130 -> 99.
   // POD-7808: the saved outcome and atomic admission cost five fixed statements: 99 -> 104.
   // POD-8335: the same shared unit removes five statements: 104 -> 99.
-  const relaySessionStatements = 99
+  const relaySessionStatements = 91
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -834,7 +836,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // Integrate ec096ff153 (POD-8383, messages to parked agents) runs 127; with POD-8378 129. 172 -> 129.
     // POD-7808: five fixed round trips for the saved outcome and atomic admission.
     // POD-8335: one unit shares the registry and apply check: 134 -> 129.
-    await expectConstantRoundTrips(relayToSession, 129)
+    // The integration branch's row/query merges: 129 -> 121.
+    await expectConstantRoundTrips(relayToSession, 121)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -852,7 +855,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // observation checkpoints: +3) and who is connected from machine_links (+2): 27 -> 32.
       // POD-8378: the repo registry read (+2): 32 -> 34.
       // POD-7808: the adapter reads its saved outcome once: 34 -> 35.
-      35,
+      // The integration branch's row/query merges: 35 -> 34.
+      34,
     )
   })
 
@@ -873,7 +877,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // observation checkpoints): 24 -> 27.
       // POD-8378: the repo registry read (+2): 27 -> 29.
       // POD-7808: the adapter reads its saved outcome once: 29 -> 30.
-      30,
+      // The integration branch's row/query merges: 30 -> 29.
+      29,
     )
   })
 })

@@ -437,7 +437,7 @@ describe('SessionFactsReader [POD-3857]', () => {
     // read of a session that may not be resident goes through the session
     // records (indexed repository queries), never a store or a service the
     // reader reaches by itself.
-    expect(SessionFactsReader.length).toBe(2)
+    expect(SessionFactsReader.length).toBe(3)
     expect(new SessionFactsReader(new Map()).running()).toEqual([])
     await expect(new SessionFactsReader(new Map()).readAll()).rejects.toThrow('no session records')
     const sessions = new Map(CORPUS().map((row) => [row.sessionId, row]))
@@ -485,6 +485,7 @@ describe('SessionFactsReader [POD-3857]', () => {
       {
         sessions: new Map(CORPUS().map((row) => [row.sessionId, row])),
         view: { wire, list },
+        deps: { savedReadings: { readSavedReadings: async () => new Map() } },
       },
     )
     const facts = lifecycle.residentRunningFacts()

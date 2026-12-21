@@ -157,9 +157,9 @@ describe('the rollup walk', () => {
 })
 
 describe('CostHarness derivation (4.2)', () => {
-  it('accepts exactly the three usage-bearing harnesses, on the same wire', () => {
-    expect([...CostHarness.options]).toEqual(['claude-code', 'codex', 'grok'])
-    for (const kind of ['claude-code', 'codex', 'grok'] as const) {
+  it('accepts exactly the four usage-bearing harnesses, on the same wire', () => {
+    expect([...CostHarness.options]).toEqual(['claude-code', 'codex', 'grok', 'antigravity'])
+    for (const kind of ['claude-code', 'codex', 'grok', 'antigravity'] as const) {
       expect(CostHarness.safeParse(kind).success).toBe(true)
     }
     for (const kind of ['opencode', 'cursor', 'pi', 'shell', '']) {

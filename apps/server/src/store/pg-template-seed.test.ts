@@ -94,3 +94,8 @@ describe.runIf(testStoreEngine() === 'pg')('the Postgres template seed', () => {
     ).toEqual(Object.fromEntries(sqlite.map((table) => [table.name, table.rows.length])))
   })
 })
+
+
+it.runIf(testStoreEngine() !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
+  expect(testStoreEngine()).toBe('sqlite')
+})

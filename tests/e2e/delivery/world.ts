@@ -536,7 +536,7 @@ export class DeliveryWorld {
     messages: readonly TrackedMessage[],
     options: { quietMs?: number; timeoutMs?: number } = {},
   ): Promise<void> {
-    const quietMs = options.quietMs ?? 6_000
+    const quietMs = options.quietMs ?? 12_000
     const deadline = Date.now() + (options.timeoutMs ?? 90_000)
     let last = ''
     let stableSince = Date.now()

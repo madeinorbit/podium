@@ -25,11 +25,14 @@ import {
 import {
   describeGrowth,
   measureAtSizes,
+  type PinnedStatementCount,
+  pinnedCountFor,
   type ProbeTarget,
   type StatementPin,
   type StatementTally,
   tallyOf,
 } from './statement-count'
+import { testStoreEngine } from './pg-test-database'
 
 /** What one operation cost in round trips, and in statements beside them. */
 export interface RoundTripTally {
@@ -108,7 +111,7 @@ function asTally(tally: RoundTripTally): StatementTally {
  */
 export async function expectConstantRoundTrips<Fixture>(
   pin: StatementPin<Fixture>,
-  expected: number,
+  expected: PinnedStatementCount,
   /** For a pin that counts on a connection of its own (`StatementPin.count`). */
   countOn?: (
     fixture: Fixture,
@@ -141,6 +144,7 @@ export async function expectConstantRoundTrips<Fixture>(
   })
   const [smallSize, largeSize] = pin.sizes ?? [5, 200]
   const detail = describeGrowth(counts.small, counts.large)
+  const pinned = pinnedCountFor(expected, testStoreEngine())
   // For the hosted round-trip report (docs/measurements/pod-6958-hosted-round-trips.md):
   // the calls by kind, when asked for.
   if (process.env.PODIUM_ROUND_TRIP_REPORT === '1') {
@@ -159,7 +163,7 @@ export async function expectConstantRoundTrips<Fixture>(
   ).toBe(counts.small.statements)
   expect(
     counts.small.statements,
-    `${pin.name}: pinned at ${expected} round trips, made ${counts.small.statements}\n${detail}`,
-  ).toBe(expected)
+    `${pin.name}: pinned at ${pinned} round trips, made ${counts.small.statements}\n${detail}`,
+  ).toBe(pinned)
   return counts
 }

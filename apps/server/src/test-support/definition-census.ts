@@ -557,6 +557,10 @@ export const RAW_SQL_EXEMPT: ReadonlyMap<string, string> = new Map([
     'apps/server/src/modules/messages/context-providers.ts:input',
     "Not SQL: a message context provider's `prepare(input)`, which builds the text put in front of one message (POD-7777).",
   ],
+  [
+    'apps/server/src/modules/workspace-import/service.ts:entries',
+    "Not SQL: the transcript stage's `prepare(entries)`, which checks and writes the copied transcript plan (POD-9040).",
+  ],
 ])
 
 /**

@@ -52,6 +52,7 @@ import {
   roundTripRecorder,
 } from './test-support/round-trip-count'
 import {
+  type EngineStatementCounts,
   expectArmed,
   expectConstantStatements,
   quietBackgroundWork,
@@ -105,7 +106,42 @@ async function world(size: number, delta = false): Promise<World> {
   const dir = mkdtempSync(join(tmpdir(), 'pod-6227-sync-feed-'))
   const path = join(dir, 'podium.db')
   const store = await openTestStore(path)
+  // A Postgres NOTIFY is delivered to this process's listener asynchronously and can outlive
+  // world setup, waking a feed tail or a nudge read inside a counted admission. Mute the
+  // wake-up publishers while the fixture writes and restores them once it is settled.
+  const wakeUps = store.database.wakeUps
+  const muted = {
+    publish: wakeUps.publish,
+    publishMachineNudge: wakeUps.publishMachineNudge,
+    publishJob: wakeUps.publishJob,
+    publishEffects: wakeUps.publishEffects,
+    publishCredentials: wakeUps.publishCredentials,
+    publishMemberAccess: wakeUps.publishMemberAccess,
+    publishVisibility: wakeUps.publishVisibility,
+    publishWorkspaceState: wakeUps.publishWorkspaceState,
+    publishSavedReadings: wakeUps.publishSavedReadings,
+    publishMachineLinks: wakeUps.publishMachineLinks,
+    publishClientLogLevels: wakeUps.publishClientLogLevels,
+  }
+  wakeUps.publish = () => {}
+  wakeUps.publishMachineNudge = () => {}
+  wakeUps.publishJob = () => {}
+  wakeUps.publishEffects = () => {}
+  wakeUps.publishCredentials = () => {}
+  wakeUps.publishMemberAccess = () => {}
+  wakeUps.publishVisibility = () => {}
+  wakeUps.publishWorkspaceState = () => {}
+  wakeUps.publishSavedReadings = () => {}
+  wakeUps.publishMachineLinks = () => {}
+  wakeUps.publishClientLogLevels = () => {}
+  const restoreWakeUps = () => Object.assign(wakeUps, muted)
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // A session's handed-over start triggers login propagation fire-and-forget; it belongs to
+  // the start, not this feed pin, and its opt-in read would otherwise race the admission.
+  reg.live.loginPropagation.schedule = async () => ({
+    status: 'skipped',
+    reason: 'feed admission pin',
+  })
   // The daemon runs no `session.run`: a run it played would poll its session's state every
   // 20 ms until the session bound, which a test daemon never does, so a counted window caught
   // one read per session at the large size, more the longer the window (POD-7769).
@@ -156,6 +192,10 @@ async function world(size: number, delta = false): Promise<World> {
   }
   // The feed identity is minted on first use and cached; mint it here.
   await reg.syncDelta.serving.identity()
+  // A delayed nudge from the setup's commands must not hand commands over inside a pin's
+  // window, and admission reads the store only.
+  await reg.machineCommands.close()
+  restoreWakeUps()
   return { dir, path, store, reg, owner, issues, from }
 }
 
@@ -184,6 +224,11 @@ async function settle(reg: SessionRegistry): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
   await reg.live.sessions.flushBroadcasts()
   await new Promise((resolve) => setTimeout(resolve, 20))
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+  await reg.sessionStore.database.effectsSettled()
+  await reg.changeLedger.authority.settled()
+  await reg.machineNudges.settled()
+  await reg.machineCommands.settled()
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
@@ -442,7 +487,18 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // gone (8c9fbeac11: ship orders, holds and delivery receipts, two reads each, and the
   // stack edges, -7); the quota summary reads the saved readings (+1); one workspace_meta
   // key read (+1); the draft-time reads become the listed-at reads (0): 73 -> 68.
-  const bootstrapStatements = 68
+  const bootstrapStatements: EngineStatementCounts = {
+    sqlite: 71,
+    pg: 70,
+    reason:
+      "SQLite prepares its read-session PRAGMA/BEGIN setup through the handle, which countWorker counts as one raw statement; Postgres pipelines BEGIN with the first driver read.",
+  }
+  const bootstrapRoundTrips: EngineStatementCounts = {
+    sqlite: 70,
+    pg: 69,
+    reason:
+      "SQLite's handle-prepared read-session setup adds one raw round trip beside the closing rollback; Postgres pipelines BEGIN with the first read and closes with one rollback.",
+  }
   it('a bootstrap for the owner', async () => {
     await expectConstantStatements(bootstrap, bootstrapStatements)
   })
@@ -461,7 +517,7 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
     // POD-8045: the session records read no draft time; the session projection reads it: 68 -> 70.
     // POD-8238: the shipper's seven reads are gone, the saved quota readings and one
     // workspace_meta key read are one trip each: 70 -> 65.
-    await expectConstantRoundTrips(bootstrap, 65, (_w, go) => countWorkerTrips(go))
+    await expectConstantRoundTrips(bootstrap, bootstrapRoundTrips, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(

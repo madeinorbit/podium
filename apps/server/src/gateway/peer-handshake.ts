@@ -379,6 +379,27 @@ export async function prepareDaemonFrame(
       rotatedPublicKey = credential.rotation.newPublicKey
     }
   }
+  // S7 enrolls new identities with keypairs only. A shipped token-only envelope
+  // daemon cannot supply that key: say so before the wire gate, without redeeming
+  // its code or inspecting a machine row. Keep all credential/identity failures
+  // behind the generic denial.
+  if (
+    inventoryHello.success &&
+    inventoryHello.data.credential.kind === 'pairCode' &&
+    inventoryHello.data.credential.publicKey === undefined
+  ) {
+    const version = inventoryHello.data.build?.appVersion
+    return {
+      outcome: {
+        kind: 'rejected',
+        reply: {
+          type: 'peerHelloRejected',
+          reason: 'auth-failed',
+          message: `Daemon ${version ?? 'unknown version'} cannot pair with this server: keypair enrollment is required; install the current daemon and pair again.`,
+        },
+      },
+    }
+  }
   const carried = {
     ...(inventoryHello.success && inventoryHello.data.bindingSessionIds !== undefined
       ? { bindingSessionIds: inventoryHello.data.bindingSessionIds }

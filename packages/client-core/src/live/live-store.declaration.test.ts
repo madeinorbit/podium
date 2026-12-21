@@ -184,7 +184,9 @@ describe('declaration-driven live parts', () => {
 
   it('has no hand-written per-topic map, dispatch or demand callback (source grep)', () => {
     const check = (source: string) => {
-      expect(source.match(/observable\.map</g)).toHaveLength(1)
+      // The per-topic readings map and the session activity feed are both
+      // declaration-backed; no hand-written per-topic map is allowed here.
+      expect(source.match(/observable\.map</g)).toHaveLength(2)
       expect(source).not.toMatch(
         /(?:machineConditions|machineMetrics|sessionConditions|sessionTerminalStates)\s*=\s*observable/,
       )

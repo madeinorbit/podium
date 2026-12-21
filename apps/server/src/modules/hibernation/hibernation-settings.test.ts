@@ -17,6 +17,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../live/relay'
+import { localRefreshOf } from '../local-refresh'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { attachTestClient } from '../../test-support/client-transport'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -43,6 +44,9 @@ async function world(extraCaps: readonly string[] = []) {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
+  // The parking-facts listener joins the workspace's local refresh on creation;
+  // wait for its starting position so later attachment writes are all told.
+  await localRefreshOf(store).positioned()
   const machine = store.hostMachine!.id
   const frames: ControlMessage[] = []
   const connect = async (held: unknown[] = []) => {

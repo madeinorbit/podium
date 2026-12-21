@@ -1169,6 +1169,30 @@ export function createMachineSupervisorConnection(
           settleFirst(false)
           return
         }
+        if (
+          answer.refusal === 'not-found' &&
+          selected.kind !== 'pairCode' &&
+          deps.pairCode &&
+          !usePairCode &&
+          !failedRecoveryAttempt
+        ) {
+          // The directory refuses an unknown machine key the same way as an unknown workspace.
+          // A fresh pairing's key is not enrolled until its first pair hello, so try the captured
+          // one-use code next, as the socket's auth-failed path does.
+          usePairCode = true
+          liveWait = 'now'
+        } else if (answer.refusal === 'not-found' && selected.kind === 'pairCode') {
+          // The directory refuses an unknown or expired pair code without saying whether the
+          // workspace exists. A pairing client shows the ceremony's own refusal.
+          closed = true
+          registration('rejected', recoveryRequest())
+          reportConnectivity({
+            state: 'unauthorized',
+            authorizationReason: 'peerHelloRejected: invalid or expired code',
+          })
+          settleFirst(false)
+          return
+        }
         if (answer.refusal === 'update-required') {
           // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the
           // grant the link would have sent. It goes where that frame would, from this server.

@@ -12,9 +12,9 @@ import { SessionRuntimeGateway, type SessionRuntimeGatewayPorts } from './runtim
 const SESSION = 'session-1' as SessionId
 const MACHINE = 'machine-1' as MachineId
 
-function makeGateway(
-  overrides: { events?: Partial<SessionRuntimeGatewayPorts['events']> } = {},
-): { gateway: SessionRuntimeGateway } {
+function makeGateway(overrides: { events?: Partial<SessionRuntimeGatewayPorts['events']> } = {}): {
+  gateway: SessionRuntimeGateway
+} {
   const durableEvents: import('@podium/protocol/daemon').RuntimeEvent[] = []
   return {
     gateway: new SessionRuntimeGateway({
@@ -255,6 +255,36 @@ describe('paced runtime ingress', () => {
     expect(batches.flat()).toEqual(Array.from({ length: 70 }, (_, n) => n))
     expect(folds).toEqual(batches)
     expect(each).toEqual(Array.from({ length: 70 }, (_, n) => n))
+  })
+
+  it('fans an item-stored result out with its store positions only when the store took it', async () => {
+    let stored: { key: string; seq: number; rev: number; change: 'new' | 'same' } = {
+      key: 'earlier',
+      seq: 2,
+      rev: 2,
+      change: 'new',
+    }
+    const { gateway } = makeGateway({
+      events: {
+        record: async () => ({ kind: 'item-stored', chatItems: [stored], publish: true }),
+      },
+    })
+    const folds: {
+      seq: number | undefined
+      positions: readonly unknown[]
+    }[] = []
+    gateway.onEvents(async (_sessionId, values, positions) => {
+      folds.push({
+        seq: values[0]?.cursor.components.seq,
+        positions: [...positions],
+      })
+    })
+    const result = await gateway.record(MACHINE, { sessionId: SESSION, event: event(4) })
+    expect(result).toEqual({ kind: 'item-stored', chatItems: [stored], publish: true })
+    expect(folds).toEqual([{ seq: 4, positions: [[stored]] }])
+    stored = { key: 'earlier', seq: 2, rev: 2, change: 'same' }
+    await gateway.record(MACHINE, { sessionId: SESSION, event: event(4) })
+    expect(folds).toHaveLength(1)
   })
 
   it('retries a failed slice one event at a time, so one bad event fails alone', async () => {
