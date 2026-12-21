@@ -7,6 +7,7 @@ import { TranscriptWindowRow, transcriptGeometry, useTranscriptWindow } from './
 let host: HTMLDivElement, root: Root, top = 0
 let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
 let observers: ResizeObserverCallback[] = []
+let currentWindow: ReturnType<typeof useTranscriptWindow>
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
 function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', open = 0, duplicate, ghost, images = false }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean }) {
   const scroll = useRef<HTMLDivElement | null>(null)
@@ -19,6 +20,7 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', pro
     return ghost === undefined ? list : [...list.slice(0, ghost), 'ghost', ...list.slice(ghost)]
   }, [keys, duplicate, ghost])
   const windowing = useTranscriptWindow(ordered, scroll, mode, open)
+  currentWindow = windowing
   const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
     {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button>{images && index === 1 && <img alt="" src="/sized.png" width="10" height="10" />}{images && index === 2 && <img alt="" src="/unsized.png" />}{images && index === 3 && <span data-transcript-sized=""><img alt="" src="/framed.png" /></span>}</div>}
   </TranscriptWindowRow>
@@ -346,19 +348,34 @@ it('opens with only its newest rows rich and leaves older rows unmeasured until 
 
 it('restores the reading anchor before folding a deferred batch into shells', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="backfill" count={100} open={16} />))
-  scroll(84 * 80)
-  const reader = rich(84)!
+  top = 18 * 80 - 400
+  act(() => root.render(<Fixture key="backfill" count={18} open={16} />))
+  scroll(2 * 80)
+  const reader = rich(2)!
+  const growing = shell(1)
   const scroller = host.querySelector('[data-scroller]')!
-  // Simulate a batch growing above the reader by more than the buffer.
-  // Rects are relative to top in this fixture. The controller compensates
-  // as soon as the batch reports its layout.
-  top -= 2000
-  scroller.addEventListener('podium-transcript-layout', () => { top = 84 * 80 })
-  act(() => vi.runOnlyPendingTimers())
+  // Simulate the nearest row growing above the reader by more than the
+  // buffer when first measured. Rects are relative to top in this fixture.
+  const style = vi.mocked(getComputedStyle).getMockImplementation()!
+  let grew = false
+  vi.mocked(getComputedStyle).mockImplementation(node => {
+    if (node === growing && !grew) {
+      grew = true
+      top -= 2000
+    }
+    return style(node)
+  })
+  const waiting: boolean[] = []
+  scroller.addEventListener('podium-transcript-layout', () => {
+    // The controller restores the anchor. History can enter only once both
+    // opening rows have heights.
+    top = 2 * 80
+    waiting.push(currentWindow.hasDeferred())
+  })
+  act(() => vi.runAllTimers())
+  expect(grew).toBe(true)
+  expect(waiting).toEqual([true, false])
   expect(reader.isConnected).toBe(true)
-  expect(top).toBe(84 * 80)
 })
 
 it('adds a deferred prompt to the offset table when it first draws', () => {
