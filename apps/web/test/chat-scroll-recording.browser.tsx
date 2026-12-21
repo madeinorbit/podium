@@ -11,6 +11,7 @@
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
 import { setTranscriptAnchoringForTests } from '@podium/client-core/react/transcript-scroll'
+import type { TranscriptFollowEvent } from '@podium/client-core/transcript'
 import { addSink, type LogRecord, setNamespaceLevel } from '@podium/logger'
 import type { TranscriptItem } from '@podium/model/browser'
 import { asSessionId, asUserId } from '@podium/model/browser'
@@ -498,7 +499,7 @@ function installChat() {
   const turnStarts = new Set(generated.turnStarts)
   const fixture = createHeaderFixture(20)
   const id = asSessionId('synthetic-session-0')
-  const listeners = new Set<(items: TranscriptItem[], meta: { reset: boolean }) => void>()
+  const listeners = new Set<(event: TranscriptFollowEvent) => void>()
   const errors: string[] = []
   const reads: {
     t: number
@@ -564,7 +565,7 @@ function installChat() {
             text: `${last.text}${last.text ? ' ' : ''}streamed word ${++streamSeq}${streamSeq % 12 === 0 ? '\n\n' : ''}`,
           }
           items = [...items.slice(0, -1), grown]
-          for (const listener of listeners) listener([grown], { reset: false })
+          for (const listener of listeners) listener({ kind: 'items', items: [grown] })
         }, growMs),
         setInterval(() => {
           const index = items.length
@@ -580,7 +581,7 @@ function installChat() {
               : {}),
           } as TranscriptItem
           items = [...items, next]
-          for (const listener of listeners) listener([next], { reset: false })
+          for (const listener of listeners) listener({ kind: 'items', items: [next] })
         }, appendMs),
       ]
     },
@@ -711,7 +712,7 @@ function installChat() {
           ts: new Date().toISOString(),
         } as TranscriptItem
         items = [...items, next]
-        for (const listener of listeners) listener([next], { reset: false })
+        for (const listener of listeners) listener({ kind: 'items', items: [next] })
         watches.push(watch(next.id))
         return next
       }
@@ -831,10 +832,13 @@ function installChat() {
         // frames through it as the socket would.
         hub = runtime.services.connection.hub as unknown as typeof hub
         fixture.publishMachines()
-        runtime.services.connection.hub.subscribeTranscript = (_id, _since, listener) => {
+        runtime.services.connection.hub.followTranscript = (_id, _fromRev, listener) => {
           listeners.add(listener)
-          return () => {
-            listeners.delete(listener)
+          return {
+            refollow() {},
+            close() {
+              listeners.delete(listener)
+            },
           }
         }
         return attachWorklistPool(runtime, (error) => errors.push(error.message))

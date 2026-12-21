@@ -447,7 +447,7 @@ it('pages older history in above the window, then reveals prepared rows from the
   const presentation = new ConversationPresentation()
   const log = new TranscriptLog({
     sessionId: asSessionId('prepared-history'),
-    source: { read: async () => page, subscribe: () => () => {} },
+    source: { read: async () => page, follow: () => ({ refollow() {}, close() {} }) },
     retainHistory: () => presentation.retainHistory,
     retainFrom: () => presentation.retainFrom,
     onChange: (change) => presentation.changed(change),
