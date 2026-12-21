@@ -81,12 +81,13 @@
         "type": "serverRelocation",
         "transferId": "00000000-0000-4000-8000-000000000000",
         "publicUrl": "publicUrl",
-        "claimToken": "claimTokenxxxxxxxxxxxxxxxxxxxxxx"
+        "claimToken": "claimTokenxxxxxxxxxxxxxxxxxxxxxx",
+        "workspaceSlug": "workspaceSlug"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"serverRelocation\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\",\"claimToken\":\"claimTokenxxxxxxxxxxxxxxxxxxxxxx\"}"
+      "encoded": "{\"type\":\"serverRelocation\",\"transferId\":\"00000000-0000-4000-8000-000000000000\",\"publicUrl\":\"publicUrl\",\"claimToken\":\"claimTokenxxxxxxxxxxxxxxxxxxxxxx\",\"workspaceSlug\":\"workspaceSlug\"}"
     },
     {
       "schema": "AccountEventPayload",
