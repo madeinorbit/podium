@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { LocalBlobStorage } from '@podium/blob-store/local'
 import { ISSUE_SYSTEM_POINTER } from '@podium/harness/metadata'
-import { localMembershipReader, type OneTimeCodeOperations } from '@podium/identity'
+import type { OneTimeCodeOperations } from '@podium/identity'
 import type {
   Attribution,
   EffectTarget,
@@ -901,11 +901,18 @@ export class SessionRegistry {
     options: SessionRegistryOptions,
   ): Promise<SessionRegistry> {
     const resolvedStore = store ?? (await SessionStore.open(':memory:'))
-    // A registry built without a supplied store has no identity open to bind its roster.
-    if (store === undefined)
-      resolvedStore.users.setMemberships(
-        localMembershipReader(resolvedStore.identityDatabase(), resolvedStore.workspaceId),
-      )
+    // A registry built without a supplied store has no identity open to bind its roster;
+    // read the bare store's own active member rows as a one-person fixture does.
+    if (store === undefined) {
+      const users = resolvedStore.users
+      users.setMemberships({
+        async firstTwoActiveMembers() {
+          return (await users.recordMembers())
+            .flatMap(({ id, role }) => (role === 'support' ? [] : [{ id, role }]))
+            .slice(0, 2)
+        },
+      })
+    }
     // The registry's Ledger reads the store's change capture (POD-6920).
     await resolvedStore.attachChangeLog()
     // WHAT THE DATA COMPOSITION BUILT (POD-8101, POD-8102, POD-8186): its ledger, feed

@@ -35,6 +35,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type BrowserContext, chromium, type Page } from '@playwright/test'
+import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 import { chatBodyReadPath, TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../apps/server/src/router'
@@ -574,7 +575,7 @@ if (step === 'owner') {
       scheduleKind: 'once',
       runAt: new Date(Date.now() + 70_000).toISOString(),
       targetSessionId: session.id,
-      agentKind: 'claude-code',
+      agentKind: CLAUDE_CODE_HARNESS_KIND,
       prompt,
       enabled: true,
     })
