@@ -11,8 +11,8 @@ const BUFFER = 3
 /** An open draws rich content only for the newest rows that fill this many
  * viewports before its first paint, so an open is not one long task (POD-9124).
  * Its older rows stay unmeasured, out of flow, until the reader comes within
- * NEAR viewports of them; they then join a batch per task, like a page of older
- * history. Nothing grows by itself after the open, so the scrollbar holds still. */
+ * NEAR viewports of them or requests older history. They then join a batch
+ * per task. Nothing grows by itself after the open, so the scrollbar holds still. */
 const OPEN_FILL = 2
 const NEAR = 0.75
 const OPEN_BATCH = 8
@@ -579,7 +579,7 @@ export function useTranscriptWindow(
   }, [fillOpen])
   // After the first paint: once the reader comes near deferred rows, measure
   // them a batch per task, nearest first, and fold each batch straight back to
-  // exact shells. Rows the reader is not near stay deferred.
+  // exact shells. A request for older history can also trigger a batch.
   backfillStep.current = () => {
     const beforePage = requested.current
     requested.current = false

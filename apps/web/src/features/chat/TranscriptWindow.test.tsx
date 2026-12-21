@@ -378,6 +378,19 @@ it('restores the reading anchor before folding a deferred batch into shells', ()
   expect(reader.isConnected).toBe(true)
 })
 
+it('fills an offscreen gap one batch at a time when the reader pages past it', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="head" count={100} open={16} />))
+  // At the head the nearest deferred row is well outside the viewport.
+  // Request the older page before the usual scroll refresh can run.
+  top = 0
+  expect(currentWindow.requestBackfill()).toBe(true)
+  act(() => vi.runOnlyPendingTimers())
+  expect(shell(83).style.height).toBe('80px')
+  expect(shell(82).style.height).toBe('0px')
+})
+
 it('adds a deferred prompt to the offset table when it first draws', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   top = 100 * 80 - 400
