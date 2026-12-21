@@ -171,6 +171,24 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the hosted import job wiring of a database (grants port, object storage, limits); holds services, no rows',
   ),
   nothing(
+    `${S}modules/workspace-import/transcripts.ts`,
+    'indexKey',
+    CODE,
+    'fixed import-spool inventory key validated at module load. The grant store owns the inventory.',
+  ),
+  nothing(
+    `${S}modules/workspace-import/transcripts.ts`,
+    'stateKey',
+    CODE,
+    'fixed import-spool control key validated at module load. The grant store owns the control object.',
+  ),
+  nothing(
+    `${S}modules/workspace-import/transcripts.ts`,
+    'root',
+    CODE,
+    'fixed transcript prefix for listing objects within the selected blob store',
+  ),
+  nothing(
     `${S}modules/derived-family.ts`,
     'SERVED_QUERIES',
     'family and query name',
