@@ -218,7 +218,11 @@ export const HistoryReveal = observer(function HistoryReveal({
       if (ready && list.every(isPrepared)) {
         // The prepared rows' rich trees are no longer needed off-screen.
         if (shown.current.length && !st.waiting.size) setSlice([])
-        if (st.urgent || lead < REVEAL_LEAD * viewport) reveal(list, viewport)
+        // Never prepend above an unmeasured gap. A scroll to the top could
+        // otherwise skip the deferred rows entirely and leave them at zero
+        // height between two pages. Keep preparing ahead while they fill.
+        if ((st.urgent || lead < REVEAL_LEAD * viewport) && !windowing.hasDeferred())
+          reveal(list, viewport)
       } else if (presentation.olderMarkdownReady) scheduleSlice()
     }
     if (presentation.renderStart - bottom < FETCH_ROWS && presentation.olderAvailable)
@@ -272,7 +276,12 @@ export const HistoryReveal = observer(function HistoryReveal({
     const scroll = scroller.current
     if (!scroll) return
     scroll.addEventListener('scroll', schedulePump, { passive: true })
-    return () => scroll.removeEventListener('scroll', schedulePump)
+    // A folded batch can finish without changing the scroll offset.
+    scroll.addEventListener('podium-transcript-layout', schedulePump)
+    return () => {
+      scroll.removeEventListener('scroll', schedulePump)
+      scroll.removeEventListener('podium-transcript-layout', schedulePump)
+    }
   }, [scroller, schedulePump])
 
   useEffect(

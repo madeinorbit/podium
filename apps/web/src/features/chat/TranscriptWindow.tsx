@@ -189,6 +189,8 @@ export interface TranscriptWindow {
   opensMounted: (key: string) => boolean
   /** A deferred row was measured; continue filling the open. */
   settled: () => void
+  /** Open rows still waiting for a height before older history can enter. */
+  hasDeferred: () => boolean
   /** Measure a row rendered off-screen under `key`. It then enters the feed
    *  as a shell of this height, with no rich mount, unless it lands in the
    *  buffer around the viewport. */
@@ -226,7 +228,9 @@ export function useTranscriptWindow(
   const fillQueued = useRef(false)
   const filling = useRef(false)
   const fillRound = useRef(0)
-  const backfillBatch = useRef(OPEN_BATCH)
+  // Start with a single row. A batch of rich messages can span several
+  // viewports before we know its cost, clamping WebKit during the switch.
+  const backfillBatch = useRef(1)
   // An open is a key list of which (almost) nothing is registered yet. Only
   // its newest rows mount rich; paging and arrivals keep measuring new rows
   // before paint, since the reader is looking at them.
@@ -521,6 +525,10 @@ export function useTranscriptWindow(
     }
     return pending
   }, [])
+  const hasDeferred = useCallback(
+    () => ordered.current.some((key) => entries.current.get(key)?.deferred),
+    [],
+  )
   const mountRows = useCallback((rows: readonly string[]) => {
     for (const key of rows) {
       const entry = entries.current.get(key)
@@ -593,8 +601,8 @@ export function useTranscriptWindow(
     flushSync(() => refresh(holdColumn))
     const spent = performance.now() - started
     backfillBatch.current = Math.max(
-      OPEN_BATCH,
-      Math.min(64, Math.round((batch * BACKFILL_BUDGET_MS) / Math.max(spent, 1))),
+      1,
+      Math.min(64, batch * 2, Math.round((batch * BACKFILL_BUDGET_MS) / Math.max(spent, 1))),
     )
     if (reachable.length > chosen.length) kickBackfill()
   }
@@ -874,8 +882,8 @@ export function useTranscriptWindow(
     }
   }, [scrollRef, read])
   return useMemo(
-    () => ({ register, opensMounted, settled, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
-    [register, opensMounted, settled, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
+    () => ({ register, opensMounted, settled, hasDeferred, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
+    [register, opensMounted, settled, hasDeferred, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
   )
 }
 
