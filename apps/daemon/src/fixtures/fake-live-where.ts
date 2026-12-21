@@ -4,6 +4,7 @@ import type { WebSocketServer } from 'ws'
 
 type RequestServer = {
   on(event: 'request', listener: (req: IncomingMessage, res: ServerResponse) => void): unknown
+  removeAllListeners(event: 'request'): unknown
 }
 
 /**
