@@ -697,11 +697,12 @@ exec ${shell(process.execPath)} --conditions=@podium/source ${shell(currentCli)}
       identity,
     )
 
-    // The current daemon's HELLO now carries a protocol window the old
-    // release cannot acknowledge. Its refusal must preserve the old service
-    // and credential, rather than quarantine or silently enroll another row.
+    // The current daemon asks the server's live directory before dialing; an
+    // old server has none, so the daemon refuses to bare-dial and backs off.
+    // That refusal must preserve the old service and credential, rather than
+    // quarantine or silently enroll another row.
     await waitFor(
-      async () => daemon.log().includes('protocol mismatch') || undefined,
+      async () => daemon.log().includes('the server is older than this daemon') || undefined,
       () => daemon.log(),
     )
     expect(await server.reachable()).toBe(true)
