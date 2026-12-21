@@ -189,8 +189,8 @@ export interface TranscriptWindow {
   opensMounted: (key: string) => boolean
   /** A deferred row was measured; continue filling the open. */
   settled: () => void
-  /** Open rows still waiting for a height before older history can enter. */
-  hasDeferred: () => boolean
+  /** Fill a deferred batch ahead of a prepared page. True while it must wait. */
+  requestBackfill: () => boolean
   /** Measure a row rendered off-screen under `key`. It then enters the feed
    *  as a shell of this height, with no rich mount, unless it lands in the
    *  buffer around the viewport. */
@@ -525,10 +525,13 @@ export function useTranscriptWindow(
     }
     return pending
   }, [])
-  const hasDeferred = useCallback(
-    () => ordered.current.some((key) => entries.current.get(key)?.deferred),
-    [],
-  )
+  const requested = useRef(false)
+  const requestBackfill = useCallback(() => {
+    if (!ordered.current.some((key) => entries.current.get(key)?.deferred)) return false
+    requested.current = true
+    kickBackfill()
+    return true
+  }, [kickBackfill])
   const mountRows = useCallback((rows: readonly string[]) => {
     for (const key of rows) {
       const entry = entries.current.get(key)
@@ -578,6 +581,8 @@ export function useTranscriptWindow(
   // them a batch per task, nearest first, and fold each batch straight back to
   // exact shells. Rows the reader is not near stay deferred.
   backfillStep.current = () => {
+    const beforePage = requested.current
+    requested.current = false
     const scroll = scrollRef.current
     const pending = pendingRows()
     if (!pending.length) return
@@ -588,7 +593,9 @@ export function useTranscriptWindow(
     const first = boundary(list, entries.current, viewport.top - margin, true)
     const last = boundary(list, entries.current, viewport.bottom + margin, false)
     const near = new Set(list.slice(first, last))
-    const reachable = pending.filter((key) => near.has(key))
+    // A jump to the head can pass the zero-height gap completely. A page
+    // requested there fills one batch even when the gap is off screen.
+    const reachable = beforePage ? pending : pending.filter((key) => near.has(key))
     if (!reachable.length) return
     const batch = backfillBatch.current
     const chosen = reachable.slice(-batch)
@@ -882,8 +889,8 @@ export function useTranscriptWindow(
     }
   }, [scrollRef, read])
   return useMemo(
-    () => ({ register, opensMounted, settled, hasDeferred, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
-    [register, opensMounted, settled, hasDeferred, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
+    () => ({ register, opensMounted, settled, requestBackfill, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
+    [register, opensMounted, settled, requestBackfill, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
   )
 }
 

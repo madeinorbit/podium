@@ -370,7 +370,7 @@ it('restores the reading anchor before folding a deferred batch into shells', ()
     // The controller restores the anchor. History can enter only once both
     // opening rows have heights.
     top = 2 * 80
-    waiting.push(currentWindow.hasDeferred())
+    waiting.push(currentWindow.requestBackfill())
   })
   act(() => vi.runAllTimers())
   expect(grew).toBe(true)

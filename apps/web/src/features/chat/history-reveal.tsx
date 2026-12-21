@@ -221,8 +221,10 @@ export const HistoryReveal = observer(function HistoryReveal({
         // Never prepend above an unmeasured gap. A scroll to the top could
         // otherwise skip the deferred rows entirely and leave them at zero
         // height between two pages. Keep preparing ahead while they fill.
-        if ((st.urgent || lead < REVEAL_LEAD * viewport) && !windowing.hasDeferred())
-          reveal(list, viewport)
+        if (st.urgent || lead < REVEAL_LEAD * viewport) {
+          if (windowing.requestBackfill()) st.urgent = false
+          else reveal(list, viewport)
+        }
       } else if (presentation.olderMarkdownReady) scheduleSlice()
     }
     if (presentation.renderStart - bottom < FETCH_ROWS && presentation.olderAvailable)
