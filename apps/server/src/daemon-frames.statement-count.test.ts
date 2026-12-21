@@ -966,7 +966,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
       // `machine_report_values`, required for safe parked-report replay: 36 -> 37.
       // The integration branch's row/query merges: 37 -> 34.
-      34,
+      // POD-9031 checks custody on entry to idle. With no held sends, askCustody
+      // reads this session's queue once at both sizes (34 -> 35).
+      35,
     )
     // The accepted state changes the existing row once, never a second write.
     for (const tally of [counts.small, counts.large])
