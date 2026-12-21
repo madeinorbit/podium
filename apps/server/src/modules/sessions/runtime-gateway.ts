@@ -284,6 +284,7 @@ export class SessionRuntimeGateway {
       const result = results[index]
       const storedItem =
         result?.kind === 'item-stored' &&
+        result.publish &&
         result.chatItems.some(
           (position) => position.change === 'new' || position.change === 'changed',
         )

@@ -100,10 +100,11 @@ export type RuntimeEventGateResult =
    * older observer generation, or from before the checkpoint inside the same generation because a
    * later item arrived first. Stored in the session's item store, insert-only (an older process
    * never overwrites what a newer one stored), and nothing else: no event row and no checkpoint
-   * move. Acknowledged as committed, as an accepted event is; a newly stored item is published
-   * from its store position like any other.
+   * move. `publish` is true for the current generation's missed item, whose store position the
+   * transcript followers must receive; an older generation's item is stored apart only.
+   * Acknowledged as committed, as an accepted event is.
    */
-  | { kind: 'item-stored'; chatItems: readonly ChatItemPosition[] }
+  | { kind: 'item-stored'; chatItems: readonly ChatItemPosition[]; publish: boolean }
   /** A delivery report, applied to its message by row id (POD-4796). It is
    *  not part of the activity stream: no event row, no checkpoint move. */
   | { kind: 'delivery-applied' }
@@ -436,8 +437,8 @@ export class RuntimeEventGate {
     if (current) this.readySessions.add(sessionId)
     const results: RuntimeEventGateResult[] = []
     const admitted: { index: number; event: RuntimeEvent }[] = []
-    /** Complete items of an older observer generation: stored apart, in the same commit. */
-    const older: { index: number; event: RuntimeEvent }[] = []
+    /** Complete items behind the head: stored insert-only, in the same commit. */
+    const older: { index: number; event: RuntimeEvent; publish: boolean }[] = []
     let head = current
     let cut = events.length
     for (const [index, event] of events.entries()) {
@@ -456,7 +457,7 @@ export class RuntimeEventGate {
           continue
         }
         if (decision.kind === 'store-only') {
-          older.push({ index, event })
+          older.push({ index, event, publish: decision.publish })
           continue
         }
         if (decision.kind === 'duplicate') {
@@ -514,10 +515,17 @@ export class RuntimeEventGate {
             ? { kind: 'rejected', reason: 'unknown-session' }
             : { kind: 'accepted', eventId, ...(chatItems ? { chatItems } : {}) }
       }
-      for (const [n, { index }] of older.entries()) {
-        results[index] = ids
-          ? { kind: 'item-stored', chatItems: positions[admitted.length + n] ?? [] }
-          : { kind: 'rejected', reason: 'unknown-session' }
+      for (const [n, { index, publish }] of older.entries()) {
+        const chatItems = positions[admitted.length + n] ?? []
+        const stored = chatItems.some(
+          (position) => position.change === 'new' || position.change === 'changed',
+        )
+        results[index] =
+          ids === undefined
+            ? { kind: 'rejected', reason: 'unknown-session' }
+            : stored
+              ? { kind: 'item-stored', chatItems, publish }
+              : { kind: 'duplicate' }
       }
       if (ids && admitted.length > 0) this.readySessions.add(sessionId)
     }
@@ -576,7 +584,8 @@ export class RuntimeEventGate {
     if (current) {
       const decision = this.decide(sessionId, current, event)
       if (decision.kind === 'rejected') return decision
-      if (decision.kind === 'store-only') return await this.storeOlderItem(sessionId, event)
+      if (decision.kind === 'store-only')
+        return await this.storeOlderItem(sessionId, event, decision.publish)
       if (decision.kind === 'duplicate') {
         if (decision.rebaseGeneration) {
           await this.withSession(sessionId, async () => {
@@ -701,13 +710,18 @@ export class RuntimeEventGate {
   private async storeOlderItem(
     sessionId: SessionId,
     event: RuntimeEvent,
+    publish: boolean,
   ): Promise<RuntimeEventGateResult> {
     // Rows only, on the session's write turn: a parked session is not restored for it (POD-6713).
     let positions: readonly (readonly ChatItemPosition[] | undefined)[] = []
     await this.ports.append(sessionId, async () => {
       positions = await this.storeItems(sessionId, [{ event, insertOnly: true }])
     })
-    return { kind: 'item-stored', chatItems: positions[0] ?? [] }
+    const chatItems = positions[0] ?? []
+    // Already stored (a replay): no store position changed, so this is a plain duplicate.
+    if (!chatItems.some((position) => position.change === 'new' || position.change === 'changed'))
+      return { kind: 'duplicate' }
+    return { kind: 'item-stored', chatItems, publish }
   }
 
   private async withSession<T>(
@@ -912,7 +926,7 @@ export class RuntimeEventGate {
     event: RuntimeEvent,
   ):
     | { kind: 'accept' }
-    | { kind: 'store-only' }
+    | { kind: 'store-only'; publish: boolean }
     | { kind: 'duplicate'; rebaseGeneration: boolean }
     | Extract<RuntimeEventGateResult, { kind: 'rejected' }> {
     // A complete item passes every turn rule (POD-9053, `isCompleteItem`).
@@ -921,7 +935,7 @@ export class RuntimeEventGate {
       // Another process's position: its cursor says nothing against this one. The item is
       // stored, insert-only, and nothing else moves (the `item-stored` result). Without an
       // item store there is nothing to keep it in.
-      if (item && this.ports.chatItems) return { kind: 'store-only' }
+      if (item && this.ports.chatItems) return { kind: 'store-only', publish: false }
       return { kind: 'rejected', reason: 'stale-observer-generation' }
     }
 
@@ -976,7 +990,7 @@ export class RuntimeEventGate {
       // item in the same segment can be accepted while an earlier one is lost and replayed from
       // the outbox afterwards. Store it insert-only rather than dropping it as a duplicate; the
       // store still answers `same` for an item it already holds, so a replay publishes nothing.
-      if (item && this.ports.chatItems) return { kind: 'store-only' }
+      if (item && this.ports.chatItems) return { kind: 'store-only', publish: true }
       return { kind: 'duplicate', rebaseGeneration: replacing }
     }
     if (

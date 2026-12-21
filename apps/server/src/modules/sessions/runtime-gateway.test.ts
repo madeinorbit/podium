@@ -266,7 +266,7 @@ describe('paced runtime ingress', () => {
     }
     const { gateway } = makeGateway({
       events: {
-        record: async () => ({ kind: 'item-stored', chatItems: [stored] }),
+        record: async () => ({ kind: 'item-stored', chatItems: [stored], publish: true }),
       },
     })
     const folds: {
@@ -280,7 +280,7 @@ describe('paced runtime ingress', () => {
       })
     })
     const result = await gateway.record(MACHINE, { sessionId: SESSION, event: event(4) })
-    expect(result).toEqual({ kind: 'item-stored', chatItems: [stored] })
+    expect(result).toEqual({ kind: 'item-stored', chatItems: [stored], publish: true })
     expect(folds).toEqual([{ seq: 4, positions: [[stored]] }])
     stored = { key: 'earlier', seq: 2, rev: 2, change: 'same' }
     await gateway.record(MACHINE, { sessionId: SESSION, event: event(4) })

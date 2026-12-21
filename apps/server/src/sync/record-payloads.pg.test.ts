@@ -41,6 +41,7 @@ import type { RootStoreExecutor } from '../store/executor/executor'
 import { createPgStoreExecutor } from '../store/executor/pg-driver'
 import type { StoreDrizzle } from '../store/executor/sync-drizzle'
 import { recordReadsOf } from '../sync-worker/record-reads'
+import { bindFixtureMemberships } from '../test-support/fixture-memberships'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
 import { useRealMigrationChain } from '../test-support/pre-migrated-store'
@@ -76,6 +77,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
   const store = await SessionStore.open(':memory:', undefined, {
     workspace: SELF_HOSTED_WORKSPACE_ID,
   })
+  bindFixtureMemberships(store.users)
   primeFirstAdminMember(await firstAdminMemberId(store))
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   try {
@@ -298,7 +300,6 @@ describe.runIf(ENGINE === 'pg')('record payloads on both engines (Postgres leg)'
     expect(counts.length).toBeGreaterThan(6)
   }, 120_000)
 })
-
 
 it.runIf(ENGINE !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
   expect(ENGINE).toBe('sqlite')

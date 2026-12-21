@@ -573,7 +573,8 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
           expect(f.reg.live.sessions.sessions.has(id)).toBe(false)
         },
       },
-      3,
+      // The duplicate complete item also reads the item store to prove the key is present.
+      4,
     )
   })
 
