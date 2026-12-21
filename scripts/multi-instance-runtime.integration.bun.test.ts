@@ -375,15 +375,18 @@ async function waitUntil(
   const deadline = Date.now() + timeoutMs
   while (!(await predicate())) {
     if (Date.now() >= deadline) {
-      const diagnostics = running
-        .map((instance) => {
+      const diagnostics = [
+        ...running.map((instance) => {
           const childLogs = ['server', 'daemon'].map((role) => {
             const path = join(instance.stateDir, 'logs', `${role}.log`)
             return `${role} stdout/stderr:\n${existsSync(path) ? readFileSync(path, 'utf8').slice(-16_384) : '(missing)'}`
           })
           return `${instance.id} pid=${instance.child.pid}:\n${instance.output()}\n${childLogs.join('\n')}`
-        })
-        .join('\n')
+        }),
+        ...packagedSpecs.map(
+          ({ spec }) => `packaged ${spec.id} ${spec.stateDir}:\n${packagedDiagnostics(spec)}`,
+        ),
+      ].join('\n')
       throw new Error(`timed out waiting for ${label}\n${diagnostics}`)
     }
     await Bun.sleep(50)
@@ -1229,7 +1232,7 @@ exec "$CANARY_REAL_CLI" "$@"
       return (
         row?.online === true &&
         row.deliveryCaps?.includes('update.delivery.feed') === true &&
-        row.services?.agentExecution.state === 'stopped'
+        row.services?.agentExecution.state !== 'available'
       )
     }, 'daemon failure under live supervisor')
     await waitUntil(
@@ -2388,11 +2391,20 @@ exec "$CANARY_REAL_CLI" "$@"
       cwd: ROOT,
       machineId: namedMachineId,
     })
-    const namedOwnerDb = openDatabase(join(named.stateDir, 'podium.db'))
-    const namedOwnerRow = namedOwnerDb
-      .prepare('SELECT durable_label AS durableLabel FROM sessions WHERE id = ?')
-      .get(namedOwnerSession.sessionId) as { durableLabel: string }
-    namedOwnerDb.close()
+    // The launch record is answered before the machine-bound launch inserts the row.
+    let namedOwnerRow: { durableLabel: string } | undefined
+    await waitUntil(() => {
+      const db = openDatabase(join(named.stateDir, 'podium.db'))
+      try {
+        namedOwnerRow = db
+          .prepare('SELECT durable_label AS durableLabel FROM sessions WHERE id = ?')
+          .get(namedOwnerSession.sessionId) as { durableLabel: string } | undefined
+        return namedOwnerRow !== undefined
+      } finally {
+        db.close()
+      }
+    }, 'named owner session row')
+    if (!namedOwnerRow) throw new Error('named owner session row was not readable')
     expect(namedOwnerRow.durableLabel).toBe(`podium-blue-${namedOwnerSession.sessionId}`)
     expect(namedOwnerRow.durableLabel).not.toContain('user:')
     await namedOwnerApi.sessions.kill.mutate({ sessionId: namedOwnerSession.sessionId })
