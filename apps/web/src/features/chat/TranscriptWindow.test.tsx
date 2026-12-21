@@ -344,6 +344,23 @@ it('opens with only its newest rows rich and leaves older rows unmeasured until 
   expect(shell(975).querySelector('[hidden="until-found"]')?.textContent).toContain('row-975 retained prose')
 })
 
+it('restores the reading anchor before folding a deferred batch into shells', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="backfill" count={100} open={16} />))
+  scroll(84 * 80)
+  const reader = rich(84)!
+  const scroller = host.querySelector('[data-scroller]')!
+  // Simulate a batch growing above the reader by more than the buffer.
+  // Rects are relative to top in this fixture. The controller compensates
+  // as soon as the batch reports its layout.
+  top -= 2000
+  scroller.addEventListener('podium-transcript-layout', () => { top = 84 * 80 })
+  act(() => vi.runOnlyPendingTimers())
+  expect(reader.isConnected).toBe(true)
+  expect(top).toBe(84 * 80)
+})
+
 it('adds a deferred prompt to the offset table when it first draws', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   top = 100 * 80 - 400

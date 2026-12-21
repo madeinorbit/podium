@@ -586,6 +586,10 @@ export function useTranscriptWindow(
     const chosen = reachable.slice(-batch)
     const started = performance.now()
     flushSync(() => mountRows(chosen))
+    // Like a prepend, a batch can add several viewports above the reader.
+    // Restore the anchor before choosing shells or the reader's text can
+    // unmount in the gap before ResizeObserver delivers the new heights.
+    scroll.dispatchEvent(new Event('podium-transcript-layout'))
     flushSync(() => refresh(holdColumn))
     const spent = performance.now() - started
     backfillBatch.current = Math.max(
