@@ -14,6 +14,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model'
 import { login, trpc } from './admin'
 
 const machineName = process.env.RIG_LONG_MACHINE ?? 'testbox-1'
@@ -56,7 +57,7 @@ const machines = (await api.machines.list.query()) as { id: string; name: string
 const machine = machines.find((row) => row.name === machineName)
 if (!machine) throw new Error(`no machine named ${machineName}`)
 const created = await api.sessions.create.mutate({
-  agentKind: 'claude-code',
+  agentKind: CLAUDE_CODE_HARNESS_KIND,
   cwd: CWD,
   title: `rig long session ${new Date().toISOString()}`,
   machineId: machine.id,

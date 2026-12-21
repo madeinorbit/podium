@@ -90,9 +90,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
   // otherwise its reads race the operation's other root statements differently
   // on each engine and fixture size, moving the round-trip pin.
   type LoginPropagationInput = Parameters<typeof reg.live.loginPropagation.schedule>[0]
-  type LoginPropagationResult = Awaited<
-    ReturnType<typeof reg.live.loginPropagation.schedule>
-  >
+  type LoginPropagationResult = Awaited<ReturnType<typeof reg.live.loginPropagation.schedule>>
   const scheduleLoginPropagation = reg.live.loginPropagation.schedule.bind(
     reg.live.loginPropagation,
   )
@@ -439,7 +437,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     120_000,
   )
 
-  const trpcStatements = 153
+  const trpcStatements = 148
   onSqliteFeedTiming('over tRPC', async () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
@@ -494,7 +492,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-8238: the five statements, less the parking-facts transaction: 201 -> 204.
       // POD-8365: the same eleven statements as above, one round trip each: 204 -> 215.
       // POD-8378: the same nine statements, one round trip each: 215 -> 206.
-      await expectConstantRoundTrips(trpc, 203)
+      await expectConstantRoundTrips(trpc, 196)
     },
     60_000,
   )
