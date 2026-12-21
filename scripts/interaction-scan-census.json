@@ -139,12 +139,12 @@
       "file": "apps/mobile/src/components/InboxSessionRow.tsx",
       "holder": "NeedsYouCard/NeedsYouCard/fromTranscript",
       "rule": "reader-summary",
-      "tokens": "be3dcc8ad2af07661bf2a9bbfce9d5081a839d2c62c980b70f1abd94edabe887",
+      "tokens": "618a3f6250969362a4273f73a3eed0bea6d19101571c57ebbdcfc322045bc1cd",
       "gate": [],
       "origin": [
         "f8b028406c7c196403d1a0bce7e9d95aedb0b5b7984ed03cb8f07aca4f9eb256"
       ],
-      "fingerprint": "7de3714cb8ce43dcb610adf9339fc9f8b4017e3fa619d21fa9680982e6d6e1f3",
+      "fingerprint": "32733086bbe95efa147d414a3baa54d02445f21809d7fd8b715e2d890b53f1b9",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -10661,7 +10661,7 @@
       "file": "packages/client-core/src/ui/ui-store.ts",
       "holder": "UiStore/navigateToSession",
       "rule": "reader-summary",
-      "tokens": "e272adf964dca98607f7689b935574d47c7c4a238eadec4ba10902ed81825878",
+      "tokens": "3d11cc559fed0575e87ddf34004c4009afe7ac252b7eea23ab376c018840310c",
       "gate": [
         "exit:then:6d6a6f6b36bc0443f46dc6650a79b724bc6db8c627183f7d11ea828aa04914a4",
         "exit:then:4d37d1d5aed8fbdf2db584c47ca5c11cebf9c78fd1f306af36b942907fb1f542",
@@ -10670,7 +10670,7 @@
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "3f7f107ea8d96825afbbc036b2d3cb60ba8a7247f6ffb609aa81dafb3599ce0d",
+      "fingerprint": "d26e4bf7b98d4936afaa1c661704a2409e14857043f429f93b88a18f998b00fd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -10683,7 +10683,7 @@
       "file": "packages/client-core/src/ui/ui-store.ts",
       "holder": "UiStore/navigateToSession",
       "rule": "spread",
-      "tokens": "9ae1361a19644eda59f9c1c34ec066127c7cf190f069c36c3e31edaf73451d85",
+      "tokens": "0f5d06693268d0b8d30ab901dc178201f7a57962c2cb9216e899e736326dca1b",
       "gate": [
         "exit:then:6d6a6f6b36bc0443f46dc6650a79b724bc6db8c627183f7d11ea828aa04914a4",
         "exit:then:4d37d1d5aed8fbdf2db584c47ca5c11cebf9c78fd1f306af36b942907fb1f542",
@@ -10692,7 +10692,7 @@
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "be0232ede83090460d63944ce25bb53587b4500e8e8432d21541094958696fe8",
+      "fingerprint": "46ec608ac3c53af77cfbf66989ba2e9f33ca8f3521d0f377b665ba95f1bb6f14",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -11486,14 +11486,14 @@
       "file": "packages/client-core/src/runtime-root/services/pane-link-service.ts",
       "holder": "PaneLinkService/openLinkedSession/selection",
       "rule": "reader-summary",
-      "tokens": "93220022a7002c6f3ebda8c7f103bafe6b619724627ab3efe33034215fd0cc51",
+      "tokens": "b6f2d6e4da85240a9c0fe3430231c6a0630044095b2fe7175eb82765ef1c0dd9",
       "gate": [
         "exit:then:6d6a6f6b36bc0443f46dc6650a79b724bc6db8c627183f7d11ea828aa04914a4"
       ],
       "origin": [
         "40bfe2cb8da61cc58952dbeb7b9bce024cddf2791654685a461bf0d7aa895b79"
       ],
-      "fingerprint": "67caa9bda12456663840dad57c241cef20ce0c0e77da640fc381eb89c45002fc",
+      "fingerprint": "4dc0d15c0077f23c824dc838b0ca45d2f796ce551bcb77898775d21b4432afe7",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -31543,14 +31543,14 @@
       "tokens": "12c0f0d979cf218a15124111b9d440af07553ccc74a14709030e8d348e9a3700",
       "gate": [
         "exit:then:e9be05ac5992d18f0b4ef1f49f7091c8d0a70c5c06c6823721aff61e9a782f43",
-        "then:d8de30dca3ddad71b62582fac7435916dd29f76c651e46f9b761c187c1956009",
+        "then:a34f3ab3c980f1c181e9a6c3933b1710b2aaf505741b32ae24a54a95e4cedda2",
         "else:498d7d798e0811b3f8d8d88743cbfaf66a019e21b7ed573217de468cfb87dfa8",
         "then:6c2fcc7d0226be6909f811fde5e8136ced30e8d0cbcbb2cc7ecef0aa89d49066"
       ],
       "origin": [
-        "fd85dcdb275f75e6e19e597d202645b0c208cd6dc4bd49edc6ef508f52d0c7bb"
+        "f00cb3963711e7d428941f135fbe998a4542ddb5c0fa244ac8b3dbf1f61eefbc"
       ],
-      "fingerprint": "f2453c0cc1d9485495475ceda0480f42f8716301f0cebf32e5c14cd5db34b204",
+      "fingerprint": "1fa8a8179ff0de6e456cf1afd5bbc4ac7cebe5afbe9873e2e22716fd0af2b3c6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -37332,12 +37332,12 @@
       "file": "packages/client-core/src/runtime-root/root.ts",
       "holder": "ClientRuntime/createCommands",
       "rule": "reader-summary",
-      "tokens": "10acd9e18e31ce60887e27d0bc1d33a9102858ff3a6513b89d0dcfe120fbf55c",
+      "tokens": "8aab02483eaa2432dd4062d1cb7cf2116d40e1bf95627f32f51fbe22db1d2fea",
       "gate": [],
       "origin": [
         "e127385f68a2e0e7b02e4a47c230a27f7bb5bf4dbebec86e51ec1db20bf5bc9d"
       ],
-      "fingerprint": "6c8efc840a78bdf087cc87d65a6441a3855b355f30705dce264afb97d245e8cf",
+      "fingerprint": "33e5abd2f6dd95fb926066890ee075a2ee284dc840a31957c26eb0f93075c207",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
@@ -43057,6 +43057,26 @@
       "bound": "One server-move operation's reported facts; no collection enumeration beyond the reported counters and machine arrays.",
       "reason": "The scan comes from the facts object of the one displayed server move; this entry records that existing read.",
       "guard": "Exact fingerprint and multiplicity only; machine move rendering tests keep the panel behavior."
+    },
+    {
+      "file": "packages/client-core/src/react/use-dom-transcript-scroll.ts",
+      "holder": "useDomTranscriptScroll/useLayoutEffect:callback/mutations/callback",
+      "rule": "loop:for-of",
+      "tokens": "db29a85d443229ee54882320976f013083f62185abd45debda82c2efc64ee8de",
+      "gate": [
+        "exit:then:dbf58a057cedea7b83591a1d8c4a8a6b44d4493602f6c33edfee85aa393e4ff5"
+      ],
+      "origin": [
+        "bf095eacf05f979a4a593de01da89832357cce45bad1564d04b9771ca39b5591"
+      ],
+      "fingerprint": "39b07cb41656fef2bee4db533794446bccd29cef2289b6cba580d83a00ac545b",
+      "count": 1,
+      "classification": "ingest",
+      "owner": "POD-9021",
+      "trigger": "MutationObserver delivers child list changes for the active transcript.",
+      "bound": "One delivery of mutation records and the subtrees added or removed in those records.",
+      "reason": "The observer updates resize subscriptions incrementally. Each change visits only its added and removed nodes, including any rows inside those nodes.",
+      "guard": "apps/web/src/features/chat/use-transcript-scroll.test.tsx checks the observer calls when a single row enters and two rows leave."
     }
   ]
 }
