@@ -1156,7 +1156,7 @@ export class MachinesService extends MachineReads {
     return {
       daemon: (machineId) => this.daemons.has(machineId),
       linkedIds: () => this.linkedHereIds(),
-      online: (machineId) => this.isMachineOnline(machineId),
+      online: (machine) => this.isMachineOnline(machine.id),
       supervisor: (machine) => this.supervisors.has(machine.id),
       availability: (machine) => this.observedAvailability(machine.id),
       readiness: (machineId) => this.daemonReadiness.get(machineId),

@@ -48,6 +48,7 @@ import {
 } from '@podium/protocol'
 import { readDaemonHealth } from '@podium/runtime/daemon-health'
 import { earliestAdminMember } from '@podium/runtime/earliest-admin'
+import { fleetLogFile } from '@podium/runtime/forwarded-log-files'
 import {
   abducoSocketPathname,
   applyInstanceRuntimeEnv,
@@ -63,7 +64,6 @@ import { saveCachedSessionToken } from '@podium/runtime/session-token'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { longestDurableLabelFor, unixSocketPathFits } from '@podium/runtime/unix-socket'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
-import { machineFileKey } from '../apps/server/src/modules/logs/fleet-store'
 import {
   buildBundlesDir,
   mintBuildId,
@@ -1474,12 +1474,7 @@ exec "$CANARY_REAL_CLI" "$@"
     // The file is named by the same rule the server files under, imported rather
     // than restated — a test that derived the name its own way could pass while
     // the operator's `podium logs fleet-<machine>` looked in the wrong place.
-    const fleetFile = join(
-      source.stateDir,
-      'logs',
-      'fleet',
-      `${machineFileKey(identity.machineId)}.ndjson`,
-    )
+    const fleetFile = join(source.stateDir, 'logs', fleetLogFile('local', identity.machineId))
     const central = (): string => (existsSync(fleetFile) ? readFileSync(fleetFile, 'utf8') : '')
 
     // DEFAULT CLOSED. An enrolled, connected, actively-logging daemon has sent

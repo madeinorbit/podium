@@ -1181,6 +1181,11 @@ export function createMachineSupervisorConnection(
           // one-use code next, as the socket's auth-failed path does.
           usePairCode = true
           liveWait = 'now'
+        } else if (answer.refusal === 'not-found' && selected.kind === 'pairCode') {
+          // The directory does not disclose whether an unknown pair code exists. Dial once so
+          // the handshake can return its own actionable pairing refusal.
+          open(endpoint, undefined)
+          return
         }
         if (answer.refusal === 'update-required') {
           // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the
