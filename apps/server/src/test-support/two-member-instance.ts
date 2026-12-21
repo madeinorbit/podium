@@ -85,6 +85,7 @@ import { storeChatItems } from './chat-items'
 import { attachDaemonWithInventory } from './daemon-inventory'
 import { liveDial } from './live-dial'
 import { reportToServer } from './machine-reports'
+import { runStarted } from './session-run'
 import { SYNC_WIRE_HEADERS } from './sync-wire-header'
 
 export type MemberName = 'alice' | 'bob' | 'carol'
@@ -451,29 +452,45 @@ export async function startTwoMemberInstance(
     }
 
     // SESSIONS. Private to whoever started them, whatever task they sit on.
+    // The fixture daemons also run each start to its process bind, so their fake
+    // run loops settle before any test begins instead of polling starting rows.
+    const started: { sessionId: SessionId; machineId: MachineId; cwd: string }[] = []
     const startSession = async (
       owner: FixtureMember,
       machineId: MachineId,
       issueId: IssueId,
       title: string,
-    ) =>
-      (
-        await registry.live.sessions.createSession({
-          ownerUserId: owner.id,
-          agentKind: 'claude-code',
-          cwd: `/wt/${owner.name}-session-${title}`,
-          title,
-          machineId,
-          issueId,
-          // What `sessions.create` passes for a signed-in human: the starter is
-          // both the requested owner and the binding principal.
-          binding: { principal: { kind: 'user', userId: owner.id } },
-        })
-      ).sessionId
+    ) => {
+      const cwd = `/wt/${owner.name}-session-${title}`
+      const { sessionId } = await registry.live.sessions.createSession({
+        ownerUserId: owner.id,
+        agentKind: 'claude-code',
+        cwd,
+        title,
+        machineId,
+        issueId,
+        // What `sessions.create` passes for a signed-in human: the starter is
+        // both the requested owner and the binding principal.
+        binding: { principal: { kind: 'user', userId: owner.id } },
+      })
+      started.push({ sessionId, machineId, cwd })
+      return sessionId
+    }
     const sessions = {
       alice: await startSession(alice, machines.alice, tasks.alice, 'alice-own'),
       bob: await startSession(bob, machines.bob, tasks.bob, 'bob-own'),
       bobOnAliceTask: await startSession(bob, machines.bob, tasks.alice, 'bob-on-alice-task'),
+    }
+    for (const { sessionId, machineId, cwd } of started) {
+      await runStarted(registry, sessionId)
+      await registry.gateway.routeDaemonFrame(machineId, {
+        type: 'bind',
+        sessionId,
+        cmd: 'claude',
+        cwd,
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      } as never)
     }
     registry.live.sessions.flushBroadcasts()
     // Each session's conversation, as its machine's report stored it (POD-9056).
