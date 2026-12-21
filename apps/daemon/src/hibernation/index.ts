@@ -61,8 +61,8 @@ export interface HibernationDeps {
   readonly endProcess: (sessionId: SessionId) => Promise<boolean>
   /**
    * The session's input box holds sends this daemon typed that never submitted
-   * (POD-9033). Ending the process would discard them: flatblock, 2026-12-12,
-   * 28 messages typed into a session that was then stopped with them still in
+   * (POD-9033). Ending the process would discard them. On 2026-12-12,
+   * a session was stopped with 28 messages still in
    * its box. Such a session is not parked. Anything else in the box, a
    * person's draft or a prompt suggestion, does not hold it. Absent: no input
    * evidence, as before.

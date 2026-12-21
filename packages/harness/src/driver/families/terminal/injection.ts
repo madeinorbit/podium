@@ -128,7 +128,7 @@ export const LATE_PROOF_WAIT_MS = 30 * 60_000
  * the program swallowed stays in its box, and queued prompts Claude pulls back
  * with the Up key (`popAll`, "Press up to edit queued messages") land there
  * too; the next send's Enter then submits both as one prompt, or a stop
- * discards the lot (flatblock, 2026-12-12: 28 messages). Before typing, a box
+ * discards the lot (2026-12-12: 28 messages). Before typing, a box
  * holding only this machine's own unconfirmed sends gets its Enter; it must be
  * empty within this many polls of `INPUT_FLUSH_POLL_MS`, or the row is
  * refused `busy` and waits. Any other text refuses the row the same way.

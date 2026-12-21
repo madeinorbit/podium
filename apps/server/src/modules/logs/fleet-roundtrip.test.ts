@@ -44,7 +44,7 @@ import { MachineSettingsRegistry, MachineSettingsService } from '../machine-sett
 import { daemonLogLevelSetting, FleetLogLevelDirector } from './fleet-director'
 import { FleetLogStore } from './fleet-store'
 
-const FLATBLOCK = asMachineId('flatblock')
+const WORKSTATION = asMachineId('workstation')
 /** The workspace whose folder the records land in (POD-8104). */
 const WORKSPACE = asWorkspaceId('ws_roundtrip')
 
@@ -144,20 +144,20 @@ describe('raising a remote daemon and reading its records centrally', () => {
   it('goes from the operator’s command to a per-machine file on the server', async () => {
     const store = new FleetLogStore({ dir })
     const mux = server(store)
-    const flatblock = host(FLATBLOCK, mux)
+    const workstation = host(WORKSTATION, mux)
     const log = createLogger('daemon:pty')
 
-    // Something goes wrong on Flatblock BEFORE anybody is looking.
+    // Something goes wrong on Workstation BEFORE anybody is looking.
     log.debug('resize dropped', { sessionId: 's1' })
 
-    // The operator, on Ludovico, raises exactly that machine.
+    // The operator, on Laptop, raises exactly that machine.
     const sent: ControlMessage[] = []
     const machineStore = await openTestStore(':memory:', null)
     let reply: Awaited<ReturnType<FleetLogLevelDirector['setLevel']>>
     try {
       await machineStore.machines.enrollMachine({
-        id: FLATBLOCK,
-        name: 'Flatblock',
+        id: WORKSTATION,
+        name: 'Workstation',
         hostname: 'example-host',
         tokenHash: 'test-hash',
         ownerUserId: null,
@@ -165,7 +165,7 @@ describe('raising a remote daemon and reading its records centrally', () => {
         assignment: { server: false, agentExecution: true },
         assignmentEvidence: { version: 1, source: 'test', requestId: 'test' },
       })
-      await machineStore.machines.setAvailability(FLATBLOCK, {
+      await machineStore.machines.setAvailability(WORKSTATION, {
         epoch: 'test',
         server: false,
         daemon: true,
@@ -190,21 +190,21 @@ describe('raising a remote daemon and reading its records centrally', () => {
       reply = await director.setLevel({
         level: 'debug',
         ttlMs: 60_000,
-        target: { machineId: FLATBLOCK },
+        target: { machineId: WORKSTATION },
       })
       expect(reply.daemons).toEqual([
-        { machineId: 'flatblock', name: 'Flatblock', connected: true },
+        { machineId: 'workstation', name: 'Workstation', connected: true },
       ])
     } finally {
       await machineStore.close()
     }
 
-    // Flatblock's daemon applies it.
-    for (const msg of sent) flatblock.apply(msg)
+    // Workstation's daemon applies it.
+    for (const msg of sent) workstation.apply(msg)
     log.debug('and here is what happened next', { sessionId: 's1' })
     vi.advanceTimersByTime(10_000)
 
-    const lines = read('flatblock.ndjson')
+    const lines = read('workstation.ndjson')
     const messages = lines.map((l) => l.msg)
     // The minute BEFORE the raise is there, at a level the daemon was not
     // running at — the flight recorder is why a raise can answer a question
@@ -215,32 +215,32 @@ describe('raising a remote daemon and reading its records centrally', () => {
     // Filed under the machine the SERVER authenticated, with its free-form
     // context intact.
     expect(lines[0]).toMatchObject({
-      machineId: 'flatblock',
+      machineId: 'workstation',
       role: 'daemon',
       v: '0.1.3',
       sessionId: 's1',
     })
-    flatblock.forwarding.dispose()
+    workstation.forwarding.dispose()
   })
 
   it('stops on its own when the window expires, and says so in the file', () => {
     const store = new FleetLogStore({ dir })
     const mux = server(store)
-    const flatblock = host(FLATBLOCK, mux)
+    const workstation = host(WORKSTATION, mux)
     const log = createLogger('daemon:pty')
 
-    flatblock.forwarding.raise({ level: 'debug', ttlMs: 60_000 })
+    workstation.forwarding.raise({ level: 'debug', ttlMs: 60_000 })
     vi.advanceTimersByTime(60_000)
     log.debug('long after the window closed')
     log.warn('but this machine is still being watched')
     vi.advanceTimersByTime(30_000)
 
-    const messages = read('flatblock.ndjson').map((l) => l.msg)
+    const messages = read('workstation.ndjson').map((l) => l.msg)
     expect(messages).toContain('daemon log level restored')
     // Expiry puts the DETAIL back, not the stream (POD-3184).
     expect(messages).not.toContain('long after the window closed')
     expect(messages).toContain('but this machine is still being watched')
-    flatblock.forwarding.dispose()
+    workstation.forwarding.dispose()
   })
 
   /** THE DEFAULT, END TO END: a remote machine that nobody touched is legible
@@ -248,7 +248,7 @@ describe('raising a remote daemon and reading its records centrally', () => {
   it('files a remote daemon’s warnings and errors with nobody having raised it', () => {
     const store = new FleetLogStore({ dir })
     const mux = server(store)
-    const flatblock = host(FLATBLOCK, mux)
+    const workstation = host(WORKSTATION, mux)
     const log = createLogger('daemon:git')
 
     log.debug('fetching origin')
@@ -256,15 +256,15 @@ describe('raising a remote daemon and reading its records centrally', () => {
     log.error('fetch failed', { err: new Error('timed out') })
     vi.advanceTimersByTime(10_000)
 
-    const lines = read('flatblock.ndjson')
+    const lines = read('workstation.ndjson')
     const messages = lines.map((l) => l.msg)
     expect(messages).toContain('remote is slow')
     expect(messages).toContain('fetch failed')
     // The context the error dragged with it — below the forwarding threshold,
     // and the reason the failure is diagnosable at all.
     expect(messages).toContain('fetching origin')
-    expect(lines[0]).toMatchObject({ machineId: 'flatblock', role: 'daemon' })
-    flatblock.forwarding.dispose()
+    expect(lines[0]).toMatchObject({ machineId: 'workstation', role: 'daemon' })
+    workstation.forwarding.dispose()
   })
 
   /**
@@ -275,40 +275,40 @@ describe('raising a remote daemon and reading its records centrally', () => {
   it('a record far past the wire’s size cap still arrives, clamped and marked', () => {
     const store = new FleetLogStore({ dir })
     const mux = server(store)
-    const flatblock = host(FLATBLOCK, mux)
+    const workstation = host(WORKSTATION, mux)
     const log = createLogger('daemon:git')
 
-    flatblock.forwarding.raise({ level: 'debug', ttlMs: 60_000 })
+    workstation.forwarding.raise({ level: 'debug', ttlMs: 60_000 })
     log.warn('x'.repeat(50_000))
     vi.advanceTimersByTime(10_000)
 
-    const oversized = read('flatblock.ndjson').find((l) => String(l.msg).startsWith('xxx'))
+    const oversized = read('workstation.ndjson').find((l) => String(l.msg).startsWith('xxx'))
     expect(oversized).toBeDefined()
     expect(String(oversized?.msg)).toHaveLength(8192)
     expect(oversized?.truncated).toBe(true)
-    flatblock.forwarding.dispose()
+    workstation.forwarding.dispose()
   })
 
   it('keeps two machines’ records in two files', () => {
     const store = new FleetLogStore({ dir })
     const mux = server(store)
-    const flatblock = host(FLATBLOCK, mux)
+    const workstation = host(WORKSTATION, mux)
     // The SERVER'S OWN daemon: co-resident, so its records stay where they
     // already are — this machine's own log files — until somebody raises it.
-    const ludovico = host(asMachineId('ludovico'), mux, 'info', true)
+    const laptop = host(asMachineId('laptop'), mux, 'info', true)
     const log = createLogger('daemon:pty')
 
-    flatblock.forwarding.raise({ level: 'info', ttlMs: 60_000 })
+    workstation.forwarding.raise({ level: 'info', ttlMs: 60_000 })
     log.warn('from whichever daemon is forwarding')
     vi.advanceTimersByTime(10_000)
 
-    expect(read('flatblock.ndjson').map((l) => l.msg)).toContain(
+    expect(read('workstation.ndjson').map((l) => l.msg)).toContain(
       'from whichever daemon is forwarding',
     )
     // A file per machine is filed on FIRST BATCH, and the co-resident daemon
     // sent none — so it has no file at all.
-    expect(() => read('ludovico.ndjson')).toThrow()
-    flatblock.forwarding.dispose()
-    ludovico.forwarding.dispose()
+    expect(() => read('laptop.ndjson')).toThrow()
+    workstation.forwarding.dispose()
+    laptop.forwarding.dispose()
   })
 })

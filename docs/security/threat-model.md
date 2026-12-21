@@ -21,7 +21,7 @@ for every control it cannot find in code.
         │  HTTPS, WSS                    │  WSS (daemon link), HTTPS (files)
         ▼                                ▼
  ┌─────────────────────────────────────────────────────┐
- │ Caddy front (public; generated from FRONT_CONTRACT) │  cloud: apps/hosted-server/front/caddy.ts, infra/vega
+ │ Caddy front (public; generated from FRONT_CONTRACT) │  cloud: apps/hosted-server/front/caddy.ts, infra/<deployment>
  └──┬──────────────┬───────────────┬───────────────────┘
     │ anything else│ /feed         │ /live/<slot> (slot's machine)
     ▼              ▼               ▼
@@ -34,12 +34,12 @@ for every control it cannot find in code.
  static web app and account pages: a Cloudflare worker (cloud: apps/app)
 ```
 
-- **Front** (`cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega`): Caddy,
+- **Front** (`cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/<deployment>`): Caddy,
   generated once per process set from `FRONT_CONTRACT`, and the only public listener of the
   pools. It knows process names and ports and nothing about workspaces: `/live/<slot>/*` goes to
   that slot's machine process with the prefix stripped, `/feed` to Sync, and every other path
   (including `/live/where`) to an api process round robin.
-- **Pools** (`cloud: infra/pools.ts`, `cloud: infra/vega/compose.yaml`,
+- **Pools** (`cloud: infra/pools.ts`, `cloud: infra/<deployment>/compose.yaml`,
   `cloud: apps/hosted-server/src/pool.ts`): four roles, one role per process. `api` serves every
   HTTP path that is not live; `machine` holds daemon links, client request sockets and terminals
   of the workspaces it owns; `sync` serves `/feed` read only; `worker` runs background jobs and
@@ -106,15 +106,15 @@ implements it. `server/` is `apps/server/src/`; `identity/` is `packages/identit
 
 | Control | File |
 |---|---|
-| Pools have no public service; Caddy is the only public listener; the pipe port is in no service. The private network also holds the smoke daemon, and the platform reads `x-forwarded-for` from any peer on it (POD-8698) | `cloud: infra/pools.ts`, `cloud: infra/vega/compose.yaml`, `cloud: apps/hosted-server/front/caddy.ts` |
-| The front is generated from `FRONT_CONTRACT` and the deployment's process set: refused paths answer 404 in any spelling and under every live base; `/live/<slot>/*` reaches that slot's machine process with the prefix stripped and no retry elsewhere; `/feed` reaches Sync; `/live/where` and every other path reach an api process round robin, checked on `/ready` | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega/processes.json`, `cloud: infra/vega/caddy/Caddyfile`, `server/live-directory/front-contract.ts` |
+| Pools have no public service; Caddy is the only public listener; the pipe port is in no service. The private network also holds the smoke daemon, and the platform reads `x-forwarded-for` from any peer on it (POD-8698) | `cloud: infra/pools.ts`, `cloud: infra/<deployment>/compose.yaml`, `cloud: apps/hosted-server/front/caddy.ts` |
+| The front is generated from `FRONT_CONTRACT` and the deployment's process set: refused paths answer 404 in any spelling and under every live base; `/live/<slot>/*` reaches that slot's machine process with the prefix stripped and no retry elsewhere; `/feed` reaches Sync; `/live/where` and every other path reach an api process round robin, checked on `/ready` | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/<deployment>/processes.json`, `cloud: infra/<deployment>/caddy/Caddyfile`, `server/live-directory/front-contract.ts` |
 | Every process applies the front guard itself: when the peer is one of the front's addresses in `PODIUM_ROUTER_ADDRESSES` (now the front's addresses), it refuses `/operator*`, `/platform/operator*` and `/metrics` in any spelling (decoded and folded) before any route, not relying on how the front decodes a path | `server/live-directory/front-guard.ts`, `server/server.ts:3011-3016`, `server/sync-process.ts:961-962`, `cloud: apps/hosted-server/front/caddy.ts` |
 | The front knows process names and slots, not workspaces: `GET /live/where` answers the holder slot's base and a 60 s connect token bound to workspace, slot, principal and use; a machine process checks the token before anything else, and a client whose dial fails resolves again with `avoid` | `server/live-directory/route.ts`, `server/live-directory/directory.ts`, `server/live-directory/connect-token.ts`, `server/live-directory/slots.ts` |
 | `x-forwarded-for` is overwritten with the caller's address (the trusted proxy hop in front read right to left), never appended; `X-Forwarded-Proto` set to https; `X-Real-IP`, `Forwarded` and `Via` dropped; the caller's `Host` kept | `cloud: apps/hosted-server/front/caddy.ts` |
 | Caller address keys failed admissions and selector lookups from the last `x-forwarded-for` entry only when the socket peer is a front address in `PODIUM_ROUTER_ADDRESSES`; otherwise the socket peer | `server/admission-refusals.ts` |
 | Body size per path from `FRONT_CONTRACT.body` (longest prefix first), refused past it before the process; WebSocket frames pass with no front limit or close-code filter, and the server's own limits apply | `cloud: apps/hosted-server/front/caddy.ts`, `server/live-directory/front-contract.ts`, `server/edge-limits.ts`, `server/gateway/socket-limits.ts` |
-| HSTS, `nosniff` and `Referrer-Policy` added on every answer; a process's own value wins; no access log, so a live dial's connect-token query is not logged | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega/README.md` |
-| A config reload keeps open sockets for 12 h (`stream_close_delay`); a container restart closes them and client apps and daemons resolve again through `/live/where` | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/vega/README.md` |
+| HSTS, `nosniff` and `Referrer-Policy` added on every answer; a process's own value wins; no access log, so a live dial's connect-token query is not logged | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/<deployment>/README.md` |
+| A config reload keeps open sockets for 12 h (`stream_close_delay`); a container restart closes them and client apps and daemons resolve again through `/live/where` | `cloud: apps/hosted-server/front/caddy.ts`, `cloud: infra/<deployment>/README.md` |
 | The static app and account pages proxy nothing; backend prefixes answer 404 | `cloud: apps/app/src/worker.ts:48-64,193-201` |
 | App shell CSP: hashed scripts, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, frame-ancestors self and tauri. `frame-src` admits the API origin, a deliberate trust of every `/files` response (the route UI-1 used, POD-8674) | `cloud: apps/app/scripts/csp.ts:136-176`, `cloud: apps/app/src/worker.ts:143-175` |
 

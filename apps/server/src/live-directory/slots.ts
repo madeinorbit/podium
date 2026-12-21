@@ -5,7 +5,7 @@
  * list is ONE setting, {@link LIVE_SLOTS_ENV}, generated with the front's (Caddy's) config from
  * the same process set, and set on every api and machine process:
  *
- *     [{ "slot": "m1", "address": "http://10.0.0.5:18790", "base": "https://<host>/live/m1" }, …]
+ *     [{ "slot": "m1", "address": "http://machine.example:18790", "base": "https://<host>/live/m1" }, …]
  *
  * - `address`: the process's private address, exactly as it advertises its pipe between
  *   processes (`PODIUM_INTERNAL_URL`), which is what the lease row stores in `live_address`. The

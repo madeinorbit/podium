@@ -254,7 +254,7 @@ describe('the lazily opened log sinks', () => {
       },
     })
     const record = { ts: new Date().toISOString(), level: 'warn', ns: 'daemon:x', msg: 'm' }
-    runInWorkspaceLog(A, () => writer.enqueue(`${A}/flatblock`, record as LogRecord))
+    runInWorkspaceLog(A, () => writer.enqueue(`${A}/workstation`, record as LogRecord))
     await until(() => withMsg('sink wrote').length > 0, 'the drain wrote')
     await writer.close()
     expect(opened).toEqual([undefined])

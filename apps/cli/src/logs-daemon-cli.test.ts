@@ -45,18 +45,18 @@ describe('parseLogsDaemonArgs', () => {
 
   it('raises one machine for a duration', () => {
     expect(
-      parseLogsDaemonArgs(['daemon-level', 'debug', '--machine', 'flatblock', '--for', '30m']),
+      parseLogsDaemonArgs(['daemon-level', 'debug', '--machine', 'workstation', '--for', '30m']),
     ).toEqual({
       kind: 'raise',
       json: false,
-      input: { level: 'debug', ttlMs: 1_800_000, target: { machineId: 'flatblock' } },
+      input: { level: 'debug', ttlMs: 1_800_000, target: { machineId: 'workstation' } },
     })
   })
 
   it('accepts --machine=<id> as well as --machine <id>', () => {
     expect(
-      parseLogsDaemonArgs(['daemon-level', 'trace', '--machine=flatblock']).input.target,
-    ).toEqual({ machineId: 'flatblock' })
+      parseLogsDaemonArgs(['daemon-level', 'trace', '--machine=workstation']).input.target,
+    ).toEqual({ machineId: 'workstation' })
   })
 
   it('reset carries a null level', () => {
@@ -70,7 +70,7 @@ describe('parseLogsDaemonArgs', () => {
   })
 
   it('refuses a selector on a listing, which exists to find out what to select', () => {
-    expect(() => parseLogsDaemonArgs(['daemons', '--machine', 'flatblock'])).toThrow(
+    expect(() => parseLogsDaemonArgs(['daemons', '--machine', 'workstation'])).toThrow(
       LogsLevelCliError,
     )
   })
@@ -89,38 +89,38 @@ describe('parseLogsDaemonArgs', () => {
 describe('fleetFileFor', () => {
   it('names the file the server writes, so the next command is typeable', () => {
     expect(
-      fleetFileFor({ machineId: 'Flatblock' as never, name: 'Flatblock', connected: true }),
-    ).toBe('logs/fleet/local/flatblock.ndjson')
+      fleetFileFor({ machineId: 'Workstation' as never, name: 'Workstation', connected: true }),
+    ).toBe('logs/fleet/local/workstation.ndjson')
   })
 
   it("names another workspace's folder when the operator gives one (POD-8104)", () => {
     expect(
-      fleetFileFor({ machineId: 'flatblock' as never, name: 'Flatblock', connected: true }, 'ws_a'),
-    ).toBe('logs/fleet/ws_a/flatblock.ndjson')
+      fleetFileFor({ machineId: 'workstation' as never, name: 'Workstation', connected: true }, 'ws_a'),
+    ).toBe('logs/fleet/ws_a/workstation.ndjson')
   })
 })
 
 describe('renderSetDaemonLevelReply', () => {
-  const flatblock = { machineId: 'flatblock' as never, name: 'Flatblock', connected: true }
+  const workstation = { machineId: 'workstation' as never, name: 'Workstation', connected: true }
 
   it('a raise names what it reached and where to read it', () => {
     const text = renderSetDaemonLevelReply(
       'raise',
-      { level: 'debug', until: 1_800_000, daemons: [flatblock] },
+      { level: 'debug', until: 1_800_000, daemons: [workstation] },
       { ttlMs: 1_800_000 },
     )
 
     expect(text).toContain('Saved debug for 1 daemon for 30m')
-    expect(text).toContain('flatblock')
+    expect(text).toContain('workstation')
     expect(text).toContain('connected=true')
     expect(text).toContain('Expires at')
-    expect(text).toContain('logs/fleet/local/flatblock.ndjson')
+    expect(text).toContain('logs/fleet/local/workstation.ndjson')
   })
 
   it('an offline target shows that its setting was saved and has the original deadline', () => {
     const text = renderSetDaemonLevelReply(
       'raise',
-      { level: 'debug', until: 1_800_000, daemons: [{ ...flatblock, connected: false }] },
+      { level: 'debug', until: 1_800_000, daemons: [{ ...workstation, connected: false }] },
       {},
     )
     expect(text).toContain('Saved debug for 1 daemon')
@@ -141,7 +141,7 @@ describe('renderSetDaemonLevelReply', () => {
   it('a listing says that listing was itself a reset', () => {
     const text = renderSetDaemonLevelReply(
       'daemons',
-      { level: null, until: 1_800_000, daemons: [flatblock] },
+      { level: null, until: 1_800_000, daemons: [workstation] },
       {},
     )
 
@@ -151,11 +151,11 @@ describe('renderSetDaemonLevelReply', () => {
   it('names each machine with its connection, and no per-process counter (POD-8164)', () => {
     const text = renderSetDaemonLevelReply(
       'reset',
-      { level: null, until: 1_800_000, daemons: [flatblock] },
+      { level: null, until: 1_800_000, daemons: [workstation] },
       {},
     )
 
-    expect(text).toContain(`${flatblock.machineId}  name=${flatblock.name} connected=`)
+    expect(text).toContain(`${workstation.machineId}  name=${workstation.name} connected=`)
     expect(text).not.toContain('dropped=')
   })
 })

@@ -684,7 +684,7 @@ process round robin. The front's addresses are what `PODIUM_ROUTER_ADDRESSES` ho
 | `PODIUM_INTERNAL_SECRET` | every process | The current shared secret every call carries; at least 32 characters. Listeners compare both accepted secrets in constant time. A call without an accepted secret is answered 401. |
 | `PODIUM_INTERNAL_SECRET_PREVIOUS` | every process, optional | An additional secret listeners accept during rotation; at least 32 characters and different from `PODIUM_INTERNAL_SECRET`. Callers always send the current secret. Unset outside rotation. |
 | `PODIUM_INTERNAL_LISTEN` | `machine` processes | Where the internal listener binds, `<host>:<port>` (for example `0.0.0.0:18790`). A listener of its own, apart from the public one. |
-| `PODIUM_INTERNAL_URL` | `machine` processes | The address the other processes reach this one at, `http://` or `https://`, with no credentials (for example `http://10.0.3.7:18790`). Each process advertises its own. |
+| `PODIUM_INTERNAL_URL` | `machine` processes | The address the other processes reach this one at, `http://` or `https://`, with no credentials (for example `http://machine.example:18790`). Each process advertises its own. |
 | `PODIUM_INTERNAL_ENCRYPTED` | every process, optional | `1` or `true` when the deployment's internal network is encrypted (a mesh with mTLS, a private link). Default `0`. |
 | `PODIUM_INTERNAL_MAX_IN_FLIGHT` | `machine` processes, optional | Maximum concurrent calls on each listener across all workspaces. Default `64`. |
 | `PODIUM_INTERNAL_MAX_IN_FLIGHT_PER_WORKSPACE` | `machine` processes, optional | Maximum concurrent calls from one workspace on each listener. Default `8`. |
@@ -724,7 +724,7 @@ to its machine child. The answer's base is the origin the request addressed.
 |---|---|---|
 | `PODIUM_LIVE_CONNECT_KEY` | `api` and `machine` processes | The key connect tokens are signed with; at least 32 characters. A hosted `api` process without it answers `/live/where` with `503 live_directory_unconfigured`. |
 | `PODIUM_LIVE_CONNECT_KEY_PREVIOUS` | `api` and `machine` processes, optional | A previous key that is still accepted during rotation; at least 32 characters. Tokens are always signed with the current key. |
-| `PODIUM_LIVE_SLOTS` | `api` and `machine` processes | A JSON array of the processes that hold workspaces live: `[{"slot":"m1","address":"http://10.0.3.7:18790","base":"https://podium.example/live/m1"}]`. A slot name has 1 to 32 lower-case letters, digits or hyphens. `address` is the process's `PODIUM_INTERNAL_URL`. `base` is the public URL the front (Caddy) routes to it (`/live/<slot>`). A `machine` process finds its own slot by its `PODIUM_INTERNAL_URL`, and fails its start if it is not in the list. |
+| `PODIUM_LIVE_SLOTS` | `api` and `machine` processes | A JSON array of the processes that hold workspaces live: `[{"slot":"m1","address":"http://machine.example:18790","base":"https://podium.example/live/m1"}]`. A slot name has 1 to 32 lower-case letters, digits or hyphens. `address` is the process's `PODIUM_INTERNAL_URL`. `base` is the public URL the front (Caddy) routes to it (`/live/<slot>`). A `machine` process finds its own slot by its `PODIUM_INTERNAL_URL`, and fails its start if it is not in the list. |
 
 The directory answers the slot of the process that holds the workspace. When no process holds it,
 the directory places it on the ready process that holds the fewest workspaces, below

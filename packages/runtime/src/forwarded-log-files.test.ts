@@ -3,8 +3,8 @@ import { clientLogFile, fleetLogFile, logFileKey, workspaceLogFolder } from './f
 
 describe('the forwarded log files of a workspace (POD-8104)', () => {
   it('files a machine and a client origin in the folder of their workspace', () => {
-    expect(fleetLogFile('local', 'Flatblock')).toBe('fleet/local/flatblock.ndjson')
-    expect(fleetLogFile('ws_2abc', 'flatblock')).toBe('fleet/ws_2abc/flatblock.ndjson')
+    expect(fleetLogFile('local', 'Workstation')).toBe('fleet/local/workstation.ndjson')
+    expect(fleetLogFile('ws_2abc', 'workstation')).toBe('fleet/ws_2abc/workstation.ndjson')
     expect(clientLogFile('ws_2abc', 'web-m1')).toBe('clients/ws_2abc/web-m1.ndjson')
   })
 

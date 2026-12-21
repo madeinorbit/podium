@@ -33,7 +33,7 @@ import {
   settledOperation,
 } from './test-support/statement-count'
 
-// RE-PINNED AFTER C1 (POD-6183; measured per commit on the polaris VM). Each
+// RE-PINNED AFTER C1 (POD-6183; measured per commit on the test VM). Each
 // frame now reads grants from the `grants` table where the world index held a
 // copy (POD-6155 step "read grants from the table": +1 to +4 per frame, one per
 // access check), and counts pending mail and queued input in SQL where counters
@@ -42,7 +42,7 @@ import {
 // issue owns this folder" with one indexed query (POD-6155 step 5) adds that
 // query once to every frame that resolves its session's issue: +1.
 //
-// RE-PINNED FOR B6 (POD-6189), measured on the polaris VM. A frame is one
+// RE-PINNED FOR B6 (POD-6189), measured on the test VM. A frame is one
 // operation now (`store/executor/operation-scope.ts`), holding the post-commit
 // effects and bus reactions it starts, and the grants loader memoises for the
 // whole of it: the projection inside the frame's write span, the session-owner
@@ -57,13 +57,13 @@ import {
 // serves several frames and runs each record as its own operation.
 //
 // RE-PINNED FOR POD-6192 (D1c of the issue map removal), measured on the
-// polaris VM. A frame's session-access check walks the subtree scope's
+// test VM. A frame's session-access check walks the subtree scope's
 // ancestors (`session-access.ts` -> `IssueHierarchyModule.ancestorIds`), which
 // read the issue's parent off the in-memory issue map and now reads the issue's
 // row: +1 for runtimeEvent 35 -> 36, agentExit 26 -> 27, agentState 28 -> 29.
 //
 // RE-PINNED FOR POD-6160 (D2a/D2b of the session map removal), measured on the
-// polaris VM. Until the session map shrinks to running sessions, a read of a
+// test VM. Until the session map shrinks to running sessions, a read of a
 // session that does not run also reads its durable record and compares it with
 // the map (`modules/sessions/map-parity.ts` until D2g removed it; on under vitest and in development
 // builds, off in a packaged one). The exited session is such a read: its row,
@@ -76,7 +76,7 @@ import {
 // conflict check reads the sessions bound to the target thread from the table
 // (#bc46827d) instead of walking the map: 20 -> 21.
 //
-// RE-PINNED FOR POD-6216, measured on the polaris VM. A runtimeEvent frame
+// RE-PINNED FOR POD-6216, measured on the test VM. A runtimeEvent frame
 // counts the board projection drain it starts, which no longer ends with a list
 // call that finds nothing (a batch shorter than the limit reached the end of
 // the log): runtimeEvent 36 -> 35, runtimeEvent binding 27 -> 26.
@@ -85,7 +85,7 @@ import {
 // batch): the session-start state calls none, runtimeEvent 35 -> 33 (no
 // cursor read, no cursor write); the binding calls one, 26 -> 25 (no read).
 //
-// RE-PINNED FOR POD-6218, measured on the polaris VM. The earliest admin (the
+// RE-PINNED FOR POD-6218, measured on the test VM. The earliest admin (the
 // default principal of every projection without a reader) and that member's
 // settings are read once per operation, through per-operation loaders, and the
 // earliest admin is one statement (the row) where it was two (the id, then the
@@ -93,7 +93,7 @@ import {
 // 33 -> 24; agentExit 33 -> 30; agentState 29 -> 20. Each now reads `users`,
 // `meta` and `user_preferences` once.
 //
-// RE-PINNED FOR POD-6341, measured on the polaris VM (statement lists diffed
+// RE-PINNED FOR POD-6341, measured on the test VM (statement lists diffed
 // against the integration branch's base). Sessions are private to their owner
 // (design §2.3, POD-6283) and a legacy session grant decides nothing (§4.1), so
 // a frame's session access check no longer reads the session's `grants`
@@ -244,7 +244,7 @@ const idle: AgentRuntimeState = {
 }
 
 /**
- * The identity report that binds a resident session's lease (POD-7757), measured on the polaris
+ * The identity report that binds a resident session's lease (POD-7757), measured on the test
  * VM: the mechanism's statements, the lease row's UPDATE in a change-log commit of its own, and
  * the session's "bound" mark in a second one. Sent once per session, when the daemon learns the
  * provider session, not with every observation like the checkpoint report it replaces (19).
@@ -257,9 +257,9 @@ const idle: AgentRuntimeState = {
 const IDENTITY_STATEMENTS = 28
 
 /**
- * The activity report of one session (POD-7679), measured on the polaris VM. POD-8050: the value
+ * The activity report of one session (POD-7679), measured on the test VM. POD-8050: the value
  * is the saved reading `session.activity`, read and upserted in its own table; the session row
- * is written only for the last-active time. Measured on vega2: 6 -> 5.
+ * is written only for the last-active time. Measured on a test VM: 6 -> 5.
  * POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
  * `machine_report_values`: 5 -> 6.
  */
@@ -269,7 +269,7 @@ const ACTIVITY_STATEMENTS = 6
  * The final activity value of a session that stopped (POD-8055), which arrives after its exit:
  * the session is made resident again (`loads: 'any'`), the value is saved and the record's
  * last-active time moves to its `activityAt`, with the record's capture and publication.
- * Measured on vega.
+ * Measured on a test VM.
  * POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
  * `machine_report_values`: 21 -> 22.
  */
@@ -328,7 +328,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
         },
       ),
       // POD-7679: the mechanism's statements and the session row's write, constant in the
-      // number of sessions. Measured on the polaris VM.
+      // number of sessions. Measured on the test VM.
       ACTIVITY_STATEMENTS,
     )
     expect(counts.small.statements).toBeGreaterThan(0)
@@ -393,7 +393,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       ),
       // POD-7757: replaces the checkpoint copy's report (19). One report in a batch of its own:
       // the mechanism's statements and one lease row UPDATE with its capture, constant in the
-      // number of sessions. Measured on the vega VM.
+      // number of sessions. Measured on the test VM.
       IDENTITY_STATEMENTS,
     )
     expect(counts.small.statements).toBeGreaterThan(0)
@@ -597,7 +597,7 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
           })
         },
       ),
-      // The row's write and its capture drain, in one commit. Measured on vega3.
+      // The row's write and its capture drain, in one commit. Measured on a test VM.
       2,
     )
     expectGrantReads(counts, 0)
@@ -766,7 +766,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 30 -> 29.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 29 -> 28.
       // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
-      // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
+      // test VM: the machine's report record, the batch's ownership read and the compare-and-set of
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 28 -> 32.
       // POD-7757: the rebind no longer cancels a terminal candidate: 32 -> 31.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 31 -> 29.
@@ -953,7 +953,7 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // runtime_event_checkpoints read for asks_user): 26 -> 24.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 24 -> 23.
       // POD-7725: one report in a batch of its own on the machine report mechanism, measured on the
-      // vega VM: the machine's report record, the batch's ownership read and the compare-and-set of
+      // test VM: the machine's report record, the batch's ownership read and the compare-and-set of
       // saved-through, among others, +4 per BATCH (not per report), constant in the number of sessions: 23 -> 27.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 27 -> 25.
       // POD-8045: the session projection reads the draft times from the table, one statement

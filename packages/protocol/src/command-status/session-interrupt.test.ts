@@ -34,19 +34,19 @@ describe('how a stop record ends for its command', () => {
       status: 'failed',
       error: { code: 'deadline', message: 'late' },
     })
-    expect(outcome(ended('expired'), plain, 'vega')).toEqual({
+    expect(outcome(ended('expired'), plain, 'runner')).toEqual({
       status: 'failed',
       error: {
         code: 'unreachable',
         message:
-          'vega could not be reached in time, so the stop was not delivered; it will not be delivered later.',
+          'runner could not be reached in time, so the stop was not delivered; it will not be delivered later.',
       },
     })
-    expect(outcome(ended('unknown', undefined, 'restarted'), plain, 'vega')).toEqual({
+    expect(outcome(ended('unknown', undefined, 'restarted'), plain, 'runner')).toEqual({
       status: 'unknown',
       error: {
         code: 'lost',
-        message: 'vega lost the stop (restarted); it may or may not have happened.',
+        message: 'runner lost the stop (restarted); it may or may not have happened.',
       },
     })
     expect(outcome(ended('cancelled'), { ...plain, cancelRequested: true })).toEqual({
@@ -55,7 +55,7 @@ describe('how a stop record ends for its command', () => {
   })
 
   it('a reason any command can end with reads in its shared words', () => {
-    const end = outcome(ended('failed', undefined, 'machine-deleted'), plain, 'vega')
+    const end = outcome(ended('failed', undefined, 'machine-deleted'), plain, 'runner')
     expect(end).toMatchObject({ status: 'failed', error: { code: 'refused' } })
     expect(end?.error?.message).not.toBe('machine-deleted')
   })
@@ -85,7 +85,7 @@ describe("a stop's texts", () => {
       kind: 'session.interrupt',
       status,
       cancelRequested: false,
-      machineName: 'vega',
+      machineName: 'runner',
       ...(more.result === undefined ? {} : { result: more.result }),
       ...(more.error === undefined ? {} : { error: more.error }),
       ...(more.online === undefined ? {} : { machineOnline: more.online }),
@@ -94,7 +94,7 @@ describe("a stop's texts", () => {
   it('reads the shared running line, and says so when the machine went offline', () => {
     expect(text('running').line).toBe('Waiting for the agent to stop')
     expect(text('running', { online: false }).line).toBe(
-      'Waiting for the agent to stop; vega is offline',
+      'Waiting for the agent to stop; runner is offline',
     )
   })
 

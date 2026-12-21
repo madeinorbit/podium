@@ -58,9 +58,9 @@ beforeEach(async () => {
     store: profiles,
     now: () => '2026-10-14T12:00:00.000Z',
     listMachines: async () => [
-      { id: 'm-flat', name: 'flatblock', hostname: 'flatblock', online: true } as never,
+      { id: 'm-flat', name: 'workstation', hostname: 'workstation', online: true } as never,
     ],
-    machineNames: async () => new Map([['m-flat', 'flatblock']]),
+    machineNames: async () => new Map([['m-flat', 'workstation']]),
     requireRunnable: async ({ agentKind }) => {
       probes.push(agentKind)
       if (!runnable.has(agentKind)) throw new Error(`${agentKind} is not installed`)
@@ -105,10 +105,10 @@ describe('agent profiles', () => {
       name: 'docs',
       description: 'Writes docs',
       candidates: [{ harness: 'claude-code', model: 'auto', effort: 'low' }],
-      machineId: 'flatblock',
+      machineId: 'workstation',
     })
     expect(created).toMatchObject({ id: 'agp_docs', name: 'docs', machineId: 'm-flat' })
-    expect((await service.show('docs')).machineName).toBe('flatblock')
+    expect((await service.show('docs')).machineName).toBe('workstation')
     const updated = await service.editRecord(person, writer, 'agp_docs', {
       name: 'writing',
       machineId: null,

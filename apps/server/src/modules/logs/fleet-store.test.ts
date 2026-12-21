@@ -84,7 +84,7 @@ describe('fleet daemon log ingestion', () => {
   it('files a machine’s records under that machine', async () => {
     const store = storeIn()
 
-    const result = store.append(asMachineId('flatblock'), {
+    const result = store.append(asMachineId('workstation'), {
       records: [record('one'), record('two', 'debug')],
       v: '0.1.3',
     })
@@ -94,24 +94,24 @@ describe('fleet daemon log ingestion', () => {
 
     expect(result).toEqual({
       accepted: 2,
-      file: 'logs/fleet/ws_test/flatblock.ndjson',
+      file: 'logs/fleet/ws_test/workstation.ndjson',
       dropped: 0,
       serverDropped: 0,
     })
-    const lines = read('flatblock.ndjson')
+    const lines = read('workstation.ndjson')
     expect(lines.map((l) => l.msg)).toEqual(['one', 'two'])
-    expect(lines[0]).toMatchObject({ role: 'daemon', machineId: 'flatblock', v: '0.1.3' })
+    expect(lines[0]).toMatchObject({ role: 'daemon', machineId: 'workstation', v: '0.1.3' })
   })
 
   it('keeps two machines in two files', async () => {
     const store = storeIn()
 
-    store.append(asMachineId('flatblock'), { records: [record('theirs')] })
-    store.append(asMachineId('ludovico'), { records: [record('ours')] })
+    store.append(asMachineId('workstation'), { records: [record('theirs')] })
+    store.append(asMachineId('laptop'), { records: [record('ours')] })
     await store.close()
 
-    expect(read('flatblock.ndjson').map((l) => l.msg)).toEqual(['theirs'])
-    expect(read('ludovico.ndjson').map((l) => l.msg)).toEqual(['ours'])
+    expect(read('workstation.ndjson').map((l) => l.msg)).toEqual(['theirs'])
+    expect(read('laptop.ndjson').map((l) => l.msg)).toEqual(['ours'])
   })
 
   /**
@@ -122,11 +122,11 @@ describe('fleet daemon log ingestion', () => {
   it('overwrites a machineId a record claimed for itself', () => {
     const tagged = taggedDaemonRecord(
       { ...record('one'), machineId: 'somebody-else' },
-      asMachineId('flatblock'),
+      asMachineId('workstation'),
       '0.1.3',
     )
 
-    expect(tagged).toMatchObject({ machineId: 'flatblock' })
+    expect(tagged).toMatchObject({ machineId: 'workstation' })
   })
 
   /** `role` says WHICH PROGRAM wrote the line, and on an all-in-one install the
@@ -134,9 +134,9 @@ describe('fleet daemon log ingestion', () => {
    *  true one and stamping `daemon` over it would erase the distinction. */
   it('keeps the role the record carries, and only defaults it when absent', () => {
     expect(
-      taggedDaemonRecord({ ...record('one'), role: 'all-in-one' }, asMachineId('flatblock')),
+      taggedDaemonRecord({ ...record('one'), role: 'all-in-one' }, asMachineId('workstation')),
     ).toMatchObject({ role: 'all-in-one' })
-    expect(taggedDaemonRecord(record('one'), asMachineId('flatblock'))).toMatchObject({
+    expect(taggedDaemonRecord(record('one'), asMachineId('workstation'))).toMatchObject({
       role: 'daemon',
     })
   })
@@ -144,7 +144,7 @@ describe('fleet daemon log ingestion', () => {
   it('preserves the free-form fields that make a record worth having', () => {
     const tagged = taggedDaemonRecord(
       { ...record('one'), sessionId: 's1', durationMs: 42 },
-      asMachineId('flatblock'),
+      asMachineId('workstation'),
     )
 
     expect(tagged).toMatchObject({ sessionId: 's1', durationMs: 42, msg: 'one' })
@@ -158,20 +158,20 @@ describe('fleet daemon log ingestion', () => {
   it('writes the daemon’s reported drops into the file, before the batch', async () => {
     const store = storeIn()
 
-    const result = store.append(asMachineId('flatblock'), {
+    const result = store.append(asMachineId('workstation'), {
       records: [record('after the gap')],
       dropped: 7,
     })
     await store.close()
 
     expect(result.dropped).toBe(7)
-    const lines = read('flatblock.ndjson')
+    const lines = read('workstation.ndjson')
     expect(lines).toHaveLength(2)
     expect(lines[0]).toMatchObject({
       level: 'warn',
       msg: 'daemon dropped records before this batch',
       dropped: 7,
-      machineId: 'flatblock',
+      machineId: 'workstation',
     })
     expect(lines[1]).toMatchObject({ msg: 'after the gap' })
   })
@@ -195,24 +195,24 @@ describe('fleet daemon log ingestion', () => {
 
   /**
    * ONE MACHINE ID IN TWO WORKSPACES (POD-8104): a daemon proposes its id at pairing, so two
-   * workspaces can each have a `flatblock`. Each one's records stay in its own folder.
+   * workspaces can each have a `workstation`. Each one's records stay in its own folder.
    */
   it('keeps the same machine id of two workspaces in two folders', async () => {
     const shared = new FleetLogStore({ dir })
     const a = shared.forWorkspace(asWorkspaceId('ws_a'))
     const b = shared.forWorkspace(asWorkspaceId('ws_b'))
-    const flatblock = asMachineId('flatblock')
+    const workstation = asMachineId('workstation')
 
-    const inA = a.append(flatblock, { records: [record('in a')], dropped: 2 })
-    const inB = b.append(flatblock, { records: [record('in b')] })
+    const inA = a.append(workstation, { records: [record('in a')], dropped: 2 })
+    const inB = b.append(workstation, { records: [record('in b')] })
     await shared.close()
 
-    expect(inA.file).toBe('logs/fleet/ws_a/flatblock.ndjson')
-    expect(inB.file).toBe('logs/fleet/ws_b/flatblock.ndjson')
+    expect(inA.file).toBe('logs/fleet/ws_a/workstation.ndjson')
+    expect(inB.file).toBe('logs/fleet/ws_b/workstation.ndjson')
     // The command line builds the same name from the same ids.
-    expect(inA.file).toBe(`logs/${fleetLogFile('ws_a', 'flatblock')}`)
+    expect(inA.file).toBe(`logs/${fleetLogFile('ws_a', 'workstation')}`)
     const lines = (workspace: string) =>
-      readFileSync(join(dir, workspace, 'flatblock.ndjson'), 'utf8')
+      readFileSync(join(dir, workspace, 'workstation.ndjson'), 'utf8')
         .split('\n')
         .filter((line) => line.length > 0)
         .map((line) => (JSON.parse(line) as { msg: string }).msg)
@@ -224,7 +224,7 @@ describe('fleet daemon log ingestion', () => {
   it('cannot be walked out of its directory by a machine id', () => {
     expect(machineFileKey('../../etc/passwd')).toBe('etc_passwd')
     expect(machineFileKey('')).toBe('unknown')
-    expect(machineFileKey('Flatblock')).toBe('flatblock')
+    expect(machineFileKey('Workstation')).toBe('workstation')
   })
 })
 
@@ -244,7 +244,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
     const sink = countingSink()
     const store = storeIn({ createSink: sink.make })
 
-    const result = store.append(asMachineId('flatblock'), {
+    const result = store.append(asMachineId('workstation'), {
       records: Array.from({ length: 50 }, (_, i) => record(`r${i}`)),
     })
 
@@ -259,7 +259,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
     const store = storeIn({ createSink: sink.make })
 
     for (let b = 0; b < 8; b++) {
-      store.append(asMachineId('flatblock'), {
+      store.append(asMachineId('workstation'), {
         records: Array.from({ length: 50 }, (_, i) => record(`b${b}-r${i}`)),
       })
     }
@@ -281,7 +281,7 @@ describe('ingestion backpressure and event-loop occupancy', () => {
     const sink = countingSink()
     const store = storeIn({ createSink: sink.make })
 
-    store.append(asMachineId('flatblock'), {
+    store.append(asMachineId('workstation'), {
       records: Array.from({ length: 120 }, (_, i) => record(`r${i}`)),
     })
     for (let i = 0; i < 20; i++) await tick()
@@ -296,12 +296,12 @@ describe('ingestion backpressure and event-loop occupancy', () => {
   it('drops oldest past its own bound and counts that separately from the daemon’s', async () => {
     const sink = countingSink()
     const store = storeIn({ createSink: sink.make })
-    const flatblock = asMachineId('flatblock')
+    const workstation = asMachineId('workstation')
 
     // 12 000 records with no chance to drain: far past the 5 000 bound.
     let last: ReturnType<typeof store.append> | undefined
     for (let b = 0; b < 24; b++) {
-      last = store.append(flatblock, {
+      last = store.append(workstation, {
         records: Array.from({ length: 500 }, (_, i) => record(`b${b}-r${i}`)),
       })
     }
@@ -319,20 +319,20 @@ describe('ingestion backpressure and event-loop occupancy', () => {
   it('drains the queue on close rather than losing the tail', async () => {
     const store = storeIn()
 
-    store.append(asMachineId('flatblock'), {
+    store.append(asMachineId('workstation'), {
       records: Array.from({ length: 120 }, (_, i) => record(`r${i}`)),
     })
     expect(store.pendingWrites()).toBe(120)
     await store.close()
 
-    expect(read('flatblock.ndjson')).toHaveLength(120)
+    expect(read('workstation.ndjson')).toHaveLength(120)
   })
 
   it('refuses a batch after close rather than queueing into a closed store', async () => {
     const store = storeIn()
     await store.close()
 
-    const result = store.append(asMachineId('flatblock'), { records: [record('too late')] })
+    const result = store.append(asMachineId('workstation'), { records: [record('too late')] })
 
     expect(result.accepted).toBe(0)
     expect(store.pendingWrites()).toBe(0)

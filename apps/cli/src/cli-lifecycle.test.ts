@@ -352,16 +352,16 @@ describe('podium logs', () => {
       try {
         for (const workspace of ['local', 'ws_a']) {
           mkdirSync(join(dir, 'fleet', workspace), { recursive: true })
-          writeFileSync(join(dir, 'fleet', workspace, 'flatblock.ndjson'), '')
+          writeFileSync(join(dir, 'fleet', workspace, 'workstation.ndjson'), '')
         }
-        expect(logFilesFor(['fleet-flatblock'], dir)).toEqual([
-          join(dir, 'fleet', 'local', 'flatblock.ndjson'),
+        expect(logFilesFor(['fleet-workstation'], dir)).toEqual([
+          join(dir, 'fleet', 'local', 'workstation.ndjson'),
         ])
-        expect(logFilesFor(['fleet-flatblock'], dir, 'ws_a')).toEqual([
-          join(dir, 'fleet', 'ws_a', 'flatblock.ndjson'),
+        expect(logFilesFor(['fleet-workstation'], dir, 'ws_a')).toEqual([
+          join(dir, 'fleet', 'ws_a', 'workstation.ndjson'),
         ])
-        expect(parseLogsArgs(['fleet-flatblock', '--workspace', 'ws_a'])).toMatchObject({
-          components: ['fleet-flatblock'],
+        expect(parseLogsArgs(['fleet-workstation', '--workspace', 'ws_a'])).toMatchObject({
+          components: ['fleet-workstation'],
           workspace: 'ws_a',
         })
       } finally {

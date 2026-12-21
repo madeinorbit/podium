@@ -7076,7 +7076,7 @@ describe('terminal receipts from the history (POD-4905)', () => {
     })
 
     /**
-     * POD-9033 (flatblock, 2026-12-12): sends typed into a session that was
+     * POD-9033 (2026-12-12): sends typed into a session that was
      * then stopped, never recorded. The stop tears the session down right
      * after the exit, while the history read after it is still out; the read
      * must still answer for the send.
