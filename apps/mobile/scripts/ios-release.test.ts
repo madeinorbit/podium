@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextBuildNumber, scopedToken, stampAppJson } from './ios-release'
+import { apiToken, nextBuildNumber, stampAppJson } from './ios-release'
 
 describe('nextBuildNumber', () => {
   it('goes one above both app.json and every uploaded build', () => {
@@ -31,13 +31,13 @@ describe('stampAppJson', () => {
   })
 })
 
-describe('scopedToken', () => {
-  it('signs a two-minute ES256 token scoped to one request', async () => {
+describe('apiToken', () => {
+  it('signs a ten-minute ES256 token', async () => {
     const pair = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, [
       'sign',
       'verify',
     ])) as CryptoKeyPair
-    const token = await scopedToken(pair.privateKey, 'KEY', 'ISSUER', 'GET /v1/apps', 1000)
+    const token = await apiToken(pair.privateKey, 'KEY', 'ISSUER', 1000)
     const [header, claims, signature] = token.split('.')
     expect(JSON.parse(Buffer.from(header, 'base64url').toString())).toEqual({
       alg: 'ES256',
@@ -47,9 +47,8 @@ describe('scopedToken', () => {
     expect(JSON.parse(Buffer.from(claims, 'base64url').toString())).toEqual({
       iss: 'ISSUER',
       iat: 1000,
-      exp: 1120,
+      exp: 1600,
       aud: 'appstoreconnect-v1',
-      scope: ['GET /v1/apps'],
     })
     const valid = await crypto.subtle.verify(
       { name: 'ECDSA', hash: 'SHA-256' },

@@ -39,9 +39,9 @@ in Actions, choose **Use workflow from** (the branch or tag) and a mode.
 
 | Mode | What it does |
 | --- | --- |
-| `check` | Read-only App Store Connect preflight: the app record and the registered bundle ID for `expo.ios.bundleIdentifier`, and the next build number. Every request uses its own two-minute JWT scoped to that one GET. |
+| `check` | Read-only App Store Connect preflight: the app record, the signing profile, the **Founders** TestFlight group and the next build number. |
 | `archive` | Install, `expo prebuild -p ios --clean`, archive, sign, export an App Store IPA. The IPA and dSYMs are kept as a run artifact for 14 days. Nothing is uploaded. |
-| `upload` | The same archive, exported straight to App Store Connect with `testFlightInternalTestingOnly` (Xcode's **TestFlight Internal Only**). Such a build can only reach internal testers; it can never go to external testing or the App Store. |
+| `upload` | The same archive, exported straight to App Store Connect with `testFlightInternalTestingOnly` (Xcode's **TestFlight Internal Only**). Such a build can only reach internal testers; it can never go to external testing or the App Store. The job then waits until Apple has processed the build and checks that it reached the **Founders** group. |
 
 From a shell: `gh workflow run ios-testflight.yml --ref <branch-or-tag> -f mode=check`.
 
@@ -50,18 +50,21 @@ Connect already has, and stamps it into the job's copy of `app.json` only. Nothi
 `expo.ios.buildNumber` stays a floor. The optional `version` input overrides `expo.version` for
 one run.
 
-**Signing.** Archive and export use automatic signing with the App Store Connect API key
-(`-allowProvisioningUpdates`), so distribution is cloud-managed and needs no certificate on the
-runner. The key needs the Admin or App Manager role. If cloud-managed export fails and an
-**Apple Distribution** `.p12` is configured, the export is retried with it in a throwaway
-keychain. A **Developer ID Application** identity is Mac-only and is always ignored.
+**Signing.** Manual, the standard CI setup: the Apple Distribution certificate from
+`APPLE_CERTIFICATE`, imported with Apple's WWDR G3 intermediate into a throwaway keychain, and the
+App Store provisioning profile named `Podium App Store`, which the job downloads by name. The
+generated project's app target alone is switched to that profile
+(`apps/mobile/release/manual-signing.py`); CocoaPods targets stay unsigned. Xcode's automatic
+signing is not used: it creates a development certificate per machine, which a throwaway keychain
+loses after one run. The API key only reads profiles and uploads builds. When the certificate is
+renewed, a team admin regenerates the profile under the same name.
 
-**Environment.** The job runs in the `testflight` GitHub environment: a reviewer approves each
-run, and only `main`, `release/*` and `v*` refs are admitted. It reads the repository's Apple
-secrets, the same ones the desktop release uses. Their Developer ID identity cannot sign iOS and
-is ignored. To use an Apple Distribution certificate without touching the desktop release, set
-the three certificate secrets on the `testflight` environment; they override the repository's
-for this job only.
+**TestFlight group.** Builds reach testers through the internal group **Founders**, which has
+automatic distribution turned on. Add testers there in App Store Connect.
+
+**Environment.** The job runs in the `testflight` GitHub environment, which admits only `main`,
+`release/*` and `v*` refs. The certificate secrets live on that environment; the repository's own
+Apple secrets (Developer ID, for the desktop release) stay untouched.
 
 | Secret | Value |
 | --- | --- |
@@ -69,9 +72,8 @@ for this job only.
 | `APPLE_API_KEY` | App Store Connect API key ID |
 | `APPLE_API_ISSUER` | API key issuer ID |
 | `APPLE_API_KEY_CONTENT` | The full PEM text of the `.p8`, BEGIN and END lines included |
-| `APPLE_SIGNING_IDENTITY` | Optional: `Apple Distribution: …` for the fallback |
-| `APPLE_CERTIFICATE` | Optional: base64 of that Apple Distribution `.p12` |
-| `APPLE_CERTIFICATE_PASSWORD` | Optional: the `.p12` password |
+| `APPLE_CERTIFICATE` | Base64 of the Apple Distribution `.p12` (environment secret) |
+| `APPLE_CERTIFICATE_PASSWORD` | The `.p12` password (environment secret) |
 
 **Runner.** GitHub's hosted `macos-26` Macs, like the desktop release: free for this public
 repository, and no fork pull request can reach a self-hosted machine. The job selects the newest

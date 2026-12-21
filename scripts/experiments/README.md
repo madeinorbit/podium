@@ -3,8 +3,9 @@
 Throwaway spikes that need a real answer from linux, macOS and Windows — not a guess,
 and not three machines borrowed by hand.
 
-Each experiment is one directory here. `.github/workflows/platform-experiment.yml` runs
-it on every platform in the matrix and uploads what it produced.
+Each experiment is one directory here. `.github/workflows/platform-experiment.yml` ran
+it on every platform in the matrix and uploaded what it produced. The spikes are done, so
+that workflow and its wrappers were removed; restore them from git history to run another.
 
 ## The contract
 
