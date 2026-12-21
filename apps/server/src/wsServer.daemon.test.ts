@@ -103,6 +103,76 @@ it.each([
   }
 })
 
+it('re-delivers an unacknowledged update grant after a link drop before any status', async () => {
+  const store = await openTestStore(':memory:')
+  const machineId = asMachineId('link-drop-machine')
+  await store.machines.upsertMachine({
+    id: machineId,
+    name: 'box',
+    hostname: 'box',
+    tokenHash: sha256('link-drop-token'),
+    ownerUserId: firstAdminMemberId(),
+  })
+  await store.machines.setUpdateChannel(machineId, 'dev')
+  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  const hello = (ws: ReturnType<typeof fakeWs>) =>
+    ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: 4,
+        vmin: 3,
+        peerRole: 'machine',
+        caps: ['update.delivery.feed'],
+        credential: { kind: 'machineToken', token: 'link-drop-token', machineHint: machineId },
+        claims: { machineId, hostname: 'box' },
+        build: { appVersion: '0.4.1-dev.22+aaaaaaa', installKind: 'installed' },
+      }),
+    )
+  const first = fakeWs()
+  const second = fakeWs()
+  try {
+    wireDaemonSocket(first as never, reg, reg.workspaceId)
+    await hello(first)
+    await vi.waitFor(() => expect(reg.live.machines.linkedHere(machineId)).toBe(true))
+    const target = {
+      version: '0.4.1-dev.23+bbbbbbb',
+      critical: true,
+      trust: 'instance' as const,
+      artifacts: { headless: { delivery: 'feed' as const, platforms: {} } },
+    }
+    await reg.live.updates.targets.setTarget('dev', target)
+    expect(
+      await reg.live.updates.authorizeMachine(machineId, {
+        initiator: { kind: 'operator-apply' },
+        eligibility: 'the operator approved this machine update',
+      }),
+    ).toMatchObject({ result: 'granted' })
+    const firstGrant = first.sent
+      .map((raw) => JSON.parse(raw))
+      .find((message) => message.type === 'updateGrant')
+    expect(firstGrant).toBeDefined()
+
+    // The link drops before the daemon acknowledges the grant.
+    await first.emit('close')
+    await vi.waitFor(() => expect(reg.live.machines.linkedHere(machineId)).toBe(false))
+    wireDaemonSocket(second as never, reg, reg.workspaceId)
+    await hello(second)
+    await vi.waitFor(() =>
+      expect(
+        second.sent
+          .map((raw) => JSON.parse(raw))
+          .filter((message) => message.type === 'updateGrant'),
+      ).toEqual([firstGrant]),
+    )
+  } finally {
+    await first.emit('close')
+    await second.emit('close')
+    await reg.dispose()
+    await store.close()
+  }
+})
+
 /**
  * NEVER LOGGED (credential management §8; POD-6906 S2). A daemon frame that can
  * carry a login file is named by its type only when it is dropped, never by a

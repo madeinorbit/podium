@@ -187,6 +187,14 @@ interface PendingGrant {
   channel: UpdateChannel
   grantId: string
   issuedAt: number
+  /**
+   * The exact frame last offered to the daemon, retained for re-delivery when a
+   * link drops before any status report acknowledges this grant. Re-offering the
+   * same grant id is idempotent on the daemon and cannot start a second update.
+   */
+  grant?: UpdateGrantMessage
+  /** True once any machine status has been correlated with this grant. */
+  acknowledged?: boolean
   /** Exact coordinator receipt survives reconstruction, including repair and trust metadata. */
   coordinatorGrant?: UpdateGrantMessage
 }
@@ -865,6 +873,12 @@ export class UpdatesService {
 
     const pending = this.pendingGrants.get(machineId)
     const pendingGrant = pending?.channel === channel ? pending : undefined
+    const acknowledgedPending =
+      pendingGrant !== undefined &&
+      pendingGrant.acknowledged !== true &&
+      message.grantId !== undefined &&
+      message.grantId === pendingGrant.grantId
+    if (acknowledgedPending) pendingGrant.acknowledged = true
     const retired = this.retiredGrants.get(machineId)
     const retiredGrant =
       pending === undefined &&
@@ -949,6 +963,7 @@ export class UpdatesService {
       !confirmedExecution &&
       !daemonRefused
     ) {
+      if (acknowledgedPending) await this.persistRecovery()
       return
     }
     // An unsolicited current heartbeat cannot erase a supervised failure after
@@ -1205,6 +1220,74 @@ export class UpdatesService {
     return machineCanUseTargetTrust(machine, target.trust)
       ? undefined
       : { result: 'legacy-instance-trust', version: target.version }
+  }
+
+  /**
+   * A machine's daemon link began here. Re-offer a grant whose delivery was
+   * lost before any acknowledgement, then run the ordinary hosted convergence.
+   * The order matters: with a pending grant, re-delivery is the only offer and
+   * convergence sees it in flight instead of minting a second update.
+   */
+  async handleMachineConnected(machineId: MachineId): Promise<void> {
+    await this.redeliverPendingGrant(machineId)
+    await this.convergeHostedDaemon(machineId)
+  }
+
+  /**
+   * Re-deliver an unacknowledged pending grant on a fresh daemon link.
+   *
+   * A grant sent just before a link drop may never have reached the daemon at
+   * all. Re-offering the SAME frame (same grant id) lets the daemon's runner
+   * join it if it already received it, while the server keeps the pending state
+   * and never starts two updates. Once any status correlates with the grant,
+   * or a terminal/completed state removes it, it is never re-sent.
+   *
+   * Coordinator grants are dispatched by the operation handler that owns them
+   * (`handleCoordinatorUpdate`), so they are deliberately not replayed here.
+   */
+  async redeliverPendingGrant(machineId: MachineId): Promise<boolean> {
+    this.assertPersistence()
+    if (this.deps.recoveryOnly) return false
+    const pending = this.pendingGrants.get(machineId)
+    if (!pending || pending.acknowledged || pending.coordinatorGrant !== undefined) return false
+    const target = this.target(pending.channel)
+    if (!target || !(await this.grantMatchesTarget(pending, pending.channel, target))) return false
+    const machine = (await this.deps.machines()).find((candidate) => candidate.id === machineId)
+    if (!machine || (await this.channelOf(machine)) !== pending.channel) return false
+    const awaitingConfirmation =
+      this.machineStates.get(machineId)?.requiresExecutionConfirmation === true
+    if (
+      !awaitingConfirmation &&
+      (machine.version === target.version || isProvablyNewer(machine.version, target.version))
+    ) {
+      // The daemon already booted at (or beyond) the target before acknowledging;
+      // there is nothing left to deliver.
+      this.machineStates.delete(machineId)
+      this.pendingGrants.delete(machineId)
+      await this.persistRecovery()
+      return false
+    }
+    let grant = pending.grant
+    if (!grant && this.deps.hostedDaemon) {
+      // Checkpoints written before the frame itself was retained still have the
+      // hosted store's canonical frame under this exact target.
+      const stored = await this.deps.hostedDaemon.claimGrant(machineId, {
+        type: 'updateGrant',
+        grantId: pending.grantId,
+        issuedAt: pending.issuedAt,
+        target,
+        ...(this.deps.updatePubkey ? { updatePubkey: this.deps.updatePubkey() } : {}),
+        ...(await this.grantRotations()),
+      })
+      grant = stored.grant
+    }
+    if (!grant || grant.grantId !== pending.grantId) return false
+    if (pending.grant === undefined) {
+      pending.grant = grant
+      await this.persistRecovery()
+    }
+    this.deps.send(machineId, grant)
+    return true
   }
 
   async convergeHostedDaemon(machineId: MachineId): Promise<void> {
@@ -1955,6 +2038,8 @@ export class UpdatesService {
         grantId: grant.grantId,
         targetFingerprint: updateFingerprint(target),
         issuedAt: grant.issuedAt!,
+        grant,
+        acknowledged: false,
         ...(coordinatorHandler ? { coordinatorGrant: grant } : {}),
       })
       this.machineStates.set(machineId, {

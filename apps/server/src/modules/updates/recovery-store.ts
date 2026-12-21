@@ -40,6 +40,8 @@ const RecoveryGrant = z.object({
   channel: UpdateChannel,
   grantId: z.string(),
   issuedAt: z.number(),
+  grant: UpdateGrantMessage.optional(),
+  acknowledged: z.boolean().optional(),
   coordinatorGrant: UpdateGrantMessage.optional(),
 })
 const RecoverySnapshot = z.object({

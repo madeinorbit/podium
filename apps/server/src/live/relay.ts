@@ -3233,7 +3233,7 @@ export class SessionRegistry {
       return Promise.all([
         updateFleetBridge.onFleetChanged(),
         installation?.updatesReconciler.onMachineConnected(machineId),
-        updatesService.convergeHostedDaemon(asMachineId(machineId)),
+        updatesService.handleMachineConnected(asMachineId(machineId)),
       ])
     })
     this.bus.on('machine.disconnected', () => updateFleetBridge.onFleetChanged())
