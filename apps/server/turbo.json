@@ -2988,6 +2988,7 @@
         "src/modules/updates/operation-observer.ts",
         "src/modules/updates/operation.test.ts",
         "src/modules/updates/operation.ts",
+        "src/modules/updates/pending-grant-redelivery.test.ts",
         "src/modules/updates/plain-family.ts",
         "src/modules/updates/prebuilt-daemon-release.test.ts",
         "src/modules/updates/prebuilt-daemon-release.ts",
