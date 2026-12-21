@@ -11,7 +11,8 @@ it('highlights only when the worker supplies a tokenizer and escapes source', ()
   expect(html).toContain('hljs-keyword')
   expect(html).toContain('&lt;script&gt;')
   expect(html).not.toContain('<script>')
-  expect(html).toContain('code-copy')
+  expect(html).not.toContain('code-copy')
+  expect(sanitizeRenderedMarkdown(html)).toContain('code-copy')
 })
 it('preserves explicit and inferred diffs', () => {
   const render = createMarkdownRenderer(() => {
