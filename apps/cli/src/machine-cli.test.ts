@@ -55,8 +55,8 @@ const quiet: MachineWire = {
 }
 
 const repos = [
-  { machineId: asMachineId('m-studio'), path: '/home/mgw/src/podium' },
-  { machineId: asMachineId('m-studio'), path: '/home/mgw/src/other' },
+  { machineId: asMachineId('m-studio'), path: '/home/user/src/podium' },
+  { machineId: asMachineId('m-studio'), path: '/home/user/src/other' },
 ]
 
 function fakeClient(machines: MachineWire[], repoRows = repos): MachineClient {
@@ -91,7 +91,7 @@ describe('renderMachines', () => {
     expect(out).toContain(
       'opencode: could not determine installation (probe timed out after 60s); retry',
     )
-    expect(out).toContain('repos: /home/mgw/src/podium, /home/mgw/src/other')
+    expect(out).toContain('repos: /home/user/src/podium, /home/user/src/other')
   })
 
   it('names the age of an offline machine and the absence of a repo', () => {
