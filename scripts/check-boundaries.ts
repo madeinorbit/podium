@@ -3405,6 +3405,16 @@ const CONSTANT_IDENTIFIER_STATEMENTS: ReadonlyMap<string, { token: string; deriv
         derivedBy: 'apps/server/src/store/conversations/conversations.workspace.test.ts',
       },
     ],
+    // Workspace package export/import (POD-9039): table and column identifiers
+    // come from the generated schema plan; values and row data stay bound. The
+    // package suite derives and exercises each statement on both engines.
+    [
+      'apps/server/src/store/workspace-package.ts',
+      {
+        token: 'CONSTANT-IDENTIFIER STATEMENT POD-9039',
+        derivedBy: 'apps/server/src/modules/workspace-package/workspace-package.test.ts',
+      },
+    ],
   ])
 
 /** A schema/dialect compiler site, bounded by owner, exact argument and occurrence count. */

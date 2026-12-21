@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { createRequire } from 'node:module'
+import { hostedOrigins as production } from '@podium/client-core/accounts'
 import { afterEach, expect, it, vi } from 'vitest'
 import eas from '../../eas.json'
-import production from '../../hosted-origins.json'
 
 const configure = createRequire(import.meta.url)('../../app.config.js')
 const api = 'https://api.staging.example.test'

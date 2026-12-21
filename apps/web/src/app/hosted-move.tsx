@@ -3,11 +3,11 @@ import {
   MOVE_COPY,
   type MoveText,
   moveTextFor,
+  hostedOrigins as origins,
 } from '@podium/client-core/accounts'
 import type { ClientPrincipal } from '@podium/client-core/principal'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { type NativeDesktopBridge, nativeDesktopBridge } from '@/lib/nativeDesktop'
-import origins from '../../../mobile/hosted-origins.json'
 
 export interface WebMove {
   notice: HostedMove

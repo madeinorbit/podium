@@ -226,9 +226,10 @@ const APP_BUILD_TIER_RE = /^apps\/[^/]+\/scripts\//
  * application or package source. They may consume shared repository tooling
  * without creating a runtime dependency from the workspace back into scripts.
  * Dotted Vite variants (`vite.<purpose>.config.ts`, POD-5674's phone-stream
- * build) are the same kind of file under a more specific name. */
+ * build) are the same kind of file under a more specific name, and
+ * `vitest.shard.ts` is the server's shard-config factory (not a test). */
 const WORKSPACE_TOOLING_RE =
-  /^(?:apps|packages)\/[^/]+\/(?:vite|vitest)(?:\.[a-z0-9-]+)?\.config\.ts$/
+  /^(?:apps|packages)\/[^/]+\/(?:(?:vite|vitest)(?:\.[a-z0-9-]+)?\.config\.ts|vitest\.shard\.ts)$/
 
 /**
  * ARCHITECTURE GUARDS FILED UNDER A WORKSPACE ARE BUILD TIER (POD-2820).

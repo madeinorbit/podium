@@ -78,7 +78,7 @@ export const isServerIdentity = (value: unknown): value is ServerIdentity => {
   )
 }
 
-export function utf8Bytes(value: string): Uint8Array {
+export function utf8Encode(value: string): Uint8Array {
   const bytes: number[] = []
   for (const character of value) {
     const point = character.codePointAt(0) ?? 0xfffd
@@ -161,8 +161,8 @@ export function locateOrigin(value: string): string | undefined {
 
 /** `utf8(prefix) || nonce || utf8(publicUrl)`. `publicUrl` is used byte for byte. */
 export function locateProofMessage(nonce: Uint8Array, publicUrl: string): Uint8Array {
-  const prefix = utf8Bytes(LOCATE_PROOF_PREFIX)
-  const url = utf8Bytes(publicUrl)
+  const prefix = utf8Encode(LOCATE_PROOF_PREFIX)
+  const url = utf8Encode(publicUrl)
   const message = new Uint8Array(prefix.length + nonce.length + url.length)
   message.set(prefix, 0)
   message.set(nonce, prefix.length)
