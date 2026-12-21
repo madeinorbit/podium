@@ -344,6 +344,23 @@ it('opens with only its newest rows rich and leaves older rows unmeasured until 
   expect(shell(975).querySelector('[hidden="until-found"]')?.textContent).toContain('row-975 retained prose')
 })
 
+it('adds a deferred prompt to the offset table when it first draws', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="deferred-prompt" count={100} open={16} operator />))
+  const geometry = transcriptGeometry(host.querySelector('[data-scroller]'))!
+  const before = geometry.read()!
+  expect(before.prompts).toEqual([])
+  expect(before.height(0)).toBe(0)
+  scroll(0)
+  act(() => vi.runAllTimers())
+  paint()
+  const after = geometry.read()!
+  expect(after.prompts).toEqual([0])
+  expect(after.height(0)).toBe(80)
+  expect(after.top(1) - after.top(0)).toBe(80)
+})
+
 it('grows the open tail before the first paint until it fills the viewport', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   rowHeight = 10
