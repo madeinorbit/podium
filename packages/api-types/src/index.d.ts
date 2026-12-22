@@ -1672,6 +1672,7 @@ type Input_issues_panelApply = {
 type Input_issues_search = {
     assignee?: string | undefined;
     label?: string | undefined;
+    limit?: number | undefined;
     parentId?: string | undefined;
     priority?: number | undefined;
     repoPath?: string | undefined;
@@ -5541,7 +5542,7 @@ type Output_repos_listDetailed = Array<{
 type Output_sessions_configure = ({
     cause?: "agent-exited" | "dropped-by-agent" | "not-accepting-input" | "not-recorded" | "rejected-by-agent" | "unconfirmed" | undefined;
     detail?: string | undefined;
-    reason: "busy" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
+    reason: "busy" | "input_held" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
 }) | ({
     detail: string;
     reason: "not_running";
@@ -6003,7 +6004,7 @@ type Output_sessions_uploadImage = ({
     path?: undefined;
     refusal: {
         detail?: string | undefined;
-        reason: "busy" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
+        reason: "busy" | "input_held" | "invalid_value" | "lease_held" | "needs_user" | "no_archive_yet" | "no_resume_ref" | "not_running" | "session_ended" | "staging_failed" | "turn_ended" | "unsupported";
     };
 });
 type Output_setup_channel = ({
@@ -6057,10 +6058,12 @@ type Output_setup_complete = {
     loopProfile?: "accounting" | "attribution" | "full" | "off" | undefined;
     mode?: "all-in-one" | "client" | "daemon" | "server" | "supervisor" | undefined;
     movedTo?: undefined | {
+        appUrl: string;
         at: string;
-        bindHost: "0.0.0.0" | "127.0.0.1";
+        bindHost: string;
         port: number;
         url: string;
+        workspaceSlug?: string | undefined;
     };
     networkOption?: "cloudflare-tunnel" | "manual" | "tailscale-funnel" | "tailscale-serve" | undefined;
     pairCode?: string | undefined;
@@ -7339,6 +7342,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         "list": TRPC.TRPCQueryProcedure<{
             input: {
                 assignee?: string | undefined;
+                limit?: number | undefined;
                 repoPath?: string | undefined;
             };
             output: Array<_podium_model.IssueReport>;
