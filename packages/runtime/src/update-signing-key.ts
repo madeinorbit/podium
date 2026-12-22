@@ -331,12 +331,13 @@ export function signUpdateKeyRotation(
   }
 }
 
-/** Where this server's workspace went, for its machines that were offline (POD-9199). */
-export function signMoveStatement(
+/** Where this server went, for its machines that were offline (POD-9199): the kind it is given. */
+export function signMoveStatement<Facts extends MoveFacts>(
   key: Pick<UpdateSigningKey, 'privateKey'>,
-  facts: MoveFacts,
-): MoveStatement {
-  return MoveStatement.parse({ ...facts, signature: signature(key, moveStatementPayload(facts)) })
+  facts: Facts,
+): Extract<MoveStatement, { kind: Facts['kind'] }> {
+  const statement = { ...facts, signature: signature(key, moveStatementPayload(facts)) }
+  return MoveStatement.parse(statement) as Extract<MoveStatement, { kind: Facts['kind'] }>
 }
 
 function signature(key: Pick<UpdateSigningKey, 'privateKey'>, payload: Buffer): string {

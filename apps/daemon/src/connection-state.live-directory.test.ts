@@ -896,9 +896,11 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
       installationPublicKey: `ed25519:${'b'.repeat(43)}`,
     }
     /** Connect names `url`, whose `/version` states this installation. */
+    const calls: string[] = []
     const connect = (url: string, held?: Promise<void>) =>
       (async (input: RequestInfo | URL) => {
         const asked = String(input)
+        calls.push(asked)
         if (asked.includes('/v1/installations/')) {
           await held
           return Response.json({
@@ -912,7 +914,18 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
           ? Response.json(identity)
           : new Response('', { status: 404 })
       }) as typeof fetch
-    beforeEach(() => saveConfig({ mode: 'daemon', serverUrl: 'ws://server', ...identity }))
+    beforeEach(() => {
+      saveConfig({ mode: 'daemon', serverUrl: 'ws://server', ...identity })
+      // The found server is asked where its app lives: no network here.
+      vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+        calls.push(`app address: ${String(input)}`)
+        throw new Error('no network')
+      })
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      calls.length = 0
+    })
 
     it('Connect finds the server when the notice cannot be followed', async () => {
       const found: LiveResolution = { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' }
@@ -954,7 +967,9 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
         await settle()
         expect(loadConfig().serverUrl).toBe('ws://new:7777')
         release()
-        for (let i = 0; i < 20; i++) await settle()
+        // Connect's server passed its check and was about to be written.
+        await vi.waitFor(() => expect(calls.at(-1)).toMatch(/^app address: https:..stale.example/))
+        for (let i = 0; i < 5; i++) await settle()
         expect(loadConfig().serverUrl).toBe('ws://new:7777')
         expect(l.state.serverUrl).toBe('ws://new:7777')
       } finally {
