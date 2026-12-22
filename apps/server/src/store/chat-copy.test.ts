@@ -21,6 +21,8 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ledgerFor } from '../ledger-composition'
+import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
+import { PG_MIGRATIONS } from '../migrations/pg/manifest.generated'
 import { bindFileJobStorage } from '../modules/files/job-storage'
 import { createJobKinds } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
@@ -30,6 +32,7 @@ import { CHAT_PACK, defineChatPackJob } from '../modules/sessions/chat-pack-job'
 import type { SessionStore } from '../store'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { testStoreEngine } from '../test-support/pg-test-database'
 import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
@@ -425,5 +428,60 @@ describe('chat.copy-runtime-items', () => {
       ])
       expect(items.slice(0, 2).every((entry) => entry.seq <= 0 && entry.rev > 2)).toBe(true)
     }
+  })
+
+  /** AN INSTALL WHERE IT PARKED (POD-9189): the restart migration makes that row due again. */
+  it('is restarted by its migration where it stopped at its retry limit, and only there', async () => {
+    const store = await openTestStore(':memory:')
+    stores.push(store)
+    const { jobs, queries } = store.database
+    const migration = (testStoreEngine() === 'pg' ? PG_MIGRATIONS : DRIZZLE_MIGRATIONS).find(
+      (entry) => entry.name.endsWith('_chat-copy-restart'),
+    )
+    const start = migration?.sql.indexOf('INSERT INTO jobs') ?? -1
+    expect(start).toBeGreaterThan(0)
+    const migrate = async () => await queries.rootDb.run(sql.raw(migration?.sql.slice(start) ?? ''))
+    const { kind } = CHAT_COPY_RUNTIME_ITEMS
+    const row = async () => await jobs.get(store.workspaceId, kind, '')
+
+    // Done, or a new install: no row, and none is made.
+    await queries.rootDb.run(sql`DELETE FROM jobs WHERE kind = ${kind}`)
+    await migrate()
+    expect(await row()).toBeUndefined()
+
+    // Waiting for its next try: left as it is.
+    await jobs.schedule({
+      workspace: store.workspaceId,
+      kind,
+      key: '',
+      lane: 'worker',
+      dueAt: 0,
+      payloadJson: null,
+    })
+    await queries.rootDb.run(
+      sql`UPDATE jobs SET attempt = 3, last_error = 'refused' WHERE kind = ${kind}`,
+    )
+    const waiting = await row()
+    await migrate()
+    expect(await row()).toEqual(waiting)
+
+    // Parked, as the build before left it: due in ten minutes, with fresh attempts.
+    await queries.rootDb.run(
+      sql`UPDATE jobs SET attempt = 8, parked_at = 1, due_at = NULL WHERE kind = ${kind}`,
+    )
+    const before = Date.now()
+    await migrate()
+    const after = Date.now()
+    const restarted = await row()
+    expect(restarted).toMatchObject({
+      attempt: 0,
+      parkedAt: null,
+      lastError: null,
+      holder: null,
+      createdAt: waiting?.createdAt,
+      revision: (waiting?.revision ?? 0) + 1,
+    })
+    expect(restarted?.dueAt).toBeGreaterThanOrEqual(before - 1_000 + 600_000)
+    expect(restarted?.dueAt).toBeLessThanOrEqual(after + 1_000 + 600_000)
   })
 })

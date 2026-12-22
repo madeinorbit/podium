@@ -30,7 +30,8 @@
  * THE COST is a constant number of statements for any batch: one read (the head rev and which of
  * the batch's keys are stored, and whether their body is the same), one upsert (the new and the
  * changed rows; a changed row keeps its seq), each with ONE JSON parameter, the pattern of
- * `blob-deletions.ts`. The session's first row also sets `sessions.has_transcript`, once. The
+ * `blob-deletions.ts`. The session's first row also sets `sessions.has_transcript`, once, in a
+ * change-log commit ({@link ChatItemsRepository.sessionRecordWrite}): that row is synced. The
  * head rev is read inside the caller's write transaction, which holds the workspace write lock,
  * so no other writer can take the same rev. It is never kept on the session row: that row is
  * synced and would change on every item.
@@ -41,6 +42,7 @@ import { createLogger } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { and, asc, desc, eq, gt, lt, type SQL, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
+import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import { chatPackSha256, decodeChatPack, readAll } from './chat-pack-file'
 import {
   CHAT_PACK_AFTER_MS,
@@ -461,6 +463,24 @@ export const COPIED_SEQ_CEILING = 0
  */
 export const CHAT_COPY_PROGRESS_KEY = 'chat.copy-runtime-items.v1'
 
+/**
+ * WHAT A SESSION'S PACK FILES HOLD (POD-9189), read before the copy's transaction: a key in a
+ * pack is stored as much as a key in a row, and the key check of the transaction sees only rows.
+ */
+export interface PackedKeys {
+  /** The files read: a pack missing here was written since. */
+  readonly files: ReadonlySet<string>
+  readonly keys: ReadonlySet<string>
+}
+
+/** The copied items of one session. */
+export interface OlderChatItems {
+  readonly sessionId: SessionId
+  readonly items: readonly OlderChatItem[]
+  /** {@link ChatItemsRepository.packedKeys} of the session. */
+  readonly packed: PackedKeys
+}
+
 /** The copy's cursor. `session` null: the copy is done. */
 export interface ChatCopyProgress {
   /** The highest runtime event id when the copy began: newer events are the gate's own. */
@@ -535,6 +555,13 @@ const TOP_SEQ = Number.MAX_SAFE_INTEGER
 
 export class ChatItemsRepository {
   private readonly db: WorkspaceDb
+  /**
+   * The change-log commit a write of the session row runs in (POD-9189): `has_transcript` is in
+   * the synced session record, so a bare transaction that sets it is refused at commit. It joins
+   * a commit already running (the gate's). Installed with the ledger composition
+   * (`installSessionSourceWrites`).
+   */
+  sessionRecordWrite?: ChangeLogCommit
   /**
    * @param packs the session's packs (POD-9058), for a page that reaches into them.
    * @param packFiles the workspace's files, where a page reads a pack's items; undefined in a
@@ -731,17 +758,46 @@ export class ChatItemsRepository {
     await saveProgressRow(this.db).run({ value: JSON.stringify(progress) })
   }
 
+  /** The keys the session's pack files hold, read from the files: never inside a transaction. */
+  async packedKeys(sessionId: SessionId): Promise<PackedKeys> {
+    const files = new Set<string>()
+    const keys = new Set<string>()
+    for (const pack of (await this.packs?.ofSession(sessionId)) ?? []) {
+      for (const { key } of await this.readPack(pack)) keys.add(key)
+      files.add(pack.fileKey)
+    }
+    return { files, keys }
+  }
+
+  /**
+   * One copy batch, in the caller's transaction: every session's older items in ONE change-log
+   * commit, so the session records whose flag it sets are built and appended together.
+   */
+  async copyOlderBatch(sessions: readonly OlderChatItems[], now = Date.now()): Promise<number> {
+    if (sessions.length === 0) return 0
+    return await throughChangeLog(this.sessionRecordWrite, async () => {
+      let written = 0
+      for (const { sessionId, items, packed } of sessions)
+        written += await this.copyOlder(sessionId, items, packed, now)
+      return written
+    })
+  }
+
   /**
    * COPY OLDER ITEMS BELOW THE SESSION'S ROWS (POD-9054), in the caller's transaction (the
    * job's commit, which holds the workspace write lock). INSERT ONLY: a key not stored takes its
    * given seq and the next rev; a stored key is left as it is, whoever wrote it (the gate's body
-   * is newer, and the copy wrote its own with its final body); a taken seq skips the item
-   * ({@link insertOlderItems}). Two statements, and the flag with the session's first row, for
-   * any batch size.
+   * is newer, and the copy wrote its own with its final body), in a row or in a pack (`packed`);
+   * a taken seq skips the item ({@link insertOlderItems}). Two statements, and the flag with the
+   * session's first row, for any batch size; a session with packs takes a third.
+   *
+   * A pack written since `packed` was read throws: its keys are in no row any more. The job's
+   * next attempt reads it.
    */
   async copyOlder(
     sessionId: SessionId,
     batch: readonly OlderChatItem[],
+    packed: PackedKeys,
     now = Date.now(),
   ): Promise<number> {
     const pending = new Map<string, { item: TranscriptItem; seq: number }>()
@@ -769,12 +825,13 @@ export class ChatItemsRepository {
     const stored = new Set<string>()
     for (const row of rows) if (row.key !== null) stored.add(row.key)
     const hadRows = read.rows > 0
-    // A seq inside one of the session's packs is taken (POD-9058): the copy runs again on a
-    // workspace's new home and gives an item the seq it gave it before. Read only when the
-    // session has packs; the pack commit and this one both hold the workspace write lock.
-    const packed = read.packed && this.packs ? await this.packs.ofSession(sessionId) : []
+    // A seq inside one of the session's packs is taken (POD-9058). Read only when the session
+    // has packs; the pack commit and this one both hold the workspace write lock.
+    const packs = read.packed && this.packs ? await this.packs.ofSession(sessionId) : []
+    if (packs.some((pack) => !packed.files.has(pack.fileKey)))
+      throw new Error(`the session was packed while its older items were read: ${sessionId}`)
     const inPack = (seq: number) =>
-      packed.some((pack) => pack.firstSeq <= seq && seq <= pack.lastSeq)
+      packs.some((pack) => pack.firstSeq <= seq && seq <= pack.lastSeq)
     const writes: {
       seq: number
       k: string
@@ -785,7 +842,7 @@ export class ChatItemsRepository {
       n: number
     }[] = []
     for (const [key, entry] of pending) {
-      if (stored.has(key) || inPack(entry.seq)) continue
+      if (stored.has(key) || packed.keys.has(key) || inPack(entry.seq)) continue
       head += 1
       const body = JSON.stringify(entry.item)
       writes.push({
@@ -801,11 +858,19 @@ export class ChatItemsRepository {
     if (writes.length > 0) {
       await insertOlderItems(this.db).run({ sessionId, rows: JSON.stringify(writes), now })
       if (!hadRows) {
-        await markHasTranscript(this.db).run({ sessionId })
+        await this.setHasTranscript(sessionId)
         await ensurePackJob(this.db).run({ sessionId, due: now + CHAT_PACK_AFTER_MS, now })
       }
     }
     return writes.length
+  }
+
+  /** The session's first stored item: the flag, in a change-log commit of its own or the caller's. */
+  private async setHasTranscript(sessionId: SessionId): Promise<void> {
+    await throughChangeLog(
+      this.sessionRecordWrite,
+      async () => await markHasTranscript(this.db).run({ sessionId }),
+    )
   }
 
   /**
@@ -910,7 +975,7 @@ export class ChatItemsRepository {
       const now = options.now ?? Date.now()
       await upsertItems(this.db).run({ sessionId, rows: JSON.stringify(writes), now })
       if (!hadRows) {
-        await markHasTranscript(this.db).run({ sessionId })
+        await this.setHasTranscript(sessionId)
         await ensurePackJob(this.db).run({ sessionId, due: now + CHAT_PACK_AFTER_MS, now })
       }
     }

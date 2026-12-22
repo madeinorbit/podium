@@ -4,8 +4,9 @@
  * ONE RUN, ONE BOUNDED BATCH. The run reads before it writes: the cursor, then each session's
  * item-carrying events after it, oldest first, at most `maxItems` events and
  * {@link CHAT_COPY_ITEM_BUDGET} items (a reset is never split), across as many sessions as that
- * reaches (`maxItems` at most). Then ONE short transaction copies them (`copyOlder`, two or
- * three statements per session) and saves the cursor, and finishes the row: `more` while a session is
+ * reaches (`maxItems` at most), and the keys of those sessions' pack files. Then ONE short
+ * transaction copies them (`copyOlderBatch`, two or three statements per session, in one
+ * change-log commit: the first row sets the session's synced transcript flag) and saves the cursor, and finishes the row: `more` while a session is
  * left, `done` after the last. The reads run outside it, so the transaction holds only the
  * writes; the head rev and the stored keys are read inside it, under the workspace write lock.
  *
@@ -14,6 +15,10 @@
  * rewrites a stored row. So a key split over two batches is never stored with an older body
  * first, a body the gate changed meanwhile is never overwritten, and a second copy writes
  * nothing.
+ *
+ * STARTED LATE (POD-9189). The gate's events carry its items too, so a copy that begins days
+ * after the gate plans them as well. Each is stored already, as a row or, once its session was
+ * quiet for a week, in a pack file: both are skipped by key.
  *
  * THE END. The copy stops at the highest runtime event id it saw when it began: the gate has
  * written every newer event's items to `chat_items` itself, in the event's own commit.
@@ -24,6 +29,7 @@ import {
   type ChatCopyProgress,
   COPIED_SEQ_CEILING,
   type OlderChatItem,
+  type OlderChatItems,
 } from '../../store/chat-items'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
 import { CHAT_COPY_RUNTIME_ITEMS } from './chat-copy'
@@ -48,7 +54,7 @@ function seqOf(slot: number, total: number): number {
 }
 
 export interface ChatCopyPlan {
-  readonly copies: readonly { readonly sessionId: SessionId; readonly items: OlderChatItem[] }[]
+  readonly copies: readonly OlderChatItems[]
   readonly next: ChatCopyProgress
 }
 
@@ -70,7 +76,7 @@ export async function planChatCopy(
       through > 0 ? await store.events.nextRuntimeSubject('') : undefined,
     )
   }
-  const copies: { sessionId: SessionId; items: OlderChatItem[] }[] = []
+  const copies: OlderChatItems[] = []
   let events = 0
   let items = 0
   let visited = 0
@@ -119,7 +125,12 @@ export async function planChatCopy(
       }
       events += read
       items += found
-      if (batch.length > 0) copies.push({ sessionId: session, items: batch })
+      if (batch.length > 0)
+        copies.push({
+          sessionId: session,
+          items: batch,
+          packed: await store.chatItems.packedKeys(session),
+        })
       // Done with the session when the page was read to its end and was not full.
       finished = read === page.length && page.length < limit
     }
@@ -148,9 +159,7 @@ export function defineChatCopyJob(registry: JobKinds = jobKinds, maxItems = 500)
       const plan = await planChatCopy(store, ctx.maxItems)
       return await ctx.commit(
         async () => {
-          for (const { sessionId, items } of plan.copies) {
-            await store.chatItems.copyOlder(sessionId, items)
-          }
+          await store.chatItems.copyOlderBatch(plan.copies)
           await store.chatItems.saveCopyProgress(plan.next)
         },
         plan.next.session === null ? 'done' : 'more',
