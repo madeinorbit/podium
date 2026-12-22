@@ -14,11 +14,27 @@
  *
  * `sessions.history_state` records what became of a session's history: null while not handled,
  * then `done`, `none` or `cannot-join`, written by the machine role from the daemon's report.
+ * A session started fresh is born `none`: the daemon sends everything in the source it starts
+ * (POD-9195). `reopen` takes that back when the session turns to a conversation that may be older.
  */
 
 import type { MachineId, SessionId } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
-import { and, asc, desc, eq, gt, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  isNull,
+  lt,
+  lte,
+  notExists,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { dialectOf } from './executor/dialect-prepared'
 import {
@@ -233,6 +249,47 @@ export type ChatHistoryRangeCheck =
         | 'other-file'
     }
 
+/**
+ * `none` back to not handled, while the session has no stored item: for a conversation the session
+ * did not start, `replaced` when it left another one for it, else only one older than the session.
+ */
+const reopen = prepared((db, t) => {
+  const s = t.sessions
+  const ofSession = (table: typeof t.chatItems | typeof t.chatPacks) =>
+    db
+      .select({ one: sql`1` })
+      .from(table)
+      .where(and(eq(table.workspaceId, s.workspaceId), eq(table.sessionId, s.id)))
+  const older = db
+    .select({ one: sql`1` })
+    .from(t.conversations)
+    .where(
+      and(
+        eq(t.conversations.workspaceId, s.workspaceId),
+        eq(t.conversations.id, param(t.conversations.id, 'nativeId')),
+        lt(t.conversations.createdAt, s.createdAt),
+      ),
+    )
+  return captureWrite(
+    db
+      .update(s)
+      .set({ historyState: null })
+      .where(
+        inWorkspace(
+          s,
+          eq(s.id, param(s.id, 'sessionId')),
+          eq(s.machineId, param(s.machineId, 'machineId')),
+          isNull(s.deletedAt),
+          eq(s.historyState, 'none'),
+          notExists(ofSession(t.chatItems)),
+          notExists(ofSession(t.chatPacks)),
+          or(sql`${sql.placeholder('replaced')} = 1`, exists(older)),
+        ),
+      )
+      .returning({ id: s.id }),
+  ).prepare()
+})
+
 interface RangeStateRow {
   machineId: MachineId
   historyState: ChatHistoryState | null
@@ -325,6 +382,26 @@ export class ChatHistoryRepository {
     state: ChatHistoryState,
   ): Promise<boolean> {
     const rows = (await setState(this.db).all({ sessionId, machineId, state })) as unknown[]
+    return rows.length > 0
+  }
+
+  /**
+   * A session that has stored nothing yet turned to the conversation `nativeId` (an older one
+   * opened in its terminal, a fork): its history is asked for again when it was born `none`
+   * (POD-9195). `replaced`: it left another conversation for it. Answers whether the row changed.
+   */
+  async reopen(
+    _scope: WriteScope,
+    sessionId: SessionId,
+    machineId: MachineId,
+    by: { nativeId: string; replaced: boolean },
+  ): Promise<boolean> {
+    const rows = (await reopen(this.db).all({
+      sessionId,
+      machineId,
+      nativeId: by.nativeId,
+      replaced: by.replaced ? 1 : 0,
+    })) as unknown[]
     return rows.length > 0
   }
 

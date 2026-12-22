@@ -258,4 +258,40 @@ describe('chat history', () => {
     expect((await store.sessions.getSession(s))?.historyState).toBe('none')
     expect(await store.chatHistory.candidates(MACHINE, undefined, 50)).toEqual([])
   })
+
+  it('opens a "none" again only while nothing is stored and the conversation may be older', async () => {
+    const store = await open()
+    const cases = {
+      switched: { opened: true, by: { nativeId: 'unknown', replaced: true } },
+      older: { opened: true, by: { nativeId: 'n-old', replaced: false } },
+      // The conversation this session started, whether a scan has found it yet or not.
+      own: { opened: false, by: { nativeId: 'n-new', replaced: false } },
+      unscanned: { opened: false, by: { nativeId: 'unknown', replaced: false } },
+      stored: { opened: false, by: { nativeId: 'n-old', replaced: true } },
+      handled: { opened: false, by: { nativeId: 'n-old', replaced: true } },
+      elsewhere: { opened: false, by: { nativeId: 'n-old', replaced: true } },
+    }
+    for (const [id, createdAt] of [
+      ['n-old', at(1)],
+      ['n-new', at(9)],
+    ])
+      await storeSql(store).run(
+        sql`INSERT INTO conversations (workspace_id, id, agent_kind, provider_id, created_at, machine_id)
+            VALUES (${store.workspaceId}, ${id}, 'claude-code', 'claude-code-jsonl', ${createdAt}, ${MACHINE})`,
+      )
+    for (const [name, { opened, by }] of Object.entries(cases)) {
+      const s = await session(store, name, at(5), name === 'elsewhere' ? OTHER : MACHINE)
+      await store.transact(async () => {
+        const state = name === 'handled' ? 'cannot-join' : 'none'
+        const home = name === 'elsewhere' ? OTHER : MACHINE
+        await store.chatHistory.setState(fixtureWriteScope(), s, home, state)
+        if (name === 'stored') await store.chatItems.append(s, [item('x')])
+      })
+      const reopened = await store.transact(
+        async () => await store.chatHistory.reopen(fixtureWriteScope(), s, MACHINE, by),
+      )
+      expect([name, reopened]).toEqual([name, opened])
+      expect((await store.sessions.getSession(s))?.historyState === undefined).toBe(opened)
+    }
+  })
 })

@@ -47,6 +47,7 @@ function fixture(fallback = false, agentKind: 'claude-code' | 'codex' = 'claude-
       sessionOwner: async () => undefined,
       write: save,
       broadcastSessions: vi.fn(),
+      chatHistory: { reopen: async () => false },
       toMachine: vi.fn(),
     }),
     draft: (s) => s.captureDurableState(),

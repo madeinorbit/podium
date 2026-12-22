@@ -407,7 +407,8 @@ export const sessions = sqliteTable(
      * WHAT BECAME OF THE SESSION'S HISTORY FROM BEFORE THE ITEM STORE (POD-9060): null while
      * not handled; `done` (uploaded by its machine as pack files below the stored items), `none`
      * (nothing older exists) or `cannot-join` (the source does not hold the lowest stored item).
-     * Written by the machine role from the daemon's report; the session record carries it.
+     * Written by the machine role from the daemon's report, or `none` with the row of a session
+     * started fresh (POD-9195); the session record carries it.
      */
     historyState: text('history_state').$type<'done' | 'none' | 'cannot-join'>(),
     /**

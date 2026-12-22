@@ -2461,7 +2461,12 @@ export class SessionsRepository {
    */
   async insertSession(_scope: WriteScope, row: SessionRow): Promise<void> {
     await this.writeSessionRows(async () => {
-      const values = sessionColumnValues(row)
+      // The history state a fresh session is born with (POD-9195): at the insert only. A later save
+      // of the machine process never carries it; `ChatHistoryRepository` writes it from then on.
+      const values = {
+        ...sessionColumnValues(row),
+        ...(row.historyState ? { historyState: row.historyState } : {}),
+      }
       await insertSessionOfShape(this.db, shapeOf(values)).run(values)
       this.rowsWritten()
     })

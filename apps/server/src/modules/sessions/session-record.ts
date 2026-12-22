@@ -202,12 +202,16 @@ export type StoredSessionInit = Omit<SessionInit, 'toDaemon' | 'sendInput'>
 
 /** First starts use only values. Constructing even a temporary Session would build a terminal. */
 export function startSessionRow(init: StoredSessionInit): SessionRow {
-  return projectSessionRow(
-    identityFromInit(init),
-    durableStateFromInit(init),
-    init.geometry,
-    init.lastResumedAt ? Date.parse(init.lastResumedAt) : 0,
-  )
+  return {
+    ...projectSessionRow(
+      identityFromInit(init),
+      durableStateFromInit(init),
+      init.geometry,
+      init.lastResumedAt ? Date.parse(init.lastResumedAt) : 0,
+    ),
+    // Named at the first start only (POD-9195): a save by the machine process leaves it alone.
+    ...(init.historyState ? { historyState: init.historyState } : {}),
+  }
 }
 
 /** One mapping for a new session and every later save by its machine process. */
