@@ -244,6 +244,7 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
       let wrong = 0
       let detachedShown = 0
       let firstStep: Shelf | null = null
+      let clickFailed: string | null = null
       const wrongSamples: Array<
         Pick<Shelf, 'reader' | 'expectedKey' | 'shelfText' | 'expectedText'>
       > = []
@@ -300,10 +301,15 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
           clicked = now
           await ctx.phase('jump')
           await ctx.mark('shelf click')
-          await ctx.page
-            .locator('.brief-shelf')
+          const failed = await ctx.page
+            .locator('.brief-shelf:visible')
             .first()
-            .click({ position: { x: 40, y: 10 } })
+            .click({ position: { x: 40, y: 10 }, timeout: 5000 })
+            .then(
+              () => null,
+              (error: Error) => error.message.split('\n')[0]!,
+            )
+          if (failed) clickFailed = failed
           await sleep(1200)
           await ctx.phase('rest')
           await sleep(300)
@@ -332,6 +338,7 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
         shelfWrongSteps: wrong,
         wrongSamples,
         firstStep,
+        clickFailed,
         detachedShown,
         clickedKey: clicked?.expectedKey ?? 'no detached prompt on the shelf',
         landedInFlowInView: landed ? landed.inView && !landed.detached : null,
@@ -533,11 +540,12 @@ const SCENARIOS: Record<string, Scenario> = {
       )
       let findLanded: string | null = null
       if (found) {
+        // Find jumps as the phrase is typed: the jump starts with the field.
+        await ctx.phase('jump')
+        await ctx.mark('find')
         await ctx.page.getByRole('button', { name: 'Find in transcript' }).first().click()
         const field = ctx.page.getByRole('textbox', { name: 'Find in transcript' })
         await field.fill(found.phrase)
-        await ctx.phase('jump')
-        await ctx.mark('find')
         await field.press('Enter')
         await sleep(1500)
         await ctx.phase('rest')
