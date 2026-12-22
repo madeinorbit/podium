@@ -42,7 +42,7 @@ export function createItemHold(changed: (holding: boolean) => void): ItemHold {
       shortens = serverWire < FULL_ITEMS_DAEMON_WIRE_VERSION
       if (holding && !shortens) {
         holding = false
-        log.info('the server is updated: sending the finished chat items held for it', {
+        log.warn('the server is updated: sending the finished chat items held for it', {
           count: held.size,
           serverWire,
         })
@@ -55,7 +55,7 @@ export function createItemHold(changed: (holding: boolean) => void): ItemHold {
       held.add(event.deliveryId)
       if (!holding) {
         holding = true
-        log.info('holding finished chat items until the server is updated: it would shorten them', {
+        log.warn('holding finished chat items until the server is updated: it would shorten them', {
           serverWire: wire,
           neededWire: FULL_ITEMS_DAEMON_WIRE_VERSION,
         })

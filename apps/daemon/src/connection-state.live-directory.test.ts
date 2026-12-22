@@ -632,7 +632,11 @@ describe('finished chat items and a server that would shorten them', () => {
     const sink = createRingBufferSink()
     const removeSink = addSink(sink)
     const l = link([tooOld, tooOld, found(1)])
-    const held = () => sink.snapshot().filter((record) => /finished chat items/.test(record.msg))
+    // An installed machine keeps warnings and errors in its log, nothing below.
+    const held = () =>
+      sink
+        .snapshot()
+        .filter((record) => record.level === 'warn' && /finished chat items/.test(record.msg))
     try {
       void l.state.start()
       await connect(l, 0, 4)
