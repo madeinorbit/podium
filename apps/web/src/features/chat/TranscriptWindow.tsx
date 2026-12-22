@@ -36,6 +36,16 @@ const NEAR = 0.75
 const OPEN_BATCH = 8
 /** Time budget of one backfill task; its batch size adapts toward it. */
 const BACKFILL_BUDGET_MS = 8
+/** While the wheel moves the reader (input this recent), a fill above the
+ *  reader takes up to WHEEL_BATCH rows at once, as a history page prepends.
+ *  A wheel event that lands right after an anchoring adjustment can restart
+ *  the compositor's scroll from the offset before it: with a slowed CPU, 1 in
+ *  about 50 adjustments during a flick moved the reader by the filled row
+ *  (POD-9198). Filled one row per task, a page entering behind the gap took
+ *  one adjustment per row instead of one. Waiting for the wheel to rest moved
+ *  the fills between flicks, where the controller writes their subpixel rest. */
+const WHEEL_ACTIVE_MS = 150
+const WHEEL_BATCH = 160
 const layoutUnits = new WeakMap<Document, number>()
 // Client rects lose subpixel precision at million-pixel document coordinates.
 // The shell has no padding/border, so its resolved CSS height is its flow size.
@@ -251,6 +261,7 @@ export function useTranscriptWindow(
   // Start with a single row. A batch of rich messages can span several
   // viewports before we know its cost, clamping WebKit during the switch.
   const backfillBatch = useRef(1)
+  const lastWheel = useRef(Number.NEGATIVE_INFINITY)
   // An open is a key list of which (almost) nothing is registered yet. Only
   // its newest rows mount rich; paging and arrivals keep measuring new rows
   // before paint, since the reader is looking at them.
@@ -686,7 +697,11 @@ export function useTranscriptWindow(
     // gap is the head, so the reader near any of it is near its bottom.
     const reachable = beforePage ? pending : pending.filter((key) => near.has(key))
     if (!reachable.length) return
-    const batch = backfillBatch.current
+    const wheeling =
+      performance.now() - lastWheel.current < WHEEL_ACTIVE_MS &&
+      scroll.scrollTop > 0 &&
+      scroll.style.overflowAnchor !== 'none'
+    const batch = wheeling ? Math.max(backfillBatch.current, WHEEL_BATCH) : backfillBatch.current
     let chosen: readonly string[] = []
     const started = performance.now()
     flushSync(() => {
@@ -698,10 +713,11 @@ export function useTranscriptWindow(
     scroll.dispatchEvent(new Event('podium-transcript-layout'))
     flushSync(() => refresh(holdColumn))
     const spent = performance.now() - started
-    backfillBatch.current = Math.max(
-      1,
-      Math.min(64, batch * 2, Math.round((batch * BACKFILL_BUDGET_MS) / Math.max(spent, 1))),
-    )
+    if (!wheeling)
+      backfillBatch.current = Math.max(
+        1,
+        Math.min(64, batch * 2, Math.round((batch * BACKFILL_BUDGET_MS) / Math.max(spent, 1))),
+      )
     if (reachable.length > chosen.length) kickBackfill()
   }
   const schedule = useCallback(() => {
@@ -905,6 +921,10 @@ export function useTranscriptWindow(
     document.addEventListener('copy', copy, true)
     scroll.addEventListener('scroll', update, { passive: true })
     scroll.addEventListener('podium-transcript-reveal', reveal)
+    const wheel = () => {
+      lastWheel.current = performance.now()
+    }
+    scroll.addEventListener('wheel', wheel, { passive: true })
     const loaded = (event: Event) => {
       rememberNaturalSize(event.target)
       update()
@@ -924,6 +944,7 @@ export function useTranscriptWindow(
       document.removeEventListener('copy', copy, true)
       scroll.removeEventListener('scroll', update)
       scroll.removeEventListener('podium-transcript-reveal', reveal)
+      scroll.removeEventListener('wheel', wheel)
       scroll.removeEventListener('load', loaded, true)
       document.removeEventListener('selectionchange', update)
       document.removeEventListener('keydown', selectAll, true)

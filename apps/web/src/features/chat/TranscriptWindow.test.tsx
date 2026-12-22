@@ -626,3 +626,22 @@ it('lands a jump into unmeasured rows with its true neighbours: the gap fills up
   for (const index of [41, 60, 83]) expect(shell(index).style.height).not.toBe('0px')
   expect(gapIsHead()).toBe(true)
 })
+
+it('fills the gap above a reader the wheel moves in one batch, not row by row', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="wheel" count={100} open={16} />))
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
+  // Away from the top edge, where the browser's anchoring holds the reader.
+  Object.defineProperty(scroller, 'scrollTop', { value: 500, configurable: true })
+  const waiting = () => [...host.querySelectorAll<HTMLElement>('[data-transcript-placeholder]')].filter(row => row.style.height === '0px').length
+  const before = waiting()
+  expect(before).toBeGreaterThan(1)
+  scroller.dispatchEvent(new WheelEvent('wheel'))
+  scroll(0)
+  // One backfill task, still within the wheel's movement.
+  act(() => vi.runOnlyPendingTimers())
+  paint()
+  expect(waiting()).toBe(0)
+  expect(gapIsHead()).toBe(true)
+})
