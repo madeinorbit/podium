@@ -54,6 +54,8 @@ export interface PendingInteractionAction {
 export interface PendingInteractionCard {
   readonly id: string
   readonly sessionId: string
+  /** Distinguish repeated permission requests when several are open. */
+  readonly confirmationAt?: string
   readonly kind: PendingInteractionWire['kind']
   /** The eyebrow — what KIND of thing stopped, in three words. */
   readonly title: string
@@ -87,7 +89,11 @@ export interface PendingInteractionCard {
  * seventh kind is a compile error here rather than a blank card in two shells.
  */
 export function pendingInteractionCard(row: PendingInteractionWire): PendingInteractionCard {
-  const base = { id: row.id, sessionId: row.sessionId, kind: row.kind } as const
+  const base = {
+    id: row.id,
+    sessionId: row.sessionId,
+    kind: row.kind,
+  } as const
   switch (row.kind) {
     case 'permission': {
       const detail = row.payload.inputSummary
@@ -277,31 +283,84 @@ export function pendingInteractionCard(row: PendingInteractionWire): PendingInte
         surface: 'aggregate',
       }
     }
-    case 'elicitation':
+    case 'elicitation': {
+      const { serverName, message } = row.payload
+      const decline: PendingInteractionAction = {
+        id: 'decline',
+        label: 'Decline',
+        tone: 'danger',
+        answer: { kind: 'elicitation', action: 'decline' },
+      }
+      if (isToolConfirmation(row)) {
+        return {
+          ...base,
+          title: serverName ? `Permission needed · ${serverName}` : 'Permission needed',
+          detail: message,
+          confirmationAt: row.askedAt,
+          actions: [
+            {
+              id: 'accept',
+              label: 'Allow',
+              tone: 'primary',
+              answer: { kind: 'elicitation', action: 'accept', content: {} },
+            },
+            decline,
+          ],
+          surface: 'aggregate',
+        }
+      }
       return {
         ...base,
         title: 'Input needed',
-        detail: row.payload.serverName
-          ? `${row.payload.serverName}: ${row.payload.message}`
-          : row.payload.message,
-        // AN ELICITATION WANTS A FORM. Declining is the one verdict that needs
-        // no schema, so it is the one action offered; anything else would be a
-        // guess at a structured value.
-        actions: [
-          {
-            id: 'decline',
-            label: 'Decline',
-            tone: 'danger',
-            answer: { kind: 'elicitation', action: 'decline' },
-          },
-        ],
+        detail: serverName ? `${serverName}: ${message}` : message,
+        actions: [decline],
         note: 'Filling this in needs the form the requesting tool defined — answer it where that form is rendered.',
         surface: 'aggregate',
       }
+    }
   }
 }
 
-/** The cards for one session's open asks, in the order they were asked. */
+/**
+ * Codex relays tool consent as an explicit zero-field MCP form. An absent
+ * schema (including a URL request) reaches us as `{}`. Never treat that,
+ * optional fields, or constraints we cannot evaluate as permission to send {}.
+ */
+function isToolConfirmation(row: PendingInteractionWire): boolean {
+  if (row.kind !== 'elicitation' || row.answerable !== 'structured' || !row.payload.message.trim())
+    return false
+  const schema = row.payload.requestedSchema
+  if (schema?.type !== 'object') return false
+  const { properties, required, additionalProperties } = schema
+  return (
+    properties !== null &&
+    typeof properties === 'object' &&
+    !Array.isArray(properties) &&
+    Object.keys(properties).length === 0 &&
+    (required === undefined || (Array.isArray(required) && required.length === 0)) &&
+    (additionalProperties === undefined || typeof additionalProperties === 'boolean') &&
+    Object.keys(schema).every((key) =>
+      ['type', 'properties', 'required', 'additionalProperties', '$schema'].includes(key),
+    )
+  )
+}
+
+/**
+ * A reconnect can repeat a tool prompt with a new request ID. Put the newest
+ * confirmation first, keeping every decision tied to its own request. Other
+ * asks keep their queue order.
+ */
+export function comparePendingInteractions(
+  a: PendingInteractionWire,
+  b: PendingInteractionWire,
+): number {
+  const first = isToolConfirmation(a)
+  if (first !== isToolConfirmation(b)) return first ? -1 : 1
+  const order = a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0
+  return first ? -order : order
+}
+
+/** The cards for one session's open asks. */
 export function pendingInteractionCards(
   rows: readonly PendingInteractionWire[],
   sessionId: string,
@@ -309,7 +368,7 @@ export function pendingInteractionCards(
   return rows
     .filter((row) => row.sessionId === sessionId && row.status === 'asked')
     .slice()
-    .sort((a, b) => (a.askedAt < b.askedAt ? -1 : a.askedAt > b.askedAt ? 1 : 0))
+    .sort(comparePendingInteractions)
     .map(pendingInteractionCard)
 }
 

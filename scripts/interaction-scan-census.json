@@ -8923,7 +8923,7 @@
         "exit:then:b3936369a06b36560d470294eb32180add66f8b0d6af826dedc1e88619e15ea7",
         "exit:then:490592b68a5cd2ae3cfdf77b3461191ce737eeb09b3c0625c036173ce0ad6446",
         "exit:then:52aee1fd5824cbfe0ed41e12ba317f1fa35ab46ddf02f7b330b608a4667a2a0b",
-        "exit:then:bd83af45d010dd4b9fe588b706b8081cd92d1d41550f47659651b8d8c0cd61b8",
+        "exit:then:a3047677bfd97d4487bdb39945a032919c759d8aab465709479f12dc406e31de",
         "exit:then:f8ff551464317b79915e7061380bceee4a94e8e770dfcedd54388e204f86cfff",
         "exit:then:26ef8440b5785901a94222769f3fe8036dd961cc5750061644ab467471f7a797"
       ],
@@ -8931,7 +8931,7 @@
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25"
       ],
-      "fingerprint": "f5b14433fa85db9a5307289f7428234b54a1dd9132f4f743f109aacca619073b",
+      "fingerprint": "321ec79d8da013ead27f1b4bfcd5766c39395f28ed0a467a7678bb66de375bcd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -8957,7 +8957,7 @@
         "exit:then:b3936369a06b36560d470294eb32180add66f8b0d6af826dedc1e88619e15ea7",
         "exit:then:490592b68a5cd2ae3cfdf77b3461191ce737eeb09b3c0625c036173ce0ad6446",
         "exit:then:52aee1fd5824cbfe0ed41e12ba317f1fa35ab46ddf02f7b330b608a4667a2a0b",
-        "exit:then:bd83af45d010dd4b9fe588b706b8081cd92d1d41550f47659651b8d8c0cd61b8",
+        "exit:then:a3047677bfd97d4487bdb39945a032919c759d8aab465709479f12dc406e31de",
         "exit:then:f8ff551464317b79915e7061380bceee4a94e8e770dfcedd54388e204f86cfff",
         "exit:then:26ef8440b5785901a94222769f3fe8036dd961cc5750061644ab467471f7a797"
       ],
@@ -8965,7 +8965,7 @@
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25"
       ],
-      "fingerprint": "5c6d87dc678ebd0ac93a02770e38621fffdd99cd12c1662d0617312c64a3e33f",
+      "fingerprint": "45eb8d1c021981459742b02ba3c977466d2c85df865aa065c8ef696f4d132f17",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -8991,7 +8991,7 @@
         "exit:then:b3936369a06b36560d470294eb32180add66f8b0d6af826dedc1e88619e15ea7",
         "exit:then:490592b68a5cd2ae3cfdf77b3461191ce737eeb09b3c0625c036173ce0ad6446",
         "exit:then:52aee1fd5824cbfe0ed41e12ba317f1fa35ab46ddf02f7b330b608a4667a2a0b",
-        "exit:then:bd83af45d010dd4b9fe588b706b8081cd92d1d41550f47659651b8d8c0cd61b8",
+        "exit:then:a3047677bfd97d4487bdb39945a032919c759d8aab465709479f12dc406e31de",
         "exit:then:f8ff551464317b79915e7061380bceee4a94e8e770dfcedd54388e204f86cfff",
         "exit:then:26ef8440b5785901a94222769f3fe8036dd961cc5750061644ab467471f7a797",
         "loop:a5d5204aac10d37bd360b99f063b3ec267fbefd34cf33a846791bd209ccf8542"
@@ -9000,7 +9000,7 @@
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25"
       ],
-      "fingerprint": "66e4abb8f96e8b6a61ae12d3cd6edecb542f9195464714874a5bd6f541d293a8",
+      "fingerprint": "0862fd3db4a9b47b97182dfad57cbea21d679e27a45829e367e3eb21456a5e78",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -9024,7 +9024,7 @@
         "exit:then:b3936369a06b36560d470294eb32180add66f8b0d6af826dedc1e88619e15ea7",
         "exit:then:490592b68a5cd2ae3cfdf77b3461191ce737eeb09b3c0625c036173ce0ad6446",
         "exit:then:52aee1fd5824cbfe0ed41e12ba317f1fa35ab46ddf02f7b330b608a4667a2a0b",
-        "exit:then:bd83af45d010dd4b9fe588b706b8081cd92d1d41550f47659651b8d8c0cd61b8",
+        "exit:then:a3047677bfd97d4487bdb39945a032919c759d8aab465709479f12dc406e31de",
         "exit:then:f8ff551464317b79915e7061380bceee4a94e8e770dfcedd54388e204f86cfff",
         "exit:then:26ef8440b5785901a94222769f3fe8036dd961cc5750061644ab467471f7a797",
         "then:65c5e3289cd4367b58cffafbd1428c801267e3d5aa7b9afb8e185a1f177d41ec",
@@ -9035,7 +9035,7 @@
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25"
       ],
-      "fingerprint": "69d34070e03513aebf8b4499e2dc14332db21eec8efc9ed2bb6aee6e397be9c6",
+      "fingerprint": "e8459ce51d0f14986cb27708ffdd08868a515a0f8fcf57ee5e2971acc09378fd",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -9059,7 +9059,7 @@
         "exit:then:b3936369a06b36560d470294eb32180add66f8b0d6af826dedc1e88619e15ea7",
         "exit:then:490592b68a5cd2ae3cfdf77b3461191ce737eeb09b3c0625c036173ce0ad6446",
         "exit:then:52aee1fd5824cbfe0ed41e12ba317f1fa35ab46ddf02f7b330b608a4667a2a0b",
-        "exit:then:bd83af45d010dd4b9fe588b706b8081cd92d1d41550f47659651b8d8c0cd61b8",
+        "exit:then:a3047677bfd97d4487bdb39945a032919c759d8aab465709479f12dc406e31de",
         "exit:then:f8ff551464317b79915e7061380bceee4a94e8e770dfcedd54388e204f86cfff",
         "exit:then:26ef8440b5785901a94222769f3fe8036dd961cc5750061644ab467471f7a797",
         "then:65c5e3289cd4367b58cffafbd1428c801267e3d5aa7b9afb8e185a1f177d41ec",
@@ -9069,7 +9069,7 @@
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25"
       ],
-      "fingerprint": "0fbabad2e4cd962b68d8b76fa205ca1d862ea116edf1828d1589bccb1e2d58aa",
+      "fingerprint": "3292f8e6b92f29b95a52c04b650f13053d7ab0887c99fcd98042238f419f92a5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -35983,7 +35983,7 @@
       "file": "apps/mobile/src/components/PendingInteractionBand.tsx",
       "holder": "PendingInteractionBandBody/PendingInteractionBandBody/answer/callback/outcome",
       "rule": "reader-summary",
-      "tokens": "680a66656477d8d4c252a4f4a66ecc8acb7791662a5a79009ddbe792c33f51de",
+      "tokens": "84147951022120e789ccf6257b5c2e8d6c23e5f29044b03545cd7685ab181b05",
       "gate": [
         "exit:then:030d9760cef72519317b922be8c1dd10c6f4ede41610a5b8659faa54091d365a",
         "exit:then:c0759c560a9756f24199a41f72b9428f386441b51c8ffddbaf1d50829c6f8a7f"
@@ -35991,7 +35991,7 @@
       "origin": [
         "01aa9712019e07578a536ca1ed21369a643a4e7c785e8a5966e58ba57891cca8"
       ],
-      "fingerprint": "be4f3f87fa99d6a74ccaa595276c2b137bd46e7d114639b3883779527972473a",
+      "fingerprint": "9011cee26e7958b9dd3ec0a8316be36763d018266688da5ebde2668cbe246f63",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
@@ -36580,42 +36580,20 @@
     },
     {
       "file": "apps/web/src/features/chat/PendingInteractionBar.tsx",
-      "holder": "InteractionBarBody/InteractionBarBody/answerSession",
+      "holder": "PendingInteractionBar/answerSession",
       "rule": "reader-summary",
       "tokens": "19636929b6accae8235ad504da2e6f12ac00a33b556906b24ee276406d7ba499",
       "gate": [],
       "origin": [
         "44118f193af3e5c903b1faaf2c4b518e087eb8281e12e9360f6ee2c7b8e3f93b"
       ],
-      "fingerprint": "0a55427001b69509d980ceed0daae5019f3c7e7369c7e986d37651f038e9576f",
+      "fingerprint": "3a8efc4b7457b8575530e4b1898117effabfbf9337e574f9de48f7c685904106",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
-      "trigger": "Invocation of InteractionBarBody/InteractionBarBody/answerSession",
+      "trigger": "Invocation of PendingInteractionBar/answerSession",
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
-      "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
-    },
-    {
-      "file": "apps/web/src/features/chat/PendingInteractionBar.tsx",
-      "holder": "InteractionBarBody/InteractionBarBody/map:callback/map:callback/callback/sent",
-      "rule": "reader-summary",
-      "tokens": "c62a6861c2a3ac444d7caf4c9a380f402d621d45e3c7957b6ca2b0798f4f4fba",
-      "gate": [
-        "exit:then:030d9760cef72519317b922be8c1dd10c6f4ede41610a5b8659faa54091d365a",
-        "&&:a39176e8485a078b48770c0d51391f34e9da84d79142ec195b15ff82f802b2dc",
-        "exit:then:c0759c560a9756f24199a41f72b9428f386441b51c8ffddbaf1d50829c6f8a7f"
-      ],
-      "origin": [
-        "44118f193af3e5c903b1faaf2c4b518e087eb8281e12e9360f6ee2c7b8e3f93b"
-      ],
-      "fingerprint": "02da95fc4dc8459f33b2ffca74c7d6fdb1cf7e5b795b27501b044d0cf3018717",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-6707",
-      "trigger": "Invocation of InteractionBarBody/InteractionBarBody/map:callback/map:callback/callback/sent",
-      "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
+      "reason": "The chat bar passes the existing answer command to each prompt. The command still follows the same transitive reader path.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {
@@ -39197,7 +39175,7 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "mock:callback/useWorklistPoolProjection/pool",
       "rule": "reader-summary",
-      "tokens": "32b09d5107b54d82954be7f6e934353e92ca9494e5d6f38f6523500d34c9ca91",
+      "tokens": "6e9fb5272e59c51450aef90b6328e17afec118f4a6046ede5c9f2b55c4a01dae",
       "gate": [],
       "origin": [
         "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef",
@@ -39228,7 +39206,7 @@
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf",
         "f35fbf75a9191b6b6b2796aba1314c0b716360ad6ffbe40bb2a13c777d8a0061"
       ],
-      "fingerprint": "013b2b056c0c28ac56f2b4c156176114552c608173e51be90052627986e1f3fc",
+      "fingerprint": "2a4860c4c6f3ede4b64ee8a54e68c71965b725ef8822557a2b0ddc9f1b84a36f",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",

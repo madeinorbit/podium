@@ -1,9 +1,9 @@
-import type { PendingInteractionCard } from '@podium/client-core/values'
+import type { PendingInteractionAction, PendingInteractionCard } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model/browser'
-import type { PendingInteractionWire } from '@podium/protocol'
-import { OctagonAlert } from 'lucide-react'
+import { OctagonAlert, ShieldAlert } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
-import { type JSX, useState } from 'react'
+import { type JSX, useId, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useAnswerSession } from './answer-session'
 import { usePoolInteractionCards } from './use-pool-notices'
@@ -37,121 +37,126 @@ import { usePoolInteractionCards } from './use-pool-notices'
  * all `pendingInteractionCards`' decisions, shared with mobile. This file is
  * layout, an answer (a `session.answer` record, POD-6415) and an error line.
  */
-const NO_ASKS: PendingInteractionWire[] = []
-
 type BarProps = { sessionId: SessionId; compact?: boolean }
 export function PendingInteractionBar({ sessionId, compact }: BarProps): JSX.Element | null {
   const cards = usePoolInteractionCards(sessionId)
-  return <InteractionBarBody sessionId={sessionId} cards={cards} compact={compact} />
-}
-const InteractionBarBody = observer(function InteractionBarBody({
-  sessionId,
-  cards,
-  compact,
-}: {
-  sessionId: SessionId
-  cards: readonly PendingInteractionCard[]
-  compact?: boolean
-}): JSX.Element | null {
   const answerSession = useAnswerSession()
-  // Keyed by `${interactionId}:${actionId}` so two bars for one session (chat
-  // mode keeps the native dock mounted) cannot disable each other's buttons.
-  const [sending, setSending] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   if (cards.length === 0) return null
 
   return (
-    <div className="flex flex-col gap-2 border-t border-border/60 px-3 py-2.5">
-      {cards.map((card) => (
-        <div
-          key={card.id}
-          data-testid="pending-interaction"
-          data-kind={card.kind}
-          className="rounded-md border border-primary/40 bg-primary/[0.06] px-3 py-2.5"
-        >
-          <div className="flex items-start gap-2">
-            <OctagonAlert size={14} aria-hidden="true" className="mt-[3px] shrink-0 text-primary" />
-            <div className="min-w-0 flex-1">
-              <div className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-                {card.title}
-              </div>
-              <p
-                className={cn(
-                  'mt-0.5 whitespace-pre-wrap text-[13px] leading-[1.5] text-foreground',
-                  // A plan or an overflow prompt can be long; the bar must not
-                  // grow without bound or it eats the transcript it sits under.
-                  'max-h-[9lh] overflow-y-auto',
-                )}
-              >
-                {card.detail}
-              </p>
-              {card.note !== undefined && (
-                <p className="mt-1 text-xs text-muted-foreground">{card.note}</p>
-              )}
-              {card.actions.length > 0 && (
-                <div className={cn('mt-2 flex flex-wrap gap-1.5', compact && 'gap-1')}>
-                  {card.actions.map((action) => {
-                    const key = `${card.id}:${action.id}`
-                    return (
-                      <button
-                        data-pressable
-                        key={action.id}
-                        type="button"
-                        data-testid={`pending-interaction-action-${action.id}`}
-                        disabled={sending !== null}
-                        className={cn(
-                          'rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-default disabled:opacity-50',
-                          action.tone === 'primary' &&
-                            'border-primary/50 bg-primary/[0.12] text-foreground hover:bg-primary/20',
-                          action.tone === 'danger' &&
-                            'border-destructive/40 text-destructive hover:bg-destructive/10',
-                          action.tone === 'neutral' &&
-                            'border-input text-muted-foreground hover:text-foreground',
-                        )}
-                        onClick={async () => {
-                          if (sending !== null) return
-                          setSending(key)
-                          setError(null)
-                          try {
-                            // On success the card turns into "Answer sent, waiting for
-                            // <machine>" while the answer's command is out (POD-8064), and
-                            // leaves when it ends. There is nothing optimistic to draw.
-                            // A `session.answer` record (POD-6415): its result is what
-                            // the question's row says once the command ended.
-                            const sent = await answerSession(sessionId, {
-                              via: 'interaction',
-                              interactionId: card.id,
-                              answer: action.answer as { kind: string } & Record<string, unknown>,
-                            })
-                            if (!sent.ok) {
-                              setError(sent.reason ?? 'Could not send that answer. Try again.')
-                            }
-                          } catch (cause) {
-                            setError(
-                              cause instanceof Error
-                                ? cause.message
-                                : 'Could not send that answer. Try again.',
-                            )
-                          } finally {
-                            setSending(null)
-                          }
-                        }}
-                      >
-                        {action.label}
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
+    <div className={cn('relative z-[1] pt-2', compact ? 'px-3' : 'chat-composer-dock')}>
+      <div className="flex max-h-[40dvh] flex-col gap-2 overflow-y-auto overscroll-contain">
+        {cards.map((card) => (
+          <InteractionPrompt
+            key={card.id}
+            card={card}
+            showTime={cards.length > 1}
+            sessionId={sessionId}
+            answerSession={answerSession}
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Keep progress and delivery errors with the request that owns them. Two
+// tools can be waiting at once, and another viewer can settle either one.
+const InteractionPrompt = observer(function InteractionPrompt({
+  card,
+  showTime,
+  sessionId,
+  answerSession,
+}: {
+  card: PendingInteractionCard
+  showTime: boolean
+  sessionId: SessionId
+  answerSession: ReturnType<typeof useAnswerSession>
+}) {
+  const promptId = useId()
+  const [sending, setSending] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  async function answer(action: PendingInteractionAction) {
+    if (sending !== null) return
+    setSending(action.id)
+    setError(null)
+    try {
+      const sent = await answerSession(sessionId, {
+        via: 'interaction',
+        interactionId: card.id,
+        answer: action.answer,
+      })
+      if (!sent.ok) setError(sent.reason ?? 'Could not send that answer. Try again.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not send that answer. Try again.')
+    } finally {
+      setSending(null)
+    }
+  }
+
+  const Icon =
+    card.kind === 'permission' || card.kind === 'elicitation' ? ShieldAlert : OctagonAlert
+  return (
+    <section
+      aria-labelledby={promptId}
+      data-testid="pending-interaction"
+      data-kind={card.kind}
+      className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2.5 rounded-[9px] border border-attention/40 bg-attention/[0.06] px-3.5 py-3 [overflow-wrap:anywhere]"
+    >
+      <div className="min-w-0 flex-[1_1_17rem]" aria-live="polite">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-attention">
+          <Icon size={15} aria-hidden="true" className="shrink-0" />
+          <span className="min-w-0">{card.title}</span>
+          {showTime && card.confirmationAt && (
+            <time
+              dateTime={card.confirmationAt}
+              className="shrink-0 font-normal tabular-nums text-muted-foreground"
+            >
+              {new Date(card.confirmationAt).toLocaleTimeString()}
+            </time>
+          )}
         </div>
-      ))}
+        <p
+          id={promptId}
+          className="mt-1 max-h-[9lh] overflow-y-auto whitespace-pre-wrap text-sm leading-5 text-foreground"
+        >
+          {card.detail}
+        </p>
+        {card.note !== undefined && (
+          <p className="mt-1 text-xs text-muted-foreground">{card.note}</p>
+        )}
+      </div>
+      {card.actions.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {card.actions.map((action) => (
+            <Button
+              key={action.id}
+              type="button"
+              data-testid={`pending-interaction-action-${action.id}`}
+              aria-describedby={promptId}
+              disabled={sending !== null}
+              pending={sending === action.id}
+              variant={
+                action.tone === 'primary'
+                  ? 'default'
+                  : action.tone === 'danger' && card.kind !== 'elicitation'
+                    ? 'destructive'
+                    : 'outline'
+              }
+              className="h-auto min-h-8 max-w-full whitespace-normal px-3 py-1 text-xs pointer-coarse:min-h-11"
+              onClick={() => void answer(action)}
+            >
+              {action.label}
+            </Button>
+          ))}
+        </div>
+      )}
       {error !== null && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="basis-full text-xs text-destructive">
           {error}
         </p>
       )}
-    </div>
+    </section>
   )
 })

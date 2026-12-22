@@ -93,6 +93,49 @@ describe('PendingInteractionBar', () => {
     })
   })
 
+  it('keeps a failed decision with its request and lets the user retry it', async () => {
+    const confirmation = {
+      ...login('codex-test:0'),
+      kind: 'elicitation',
+      answerable: 'structured',
+      payload: {
+        v: 1,
+        message: 'Allow access to the project folder?',
+        serverName: 'files',
+        requestedSchema: { type: 'object', properties: {} },
+      },
+    } as const
+    rows.push(confirmation, login('other'))
+    let refuse!: () => void
+    answer.mockImplementationOnce(
+      () =>
+        new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+          refuse = () => resolve({ ok: false, reason: 'Connection interrupted.' })
+        }),
+    )
+    render()
+    const button = (action: string) =>
+      container.querySelector<HTMLButtonElement>(
+        `[data-testid="pending-interaction-action-${action}"]`,
+      )
+    act(() => button('decline')?.click())
+    expect(button('decline')?.getAttribute('aria-busy')).toBe('true')
+    expect(button('accept')?.disabled).toBe(true)
+    expect(button('completed')?.disabled).toBe(false)
+    act(() => button('accept')?.click())
+    expect(answer).toHaveBeenCalledExactlyOnceWith('ses_1', {
+      via: 'interaction',
+      interactionId: 'codex-test:0',
+      answer: { kind: 'elicitation', action: 'decline' },
+    })
+    await act(async () => refuse())
+    expect(button('decline')?.disabled).toBe(false)
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe('Connection interrupted.')
+    await act(async () => button('decline')?.click())
+    expect(answer).toHaveBeenCalledTimes(2)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('ignores another session’s ask', () => {
     rows.push({ ...login('ixn_other'), sessionId: 'ses_2' } as PendingInteractionWire)
     render()

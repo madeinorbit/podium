@@ -87,6 +87,29 @@ describe('PendingInteractionBand', () => {
     )
   })
 
+  it('can approve a fieldless Codex tool request from the conversation', async () => {
+    rows.push({
+      ...recovery(),
+      kind: 'elicitation',
+      answerable: 'structured',
+      payload: {
+        v: 1,
+        message: 'Allow access to the project folder?',
+        serverName: 'files',
+        requestedSchema: { type: 'object', properties: {} },
+      },
+    })
+    render(<PendingInteractionBand sessionId={'ses_1' as never} />)
+    fireEvent.click(screen.getByText('Allow'))
+    await waitFor(() =>
+      expect(answer).toHaveBeenCalledExactlyOnceWith('ses_1', {
+        via: 'interaction',
+        interactionId: 'ixn_1',
+        answer: { kind: 'elicitation', action: 'accept', content: {} },
+      }),
+    )
+  })
+
   it('shows a refusal instead of pretending the answer landed', async () => {
     rows.push(recovery())
     answer.mockResolvedValueOnce({ ok: false, reason: 'already-answered' } as never)

@@ -658,6 +658,39 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
     w.dispose()
   })
 
+  it.each([
+    'accept',
+    'decline',
+  ] as const)('returns a tool confirmation to Codex once (%s)', async (action) => {
+    const w = await world()
+    try {
+      await w.handle.send({ text: 'open the file' }, { origin: 'human', delivery: 'when-ready' })
+      const requestId = w.server.askElicitation('Allow Computer Use to use "Finder"?')
+      const id = askIdOf(ASK_SCOPE, requestId)
+      await settle()
+      expect(await w.handle.interactions()).toMatchObject([
+        {
+          id,
+          kind: 'elicitation',
+          answerable: 'structured',
+          payload: { requestedSchema: { type: 'object', properties: {} } },
+        },
+      ])
+      const result = action === 'accept' ? { action, content: {} } : { action }
+      expect(await w.handle.answer(id, { kind: 'elicitation', ...result })).toEqual({ ok: true })
+      expect(w.server.answers.get(Number(requestId))).toEqual(result)
+      expect(await w.handle.interactions()).toHaveLength(0)
+      expect((await w.handle.state()).phase).toBe('working')
+      expect(await w.handle.answer(id, { kind: 'elicitation', action: 'decline' })).toMatchObject({
+        ok: false,
+        reason: 'already-answered',
+      })
+      expect(w.server.answers.get(Number(requestId))).toEqual(result)
+    } finally {
+      w.dispose()
+    }
+  })
+
   it('round-trips Codex 0.151 permission-profile approvals with a turn-scoped grant', async () => {
     const w = await world()
     const requestId = w.server.askPermissionsApproval()

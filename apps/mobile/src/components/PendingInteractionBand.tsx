@@ -2,7 +2,7 @@ import type { PendingInteractionAction, PendingInteractionCard } from '@podium/c
 import type { SessionId } from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { usePoolInteractionCards } from '../client/use-pool-notices'
 import { useAnswerSession } from '../lib/answer-session'
 import { color, font, leading, sans, space } from '../theme/theme'
@@ -21,8 +21,8 @@ import { PressableScale } from './PressableScale'
  *
  * WHICH BUTTONS APPEAR IS NOT DECIDED HERE. `pendingInteractionCards` is shared
  * with the desktop bar, and it is what knows that a keystroke permission cannot
- * be pressed safely (POD-707), that an elicitation needs a form this band does
- * not draw, and that a readable question is better rendered by
+ * be pressed safely (POD-707), which elicitations are confirmations, and
+ * that a readable question is better rendered by
  * {@link AskQuestionCard} above the composer. This file is a band, a mutation
  * and an error line.
  *
@@ -40,9 +40,10 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
 }: {
   cards: readonly PendingInteractionCard[]
 }) {
+  const { height } = useWindowDimensions()
   const answerSession = useAnswerSession()
   const [sending, setSending] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ id: string; message: string } | null>(null)
   if (cards.length === 0) return null
 
   const answer = async (card: PendingInteractionCard, action: PendingInteractionAction) => {
@@ -59,19 +60,33 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
         interactionId: card.id,
         answer: action.answer as { kind: string } & Record<string, unknown>,
       })
-      if (!outcome.ok) setError(outcome.reason ?? 'That answer was refused.')
+      if (!outcome.ok)
+        setError({ id: card.id, message: outcome.reason ?? 'That answer was refused.' })
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not send that answer.')
+      setError({
+        id: card.id,
+        message: cause instanceof Error ? cause.message : 'Could not send that answer.',
+      })
     } finally {
       setSending(null)
     }
   }
 
   return (
-    <View style={styles.layer}>
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      nestedScrollEnabled
+      style={{ maxHeight: height * 0.4, flexGrow: 0 }}
+      contentContainerStyle={styles.layer}
+    >
       {cards.map((card) => (
         <View key={card.id} style={styles.band} testID="pending-interaction">
-          <Text style={styles.title}>{card.title}</Text>
+          <Text style={styles.title}>
+            {card.title}
+            {cards.length > 1 && card.confirmationAt
+              ? ` · ${new Date(card.confirmationAt).toLocaleTimeString()}`
+              : null}
+          </Text>
           <Text style={styles.detail}>{card.detail}</Text>
           {card.note !== undefined ? <Text style={styles.note}>{card.note}</Text> : null}
           {card.actions.length > 0 ? (
@@ -108,10 +123,14 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
               ))}
             </View>
           ) : null}
-          {error !== null ? <Text style={styles.error}>{error}</Text> : null}
+          {error?.id === card.id ? (
+            <Text accessibilityLiveRegion="polite" style={styles.error}>
+              {error.message}
+            </Text>
+          ) : null}
         </View>
       ))}
-    </View>
+    </ScrollView>
   )
 })
 

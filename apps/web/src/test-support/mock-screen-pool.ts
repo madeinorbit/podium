@@ -727,7 +727,7 @@ function useFixturePool(): MobxPool {
             }
           if (name === 'per-user.pins' || name === 'per-user.pin-sets')
             return records().sources.view(name, _factory as () => object)
-          if (name === 'issue-activity')
+          if (name === 'issue-activity' || name === 'notice-companions')
             return records().sources.view(name, _factory as () => object)
           if (name === 'issue-page') return issuePages(records())
           if (name === 'issueBoardCards') return boardCards(records())

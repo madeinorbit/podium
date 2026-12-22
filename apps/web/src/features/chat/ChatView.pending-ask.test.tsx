@@ -122,12 +122,6 @@ vi.mock('./answer-session', () => ({
 vi.mock('@/lib/voice', () => ({
   useVoiceInput: () => ({ supported: false, listening: false, toggle: vi.fn() }),
 }))
-// Aggregate notice cards have separate coverage; this leaf exercises the inline
-// question and the same authoritative interaction used by its shape guard.
-vi.mock('./use-pool-notices', async (original) => ({
-  ...(await original<object>()),
-  usePoolInteractionCards: () => [],
-}))
 vi.mock('@/lib/markdown', () => ({ renderMarkdown: (t: string) => `<p>${t}</p>` }))
 
 const { ChatView } = await import('./ChatView')
@@ -248,6 +242,63 @@ const optionButtons = (): HTMLButtonElement[] => [
 
 const occurrences = (needle: string): number =>
   (container.textContent ?? '').split(needle).length - 1
+
+it('answers a headless Codex tool confirmation in chat without a transcript question', async () => {
+  const message = 'Allow Computer Use to use "Finder"?'
+  const ask = PendingInteractionWire.parse({
+    ...reportedAsk('codex-test:0'),
+    source: 'protocol',
+    answerable: 'structured',
+    kind: 'elicitation',
+    payload: {
+      v: 1,
+      serverName: 'cua_repl',
+      message,
+      requestedSchema: { type: 'object', properties: {} },
+    },
+  })
+  await show(
+    meta({
+      agentKind: 'codex',
+      driverId: 'codex-app-server',
+      agentState: {
+        phase: 'needs_user',
+        since: ask.askedAt,
+        nativeSubagentCount: 0,
+        need: { kind: 'question' },
+      },
+    }),
+    [],
+  )
+  expect(answerMutate).not.toHaveBeenCalled()
+  // A reconnect can leave identical prompts with different answer handles.
+  const earlier = { ...ask, id: 'codex-earlier:0', askedAt: '2026-11-13T11:59:00Z' }
+  storeInteractions = [earlier, ask]
+  act(() => publishScreenPoolFixture())
+  await flush()
+  await act(async () => vi.dynamicImportSettled())
+  expect(occurrences(message)).toBe(2)
+  expect(
+    [...container.querySelectorAll('[data-testid="pending-interaction"] time')].map((time) =>
+      time.getAttribute('datetime'),
+    ),
+  ).toEqual([ask.askedAt, earlier.askedAt])
+  const button = container.querySelector<HTMLButtonElement>(
+    '[data-testid="pending-interaction-action-accept"]',
+  )
+  expect(button?.textContent).toBe('Allow')
+  await act(async () => button?.click())
+  expect(answerMutate).toHaveBeenCalledExactlyOnceWith('s1', {
+    via: 'interaction',
+    interactionId: ask.id,
+    answer: { kind: 'elicitation', action: 'accept', content: {} },
+  })
+  expect(fakeTrpc.sessions.sendText.mutate).not.toHaveBeenCalled()
+  storeInteractions = []
+  act(() => publishScreenPoolFixture())
+  await flush()
+  expect(occurrences(message)).toBe(0)
+})
 
 describe('a pending question the transcript does not carry', () => {
   it.each(
