@@ -24,9 +24,14 @@ import { blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import { DAEMON_WIRE_VERSION } from '@podium/protocol'
+import { verifyMoveStatement } from '@podium/runtime/move-statement'
 import { movedNoticeResponse } from '@podium/runtime/moved-notice'
 import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
-import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
+import {
+  mintUpdateSigningKey,
+  signMoveStatement,
+  signUpdateKeyRotation,
+} from '@podium/runtime/update-signing-key'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import { MirrorService, PartedLake } from '@podium/sync'
@@ -523,7 +528,37 @@ async function rig(
   }
 }
 
+/** The source's update key, as the server's composition hands it to a move. */
+const handover = (key: ReturnType<typeof mintUpdateSigningKey>): UpdateKeyHandover => ({
+  publicKey: key.publicKey,
+  signTo: (to) => signUpdateKeyRotation(key, to),
+  signMove: (facts) => signMoveStatement(key, facts),
+})
+
 const allow = { reauthorize: vi.fn(async () => {}) }
+
+/**
+ * The process dies at the step: nothing after it runs, nothing is cleaned. Its open files close,
+ * as the system closes a dead process's files; the lock file stays.
+ */
+async function crashAt(r: Rig, step: ServerMoveStep): Promise<void> {
+  const dying = r.service()
+  void dying.transfer(r.input, allow, {
+    operationId: 'op-1',
+    crash: async (point) => {
+      if (point !== `step:${step}`) return
+      const lock = (dying as unknown as { lock: { handle?: { close(): Promise<void> } } }).lock
+      await lock.handle?.close()
+      lock.handle = undefined
+      await new Promise<void>(() => {})
+    },
+  })
+  await vi.waitFor(
+    () =>
+      expect(new TransferJournal(join(root, '.server-transfer')).read()?.record.step).toBe(step),
+    { timeout: 20_000 },
+  )
+}
 
 /** Every file under the state directory, as text and bytes. */
 async function stateFiles(dir: string): Promise<{ path: string; bytes: Buffer }[]> {
@@ -933,7 +968,7 @@ describe('server move to Podium Cloud', () => {
     const r = await rig(
       { updatePubkey: hostedKey.publicKey },
       {},
-      { updateKey: { publicKey: sourceKey.publicKey, signTo } },
+      { updateKey: { ...handover(sourceKey), signTo } },
     )
     const outcome = await r.service().transfer(r.input, allow, { operationId: 'op-1' })
     expect(outcome).toMatchObject({ ok: true, state: 'committed' })
@@ -960,10 +995,41 @@ describe('server move to Podium Cloud', () => {
     expect(JSON.stringify(outcome)).not.toContain(sourceKey.privateKey)
   })
 
+  it('signs where the workspace went before the commit, and retires with it (POD-9199)', async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const r = await rig({}, {}, { updateKey: handover(sourceKey) })
+    let signedAtPromote: unknown
+    await r.service().transfer(r.input, allow, {
+      operationId: 'op-1',
+      crash: (point) => {
+        if (point !== 'step:promote') return
+        const entry = new TransferJournal(join(root, '.server-transfer')).read()
+        signedAtPromote = entry?.record.hosted?.moveStatement
+      },
+    })
+    const statement = r.demoteSource.mock.calls[0]?.[0].statement
+    if (!statement) throw new Error('the source retired without a move statement')
+    expect(statement).toMatchObject({ movedTo: ORIGIN, workspaceId: WS })
+    expect(verifyMoveStatement(sourceKey.publicKey, statement)).toBe(true)
+    // In the journal before the commit: a restart after it still has the statement to serve.
+    expect(signedAtPromote).toEqual(statement)
+  })
+
+  it('a source that stopped right after the commit retires with the statement it signed (POD-9199)', async () => {
+    const sourceKey = mintUpdateSigningKey()
+    const r = await rig({}, {}, { updateKey: handover(sourceKey) })
+    await crashAt(r, 'retire')
+    expect(r.demoteSource).not.toHaveBeenCalled()
+    expect(await r.service().recover()).toEqual({ outcome: 'resolved-committed' })
+    const statement = r.demoteSource.mock.calls[0]?.[0].statement
+    if (!statement) throw new Error('the source retired without a move statement')
+    expect(verifyMoveStatement(sourceKey.publicKey, statement)).toBe(true)
+  })
+
   it('moves as before when the hosted side publishes no update key, or the source has none (POD-9045)', async () => {
     const sourceKey = mintUpdateSigningKey()
     const signTo = vi.fn((to: string) => signUpdateKeyRotation(sourceKey, to))
-    const keyless = await rig({}, {}, { updateKey: { publicKey: sourceKey.publicKey, signTo } })
+    const keyless = await rig({}, {}, { updateKey: { ...handover(sourceKey), signTo } })
     expect(
       await keyless.service().transfer(keyless.input, allow, { operationId: 'op-1' }),
     ).toMatchObject({ ok: true, state: 'committed' })
@@ -1000,26 +1066,7 @@ describe('server move to Podium Cloud', () => {
     it(`a crash at step ${step}, then recovery, ends ${before.includes(step) ? 'aborted' : 'moved'}`, async () => {
       const r = await rig()
       const vaultKey = r.source.store.vault.exportDataKey()
-      // The process dies at the step: nothing after it runs, nothing is cleaned. Its open
-      // files close, as the system closes a dead process's files; the lock file stays.
-      const dying = r.service()
-      void dying.transfer(r.input, allow, {
-        operationId: 'op-1',
-        crash: async (point) => {
-          if (point !== `step:${step}`) return
-          const lock = (dying as unknown as { lock: { handle?: { close(): Promise<void> } } }).lock
-          await lock.handle?.close()
-          lock.handle = undefined
-          await new Promise<void>(() => {})
-        },
-      })
-      await vi.waitFor(
-        () =>
-          expect(new TransferJournal(join(root, '.server-transfer')).read()?.record.step).toBe(
-            step,
-          ),
-        { timeout: 20_000 },
-      )
+      await crashAt(r, step)
       await expectNoSecretsIn(root, vaultKey)
 
       // A new process uses the address saved at preflight even if /version has changed.

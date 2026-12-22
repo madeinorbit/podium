@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { type InstallSecretCodec, openInstallVaultSync } from './install-vault'
 import { resolveInstanceId } from './instance'
+import { type MoveFacts, MoveStatement, moveStatementPayload } from './move-statement'
 import { openDatabase, type SqlDatabase } from './sqlite'
 import {
   acceptsUpdateKeyRotation,
@@ -323,18 +324,28 @@ export function signUpdateKeyRotation(
   key: Pick<UpdateSigningKey, 'privateKey' | 'publicKey'>,
   to: string,
 ): UpdateKeyRotation {
+  return {
+    from: key.publicKey,
+    to,
+    signature: signature(key, updateKeyRotationPayload(key.publicKey, to)),
+  }
+}
+
+/** Where this server's workspace went, for its machines that were offline (POD-9199). */
+export function signMoveStatement(
+  key: Pick<UpdateSigningKey, 'privateKey'>,
+  facts: MoveFacts,
+): MoveStatement {
+  return MoveStatement.parse({ ...facts, signature: signature(key, moveStatementPayload(facts)) })
+}
+
+function signature(key: Pick<UpdateSigningKey, 'privateKey'>, payload: Buffer): string {
   const privateKey = createPrivateKey({
     key: Buffer.from(key.privateKey, 'base64'),
     format: 'der',
     type: 'pkcs8',
   })
-  return {
-    from: key.publicKey,
-    to,
-    signature: sign(null, updateKeyRotationPayload(key.publicKey, to), privateKey).toString(
-      'base64',
-    ),
-  }
+  return sign(null, payload, privateKey).toString('base64')
 }
 
 /** Deliberate rotation preserves the full old-key-signed path for offline pins. */

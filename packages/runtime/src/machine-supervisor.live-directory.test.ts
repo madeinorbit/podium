@@ -15,17 +15,20 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { loadConfig, saveConfig } from './config'
 import { createMachineCredential } from './machine-credential'
 import {
   createMachineSupervisorConnection,
   loadSupervisorState,
   saveSupervisorState,
 } from './machine-supervisor'
+import { mintUpdateSigningKey, signMoveStatement } from './update-signing-key'
 import type { LiveAsk, LiveResolution, LiveTarget } from './workspace-target'
 
 const dirs: string[] = []
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
@@ -366,6 +369,209 @@ describe('the machine link asks the live directory before every dial', () => {
         accepted: false,
         refused: expect.stringContaining('too new'),
       })
+    } finally {
+      connection.close()
+    }
+  })
+})
+
+/**
+ * The supervisor's half of POD-9199: the same rule as the daemon's link, with this link's own
+ * probe. The config is the machine's, so the address and workspace are read again at every dial.
+ */
+describe('a machine that was offline during a move to Podium Cloud follows it', () => {
+  const CLOUD = 'https://cloud.example'
+  const key = mintUpdateSigningKey()
+  const statement = signMoveStatement(key, {
+    movedTo: CLOUD,
+    workspaceId: 'ws_hosted',
+    at: '2026-12-22T09:00:00.000Z',
+  })
+  const moved = (body: Record<string, unknown> = {}): LiveResolution => ({
+    ok: false,
+    refusal: 'unavailable',
+    status: 410,
+    error: 'workspace-moved',
+    body: {
+      error: 'workspace-moved',
+      movedTo: CLOUD,
+      appUrl: 'https://app.example',
+      workspaceId: 'ws_hosted',
+      statement,
+      ...body,
+    },
+  })
+  const hosted = (n: number): LiveResolution => ({
+    ok: true,
+    target: { ...target('h1', n, `${CLOUD}/live/h1`), workspaceId: 'ws_hosted' },
+  })
+  const accept = (socket: Socket | undefined) => {
+    socket?.dispatchEvent(new Event('open'))
+    socket?.receive({ type: 'peerHelloOk', v: DAEMON_WIRE_VERSION, caps: [] })
+  }
+
+  function machine(
+    answers: LiveResolution[],
+    pin: string | undefined = key.publicKey,
+    mode: 'daemon' | 'supervisor' = 'daemon',
+  ) {
+    vi.useFakeTimers()
+    Socket.all = []
+    vi.stubGlobal('WebSocket', Socket)
+    const dir = mkdtempSync(join(tmpdir(), 'podium-supervisor-moved-'))
+    dirs.push(dir)
+    vi.stubEnv('PODIUM_STATE_DIR', dir)
+    saveConfig({ mode, serverUrl: 'ws://old.example:7777' })
+    const state = loadSupervisorState(dir)
+    state.token = 'machine-token'
+    if (pin) state.updatePubkey = pin
+    saveSupervisorState(dir, state)
+    const asks: LiveAsk[] = []
+    const onGrant = vi.fn()
+    const service = {
+      policy: 'disabled' as const,
+      state: 'stopped' as const,
+      observedAt: new Date().toISOString(),
+    }
+    const connection = createMachineSupervisorConnection({
+      stateDir: dir,
+      state,
+      serverUrl: () => loadConfig().serverUrl ?? '',
+      workspaceId: () => loadConfig().workspaceId,
+      build: { appVersion: 'test' },
+      deliveryCaps: [],
+      report: () => ({ server: service, agentExecution: service }),
+      onGrant,
+      liveDirectory: async (ask) => {
+        asks.push(ask)
+        const answer = answers.shift()
+        if (!answer) throw new Error('the directory was asked more often than scripted')
+        return answer
+      },
+    })
+    return { connection, asks, onGrant, dir }
+  }
+
+  it.each([
+    'daemon',
+    'supervisor',
+  ] as const)('proves itself at the new server, writes it and links there (mode %s)', async (mode) => {
+    const { connection, asks } = machine([moved(), hosted(1), hosted(2)], key.publicKey, mode)
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asks[1]).toMatchObject({
+        serverUrl: 'wss://cloud.example',
+        use: 'machine',
+        workspace: 'ws_hosted',
+      })
+      expect(loadConfig().serverUrl).toBe('ws://old.example:7777')
+      accept(Socket.all[0])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadConfig()).toMatchObject({
+        mode,
+        serverUrl: 'wss://cloud.example',
+        workspaceId: 'ws_hosted',
+      })
+      expect(Socket.all[1]?.url).toBe(
+        'wss://cloud.example/live/h1/machine?workspace=ws_hosted&t=tok2',
+      )
+      accept(Socket.all[1])
+      expect(connection.linkState()).toEqual({ accepted: true })
+    } finally {
+      connection.close()
+    }
+  })
+
+  it.each([
+    ['no statement', { statement: undefined }, key.publicKey, /no signed statement/],
+    ['another key', {}, mintUpdateSigningKey().publicKey, /not signed by the update key/],
+    ['no pinned key', {}, '', /has no update key/],
+    ['another workspace in the answer', { workspaceId: 'ws_evil' }, key.publicKey, /differ/],
+  ])('refuses %s: keeps the old address, says why, and asks again', async (_name, body, pin, reason) => {
+    const { connection, asks } = machine([moved(body), moved(body)], pin)
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      const link = connection.linkState()
+      expect(link.accepted).toBe(false)
+      expect('waiting' in link ? link.waiting : undefined).toMatch(reason)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(asks.map((ask) => ask.serverUrl)).toEqual([
+        'ws://old.example:7777',
+        'ws://old.example:7777',
+      ])
+      expect(Socket.all).toHaveLength(0)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://old.example:7777' })
+      expect(loadConfig().workspaceId).toBeUndefined()
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('refuses a new server that rejects its credential, and keeps its own registration', async () => {
+    const { connection, dir } = machine([moved(), hosted(1), moved(), hosted(2), hosted(3)])
+    try {
+      const before = loadSupervisorState(dir)
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      Socket.all[0]?.dispatchEvent(new Event('open'))
+      Socket.all[0]?.receive({ type: 'peerHelloRejected', reason: 'auth-failed' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://old.example:7777' })
+      expect(loadSupervisorState(dir)).toEqual(before)
+      await vi.advanceTimersByTimeAsync(500)
+      accept(Socket.all[1])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'wss://cloud.example' })
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('below the new server floor it takes that server’s update grant, and has not moved yet', async () => {
+    const grant = {
+      type: 'updateGrant' as const,
+      grantId: 'grant-1',
+      target: { version: '0.4.2', critical: false, artifacts: {} },
+    }
+    const { connection, onGrant } = machine([
+      moved(),
+      {
+        ok: false,
+        refusal: 'update-required',
+        status: 426,
+        error: 'daemon_update_required',
+        body: { error: 'daemon_update_required', updateGrant: grant },
+      },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(onGrant).toHaveBeenCalledTimes(1)
+      const [message, authority] = onGrant.mock.calls[0] ?? []
+      expect(message).toEqual(grant)
+      expect(authority).toMatchObject({ kind: 'coordinator', serverUrl: 'wss://cloud.example' })
+      expect(authority.isCurrent()).toBe(true)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://old.example:7777' })
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('does not write over an address set by hand while the new server was asked', async () => {
+    const { connection } = machine([
+      moved(),
+      hosted(1),
+      { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
+    ])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      saveConfig({ mode: 'daemon', serverUrl: 'wss://by-hand.example' })
+      accept(Socket.all[0])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadConfig().serverUrl).toBe('wss://by-hand.example')
     } finally {
       connection.close()
     }

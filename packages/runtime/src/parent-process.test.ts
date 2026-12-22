@@ -368,6 +368,11 @@ describe('ParentProcess', () => {
 
   it('serves the moved notice at the old address when a committed move topology gate times out', async () => {
     const state = mkdtempSync(join(tmpdir(), 'podium-moved-parent-'))
+    const statement = signMoveStatement(mintUpdateSigningKey(), {
+      movedTo: 'https://api.cloud.example.test',
+      workspaceId: 'ws_moved',
+      at: '2026-12-22T09:00:00.000Z',
+    })
     roots.push(state)
     const port = await new Promise<number>((resolve) => {
       const probe = createServer().listen(0, '127.0.0.1', () => {
@@ -389,6 +394,7 @@ describe('ParentProcess', () => {
           bindHost: '127.0.0.1',
           port,
           at: new Date(1_000).toISOString(),
+          statement,
         },
       }),
     )
@@ -431,6 +437,8 @@ describe('ParentProcess', () => {
       movedTo: 'https://api.cloud.example.test',
       appUrl: 'https://app.cloud.example.test',
       workspaceId: 'ws_moved',
+      // An offline machine reads it here after the parent's own restart too (POD-9199).
+      statement,
     })
   })
 

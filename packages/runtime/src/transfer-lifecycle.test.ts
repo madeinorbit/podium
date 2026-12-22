@@ -26,6 +26,7 @@ import {
   type RoleSupervisor,
   targetConfigBackupPath,
 } from './transfer-lifecycle'
+import { mintUpdateSigningKey, signMoveStatement } from './update-signing-key'
 
 const previousStateDir = process.env.PODIUM_STATE_DIR
 const TRANSFER_ONE = '11111111-1111-4111-8111-111111111111'
@@ -179,6 +180,11 @@ describe('server transfer lifecycle', () => {
       appUrl: 'https://app.example',
       workspaceId: 'ws_example',
       workspaceSlug: 'example',
+      statement: signMoveStatement(mintUpdateSigningKey(), {
+        movedTo: 'https://cloud.example',
+        workspaceId: 'ws_example',
+        at: '2026-12-22T09:00:00.000Z',
+      }),
     }
     applySourceDemotion(move)
     vi.stubEnv('PODIUM_HOST', 'localhost')
@@ -189,6 +195,8 @@ describe('server transfer lifecycle', () => {
       workspaceSlug: 'example',
       bindHost: expected,
       port: 19876,
+      // Signed while the server still ran; the replay keeps the one that is served (POD-9199).
+      statement: move.statement,
     })
   })
 

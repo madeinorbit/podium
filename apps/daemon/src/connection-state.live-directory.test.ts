@@ -21,8 +21,10 @@ import {
 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { loadConfig, saveConfig } from '@podium/runtime/config'
+import { applyServerMoveToWorkspace } from '@podium/runtime/setup'
+import { mintUpdateSigningKey, signMoveStatement } from '@podium/runtime/update-signing-key'
 import type { LiveAsk, LiveResolution, LiveTarget } from '@podium/runtime/workspace-target'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RawData } from 'ws'
 import { buildReport } from './build-report'
 import { createDaemonConnection } from './connection-state'
@@ -117,7 +119,12 @@ const target = (slot: string, n: number, base = `http://server/live/${slot}`): L
 
 function link(
   answers: LiveResolution[],
-  options: { workspaceId?: string; random?: () => number; reportDir?: string } = {},
+  options: {
+    workspaceId?: string
+    random?: () => number
+    reportDir?: string
+    updatePubkey?: string
+  } = {},
 ) {
   const harness = timerHarness()
   const sockets: FakeSocket[] = []
@@ -137,7 +144,10 @@ function link(
     },
     build: buildReport(process.env, undefined),
     machineId: asMachineId('11111111-1111-4111-8111-111111111111'),
-    identity: { token: 'token' },
+    identity: {
+      token: 'token',
+      ...(options.updatePubkey === undefined ? {} : { updatePubkey: options.updatePubkey }),
+    },
     receiveApplicationFrame,
     sendApplicationFrame: (_socket, message) => {
       sent.push(message)
@@ -569,6 +579,249 @@ describe('a move to Podium Cloud switches the workspace the daemon serves', () =
     } finally {
       await state.close()
       vi.unstubAllEnvs()
+    }
+  })
+})
+
+/**
+ * A machine that was offline while its server moved to Podium Cloud (POD-9199): the old address
+ * answers `workspace-moved` with the move statement the old server signed. The daemon follows only
+ * a statement its own pinned update key signed, and only once the new server took its credential.
+ */
+describe('a machine that was offline during a move to Podium Cloud follows it', () => {
+  const CLOUD = 'https://cloud.example'
+  const key = mintUpdateSigningKey()
+  const facts = { movedTo: CLOUD, workspaceId: 'ws_hosted', at: '2026-12-22T09:00:00.000Z' }
+  const statement = signMoveStatement(key, facts)
+  const moved = (body: Record<string, unknown> = {}): LiveResolution => ({
+    ok: false,
+    refusal: 'unavailable',
+    status: 410,
+    error: 'workspace-moved',
+    body: {
+      error: 'workspace-moved',
+      movedTo: CLOUD,
+      appUrl: 'https://app.example',
+      workspaceId: 'ws_hosted',
+      statement,
+      ...body,
+    },
+  })
+  const hosted = (n: number): LiveResolution => ({
+    ok: true,
+    target: { ...target('h1', n, `${CLOUD}/live/h1`), workspaceId: 'ws_hosted' },
+  })
+  const turn: DaemonMessage = {
+    type: 'runtimeEvent',
+    deliveryId: 'kept',
+    sessionId: asSessionId('s1'),
+    event: {
+      at: '2026-12-22T09:00:00.000Z',
+      provenance: 'live',
+      observerGeneration: 1,
+      turnEpoch: 1,
+      cursor: { segmentId: 'segment', components: { seq: 1 } },
+      t: 'turn',
+      ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' },
+    },
+  }
+  const warnings = () => {
+    const sink = createRingBufferSink()
+    const remove = addSink(sink)
+    return {
+      remove,
+      refusals: () =>
+        sink
+          .snapshot()
+          .filter(
+            (record) => record.level === 'warn' && /says its workspace moved/.test(record.msg),
+          )
+          .map((record) => String((record as { reason?: unknown }).reason)),
+    }
+  }
+  beforeEach(() => {
+    vi.stubEnv('PODIUM_STATE_DIR', temp())
+    saveConfig({ mode: 'daemon', serverUrl: 'ws://server' })
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('proves itself at the new server, writes it, and sends there what it kept', async () => {
+    const l = link([moved(), hosted(1), hosted(2)], { updatePubkey: key.publicKey })
+    try {
+      l.state.send(turn)
+      void l.state.start()
+      await settle()
+      expect(l.asks[1]).toMatchObject({ serverUrl: 'wss://cloud.example', workspace: 'ws_hosted' })
+      // Nothing is written before the new server took this machine's credential.
+      expect(loadConfig().serverUrl).toBe('ws://server')
+      l.sockets[0]?.emit('open')
+      await settle()
+      l.sockets[0]?.message(ok)
+      await settle()
+      expect(loadConfig()).toMatchObject({
+        serverUrl: 'wss://cloud.example',
+        workspaceId: 'ws_hosted',
+      })
+      expect(l.state.workspaceId).toBe('ws_hosted')
+      expect(l.sockets[1]?.url).toBe(
+        'wss://cloud.example/live/h1/daemon?workspace=ws_hosted&t=tok2',
+      )
+      l.sockets[1]?.emit('open')
+      await settle()
+      l.sockets[1]?.message(ok)
+      expect(l.state.state).toBe('connected')
+      expect(l.state.serverUrl).toBe('wss://cloud.example')
+      expect(l.sent).toEqual([turn])
+    } finally {
+      await l.state.close()
+    }
+  })
+
+  const plain = signMoveStatement(key, { ...facts, movedTo: 'http://cloud.example' })
+  it.each([
+    ['no statement', { statement: undefined }, key.publicKey, /no signed statement/],
+    ['another key', {}, mintUpdateSigningKey().publicKey, /not signed by the update key/],
+    ['no pinned key', {}, undefined, /has no update key/],
+    ['another address in the answer', { movedTo: 'https://evil.example' }, key.publicKey, /differ/],
+    ['another workspace in the answer', { workspaceId: 'ws_evil' }, key.publicKey, /differ/],
+    [
+      'a changed statement',
+      {
+        movedTo: 'https://evil.example',
+        statement: { ...statement, movedTo: 'https://evil.example' },
+      },
+      key.publicKey,
+      /not signed by the update key/,
+    ],
+    [
+      'a plain address',
+      { movedTo: 'http://cloud.example', statement: plain },
+      key.publicKey,
+      /https/,
+    ],
+  ])('refuses %s: keeps the old address, says why once, and asks again', async (_name, body, pin, reason) => {
+    const log = warnings()
+    const l = link([moved(body), moved(body)], pin === undefined ? {} : { updatePubkey: pin })
+    try {
+      void l.state.start()
+      await settle()
+      expect(l.sockets).toHaveLength(0)
+      expect(l.state.state).toBe('backoff')
+      const first = l.runRedial()
+      expect(first).toBeGreaterThan(0)
+      await settle()
+      expect(l.asks.map((ask) => ask.serverUrl)).toEqual(['ws://server', 'ws://server'])
+      expect(l.redial()?.ms).toBeGreaterThan(first)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://server' })
+      expect(loadConfig().workspaceId).toBeUndefined()
+      expect(log.refusals()).toHaveLength(1)
+      expect(log.refusals()[0]).toMatch(reason)
+    } finally {
+      log.remove()
+      await l.state.close()
+    }
+  })
+
+  it('refuses while the new server does not take its credential, and follows once it does', async () => {
+    const log = warnings()
+    const notFound: LiveResolution = {
+      ok: false,
+      refusal: 'not-found',
+      status: 404,
+      error: 'workspace_not_found',
+    }
+    const l = link([moved(), notFound, moved(), hosted(1), hosted(2)], {
+      updatePubkey: key.publicKey,
+    })
+    try {
+      void l.state.start()
+      await settle()
+      expect(l.state.state).toBe('backoff')
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://server' })
+      expect(log.refusals()).toHaveLength(1)
+      expect(log.refusals()[0]).toMatch(/did not accept this machine/)
+      l.runRedial()
+      await settle()
+      l.sockets[0]?.emit('open')
+      await settle()
+      l.sockets[0]?.message(ok)
+      await settle()
+      expect(loadConfig()).toMatchObject({ serverUrl: 'wss://cloud.example' })
+    } finally {
+      log.remove()
+      await l.state.close()
+    }
+  })
+
+  it('below the new server floor it takes the update grant, and does not move before it is updated', async () => {
+    const grant = {
+      type: 'updateGrant' as const,
+      grantId: 'grant-1',
+      target: { version: '0.4.2', critical: false, artifacts: {} },
+    }
+    const log = warnings()
+    const l = link(
+      [
+        moved(),
+        {
+          ok: false,
+          refusal: 'update-required',
+          status: 426,
+          error: 'daemon_update_required',
+          body: { error: 'daemon_update_required', updateGrant: grant },
+        },
+      ],
+      { updatePubkey: key.publicKey },
+    )
+    try {
+      void l.state.start()
+      await settle()
+      const frame = l.receiveApplicationFrame.mock.calls[0]?.[0] as Buffer
+      expect(JSON.parse(frame.toString())).toEqual(grant)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://server' })
+      expect(log.refusals()[0]).toMatch(/too old/)
+    } finally {
+      log.remove()
+      await l.state.close()
+    }
+  })
+
+  it('takes the address its supervisor wrote, without a statement of its own', async () => {
+    const l = link([{ ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' }, hosted(1)], {
+      updatePubkey: key.publicKey,
+    })
+    try {
+      void l.state.start()
+      await settle()
+      applyServerMoveToWorkspace(CLOUD, 'ws_hosted')
+      l.runRedial()
+      await settle()
+      expect(l.asks[1]).toMatchObject({ serverUrl: 'wss://cloud.example', workspace: 'ws_hosted' })
+      expect(l.state.workspaceId).toBe('ws_hosted')
+    } finally {
+      await l.state.close()
+    }
+  })
+
+  it('leaves an address written with a new pairing to the restart that spends its code', async () => {
+    const l = link(
+      [
+        { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
+        { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
+      ],
+      { updatePubkey: key.publicKey },
+    )
+    try {
+      void l.state.start()
+      await settle()
+      saveConfig({ mode: 'daemon', serverUrl: 'wss://other.example', pairCode: 'code' })
+      l.runRedial()
+      await settle()
+      expect(l.asks[1]?.serverUrl).toBe('ws://server')
+    } finally {
+      await l.state.close()
     }
   })
 })

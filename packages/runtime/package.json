@@ -51,6 +51,7 @@
     "./vault-key": "./src/vault-key.ts",
     "./vault-key-handover": "./src/vault-key-handover.ts",
     "./moved-notice": "./src/moved-notice.ts",
+    "./move-statement": "./src/move-statement.ts",
     "./vault-envelope": "./src/vault-envelope.ts",
     "./install-vault": "./src/install-vault.ts",
     "./connect-check": "./src/connect-check.ts",

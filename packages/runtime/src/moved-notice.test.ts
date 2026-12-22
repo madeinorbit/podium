@@ -5,6 +5,7 @@
 import { createServer } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type MovedNoticeServer, movedNoticeResponse, serveMovedNotice } from './moved-notice'
+import { mintUpdateSigningKey, signMoveStatement } from './update-signing-key'
 
 const MOVED_TO = 'https://api.example.test'
 const APP = 'https://app.example.test'
@@ -53,6 +54,25 @@ describe('moved notice', () => {
       error: 'workspace-moved',
       message: `This workspace moved to ${APP}`,
       ...notice,
+    })
+  })
+
+  it('hands a machine the signed statement of the move beside the answer (POD-9199)', async () => {
+    const statement = signMoveStatement(mintUpdateSigningKey(), {
+      movedTo: MOVED_TO,
+      workspaceId: 'ws_1',
+      at: '2026-12-22T09:00:00.000Z',
+    })
+    const answer = movedNoticeResponse(
+      { ...notice, workspaceId: 'ws_1', statement },
+      new Request('http://old.example.test/live/where?use=daemon'),
+    )
+    expect(await answer.json()).toEqual({
+      error: 'workspace-moved',
+      message: `This workspace moved to ${APP}`,
+      ...notice,
+      workspaceId: 'ws_1',
+      statement,
     })
   })
 
