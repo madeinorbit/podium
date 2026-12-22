@@ -893,7 +893,7 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
   describe('beside Podium Connect', () => {
     const identity = {
       installationId: `pdm_${'a'.repeat(43)}`,
-      installationPublicKey: `ed25519:${'b'.repeat(43)}`,
+      installationPublicKey: `ed25519:${'A'.repeat(43)}`,
     }
     /** Connect names `url`, whose `/version` states this installation. */
     const calls: string[] = []

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   canonicalServerTransferManifest,
+  MACHINE_PROOF_HEADER,
   SERVER_TRANSFER_FORMAT_VERSION,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
   type ServerTransferManifest,
@@ -19,9 +20,11 @@ import {
   type ServerTransferServingProof,
 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
-import { saveConfig } from '@podium/runtime/config'
+import { forgetConfig, loadConfig, saveConfig } from '@podium/runtime/config'
+import { pauseMovedNotice, startMovedNotice } from '@podium/runtime/moved-notice'
+import { mintUpdateSigningKey, signMoveStatement } from '@podium/runtime/update-signing-key'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryMarkers, SessionAccessStore } from './control/access'
 import type { DaemonContext } from './control/context'
 
@@ -393,6 +396,82 @@ describe('server move target daemon (POD-9043)', () => {
         }),
       ).toMatchObject({ ok: true, state: 'aborted', cleaned: true })
       expect(existsSync(stage(transferId))).toBe(false)
+    })
+  })
+
+  /**
+   * THE SERVER MOVES BACK (POD-9199): this machine was the server, its old address says where the
+   * server went, and the move needs that same address. Real sockets on both sides of the handover.
+   */
+  describe('on a machine whose old address says the server moved', () => {
+    const PORT = 24_444
+    const old = {
+      bindHost: '0.0.0.0',
+      port: PORT,
+      statement: signMoveStatement(mintUpdateSigningKey(), {
+        kind: 'machine',
+        movedTo: 'http://192.0.2.10:18787',
+        at: '2026-12-22T09:00:00.000Z',
+      }),
+    }
+    /** Who answers at the address: the notice, the move's candidate listener, or nobody. */
+    const answering = async (): Promise<'notice' | 'candidate' | 'nobody'> => {
+      try {
+        const answer = await fetch(`http://127.0.0.1:${PORT}/live/where?use=daemon`, {
+          headers: { [MACHINE_PROOF_HEADER]: 'token m1 t1', connection: 'close' },
+        })
+        const body = (await answer.json()) as { error?: string; moving?: boolean }
+        if (body.error === 'server-moved') return 'notice'
+        return body.moving ? 'candidate' : 'nobody'
+      } catch {
+        return 'nobody'
+      }
+    }
+    beforeEach(async () => {
+      // The candidate listener is off in a test runner, except here.
+      vi.stubEnv('VITEST', '')
+      saveConfig({ mode: 'daemon', serverUrl: 'ws://192.0.2.10:18787', serverMovedTo: old })
+      expect(await startMovedNotice(loadConfig())).toBe(true)
+      expect(await answering()).toBe('notice')
+    })
+    afterEach(async () => {
+      vi.unstubAllEnvs()
+      await pauseMovedNotice()
+      await startMovedNotice({})
+    })
+
+    it('the move gets the address, and a move that stops gives it back to the notice', async () => {
+      const transferId = randomUUID()
+      const manifest = moveManifest(transferId, null)
+      expect(await prepare(transferId, manifest)).toMatchObject({ ok: true })
+      expect(await answering()).toBe('candidate')
+      expect(
+        await invoke('serverTransferAbortRequest', {
+          type: 'serverTransferAbortRequest',
+          requestId: 'abort-move-back',
+          transferId,
+          manifestDigest: digest(manifest),
+        }),
+      ).toMatchObject({ ok: true, state: 'aborted' })
+      expect(await answering()).toBe('notice')
+    })
+
+    it('the promoted server finds the address free, and nothing says it moved any more', async () => {
+      const { transferId, manifestDigest } = await staged()
+      let atRestart: string | undefined
+      expect(
+        await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+          restartAfterTransfer: async (expected) => {
+            atRestart = await answering()
+            return expected
+          },
+        }),
+      ).toMatchObject({ ok: true, state: 'promoted' })
+      expect(atRestart).toBe('nobody')
+      forgetConfig()
+      expect(loadConfig()).toMatchObject({ mode: 'server', port: PORT })
+      expect(loadConfig().serverMovedTo).toBeUndefined()
+      expect(await answering()).toBe('nobody')
     })
   })
 
