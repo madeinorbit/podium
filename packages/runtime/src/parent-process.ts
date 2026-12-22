@@ -635,6 +635,8 @@ export class ParentProcess {
   private daemonHeld = false
   /** When a successor that still holds its daemon ran out of time. */
   private heldPastDeadlineAtMs: number | undefined
+  /** A handover began in this process, perhaps while its own boot gate was still open. */
+  private handedOver = false
   /** The bundle each live child was started from; see {@link rollback}. */
   private readonly childBundles = new WeakMap<ChildProcess, string>()
   private rolledBack:
@@ -1424,6 +1426,13 @@ export class ParentProcess {
         ),
     )
     if (this.stopping || this.terminating) return
+    if (!healthy && this.handedOver) {
+      // The gate was not lost, it was given up: this parent is handing over, and the phase is
+      // the handover's until it is decided. Saying `degraded` here put the supervision loop
+      // back to work on children the successor was taking over (POD-9188).
+      this.startSupervisionLoop()
+      return
+    }
     if (!healthy) {
       log.error('parent boot health gate failed', { expected })
       // This is deliberately degraded rather than fatal. During the one-unit
@@ -2243,6 +2252,7 @@ export class ParentProcess {
    */
   async handover(expectedVersion: string): Promise<void> {
     if (this.stopping || this.terminating) return
+    this.handedOver = true
     this.rolledBack = undefined
     this.bootAbort.abort()
     const startedAt = this.deps.now()

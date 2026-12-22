@@ -3349,3 +3349,53 @@ describe('a rollback whose daemon does not come back', () => {
     expect(reported.at(-1)?.detail).not.toMatch(/cannot start/)
   })
 })
+
+/** Found while reproducing POD-9188: a grant can arrive while the supervisor is still booting. */
+it('a handover that begins during the boot gate keeps supervision for itself until it is decided', async () => {
+  vi.useFakeTimers()
+  const { install, state } = installDirs('1.0.0')
+  const clock = fakeClock()
+  const daemons: FakeChild[] = []
+  const phases: string[] = []
+  let handover: Promise<unknown> | undefined
+  let polls = 0
+  let nextPid = 400
+  const parent: ParentProcess = track(
+    new ParentProcess({
+      port: 19099,
+      installDir: install,
+      stateDir: state,
+      installBinary: '/unused/podium',
+      children: ['daemon'],
+      env: { PODIUM_APP_VERSION: '1.0.0' },
+      spawn: ((_cmd, args) => {
+        const child = new FakeChild(nextPid++)
+        if (args[0] === 'daemon') daemons.push(child)
+        return child as unknown as ReturnType<SpawnChildFn>
+      }) as SpawnChildFn,
+      probeDaemonHealth: async () => ({ ...daemonHealthy('1.0.0'), connected: false }),
+      now: clock.now,
+      sleep: async (ms) => {
+        clock.advance(ms)
+        // Real timers interleave the two loops; here every sleep yields to the other one.
+        await vi.advanceTimersByTimeAsync(ms)
+        if (++polls === 3) handover = parent.handover('2.0.0').catch((error) => error)
+        // The successor's daemon displaced ours. That is the handover's business, not a crash.
+        if (polls === 6) daemons[0]?.die(null, 'SIGKILL')
+      },
+      onSnapshot: (snap) => phases.push(snap.phase),
+      handoverTimeoutMs: 20_000,
+      notify: () => {},
+      exit: () => {},
+    }),
+  )
+  await parent.start()
+  await vi.advanceTimersByTimeAsync(5_000)
+  const outgoing = phases.lastIndexOf('handover_outgoing')
+  expect(outgoing).toBeGreaterThan(-1)
+  expect(parent.snapshot().phase, 'the boot gate took the phase back').toBe('handover_outgoing')
+  expect(daemons, 'a second daemon was started against the successor').toHaveLength(1)
+  // And once the handover is given up, this parent supervises again.
+  await handover
+  expect(daemons.length).toBeGreaterThan(1)
+})
