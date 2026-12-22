@@ -9,7 +9,7 @@ let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
 let observers: ResizeObserverCallback[] = []
 let currentWindow: ReturnType<typeof useTranscriptWindow>
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', prose = 'retained prose', open = 0, duplicate, ghost, images = false }: { count?: number; operator?: boolean; mode?: string; boundary?: string; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', open = 0, duplicate, ghost, images = false, head = false, detach = false }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean }) {
   const scroll = useRef<HTMLDivElement | null>(null)
   const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
   // A second row under an existing key, as the feed's preview seed is while its
@@ -17,14 +17,17 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', pro
   // window is given before any row registers under it.
   const ordered = useMemo(() => {
     const list = duplicate === undefined ? keys : [...keys, `row-${duplicate}`]
-    return ghost === undefined ? list : [...list.slice(0, ghost), 'ghost', ...list.slice(ghost)]
-  }, [keys, duplicate, ghost])
+    const withHead = head ? ['row--1', ...list] : list
+    return ghost === undefined ? withHead : [...withHead.slice(0, ghost), 'ghost', ...withHead.slice(ghost)]
+  }, [keys, duplicate, ghost, head])
   const windowing = useTranscriptWindow(ordered, scroll, mode, open)
   currentWindow = windowing
-  const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === 600 ? boundary : undefined}>
+  const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === boundaryAt ? boundary : undefined} detached={detach && index === 0}>
     {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button>{images && index === 1 && <img alt="" src="/sized.png" width="10" height="10" />}{images && index === 2 && <img alt="" src="/unsized.png" />}{images && index === 3 && <span data-transcript-sized=""><img alt="" src="/framed.png" /></span>}</div>}
   </TranscriptWindowRow>
   return <div ref={scroll} data-scroller>
+    {/* A row that enters above every other: the pinned prompt, an older page. */}
+    {head && row('row--1', -1)}
     {keys.map((key, index) => row(key, index))}
     {duplicate !== undefined && row(`row-${duplicate}`, count, 'duplicate')}
   </div>
@@ -550,4 +553,63 @@ it('leaves the column alone while the browser anchors', () => {
   scroller.style.overflowAnchor = 'auto'
   scroll(4000)
   expect(scroller.style.minHeight).toBe('')
+})
+
+/** POD-9198: no row has a height or rich content above a row that still waits
+ *  for its height. */
+const gapIsHead = () => {
+  const rows = [...host.querySelectorAll<HTMLElement>('[data-transcript-row]')]
+  const waiting = (row: HTMLElement) => row.hasAttribute('data-transcript-placeholder') && row.style.height === '0px'
+  const lowest = rows.findLastIndex(waiting)
+  return rows.slice(0, Math.max(0, lowest)).every(waiting)
+}
+
+it('keeps a row that enters above unmeasured rows unmeasured, and fills the gap from its bottom (POD-9198)', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="gap" count={100} open={16} />))
+  expect(gapIsHead()).toBe(true)
+  // An older page arrives: the shelf's prompt enters above the rows the open
+  // left unmeasured, and the first row's seam changes with it.
+  act(() => root.render(<Fixture key="gap" count={100} open={16} head boundaryAt={0} boundary="seam" />))
+  paint()
+  expect(host.querySelector('[data-transcript-row="row--1"] [data-message]')).toBeNull()
+  expect(shell(-1).style.height).toBe('0px')
+  expect(rich(0)).toBeNull()
+  expect(shell(0).style.height).toBe('0px')
+  expect(gapIsHead()).toBe(true)
+  // The reader goes up: every batch fills from the bottom of the gap.
+  const waiting = () => [...host.querySelectorAll<HTMLElement>('[data-transcript-placeholder]')].filter(row => row.style.height === '0px').length
+  for (let step = 0; step < 40 && waiting() > 0; step++) {
+    scroll(0)
+    act(() => vi.runOnlyPendingTimers())
+    paint()
+    expect(gapIsHead()).toBe(true)
+  }
+  expect(waiting()).toBe(0)
+  expect(rich(-1)).not.toBeNull()
+})
+
+it('takes the height back from rows measured before an open left the rows below them unmeasured', () => {
+  top = 0
+  act(() => root.render(<Fixture key="grow" count={10} open={16} />))
+  expect(rich(0)).not.toBeNull()
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="grow" count={100} open={16} />))
+  expect(rich(99)).not.toBeNull()
+  expect(rich(0)).toBeNull()
+  expect(shell(0).style.height).toBe('0px')
+  expect(shell(0).querySelector('button')).toBeNull()
+  expect(gapIsHead()).toBe(true)
+})
+
+it('draws a detached row with no height, its content above its top edge and out of sight', () => {
+  act(() => root.render(<Fixture key="detached" count={100} detach operator />))
+  const row = shell(0)
+  expect(row.style.height).toBe('0px')
+  expect(row.hasAttribute('data-transcript-detached')).toBe(true)
+  expect(row.hasAttribute('data-transcript-operator')).toBe(false)
+  const content = row.querySelector<HTMLElement>('[data-message]')!.parentElement!
+  expect(content.style.visibility).toBe('hidden')
+  expect(content.style.bottom).toBe('100%')
 })

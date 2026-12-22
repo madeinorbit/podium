@@ -1,6 +1,14 @@
 // Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
 import type { JSX, ReactNode, RefObject } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import { flushSync } from 'react-dom'
 
 /** Three viewports on either side cover compositor/wheel bursts (POD-5880).
@@ -12,7 +20,17 @@ const BUFFER = 3
  * viewports before its first paint, so an open is not one long task (POD-9124).
  * Its older rows stay unmeasured, out of flow, until the reader comes within
  * NEAR viewports of them or requests older history. They then join a batch
- * per task. Nothing grows by itself after the open, so the scrollbar holds still. */
+ * per task. Nothing grows by itself after the open, so the scrollbar holds still.
+ *
+ * THE GAP IS ALWAYS THE HEAD (POD-9198). An unmeasured row has no height, so a
+ * row drawn above it sits on screen right above rows far below it: an older
+ * message directly above a recent one, until the stretch between them fills in
+ * under the reader. So the unmeasured rows are always the first rows of the
+ * list. A row that enters above the lowest of them enters unmeasured too (a
+ * prompt for the shelf, an older page); a row measured before the open became
+ * one loses its height; a remeasure leaves an unmeasured row alone; and rows
+ * get their height only from the bottom of the gap up (`fillFromBottom`), or
+ * all at once (Find, Select All). */
 const OPEN_FILL = 2
 const NEAR = 0.75
 const OPEN_BATCH = 8
@@ -187,6 +205,8 @@ export interface TranscriptWindow {
   register: (key: string, entry: Entry) => () => void
   /** Whether a row draws its rich content on its first render. */
   opensMounted: (key: string) => boolean
+  /** A row that enters now lands above an unmeasured row: it enters unmeasured. */
+  entersAboveGap: (key: string) => boolean
   /** A deferred row was measured; continue filling the open. */
   settled: () => void
   /** Fill a deferred batch ahead of a prepared page. True while it must wait. */
@@ -242,9 +262,44 @@ export function useTranscriptWindow(
   }, [keys, openRows])
   const opening = useRef(openTail)
   opening.current = openTail
+  // The key list being rendered: rows decide in their first render whether
+  // they enter above the gap, before the window has their positions.
+  const rendering = useRef(keys)
+  rendering.current = keys
+  const renders = useRef(0)
+  renders.current += 1
+  const gapCache = useRef<{
+    keys: readonly string[]
+    render: number
+    below: Set<string> | null
+  } | null>(null)
+  /** Keys of `list` below its lowest unmeasured row; null when no row waits.
+   *  The rows of one render pass share one walk from the tail up to the gap. */
+  const belowGap = useCallback((list: readonly string[]) => {
+    const cached = gapCache.current
+    if (cached?.keys === list && cached.render === renders.current) return cached.below
+    const below = new Set<string>()
+    let gap = false
+    for (let at = list.length - 1; at >= 0 && !gap; at--) {
+      const entry = entries.current.get(list[at]!)
+      if (entry?.deferred && !entry.mounted) gap = true
+      else below.add(list[at]!)
+    }
+    gapCache.current = { keys: list, render: renders.current, below: gap ? below : null }
+    return gap ? below : null
+  }, [])
+  const entersAboveGap = useCallback(
+    (key: string) => {
+      const below = belowGap(rendering.current)
+      return below !== null && !below.has(key)
+    },
+    [belowGap],
+  )
   const opensMounted = useCallback(
-    (key: string) => !opening.current || opening.current.has(key) || entries.current.has(key),
-    [],
+    (key: string) =>
+      !entersAboveGap(key) &&
+      (!opening.current || opening.current.has(key) || entries.current.has(key)),
+    [entersAboveGap],
   )
   // Every live row registered under a key, newest last. The feed can briefly
   // render two rows under one key: its preview seed while the same item has
@@ -532,15 +587,48 @@ export function useTranscriptWindow(
     kickBackfill()
     return true
   }, [kickBackfill])
-  const mountRows = useCallback((rows: readonly string[]) => {
-    for (const key of rows) {
-      const entry = entries.current.get(key)
-      if (!entry) continue
-      entry.mounted = true
-      mounted.current.add(key)
-      entry.publish(true)
+  /** Mount the lowest `count` unmeasured rows (all of them by default): the
+   *  only way a row of the gap gets a height, so the gap stays the head. */
+  const fillFromBottom = useCallback(
+    (count = Number.POSITIVE_INFINITY) => {
+      const pending = pendingRows()
+      const rows = count >= pending.length ? pending : pending.slice(pending.length - count)
+      for (const key of rows) {
+        const entry = entries.current.get(key)!
+        entry.mounted = true
+        mounted.current.add(key)
+        entry.publish(true)
+      }
+      return rows
+    },
+    [pendingRows],
+  )
+  /** Rows above the lowest unmeasured one lose their height: a row measured
+   *  before an open made the rows below it unmeasured (the first rows to load,
+   *  the pinned prompt). Each is measured again when the gap fills up to it. */
+  const holdAboveGap = useCallback(() => {
+    const list = ordered.current
+    let gap = list.length - 1
+    for (; gap >= 0; gap--) {
+      const entry = entries.current.get(list[gap]!)
+      if (entry?.deferred && !entry.mounted) break
     }
-  }, [])
+    for (let at = 0; at < gap; at++) {
+      const entry = entries.current.get(list[at]!)
+      if (!entry || (entry.deferred && !entry.mounted)) continue
+      entry.deferred = true
+      entry.height = 0
+      entry.text = ''
+      entry.revealing = false
+      // Unknown until it draws again, like any unmeasured row's prompt.
+      entry.operator = false
+      promptsChanged.current = true
+      changed(entry.key)
+      entry.mounted = false
+      mounted.current.delete(entry.key)
+      entry.publish(false)
+    }
+  }, [changed])
   // Before the first paint: grow the open's rich tail until it fills the
   // viewport with room to spare. Each round is one small commit whose rows
   // report back through `settled`.
@@ -554,7 +642,7 @@ export function useTranscriptWindow(
     const scroll = scrollRef.current
     // A hidden scroller has no viewport to fill: measure every row as before.
     if (!scroll || scroll.clientHeight <= 0) {
-      mountRows(pending)
+      fillFromBottom()
       return
     }
     let height = 0
@@ -568,9 +656,9 @@ export function useTranscriptWindow(
     // Rounds double, so a tail of folded (zero-height) rows still fills in a
     // few commits.
     if (height < scroll.clientHeight * OPEN_FILL)
-      mountRows(pending.slice(-(OPEN_BATCH << Math.min(fillRound.current++, 4))))
+      fillFromBottom(OPEN_BATCH << Math.min(fillRound.current++, 4))
     else filling.current = false
-  }, [scrollRef, pendingRows, mountRows])
+  }, [scrollRef, pendingRows, fillFromBottom])
   const settled = useCallback(() => {
     promptsChanged.current = true
     if (fillQueued.current || !filling.current) return
@@ -594,13 +682,16 @@ export function useTranscriptWindow(
     const last = boundary(list, entries.current, viewport.bottom + margin, false)
     const near = new Set(list.slice(first, last))
     // A jump to the head can pass the zero-height gap completely. A page
-    // requested there fills one batch even when the gap is off screen.
+    // requested there fills one batch even when the gap is off screen. The
+    // gap is the head, so the reader near any of it is near its bottom.
     const reachable = beforePage ? pending : pending.filter((key) => near.has(key))
     if (!reachable.length) return
     const batch = backfillBatch.current
-    const chosen = reachable.slice(-batch)
+    let chosen: readonly string[] = []
     const started = performance.now()
-    flushSync(() => mountRows(chosen))
+    flushSync(() => {
+      chosen = fillFromBottom(batch)
+    })
     // Like a prepend, a batch can add several viewports above the reader.
     // Restore the anchor before choosing shells or the reader's text can
     // unmount in the gap before ResizeObserver delivers the new heights.
@@ -625,7 +716,9 @@ export function useTranscriptWindow(
   const remeasure = useCallback(
     (key: string) => {
       const entry = entries.current.get(key)
-      if (!entry) return
+      // An unmeasured row has nothing to measure again. Mounting it would give
+      // it a height above the rest of the gap.
+      if (!entry || (entry.deferred && !entry.mounted)) return
       entry.height = 0
       changed(key)
       entry.mounted = true
@@ -643,6 +736,8 @@ export function useTranscriptWindow(
     }
     ordered.current = keys
     promptsChanged.current = true
+    // Before anything is measured or switched: the gap is the head.
+    holdAboveGap()
     // A presentation change (compact, expanded runs, collapsed context, the
     // shelf) makes every measured shell stale. It does not mount them: the
     // buffer is measured below, and each shell when it next enters it.
@@ -666,7 +761,17 @@ export function useTranscriptWindow(
       fillRound.current = 0
       fillOpen()
     }
-  }, [keys, refresh, layoutKey, scrollRef, remeasureMounted, holdColumn, openTail, fillOpen])
+  }, [
+    keys,
+    refresh,
+    layoutKey,
+    scrollRef,
+    remeasureMounted,
+    holdColumn,
+    openTail,
+    fillOpen,
+    holdAboveGap,
+  ])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return
@@ -712,7 +817,8 @@ export function useTranscriptWindow(
       flushSync(() => {
         for (const key of list.slice(first, last)) {
           const neighbor = entries.current.get(key)
-          if (!neighbor || neighbor.mounted) continue
+          // Unmeasured rows fill from the bottom of the gap as the reader nears.
+          if (!neighbor || neighbor.mounted || neighbor.deferred) continue
           neighbor.mounted = true
           mounted.current.add(key)
           neighbor.publish(true)
@@ -892,6 +998,7 @@ export function useTranscriptWindow(
     () => ({
       register,
       opensMounted,
+      entersAboveGap,
       settled,
       requestBackfill,
       prepare,
@@ -905,6 +1012,7 @@ export function useTranscriptWindow(
     [
       register,
       opensMounted,
+      entersAboveGap,
       settled,
       requestBackfill,
       prepare,
@@ -918,6 +1026,16 @@ export function useTranscriptWindow(
   )
 }
 
+/** A detached row's content: above its top edge, out of sight (POD-9198). */
+const DETACHED_CONTENT = {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  bottom: '100%',
+  visibility: 'hidden',
+  pointerEvents: 'none',
+} as const
+
 /** A stable shell also lets the existing minimap and scroll controller address
  * off-window rows. Rich content is mounted only while needed by the reader. */
 export function TranscriptWindowRow({
@@ -926,6 +1044,7 @@ export function TranscriptWindowRow({
   index,
   geometryKey,
   folded = false,
+  detached = false,
   children,
 }: {
   window: TranscriptWindow
@@ -934,6 +1053,10 @@ export function TranscriptWindowRow({
   geometryKey?: string
   /** A closed fold hides the row: it has no height by design. */
   folded?: boolean
+  /** Kept only for the pinned shelf, not the next row's neighbour (POD-9198):
+   *  no height and nothing on screen. Its content ends at its top edge, where
+   *  the shelf takes the prompt over as the reader passes it. */
+  detached?: boolean
   children: ReactNode | ((remounted: boolean) => ReactNode)
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -944,7 +1067,9 @@ export function TranscriptWindowRow({
   if (initial.current === null) {
     const prepared = windowing.prepared(rowKey, geometryKey)
     // A zero-height row (a folded member) renders nothing: mount it as is.
-    initial.current = prepared && prepared.height > 0 ? prepared : undefined
+    // Above the gap the row enters unmeasured too: the gap is the head.
+    initial.current =
+      prepared && prepared.height > 0 && !windowing.entersAboveGap(rowKey) ? prepared : undefined
   }
   const shell = initial.current
   const [mounted, setMounted] = useState(
@@ -956,9 +1081,12 @@ export function TranscriptWindowRow({
   const remounted = useRef(false)
   const previousGeometryKey = useRef(geometryKey)
   if (mounted && !wasMounted.current) remounted.current = true
+  // A shell whose height the window takes back draws again unchanged mounted.
+  const [, redraw] = useReducer((count: number) => count + 1, 0)
   const publish = useCallback((show: boolean, found?: boolean) => {
     setMounted(show)
     if (found !== undefined) setFinding(found)
+    redraw()
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: the effect below keeps the index current; a new index must not re-register the row
   useLayoutEffect(() => {
@@ -1105,18 +1233,31 @@ export function TranscriptWindowRow({
       // hides it: what lies between two rows on screen (the scroll check).
       data-transcript-index={index}
       data-transcript-folded={folded ? '' : undefined}
+      data-transcript-detached={detached ? '' : undefined}
       data-transcript-placeholder={!mounted ? '' : undefined}
       // An operator prompt row, also while it is a shell: the seam after it in
-      // styles.css must not depend on the prompt's markup being mounted.
-      data-transcript-operator={(entry.current?.operator ?? shell?.operator) ? '' : undefined}
+      // styles.css must not depend on the prompt's markup being mounted. A
+      // detached prompt is not above the next row: no seam.
+      data-transcript-operator={
+        !detached && (entry.current?.operator ?? shell?.operator) ? '' : undefined
+      }
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}
       style={{
         ...TRANSCRIPT_ROW_STYLE,
-        height: mounted ? undefined : (entry.current?.height ?? shell?.height ?? 0),
+        height: detached ? 0 : mounted ? undefined : (entry.current?.height ?? shell?.height ?? 0),
       }}
     >
-      {mounted && (typeof children === 'function' ? children(remounted.current) : children)}
+      {mounted &&
+        (detached ? (
+          <div style={DETACHED_CONTENT}>
+            {typeof children === 'function' ? children(remounted.current) : children}
+          </div>
+        ) : typeof children === 'function' ? (
+          children(remounted.current)
+        ) : (
+          children
+        ))}
       {(!mounted || finding) && (
         <div
           key="find-proxy"
@@ -1135,7 +1276,7 @@ export function TranscriptWindowRow({
           {entry.current?.text ?? shell?.text}
         </div>
       )}
-      {!mounted && (entry.current ? !entry.current.deferred : shell !== undefined) && (
+      {!mounted && !detached && (entry.current ? !entry.current.deferred : shell !== undefined) && (
         <button
           data-pressable
           type="button"
