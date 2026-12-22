@@ -188,6 +188,34 @@ describe('chat history', () => {
     ])
   })
 
+  it('takes the newest file first: the join stays, a resumed upload goes on below (POD-9195)', async () => {
+    const store = await open()
+    const s = await session(store, 's', at(0))
+    await append(store, s, ['a'])
+    const join = async () =>
+      (await store.chatHistory.candidates(MACHINE, undefined, 50))[0]?.lowestRow
+    expect(await insert(store, s, 1, pack(-9, 0))).toEqual({ kind: 'free' })
+    expect(await insert(store, s, 1, pack(-19, -10))).toEqual({ kind: 'free' })
+    // Stopped here. The next pass is told the same join, and sends the same files again.
+    expect(await join()).toMatchObject({ seq: 1, key: 'a' })
+    expect(await insert(store, s, 1, pack(-9, 0))).toEqual({ kind: 'done' })
+    expect(await insert(store, s, 1, pack(-19, -10))).toEqual({ kind: 'done' })
+    // A file cut otherwise would double items: refused on either side of what is there.
+    expect(await insert(store, s, 1, pack(-25, -15))).toEqual({
+      kind: 'refused',
+      reason: 'overlap',
+    })
+    expect(await insert(store, s, 1, pack(-29, -20))).toEqual({ kind: 'free' })
+    // An older daemon's oldest file is there already: the files between it and the join fit.
+    expect(await insert(store, s, 1, pack(-59, -50))).toEqual({ kind: 'free' })
+    expect(await insert(store, s, 1, pack(-39, -30))).toEqual({ kind: 'free' })
+    expect(await insert(store, s, 1, pack(-55, -40))).toEqual({
+      kind: 'refused',
+      reason: 'overlap',
+    })
+    expect(await insert(store, s, 1, pack(-49, -40))).toEqual({ kind: 'free' })
+  })
+
   it('a done range stays done after the history is handled (a restarted daemon)', async () => {
     const store = await open()
     const s = await session(store, 's', at(0))

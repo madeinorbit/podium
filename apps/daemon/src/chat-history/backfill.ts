@@ -4,11 +4,16 @@
  * After its link is established, the daemon asks the server for its sessions whose history from
  * before the item store is not handled, 50 at a time, newest first. For each it reads the native
  * source, cuts what lies before the session's lowest stored item into pack files
- * (`history-packs.ts`) and uploads them, oldest first, to the api role's
+ * (`history-packs.ts`) and uploads them, newest first, to the api role's
  * `PUT /machine-upload/history/...`, then reports what became of it (`done`, `none`,
  * `cannot-join`). The machine role writes the report to the session row. A join found neither
  * by key nor by content (`history-packs.ts`) is logged with its reason, and each pass logs how
  * many sessions ended each way.
+ *
+ * NEWEST FIRST (POD-9195): what is there always reaches from the join down without a hole, so a
+ * reader who pages back while the upload runs, or after it stopped, meets an end and never a
+ * jump. A daemon from before that sent the oldest files first; the server answers those as done
+ * and the files between them and the join close the hole.
  *
  * IT KEEPS NO LIST OF ITS OWN. After a restart or a reconnect, and every
  * {@link HISTORY_LOOK_MS} while linked (POD-9195), it asks for the list again; a session still
@@ -278,7 +283,7 @@ export class ChatHistoryBackfill {
       if (plan.skipped > 0)
         log.info('history backfill left out items', { sessionId, items: plan.skipped })
       const below = session.join === undefined ? 'none' : String(session.join.seq)
-      for (const pack of plan.packs) await this.upload(sessionId, below, pack, signal)
+      for (const pack of plan.packs.toReversed()) await this.upload(sessionId, below, pack, signal)
       await this.report(sessionId, 'done', signal)
       counts.left -= 1
       counts.done += 1

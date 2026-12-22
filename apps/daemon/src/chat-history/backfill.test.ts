@@ -156,7 +156,7 @@ describe('history backfill', () => {
     expect(backfill.lastPass?.cannotJoin).toEqual({ 'not-found': 0, ambiguous: 1, 'no-time': 0 })
   })
 
-  test('uploads each session oldest file first and reports done, none and cannot-join', async () => {
+  test('uploads what lies before the join and reports done, none and cannot-join', async () => {
     const sources = {
       a: Array.from({ length: 50 }, (_, n) => item(n)),
       b: [item(0)],
@@ -189,26 +189,59 @@ describe('history backfill', () => {
     expect(await readdir(join(dir, 'spool'))).toEqual([])
   })
 
-  test('a restart mid-way finishes with no range doubled or missing', async () => {
-    // 3,000 items need several files; the first pass loses its link after two uploads.
-    const sources = {
-      a: Array.from({ length: 3000 }, (_, n) => item(n, { text: 'y'.repeat(4000) })),
-    }
-    const server = new FakeServer([{ sessionId: sid('a'), agentKind: 'claude-code', cwd: '/w' }])
+  /** 3,000 items before a stored one, enough for several files. */
+  const long = {
+    a: [...Array.from({ length: 3000 }, (_, n) => item(n, { text: 'y'.repeat(4000) })), item(3000)],
+  }
+  const longServer = () =>
+    new FakeServer([
+      {
+        sessionId: sid('a'),
+        agentKind: 'claude-code',
+        cwd: '/w',
+        join: { key: 'item-3000', seq: 1 },
+      },
+    ])
+  const storedSeqs = (server: FakeServer) =>
+    (server.rows.get('a') ?? []).map((r) => r.seq).sort((x, y) => x - y)
+  const wholeHistory = Array.from({ length: 3000 }, (_, n) => -2999 + n)
+
+  test('the newest file goes first: a stopped upload leaves no gap below the join, and the next pass goes on (POD-9195)', async () => {
+    const server = longServer()
     server.failAfter = 2
-    await new ChatHistoryBackfill(deps(server, sources, join(dir, 'spool'))).linkUp()
+    await new ChatHistoryBackfill(deps(server, long, join(dir, 'spool'))).linkUp()
     expect(server.states.size).toBe(0)
-    expect(server.ranges.get('a')?.size).toBe(2)
+    // What is there reaches from just below the join (seq 1) down without a hole.
+    const first = storedSeqs(server)
+    expect(server.uploads.map((u) => u.last)).toEqual([0, (server.uploads[0]?.first ?? 0) - 1])
+    expect(first).toEqual(Array.from({ length: first.length }, (_, n) => n + 1 - first.length))
     // A new daemon (nothing kept but the server's rows) asks again.
     server.failAfter = Number.POSITIVE_INFINITY
-    await new ChatHistoryBackfill(deps(server, sources, join(dir, 'spool'))).linkUp()
+    await new ChatHistoryBackfill(deps(server, long, join(dir, 'spool'))).linkUp()
     expect(server.states.get('a')).toBe('done')
-    const seqs = (server.rows.get('a') ?? []).map((r) => r.seq).sort((x, y) => x - y)
-    expect(seqs).toEqual(Array.from({ length: 3000 }, (_, n) => -2999 + n))
+    // Every item once, under the seq and key its place gives it.
+    expect(storedSeqs(server)).toEqual(wholeHistory)
+    for (const row of server.rows.get('a') ?? []) expect(row.key).toBe(`item-${row.seq + 2999}`)
     // The two files the first pass sent were answered as done, not stored again.
     const ranges = server.uploads.map((u) => `${u.first}:${u.last}`)
     expect(new Set(ranges).size).toBe(server.ranges.get('a')?.size)
     expect(ranges.length - new Set(ranges).size).toBe(2)
+  })
+
+  test('the oldest files an older daemon already sent are done; the rest fills the gap above them (POD-9195)', async () => {
+    const whole = longServer()
+    await new ChatHistoryBackfill(deps(whole, long, join(dir, 'spool'))).linkUp()
+    const files = [...(whole.ranges.get('a')?.values() ?? [])].sort((x, y) => x.first - y.first)
+    expect(files.length).toBeGreaterThan(3)
+    const sent = files.slice(0, 2)
+    const upTo = sent[1]?.last ?? 0
+    const server = longServer()
+    server.ranges.set('a', new Map(sent.map((f) => [`${f.first}:${f.last}`, f])))
+    server.rows.set('a', whole.rows.get('a')?.filter((row) => row.seq <= upTo) ?? [])
+    await new ChatHistoryBackfill(deps(server, long, join(dir, 'spool'))).linkUp()
+    expect(server.states.get('a')).toBe('done')
+    expect(storedSeqs(server)).toEqual(wholeHistory)
+    expect(server.ranges.get('a')?.size).toBe(files.length)
   })
 
   test('a file goes only while the runtime-event outbox is empty', async () => {
