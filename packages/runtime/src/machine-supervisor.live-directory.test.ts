@@ -571,6 +571,43 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
     }
   })
 
+  it.each([
+    'daemon',
+    'supervisor',
+  ] as const)('follows a move to an own machine over plain http (mode %s)', async (mode) => {
+    const to = 'http://192.0.2.10:18787'
+    const own: LiveResolution = {
+      ok: false,
+      refusal: 'unavailable',
+      status: 410,
+      error: 'server-moved',
+      body: {
+        error: 'server-moved',
+        movedTo: to,
+        statement: signMoveStatement(key, {
+          kind: 'machine',
+          movedTo: to,
+          at: '2026-12-22T09:00:00.000Z',
+        }),
+      },
+    }
+    const there = (n: number): LiveResolution => ({ ok: true, target: target('local', n, to) })
+    const { connection, asks } = machine([own, there(1), there(2)], key.publicKey, mode)
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asks[1]).toMatchObject({ serverUrl: 'ws://192.0.2.10:18787', use: 'machine' })
+      expect(asks[1]?.workspace).toBeUndefined()
+      accept(Socket.all[0])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(loadConfig()).toMatchObject({ mode, serverUrl: 'ws://192.0.2.10:18787' })
+      accept(Socket.all[1])
+      expect(connection.linkState()).toEqual({ accepted: true })
+    } finally {
+      connection.close()
+    }
+  })
+
   it('does not write over an address set by hand while the new server was asked', async () => {
     const { connection } = machine([
       moved(),

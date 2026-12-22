@@ -3,8 +3,16 @@
  * browser as a page, to any other caller as a refusal; it serves no workspace call.
  */
 import { createServer } from 'node:net'
+import { MACHINE_PROOF_HEADER } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { type MovedNoticeServer, movedNoticeResponse, serveMovedNotice } from './moved-notice'
+import {
+  type MovedNoticeServer,
+  movedNoticeResponse,
+  pauseMovedNotice,
+  resumeMovedNotice,
+  serveMovedNotice,
+  startMovedNotice,
+} from './moved-notice'
 import { mintUpdateSigningKey, signMoveStatement } from './update-signing-key'
 
 const MOVED_TO = 'https://api.example.test'
@@ -109,6 +117,71 @@ describe('moved notice', () => {
       })()
       expect(answer.status).toBe(410)
       expect(await answer.json()).toMatchObject({ error: 'workspace-moved', ...notice })
+    })
+  })
+
+  /**
+   * AFTER A MOVE TO AN OWN MACHINE (POD-9199) the old address answers a machine's question and
+   * nothing else: client apps keep finding the server through Podium Connect, which they ask when
+   * the old address does not answer.
+   */
+  describe('after a move to an own machine', () => {
+    const port = () =>
+      new Promise<number>((resolve) => {
+        const probe = createServer().listen(0, '127.0.0.1', () => {
+          const address = probe.address()
+          probe.close(() => resolve(typeof address === 'object' && address ? address.port : 0))
+        })
+      })
+    const statement = signMoveStatement(mintUpdateSigningKey(), {
+      kind: 'machine',
+      movedTo: 'http://192.0.2.10:18787',
+      at: '2026-12-22T09:00:00.000Z',
+    })
+    const machine = { [MACHINE_PROOF_HEADER]: 'token m1 t1' }
+    const listens = (at: number) =>
+      new Promise<boolean>((resolve) => {
+        const server = createServer()
+        server.once('error', () => resolve(false))
+        server.listen(at, '127.0.0.1', () => server.close(() => resolve(true)))
+      })
+    afterEach(async () => await pauseMovedNotice())
+
+    it('answers a machine that asks where the server is, and nobody else', async () => {
+      const at = await port()
+      await startMovedNotice({ serverMovedTo: { bindHost: '127.0.0.1', port: at, statement } })
+      const answer = await fetch(`http://127.0.0.1:${at}/live/where?use=daemon`, {
+        headers: machine,
+      })
+      expect(answer.status).toBe(410)
+      expect(await answer.json()).toEqual({
+        error: 'server-moved',
+        message: 'This Podium server moved to http://192.0.2.10:18787',
+        movedTo: 'http://192.0.2.10:18787',
+        statement,
+      })
+      for (const [path, headers] of [
+        ['/live/where?use=client', {}],
+        ['/health', machine],
+        ['/version', {}],
+        ['/', { accept: 'text/html' }],
+      ] as const)
+        await expect(fetch(`http://127.0.0.1:${at}${path}`, { headers })).rejects.toThrow()
+    })
+
+    it('gives the port up while a server may move back here, and takes it again after', async () => {
+      const at = await port()
+      await startMovedNotice({ serverMovedTo: { bindHost: '127.0.0.1', port: at, statement } })
+      expect(await listens(at)).toBe(false)
+      await pauseMovedNotice()
+      expect(await listens(at)).toBe(true)
+      await resumeMovedNotice()
+      expect(await listens(at)).toBe(false)
+    })
+
+    it('serves nothing on a box that never moved a server', async () => {
+      expect(await startMovedNotice({})).toBeUndefined()
+      await resumeMovedNotice()
     })
   })
 })

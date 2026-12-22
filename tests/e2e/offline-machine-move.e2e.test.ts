@@ -34,7 +34,7 @@ import {
   loadSupervisorState,
   saveSupervisorState,
 } from '@podium/runtime/machine-supervisor'
-import { type MovedNoticeServer, serveMovedNotice } from '@podium/runtime/moved-notice'
+import { pauseMovedNotice, startMovedNotice } from '@podium/runtime/moved-notice'
 import { applySourceDemotion } from '@podium/runtime/transfer-lifecycle'
 import {
   installSecretsAt,
@@ -96,7 +96,10 @@ function on<T>(dir: string, work: () => T): T {
   }
 }
 
-it('links to the new server with its session, and the turn that ended while no server answered arrives there', async () => {
+it.each([
+  'hosted',
+  'machine',
+] as const)('after a move of kind %s links to the new server with its session, and the turn that ended while no server answered arrives there', async (kind) => {
   const root = mkdtempSync(join(harness.base, 'm-'))
   const keyFile = join(root, 'vault.key')
   const dirs = { old: join(root, 'old'), next: join(root, 'next'), machine: join(root, 'machine') }
@@ -113,7 +116,6 @@ it('links to the new server with its session, and the turn that ended while no s
   )
   const processes: DaemonProcessHandle[] = []
   let supervisor: ReturnType<typeof createMachineSupervisorConnection> | undefined
-  let notice: MovedNoticeServer | undefined
   const agentPids = new Set<number>()
   const machineToken = randomUUID()
 
@@ -313,32 +315,23 @@ it('links to the new server with its session, and the turn that ended while no s
       allowCreate: false,
       secrets: installSecretsAt(keyFile),
     })
-    notice = on(dirs.old, () => {
+    const retired = on(dirs.old, () => {
+      const at = new Date().toISOString()
       applySourceDemotion({
         transferId: randomUUID(),
         serverUrl: movedTo,
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        appUrl: movedTo,
-        statement: signMoveStatement(signingKey, {
-          kind: 'hosted',
-          movedTo,
-          workspaceId: SELF_HOSTED_WORKSPACE_ID,
-          at: new Date().toISOString(),
-        }),
+        ...(kind === 'hosted' ? { workspaceId: SELF_HOSTED_WORKSPACE_ID, appUrl: movedTo } : {}),
+        statement: signMoveStatement(
+          signingKey,
+          kind === 'hosted'
+            ? { kind, movedTo, workspaceId: SELF_HOSTED_WORKSPACE_ID, at }
+            : { kind, movedTo, at },
+        ),
       })
-      // As the old computer's parent serves it: from the config alone.
-      const config = loadConfig()
-      if (!config.movedTo) throw new Error('the old server retired without a notice')
-      return serveMovedNotice({
-        movedTo: config.movedTo.url,
-        appUrl: config.movedTo.appUrl,
-        ...(config.workspaceId ? { workspaceId: config.workspaceId } : {}),
-        ...(config.movedTo.statement ? { statement: config.movedTo.statement } : {}),
-        hostname: '127.0.0.1',
-        port: config.movedTo.port,
-      })
+      return loadConfig()
     })
-    expect(await notice.ready).toBe(true)
+    // As the old computer's daemon process serves it: from the config alone.
+    expect(await startMovedNotice(retired)).toBe(true)
 
     // The machine comes back, unchanged.
     forgetConfig()
@@ -360,8 +353,8 @@ it('links to the new server with its session, and the turn that ended while no s
     expect(loadConfig()).toMatchObject({
       mode: 'daemon',
       serverUrl: `ws://127.0.0.1:${nextPort}`,
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
     })
+    expect(loadConfig().workspaceId).toBe(kind === 'hosted' ? SELF_HOSTED_WORKSPACE_ID : undefined)
 
     // Its session is the same process, and what the daemon kept is in the workspace.
     await waitFor(
@@ -391,7 +384,7 @@ it('links to the new server with its session, and the turn that ended while no s
     expect(new Set(agent(sessionId).map((entry) => entry.pid))).toEqual(agentPids)
   } finally {
     supervisor?.close()
-    notice?.stop()
+    await pauseMovedNotice()
     for (const child of processes) if (child.alive()) await child.crash().catch(() => undefined)
     for (const pid of agentPids) {
       try {

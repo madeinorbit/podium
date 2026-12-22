@@ -201,6 +201,36 @@ describe('server transfer lifecycle', () => {
     })
   })
 
+  it('a move to an own machine keeps its statement for the old address, until the server comes back (POD-9199)', () => {
+    saveConfig({ mode: 'server', port: 19876, bindHost: '0.0.0.0' })
+    const statement = signMoveStatement(mintUpdateSigningKey(), {
+      kind: 'machine',
+      movedTo: 'http://192.0.2.10:18787',
+      at: '2026-12-22T09:00:00.000Z',
+    })
+    const move = {
+      transferId: TRANSFER_ONE,
+      serverUrl: 'http://192.0.2.10:18787',
+      statement,
+    }
+    applySourceDemotion(move)
+    expect(applySourceDemotion(move).changed).toBe(false)
+    const demoted = loadConfig()
+    expect(demoted.serverMovedTo).toEqual({ bindHost: '0.0.0.0', port: 19876, statement })
+    // Not a hosted move: no hosted notice, and the desktop app has nothing to confirm.
+    expect(demoted.movedTo).toBeUndefined()
+    expect(demoted.desktopMoveSource).toBeUndefined()
+
+    applyTargetServerPromotion({
+      transferId: TRANSFER_TWO,
+      publicUrl: 'https://back.example',
+      bindHost: '0.0.0.0',
+      port: 19876,
+    })
+    expect(loadConfig()).toMatchObject({ mode: 'server' })
+    expect(loadConfig().serverMovedTo).toBeUndefined()
+  })
+
   it('durably demotes the source, preserves rollback state, and is idempotent', () => {
     saveConfig({
       mode: 'all-in-one',

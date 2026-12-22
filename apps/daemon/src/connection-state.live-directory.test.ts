@@ -124,6 +124,7 @@ function link(
     random?: () => number
     reportDir?: string
     updatePubkey?: string
+    locatorFetch?: typeof fetch
   } = {},
 ) {
   const harness = timerHarness()
@@ -159,6 +160,7 @@ function link(
     onConnected,
     onTerminal: vi.fn(),
     random: options.random ?? (() => 0.25),
+    ...(options.locatorFetch === undefined ? {} : { locatorFetch: options.locatorFetch }),
     openSocket: (url) => {
       const socket = new FakeSocket(url)
       sockets.push(socket)
@@ -793,6 +795,174 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
       log.remove()
       await l.state.close()
     }
+  })
+
+  /** The answer of an old address after a move to an own machine: another kind, no workspace. */
+  const ownMoved = (to: string, body: Record<string, unknown> = {}): LiveResolution => ({
+    ok: false,
+    refusal: 'unavailable',
+    status: 410,
+    error: 'server-moved',
+    body: {
+      error: 'server-moved',
+      movedTo: to,
+      statement: signMoveStatement(key, { kind: 'machine', movedTo: to, at: facts.at }),
+      ...body,
+    },
+  })
+  const at = (n: number, base: string): LiveResolution => ({
+    ok: true,
+    target: target('local', n, base),
+  })
+
+  it('follows a move to an own machine too, over plain http, and names no workspace', async () => {
+    const l = link(
+      [ownMoved('http://new:7777'), at(1, 'http://new:7777'), at(2, 'http://new:7777')],
+      { updatePubkey: key.publicKey },
+    )
+    try {
+      l.state.send(turn)
+      void l.state.start()
+      await settle()
+      l.sockets[0]?.emit('open')
+      await settle()
+      l.sockets[0]?.message(ok)
+      await settle()
+      expect(loadConfig()).toMatchObject({ mode: 'daemon', serverUrl: 'ws://new:7777' })
+      expect(loadConfig().workspaceId).toBeUndefined()
+      expect(loadConfig().desktopMoveSource).toBeUndefined()
+      l.sockets[1]?.emit('open')
+      await settle()
+      l.sockets[1]?.message(ok)
+      expect(l.state.state).toBe('connected')
+      expect(l.sent).toEqual([turn])
+    } finally {
+      await l.state.close()
+    }
+  })
+
+  it('follows a server that moved twice, through both old addresses', async () => {
+    const l = link([ownMoved('http://second:7777'), moved(), hosted(1), hosted(2)], {
+      updatePubkey: key.publicKey,
+    })
+    try {
+      void l.state.start()
+      await settle()
+      expect(l.asks.map((ask) => ask.serverUrl)).toEqual([
+        'ws://server',
+        'ws://second:7777',
+        'wss://cloud.example',
+      ])
+      l.sockets[0]?.emit('open')
+      await settle()
+      l.sockets[0]?.message(ok)
+      await settle()
+      expect(loadConfig()).toMatchObject({
+        serverUrl: 'wss://cloud.example',
+        workspaceId: 'ws_hosted',
+      })
+    } finally {
+      await l.state.close()
+    }
+  })
+
+  it.each([
+    ['a hosted statement in an own-machine answer', ownMoved(CLOUD, { statement }), /differ/],
+    [
+      'an own-machine statement in a hosted answer',
+      moved({
+        statement: signMoveStatement(key, { kind: 'machine', movedTo: CLOUD, at: facts.at }),
+      }),
+      /differ/,
+    ],
+    ['an old address that names itself', ownMoved('http://server'), /leads back/],
+  ])('refuses %s', async (_name, answer, reason) => {
+    const log = warnings()
+    const l = link([answer], { updatePubkey: key.publicKey })
+    try {
+      void l.state.start()
+      await settle()
+      expect(l.sockets).toHaveLength(0)
+      expect(loadConfig()).toMatchObject({ serverUrl: 'ws://server' })
+      expect(log.refusals()[0]).toMatch(reason)
+    } finally {
+      log.remove()
+      await l.state.close()
+    }
+  })
+
+  /** Podium Connect stays the other way to the new server: either may win, neither undoes it. */
+  describe('beside Podium Connect', () => {
+    const identity = {
+      installationId: `pdm_${'a'.repeat(43)}`,
+      installationPublicKey: `ed25519:${'b'.repeat(43)}`,
+    }
+    /** Connect names `url`, whose `/version` states this installation. */
+    const connect = (url: string, held?: Promise<void>) =>
+      (async (input: RequestInfo | URL) => {
+        const asked = String(input)
+        if (asked.includes('/v1/installations/')) {
+          await held
+          return Response.json({
+            generation: 1,
+            issuedAt: facts.at,
+            expiresAt: null,
+            endpoints: [{ url, priority: 1 }],
+          })
+        }
+        return asked === `${url}/version`
+          ? Response.json(identity)
+          : new Response('', { status: 404 })
+      }) as typeof fetch
+    beforeEach(() => saveConfig({ mode: 'daemon', serverUrl: 'ws://server', ...identity }))
+
+    it('Connect finds the server when the notice cannot be followed', async () => {
+      const found: LiveResolution = { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' }
+      const l = link([ownMoved('http://new:7777', { statement: undefined }), found, found, found], {
+        updatePubkey: key.publicKey,
+        locatorFetch: connect('https://found.example'),
+      })
+      try {
+        void l.state.start()
+        await vi.waitFor(() => expect(loadConfig().serverUrl).toBe('wss://found.example'))
+        await vi.waitFor(() => expect(l.asks.at(-1)?.serverUrl).toBe('wss://found.example'))
+      } finally {
+        await l.state.close()
+      }
+    })
+
+    it('a late answer of Connect does not undo the move the machine followed', async () => {
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const l = link(
+        [
+          { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
+          ownMoved('http://new:7777'),
+          at(1, 'http://new:7777'),
+          at(2, 'http://new:7777'),
+        ],
+        { updatePubkey: key.publicKey, locatorFetch: connect('https://stale.example', held) },
+      )
+      try {
+        void l.state.start()
+        await settle()
+        l.runRedial()
+        await settle()
+        l.sockets[0]?.emit('open')
+        await settle()
+        l.sockets[0]?.message(ok)
+        await settle()
+        expect(loadConfig().serverUrl).toBe('ws://new:7777')
+        release()
+        for (let i = 0; i < 20; i++) await settle()
+        expect(loadConfig().serverUrl).toBe('ws://new:7777')
+        expect(l.state.serverUrl).toBe('ws://new:7777')
+      } finally {
+        await l.state.close()
+      }
+    })
   })
 
   it('takes the address its supervisor wrote, without a statement of its own', async () => {

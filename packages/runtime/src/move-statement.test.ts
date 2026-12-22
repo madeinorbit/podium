@@ -50,11 +50,23 @@ describe('move statement', () => {
     )
   })
 
-  it('names its kind of move, and no other kind is read', () => {
-    const { kind, ...rest } = signMoveStatement(key, facts)
-    expect(kind).toBe('hosted')
-    expect(MoveStatement.safeParse(rest).success).toBe(false)
-    expect(MoveStatement.safeParse({ ...rest, kind: 'machine' }).success).toBe(false)
+  it('one kind of move is never good for the other', () => {
+    const own = signMoveStatement(key, {
+      kind: 'machine',
+      movedTo: 'http://192.0.2.10:18787',
+      at: facts.at,
+    })
+    expect(verifyMoveStatement(key.publicKey, own)).toBe(true)
+    // A hosted statement stripped to the other kind's fields, and an own one dressed as hosted.
+    const hosted = signMoveStatement(key, facts)
+    const { workspaceId: _, ...bare } = hosted
+    expect(verifyMoveStatement(key.publicKey, { ...bare, kind: 'machine' })).toBe(false)
+    expect(
+      verifyMoveStatement(key.publicKey, { ...own, kind: 'hosted', workspaceId: 'ws_1' }),
+    ).toBe(false)
+    const { kind: _kind, ...unnamed } = hosted
+    expect(MoveStatement.safeParse(unnamed).success).toBe(false)
+    expect(MoveStatement.safeParse({ ...hosted, kind: 'other' }).success).toBe(false)
   })
 
   it('has no room for a line break that would shift one field into the next', () => {

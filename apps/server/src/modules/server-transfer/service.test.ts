@@ -7,6 +7,12 @@ import { blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asIssueId, asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
+import { verifyMoveStatement } from '@podium/runtime/move-statement'
+import {
+  mintUpdateSigningKey,
+  signMoveStatement,
+  signUpdateKeyRotation,
+} from '@podium/runtime/update-signing-key'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
@@ -519,6 +525,30 @@ describe('ServerTransferService final-fence flow', () => {
     })
     expect(fake.rpc.serverTransferAcknowledge).toHaveBeenCalledOnce()
     expect(demoteSource).toHaveBeenCalledOnce()
+  })
+
+  it('signs where the server went before the commit, for the machines that are offline (POD-9199)', async () => {
+    const key = mintUpdateSigningKey()
+    const demoteSource = vi.fn()
+    const fake = fakeRpc()
+    let journaled: unknown
+    const service = makeService(fake.rpc, {
+      demoteSource,
+      updateKey: {
+        publicKey: key.publicKey,
+        signTo: (to) => signUpdateKeyRotation(key, to),
+        signMove: (facts) => signMoveStatement(key, facts),
+      },
+    })
+    await service.transfer(input, allow, {
+      crash: (point) => {
+        if (point === 'step:promote') journaled = service.status()?.record.moveStatement
+      },
+    })
+    const statement = demoteSource.mock.calls[0]?.[0].statement
+    expect(statement).toMatchObject({ kind: 'machine', movedTo: 'https://podium.example.com' })
+    expect(verifyMoveStatement(key.publicKey, statement)).toBe(true)
+    expect(journaled).toEqual(statement)
   })
 
   it('commits durably before acknowledging target retirement', async () => {

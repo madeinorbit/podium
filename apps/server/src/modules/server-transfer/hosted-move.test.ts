@@ -1004,7 +1004,7 @@ describe('server move to Podium Cloud', () => {
       crash: (point) => {
         if (point !== 'step:promote') return
         const entry = new TransferJournal(join(root, '.server-transfer')).read()
-        signedAtPromote = entry?.record.hosted?.moveStatement
+        signedAtPromote = entry?.record.moveStatement
       },
     })
     const statement = r.demoteSource.mock.calls[0]?.[0].statement
