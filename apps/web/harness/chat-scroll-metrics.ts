@@ -172,9 +172,15 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     const a = frames[i - 1]!
     const b = frames[i]!
     let written = 0
+    // The row drift the controller's holds measured in this frame (see below).
+    let held = 0
     while (w < writes.length && writes[w]!.t <= b.t) {
       const event = writes[w]!
-      if (event.t > a.t) written += Number(event.fields.to ?? 0) - Number(event.fields.from ?? 0)
+      if (event.t > a.t) {
+        written += Number(event.fields.to ?? 0) - Number(event.fields.from ?? 0)
+        if (String(event.fields.reason ?? '').startsWith('reconcile: hold'))
+          held += Number(event.fields.delta ?? 0)
+      }
       w += 1
     }
     const ds = b.scrollTop - a.scrollTop
@@ -236,9 +242,18 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
           ? b.prevAnchorTop - a.anchorTop
           : null
         : dy
-    const shift = !(anchoringOn || b.anchoring) || anchorDy === null ? 0 : anchorDy + ds
+    // No engine anchors from scroll offset 0 (POD-9023): in a frame that starts
+    // at the top edge the browser held nothing, and a write that keeps the row
+    // still there is the controller's own hold, not the reader's scroll (POD-9198).
+    const atTopEdge = a.scrollTop <= DEADBAND_PX
+    const shift =
+      !(anchoringOn || b.anchoring) || anchorDy === null || atTopEdge ? 0 : anchorDy + ds
     if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
-      const rest = browser - shift
+      // The browser holds its anchor to whole pixels. The fraction it misses is
+      // the drift the controller's hold measures and writes back, rounded to a
+      // whole pixel too: the hold's own delta, not its rounded write, is the
+      // part the browser left (POD-9198: 1 px "jumps" with a slowed CPU).
+      const rest = browser - shift + held
       // Input the page records after this sample may already have scrolled
       // the compositor: input up to the next frame, and a finger's next
       // recorded position, however late a long frame or a coalesced
@@ -257,12 +272,34 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
           if (entry.t > next) break
         }
       }
-      const room = Math.abs(budget + ahead) + INPUT_LAG_PX
+      const expected = budget + ahead
+      const room = Math.abs(expected) + INPUT_LAG_PX
       const within =
-        Math.sign(rest) === Math.sign(budget + ahead) || Math.abs(rest) < DEADBAND_PX
+        Math.sign(rest) === Math.sign(expected) || Math.abs(rest) < DEADBAND_PX
           ? Math.abs(rest) <= room
           : Math.abs(rest) <= INPUT_LAG_PX
-      if (within) reader = rest
+      // A browser scroll against the reader's input is not the reader's: the
+      // browser held its anchor. With a slowed CPU the compositor scrolls by
+      // wheel input the page has already counted as spent, so the remainder can
+      // exceed the unspent budget; it stays within the gesture's recent wheel
+      // travel (POD-9198).
+      let recent = 0
+      for (const entry of inputs) {
+        if (entry.t > next) break
+        if (
+          entry.t > a.t - INPUT_WINDOW_MS &&
+          entry.type === 'wheel' &&
+          typeof entry.dy === 'number'
+        )
+          recent += entry.dy
+      }
+      const against =
+        Math.abs(browser) >= DEADBAND_PX &&
+        expected !== 0 &&
+        Math.sign(browser) !== Math.sign(expected) &&
+        Math.sign(rest) === Math.sign(expected) &&
+        Math.abs(rest) <= Math.abs(recent) + INPUT_LAG_PX
+      if (within || against) reader = rest
     }
     if (scriptedScroll === null && budget !== null && Number.isFinite(budget) && input) {
       budget = Math.sign(budget) === Math.sign(reader) ? budget - reader : budget

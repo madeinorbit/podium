@@ -85,3 +85,79 @@ describe('rows on screen (POD-9198)', () => {
     expect(metrics.apartMaxPx).toBe(58)
   })
 })
+
+describe('controller writes with a slowed CPU (POD-9198)', () => {
+  const write = (t: number, from: number, to: number, delta: number, reason: string) => ({
+    t,
+    event: 'write',
+    fields: { reason, from, to, delta },
+  })
+  const anchored = (frames: RecordedFrame[], extra: Partial<Timeline>): Timeline => ({
+    ...timeline(frames),
+    anchoring: true,
+    ...extra,
+  })
+
+  it('reads a hold at the top edge that keeps the row still as no movement, and a moved row as one', () => {
+    const run = (prevTop: number) =>
+      runMetrics(
+        anchored(
+          [
+            frame(0, { t: 100, scrollTop: 0, prevTop: null, phase: 'input' }),
+            frame(1, { t: 200, scrollTop: 328, prevTop, phase: 'input' }),
+          ],
+          {
+            inputs: [{ t: 150, type: 'wheel', dy: -400 }],
+            events: [write(180, 0, 328, 328, 'reconcile: hold at top edge')],
+          },
+        ),
+      ).unexplainedMaxPx
+    expect(run(200)).toBe(0)
+    expect(run(528)).toBe(328)
+  })
+
+  it('credits a hold with the drift it measured, not its write rounded to a pixel', () => {
+    // 999.44 px enter above; the browser holds 1000, the reader scrolls 47 up and
+    // the controller writes the -0.56 px drift back as -1 px.
+    const run = (delta: number) =>
+      runMetrics(
+        anchored(
+          [
+            frame(0, { t: 100, scrollTop: 1000, top: 200, prevTop: null, phase: 'input' }),
+            frame(1, { t: 200, scrollTop: 1952, prevTop: 247.4375, phase: 'input' }),
+          ],
+          {
+            inputs: [{ t: 150, type: 'wheel', dy: -47 }],
+            events: [write(180, 1953, 1952, delta, 'reconcile: hold anchor')],
+          },
+        ),
+      ).unexplainedMaxPx
+    expect(run(-0.5625)).toBe(0)
+    // A hold that measured no drift moved the row by its whole write.
+    expect(run(0)).toBe(1)
+  })
+
+  it('reads a browser hold against the input as the browser, the rest as the reader', () => {
+    // The reader spends 300 of 302 px, then 1068 px enter above in a frame the
+    // compositor scrolls 51 px more of the wheel input the page counted spent.
+    const run = (prevTop: number) =>
+      runMetrics(
+        anchored(
+          [
+            frame(0, { t: 100, scrollTop: 1500, prevTop: null, phase: 'input' }),
+            frame(1, { t: 200, scrollTop: 1200, top: 500, prevTop: 500, phase: 'input' }),
+            frame(2, { t: 300, scrollTop: 2217, top: 551, prevTop, phase: 'input' }),
+          ],
+          {
+            inputs: [
+              { t: 150, type: 'wheel', dy: -300 },
+              { t: 190, type: 'wheel', dy: -2 },
+            ],
+          },
+        ),
+      ).unexplainedMaxPx
+    expect(run(551)).toBe(0)
+    // More than the gesture scrolled is no reader's scroll.
+    expect(run(1000)).toBeGreaterThan(400)
+  })
+})
