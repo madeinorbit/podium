@@ -613,3 +613,16 @@ it('draws a detached row with no height, its content above its top edge and out 
   expect(content.style.visibility).toBe('hidden')
   expect(content.style.bottom).toBe('100%')
 })
+
+it('lands a jump into unmeasured rows with its true neighbours: the gap fills up through its row', () => {
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="jump" count={100} open={16} />))
+  expect(rich(40)).toBeNull()
+  act(() => {
+    shell(40).dispatchEvent(new Event('podium-transcript-reveal', { bubbles: true }))
+  })
+  paint()
+  expect(rich(40)).not.toBeNull()
+  for (const index of [41, 60, 83]) expect(shell(index).style.height).not.toBe('0px')
+  expect(gapIsHead()).toBe(true)
+})

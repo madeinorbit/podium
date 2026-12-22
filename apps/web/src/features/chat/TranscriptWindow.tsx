@@ -801,6 +801,14 @@ export function useTranscriptWindow(
       const entry = shell ? entries.current.get(shell.dataset.transcriptRow!) : undefined
       if (!entry) return
       flushSync(() => {
+        // A jump into the unmeasured rows (Find, a fold, the shelf) measures
+        // them from the bottom of the gap up through its row: the row lands
+        // with its true neighbours, never above rows still unmeasured.
+        if (entry.deferred && !entry.mounted) {
+          const pending = pendingRows()
+          const at = pending.indexOf(entry.key)
+          if (at >= 0) fillFromBottom(pending.length - at)
+        }
         entry.mounted = true
         entry.revealing = true
         mounted.current.add(shell!.dataset.transcriptRow!)
@@ -928,7 +936,7 @@ export function useTranscriptWindow(
       if (backfillTimer.current !== null) clearTimeout(backfillTimer.current)
       backfillTimer.current = null
     }
-  }, [refresh, schedule, scrollRef, beginFind, remeasureMounted])
+  }, [refresh, schedule, scrollRef, beginFind, remeasureMounted, pendingRows, fillFromBottom])
   const read = useCallback((): TranscriptLayout | null => {
     const scroll = scrollRef.current
     const list = ordered.current
