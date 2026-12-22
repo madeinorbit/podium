@@ -226,6 +226,11 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
     record: async (ctx) => {
       type Shelf = {
         reader: string | null
+        detachedRow?: unknown
+        firstRow?: string | null
+        ambiguous?: boolean
+        shelfText?: string
+        expectedText?: string
         expectedKey: string | null
         shelfShown: boolean
         shelfRight: boolean
@@ -238,18 +243,58 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
       let shown = 0
       let wrong = 0
       let detachedShown = 0
+      let firstStep: Shelf | null = null
+      const wrongSamples: Array<
+        Pick<Shelf, 'reader' | 'expectedKey' | 'shelfText' | 'expectedText'>
+      > = []
       let clicked: Shelf | null = null
       type Landing = Shelf & { topPx: number | null }
       let landed: Landing | null = null
       let later: number | null = null
       await ctx.phase('rest')
       await sleep(400)
+      if (lastTurnRows) {
+        // The last turn's prompt is far above the loaded tail: climb until it
+        // is loaded and drawn, then go back to the tail. The window keeps the
+        // tail's rows; the prompt is above them, out of flow.
+        const target = (await shelf())?.expectedKey
+        const present = () =>
+          ctx.call<boolean>(
+            `Boolean(__chatScroll.scroller().querySelector('[data-transcript-row="' + arg + '"]'))`,
+            target,
+          )
+        // Preparation, not measured: the check reads the shelf part below.
+        await ctx.phase('setup')
+        for (let climb = 0; climb < 80 && target && !(await present()); climb += 1) {
+          await ctx.scroll(-4000, 120)
+          await sleep(400)
+        }
+        await ctx.call('(document.activeElement)?.blur?.()')
+        const box = await ctx.feedBox()
+        await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
+        await ctx.phase('jump')
+        await ctx.mark('End')
+        await ctx.page.keyboard.press('End')
+        await sleep(2500)
+        await ctx.phase('rest')
+        await sleep(600)
+      }
       for (let step = 0; step < 30 && !clicked; step += 1) {
         await bursts(ctx, 1, -700, 120, 500)
         const now = await shelf()
-        if (!now?.shelfShown) continue
+        firstStep ??= now
+        if (!now?.shelfShown || now.ambiguous) continue
         shown += 1
-        if (!now.shelfRight) wrong += 1
+        if (!now.shelfRight) {
+          wrong += 1
+          if (wrongSamples.length < 3)
+            wrongSamples.push({
+              reader: now.reader,
+              expectedKey: now.expectedKey,
+              shelfText: now.shelfText,
+              expectedText: now.expectedText,
+            })
+        }
         if (now.detached) {
           detachedShown += 1
           clicked = now
@@ -285,6 +330,8 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
       return {
         shelfShownSteps: shown,
         shelfWrongSteps: wrong,
+        wrongSamples,
+        firstStep,
         detachedShown,
         clickedKey: clicked?.expectedKey ?? 'no detached prompt on the shelf',
         landedInFlowInView: landed ? landed.inView && !landed.detached : null,

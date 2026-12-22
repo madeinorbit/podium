@@ -1015,14 +1015,37 @@ function installChat() {
       remounts: remountLog,
       setPane,
       composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
-      /** POD-9198: the shelf against the transcript. The prompt the reader's row
-       *  belongs to, what the shelf shows, and where that prompt's row is. */
+      /** POD-9198: the shelf against the transcript. The shelf pins the last
+       *  prompt wholly above the feed's top edge: the prompt before the row at
+       *  that edge. A prompt whose bottom is at the edge, inside the shelf's
+       *  hysteresis, makes the step ambiguous. Also what the shelf shows, and
+       *  where that prompt's row is. */
       shelf() {
         const scroller = feedScroller()
-        const reader = (window as any).__chatScroll.readerRow() as { key: string } | null
-        const index = Number(/r-(\d+)/.exec(reader?.key ?? '')?.[1] ?? -1)
-        if (!scroller || index < 0) return null
-        let at = index
+        if (!scroller) return null
+        const box = scroller.getBoundingClientRect()
+        // A turn's work group is keyed by its prompt: its items follow it.
+        const itemOf = (row: HTMLElement) => {
+          const key = row.getAttribute('data-transcript-row') ?? ''
+          const item = Number(/r-(\d+)/.exec(key)?.[1] ?? -1)
+          return item >= 0 && key.endsWith(':work') ? item + 1 : item
+        }
+        let index = -1
+        let ambiguous = false
+        for (const row of scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')) {
+          if (row.hasAttribute('data-transcript-detached')) continue
+          const r = row.getBoundingClientRect()
+          if (r.height <= 0 || r.bottom <= box.top - 30) continue
+          const item = items[itemOf(row)]
+          if (item?.role === 'user' && item.promptEntry && Math.abs(r.bottom - box.top - 10) < 16)
+            ambiguous = true
+          if (r.bottom > box.top + 12) {
+            index = itemOf(row)
+            break
+          }
+        }
+        if (index < 0) return null
+        let at = index - 1
         while (at >= 0 && !(items[at]?.role === 'user' && items[at]?.promptEntry)) at -= 1
         const expected = at >= 0 ? items[at]! : undefined
         const firstLine = String(expected?.text ?? '')
@@ -1034,10 +1057,30 @@ function installChat() {
         const row = expected
           ? scroller.querySelector<HTMLElement>(`[data-transcript-row="${expected.id}"]`)
           : null
-        const box = scroller.getBoundingClientRect()
         const rect = row?.getBoundingClientRect()
+        const detachedRow = scroller.querySelector<HTMLElement>('[data-transcript-detached]')
+        const detachedPrompt = detachedRow?.querySelector<HTMLElement>(
+          '[data-operator-prompt="true"]',
+        )
         return {
-          reader: reader?.key ?? null,
+          detachedRow: detachedRow
+            ? {
+                key: detachedRow.getAttribute('data-transcript-row'),
+                placeholder: detachedRow.hasAttribute('data-transcript-placeholder'),
+                prompt: Boolean(detachedPrompt),
+                pinnable: detachedPrompt?.dataset.pinnable ?? null,
+                bottomPx: detachedPrompt
+                  ? Math.round(detachedPrompt.getBoundingClientRect().bottom - box.top)
+                  : null,
+              }
+            : null,
+          firstRow: scroller
+            .querySelector('[data-transcript-row]:not([data-transcript-detached])')
+            ?.getAttribute('data-transcript-row'),
+          reader: `r-${index}`,
+          ambiguous,
+          shelfText: shelfText.slice(0, 40),
+          expectedText: firstLine.slice(0, 40),
           expectedKey: expected?.id ?? null,
           shelfShown: shelfText !== '',
           shelfRight: shelfText !== '' && shelfText.startsWith(firstLine.slice(0, 24).trim()),
