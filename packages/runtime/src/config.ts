@@ -180,7 +180,7 @@ import {
   instanceStateDir,
   resolveInstanceId,
 } from './instance'
-import { MoveStatement } from './move-statement'
+import { HostedMoveStatement, OwnMoveStatement } from './move-statement'
 import { liveRecord } from './run-registry'
 import { desiredParentUnit, legacyUnitNames, userUnitDir } from './topology-migration'
 
@@ -276,7 +276,19 @@ export const PodiumConfig = z.object({
       port: z.number().int().positive(),
       at: z.string().min(1),
       /** What this box signed as the server, for its machines that were offline (POD-9199). */
-      statement: MoveStatement.optional(),
+      statement: HostedMoveStatement.optional(),
+    })
+    .optional(),
+  /**
+   * THIS BOX WAS THE SERVER, WHICH MOVED TO ANOTHER OWN MACHINE (POD-9199). While present, the
+   * daemon-mode run answers a machine that still asks the old address with the signed statement of
+   * the move. Gone once this box is the server again.
+   */
+  serverMovedTo: z
+    .object({
+      bindHost: z.string().min(1),
+      port: z.number().int().positive(),
+      statement: OwnMoveStatement,
     })
     .optional(),
   port: z.number().int().positive().optional(),

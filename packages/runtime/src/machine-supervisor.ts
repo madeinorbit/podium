@@ -878,7 +878,7 @@ export function createMachineSupervisorConnection(
    * stores nothing, and a key rotation that waits for its receipt is not proposed here: the real
    * link does that, so an answer lost with this socket loses nothing.
    */
-  const probeServer = async (publicUrl: string, workspaceId: string): Promise<void> => {
+  const probeServer = async (publicUrl: string, workspaceId = activeWorkspaceId): Promise<void> => {
     const selected = credential()
     if (selected.kind === 'pairCode') throw new Error('this machine is not paired yet')
     const serverUrl = wssFrom(publicUrl)
@@ -886,7 +886,7 @@ export function createMachineSupervisorConnection(
       {
         serverUrl,
         use: 'machine',
-        workspace: workspaceId,
+        ...(workspaceId ? { workspace: workspaceId } : {}),
         wire: { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION },
       },
       selected,
@@ -930,7 +930,7 @@ export function createMachineSupervisorConnection(
     })
   }
 
-  /** The old address says the workspace moved (POD-9199): follow it, or stay and say why. */
+  /** The old address says the server moved (POD-9199): follow it, or stay and say why. */
   const moveNamed = async (answer: Extract<LiveResolution, { ok: false }>): Promise<void> => {
     const ticket = ++resolveTicket
     resolving = ticket
@@ -950,7 +950,7 @@ export function createMachineSupervisorConnection(
     if (outcome.kind === 'unwanted' || resolving !== ticket) return
     resolving = 0
     if (outcome.kind === 'followed') {
-      log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
+      log.info('followed the server to its new address', { from, serverUrl: outcome.serverUrl })
       moveRefusal = undefined
       backoffMs = RECONNECT_MIN_MS
       connect()
@@ -958,11 +958,11 @@ export function createMachineSupervisorConnection(
     }
     const { reason, movedTo, grant } = outcome
     if (moveRefusal !== reason)
-      log.warn('the old server says its workspace moved; staying on the old address', {
+      log.warn('the old address says the server moved; staying on the old address', {
         reason,
         serverUrl: from,
         ...(movedTo ? { movedTo } : {}),
-        byHand: 'podium set-server <join token of the moved workspace>',
+        byHand: 'podium set-server <join token from the new server>',
       })
     moveRefusal = reason
     moveRefused = true
@@ -978,7 +978,7 @@ export function createMachineSupervisorConnection(
     reportConnectivity({
       state: 'disconnected',
       retryBackoffMs: backoffMs,
-      lastError: `the workspace moved, but ${reason}`,
+      lastError: `the server moved, but ${reason}`,
     })
     scheduleReconnect()
   }

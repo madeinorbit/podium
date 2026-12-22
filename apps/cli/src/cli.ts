@@ -1598,25 +1598,15 @@ async function runInProcess(
     }
     if (await finishIfStopped()) return
     console.log(`podium daemon up → ${daemonOptions.serverUrl}`)
-    // A box whose workspace moved to Podium Cloud (POD-9041): its old web address says where.
-    const movedConfig = remoteDaemon ? loadConfig() : undefined
-    const movedTo = movedConfig?.movedTo
-    if (movedTo) {
-      const { serveMovedNotice } = await import('@podium/runtime/moved-notice')
-      try {
-        serveMovedNotice({
-          movedTo: movedTo.url,
-          appUrl: movedTo.appUrl,
-          ...(movedTo.workspaceSlug ? { workspaceSlug: movedTo.workspaceSlug } : {}),
-          ...(movedTo.statement ? { statement: movedTo.statement } : {}),
-          workspaceId: movedConfig?.workspaceId,
-          hostname: movedTo.bindHost,
-          port: movedTo.port,
-        })
-        console.log(`podium: the old address on port ${movedTo.port} says the workspace moved`)
-      } catch (error) {
-        console.error(`podium: the moved notice could not listen: ${(error as Error).message}`)
-      }
+    // A box whose server moved away (POD-9041, POD-9199): its old address says where.
+    if (remoteDaemon) {
+      const { startMovedNotice } = await import('@podium/runtime/moved-notice')
+      const listening = await startMovedNotice(loadConfig())
+      if (listening) console.log('podium: the old address of this server says where it moved')
+      else if (listening === false)
+        console.error(
+          'podium: the old address of this server is taken; it cannot say where it moved',
+        )
     }
   }
   startupSettled = true

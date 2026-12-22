@@ -38,6 +38,7 @@ import type { PackageManifest, PartEntry } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { ServerTransferError } from './errors'
 import { checkSourceSpace, estimateWorkspaceBytes, targetRequiredBytes } from './estimate'
+import type { UpdateKeyHandover } from './hosted-target'
 import { SourcePackage } from './source-package'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
 import {
@@ -98,6 +99,8 @@ export interface MachineTargetDeps {
   /** Free bytes beside the source's state; default: its file system's. */
   sourceAvailableBytes?: () => number | Promise<number>
   vault?: TransferVault
+  /** This server's update key: signs where the server went, for the machines that are offline. */
+  updateKey?: Pick<UpdateKeyHandover, 'signMove'>
   targetLinkKind?(machineId: MachineId): Promise<string | undefined>
   uuid: () => string
   sleep?: (ms: number) => Promise<void>
@@ -586,7 +589,17 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
             'target candidate proof is invalid',
           )
         }
-        run.update({ phase: 'switching', targetProof: true })
+        // The last step before the commit, as a hosted move does it (POD-9199).
+        const moveStatement = deps.updateKey?.signMove({
+          kind: 'machine',
+          movedTo: publicUrl,
+          at: new Date().toISOString(),
+        })
+        run.update({
+          ...(moveStatement ? { moveStatement } : {}),
+          phase: 'switching',
+          targetProof: true,
+        })
         return
       }
     },
@@ -714,6 +727,9 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       )
     },
 
-    retirement: () => ({ serverUrl: publicUrl }),
+    retirement: (record) => ({
+      serverUrl: publicUrl,
+      ...(record.moveStatement ? { statement: record.moveStatement } : {}),
+    }),
   }
 }

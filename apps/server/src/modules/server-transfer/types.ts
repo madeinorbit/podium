@@ -85,8 +85,6 @@ export interface HostedTargetRecord {
     vault: boolean
   }
   vaultKeyHeld?: boolean
-  /** Signed before the commit; the retired source's old address serves it (POD-9199). */
-  moveStatement?: MoveStatement
 }
 
 export type TransferJournalState =
@@ -114,6 +112,8 @@ export type ServerTransferManifestBody = ProtocolServerTransferManifest
 export type ServerTransferManifest = ProtocolServerTransferManifest & { digest: string }
 
 export interface TransferRecord {
+  /** Signed before the commit; the retired source's old address serves it (POD-9199). */
+  moveStatement?: MoveStatement
   operationId: string
   phase: ServerTransferPhase
   partsSent?: number

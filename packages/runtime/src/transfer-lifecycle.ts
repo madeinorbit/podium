@@ -97,7 +97,7 @@ export interface SourceDemotionInput {
   appUrl?: string
   /** A move to the hosted service: the moved workspace's slug, linked by the old address. */
   workspaceSlug?: string
-  /** A move to the hosted service: the signed statement the old address serves (POD-9199). */
+  /** Where the server went, signed: the old address serves it to machines (POD-9199). */
   statement?: MoveStatement
 }
 export interface SourceDemotionResult {
@@ -301,6 +301,7 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
     serverUrl: _oldServerUrl,
     workspaceId: _oldWorkspaceId,
     movedTo: _oldMovedTo,
+    serverMovedTo: _oldServerMovedTo,
     ...rest
   } = prev
   // A move to Podium Cloud: this box is no installation any more. Its installation identity
@@ -330,10 +331,20 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
                   bindHost: resolveBindHost({ host: prev.bindHost }),
                   port: resolvePort(prev),
                   at: new Date().toISOString(),
-                  ...(input.statement ? { statement: input.statement } : {}),
+                  ...(input.statement?.kind === 'hosted' ? { statement: input.statement } : {}),
                 },
         }
-      : {}),
+      : prev.mode === 'daemon' && prev.serverMovedTo
+        ? { serverMovedTo: prev.serverMovedTo }
+        : input.statement?.kind === 'machine'
+          ? {
+              serverMovedTo: {
+                bindHost: resolveBindHost({ host: prev.bindHost }),
+                port: resolvePort(prev),
+                statement: input.statement,
+              },
+            }
+          : {}),
   }
   if (
     prev.mode === 'daemon' &&
@@ -447,6 +458,9 @@ export function applyTargetServerPromotion(input: TargetPromotionInput): TargetP
     mode: _oldMode,
     publicUrl: _oldPublicUrl,
     bindHost: _oldBindHost,
+    // This box is the server again: its address says so itself.
+    movedTo: _movedTo,
+    serverMovedTo: _serverMovedTo,
     ...rest
   } = prev
   const cfg: PodiumConfig = {

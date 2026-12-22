@@ -260,6 +260,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
           writer,
         }),
     },
+    ...(parts.updateKey === undefined ? {} : { updateKey: parts.updateKey }),
     sealSecrets: async () => {
       await store.secrets.sealInPlace()
       await store.database.sealInstallSecrets()

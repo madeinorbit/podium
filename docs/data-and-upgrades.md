@@ -160,6 +160,24 @@ machine whose connection to the server is not encrypted (plain `ws` to another
 computer, outside a network declared trusted) is refused before anything is
 copied, and so is a transfer to a machine running a Podium too old to take the key.
 
+Machines that are online are told the new address during the transfer. A machine that was
+offline finds the new server on its own when it comes back, in one of two ways. The first
+to answer wins, and both save the address in the same way:
+
+- **Through the old address.** Before the switch the old server signs the new address with
+  its update key. The old computer then answers a machine that asks for the server at the
+  old address and port with that statement (`serverMovedTo` in `config.json`). The machine
+  checks the statement against the key it pinned when it joined, proves its own credential at
+  the new server, and only then saves the address. Plain `http` addresses work, as for any
+  server of your own. The old computer must stay on, with Podium running, until every
+  machine has followed. If the server moves again, a machine follows each old address in turn.
+- **Through Podium Connect**, when it is on and the new address uses `https`.
+
+The old computer answers only machines this way; browsers and apps get no answer there. It
+stops when the server moves back to it. A machine needs this release before the transfer to
+use the old address. If neither way works, run `podium set-server <address>` on the machine
+and restart Podium there.
+
 **Moving the server to Podium Cloud.** Settings → Machines → **Move server** offers
 Podium Cloud beside the workspace's own machines (the button is shown on a self-hosted
 server only, to an administrator). Copy an import grant from your Podium Cloud account

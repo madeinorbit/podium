@@ -465,7 +465,7 @@ export function applyServerUrl(
 } {
   assertConfigWritable()
   const prev = loadConfig()
-  if (prev.mode !== 'daemon' && prev.mode !== 'client') {
+  if (prev.mode !== 'daemon' && prev.mode !== 'client' && prev.mode !== 'supervisor') {
     throw new Error(
       `set-server only applies to a joined (daemon) or client box; this box is ${
         prev.mode ? `mode=${prev.mode}` : 'not configured'
@@ -622,8 +622,10 @@ export function applySetup(input: {
   // (e.g. from Settings → Machines) must stay `server`. First run (mode unset) defaults to
   // all-in-one, the main-instance path.
   const mode = input.mode ?? (prev.mode === 'server' ? 'server' : 'all-in-one')
+  // A box that hosts a server again says so itself (POD-9199).
+  const { serverMovedTo: _serverMovedTo, ...kept } = prev
   const cfg: PodiumConfig = {
-    ...prev,
+    ...kept,
     mode,
     publicUrl: input.publicUrl,
     ...(input.networkOption === undefined ? {} : { networkOption: input.networkOption }),

@@ -187,8 +187,8 @@ This takes a few seconds. What its sessions reported while it was offline arrive
 workspace. Check that the machine appears online in Settings → Machines on Podium Cloud.
 
 A machine that cannot do all of this changes nothing: it keeps the old address, tries again
-(at most a minute apart) and writes one line to its log for each reason, "the old server says its
-workspace moved; staying on the old address". The reasons are:
+(at most a minute apart) and writes one line to its log for each reason, "the old address says the
+server moved; staying on the old address". The reasons are:
 
 | Reason in the log | What to do |
 |---|---|

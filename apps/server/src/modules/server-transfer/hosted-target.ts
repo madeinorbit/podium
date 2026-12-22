@@ -594,8 +594,11 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         workspaceId: hosted.workspaceId,
         at: new Date().toISOString(),
       })
-      if (moveStatement) updateHosted(run, { moveStatement })
-      run.update({ targetProof: true, phase: 'switching' })
+      run.update({
+        ...(moveStatement ? { moveStatement } : {}),
+        targetProof: true,
+        phase: 'switching',
+      })
     },
 
     promote: () => finishUntilDone(),
@@ -691,7 +694,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         workspaceId: hosted.workspaceId,
         appUrl: hosted.appUrl,
         ...(hosted.slug ? { workspaceSlug: hosted.slug } : {}),
-        ...(hosted.moveStatement ? { statement: hosted.moveStatement } : {}),
+        ...(record.moveStatement ? { statement: record.moveStatement } : {}),
       }
     },
   }

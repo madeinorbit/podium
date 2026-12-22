@@ -785,6 +785,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     }
     if (!installationId || !installationPublicKey) return
     const fetchImpl = deps.locatorFetch ?? fetch
+    const askedFrom = activeServerUrl
     let resolved: string | undefined
     try {
       // A candidate is adopted only once it proves it holds the installation
@@ -820,7 +821,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     if (!resolved || closing) return
     // The UI origin belongs to the new deployment, same as a manual re-point.
     const uiUrl = await fetchTargetAppUrl(resolved).catch(() => undefined)
-    if (closing || workspaceState) return
+    // This link found another address meanwhile (a move it followed, POD-9199): that one stands.
+    if (closing || workspaceState || activeServerUrl !== askedFrom) return
     let applied: { serverUrl: string }
     try {
       // No identity argument: same installation, new address — preserve it.
@@ -1051,7 +1053,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
-    if (!planned && !machineLimit && !rateLimited && !unfollowed) maybeResolveLocator(delay)
+    if (!planned && !machineLimit && !rateLimited) maybeResolveLocator(delay)
   }
 
   const terminal = (
@@ -1512,7 +1514,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     avoidSlot = undefined
   }
 
-  /** The old address says the workspace moved (POD-9199): follow it, or stay and say why. */
+  /** The old address says the server moved (POD-9199): follow it, or stay and say why. */
   async function moveNamed(answer: Extract<LiveResolution, { ok: false }>): Promise<void> {
     const ticket = ++resolveTicket
     resolving = ticket
@@ -1533,15 +1535,15 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     resolving = 0
     if (outcome.kind === 'refused') {
       if (moveRefusal !== outcome.reason)
-        log.warn('the old server says its workspace moved; staying on the old address', {
+        log.warn('the old address says the server moved; staying on the old address', {
           reason: outcome.reason,
           serverUrl: from,
           ...(outcome.movedTo ? { movedTo: outcome.movedTo } : {}),
-          byHand: 'podium set-server <join token of the moved workspace>',
+          byHand: 'podium set-server <join token from the new server>',
         })
       moveRefusal = outcome.reason
       moveRefused = true
-      lastSocketError = `the workspace moved, but ${outcome.reason}`
+      lastSocketError = `the server moved, but ${outcome.reason}`
       if (outcome.grant) updateGranted(outcome.grant)
       scheduleReconnect()
       return
@@ -1549,7 +1551,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     moveRefusal = undefined
     reconnectBackoffMs = RECONNECT_MIN_MS
     switchServer(outcome.serverUrl, outcome.workspaceId, outcome.serverUrl)
-    log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
+    log.info('followed the server to its new address', { from, serverUrl: outcome.serverUrl })
     connectSocket()
   }
 

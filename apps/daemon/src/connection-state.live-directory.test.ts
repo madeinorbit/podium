@@ -642,9 +642,7 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
       refusals: () =>
         sink
           .snapshot()
-          .filter(
-            (record) => record.level === 'warn' && /says its workspace moved/.test(record.msg),
-          )
+          .filter((record) => record.level === 'warn' && /says the server moved/.test(record.msg))
           .map((record) => String((record as { reason?: unknown }).reason)),
     }
   }

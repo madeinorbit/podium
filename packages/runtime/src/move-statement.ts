@@ -1,5 +1,5 @@
 /**
- * THE SIGNED WORD OF A SERVER THAT MOVED TO PODIUM CLOUD (POD-9199).
+ * THE SIGNED WORD OF A SERVER THAT MOVED (POD-9199).
  *
  * A machine that was online during the move was told over its live link. One that was offline finds
  * only the old address and its answer (`moved-notice.ts`), and an answer at an address proves
@@ -15,28 +15,58 @@ import { z } from 'zod'
 
 const MOVE_CONTEXT = 'podium-workspace-move:v1'
 
-export const MoveStatement = z.object({
-  /**
-   * Which kind of move it is, inside the signed bytes: each kind has its own rules for the address,
-   * so a statement of one is never good for the other. `hosted`: to Podium Cloud. A machine refuses
-   * a kind it does not know.
-   */
-  kind: z.literal('hosted'),
-  /** The new server's API origin: what machines dial. */
-  movedTo: z.string().regex(/^https?:\/\/[^\s/]+$/),
-  /** The workspace's id there. */
-  workspaceId: z.string().regex(/^[\w-]{1,128}$/),
+/**
+ * The `error` of the old address's answer after a move to an own machine. Not `workspace-moved`:
+ * client apps read that as a move to Podium Cloud.
+ */
+export const SERVER_MOVED = 'server-moved'
+
+const signed = {
   /** When the old server signed it (ISO). */
   at: z.string().datetime(),
   /** Ed25519 under the old server's update key, base64. */
   signature: z.string().min(1).max(256),
+}
+
+/**
+ * Which kind of move it is, inside the signed bytes: each kind has its own rules for the address,
+ * so a statement of one is never good for the other. A machine refuses a kind it does not know.
+ */
+export const HostedMoveStatement = z.object({
+  /** To Podium Cloud. */
+  kind: z.literal('hosted'),
+  /** The API origin: what machines dial. */
+  movedTo: z.string().regex(/^https?:\/\/[^\s/]+$/),
+  /** The workspace's id there. */
+  workspaceId: z.string().regex(/^[\w-]{1,128}$/),
+  ...signed,
 })
+export type HostedMoveStatement = z.infer<typeof HostedMoveStatement>
+
+export const OwnMoveStatement = z.object({
+  /** To one of the workspace's own machines. */
+  kind: z.literal('machine'),
+  /** The server's new public address. */
+  movedTo: z
+    .string()
+    .max(2048)
+    .regex(/^https?:\/\/\S+$/),
+  ...signed,
+})
+export type OwnMoveStatement = z.infer<typeof OwnMoveStatement>
+
+export const MoveStatement = z.discriminatedUnion('kind', [HostedMoveStatement, OwnMoveStatement])
 export type MoveStatement = z.infer<typeof MoveStatement>
-export type MoveFacts = Omit<MoveStatement, 'signature'>
+/** What is signed: a statement without its signature. */
+export type MoveFacts = Omit<HostedMoveStatement, 'signature'> | Omit<OwnMoveStatement, 'signature'>
 
 /** Domain-separated bytes the old server signs. No field can hold a line break. */
-export function moveStatementPayload({ kind, movedTo, workspaceId, at }: MoveFacts): Buffer {
-  return Buffer.from(`${MOVE_CONTEXT}\n${kind}\n${movedTo}\n${workspaceId}\n${at}\n`, 'utf8')
+export function moveStatementPayload(facts: MoveFacts): Buffer {
+  const workspaceId = facts.kind === 'hosted' ? facts.workspaceId : ''
+  return Buffer.from(
+    `${MOVE_CONTEXT}\n${facts.kind}\n${facts.movedTo}\n${workspaceId}\n${facts.at}\n`,
+    'utf8',
+  )
 }
 
 /** Did the holder of `publicKey` (SPKI DER, base64: a pinned update key) sign `statement`? */
@@ -54,8 +84,9 @@ export function verifyMoveStatement(publicKey: string, statement: MoveStatement)
 }
 
 /**
- * May a workspace move to this address? https, or plain http to this computer itself (development
- * and tests). The rule of a move's start and of a machine that follows one.
+ * May a workspace move to Podium Cloud at this address? https, or plain http to this computer
+ * itself (development and tests). The rule of a hosted move's start and of a machine that follows
+ * one. An own server's address may be plain http, as everywhere (`validatePublicUrl`).
  */
 export function movesTo(url: URL): boolean {
   const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1'

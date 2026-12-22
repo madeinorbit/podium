@@ -23,6 +23,7 @@ import type { HostMachine } from '../../host-machine'
 import { afterCommit } from '../../store/executor/executor'
 import { removeMovePackage } from './cleanup'
 import { transferFailure as fail, ServerTransferError } from './errors'
+import type { UpdateKeyHandover } from './hosted-target'
 import { isActiveTransfer, TransferJournal } from './journal'
 import { TransferLock } from './lock'
 import { type MachineTargetDeps, type MachineTargetState, machineTarget } from './machine-target'
@@ -104,6 +105,8 @@ export interface ServerTransferDeps {
     | 'validatePollMs'
     | 'validateTimeoutMs'
   >
+  /** This server's update key, for a move to a machine (`machine-target.ts`); none without one. */
+  updateKey?: UpdateKeyHandover
   /**
    * Seal the stored secrets still in plain text (the job `secrets.seal`'s work), while the
    * source still writes: the package refuses a secret in plain text (POD-9043).
@@ -299,6 +302,7 @@ export class ServerTransferService {
         targetState: this.deps.targetState,
         ...this.deps.machinePackage,
         ...(this.deps.vault ? { vault: this.deps.vault } : {}),
+        ...(this.deps.updateKey ? { updateKey: this.deps.updateKey } : {}),
         ...(this.deps.targetLinkKind ? { targetLinkKind: this.deps.targetLinkKind } : {}),
         uuid: this.uuid,
       },

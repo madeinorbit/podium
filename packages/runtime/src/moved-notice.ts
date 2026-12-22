@@ -9,8 +9,10 @@
  * a machine that was offline follows only that (`follow-move.ts`, POD-9199).
  */
 
-import { createServer } from 'node:http'
-import type { MoveStatement } from './move-statement'
+import { createServer, type Server } from 'node:http'
+import { LIVE_WHERE_PATH, MACHINE_PROOF_HEADER } from '@podium/protocol'
+import type { PodiumConfig } from './config'
+import { type HostedMoveStatement, SERVER_MOVED } from './move-statement'
 import { movedPageScript } from './moved-page'
 
 interface MovedNotice {
@@ -20,7 +22,7 @@ interface MovedNotice {
   workspaceSlug?: string
   workspaceId?: string
   /** Absent when the server had no update key, or moved before servers signed one. */
-  statement?: MoveStatement
+  statement?: HostedMoveStatement
 }
 
 export interface MovedNoticeOptions extends MovedNotice {
@@ -31,7 +33,8 @@ export interface MovedNoticeOptions extends MovedNotice {
 export interface MovedNoticeServer {
   /** Resolves true when the listener bound, false when it could not (for example the port is held). */
   ready: Promise<boolean>
-  stop(): void
+  /** Resolves once the address is free. */
+  stop(): Promise<void>
 }
 
 const escapeHtml = (text: string): string =>
@@ -103,6 +106,85 @@ export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer
       )}`,
     )
   })
+  return listening(server, options)
+}
+
+/**
+ * THE OLD ADDRESS AFTER A MOVE TO AN OWN MACHINE (POD-9199). It answers one question: a machine
+ * asking where the server is live, with the statement the old server signed. Everybody else finds
+ * nobody there, as before the notice existed: client apps then ask Podium Connect, and the desktop
+ * app's window leaves this port alone.
+ */
+function serveServerMoved(address: NonNullable<PodiumConfig['serverMovedTo']>): MovedNoticeServer {
+  const { statement } = address
+  const server = createServer((req, res) => {
+    const asked = (req.url ?? '').split('?')[0]
+    if (asked !== LIVE_WHERE_PATH || !req.headers[MACHINE_PROOF_HEADER.toLowerCase()]) {
+      req.socket.destroy()
+      return
+    }
+    res.writeHead(410, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+    res.end(
+      JSON.stringify({
+        error: SERVER_MOVED,
+        message: `This Podium server moved to ${statement.movedTo}`,
+        movedTo: statement.movedTo,
+        statement,
+      }),
+    )
+  })
+  server.on('upgrade', (_req, socket) => socket.destroy())
+  return listening(server, { hostname: address.bindHost, port: address.port })
+}
+
+/** The notice this process serves for its box, and how to serve it again after a pause. */
+let own: { serve(): MovedNoticeServer; server: MovedNoticeServer | undefined } | undefined
+
+/**
+ * Serve what this box's old address says, from its config: where its workspace or its server went.
+ * Undefined when it never moved one; else whether the address was free.
+ */
+export async function startMovedNotice(
+  config: Pick<PodiumConfig, 'movedTo' | 'serverMovedTo' | 'workspaceId'>,
+): Promise<boolean | undefined> {
+  await pauseMovedNotice()
+  const { movedTo, serverMovedTo } = config
+  own = movedTo
+    ? {
+        serve: () =>
+          serveMovedNotice({
+            movedTo: movedTo.url,
+            appUrl: movedTo.appUrl,
+            ...(movedTo.workspaceSlug ? { workspaceSlug: movedTo.workspaceSlug } : {}),
+            ...(movedTo.statement ? { statement: movedTo.statement } : {}),
+            ...(config.workspaceId ? { workspaceId: config.workspaceId } : {}),
+            hostname: movedTo.bindHost,
+            port: movedTo.port,
+          }),
+        server: undefined,
+      }
+    : serverMovedTo
+      ? { serve: () => serveServerMoved(serverMovedTo), server: undefined }
+      : undefined
+  return await resumeMovedNotice()
+}
+
+/** Give the old address up: a server is about to move (back) to this box. */
+export async function pauseMovedNotice(): Promise<void> {
+  const server = own?.server
+  if (!own || !server) return
+  own.server = undefined
+  await server.stop()
+}
+
+/** The move back did not happen: the old address says again where the server is. */
+export async function resumeMovedNotice(): Promise<boolean | undefined> {
+  if (!own) return undefined
+  own.server ??= own.serve()
+  return await own.server.ready
+}
+
+function listening(server: Server, at: { hostname: string; port: number }): MovedNoticeServer {
   let settleReady!: (listening: boolean) => void
   const ready = new Promise<boolean>((resolve) => {
     settleReady = resolve
@@ -113,18 +195,18 @@ export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer
     server.off('error', onError)
     settleReady(true)
   })
-  server.listen(options.port, options.hostname)
-  let stopped = false
+  server.listen(at.port, at.hostname)
+  let stopped: Promise<void> | undefined
   return {
     ready,
     stop: () => {
-      if (stopped) return
-      stopped = true
-      try {
-        server.close()
-      } catch {
-        /* never bound, or already closed */
-      }
+      stopped ??= new Promise<void>((resolve) => {
+        // Never bound or closed already: the callback still runs, with an error.
+        server.close(() => resolve())
+        server.closeAllConnections()
+        if (!server.listening) resolve()
+      })
+      return stopped
     },
   }
 }

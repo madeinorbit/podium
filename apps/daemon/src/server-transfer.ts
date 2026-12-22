@@ -50,6 +50,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { configPath, stateDir } from '@podium/runtime/config'
 import { fsyncPathAsync } from '@podium/runtime/fsync'
 import { resolveInstanceId } from '@podium/runtime/instance'
+import { pauseMovedNotice, resumeMovedNotice } from '@podium/runtime/moved-notice'
 import { validatePublicUrl } from '@podium/runtime/setup'
 import {
   applyTargetServerPromotion,
@@ -180,6 +181,8 @@ async function startCandidateListener(meta: StageMeta): Promise<void> {
     })
     response.end(JSON.stringify({ moving: true, transferId: meta.transferId }))
   })
+  // A server may move back to a box whose old address says where it went (POD-9199).
+  await pauseMovedNotice()
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(meta.port, meta.bindHost, () => {
@@ -1211,6 +1214,7 @@ async function abort(
     await importRun.done
   }
   await stopCandidateListener(msg.transferId)
+  await resumeMovedNotice()
   // Before the stage (and its record of what was created) goes.
   if (meta) await removeCreatedKeyFile(meta)
   await rm(stageRoot(msg.transferId), { recursive: true, force: true })
