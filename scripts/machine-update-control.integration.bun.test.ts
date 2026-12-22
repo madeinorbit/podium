@@ -140,6 +140,20 @@ describe.skipIf(process.platform === 'win32')('persistent supervisor update cont
     }
   })
 
+  it('gives up its socket when it cannot publish it, so the next try can listen', async () => {
+    const { runtimeDir, executor } = setup()
+    const descriptor = join(runtimeDir, 'machine-update-control.json')
+    mkdirSync(descriptor, { recursive: true })
+    await expect(startMachineUpdateControl(runtimeDir, executor)).rejects.toThrow()
+    rmdirSync(descriptor)
+    const control = await startMachineUpdateControl(runtimeDir, executor)
+    try {
+      expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
+    } finally {
+      await control.close()
+    }
+  })
+
   it('keeps deep state roots reachable through a short persistent socket path', async () => {
     const { runtimeDir, executor } = setup(true)
     const control = await startMachineUpdateControl(runtimeDir, executor)

@@ -159,19 +159,28 @@ export async function startMachineUpdateControl(
       mkdirSync(root, { recursive: true, mode: 0o700 })
     }
   }
-  if (process.platform !== 'win32') chmodSync(endpoint.socketPath, 0o600)
+  const stopListening = async () => {
+    if (listener !== server) await new Promise<void>((resolve) => listener.close(() => resolve()))
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+    rmSync(endpoint.socketPath, { force: true })
+  }
   const publish = () => {
     const temporary = `${endpointPath(runtimeDir)}.${process.pid}.tmp`
     writeFileSync(temporary, JSON.stringify(endpoint), { mode: 0o600 })
     renameSync(temporary, endpointPath(runtimeDir))
   }
-  if (!signal?.aborted) publish()
+  try {
+    if (process.platform !== 'win32') chmodSync(endpoint.socketPath, 0o600)
+    if (!signal?.aborted) publish()
+  } catch (error) {
+    // The caller tries again, and a listener left open would refuse it the address.
+    await stopListening()
+    throw error
+  }
   return {
     publish,
     async close() {
-      if (listener !== server) await new Promise<void>((resolve) => listener.close(() => resolve()))
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-      rmSync(endpoint.socketPath, { force: true })
+      await stopListening()
       try {
         if (JSON.parse(readFileSync(endpointPath(runtimeDir), 'utf8')).token === endpoint.token)
           rmSync(endpointPath(runtimeDir), { force: true })
