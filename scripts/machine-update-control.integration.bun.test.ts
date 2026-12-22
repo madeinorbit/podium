@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -105,6 +106,35 @@ describe.skipIf(process.platform === 'win32')('persistent supervisor update cont
       expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
     } finally {
       await first.close()
+    }
+  })
+
+  it.each([1, 3])('listens although a leaving parent removes the directory %i times', async (times) => {
+    const { runtimeDir, executor } = setup()
+    const directory = join(runtimeDir, 'updates')
+    // The parent this one takes over from closes its own control at the same moment, and removes
+    // the directory when it finds it empty (POD-9194).
+    let left = times
+    const leave = () => {
+      if (left === 0 || !existsSync(directory)) return
+      try {
+        rmdirSync(directory)
+        left -= 1
+      } catch {}
+    }
+    const starting = startMachineUpdateControl(runtimeDir, executor)
+    leave()
+    const leaving = setInterval(leave, 0)
+    try {
+      const control = await starting
+      try {
+        expect(left).toBeLessThan(times)
+        expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
+      } finally {
+        await control.close()
+      }
+    } finally {
+      clearInterval(leaving)
     }
   })
 
