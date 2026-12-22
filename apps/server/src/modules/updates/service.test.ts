@@ -2041,11 +2041,11 @@ describe('target refresh bookkeeping', () => {
     expect(await svc.targets.refreshTarget('stable')).toBe(false)
     expect(svc.target('stable')).toBeUndefined()
     expect(await svc.targetUnavailableReasonFor(asMachineId('a'))).toContain(
-      'does not overlap running server',
+      'its daemon links only to servers with wire 99 or newer',
     )
     expect(svc.targets.channelChecks()[0]?.outcome).toMatchObject({
       status: 'unavailable',
-      reason: expect.stringContaining('99–100'),
+      reason: expect.stringContaining('wire 99'),
     })
   })
 

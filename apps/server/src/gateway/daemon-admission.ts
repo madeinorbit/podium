@@ -14,11 +14,11 @@
  * code. Credentials are unchanged; a refused caller costs no registry or idle time.
  */
 import {
+  admittedVersionSupport,
   type DaemonHandshake,
   type DaemonHandshakeReply,
   isLegacyDaemonFrame,
   legacyReplyFor,
-  localVersionSupport,
   type MachineChallenge,
   type PeerHelloRejected,
 } from '@podium/protocol'
@@ -142,7 +142,7 @@ export async function admitDaemonFrame(
       type: 'peerHelloRejected',
       reason: 'unsupported-version',
       message: 'peer wire version too old',
-      support: localVersionSupport(),
+      support: admittedVersionSupport(),
     }
     return { admitted: false, reply: legacyReplyFor(frame as DaemonHandshake, update) }
   }

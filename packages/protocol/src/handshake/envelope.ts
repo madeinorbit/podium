@@ -37,7 +37,11 @@ import {
   WIRE_CAPS_MAX,
 } from '@podium/model'
 import { z } from 'zod'
-import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '../version'
+import {
+  DAEMON_WIRE_VERSION,
+  MIN_ADMITTED_DAEMON_WIRE_VERSION,
+  MIN_DAEMON_WIRE_VERSION,
+} from '../version'
 
 /**
  * Peer roles — ADR 5 D2's closed set. `authority` is the server itself and never
@@ -331,7 +335,7 @@ export const PeerHello = z.object({
   type: z.literal('peerHello'),
   /** One complete connect-time inventory; older peers ignore this additive field. */
   bindingSessionIds: boundedArray(z.string().min(1), MACHINE_SESSIONS_MAX).optional(),
-  /** Wire version — negotiated against `DAEMON_WIRE_VERSION` / `MIN_DAEMON_WIRE_VERSION`. */
+  /** Wire version — negotiated against {@link admittedVersionSupport}. */
   v: z.number().int(),
   /** Additive floor: old acceptors still read v as a bare integer. */
   vmin: z.number().int().positive().optional(),
@@ -427,8 +431,14 @@ export const parsePeerHello = (raw: string): PeerHello => PeerHello.parse(JSON.p
 export const parsePeerHelloReply = (raw: string): PeerHelloReply =>
   PeerHelloReply.parse(JSON.parse(raw))
 
-/** The version pair this build offers. One place, so a dialer cannot drift. */
-export const localVersionSupport = (): { wire: number; min: number } => ({
+/** The version pair this build's machine offers a server. One place, so a dialer cannot drift. */
+export const offeredVersionSupport = (): { wire: number; min: number } => ({
   wire: DAEMON_WIRE_VERSION,
   min: MIN_DAEMON_WIRE_VERSION,
+})
+
+/** The version pair this build's server admits a machine with. */
+export const admittedVersionSupport = (): { wire: number; min: number } => ({
+  wire: DAEMON_WIRE_VERSION,
+  min: MIN_ADMITTED_DAEMON_WIRE_VERSION,
 })

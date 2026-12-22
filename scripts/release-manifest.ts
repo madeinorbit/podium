@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { MinRequired } from '@podium/protocol'
-import { DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
+import type { MinRequired, WireVersionRange } from '@podium/protocol'
+import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
 
 export type PreparedManifestPlatform = {
   target: string
@@ -20,6 +20,11 @@ export type ReleaseManifest = {
   version: string
   /** The daemon shipped by this release, independent of the server's support floor. */
   daemonWireVersion: number
+  /**
+   * The servers this release's daemon links to, up to its own wire (POD-9187). The running server
+   * refuses a release it is too old for before any machine takes it.
+   */
+  daemonWire: WireVersionRange
   /** The legacy updater shape consumed by `podium update` and the Tauri updater. */
   platforms: Record<string, Omit<PlatformAsset, 'digest'>>
   /** The additive target-descriptor shape consumed by the update story. */
@@ -89,6 +94,7 @@ export function buildManifest(input: {
   return {
     version: input.version,
     daemonWireVersion: DAEMON_WIRE_VERSION,
+    daemonWire: { min: MIN_DAEMON_WIRE_VERSION, max: DAEMON_WIRE_VERSION },
     platforms,
     ...(input.schemaMigrations
       ? {
