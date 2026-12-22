@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   CONNECT_TOKEN_INVALID,
+  dialsWithoutDirectory,
+  type LiveAsk,
   LiveDialPolicy,
   type LiveTarget,
   liveDialUrl,
@@ -20,6 +22,20 @@ const TARGET: LiveTarget = {
 
 const answer = (status: number, body?: unknown, headers: Record<string, string> = {}) =>
   new Response(body === undefined ? 'not json' : JSON.stringify(body), { status, headers })
+
+const html = (status: number) =>
+  new Response('<!doctype html><title>Podium</title>', {
+    status,
+    headers: { 'content-type': 'text/html' },
+  })
+
+/** The resolver's dependencies for one scripted answer. */
+const with_ = (response: Response | Error) => ({
+  fetch: async () => {
+    if (response instanceof Error) throw response
+    return response
+  },
+})
 
 describe('the directory request', () => {
   it('asks the public origin, whatever scheme the caller holds', () => {
@@ -67,22 +83,11 @@ describe('the directory request', () => {
 
   it('sorts the answers a caller acts on', async () => {
     const ask = { serverUrl: 'https://podium.example', use: 'client' as const, workspace: 'acme' }
-    const with_ = (response: Response | Error) => ({
-      fetch: async () => {
-        if (response instanceof Error) throw response
-        return response
-      },
-    })
     expect(await resolveLive(ask, with_(answer(200, TARGET)))).toEqual({ ok: true, target: TARGET })
     expect(
       await resolveLive(ask, with_(answer(404, { error: 'workspace_not_found' }))),
     ).toMatchObject({ ok: false, refusal: 'not-found' })
     // A server without the directory: its 404 is not the directory's JSON, or the web shell.
-    const html = (status: number) =>
-      new Response('<!doctype html><title>Podium</title>', {
-        status,
-        headers: { 'content-type': 'text/html' },
-      })
     expect(await resolveLive(ask, with_(html(404)))).toMatchObject({
       ok: false,
       refusal: 'server-too-old',
@@ -156,6 +161,43 @@ describe('the directory request', () => {
       },
     )
     expect(seen?.get('podium-machine-proof')).toBe('p')
+  })
+})
+
+describe('a machine and a server without a directory', () => {
+  const machine: LiveAsk = { serverUrl: 'wss://podium.example', use: 'machine' }
+  const answered = async (reply: Response | Error) => {
+    const resolution = await resolveLive(machine, with_(reply))
+    if (resolution.ok) throw new Error('the directory gave an address')
+    return resolution
+  }
+
+  it('dials plainly on what such a server says for the unknown path', async () => {
+    for (const reply of [
+      answer(404, { error: 'not_found' }),
+      html(200),
+      // v0.4.0 asks everybody on /live/* to sign in, which no directory asks of a machine.
+      answer(401, { error: 'unauthorized' }),
+      answer(400, { error: 'https_required' }),
+    ]) {
+      const refusal = await answered(reply)
+      expect(dialsWithoutDirectory(refusal, undefined)).toBe(true)
+      expect(dialsWithoutDirectory(refusal, 'ws_1')).toBe(false)
+    }
+  })
+
+  it("does not on any of a directory's own refusals", async () => {
+    for (const reply of [
+      answer(404, { error: 'workspace_not_found' }),
+      answer(400, { error: 'live_where_invalid' }),
+      answer(410, { error: 'workspace_deleted' }),
+      answer(403, { error: 'workspace_suspended' }),
+      answer(426, { error: 'daemon_update_required' }),
+      answer(503, { error: 'live_directory_unconfigured' }),
+      answer(401, { error: 'invalid_connect_token' }),
+      new Error('ECONNREFUSED'),
+    ])
+      expect(dialsWithoutDirectory(await answered(reply), undefined)).toBe(false)
   })
 })
 

@@ -192,12 +192,20 @@ export async function resolveLive(
 /**
  * Whether a machine's link dials the plain address after this directory answer. Never for a link
  * that names its workspace: that is a hosted one, and hosted requires the directory.
+ *
+ * Releases up to v0.4.0 ask whoever comes to an unknown `/live/` path to sign in, or to come back
+ * over HTTPS first. The directory asks neither of a machine: one that proves nothing gets its 404.
  */
 export function dialsWithoutDirectory(
   answer: Extract<LiveResolution, { ok: false }>,
   workspaceId: string | undefined,
 ): boolean {
-  return answer.refusal === 'server-too-old' && !workspaceId
+  if (workspaceId) return false
+  return (
+    answer.refusal === 'server-too-old' ||
+    (answer.status === 401 && answer.error === 'unauthorized') ||
+    (answer.status === 400 && answer.error === 'https_required')
+  )
 }
 
 /**
