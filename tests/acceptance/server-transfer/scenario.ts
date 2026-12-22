@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SocketHub } from '@podium/client-core/socket-transport'
 import { asSessionId } from '@podium/model'
+import { resolveLive } from '@podium/runtime/workspace-target'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../../apps/server/src/router'
 
@@ -197,6 +198,16 @@ async function successCase(
       new WebSocket(url, {
         headers: { ...PROXY_HEADERS, cookie: ownerCookie() },
       } as never) as never,
+    // Asked before every dial, as client apps do (POD-9105). The answer names the proxy's https
+    // address; there is no TLS on this network.
+    resolveLive: async (ask) => {
+      const answer = await resolveLive(ask, {
+        headers: () => ({ ...PROXY_HEADERS, cookie: ownerCookie() }),
+      })
+      if (!answer.ok) return answer
+      const base = answer.target.base.replace(/^https:/, 'http:')
+      return { ...answer, target: { ...answer.target, base } }
+    },
     viewport: { cols: 80, rows: 24, dpr: 1 },
     onError: (message) => console.error(`[transfer-fixture:native-client] ${message}`),
   })
@@ -386,7 +397,14 @@ async function successCase(
     'native client never observed pre-transfer shell output',
   )
   hub.dispose()
+  const oldAddress = await eventually(
+    () => movedAnswer(sourceUrl),
+    (answer) => answer?.movedTo === targetUrl,
+    'the old address telling a machine where the server went',
+  )
+  assert(!(await answers(sourceUrl)), 'the old address answers others than machines')
   return {
+    oldAddress,
     started,
     completed,
     agentSessionId,
@@ -401,6 +419,29 @@ async function successCase(
     sourceEvidence,
     observerEvidence,
     targetEvidence,
+  }
+}
+
+/** What `url` tells a machine that asks where the server is live, when the server left (POD-9199). */
+async function movedAnswer(url: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const response = await fetch(`${url}/live/where?use=daemon`, {
+      headers: { 'podium-machine-proof': 'token offline-machine offline-token' },
+    })
+    const body = (await response.json()) as Record<string, unknown>
+    return response.status === 410 && body.error === 'server-moved' ? body : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Does anything at `url` answer an ordinary request? */
+async function answers(url: string): Promise<boolean> {
+  try {
+    await fetch(`${url}/version`)
+    return true
+  } catch {
+    return false
   }
 }
 

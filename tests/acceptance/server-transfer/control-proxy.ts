@@ -49,8 +49,24 @@ let heldMidstageReply = false
 const server = Bun.serve<ProxyPeer>({
   hostname: '0.0.0.0',
   port: 18789,
-  fetch(request, server) {
+  async fetch(request, server) {
     const url = new URL(request.url)
+    // A machine asks where the server is live before every dial (POD-9105). The source answers
+    // with its own address; the dial must come back through here.
+    if (url.pathname === '/live/where') {
+      try {
+        const answer = await fetch(`http://source:18787${url.pathname}${url.search}`, {
+          headers: request.headers,
+        })
+        const body = (await answer.text()).replaceAll('//source:18787', `//${url.host}`)
+        return new Response(body, {
+          status: answer.status,
+          headers: { 'content-type': answer.headers.get('content-type') ?? 'text/plain' },
+        })
+      } catch {
+        return new Response('the source does not answer\n', { status: 502 })
+      }
+    }
     const data: ProxyPeer = {
       queued: [],
       path: `${url.pathname}${url.search}`,

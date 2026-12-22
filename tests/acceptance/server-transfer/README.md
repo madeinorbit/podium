@@ -10,7 +10,7 @@ PODIUM_DOCKER_TRANSFER=1 bun run test:acceptance:server-transfer
 
 The lane runs the G1-G10 matrix as eleven fresh Compose projects (G4 has two transport variants):
 
-1. **G1 — success:** writes an issue and workspace files before the move, holds the package's first chunk (the source is fenced and the package already cut) and proves a write is refused then, then proves exact configured port, authenticated candidate reachability, imported state without the refused write, target health, direct observer URL persistence/reconnection, browser-client relocation, source daemon reconnection, and live shell continuity.
+1. **G1 — success:** writes an issue and workspace files before the move, holds the package's first chunk (the source is fenced and the package already cut) and proves a write is refused then, then proves exact configured port, authenticated candidate reachability, imported state without the refused write, target health, direct observer URL persistence/reconnection, browser-client relocation, source daemon reconnection, and live shell continuity. It then checks that the old address tells a machine, and nobody else, where the server went (POD-9199).
 2. **G2 — large package:** as G1 with a 600 MiB workspace file, larger than the 512 MiB the old file copy allowed; the target holds the file at its full size (POD-9043).
 3. **G3 — delayed promotion:** holds the promote request and proves generic operation projection shows `fence` done and `cutover` running without a recovery ask, while the source rejects writes.
 4. **G4a — dropped promote reply:** lets promotion happen but drops its reply, then proves `commit-uncertain`, generic recovery, target proof reconciliation, and safe retirement.
