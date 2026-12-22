@@ -45,6 +45,7 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
       'jumps-after-open',
       'remembered-after-open',
       'shelf-after-open',
+      'shelf-after-open-far',
     ],
   },
   // The denominators of the frame-cost ratios.
@@ -63,6 +64,7 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
       'jumps-after-open',
       'remembered-after-open',
       'shelf-after-open',
+      'shelf-after-open-far',
     ],
   },
   { project: 'webkit-desktop', rows: 300, scenarios: ['hand-flick'] },

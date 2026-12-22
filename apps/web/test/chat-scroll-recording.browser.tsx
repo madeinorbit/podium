@@ -37,6 +37,7 @@ const selfCheck = params.get('selfcheck') === '1'
 // POD-9198: the chat pane's width at open (0: the whole page), as a split
 // layout gives it in the app.
 const paneWidth = Number(params.get('paneWidth') ?? 0)
+const lastTurnRows = Number(params.get('lastTurnRows') ?? 0)
 // POD-9023: 'off' runs the controller's fallback (no browser anchoring) on an
 // engine that anchors, as on Safari before 27; 'on' forces it. Default: detect.
 const anchoringParam = params.get('anchoring')
@@ -500,7 +501,12 @@ function installSelfCheck() {
 }
 
 function installChat() {
-  const generated = generateTranscript({ rows, seed, origin: location.origin })
+  const generated = generateTranscript({
+    rows,
+    seed,
+    origin: location.origin,
+    ...(lastTurnRows > 0 ? { lastTurnRows } : {}),
+  })
   let items: TranscriptItem[] = generated.items
   const turnStarts = new Set(generated.turnStarts)
   const fixture = createHeaderFixture(20)

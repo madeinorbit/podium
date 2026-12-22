@@ -107,6 +107,8 @@ interface Scenario {
   selfCheck?: boolean
   /** The chat pane's width at open, px (POD-9198: the live app's split pane). */
   paneWidth?: number
+  /** Rows of the transcript's last turn, prompt to tail (see generateTranscript). */
+  lastTurnRows?: number
   /** Records with the composer focused (otherwise it is blurred after setup). */
   composer?: boolean
   setup?: (ctx: Ctx) => Promise<Outcome | void>
@@ -212,6 +214,89 @@ async function handFlicks(ctx: Ctx, slowdown: number): Promise<Outcome> {
 }
 const NO_FLING = 'no touch input on a desktop pointer device'
 const MOBILE_SCROLLBAR = 'overlay scrollbars on a phone: nothing to drag'
+
+/** POD-9198: the pinned shelf right after opening, while the prompt of the turn
+ *  the window starts in is kept out of flow: the shelf must name the prompt of
+ *  the row being read, and a click must land on that prompt in flow, at the
+ *  shelf's usual place, and stay there while the rows above it fill in. */
+function shelfAfterOpen(lastTurnRows?: number): Scenario {
+  return {
+    group: 'jumps',
+    ...(lastTurnRows ? { lastTurnRows } : {}),
+    record: async (ctx) => {
+      type Shelf = {
+        reader: string | null
+        expectedKey: string | null
+        shelfShown: boolean
+        shelfRight: boolean
+        rendered: boolean
+        detached: boolean
+        placeholder: boolean
+        inView: boolean
+      }
+      const shelf = () => ctx.call<Shelf | null>('__chatScroll.shelf()')
+      let shown = 0
+      let wrong = 0
+      let detachedShown = 0
+      let clicked: Shelf | null = null
+      type Landing = Shelf & { topPx: number | null }
+      let landed: Landing | null = null
+      let later: number | null = null
+      await ctx.phase('rest')
+      await sleep(400)
+      for (let step = 0; step < 30 && !clicked; step += 1) {
+        await bursts(ctx, 1, -700, 120, 500)
+        const now = await shelf()
+        if (!now?.shelfShown) continue
+        shown += 1
+        if (!now.shelfRight) wrong += 1
+        if (now.detached) {
+          detachedShown += 1
+          clicked = now
+          await ctx.phase('jump')
+          await ctx.mark('shelf click')
+          await ctx.page
+            .locator('.brief-shelf')
+            .first()
+            .click({ position: { x: 40, y: 10 } })
+          await sleep(1200)
+          await ctx.phase('rest')
+          await sleep(300)
+          landed = await ctx.call<Landing | null>(
+            `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
+              const row = s.querySelector('[data-transcript-row="' + arg + '"]');
+              const r = row?.getBoundingClientRect();
+              return { reader: null, expectedKey: arg, shelfShown: false, shelfRight: false,
+                rendered: Boolean(row), detached: row?.hasAttribute('data-transcript-detached') ?? false,
+                placeholder: row?.hasAttribute('data-transcript-placeholder') ?? false,
+                inView: Boolean(r) && r.height > 0 && r.bottom > box.top && r.top < box.bottom,
+                topPx: r ? Math.round((r.top - box.top) * 10) / 10 : null } })()`,
+            now.expectedKey,
+          )
+          // While the rows above it fill in, the prompt must stay where it landed.
+          await sleep(3000)
+          later = await ctx.call<number | null>(
+            `(() => { const s = __chatScroll.scroller(); const r = s.querySelector('[data-transcript-row="' + arg + '"]')?.getBoundingClientRect();
+              return r ? Math.round((r.top - s.getBoundingClientRect().top) * 10) / 10 : null })()`,
+            now.expectedKey,
+          )
+        }
+      }
+      return {
+        shelfShownSteps: shown,
+        shelfWrongSteps: wrong,
+        detachedShown,
+        clickedKey: clicked?.expectedKey ?? 'no detached prompt on the shelf',
+        landedInFlowInView: landed ? landed.inView && !landed.detached : null,
+        landedTopPx: landed?.topPx ?? null,
+        laterShiftPx:
+          landed?.topPx !== null && landed?.topPx !== undefined && later !== null
+            ? Math.round((later - landed.topPx) * 10) / 10
+            : null,
+      }
+    },
+  }
+}
 
 const SCENARIOS: Record<string, Scenario> = {
   'self-check': {
@@ -452,70 +537,11 @@ const SCENARIOS: Record<string, Scenario> = {
       }
     },
   },
-  // POD-9198: the pinned shelf right after opening, while the prompt of the turn
-  // the window starts in is kept out of flow: the shelf must name the prompt of
-  // the row being read, and a click on it must land on that prompt in flow.
-  'shelf-after-open': {
-    group: 'jumps',
-    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
-    record: async (ctx) => {
-      type Shelf = {
-        reader: string | null
-        expectedKey: string | null
-        shelfShown: boolean
-        shelfRight: boolean
-        rendered: boolean
-        detached: boolean
-        placeholder: boolean
-        inView: boolean
-      }
-      const shelf = () => ctx.call<Shelf | null>('__chatScroll.shelf()')
-      let shown = 0
-      let wrong = 0
-      let detachedShown = 0
-      let clicked: Shelf | null = null
-      let landed: Shelf | null = null
-      await ctx.phase('rest')
-      await sleep(400)
-      for (let step = 0; step < 30 && !clicked; step += 1) {
-        await bursts(ctx, 1, -700, 120, 500)
-        const now = await shelf()
-        if (!now?.shelfShown) continue
-        shown += 1
-        if (!now.shelfRight) wrong += 1
-        if (now.detached) {
-          detachedShown += 1
-          clicked = now
-          await ctx.phase('jump')
-          await ctx.mark('shelf click')
-          await ctx.page
-            .locator('.brief-shelf')
-            .first()
-            .click({ position: { x: 40, y: 10 } })
-          await sleep(2500)
-          await ctx.phase('rest')
-          await sleep(600)
-          landed = await ctx.call<Shelf | null>(
-            `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
-              const row = s.querySelector('[data-transcript-row="' + arg + '"]');
-              const r = row?.getBoundingClientRect();
-              return { reader: null, expectedKey: arg, shelfShown: false, shelfRight: false,
-                rendered: Boolean(row), detached: row?.hasAttribute('data-transcript-detached') ?? false,
-                placeholder: row?.hasAttribute('data-transcript-placeholder') ?? false,
-                inView: Boolean(r) && r.height > 0 && r.bottom > box.top && r.top < box.bottom } })()`,
-            now.expectedKey,
-          )
-        }
-      }
-      return {
-        shelfShownSteps: shown,
-        shelfWrongSteps: wrong,
-        detachedShown,
-        clickedKey: clicked?.expectedKey ?? 'no detached prompt on the shelf',
-        landedInFlowInView: landed ? landed.inView && !landed.detached : null,
-      }
-    },
-  },
+  // POD-9198: the pinned shelf right after opening (see shelfAfterOpen).
+  'shelf-after-open': shelfAfterOpen(),
+  // The same with the prompt about 1000 rows above the tail: the window's 300
+  // rows start some 700 rows below it.
+  'shelf-after-open-far': shelfAfterOpen(1000),
   // POD-9198: a chat evicted while its reader was up in the history opens again
   // at that row: right after the open, the row is one the open leaves unmeasured.
   'remembered-after-open': {
@@ -1267,6 +1293,7 @@ async function runOnce(
       ...(anchoring !== 'detect' ? { anchoring } : {}),
       ...(scenario.selfCheck ? { selfcheck: '1' } : {}),
       ...(scenario.paneWidth ? { paneWidth: String(scenario.paneWidth) } : {}),
+      ...(scenario.lastTurnRows ? { lastTurnRows: String(scenario.lastTurnRows) } : {}),
     })
     await page.goto(`${origin}/test/chat-scroll-recording.browser.html?${query}`)
     await page
