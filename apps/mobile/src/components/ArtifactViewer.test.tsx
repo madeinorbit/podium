@@ -89,7 +89,7 @@ vi.mock('react-native-reanimated', async () => {
 vi.mock('react-native-worklets', () => ({ scheduleOnRN: (fn: () => void) => fn() }))
 
 const { ArtifactViewer } = await import('./ArtifactViewer')
-const { fitInsets, fitSize, isZoomed, maxZoomFor, zoomRectAt } =
+const { fitInsets, fitSize, isZoomed, loadedSize, maxZoomFor, zoomRectAt } =
   await vi.importActual<typeof import('./ZoomableImage')>('./ZoomableImage')
 
 const art = (path: string): IssuePanelArtifact => ({ path, addedAt: '2026-11-01T00:00:00.000Z' })
@@ -346,4 +346,15 @@ it('fits, bounds and aims image zoom like Photos', () => {
     width: 160,
     height: 320,
   })
+})
+
+it('takes an image size from a load event only when the event names one', () => {
+  expect(loadedSize({ nativeEvent: { source: { width: 40, height: 20 } } })).toEqual({
+    width: 40,
+    height: 20,
+  })
+  // The phone web app hands over the browser's own event, which has no source.
+  expect(loadedSize({ nativeEvent: {} })).toBeNull()
+  expect(loadedSize({ nativeEvent: { source: null } })).toBeNull()
+  expect(loadedSize({ nativeEvent: { source: { width: 0, height: 0 } } })).toBeNull()
 })

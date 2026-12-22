@@ -46,6 +46,12 @@ export function maxZoomFor(natural: Size | null, fitted: Size, pixelRatio: numbe
   return Math.min(8, Math.max(4, toPixels * 2))
 }
 
+/** The size a load event names. The phone web app's images name none: their event is the browser's. */
+export function loadedSize(event: { nativeEvent: { source?: Partial<Size> | null } }): Size | null {
+  const { width, height } = event.nativeEvent.source ?? {}
+  return width && height && width > 0 && height > 0 ? { width, height } : null
+}
+
 /** The insets that centre fitted content in the box (UIKit's centerContent). */
 export function fitInsets(fitted: Size, box: Size) {
   const x = Math.max(0, (box.width - fitted.width) / 2)
@@ -156,8 +162,8 @@ export function ZoomableImage({
   }
   // Fallback when the size could not be read up front.
   const onLoad = (event: ImageLoadEvent) => {
-    const { width, height } = event.nativeEvent.source
-    if (!natural && width > 0 && height > 0) setNatural({ width, height })
+    const size = loadedSize(event)
+    if (!natural && size) setNatural(size)
   }
 
   return (
