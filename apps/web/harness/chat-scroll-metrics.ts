@@ -254,8 +254,7 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     // still there is the controller's own hold, not the reader's scroll (POD-9198).
     // Once a hold in the frame has left the edge, the browser anchors again:
     // its own scroll after it holds growth, attributed as anywhere else.
-    const atTopEdge =
-      a.scrollTop <= DEADBAND_PX && !(leftEdge && Math.abs(browser) >= DEADBAND_PX)
+    const atTopEdge = a.scrollTop <= DEADBAND_PX && !(leftEdge && Math.abs(browser) >= DEADBAND_PX)
     const shift =
       !(anchoringOn || b.anchoring) || anchorDy === null || atTopEdge ? 0 : anchorDy + ds
     if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
@@ -310,6 +309,17 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
         Math.sign(rest) === Math.sign(expected) &&
         Math.abs(rest) <= Math.abs(recent) + INPUT_LAG_PX
       if (within || against) reader = rest
+    } else if (
+      scriptedScroll === null &&
+      input &&
+      budget === null &&
+      Math.abs(shift) >= DEADBAND_PX
+    ) {
+      // The input in the window scrolls nothing (Escape, a click): a browser
+      // scroll that matches the anchor's shift is the browser's hold, not the
+      // reader's (POD-9198: 370 px read as unexplained after Find's Escape).
+      const rest = browser - shift + held
+      if (Math.abs(rest) < 1) reader = rest
     }
     if (scriptedScroll === null && budget !== null && Number.isFinite(budget) && input) {
       budget = Math.sign(budget) === Math.sign(reader) ? budget - reader : budget

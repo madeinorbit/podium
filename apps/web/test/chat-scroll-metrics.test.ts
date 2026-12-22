@@ -136,6 +136,25 @@ describe('controller writes with a slowed CPU (POD-9198)', () => {
     expect(run(600.75)).toBeGreaterThan(300)
   })
 
+  it('attributes a browser hold to the browser after an input that scrolls nothing', () => {
+    // Escape closed Find; 369 px enter above and the browser holds them.
+    const run = (prevTop: number) =>
+      runMetrics(
+        anchored(
+          [
+            frame(0, { t: 100, scrollTop: 2671, top: -4.56, prevTop: null, phase: 'rest' }),
+            frame(1, { t: 300, scrollTop: 3040, prevTop, phase: 'rest' }),
+          ],
+          {
+            inputs: [{ t: 50, type: 'keydown', key: 'Escape' }],
+            events: [write(250, 3041, 3040, -0.75, 'reconcile: hold anchor')],
+          },
+        ),
+      ).unexplainedMaxPx
+    expect(run(-4.31)).toBe(0)
+    expect(run(364.69)).toBeGreaterThan(300)
+  })
+
   it('credits a hold with the drift it measured, not its write rounded to a pixel', () => {
     // 999.44 px enter above; the browser holds 1000, the reader scrolls 47 up and
     // the controller writes the -0.56 px drift back as -1 px.
