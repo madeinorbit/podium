@@ -37,6 +37,7 @@ import type { QueryClient } from '../store/executor/driver'
 import { buildPgStoreDrizzle } from '../store/executor/pg-drizzle'
 import type { StoreDrizzle } from '../store/executor/sync-drizzle'
 import { WORKSPACE } from '../store/executor/sync-drizzle'
+import { openCapturedWrites } from '../test-support/capture-reach'
 import {
   FAMILY_SHAPES,
   isFragment,
@@ -166,6 +167,124 @@ function uncapturedOf(
   return out
 }
 
+/** Whether a rendered Postgres write adds to the capture: a capture form that captures something. */
+const capturing = (text: string) => (/"?sync_capture"?/.test(text) ? renderedWrites(text) : [])
+
+/**
+ * Public methods that run a captured write with no change-log commit in sight, each with why the
+ * write is still never refused (POD-9189). The list is the audit: a new method is either safe by
+ * its own code (the hook or the `WriteScope`, `test-support/capture-reach.ts`) or added here
+ * after every caller was read.
+ */
+const COMMITTED_BY_CALLER: ReadonlyMap<string, string> = new Map(
+  (
+    [
+      [
+        'Its service calls it inside its own change-log commit; checked caller by caller (POD-9189).',
+        [
+          'store/agent-profiles.ts:insert',
+          'store/agent-profiles.ts:update',
+          'store/agent-profiles.ts:delete',
+          'store/checkouts.ts:apply',
+          'store/events.ts:addSubscription',
+          'store/events.ts:removeSubscription',
+          'store/events.ts:setSubscriptionEnabled',
+          'store/housekeeping.ts:expireQueued',
+          'store/issues.ts:setIssueLabels',
+          'store/issues.ts:addIssueDep',
+          'store/issues.ts:removeIssueDep',
+          'store/issues.ts:purgeIssueUserState',
+          'store/issues.ts:deleteIssueChildRows',
+          'store/observation-checkpoints.ts:rebindExact',
+          'store/observation-checkpoints.ts:purge',
+          'store/person-memory.ts:insertFact',
+          'store/person-memory.ts:reinforceFact',
+          'store/person-memory.ts:replaceFact',
+          'store/person-memory.ts:restoreFact',
+          'store/person-memory.ts:rewriteFact',
+          'store/person-memory.ts:setTier',
+          'store/person-memory.ts:deleteFact',
+          'store/sessions.ts:detachDanglingIssueReferences',
+          'store/sessions.ts:addPin',
+          'store/sessions.ts:removePinsOf',
+          'store/sessions.ts:removePin',
+          'store/sessions.ts:setTabOrder',
+          'store/user-preferences.ts:set',
+          'store/user-preferences.ts:clear',
+          'store/workflows.ts:insertWorkflow',
+          'store/workflows.ts:insertRevision',
+          'store/workflows.ts:publishRevision',
+          'store/workflows.ts:setBinding',
+          'store/workflows.ts:insertRun',
+          'store/workflows.ts:updateRunStatus',
+          'store/workflows.ts:updateStep',
+          'store/workflows.ts:assignStep',
+          'store/workflows.ts:resetStep',
+        ],
+      ],
+      [
+        "`compareDraftDoc` answers whether the draft's listed time moves, and its caller commits when it does; ordinary typing captures nothing.",
+        [
+          'store/sessions.ts:setDraftDoc',
+          'store/sessions.ts:compareDraftDoc',
+          'store/sessions.ts:clearDraftIfText',
+          'store/sessions.ts:restoreDraftIfEmpty',
+        ],
+      ],
+      [
+        'It writes a `workspace_meta` or `meta` key no record reads, so it captures nothing.',
+        [
+          'store/chat-items.ts:saveCopyProgress',
+          'store/issues.ts:backfillLegacyWorktreeMachineIds',
+          'store/server-secrets.ts:ensureInstallationIdentity',
+          'store/settings.ts:legacyMutationReceiptCutoff',
+          'store/settings.ts:saveNoticeMailState',
+          'store/settings.ts:recordSetupEnrollment',
+          'store/settings.ts:finishSetup',
+          'store/settings.ts:completeDataMigration',
+          'store/settings.ts:recordAppliedMembershipVersion',
+          'store/settings.ts:saveClientLogLevel',
+          'store/settings.ts:saveClientLogLevelAnswer',
+          'store/settings.ts:recordLegacyIdentityLinksImported',
+          'store/sign-in-carry-over.ts:writePeriodEndIfAbsent',
+          'store/update-recovery.ts:insertHostedGrantValue',
+        ],
+      ],
+      [
+        "It changes only questions the record's row filter leaves out, so it captures nothing.",
+        [
+          'store/interactions.ts:recordDelivery',
+          'store/interactions.ts:retireClaimed',
+          'store/interactions.ts:pruneResolvedBefore',
+        ],
+      ],
+      [
+        "The settings repository's own capture hook (`setSettings`, `inSettingsCommit`) commits it.",
+        [
+          'store/settings.ts:updateDeployment',
+          'store/settings.ts:ensureTelemetryIdentity',
+          'store/settings.ts:setSettings',
+          'store/settings.ts:setSettingsFor',
+          'store/settings.ts:applyPreferencePatch',
+        ],
+      ],
+      [
+        "Its one caller, the update recovery store, writes it through the machine records' commit.",
+        ['store/update-recovery.ts:writeUpdateRecoveryValue'],
+      ],
+      [
+        "It takes captured changes out: the change-log commit's own drain, or the workspace purge and package import, which leave no reader.",
+        [
+          'packages/sync/src/adapters/sqlite/sync-repository.ts:drainCapture',
+          'packages/sync/src/adapters/sqlite/sync-repository.ts:retireCapture',
+          'store/workspace-purge.ts:discardCapture',
+          'store/workspace-package.ts:discardCapture',
+        ],
+      ],
+    ] as [string, string[]][]
+  ).flatMap(([why, keys]) => keys.map((key): [string, string] => [key, why])),
+)
+
 const fileOf = (key: string): string => key.slice(0, key.indexOf(':'))
 
 const SOURCE: SourceTree = {
@@ -239,6 +358,54 @@ describe('the write census (design 2.5)', () => {
     expect(Object.fromEntries(byFile)).toEqual(
       Object.fromEntries([...PENDING_CAPTURE].map(([file, { writes }]) => [file, writes])),
     )
+  })
+
+  it('finds a change-log commit behind every captured write, less the listed callers', () => {
+    const byFile = new Map<string, Set<string>>()
+    for (const key of uncapturedOf(keyed, capturing).keys()) {
+      const names = byFile.get(fileOf(key)) ?? new Set()
+      byFile.set(fileOf(key), names.add(key.slice(key.indexOf(':') + 1)))
+    }
+    // The finder sees captured writes at all: the sessions store has many.
+    expect(byFile.get('apps/server/src/store/sessions.ts')?.size).toBeGreaterThan(5)
+    const open = [...byFile].flatMap(([file, names]) =>
+      openCapturedWrites(file, SOURCE.read(file), names).map(({ name, through }) => ({
+        key: `${file.replace('apps/server/src/', '')}:${name}`,
+        through: through.join(', '),
+      })),
+    )
+    expect(
+      open
+        .filter(({ key }) => !COMMITTED_BY_CALLER.has(key))
+        .map(({ key, through }) => `${key} (${through})`),
+      'These write a synced row and neither run through a change-log commit (`throughChangeLog`) nor take a `WriteScope`. In production such a write is refused at commit. Use one of the two; list a method in COMMITTED_BY_CALLER only after checking every caller.',
+    ).toEqual([])
+    // No stale entry: each listed method is still open.
+    const found = new Set(open.map(({ key }) => key))
+    expect([...COMMITTED_BY_CALLER.keys()].filter((key) => !found.has(key))).toEqual([])
+  })
+
+  it('finds a planted write with no commit, and accepts the hook and the scope', () => {
+    const planted = (body: string) =>
+      openCapturedWrites(
+        'planted.ts',
+        `const flag = prepared((db, t) => captureWrite(db.update(t.sessions)))
+         export class Planted { ${body} }`,
+        new Set(['flag']),
+      ).map(({ name }) => name)
+    // The shape the copy of older chat items had: a private write reached from a public method.
+    expect(
+      planted(`async copyOlder(id) { await this.mark(id) }
+               private async mark(id) { await flag(this.db).run({ id }) }`),
+    ).toEqual(['copyOlder'])
+    expect(
+      planted(`async mark(id) {
+                 await throughChangeLog(this.hook, async () => await flag(this.db).run({ id }))
+               }`),
+    ).toEqual([])
+    expect(
+      planted(`async mark(_scope: WriteScope, id: string) { await flag(this.db).run({ id }) }`),
+    ).toEqual([])
   })
 
   it('reads the definitions of every server file that defines a query', () => {
