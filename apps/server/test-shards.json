@@ -2069,6 +2069,7 @@
         "apps/server/src/modules/automations/scheduler.test.ts",
         "apps/server/src/modules/bus.test.ts",
         "apps/server/src/modules/chat-bodies/routes.test.ts",
+        "apps/server/src/modules/chat-history/after-update.test.ts",
         "apps/server/src/modules/chat-history/link-handlers.test.ts",
         "apps/server/src/modules/chat-history/service.test.ts",
         "apps/server/src/modules/chat-history/upload-route.test.ts",
@@ -2488,6 +2489,7 @@
       ],
       "inputs": [
         "$TURBO_ROOT$/apps/cli/src/**",
+        "$TURBO_ROOT$/apps/daemon/src/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -2713,6 +2715,7 @@
         "src/modules/chat-bodies/read-route.ts",
         "src/modules/chat-bodies/routes.test.ts",
         "src/modules/chat-bodies/upload-route.ts",
+        "src/modules/chat-history/after-update.test.ts",
         "src/modules/chat-history/link-handlers.test.ts",
         "src/modules/chat-history/link-handlers.ts",
         "src/modules/chat-history/service.test.ts",

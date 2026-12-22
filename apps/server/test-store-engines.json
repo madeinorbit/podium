@@ -160,6 +160,7 @@
     "apps/server/src/modules/automations/scheduler.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/bus.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/chat-bodies/routes.test.ts": "Tool output bodies (POD-9059): the upload and read routes write and read chat_bodies, and a session's purge deletes them; that store behavior must hold on Postgres.",
+    "apps/server/src/modules/chat-history/after-update.test.ts": "The restart of the stopped copy of older chat items (POD-9189): its migration, the copy, the upload and the chat read run on both engines.",
     "apps/server/src/modules/checkouts/checkout-delivery.test.ts": "Checkout reach, loss and re-admission must preserve boolean roots and composite keys on both engines (POD-8230), including fixed batch statement budgets.",
     "apps/server/src/modules/checkouts/reports.test.ts": "Checkout reports, replay and saved rows across a server restart on both engines.",
     "apps/server/src/modules/checkouts/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

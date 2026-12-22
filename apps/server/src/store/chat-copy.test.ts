@@ -465,7 +465,7 @@ describe('chat.copy-runtime-items', () => {
     await migrate()
     expect(await row()).toEqual(waiting)
 
-    // Parked, as the build before left it: due in ten minutes, with fresh attempts.
+    // Parked, as the build before left it: due in two minutes, with fresh attempts.
     await queries.rootDb.run(
       sql`UPDATE jobs SET attempt = 8, parked_at = 1, due_at = NULL WHERE kind = ${kind}`,
     )
@@ -481,7 +481,7 @@ describe('chat.copy-runtime-items', () => {
       createdAt: waiting?.createdAt,
       revision: (waiting?.revision ?? 0) + 1,
     })
-    expect(restarted?.dueAt).toBeGreaterThanOrEqual(before - 1_000 + 600_000)
-    expect(restarted?.dueAt).toBeLessThanOrEqual(after + 1_000 + 600_000)
+    expect(restarted?.dueAt).toBeGreaterThanOrEqual(before - 1_000 + 120_000)
+    expect(restarted?.dueAt).toBeLessThanOrEqual(after + 1_000 + 120_000)
   })
 })
