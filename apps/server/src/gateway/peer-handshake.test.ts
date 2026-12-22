@@ -34,7 +34,7 @@ import {
   machineUseAllowed,
   type UpdateKeyRotation,
 } from '@podium/protocol'
-import { CAP_DELIVERY_ACCEPTED } from '@podium/protocol/daemon'
+import { CAP_CHAT_HISTORY_PROBLEM_V1, CAP_DELIVERY_ACCEPTED } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { mintPairingToken, openEnrollmentLedger } from '../enrollment-ledger'
@@ -321,21 +321,24 @@ describe('the daemon socket speaks the permanent envelope', () => {
     })
   })
 
-  it('accepts the delivery-accepted capability, so a daemon may report `accepted` (POD-4886)', async () => {
+  it.each([
+    ['report `accepted` (POD-4886)', CAP_DELIVERY_ACCEPTED],
+    ['report why a history cannot be copied (POD-9195)', CAP_CHAT_HISTORY_PROBLEM_V1],
+  ])('accepts the capability with which a daemon may %s', async (_what, cap) => {
     const reg = await registryWithMachine()
     const negotiated = await receiveDaemonFrame(
       createDaemonAcceptor({ machines: reg.live.machines, connectionId: 'caps-accepted' }),
       frame({
         type: 'peerHello',
         v: DAEMON_WIRE_VERSION,
-        caps: [CAP_DELIVERY_ACCEPTED],
+        caps: [cap],
         credential: { kind: 'machineToken', token: 'tok', machineHint: 'm1' },
       }),
     )
     expect(negotiated).toMatchObject({
       kind: 'established',
-      acceptedCaps: [CAP_DELIVERY_ACCEPTED],
-      reply: { caps: [CAP_DELIVERY_ACCEPTED] },
+      acceptedCaps: [cap],
+      reply: { caps: [cap] },
     })
   })
 

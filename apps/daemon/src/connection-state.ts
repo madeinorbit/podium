@@ -40,6 +40,7 @@ import {
   WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import {
+  CAP_CHAT_HISTORY_PROBLEM_V1,
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
@@ -306,6 +307,8 @@ export interface DaemonConnection {
   acceptsPictures(): boolean
   /** The live link accepted topics.v1 (ADR 7 Amendment 2). False while disconnected. */
   acceptsTopics(): boolean
+  /** The live link accepted `chat-history.problem.v1` (POD-9195). False while disconnected. */
+  acceptsChatHistoryProblems(): boolean
   /** The live link accepted `machine.settings.v1` (POD-7689). False while disconnected. */
   acceptsMachineSettings(): boolean
   /** The live link accepted machine.commands.v1 (POD-7688). False while disconnected. */
@@ -1394,6 +1397,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-8022: this daemon answers machine queries; the server sends them only once it
         // accepted this, and refuses a query to a link without it as `machine-too-old`.
         CAP_MACHINE_QUERIES_V1,
+        // POD-9195: this daemon says why a session's history keeps failing to come up; sent only
+        // once the server accepts it.
+        CAP_CHAT_HISTORY_PROBLEM_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1833,6 +1839,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     acceptsTopics() {
       return state === 'connected' && acceptedCaps.has(CAP_TOPICS_V1)
+    },
+    acceptsChatHistoryProblems() {
+      return state === 'connected' && acceptedCaps.has(CAP_CHAT_HISTORY_PROBLEM_V1)
     },
     acceptsMachineSettings() {
       return state === 'connected' && acceptedCaps.has(MACHINE_SETTINGS_CAPABILITY)

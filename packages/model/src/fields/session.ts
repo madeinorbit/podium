@@ -418,8 +418,12 @@ export type SessionWorkState = z.infer<typeof SessionWorkState>
  *  stored on the row (`history_state`) and written by the machine role from the daemon's
  *  report: absent while not handled, then `done`, `none` or `cannot-join`. */
 export const SESSION_HISTORY_STATES = ['done', 'none', 'cannot-join'] as const
+/** WHY IT KEEPS FAILING TO COME UP (POD-9195), while not handled: its machine cannot read it, or
+ *  cannot upload it (`history_problem`). The machine goes on trying; a state takes it away. */
+export const SESSION_HISTORY_PROBLEMS = ['unreadable', 'not-sent'] as const
 export const SessionHistory = z.object({
   historyState: z.enum(SESSION_HISTORY_STATES).optional(),
+  historyProblem: z.enum(SESSION_HISTORY_PROBLEMS).optional(),
 })
 export type SessionHistory = z.infer<typeof SessionHistory>
 

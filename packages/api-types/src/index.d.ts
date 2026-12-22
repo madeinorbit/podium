@@ -4578,6 +4578,7 @@ type Output_issues_get = (null) | ({
         handoffTargetMachineId?: (string & z.BRAND<"MachineId">) | undefined;
         harnessHandoff?: boolean | undefined;
         harnessPromptModeHints?: boolean | undefined;
+        historyProblem?: "not-sent" | "unreadable" | undefined;
         historyState?: "cannot-join" | "done" | "none" | undefined;
         issueId?: (string & z.BRAND<"IssueId">) | undefined;
         lastActiveAt: string;

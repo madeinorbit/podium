@@ -3569,6 +3569,7 @@ function mapSession(r: SessionSelect): SessionRow {
     archived: r.archived,
     hasTranscript: r.hasTranscript === true,
     ...(r.historyState ? { historyState: r.historyState } : {}),
+    ...(r.historyProblem ? { historyProblem: r.historyProblem } : {}),
     ...(r.concertmaster ? { concertmaster: true } : {}),
     ...(r.titleLocked ? { titleLocked: true } : {}),
     ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),

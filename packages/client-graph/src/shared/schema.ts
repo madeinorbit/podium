@@ -1148,6 +1148,12 @@ const DECLARED = defineSchema({
         source: meta(),
         note: 'What became of the history from before the item store (POD-9060): absent while its machine has not copied it up; `done`, `none` or `cannot-join`.',
       },
+      historyProblem: {
+        type: 'string',
+        optional: true,
+        source: meta(),
+        note: 'Why that copy keeps failing (POD-9195): `unreadable` or `not-sent`. Its machine goes on trying; absent once it worked.',
+      },
       queuedMessageCount: { type: 'number', optional: true, source: meta() },
       desired: { type: 'string', optional: true, source: meta() },
       revision: { type: 'number', optional: true, source: meta() },

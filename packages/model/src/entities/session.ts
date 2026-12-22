@@ -638,6 +638,8 @@ export const SessionMetaEntity = z.object({
    *  `done` (older pages are there to read), `none` (nothing older; a session started fresh is
    *  born so) or `cannot-join` (the machine's files do not hold the stored conversation's start). */
   historyState: z.enum(['done', 'none', 'cannot-join']).optional(),
+  /** Why that history keeps failing to come up, while not handled (POD-9195). */
+  historyProblem: z.enum(['unreadable', 'not-sent']).optional(),
   /** Static harness affordances projected from the server's AgentManifest. They
    *  are session-personal projection facts, not machine availability inventory;
    *  absent on old peers, shell sessions, and unknown harnesses. */

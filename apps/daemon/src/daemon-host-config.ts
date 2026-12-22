@@ -107,6 +107,7 @@ export function createDaemonHostConfig(input: {
     machineUploadUrl: (path) => machineUploadUrl(path, connection(), options),
     picturesAccepted: () => connection()?.acceptsPictures() ?? false,
     topicsAccepted: () => connection()?.acceptsTopics() ?? false,
+    historyProblemsAccepted: () => connection()?.acceptsChatHistoryProblems() ?? false,
     retryHandshake: () => connection()?.retryHandshake(),
     machineSettings,
     refreshCheckouts,

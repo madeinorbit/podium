@@ -67,6 +67,16 @@ describe('olderMessagesNote (POD-9195)', () => {
     )
   })
 
+  it('says why its machine keeps failing to hand them over', () => {
+    const day = dayLabel(december3, now)
+    expect(olderMessagesNote(facts({ reason: 'unreadable' }), now)).toBe(
+      `Messages before ${day} can’t be shown. Podium couldn’t read them on studio.`,
+    )
+    expect(
+      olderMessagesNote(facts({ reason: 'not-sent', empty: true, oldestAt: undefined }), now),
+    ).toBe('The messages of this chat can’t be shown. Podium couldn’t copy them from studio.')
+  })
+
   it('goes without a date when the oldest message has none', () => {
     expect(olderMessagesNote(facts({ reason: 'lost', oldestAt: undefined }), now)).toMatch(
       /^Older messages can’t be shown\./,

@@ -1513,6 +1513,7 @@ export class SessionModel extends EntityModel {
     const machine = this.host.model('machine', this.machineId)
     if (machine === LOADING) return undefined
     if (isGone(machine) || machine.revokedAt) return 'machine-gone'
+    if (this.historyProblem) return this.historyProblem as SessionOlderMessages
     if (!machine.onlineKnown) return undefined
     return isMachineOfflineForLiveTerminal(machine) ? 'machine-offline' : 'loading'
   }

@@ -359,6 +359,9 @@ const SESSION_AGGREGATE_KEYS = [
   'durableLabel',
   'effort',
   'exitCode',
+  // POD-9195: why that history keeps failing to come up (`history_problem`). Same writer, same
+  // truth for every viewer.
+  'historyProblem',
   // POD-9060: what became of the history from before the item store. Durable truth: it has a
   // column (`history_state`), the machine role writes it once from its daemon's report, it reads
   // the same for every viewer, and it is no provenance and no right.

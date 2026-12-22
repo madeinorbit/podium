@@ -548,6 +548,29 @@ describe('why older messages are missing (POD-9195)', () => {
     }
   })
 
+  it.each([
+    true,
+    false,
+  ])('a chat whose history is long there opens with its one page read (more above: %s)', async (hasMore) => {
+    const read = vi.fn(
+      async (): Promise<Page> => ({
+        items: [kept('a', 1)],
+        head: 's:1',
+        hasMore,
+        historyState: 'done',
+      }),
+    )
+    const f = opened(read)
+    try {
+      runInAction(() => f.session.set({ status: 'hibernated', historyState: 'done' }))
+      await f.conversation.start()
+      await storedReadSettled()
+      expect(read).toHaveBeenCalledTimes(1)
+    } finally {
+      f.dispose()
+    }
+  })
+
   it('shows older messages the moment the machine has sent them, and drops the note', async () => {
     const pages: Page[] = [
       { items: [kept('a', 1)], head: 's:1', hasMore: false, historyState: null },

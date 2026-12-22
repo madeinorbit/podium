@@ -11,6 +11,10 @@ export type SessionOlderMessages =
   | 'machine-gone'
   /** Its machine answered: it could not find where they belong. */
   | 'lost'
+  /** Its machine keeps failing to read them. */
+  | 'unreadable'
+  /** Its machine keeps failing to upload them. */
+  | 'not-sent'
 
 /** The same, or why this client app could not read the chat from the server. */
 export type OlderMessagesReason =
@@ -58,6 +62,10 @@ export function olderMessagesNote(facts: OlderMessages | null, now: Date): strin
       return `${dated} ${empty ? 'can’t be shown' : 'may be missing'}. They were on ${machine}, which is no longer connected to Podium.`
     case 'lost':
       return `${dated} can’t be shown. Podium couldn’t recover them from ${machine}.`
+    case 'unreadable':
+      return `${dated} can’t be shown. Podium couldn’t read them on ${machine}.`
+    case 'not-sent':
+      return `${dated} can’t be shown. Podium couldn’t copy them from ${machine}.`
     case 'app-offline':
       return `You’re offline. ${older} will appear here once you’re connected again.`
     case 'not-read':

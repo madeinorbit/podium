@@ -30,6 +30,7 @@ import {
   isNull,
   lt,
   lte,
+  ne,
   notExists,
   or,
   type SQL,
@@ -47,6 +48,7 @@ import {
 } from './executor/sync-drizzle'
 
 export type ChatHistoryState = 'done' | 'none' | 'cannot-join'
+export type ChatHistoryProblem = 'unreadable' | 'not-sent'
 
 /** A session whose history is not handled, with its lowest stored item's place. */
 export interface ChatHistoryCandidate {
@@ -141,7 +143,7 @@ const setState = prepared((db, t) =>
   captureWrite(
     db
       .update(t.sessions)
-      .set({ historyState: sql.placeholder('state') as never })
+      .set({ historyState: sql.placeholder('state') as never, historyProblem: null })
       .where(
         inWorkspace(
           t.sessions,
@@ -248,6 +250,29 @@ export type ChatHistoryRangeCheck =
         | 'overlap'
         | 'other-file'
     }
+
+/** Why the history keeps failing, on a session `setState` would still take; not the same again. */
+const setProblem = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({ historyProblem: sql.placeholder('problem') as never })
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'sessionId')),
+          eq(t.sessions.machineId, param(t.sessions.machineId, 'machineId')),
+          isNull(t.sessions.deletedAt),
+          isNull(t.sessions.historyState),
+          or(
+            isNull(t.sessions.historyProblem),
+            ne(t.sessions.historyProblem, param(t.sessions.historyProblem, 'problem')),
+          ),
+        ),
+      )
+      .returning({ id: t.sessions.id }),
+  ).prepare(),
+)
 
 /**
  * `none` back to not handled, while the session has no stored item: for a conversation the session
@@ -382,6 +407,20 @@ export class ChatHistoryRepository {
     state: ChatHistoryState,
   ): Promise<boolean> {
     const rows = (await setState(this.db).all({ sessionId, machineId, state })) as unknown[]
+    return rows.length > 0
+  }
+
+  /**
+   * Record why a session's history keeps failing to come up (POD-9195), as `setState` records its
+   * end. The session stays not handled, so its machine is asked for it again.
+   */
+  async setProblem(
+    _scope: WriteScope,
+    sessionId: SessionId,
+    machineId: MachineId,
+    problem: ChatHistoryProblem,
+  ): Promise<boolean> {
+    const rows = (await setProblem(this.db).all({ sessionId, machineId, problem })) as unknown[]
     return rows.length > 0
   }
 

@@ -16,6 +16,7 @@
  *   write is a ledger commit on the daemon's writer (`sessions.daemon`): the commit drains the
  *   row's change capture and the session's new state reaches every client (POD-9119; a bare
  *   transaction is refused with `UndrainedChangeCapture` once the store's change log is attached).
+ *   A machine that keeps failing says why instead (`sessions.history_problem`, POD-9195).
  */
 import type { BlobKey, BlobStore } from '@podium/blob-store'
 import { itemFingerprint } from '@podium/harness/driver'
@@ -235,8 +236,13 @@ export class ChatHistoryService {
   ): Promise<ChatHistoryResultSavedMessage> {
     const store = this.deps.store
     const { result: changed } = await this.deps.writer.commit({
-      write: async (scope) =>
-        await store.chatHistory.setState(scope, msg.sessionId as SessionId, machineId, msg.state),
+      write: async (scope) => {
+        const { state } = msg
+        const sessionId = msg.sessionId as SessionId
+        return state === 'unreadable' || state === 'not-sent'
+          ? await store.chatHistory.setProblem(scope, sessionId, machineId, state)
+          : await store.chatHistory.setState(scope, sessionId, machineId, state)
+      },
     })
     if (!changed)
       log.info('history result for a session not open to it', {

@@ -204,6 +204,9 @@ describe('older history after the update that restarts the copy', () => {
             sessionId,
             state,
           }),
+        problem: async (sessionId, state) => {
+          throw new Error(`${sessionId}: ${state}`)
+        },
       },
       readSource: async ({ sessionId }) => {
         const id = asSessionId(sessionId)

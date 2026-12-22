@@ -3,14 +3,17 @@
 //   node harness/older-messages-arrival.mjs <outdir> <webOrigin> <phoneOrigin>
 // The servers are the ones older-messages-shots.mjs names.
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { chromium } from '@playwright/test'
+import { chromium, webkit } from '@playwright/test'
 
 const [out, web, phone] = process.argv.slice(2)
 mkdirSync(out, { recursive: true })
-const browser = await chromium.launch({
+// PW_ENGINE=webkit: the engine of the desktop app and of iOS (PW_EXEC then names its launcher).
+const engine = process.env.PW_ENGINE === 'webkit' ? webkit : chromium
+const browser = await engine.launch({
   ...(process.env.PW_EXEC ? { executablePath: process.env.PW_EXEC } : {}),
-  args: ['--no-sandbox'],
+  ...(engine === chromium ? { args: ['--no-sandbox'] } : {}),
 })
+console.log(`${engine.name()} ${browser.version()}`)
 const LATE = 60
 const surfaces = [
   {

@@ -286,4 +286,37 @@ describe('chat history service', () => {
     ).rejects.toThrow()
     expect((await store.sessions.getSession(later))?.historyState).toBeUndefined()
   })
+
+  it('keeps asking for a session whose history fails, says why, and takes that back (POD-9195)', async () => {
+    const { store, files } = await fixture()
+    const s = await session(store, 's', 1)
+    const elsewhere = await session(store, 'elsewhere', 2, { machineId: asMachineId('other') })
+    const { writer, appended } = recordTestWriter(store, { kinds: ['session'] })
+    const service = new ChatHistoryService({ store, files, now: () => NOW, writer })
+    const report = async (sessionId: SessionId, state: 'unreadable' | 'not-sent' | 'done') =>
+      await service.result(MACHINE, { type: 'chatHistoryResult', requestId: 'r', sessionId, state })
+    const stored = async (id: SessionId) => {
+      const row = await store.sessions.getSession(id)
+      return [row?.historyState, row?.historyProblem]
+    }
+    const listed = async () =>
+      (
+        await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+      ).sessions.map((x) => x.sessionId)
+
+    await report(s, 'unreadable')
+    expect(await stored(s)).toEqual([undefined, 'unreadable'])
+    expect(appended.at(-1)).toMatchObject({ id: s, value: { historyProblem: 'unreadable' } })
+    expect(await listed()).toEqual([s])
+    // The same again writes nothing.
+    await report(s, 'unreadable')
+    expect(appended).toHaveLength(1)
+    await report(s, 'done')
+    expect(await stored(s)).toEqual(['done', undefined])
+    // Handled: no problem any more. Another machine's session: not this machine's to say.
+    await report(s, 'not-sent')
+    await report(elsewhere, 'not-sent')
+    expect(await stored(s)).toEqual(['done', undefined])
+    expect(await stored(elsewhere)).toEqual([undefined, undefined])
+  })
 })

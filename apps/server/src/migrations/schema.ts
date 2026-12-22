@@ -412,6 +412,12 @@ export const sessions = sqliteTable(
      */
     historyState: text('history_state').$type<'done' | 'none' | 'cannot-join'>(),
     /**
+     * WHY THAT HISTORY KEEPS FAILING TO COME UP (POD-9195), while `history_state` is null: its
+     * machine cannot read it (`unreadable`) or cannot upload it (`not-sent`). The machine goes
+     * on trying, and the state it reports in the end clears this. Additive.
+     */
+    historyProblem: text('history_problem').$type<'unreadable' | 'not-sent'>(),
+    /**
      * THE TITLE IS LOCKED (POD-7671): the agent set a specific title, or the first prompt
      * named the session, so the prompt-title fallback no longer renames it. Stored because
      * the daemon reports a title only when it changes: after a server restart an unchanged

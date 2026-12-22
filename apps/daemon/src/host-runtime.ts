@@ -484,6 +484,8 @@ export async function createDaemonHostRuntime(args: {
    * as `topicPublish`. Absent or false keeps the pre-topics always-on sample.
    */
   topicsAccepted?: () => boolean
+  /** The live link accepted chat-history.problem.v1 (POD-9195). */
+  historyProblemsAccepted?: () => boolean
   retryHandshake?: () => void
   /** Settings held by the daemon (POD-7689), when the daemon database is open. Features
    *  register their handlers on it through the context; the caller starts it. */
@@ -2394,7 +2396,10 @@ export async function createDaemonHostRuntime(args: {
   context = ctx
   // The history backfill (POD-9060): after every connect, the sessions whose history from
   // before the item store is not on the server yet, uploaded in the background.
-  const chatHistoryCalls = new ChatHistoryCalls({ send })
+  const chatHistoryCalls = new ChatHistoryCalls({
+    send,
+    problemsAccepted: () => args.historyProblemsAccepted?.() === true,
+  })
   ctx.chatHistoryCalls = chatHistoryCalls
   const chatHistory =
     args.runtimeEventsPending && args.machineUploadUrl

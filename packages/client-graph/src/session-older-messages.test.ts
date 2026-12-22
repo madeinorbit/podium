@@ -62,6 +62,11 @@ it('follows the machine until the history is handled', () => {
     // The supervisor answers for a daemon that is down: it still sends nothing.
     condition(true, false)
     expect(seen).toBe('machine-offline')
+    // It keeps failing: said whether the machine is there or not, until it works.
+    session({ historyProblem: 'unreadable' })
+    expect(seen).toBe('unreadable')
+    session({ historyProblem: 'not-sent', historyState: 'done' })
+    expect(seen).toBeUndefined()
     session({ historyState: 'cannot-join' })
     expect(seen).toBe('lost')
     session({ historyState: 'none' })
