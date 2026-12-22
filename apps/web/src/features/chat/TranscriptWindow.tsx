@@ -135,6 +135,12 @@ interface Entry {
    * until the reader comes near it, or a reveal, Find or Select All mounts it. */
   deferred: boolean
   operator: boolean
+  /** Out of flow: the shelf's prompt kept above rows that are not rendered.
+   *  It has no height and is not on screen, so it is not part of the gap. */
+  detached: boolean
+  /** The feed's word that the row is a prompt: an unmeasured row has no
+   *  markup to read it from, and the shelf must not look past it. */
+  promptRow: boolean
 }
 function boundary(
   keys: readonly string[],
@@ -214,9 +220,11 @@ export const TRANSCRIPT_ROW_STYLE = {
 export interface TranscriptWindow {
   register: (key: string, entry: Entry) => () => void
   /** Whether a row draws its rich content on its first render. */
-  opensMounted: (key: string) => boolean
+  opensMounted: (key: string, detached?: boolean) => boolean
   /** A row that enters now lands above an unmeasured row: it enters unmeasured. */
-  entersAboveGap: (key: string) => boolean
+  entersAboveGap: (key: string, detached?: boolean) => boolean
+  /** The row left the flow or came back to it. */
+  setDetached: (key: string, detached: boolean) => void
   /** A deferred row was measured; continue filling the open. */
   settled: () => void
   /** Fill a deferred batch ahead of a prepared page. True while it must wait. */
@@ -293,6 +301,7 @@ export function useTranscriptWindow(
     let gap = false
     for (let at = list.length - 1; at >= 0 && !gap; at--) {
       const entry = entries.current.get(list[at]!)
+      if (entry?.detached) continue
       if (entry?.deferred && !entry.mounted) gap = true
       else below.add(list[at]!)
     }
@@ -300,16 +309,20 @@ export function useTranscriptWindow(
     return gap ? below : null
   }, [])
   const entersAboveGap = useCallback(
-    (key: string) => {
+    (key: string, detached = false) => {
+      if (detached) return false
       const below = belowGap(rendering.current)
       return below !== null && !below.has(key)
     },
     [belowGap],
   )
+  // A detached prompt always draws: the shelf reads its text, and with no
+  // height it cannot put a row above the gap on screen.
   const opensMounted = useCallback(
-    (key: string) =>
-      !entersAboveGap(key) &&
-      (!opening.current || opening.current.has(key) || entries.current.has(key)),
+    (key: string, detached = false) =>
+      detached ||
+      (!entersAboveGap(key) &&
+        (!opening.current || opening.current.has(key) || entries.current.has(key))),
     [entersAboveGap],
   )
   // Every live row registered under a key, newest last. The feed can briefly
@@ -587,9 +600,23 @@ export function useTranscriptWindow(
     const pending: string[] = []
     for (const key of list) {
       const entry = entries.current.get(key)
-      if (entry?.deferred && !entry.mounted) pending.push(key)
+      if (entry?.deferred && !entry.mounted && !entry.detached) pending.push(key)
     }
     return pending
+  }, [])
+  /** A row that leaves the flow draws at once (the shelf reads it). One that
+   *  comes back is in flow again: above the gap, the keys change that brought
+   *  it back defers it (holdAboveGap runs after the rows' effects). */
+  const setDetached = useCallback((key: string, detached: boolean) => {
+    const entry = entries.current.get(key)
+    if (!entry || entry.detached === detached) return
+    entry.detached = detached
+    gapCache.current = null
+    if (detached && !entry.mounted) {
+      entry.mounted = true
+      mounted.current.add(key)
+      entry.publish(true)
+    }
   }, [])
   const requested = useRef(false)
   const requestBackfill = useCallback(() => {
@@ -622,17 +649,17 @@ export function useTranscriptWindow(
     let gap = list.length - 1
     for (; gap >= 0; gap--) {
       const entry = entries.current.get(list[gap]!)
-      if (entry?.deferred && !entry.mounted) break
+      if (entry?.deferred && !entry.mounted && !entry.detached) break
     }
     for (let at = 0; at < gap; at++) {
       const entry = entries.current.get(list[at]!)
-      if (!entry || (entry.deferred && !entry.mounted)) continue
+      if (!entry || entry.detached || (entry.deferred && !entry.mounted)) continue
       entry.deferred = true
       entry.height = 0
       entry.text = ''
       entry.revealing = false
-      // Unknown until it draws again, like any unmeasured row's prompt.
-      entry.operator = false
+      // Its markup is gone until it draws again: the feed's word stands in.
+      entry.operator = entry.promptRow
       promptsChanged.current = true
       changed(entry.key)
       entry.mounted = false
@@ -1028,6 +1055,7 @@ export function useTranscriptWindow(
       register,
       opensMounted,
       entersAboveGap,
+      setDetached,
       settled,
       requestBackfill,
       prepare,
@@ -1042,6 +1070,7 @@ export function useTranscriptWindow(
       register,
       opensMounted,
       entersAboveGap,
+      setDetached,
       settled,
       requestBackfill,
       prepare,
@@ -1074,6 +1103,7 @@ export function TranscriptWindowRow({
   geometryKey,
   folded = false,
   detached = false,
+  prompt = false,
   children,
 }: {
   window: TranscriptWindow
@@ -1086,6 +1116,10 @@ export function TranscriptWindowRow({
    *  no height and nothing on screen. Its content ends at its top edge, where
    *  the shelf takes the prompt over as the reader passes it. */
   detached?: boolean
+  /** The row is an operator prompt. Its markup says so once it draws; until
+   *  then (unmeasured, POD-9198) the shelf's lookup still counts it, and
+   *  stops there instead of pinning an older prompt above the gap. */
+  prompt?: boolean
   children: ReactNode | ((remounted: boolean) => ReactNode)
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -1098,11 +1132,13 @@ export function TranscriptWindowRow({
     // A zero-height row (a folded member) renders nothing: mount it as is.
     // Above the gap the row enters unmeasured too: the gap is the head.
     initial.current =
-      prepared && prepared.height > 0 && !windowing.entersAboveGap(rowKey) ? prepared : undefined
+      prepared && prepared.height > 0 && !detached && !windowing.entersAboveGap(rowKey)
+        ? prepared
+        : undefined
   }
   const shell = initial.current
   const [mounted, setMounted] = useState(
-    () => shell === undefined && windowing.opensMounted(rowKey),
+    () => shell === undefined && windowing.opensMounted(rowKey, detached),
   )
   const [finding, setFinding] = useState(false)
   const entry = useRef<Entry | null>(null)
@@ -1134,11 +1170,16 @@ export function TranscriptWindowRow({
       finding: false,
       nativeProxy: false,
       revealing: false,
-      operator: first?.operator ?? Boolean(ref.current!.querySelector(OPERATOR_PROMPT)),
+      operator: first?.operator ?? (prompt || Boolean(ref.current!.querySelector(OPERATOR_PROMPT))),
+      detached,
+      promptRow: prompt,
     }
     entry.current = value
     return windowing.register(rowKey, value)
   }, [rowKey, windowing, publish])
+  useLayoutEffect(() => {
+    windowing.setDetached(rowKey, detached)
+  }, [detached, rowKey, windowing])
   useLayoutEffect(() => {
     if (entry.current) entry.current.index = index
   }, [index])
@@ -1160,7 +1201,8 @@ export function TranscriptWindowRow({
     windowing.measure(entry.current)
     if (entry.current.deferred) {
       entry.current.deferred = false
-      entry.current.operator = Boolean(entry.current.node.querySelector(OPERATOR_PROMPT))
+      entry.current.operator =
+        entry.current.promptRow || Boolean(entry.current.node.querySelector(OPERATOR_PROMPT))
       windowing.settled()
     }
     if (!wasMounted.current) windowing.schedule()
@@ -1268,7 +1310,7 @@ export function TranscriptWindowRow({
       // styles.css must not depend on the prompt's markup being mounted. A
       // detached prompt is not above the next row: no seam.
       data-transcript-operator={
-        !detached && (entry.current?.operator ?? shell?.operator) ? '' : undefined
+        !detached && (entry.current?.operator ?? shell?.operator ?? prompt) ? '' : undefined
       }
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}

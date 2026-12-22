@@ -9,7 +9,7 @@ let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
 let observers: ResizeObserverCallback[] = []
 let currentWindow: ReturnType<typeof useTranscriptWindow>
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', open = 0, duplicate, ghost, images = false, head = false, detach = false }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', open = 0, duplicate, ghost, images = false, head = false, detach = false, promptAt }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean; promptAt?: number }) {
   const scroll = useRef<HTMLDivElement | null>(null)
   const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
   // A second row under an existing key, as the feed's preview seed is while its
@@ -22,7 +22,7 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', bou
   }, [keys, duplicate, ghost, head])
   const windowing = useTranscriptWindow(ordered, scroll, mode, open)
   currentWindow = windowing
-  const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === boundaryAt ? boundary : undefined} detached={detach && index === 0}>
+  const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === boundaryAt ? boundary : undefined} detached={detach && index === 0} prompt={index === promptAt}>
     {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button>{images && index === 1 && <img alt="" src="/sized.png" width="10" height="10" />}{images && index === 2 && <img alt="" src="/unsized.png" />}{images && index === 3 && <span data-transcript-sized=""><img alt="" src="/framed.png" /></span>}</div>}
   </TranscriptWindowRow>
   return <div ref={scroll} data-scroller>
@@ -557,8 +557,9 @@ it('leaves the column alone while the browser anchors', () => {
 
 /** POD-9198: no row has a height or rich content above a row that still waits
  *  for its height. */
+/** No row in flow above an unmeasured row. A detached row is out of flow. */
 const gapIsHead = () => {
-  const rows = [...host.querySelectorAll<HTMLElement>('[data-transcript-row]')]
+  const rows = [...host.querySelectorAll<HTMLElement>('[data-transcript-row]:not([data-transcript-detached])')]
   const waiting = (row: HTMLElement) => row.hasAttribute('data-transcript-placeholder') && row.style.height === '0px'
   const lowest = rows.findLastIndex(waiting)
   return rows.slice(0, Math.max(0, lowest)).every(waiting)
@@ -644,4 +645,28 @@ it('fills the gap above a reader the wheel moves in one batch, not row by row', 
   paint()
   expect(waiting()).toBe(0)
   expect(gapIsHead()).toBe(true)
+})
+
+it('draws a detached prompt above unmeasured rows, so the shelf can read it, and keeps the gap the head', () => {
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="detached-gap" count={100} open={16} detach operator />))
+  const row = shell(0)
+  expect(row.hasAttribute('data-transcript-detached')).toBe(true)
+  expect(row.hasAttribute('data-transcript-placeholder')).toBe(false)
+  expect(row.querySelector('[data-message]')).not.toBeNull()
+  expect(row.style.height).toBe('0px')
+  expect(rich(40)).toBeNull()
+  expect(gapIsHead()).toBe(true)
+})
+
+it('counts an unmeasured prompt row as a prompt, so the shelf stops there and pins nothing older', () => {
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="unmeasured-prompt" count={100} open={16} detach operator promptAt={50} />))
+  const row = shell(50)
+  expect(row.style.height).toBe('0px')
+  expect(rich(50)).toBeNull()
+  // The window's prompt table, the shelf's lookup: the unmeasured prompt is in it.
+  expect(row.hasAttribute('data-transcript-operator')).toBe(true)
+  const layout = transcriptGeometry(host.querySelector<HTMLElement>('[data-scroller]')!)!.read()!
+  expect(layout.prompts.map(at => layout.node(at)?.getAttribute('data-transcript-row'))).toContain('row-50')
 })

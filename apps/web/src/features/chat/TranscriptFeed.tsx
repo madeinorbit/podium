@@ -1004,6 +1004,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                 index={index}
                 folded={foldShape.hidden.has(index)}
                 detached={alone}
+                prompt={isOperatorPromptRow(row)}
                 geometryKey={`${geometryKeyAt(
                   list,
                   pos,
