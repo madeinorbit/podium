@@ -6080,6 +6080,16 @@ type Output_setup_complete = {
     port?: number | undefined;
     profileOnStall?: boolean | undefined;
     publicUrl?: string | undefined;
+    serverMovedTo?: undefined | {
+        bindHost: string;
+        port: number;
+        statement: {
+            at: string;
+            kind: "machine";
+            movedTo: string;
+            signature: string;
+        };
+    };
     serverUrl?: string | undefined;
     sync?: undefined | {
         deltaCatchUp?: "collapsed" | "replay" | undefined;
