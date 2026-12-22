@@ -5,6 +5,8 @@
  * sweep's transaction, and the record reaches the change log. Over a real store, on both engines.
  */
 
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   asMachineId,
   asWorkspaceId,
@@ -218,6 +220,63 @@ describe('the ledger composition', () => {
       await runner.close(0)
       await stores.close()
       await own.close()
+    }
+  })
+})
+
+/**
+ * A REPOSITORY WRITES PLAINLY WHILE ITS CHANGE-LOG HOOK IS MISSING (`throughChangeLog`): right for
+ * a store with no change log, refused at commit in production once such a write captures a change
+ * (POD-9189). So every hook a repository declares must be installed by the one composition.
+ */
+describe('the change-log hooks', () => {
+  /** `Class.field` of every hook declared in a class of `store/`. */
+  const declaredHooks = (text: string): { owner: string; field: string }[] => {
+    const hooks: { owner: string; field: string }[] = []
+    let owner = ''
+    for (const line of text.split('\n')) {
+      owner = /^export class (\w+)/.exec(line)?.[1] ?? (line === '}' ? '' : owner)
+      const field =
+        /^ {2}(?:private )?(\w+)\??: (?:\w*FeedCapture|ChangeLogCommit)(?: \| undefined)?$/.exec(
+          line,
+        )
+      if (owner !== '' && field) hooks.push({ owner, field: field[1] as string })
+    }
+    return hooks
+  }
+
+  it('are all installed by the composition', async () => {
+    const dir = join(import.meta.dirname, 'store')
+    const declared = readdirSync(dir, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.ts') && !file.includes('.test.'))
+      .flatMap((file) => declaredHooks(readFileSync(join(dir, file), 'utf8')))
+    // The finder finds them at all.
+    expect(declared.length).toBeGreaterThan(10)
+    expect(declared).toContainEqual({ owner: 'ChatItemsRepository', field: 'sessionRecordWrite' })
+
+    const bare = await openTestStore(':memory:')
+    const stores = testRecordWritingStores(bare.database)
+    try {
+      const store = await stores.store(bare.workspaceId)
+      const repositories = new Map<string, Record<string, unknown>>()
+      const collect = (holder: object, depth: number): void => {
+        for (const value of Object.values(holder)) {
+          // The prototype, not a property: a Postgres store's `db` refuses every property read.
+          if (typeof value !== 'object' || value === null) continue
+          const name = Object.getPrototypeOf(value)?.constructor?.name ?? ''
+          if (!name.endsWith('Repository') || repositories.has(name)) continue
+          repositories.set(name, value)
+          if (depth > 0) collect(value, depth - 1)
+        }
+      }
+      collect(store, 2)
+      const missing = declared
+        .filter(({ owner, field }) => typeof repositories.get(owner)?.[field] !== 'function')
+        .map(({ owner, field }) => `${owner}.${field}`)
+      expect(missing).toEqual([])
+    } finally {
+      await stores.close()
+      await bare.close()
     }
   })
 })
