@@ -6063,6 +6063,13 @@ type Output_setup_complete = {
         at: string;
         bindHost: string;
         port: number;
+        statement?: undefined | {
+            at: string;
+            kind: "hosted";
+            movedTo: string;
+            signature: string;
+            workspaceId: string;
+        };
         url: string;
         workspaceSlug?: string | undefined;
     };
