@@ -55,6 +55,7 @@ export {
 } from './meta'
 export {
   type DaemonMigrationPlan,
+  isNewerDaemonDatabase,
   NewerDaemonDatabaseError,
 } from './migrate'
 export {

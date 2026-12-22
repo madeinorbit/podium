@@ -128,16 +128,9 @@ export class ChatViewModel {
   @lazy get behindSince(): number | null {
     return this.conversation.transcript.behindSince
   }
-  /**
-   * The session's older history is still being copied up from its machine (POD-9056, POD-9060):
-   * the server has no word on it yet, and the machine can still send it. A revoked machine never
-   * will, so then nothing is said.
-   */
-  @lazy get historyCopying(): boolean {
-    const session = this.session
-    if (!session?.machineId || session.historyState) return false
-    const machine = here(this.conversation.pool.model('machine', session.machineId))
-    return machine !== undefined && !machine.revokedAt
+  /** Why the messages above the oldest one are missing (POD-9195). */
+  @lazy get olderMessages() {
+    return this.conversation.olderMessages
   }
   @lazy get canInterrupt(): boolean {
     return this.conversation.sends.canInterrupt
@@ -253,7 +246,9 @@ export class ChatViewModel {
       : false
   }
   @lazy get presenceOfflineMachineName(): string | null {
-    if (!this.active) return null
+    // The note at the start of the chat says it in the same spot (POD-9195).
+    if (!this.active || (this.olderMessages?.reason === 'machine-offline' && !this.moreAbove))
+      return null
     const pool = this.conversation.pool
     const id = this.session?.machineId
     // Presence is the machine model's LiveStore reading. Its durable row has

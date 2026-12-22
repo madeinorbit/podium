@@ -40,6 +40,9 @@ class Socket extends EventTarget {
   }
   send() {}
   close() {}
+  receive(frame: object) {
+    this.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify(frame) }))
+  }
   end(code: number, opened: boolean) {
     if (opened) this.dispatchEvent(new Event('open'))
     this.readyState = 3
@@ -50,7 +53,11 @@ class Socket extends EventTarget {
 const target = (slot: string, n: number, base = `https://podium.example/live/${slot}`) =>
   ({ workspaceId: 'ws_1', slot, base, token: `tok${n}`, expiresInMs: 60_000 }) as LiveTarget
 
-function supervisor(answers: LiveResolution[], serverUrl = 'wss://podium.example') {
+function supervisor(
+  answers: LiveResolution[],
+  serverUrl = 'wss://podium.example',
+  workspaceId?: string,
+) {
   vi.useFakeTimers()
   Socket.all = []
   vi.stubGlobal('WebSocket', Socket)
@@ -70,6 +77,7 @@ function supervisor(answers: LiveResolution[], serverUrl = 'wss://podium.example
     stateDir: dir,
     state,
     serverUrl,
+    ...(workspaceId ? { workspaceId } : {}),
     build: { appVersion: 'test' },
     deliveryCaps: [],
     report: () => ({ server: service, agentExecution: service }),
@@ -220,11 +228,41 @@ describe('the machine link asks the live directory before every dial', () => {
     }
   })
 
-  it('a server older than this machine: no bare dial, asked again after a minute', async () => {
-    const { connection, asks } = supervisor([
-      { ok: false, refusal: 'server-too-old', status: 404 },
-      { ok: true, target: target('m1', 1) },
-    ])
+  it('a self-hosted server from before the directory gets the plain dial, until it has one', async () => {
+    const { connection, asks } = supervisor(
+      [
+        { ok: false, refusal: 'server-too-old', status: 404 },
+        { ok: true, target: target('local', 1, 'http://box.example:7777') },
+      ],
+      'ws://box.example:7777',
+    )
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(Socket.all.map((socket) => socket.url)).toEqual(['ws://box.example:7777/machine'])
+      Socket.all[0]?.dispatchEvent(new Event('open'))
+      Socket.all[0]?.receive({ type: 'peerHelloOk', v: 4, caps: [] })
+      expect(await connection.waitUntilConnected(0)).toBe(true)
+      // The server restarts into the release that has the directory.
+      Socket.all[0]?.end(1006, false)
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(asks).toHaveLength(2)
+      expect(asks[1]?.ask.avoid).toBeUndefined()
+      expect(Socket.all[1]?.url).toBe('ws://box.example:7777/machine?workspace=ws_1&t=tok1')
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('a hosted server without the directory: no plain dial, asked again after a minute', async () => {
+    const { connection, asks } = supervisor(
+      [
+        { ok: false, refusal: 'server-too-old', status: 404 },
+        { ok: true, target: target('m1', 1) },
+      ],
+      'wss://podium.example',
+      'ws_1',
+    )
     try {
       connection.start()
       await vi.advanceTimersByTimeAsync(0)
@@ -265,6 +303,69 @@ describe('the machine link asks the live directory before every dial', () => {
       expect(authority.isCurrent()).toBe(true)
       connection.close()
       expect(authority.isCurrent()).toBe(false)
+    } finally {
+      connection.close()
+    }
+  })
+
+  /** What a successor's daemon waits for (POD-9188). */
+  it('says whether a server ever accepted this machine, and else what the last try met', async () => {
+    const { connection } = supervisor([
+      { ok: false, refusal: 'unavailable', error: 'connect ECONNREFUSED' },
+      { ok: true, target: target('m1', 1) },
+      { ok: true, target: target('m1', 2) },
+    ])
+    try {
+      expect(connection.linkState()).toEqual({ accepted: false })
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connection.linkState()).toEqual({
+        accepted: false,
+        waiting: expect.stringContaining('connect ECONNREFUSED'),
+      })
+      await vi.advanceTimersByTimeAsync(2_000)
+      const socket = Socket.all[0]!
+      let hello: { v: number } | undefined
+      socket.send = ((raw: string) => {
+        hello = JSON.parse(raw)
+      }) as typeof socket.send
+      socket.readyState = 1
+      socket.dispatchEvent(new Event('open'))
+      expect(connection.linkState().accepted, 'an open socket is not an accepted hello').toBe(false)
+      socket.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'peerHelloOk', v: hello?.v, caps: [] }),
+        }),
+      )
+      expect(connection.linkState()).toEqual({ accepted: true })
+      // A link that drops afterwards has still proved the new version can reach its server.
+      socket.end(1006, false)
+      expect(connection.linkState().accepted).toBe(true)
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('names a refusal apart from a server that is away', async () => {
+    const { connection } = supervisor([{ ok: true, target: target('m1', 1) }])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      const socket = Socket.all[0]!
+      socket.dispatchEvent(new Event('open'))
+      socket.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'peerHelloRejected',
+            reason: 'unsupported-version',
+            message: 'too new',
+          }),
+        }),
+      )
+      expect(connection.linkState()).toEqual({
+        accepted: false,
+        refused: expect.stringContaining('too new'),
+      })
     } finally {
       connection.close()
     }

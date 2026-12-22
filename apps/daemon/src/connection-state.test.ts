@@ -26,6 +26,7 @@ import {
   WORKSPACE_SUSPENDED_CLOSE,
 } from '@podium/protocol'
 import {
+  CAP_CHAT_HISTORY_PROBLEM_V1,
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
@@ -2911,6 +2912,19 @@ describe('the accepted outcome on the daemon link (POD-4886)', () => {
     await l.conn.start()
     expect(l.hello()?.caps).toContain(CAP_DELIVERY_ACCEPTED)
     await l.conn.close()
+  })
+
+  it('says whether the server reads a history problem: offered always, true only once accepted (POD-9195)', async () => {
+    const older = link([])
+    await older.conn.start()
+    expect(older.hello()?.caps).toContain(CAP_CHAT_HISTORY_PROBLEM_V1)
+    expect(older.conn.acceptsChatHistoryProblems()).toBe(false)
+    await older.conn.close()
+    const l = link([CAP_CHAT_HISTORY_PROBLEM_V1])
+    await l.conn.start()
+    expect(l.conn.acceptsChatHistoryProblems()).toBe(true)
+    await l.conn.close()
+    expect(l.conn.acceptsChatHistoryProblems()).toBe(false)
   })
 
   it('sends no accepted frame to a server that does not read it, and every frame it sends is one that server parses', async () => {

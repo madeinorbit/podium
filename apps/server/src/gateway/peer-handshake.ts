@@ -54,7 +54,11 @@ import {
   PeerHello,
   type PeerHelloReply,
 } from '@podium/protocol'
-import { CAP_DELIVERY_ACCEPTED, CAP_DELIVERY_NOT_IN_CONVERSATION } from '@podium/protocol/daemon'
+import {
+  CAP_CHAT_HISTORY_PROBLEM_V1,
+  CAP_DELIVERY_ACCEPTED,
+  CAP_DELIVERY_NOT_IN_CONVERSATION,
+} from '@podium/protocol/daemon'
 import type { ServerMode } from '../server-mode'
 import { daemonWireSupportForMode } from './client-upgrade'
 import {
@@ -168,6 +172,8 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-8022: this server asks a daemon that accepted this machine queries, on the two
       // generic frames, and reads their answers.
       CAP_MACHINE_QUERIES_V1,
+      // POD-9195: this server stores why a session's history keeps failing to come up.
+      CAP_CHAT_HISTORY_PROBLEM_V1,
     ],
     transport: {
       endpoint: '/daemon',

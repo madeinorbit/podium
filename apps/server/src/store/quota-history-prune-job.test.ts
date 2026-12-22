@@ -13,6 +13,7 @@ import {
 import { QUOTA_SAMPLE_INTERVAL_MS } from '../modules/quota-history/service'
 import type { SessionStore } from '../store'
 import {
+  composedJobStore,
   crashBetweenEffectAndFinish,
   runJobNow,
   runJobTwice,
@@ -236,6 +237,7 @@ describe('fixed statement budgets on both engines', () => {
             Array.from({ length: size }, () => EXPIRED),
           )
           if (!fullBatch) await seedQuotaWindows(fixture, [RETAINED], true, 'retained')
+          await composedJobStore(fixture.database, fixture.workspaceId)
           return { fixture, runner: testJobRunner(fixture.database, kinds) }
         },
         target: ({ fixture }) => fixture,

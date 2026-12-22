@@ -62,6 +62,7 @@ import { IssueOutcomeCard } from './IssueOutcomeCard'
 import { MetaGlyph } from './MetaGlyph'
 import type { MailReply } from './mail-reply'
 import { NarrowMessageActions, useNarrowMessageActions } from './message-actions-layout'
+import { OlderMessagesNote } from './OlderMessagesNote'
 import { ThinkingNote } from './ThinkingNote'
 import { ToolBatchView } from './ToolBatchView'
 import { TranscriptCold } from './TranscriptCold'
@@ -608,9 +609,8 @@ export interface TranscriptFeedProps {
    *  PTY chat byte-identical to what it renders today. */
   turnPreview?: TurnPreview | null
   activity?: ChatActivity | null
-  /** The session's older history is still being copied up from its machine
-   *  (POD-9056): an empty conversation says so above its standby. */
-  historyCopying?: boolean
+  /** Why older messages are missing, in words (POD-9195); null when none are. */
+  olderMessages?: string | null
   /** LIVE machine presence for the half-2 banner (POD-4808 review): derived
    *  from session.machineId -> the store's machines list, so it appears when
    *  the machine drops and clears when it returns without any re-read. */
@@ -677,7 +677,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     onSendAgain,
     turnPreview = null,
     activity = null,
-    historyCopying = false,
+    olderMessages = null,
     presenceOfflineMachineName,
     attribution,
     expandRuns = false,
@@ -933,18 +933,9 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           reader to type into rather than centred in a void (POD-746). */}
           <div className="mt-auto" aria-hidden="true" />
           {phase === 'loading' && <TranscriptCold compact={compact} />}
-          {phase === 'empty' && historyCopying && (
-            <div
-              className="transcript-standby"
-              data-testid="transcript-history-copying"
-              role="status"
-            >
-              <p className="transcript-standby-ask shell-type-column-title">
-                <span>Older history is still being copied from the machine</span>
-              </p>
-            </div>
+          {phase === 'empty' && (
+            <TranscriptStandby session={session} cwd={cwd} olderMessages={olderMessages} />
           )}
-          {phase === 'empty' && <TranscriptStandby session={session} cwd={cwd} />}
           {presenceOfflineMachineName && phase !== 'empty' && phase !== 'loading' && (
             <div
               className="transcript-offline-banner"
@@ -987,6 +978,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               </span>
             </button>
           )}
+          {blockCount > 0 && !moreAbove && <OlderMessagesNote note={olderMessages} />}
           {/* A harness that records no thinking says so once, at the start (POD-9063). */}
           {blockCount > 0 && !moreAbove && <ThinkingNote agentKind={session?.agentKind} />}
           {/* One list, so a detached prompt that joins the flow keeps its row. */}

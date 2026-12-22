@@ -406,6 +406,10 @@ registry, scheduling and the runner.
   worker child or a worker-only process exactly as in a serving process, and a process keeps no
   store of a workspace whose jobs are done; devices get them from the serving edge's log tail. Without it a write to a synced table is refused
   (`UndrainedChangeCapture`).
+  A `JobRunner` has no store of its own to fall back on: `workspaceStore` is required, and tests
+  take `testRunner` or `runJobNow` (`test-support/jobs.ts`), whose store has its change log
+  attached and its ledger composed. A plain `openTestStore()` captures nothing until its log is
+  attached, so a job tested on one passed while production refused it (POD-9189).
 
 A new kind defines itself with `defineJobKind` in its module and is loaded by
 `modules/jobs/server-kinds.ts`. Its tests use `test-support/jobs.ts`: run it once, run it twice,
@@ -564,7 +568,11 @@ Tests settle with `expectReactionsSettle` (`test-support/reactions.ts`), which f
 runs, and list what a write saved with `scheduledReactions`.
 
 **Writes that bypass the write path** (design D12). A write to a source table outside a Ledger
-commit is refused at commit (`UndrainedChangeCapture`, or the deferred key on Postgres). A data
+commit is refused at commit (`UndrainedChangeCapture`, or the deferred key on Postgres). So a
+repository method that writes one either runs the write through the change-log hook
+(`throughChangeLog`, `store/change-log-commit.ts`), safe for any caller, or takes a `WriteScope`,
+which only a commit mints. `sync/capture-census.test.ts` fails on a public method with neither,
+unless it is listed there with why no caller can be refused. A data
 migration captures nothing by design: a migration that writes a table a reaction watches carries
 a line `-- reactions: none, because …` or `-- reactions: scheduled below`
 (`migrations/reactions-census.test.ts`). Two named exceptions schedule a job themselves:

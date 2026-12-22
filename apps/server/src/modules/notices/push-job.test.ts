@@ -10,13 +10,12 @@ import { composeLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
 import { memberFacts } from '../../store/fixtures/test-support'
-import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow, testRunner } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
 import { createReactionRegistry } from '../reactions/define'
 import { serverReactions } from '../reactions/server-reactions'
 import { type EmitNoticeInput, NOTICE_BODY_MAX, NoticeService } from './emit'
@@ -345,8 +344,8 @@ describe('durable inbox notice pushes', () => {
     })
     await store.database.memberWindowPresence.update(store.workspaceId, owner, 'visible', true)
     const [first, second] = [
-      new JobRunner({ database: store.database, kinds, lane: 'worker', holder: 'a' }),
-      new JobRunner({ database: store.database, kinds, lane: 'worker', holder: 'b' }),
+      testRunner({ database: store.database, kinds, lane: 'worker', holder: 'a' }),
+      testRunner({ database: store.database, kinds, lane: 'worker', holder: 'b' }),
     ]
     try {
       for (const row of await pending())
@@ -367,7 +366,7 @@ describe('durable inbox notice pushes', () => {
     await crashBetweenEffectAndFinish(store.database, kinds, target(row!.key))
     expect(ntfy).toHaveBeenCalledTimes(2)
     expect(await pending()).toEqual([])
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: store.database,
       kinds,
       lane: 'worker',

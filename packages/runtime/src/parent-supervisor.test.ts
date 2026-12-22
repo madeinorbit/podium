@@ -85,6 +85,25 @@ describe('applyChildExit', () => {
       nextAtMs: 8_500,
     })
   })
+
+  it('keeps climbing while the child never gets ready, and starts over once it did', () => {
+    let snap = applyChildRunning(emptyParentSnapshot('running'), 'daemon', 10)
+    const die = (wasReady: boolean) => {
+      snap = applyChildExit(snap, 'daemon', {
+        exitCode: 1,
+        nowMs: 0,
+        reason: 'no space left',
+        wasReady,
+      })
+      const state = snap.children.daemon
+      snap = applyChildRunning(snap, 'daemon', 11)
+      return state
+    }
+    expect(die(false)).toMatchObject({ status: 'restarting', nextAtMs: 1_000 })
+    expect(die(false)).toMatchObject({ nextAtMs: 2_000 })
+    expect(die(false)).toMatchObject({ nextAtMs: 5_000, reason: 'no space left' })
+    expect(die(true)).toMatchObject({ nextAtMs: 1_000 })
+  })
 })
 
 describe('machineServiceReport', () => {
@@ -113,6 +132,27 @@ describe('machineServiceReport', () => {
         reason: 'daemon configuration refused',
         observedAt: OBSERVED_AT,
       },
+    })
+  })
+
+  it('says why a child that keeps failing to start is still starting', () => {
+    const snap = applyChildExit(
+      applyChildRunning(emptyParentSnapshot('running'), 'daemon', 11),
+      'daemon',
+      { exitCode: 1, nowMs: 1_000, reason: 'no space left', wasReady: false },
+    )
+    expect(
+      machineServiceReport({
+        snap,
+        assignment: { server: false, agentExecution: true },
+        running: { server: false, agentExecution: true },
+        observedAt: OBSERVED_AT,
+      }).agentExecution,
+    ).toEqual({
+      policy: 'enabled',
+      state: 'starting',
+      reason: 'no space left',
+      observedAt: OBSERVED_AT,
     })
   })
 

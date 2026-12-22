@@ -41,6 +41,7 @@ const FIELD_OF_COLUMN: Partial<Record<SessionsColumn, keyof SessionDurableState>
   workState: 'workState',
   concertmaster: 'concertmaster',
   historyState: 'historyState',
+  historyProblem: 'historyProblem',
   issueId: 'issueId',
   machineId: 'machineId',
   cwd: 'cwd',
@@ -68,6 +69,7 @@ const FOLLOWED_MACHINE_COLUMNS: readonly SessionsColumn[] = [
   // The history backfill's result (POD-9060), written by the machine role's history service
   // through the store, never through the session object.
   'historyState',
+  'historyProblem',
 ]
 
 /**

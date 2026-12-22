@@ -75,6 +75,14 @@ export class TranscriptLog {
   /** When the live connection went down, once it has been down for
    *  {@link TRANSCRIPT_BEHIND_AFTER_MS} with the chat open; null once the follow caught up. */
   @observable accessor behindSince: number | null = null
+  /** The live connection is up; null for a host that names none. */
+  @observable accessor connected: boolean | null = null
+  /** The server's newest page was read. Until then nothing is known about what it holds. */
+  @observable accessor pageRead = false
+  /** The session's record says its history from before the item store is stored (POD-9195). */
+  private historyDone = false
+  /** The end was reached by a page read while that history was not stored. */
+  private endedBeforeHistory = false
   private readonly initialLimit: number
   private readonly pageLimit: number
   private started = false
@@ -92,7 +100,6 @@ export class TranscriptLog {
   /** A catch-up is running: its items come in rev order with gaps, so no gap is looked for. */
   private catchingUp = true
   private unsubscribeConnection: (() => void) | null = null
-  private lastConnected: boolean | null = null
   /** When the live connection went down; null while it is up. */
   private downAt: number | null = null
   private behindTimer: ReturnType<typeof setTimeout> | null = null
@@ -299,11 +306,11 @@ export class TranscriptLog {
     this.started = true
     const connection = this.options.connection
     if (connection) {
-      this.lastConnected = connection.connected()
-      if (!this.lastConnected) this.connectionDown()
+      this.setConnected(connection.connected())
+      if (!this.connected) this.connectionDown()
       this.unsubscribeConnection = connection.subscribe((connected) => {
-        const reconnected = connected && this.lastConnected === false
-        this.lastConnected = connected
+        const reconnected = connected && this.connected === false
+        this.setConnected(connected)
         if (!connected) {
           this.connectionDown()
           return
@@ -357,6 +364,37 @@ export class TranscriptLog {
     this.followHandle.refollow()
   }
 
+  /**
+   * The session's history from before the item store is now stored on the server (POD-9195). The
+   * follow does not send it (its rev is 0), and a chat that reached the end before asks no
+   * further: this makes it page back again, from its oldest message. An empty chat reads its
+   * newest page. Answers whether older messages can be paged in that could not before.
+   */
+  @action historyStored(): boolean {
+    this.historyDone = true
+    if (this.disposed || !this.endedBeforeHistory) return false
+    this.endedBeforeHistory = false
+    const head = this.head ?? firstAnchor(this.orderedItems)
+    if (head === undefined) {
+      void this.refresh().catch(() => {})
+      return false
+    }
+    this.patch({ head, hasMoreOlder: true })
+    return true
+  }
+
+  /** Whether a page leaves older messages to page in. One read before the history was stored
+   *  cannot say that there are none. */
+  private moreThan(page: TranscriptPage): boolean {
+    const early = !page.hasMore && page.historyState === null
+    this.endedBeforeHistory = early && !this.historyDone
+    return page.hasMore || (early && this.historyDone)
+  }
+
+  @action private setConnected(connected: boolean): void {
+    this.connected = connected
+  }
+
   /** The live connection went down: the chat says it is behind once it stays down. */
   private connectionDown(): void {
     this.downAt ??= Date.now()
@@ -407,12 +445,17 @@ export class TranscriptLog {
         ((this.initialLoaded && this.options.retainHistory?.() === true) || retainsBoundary)
       if (!retainHistory) this.windowEpoch += 1
       if (!retainHistory) this.pagedBack = false
+      // Saved messages opened without the server never asked it for what lies above them.
+      const savedOnly = retainHistory && !this.pageRead
       const status: Partial<TranscriptState> = {
-        head: retainHistory ? (this.head ?? page.head) : page.head,
+        head: retainHistory
+          ? (this.head ?? (savedOnly ? firstAnchor(this.orderedItems) : undefined) ?? page.head)
+          : page.head,
         tail: page.tail,
-        hasMoreOlder: retainHistory ? this.hasMoreOlder : page.hasMore,
+        hasMoreOlder: savedOnly || (retainHistory ? this.hasMoreOlder : this.moreThan(page)),
         loadingOlder: retainHistory ? this.loadingOlder : false,
         initialLoaded: true,
+        pageRead: true,
         subscriptionHealthy: page.items.length > 0,
         freshness: this.freshness === null ? null : page.items.length > 0 ? 'rendering' : 'saved',
         offlineAsOf: null,
@@ -487,7 +530,12 @@ export class TranscriptLog {
         this.windowEpoch += 1
         this.pagedBack = true
         const items = mergeTranscriptFrame([], page.items)
-        this.patch({ items, head: page.head, tail: page.tail, hasMoreOlder: page.hasMore })
+        this.patch({
+          items,
+          head: page.head,
+          tail: page.tail,
+          hasMoreOlder: this.moreThan(page),
+        })
         this.writeCache({ replace: true })
         return true
       }
@@ -496,7 +544,7 @@ export class TranscriptLog {
       const head = page.head ?? firstAnchor(fresh) ?? anchor
       const status = {
         head,
-        hasMoreOlder: page.items.length > 0 && fresh.length === 0 ? false : page.hasMore,
+        hasMoreOlder: page.items.length > 0 && fresh.length === 0 ? false : this.moreThan(page),
       }
       if (fresh.length > 0) this.prepend(fresh, status)
       else this.patch(status)

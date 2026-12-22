@@ -8,9 +8,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { feedTestPlumbing } from '../gateway/feed-test-plumbing'
 import { OrderedClientSend, OrderedSendBudget } from '../gateway/ordered-client-send'
 import { createJobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
 import { ProcessRuntimeHealth, RuntimeCounters, runtimeCounters } from '../runtime-health'
 import type { SessionStore } from '../store'
+import { testRunner } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
@@ -253,7 +253,7 @@ describe('runtime queue health', () => {
         return 'done'
       },
     })
-    const runner = new JobRunner({ database: a.database, lane: 'worker', kinds, concurrency: 1 })
+    const runner = testRunner({ database: a.database, lane: 'worker', kinds, concurrency: 1 })
     opened.push(runner)
     await a.database.jobs.schedule({
       workspace: a.workspaceId,

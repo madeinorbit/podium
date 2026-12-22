@@ -5,7 +5,8 @@
  * same transaction, so the session records those rows reach are appended with
  * it (POD-6920). Runtime events and offers already run in the persist funnel;
  * draft documents run in their own commit. A fence that binds an observer lease
- * (POD-7757) is one of these writes.
+ * (POD-7757) is one of these writes, and so is the transcript flag a session's first stored
+ * item sets, whoever stores it (the copy of older items is a job, POD-9189).
  */
 
 import type { LedgerWriter } from '@podium/sync'
@@ -22,5 +23,6 @@ export function installSessionSourceWrites(
   store.repos.sessionRecordWrite = commit
   store.conversations.registry.sessionRecordWrite = commit
   store.observationCheckpoints.sessionRecordWrite = commit
+  store.chatItems.sessionRecordWrite = commit
   store.issues.setSessionRefWrite(commit)
 }

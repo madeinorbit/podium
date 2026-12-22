@@ -476,6 +476,16 @@ export class ConversationPresentation {
     if (await log.loadOlder())
       this.setRenderCount((count) => count + Math.max(1, log.ids.length - before))
   }
+  /**
+   * Older messages arrived at the server while this feed is open (POD-9195). A reader up in the
+   * history gets them through the preparer, which holds the place; at the tail, where it rests,
+   * the page goes above the window the feed keeps at its end.
+   */
+  showArrivedOlder(): void {
+    const log = this.log
+    if (this.followTail) void log?.loadOlder().catch(() => {})
+    else void this.loadOlder().catch(() => {})
+  }
   /** The log can page older items in now. */
   get olderAvailable(): boolean {
     const log = this.log

@@ -20,7 +20,7 @@
  * feed identity both shipped without a bump. Distinct from the MCP spec-date
  * constant in apps/server/src/mcp-route.ts.
  *
- * DAEMON_WIRE_VERSION and MIN_DAEMON_WIRE_VERSION own daemon framing;
+ * DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION and MIN_ADMITTED_DAEMON_WIRE_VERSION own daemon framing;
  * CLIENT_WIRE_VERSION and MIN_CLIENT_WIRE_VERSION own client framing. A
  * client-only feature never moves the daemon constant. Each peer offers its
  * inclusive [min,max] window; the acceptor answers the highest common version.
@@ -143,12 +143,32 @@ export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 // Wire 5 is the transcript set (POD-7320): a runtime event's text fragment
 // (`delta`) carries a required `offset` (POD-9051), and transcript items may be
 // `thinking`. Wire 4 identified builds serving the hosted machine value-report
-// contract. The floor stays at 3 so an older self-hosted daemon still links and
-// can be sent its update; its frames that no longer parse are dropped, never
-// translated. Hosted admission requires the current wire and tells an older
-// daemon to update with a 426 that links the installer.
+// contract.
 export const DAEMON_WIRE_VERSION = 6
+
+/**
+ * THE OLDEST SERVER THIS RELEASE'S DAEMON AND SUPERVISOR LINK TO (POD-9187). A fleet update moves
+ * the server last (POD-3170), so every other machine runs this release against the previous
+ * release's server first. The daemon offers this floor in its hello, and every update manifest
+ * carries it as `daemonWire.min`, so a server that is too old refuses the release before any
+ * machine takes it. Lowering it is a claim about real older servers: `bun run
+ * test:release-rollout` proves it.
+ *
+ * The name and the plain number stay as they are: an older running server reads both this and
+ * DAEMON_WIRE_VERSION from a dev candidate's source by pattern (`readDaemonWireAt`).
+ */
 export const MIN_DAEMON_WIRE_VERSION = 3
+
+/**
+ * THE OLDEST DAEMON THIS SERVER ADMITS. Nothing to do with the floor above, although the numbers
+ * may be equal. It stays at 3 so an older self-hosted daemon still links and can be sent its
+ * update; its frames that no longer parse are dropped, never translated. Hosted admission requires
+ * the current wire and tells an older daemon to update with a 426 that links the installer.
+ */
+export const MIN_ADMITTED_DAEMON_WIRE_VERSION = 3
+
+/** The first daemon wire whose server stores a transcript item whole (POD-7320); see wire 5 above. */
+export const FULL_ITEMS_DAEMON_WIRE_VERSION = 5
 
 export function versionSupport(
   offered: WireVersionOffer,
@@ -166,4 +186,22 @@ export function versionSupport(
     return 'too-old'
   if (range.min > wire) return 'too-new'
   return 'ok'
+}
+
+/**
+ * Why a release with daemon range `daemon` cannot roll out from a server that speaks up to
+ * `server.wire` and admits daemons from `server.min`, or undefined when it can.
+ */
+export function daemonRolloutRefusal(
+  daemon: WireVersionRange,
+  server: { readonly wire: number; readonly min: number },
+  serverName = 'this server',
+): string | undefined {
+  const verdict = versionSupport(daemon, server.wire, server.min)
+  if (verdict === 'ok') return undefined
+  const cause =
+    verdict === 'too-new'
+      ? `its daemon links only to servers with wire ${daemon.min} or newer, and ${serverName} has wire ${server.wire}`
+      : `its daemon speaks wire ${daemon.max} at most, and ${serverName} admits only wire ${server.min} or newer`
+  return `This release cannot roll out: ${cause}. The server updates last, so no other machine could reach it.`
 }

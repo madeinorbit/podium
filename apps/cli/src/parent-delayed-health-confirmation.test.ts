@@ -60,12 +60,17 @@ afterEach(async () => {
     await parent.stop()
   }
   for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true })
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.useRealTimers()
 })
 
-async function boot(overrides: Partial<ParentProcessDeps> = {}, digest = 'target-digest') {
+async function boot(
+  overrides: Partial<ParentProcessDeps> = {},
+  digest = 'target-digest',
+  controlFailures = 0,
+) {
   const dir = mkdtempSync(join(tmpdir(), 'podium-delayed-boot-'))
   roots.push(dir)
   vi.stubEnv('PODIUM_STATE_DIR', dir)
@@ -133,6 +138,7 @@ async function boot(overrides: Partial<ParentProcessDeps> = {}, digest = 'target
   parents.push(parent)
   const afterStart = vi.fn(async () => {
     expect(updates.snapshot()?.phase).toBe('restarting')
+    if (afterStart.mock.calls.length <= controlFailures) throw new Error('ENOENT: listen')
   })
   await updates.recoverBeforeBoot()
   await startParentWithUpdateConfirmation(parent, updates, afterStart)
@@ -163,6 +169,45 @@ describe('production startup confirmation after delayed parent health', () => {
     expect(b.afterStart).toHaveBeenCalledTimes(1)
     expect(b.updates.snapshot()?.phase).toBe('current')
     expect(b.statuses.filter((s) => s.state === 'current')).toHaveLength(1)
+  })
+
+  it.each([
+    ['at the first gate', true],
+    ['after a late recovery', false],
+  ])('keeps the stack up and confirms once the control opens, when it fails %s', async (_, atOnce) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const b = await boot(
+      atOnce
+        ? {
+            probeDaemonHealth: async () => ({
+              connected: true,
+              appVersion: '2.0.0',
+              convergedVersion: null,
+            }),
+          }
+        : {},
+      'target-digest',
+      2,
+    )
+    b.connect()
+    await b.tick()
+    const child = b.parent.snapshot().children.daemon
+    expect(b.afterStart).toHaveBeenCalledTimes(1)
+    expect(b.updates.snapshot()?.phase).toBe('restarting')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(b.afterStart).toHaveBeenCalledTimes(3)
+    expect(b.updates.snapshot()?.phase).toBe('current')
+    expect(b.parent.snapshot().children.daemon).toEqual(child)
+    expect(child.status).toBe('running')
+  })
+
+  it('stops trying to open the control when the parent stops', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const b = await boot({ children: [] }, 'target-digest', 100)
+    expect(b.afterStart).toHaveBeenCalledTimes(1)
+    await b.parent.stop()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(b.afterStart).toHaveBeenCalledTimes(1)
   })
 
   it('keeps committed admission fenced, then confirms exact running identity once without restarting', async () => {

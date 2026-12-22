@@ -160,6 +160,7 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     archived: init.archived === true,
     concertmaster: init.concertmaster === true,
     historyState: init.historyState,
+    historyProblem: init.historyProblem,
     stoppedAt,
     stopReason,
     oomKilledAt,
@@ -202,12 +203,16 @@ export type StoredSessionInit = Omit<SessionInit, 'toDaemon' | 'sendInput'>
 
 /** First starts use only values. Constructing even a temporary Session would build a terminal. */
 export function startSessionRow(init: StoredSessionInit): SessionRow {
-  return projectSessionRow(
-    identityFromInit(init),
-    durableStateFromInit(init),
-    init.geometry,
-    init.lastResumedAt ? Date.parse(init.lastResumedAt) : 0,
-  )
+  return {
+    ...projectSessionRow(
+      identityFromInit(init),
+      durableStateFromInit(init),
+      init.geometry,
+      init.lastResumedAt ? Date.parse(init.lastResumedAt) : 0,
+    ),
+    // Named at the first start only (POD-9195): a save by the machine process leaves it alone.
+    ...(init.historyState ? { historyState: init.historyState } : {}),
+  }
 }
 
 /** One mapping for a new session and every later save by its machine process. */
@@ -380,6 +385,7 @@ export function storedSessionInit(
     archived: r.archived,
     ...(r.concertmaster ? { concertmaster: true } : {}),
     ...(r.historyState ? { historyState: r.historyState } : {}),
+    ...(r.historyProblem ? { historyProblem: r.historyProblem } : {}),
     // The lock survives a restart (POD-7671): an unchanged title is not reported again.
     ...(r.titleLocked ? { titleLocked: true } : {}),
     stoppedAt: r.stoppedAt ?? null,
@@ -527,6 +533,7 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     ...(s.createdBy ? { createdBy: s.createdBy } : {}),
     ...(d.concertmaster ? { concertmaster: true } : {}),
     ...(d.historyState ? { historyState: d.historyState } : {}),
+    ...(d.historyProblem ? { historyProblem: d.historyProblem } : {}),
     ...(d.issueId ? { issueId: d.issueId } : {}),
     ...(d.refIssueId ? { refIssueId: d.refIssueId } : {}),
     ...(d.refLetter ? { refLetter: d.refLetter } : {}),

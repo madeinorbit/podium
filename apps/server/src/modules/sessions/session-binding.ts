@@ -4,6 +4,7 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { harnessRequiresExclusiveInteractiveResume } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { MemoryService } from '../memory/service'
+import type { SessionAdditionalWrite } from './repository'
 import type { Session, SessionDurableState } from './session'
 
 const log = createLogger('server:sessions')
@@ -21,7 +22,13 @@ export interface SessionBindingReceiptsDeps {
   session(sessionId: SessionId): Session | undefined
   sessionOwner(sessionId: SessionId): Promise<SessionOwnership | undefined>
   /** Mutate the durable half as a DRAFT and persist it [POD-3330]. */
-  write(session: Session, mutate: (draft: SessionDurableState) => void): Promise<void>
+  write(
+    session: Session,
+    mutate: (draft: SessionDurableState) => void,
+    additionalWrite?: SessionAdditionalWrite,
+  ): Promise<void>
+  /** Its older history is asked for again (POD-9195); see `ChatHistoryRepository.reopen`. */
+  chatHistory: Pick<SessionStore['chatHistory'], 'reopen'>
   broadcastSessions(): void
   toMachine(machineId: MachineId, message: ControlMessage): void
 }
@@ -154,13 +161,26 @@ export class SessionBindingReceipts {
             nativeId: message.resume.value,
             providerId: session.agentKind,
           })
-      await this.deps.write(session, (draft) => {
-        // Through `setResume`, because a draft is a bag: assigning `resume` on
-        // one would skip the `conversationBinding` promotion the class's setter
-        // performs and leave a bound session claiming it never bound.
-        session.setResume(message.resume, draft)
-        draft.conversationPodiumId = conversationPodiumId
-      })
+      let saved: SessionDurableState | undefined
+      await this.deps.write(
+        session,
+        (draft) => {
+          saved = draft
+          // Through `setResume`, because a draft is a bag: assigning `resume` on
+          // one would skip the `conversationBinding` promotion the class's setter
+          // performs and leave a bound session claiming it never bound.
+          session.setResume(message.resume, draft)
+          draft.conversationPodiumId = conversationPodiumId
+        },
+        async (scope) => {
+          const reopened = await this.deps.chatHistory.reopen(scope, session.sessionId, machineId, {
+            nativeId: message.resume.value,
+            replaced: prior !== undefined,
+          })
+          // The resident copy says what the row says now.
+          if (reopened && saved) saved.historyState = undefined
+        },
+      )
       this.deps.broadcastSessions()
     }
     this.projectedConfidence.set(session, confidence)

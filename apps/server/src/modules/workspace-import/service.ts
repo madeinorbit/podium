@@ -29,7 +29,10 @@ import { createHash } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
-import { MIN_DAEMON_WIRE_VERSION, WORKSPACE_IMPORT_HANDOVER_ALGORITHM } from '@podium/protocol'
+import {
+  MIN_ADMITTED_DAEMON_WIRE_VERSION,
+  WORKSPACE_IMPORT_HANDOVER_ALGORITHM,
+} from '@podium/protocol'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import {
   HandoverRefusal,
@@ -620,7 +623,7 @@ export class WorkspaceImportService {
     const target: ImportTarget = {
       schemaLevel: buildSchemaLevel(),
       maxPackageBytes: this.deps.maxPackageBytes,
-      minDaemonWireVersion: MIN_DAEMON_WIRE_VERSION,
+      minDaemonWireVersion: MIN_ADMITTED_DAEMON_WIRE_VERSION,
       ...(updatePubkey === undefined ? {} : { updatePubkey }),
     }
     if (grant.packageDigest === null) {

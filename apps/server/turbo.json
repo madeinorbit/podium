@@ -1706,6 +1706,7 @@
       "dependsOn": [],
       "inputs": [
         "$TURBO_ROOT$/apps/cli/src/**",
+        "$TURBO_ROOT$/apps/daemon/src/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -1931,6 +1932,7 @@
         "src/modules/chat-bodies/read-route.ts",
         "src/modules/chat-bodies/routes.test.ts",
         "src/modules/chat-bodies/upload-route.ts",
+        "src/modules/chat-history/after-update.test.ts",
         "src/modules/chat-history/link-handlers.test.ts",
         "src/modules/chat-history/link-handlers.ts",
         "src/modules/chat-history/service.test.ts",
@@ -4969,6 +4971,7 @@
         "src/test-support/capabilities.ts",
         "src/test-support/capture-logs.ts",
         "src/test-support/capture-oracle.ts",
+        "src/test-support/capture-reach.ts",
         "src/test-support/change-log-hooks.ts",
         "src/test-support/chat-items.ts",
         "src/test-support/client-transport.ts",

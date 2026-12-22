@@ -3513,6 +3513,7 @@ export const sessions = pgTable(
       .default(false)
       .$type<SqliteRow<'sessions'>['hasTranscript']>(),
     historyState: textC('history_state').$type<SqliteRow<'sessions'>['historyState']>(),
+    historyProblem: textC('history_problem').$type<SqliteRow<'sessions'>['historyProblem']>(),
     titleLocked: boolean('title_locked')
       .notNull()
       .default(false)

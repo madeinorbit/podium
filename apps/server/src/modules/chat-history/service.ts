@@ -16,6 +16,7 @@
  *   write is a ledger commit on the daemon's writer (`sessions.daemon`): the commit drains the
  *   row's change capture and the session's new state reaches every client (POD-9119; a bare
  *   transaction is refused with `UndrainedChangeCapture` once the store's change log is attached).
+ *   A machine that keeps failing says why instead (`sessions.history_problem`, POD-9195).
  */
 import type { BlobKey, BlobStore } from '@podium/blob-store'
 import { itemFingerprint } from '@podium/harness/driver'
@@ -38,7 +39,7 @@ import {
   type MachineUploadTokenMessage,
   type MachineUploadTokenRequestMessage,
 } from '@podium/protocol/daemon'
-import { decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
+import { chatPackSha256, decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
 import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
@@ -213,12 +214,15 @@ export class ChatHistoryService {
       const found = await this.deps.files.get(lowestPack.fileKey as BlobKey)
       if (!found) throw new Error('the pack file is missing')
       const bytes = new Uint8Array(await new Response(found.body).arrayBuffer())
+      if (chatPackSha256(bytes) !== lowestPack.sha256)
+        throw new Error('the pack file does not match its row')
       const first = (await decodeChatPackWithHeader(bytes)).items[0]
       if (!first) throw new Error('the pack file holds no item')
       return { key: first.key, seq: first.seq, ...contentOf(first.item) }
     } catch (err) {
       log.warn('the lowest pack of a session could not be read; its history waits', {
         sessionId: candidate.sessionId,
+        fileKey: lowestPack.fileKey,
         err,
       })
       return 'unreadable'
@@ -232,8 +236,13 @@ export class ChatHistoryService {
   ): Promise<ChatHistoryResultSavedMessage> {
     const store = this.deps.store
     const { result: changed } = await this.deps.writer.commit({
-      write: async (scope) =>
-        await store.chatHistory.setState(scope, msg.sessionId as SessionId, machineId, msg.state),
+      write: async (scope) => {
+        const { state } = msg
+        const sessionId = msg.sessionId as SessionId
+        return state === 'unreadable' || state === 'not-sent'
+          ? await store.chatHistory.setProblem(scope, sessionId, machineId, state)
+          : await store.chatHistory.setState(scope, sessionId, machineId, state)
+      },
     })
     if (!changed)
       log.info('history result for a session not open to it', {

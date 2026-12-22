@@ -20,6 +20,8 @@ export type {
 
 export interface DaemonObservationStore {
   readonly observationCheckpoints: SessionStore['observationCheckpoints']
+  /** A conversation change asks for a session's older history again (POD-9195). */
+  readonly chatHistory: Pick<SessionStore['chatHistory'], 'reopen'>
 }
 export interface FeedVisibilityStore {
   readonly issues: Pick<

@@ -209,7 +209,10 @@ describe('1. a move that ends done', () => {
     const id = await moveTo('committing-target')
     await h.report(TGT, legs(id).commitTarget, OK)
     expect(await ended(id)).toMatchObject({ outcome: 'done', targetCwd: TARGET_CWD })
-    expect(await h.row()).toMatchObject({ machineId: TGT, cwd: TARGET_CWD })
+    const moved = await h.row()
+    expect(moved).toMatchObject({ machineId: TGT, cwd: TARGET_CWD })
+    // Its history was not handled yet: the target is asked for it (POD-9195).
+    expect(moved?.historyState).toBeUndefined()
     // Its conversation: the launch on the target adopts the binding the import claimed.
     const launch = await h.command(launchRunOf(id))
     expect(launch).toMatchObject({ machineId: TGT })

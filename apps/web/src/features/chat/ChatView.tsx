@@ -2,6 +2,7 @@ import { isSwitchTraced, markSwitch } from '@podium/client-core/perf'
 import { type ThoughtHost, ThoughtHostContext } from '@podium/client-core/react'
 import {
   issueClosedPlaceholder,
+  olderMessagesNote,
   principalShortName,
   type SessionIssueOutcome,
 } from '@podium/client-core/values'
@@ -562,7 +563,7 @@ const ConversationTranscript = observer(function ConversationTranscript({
         onDiscardPending={chat.discardPending}
         onSendAgain={chat.sendAgain}
         onRetractQueued={chat.retractQueuedMessage}
-        historyCopying={chat.view.historyCopying}
+        olderMessages={olderMessagesNote(chat.view.olderMessages, new Date())}
         presenceOfflineMachineName={chat.view.presenceOfflineMachineName}
         attribution={chat.view.attribution}
         expandRuns={false}

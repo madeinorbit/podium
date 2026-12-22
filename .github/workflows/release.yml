@@ -203,8 +203,55 @@ jobs:
           path: dist-bun/release/*
           if-no-files-found: error
 
+  # CAN MACHINES THAT RUN THE PREVIOUS RELEASE TAKE THIS ONE? A fleet update moves the server last,
+  # so this release's daemon must link to the previous release's server first. Every other check
+  # here tests one commit against itself. It runs the real previous stable and edge releases,
+  # built from their tags, two to three minutes each.
+  rollout:
+    name: roll out from the previous releases
+    if: (github.event_name != 'workflow_dispatch' || inputs.mirror_backfill == '' || inputs.mirror_backfill == 'off') && (github.event_name != 'workflow_dispatch' || inputs.publish_release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      # The previous releases are read from their tags.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Install Bun (attempt 1 of 3)
+        id: mise_setup_5
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        continue-on-error: true
+        with:
+          install_args: bun
+      - name: Wait before tool download attempt 2
+        if: steps.mise_setup_5.outcome == 'failure'
+        shell: bash
+        run: sleep 15
+      - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
+        id: mise_setup_5_fallback
+        if: steps.mise_setup_5.outcome == 'failure'
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        continue-on-error: true
+        with:
+          fetch_from_github: false
+          install_args: bun
+      - name: Wait before tool download attempt 3
+        if: steps.mise_setup_5_fallback.outcome == 'failure'
+        shell: bash
+        run: sleep 45
+      - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
+        id: mise_setup_5_final
+        if: steps.mise_setup_5_fallback.outcome == 'failure'
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        with:
+          fetch_from_github: false
+          install_args: bun
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Roll out from the last stable and the last edge release
+        run: bun run test:release-rollout
+
   publish:
-    needs: [headless]
+    needs: [headless, rollout]
     if: github.event_name != 'workflow_dispatch' || inputs.publish_release
     runs-on: ubuntu-latest
     env:

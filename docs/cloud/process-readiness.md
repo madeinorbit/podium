@@ -20,7 +20,7 @@ Hosted processes never read, mint or advertise an installation update signing ke
 answers omit `updatePubkey` and `updateKeyRotations`, and all advertised update targets use
 `trust: 'release'`, verified with the daemon's baked `PODIUM_UPDATE_PUBKEY`. An instance-trust
 target is refused. Workspace administrators continue to approve their own daemon update waves;
-daemons below `MIN_DAEMON_WIRE_VERSION` receive the existing permanent update notice.
+daemons below `MIN_ADMITTED_DAEMON_WIRE_VERSION` receive the existing permanent update notice.
 
 Self-hosted servers keep their installation signing key, transfer recovery and packaged restart
 health gate. Their `/ready` route follows store, schema and wake-up readiness independently of

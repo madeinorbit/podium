@@ -23,6 +23,7 @@ await main(async () => ({
     }
   },
   isAddressInUseError: () => false,
+  isNewerDaemonDatabase: () => false,
   async startDaemon() {
     throw new Error('server-only fixture must not start a daemon')
   },

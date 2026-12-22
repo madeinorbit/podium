@@ -78,6 +78,10 @@ export class MobileChatViewModel {
   @lazy get hasMoreOlder() {
     return this.service.transcript.hasMoreOlder
   }
+  /** Why the messages above the oldest one are missing (POD-9195). */
+  @lazy get olderMessages() {
+    return this.service.olderMessages
+  }
   @lazy get loadingOlder() {
     return this.service.transcript.loadingOlder
   }

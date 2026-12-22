@@ -49,6 +49,7 @@ import type { MachineUpdateAuthority } from './machine-update'
 import type { SetupEnrollmentRequest } from './setup-enrollment'
 import { acceptsUpdateKeyRotation, type UpdateKeyRotation } from './update-key-trust'
 import {
+  dialsWithoutDirectory,
   LIVE_SERVER_TOO_OLD_RETRY_MS,
   LIVE_SPREAD_MAX_MS,
   type LiveAsk,
@@ -539,10 +540,20 @@ export interface MachineSupervisorConnectionDeps {
     | ((ask: LiveAsk, proof: Record<string, string>) => Promise<LiveResolution>)
 }
 
+export type MachineLinkState =
+  | { accepted: true }
+  /** `refused`: the server, or this machine's own identity, said no. `waiting`: not yet. */
+  | { accepted: false; refused?: string; waiting?: string }
+
 export interface MachineSupervisorConnection {
   start(): void
   /** null waits for admission/refusal without treating a network outage as refusal. */
   waitUntilConnected(timeoutMs?: number | null): Promise<boolean>
+  /**
+   * Whether a server has accepted this process's hello, ever: a link that drops later has still
+   * proved it. Until then, what the last attempt met (POD-9188).
+   */
+  linkState(): MachineLinkState
   report(): void
   /** Re-resolve topology now; stale socket callbacks cannot mutate the new connection. */
   reconfigure(): void
@@ -570,6 +581,7 @@ export function createMachineSupervisorConnection(
   let workspaceState: 'suspended' | 'deleted' | undefined
   let backoffMs = RECONNECT_MIN_MS
   let connected = false
+  let linkState: MachineLinkState = { accepted: false }
   let spaceCheckInFlight = false
   const resolveServerUrl = (): string =>
     typeof deps.serverUrl === 'function' ? deps.serverUrl() : deps.serverUrl
@@ -592,6 +604,19 @@ export function createMachineSupervisorConnection(
   const reportConnectivity = (
     patch: Omit<Parameters<typeof writeConnectivity>[0], 'serverUrl' | 'processId' | 'appVersion'>,
   ): void => {
+    if (patch.state === 'connected') linkState = { accepted: true }
+    else if (!linkState.accepted) {
+      const refused =
+        patch.blockedReason ??
+        patch.authorizationReason ??
+        (patch.state === 'deleted' ? 'this workspace was deleted' : undefined)
+      const waiting =
+        patch.lastError ?? (patch.state === 'suspended' ? 'this workspace is suspended' : undefined)
+      linkState = {
+        accepted: false,
+        ...(refused ? { refused } : waiting ? { waiting } : {}),
+      }
+    }
     try {
       writeConnectivity(
         {
@@ -1111,7 +1136,11 @@ export function createMachineSupervisorConnection(
           reportConnectivity(
             workspaceState
               ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
-              : { state: 'disconnected', retryBackoffMs: backoffMs },
+              : {
+                  state: 'disconnected',
+                  retryBackoffMs: backoffMs,
+                  lastError: `the connection closed (${event.code || 'no code'}${event.reason ? `: ${event.reason}` : ''})`,
+                },
           )
           scheduleReconnect()
         }
@@ -1155,6 +1184,13 @@ export function createMachineSupervisorConnection(
         if (closed || socket) return
         if (answer.ok) {
           open(liveDialUrl(endpoint, answer.target), answer.target.slot)
+          return
+        }
+        if (dialsWithoutDirectory(answer, activeWorkspaceId)) {
+          log.info('the server is older than this machine: linking without the live directory', {
+            serverUrl: activeServerUrl,
+          })
+          open(endpoint, undefined)
           return
         }
         log.info('live directory gave no address', {
@@ -1210,7 +1246,7 @@ export function createMachineSupervisorConnection(
             })
         }
         if (answer.refusal === 'server-too-old') {
-          // No live directory: the server is older than this machine. No bare dial; every minute.
+          // No live directory on a hosted server: no plain dial; asked again every minute.
           log.error('the server is older than this machine: update the server to connect', {
             serverUrl: activeServerUrl,
             retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
@@ -1224,7 +1260,11 @@ export function createMachineSupervisorConnection(
         reportConnectivity(
           workspaceState
             ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
-            : { state: 'disconnected', retryBackoffMs: backoffMs },
+            : {
+                state: 'disconnected',
+                retryBackoffMs: backoffMs,
+                lastError: `the server gave no address to connect to: ${[answer.refusal, answer.status && `HTTP ${answer.status}`, answer.error].filter(Boolean).join(', ')}`,
+              },
         )
         scheduleReconnect()
       })
@@ -1261,6 +1301,7 @@ export function createMachineSupervisorConnection(
       if (timer) clearTimeout(timer)
       return result
     },
+    linkState: () => linkState,
     report: sendReport,
     rotateCredential() {
       if (!deps.state.enrolledPublicKey && !deps.state.token)

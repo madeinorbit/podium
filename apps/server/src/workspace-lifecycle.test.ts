@@ -15,11 +15,11 @@ import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { createJobKinds, NO_PAYLOAD } from './modules/jobs/kinds'
-import { JobRunner } from './modules/jobs/runner'
 import type { SessionStore } from './store'
 import { WorkspaceSuspendedError } from './store/executor/errors'
 import { systemWriteQueries } from './store/executor/sync-drizzle'
 import { WorkspaceUsageStatements } from './store/workspace-usage'
+import { testRunner } from './test-support/jobs'
 import { openTestStore } from './test-support/open-test-store'
 import { connectPgTest, testStoreEngine } from './test-support/pg-test-database'
 import { countStatements } from './test-support/statement-count'
@@ -552,7 +552,7 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
     await onlyOwnRowsDue(a, [A, B])
     await suspend(a.database.workspaceLifecycle, A, 'abuse')
     await due(a, plain, A)
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: a.database,
       kinds,
       lane: 'worker',
@@ -621,7 +621,7 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
         }, 'done'),
     })
     await suspend(store.database.workspaceLifecycle, id, 'billing')
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: store.database,
       kinds,
       lane: 'worker',

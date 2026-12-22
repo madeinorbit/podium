@@ -10,7 +10,12 @@ import { asIssueId, asSessionId, asThreadId, type IssueId, subscriptionRowId } f
 import { describe, expect, it } from 'vitest'
 import type { ApiServices } from '../../api-services'
 import type { MessageRow } from '../../store'
-import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
+import {
+  crashBetweenEffectAndFinish,
+  runJobNow,
+  runJobTwice,
+  testRunner,
+} from '../../test-support/jobs'
 import {
   DELIVERY_KIND,
   deliveryJob,
@@ -22,7 +27,6 @@ import { messageTestWriter } from '../../test-support/message-writer'
 import { seedMessage } from '../../test-support/seed-message'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
 import { type MailHarness, mailHarness } from './characterization-support'
 import {
   DELIVERY_RECHECK_MS,
@@ -261,7 +265,7 @@ describe('a trigger (design 7)', () => {
       // poll itself is one bounded scan naming no workspace (store/jobs.test.ts), however many
       // workspaces there are.
       expect(await deliveryJobs(h.store)).toEqual([])
-      const runner = new JobRunner({
+      const runner = testRunner({
         database: h.store.database,
         kinds: deliveryJobKinds(h.svc),
         lane: MESSAGE_DELIVERY_JOB.lane,

@@ -347,6 +347,25 @@ server's. A release published before the daemon chain was declared has no `daemo
 moving forward to it is allowed; moving back to it is refused as `schema-unknown`. A machine
 with no daemon database (a daemon that never started) is not checked for one.
 
+### An update that fails after the swap
+
+The new version has 90 seconds to prove that it works, and longer while a large migration is
+visibly making progress. If it does not, the machine goes back to the version it had, on its own.
+That only helps if the older version can still open this machine's databases, so:
+
+- **The new daemon starts last.** Starting it ends the old daemon and migrates the daemon's
+  database. On a machine without a server that waits until the server has accepted the new
+  version's connection. On the machine that runs the server it waits until the new server is
+  ready, or has migrated its own database. If the server refuses the new version, or is away for
+  the whole time, the old daemon was never stopped and its database is as it was.
+- **After a migration there is no way back.** The server and the daemon both record what an update
+  applied in `<state>/runtime/machine-update-migrations/`, before the first statement and again
+  after it. With a migration on record the machine stays on the new version and starts it again.
+- **The machine reports what it has.** If it went back and the older daemon does not start within 90
+  seconds, or refuses to, the update's message says so and why. A daemon or server that cannot start
+  ends its process; the supervisor tries again after 1, 2, 4 seconds and so on, except when the
+  database was written by a newer daemon, where only an update or a restore helps.
+
 ## Expand-and-contract policy
 
 Releases use an **expand-and-contract** migration policy. Release N may add
@@ -440,7 +459,7 @@ It is upgraded the way the server's database is:
   down, but nothing reaches them until it is back.
 - **Refusal to open a newer database.** If the file has applied a migration the running daemon
   does not define, a newer daemon wrote it. The daemon refuses to open it, leaves it unchanged
-  and stops; the error names the file, the first migration it does not know and its own
+  and ends with exit code 78, which its supervisor does not retry; the error names the file, the first migration it does not know and its own
   version. Install the newer daemon again (or a later one). A daemon cannot go back to an older
   version on the same database.
 - **Out-of-order migrations** (one written on a branch that landed after a later-dated one) are

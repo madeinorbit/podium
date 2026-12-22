@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION } from '../packages/protocol/src/version'
 import {
   channelForVersion,
   compareVersions,
+  previousReleases,
   promoteUnreleased,
   REBUILD_DESKTOP_TRAILER,
+  releaseRolloutRefusal,
   tagMessage,
 } from './release-cut'
 
@@ -112,5 +116,62 @@ describe('tagMessage', () => {
     const lines = tagMessage('0.2.0-edge.7', true).split('\n')
     expect(lines[0]).toBe('Release 0.2.0-edge.7')
     expect(lines).toContain(REBUILD_DESKTOP_TRAILER)
+  })
+})
+
+describe('the releases a new one has to roll out from', () => {
+  const source = (values: Record<string, number>) =>
+    Object.entries(values)
+      .map(([name, value]) => `export const ${name} = ${value}\n`)
+      .join('')
+  const tags = ['v0.3.1', 'v0.4.0-edge.4', 'v0.4.0', 'v0.4.1-edge.1', 'v0.4.1-edge.2', 'nightly']
+
+  it('are the last stable and the last edge release before it', () => {
+    expect(previousReleases('0.4.1-edge.3', tags)).toEqual(['v0.4.0', 'v0.4.1-edge.2'])
+    expect(previousReleases('0.4.1', tags)).toEqual(['v0.4.0', 'v0.4.1-edge.2'])
+    expect(previousReleases('0.4.0', tags)).toEqual(['v0.3.1', 'v0.4.0-edge.4'])
+    expect(previousReleases('0.1.0', tags)).toEqual([])
+    // A version that is out already: what comes after it also updates from it.
+    expect(previousReleases('0.4.0', tags, { released: true })).toEqual(['v0.4.0', 'v0.4.0-edge.4'])
+  })
+
+  it('refuse a release whose daemon cannot link to their server', () => {
+    const v040 = source({ DAEMON_WIRE_VERSION: 3, MIN_DAEMON_WIRE_VERSION: 1 })
+    const candidate = (min: number) =>
+      source({
+        DAEMON_WIRE_VERSION: 6,
+        MIN_DAEMON_WIRE_VERSION: min,
+        MIN_ADMITTED_DAEMON_WIRE_VERSION: 3,
+      })
+    expect(releaseRolloutRefusal(candidate(3), 'v0.4.0', v040)).toBeUndefined()
+    expect(releaseRolloutRefusal(candidate(6), 'v0.4.0', v040)).toMatch(
+      /links only to servers with wire 6 or newer, and release v0\.4\.0 has wire 3/,
+    )
+  })
+
+  it('are judged by what their server admits, once a release states that apart', () => {
+    const old = source({
+      DAEMON_WIRE_VERSION: 9,
+      MIN_DAEMON_WIRE_VERSION: 9,
+      MIN_ADMITTED_DAEMON_WIRE_VERSION: 3,
+    })
+    const candidate = source({ DAEMON_WIRE_VERSION: 6, MIN_DAEMON_WIRE_VERSION: 3 })
+    expect(releaseRolloutRefusal(candidate, 'v0.5.0', old)).toBeUndefined()
+  })
+
+  it('and an older running server can read this release from its source, by name and plain number', () => {
+    // `readDaemonWireAt` in every server since v0.4.0, applied to a dev candidate's commit.
+    const text = readFileSync(
+      new URL('../packages/protocol/src/version.ts', import.meta.url),
+      'utf8',
+    )
+    const read = (name: string) =>
+      Number(text.match(new RegExp(`export const ${name}\\s*=\\s*(\\d+)`))?.[1])
+    expect(read('MIN_DAEMON_WIRE_VERSION')).toBe(MIN_DAEMON_WIRE_VERSION)
+    expect(read('DAEMON_WIRE_VERSION')).toBe(DAEMON_WIRE_VERSION)
+  })
+
+  it('cannot be judged without the wire numbers, which is an error and never a pass', () => {
+    expect(() => releaseRolloutRefusal('', 'v0.4.0', '')).toThrow(/DAEMON_WIRE_VERSION/)
   })
 })

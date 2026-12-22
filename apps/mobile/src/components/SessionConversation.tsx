@@ -22,6 +22,7 @@ import {
   machineReachable,
   matchesQuestionInteraction,
   OPTIMISTIC_SEND_CEILING_MS,
+  olderMessagesNote,
   pendingAskFromState,
   principalShortName,
 } from '@podium/client-core/values'
@@ -39,7 +40,6 @@ import * as Haptics from 'expo-haptics'
 import { observer } from 'mobx-react-lite'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native'
-import Svg, { Circle } from 'react-native-svg'
 import { useMobilePool } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
 import {
@@ -63,6 +63,7 @@ import { type AskQuestionAnswer, AskQuestionCard } from './AskQuestionCard'
 import { Composer } from './Composer'
 import { ComposerModelLabel } from './ComposerModelLabel'
 import { ComposerReplyHeader } from './ComposerReplyHeader'
+import { EmptyTranscript } from './EmptyTranscript'
 import { PhoneInstallCurrentHarness } from './InstallCurrentHarness'
 import { BootstrapCrossfade, TranscriptSkeleton } from './LaunchPlaceholders'
 import { LongOutputSession } from './LongOutputView'
@@ -75,8 +76,6 @@ import { MobileSessionLifecycle } from './SessionLifecycle'
 import { TaskSheet } from './TaskSheet'
 import { type PendingTurn, TranscriptList } from './TranscriptList'
 import { type SentAttachment, useComposerAttachments } from './useComposerAttachments'
-import { WorkingMark } from './WorkingMark'
-import { WORKING_MARK_DOTS, workingMarkRadius } from './WorkingMark.shared'
 
 /**
  * A pending turn plus the exact string that was put on the wire.
@@ -86,43 +85,6 @@ import { WORKING_MARK_DOTS, workingMarkRadius } from './WorkingMark.shared'
  * detail of sending. Keeping it here means a retry re-sends what was refused
  * instead of reconstructing it.
  */
-
-/** The working mark's dot grid at rest, drawn as SVG so device fonts cannot
- * replace the braille glyph with a missing-character box. */
-function RestingMark({ size = 24 }: { size?: number }) {
-  const radius = workingMarkRadius(size)
-  return (
-    <View
-      testID="resting-mark"
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-    >
-      <Svg viewBox="0 0 66 100" width={Math.round(size * 0.66)} height={size}>
-        {WORKING_MARK_DOTS.map(([cx, cy]) => (
-          <Circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={radius} fill={color.textMicro} />
-        ))}
-      </Svg>
-    </View>
-  )
-}
-
-/** An empty idle session asks for input; an empty working session promises the
- * transcript that is already on its way. */
-function EmptyTranscript({ warming }: { warming: boolean }) {
-  return (
-    <View style={styles.empty} testID="transcript-empty">
-      <View style={styles.emptyMark}>
-        {warming ? <WorkingMark size={24} label={null} /> : <RestingMark size={24} />}
-      </View>
-      <Text style={styles.emptyTitle}>{warming ? 'The agent is on it' : 'Nothing here yet'}</Text>
-      <Text style={styles.emptyBody}>
-        {warming
-          ? 'Its transcript streams in here as it works.'
-          : 'Send a message below — the agent’s transcript streams in here.'}
-      </Text>
-    </View>
-  )
-}
 
 const SessionComposer = observer(function SessionComposer({
   conversation,
@@ -820,16 +782,19 @@ const SessionConversationBody = observer(function SessionConversationBody({
   )
   // Flips when the first streamed text starts or the last ends, not per frame.
   const previewText = model.hasPreviewText
+  // Why the chat starts here (POD-9195). A stopped session has no empty state of its own, except
+  // to say this.
+  const olderMessages = olderMessagesNote(transcript.olderMessages, new Date())
   const emptyState = useMemo(
     () =>
       loaded &&
-      !readOnly &&
+      (!readOnly || olderMessages !== null) &&
       itemCount === 0 &&
       pendingTurns.length === 0 &&
       !previewText &&
       !offer &&
       !pendingQuestion ? (
-        <EmptyTranscript warming={warming} />
+        <EmptyTranscript warming={warming} olderMessages={olderMessages} />
       ) : undefined,
     [
       loaded,
@@ -840,6 +805,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
       offer,
       pendingQuestion,
       warming,
+      olderMessages,
     ],
   )
   const footerNode = useMemo(
@@ -956,6 +922,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
                   onLoadOlder={loadOlder}
                   moreAbove={transcript.hasMoreOlder}
                   loadingOlder={transcript.loadingOlder}
+                  olderMessages={olderMessages}
                   onFollowChange={followTranscript}
                   find={model.find}
                   onSearchChange={searchTranscript}
@@ -1098,36 +1065,6 @@ const styles = StyleSheet.create({
     backgroundColor: color.bg,
     flexShrink: 1,
     minHeight: 0,
-  },
-  /** Claims the feed remainder so the floating composer stays anchored. */
-  empty: {
-    flex: 1,
-    minHeight: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.sm,
-    paddingHorizontal: space.xxl,
-    paddingVertical: space.xxl,
-  },
-  /** Fixed for both moods, so changing the mark does not move the copy. */
-  emptyMark: {
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: space.xs,
-  },
-  emptyTitle: {
-    ...sans(600),
-    color: color.textDim,
-    fontSize: font.small,
-  },
-  emptyBody: {
-    ...sans(400),
-    maxWidth: 260,
-    color: color.textFaint,
-    fontSize: font.tiny,
-    lineHeight: leading(font.tiny, 'prose'),
-    textAlign: 'center',
   },
 })
 

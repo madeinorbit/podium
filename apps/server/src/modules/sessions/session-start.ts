@@ -932,6 +932,9 @@ export class SessionSpawn {
       // off `input.resume` regardless, and stating it here would be a second
       // place for the same rule to drift.
       conversationBinding: 'never',
+      // Born with no older history (POD-9195), only when nothing says otherwise: a session on an
+      // existing conversation (resumed, imported) leaves it open, so its machine is asked for it.
+      ...(!input.resume && input.origin.kind === 'spawn' ? { historyState: 'none' as const } : {}),
       ...(input.spawnedBy ? { spawnedBy: input.spawnedBy } : {}),
       ...(input.createdBy ? { createdBy: input.createdBy } : {}),
       ...(input.workflowRunId ? { workflowRunId: input.workflowRunId } : {}),

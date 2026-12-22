@@ -19,7 +19,6 @@ import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/s
 import { InteractionService } from '../modules/interactions/service'
 import { storedSessionDeps } from '../modules/interactions/stored-session'
 import { createJobKinds } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
 import { MachineQueryRefused } from '../modules/machine-queries'
 import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
 import type { ParkedRuntimeEvent } from '../modules/sessions/projection-failure'
@@ -35,6 +34,7 @@ import { SESSION_TRANSCRIPT_BYTES } from '../modules/sessions/transcript-buffer'
 import type { SessionStore } from '../store'
 import { attachCommandDaemon } from '../test-support/host-daemon'
 import { deliveringThrough } from '../test-support/interaction-delivery'
+import { testRunner } from '../test-support/jobs'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { deliveredTurns } from '../test-support/session-deliver'
@@ -2349,7 +2349,7 @@ describe('a record its board projection refuses (POD-7763)', () => {
     const store = await openTestStore(':memory:')
     const kinds = createJobKinds()
     defineHousekeepingJobs(kinds)
-    const runner = new JobRunner({ database: store.database, kinds, lane: 'worker' })
+    const runner = testRunner({ database: store.database, kinds, lane: 'worker' })
     try {
       const interactions = deliveringThrough(
         new InteractionService({

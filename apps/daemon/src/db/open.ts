@@ -142,6 +142,11 @@ export interface OpenDaemonDatabaseOptions {
    * throws (or returns a promise), nothing is applied and the open fails with its error.
    */
   readonly beforeMigrate?: (migration: BeforeDaemonMigration) => void
+  /**
+   * Called directly after the pending migrations are committed, with their names. Not called
+   * when nothing was pending. It may fail the open; the migrations stay applied either way.
+   */
+  readonly onMigrated?: (applied: readonly string[]) => void
   /** Tests only: the time written into `created_at`. */
   readonly now?: () => number
   /** Tests only: the chain to apply instead of the bundled one. */
@@ -226,6 +231,7 @@ export function openDaemonDatabase(opts: OpenDaemonDatabaseOptions): DaemonDatab
     const started = clock()
     applyDaemonMigrations(orm, plan.pending)
     const ms = Math.round(clock() - started)
+    if (pending.length > 0) opts.onMigrated?.(pending)
     log.info('daemon database migrations', { path, applied: pending, ms })
     if (ms > SLOW_MIGRATION_MS) {
       log.warn(

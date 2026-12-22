@@ -4,16 +4,32 @@
  * After its link is established, the daemon asks the server for its sessions whose history from
  * before the item store is not handled, 50 at a time, newest first. For each it reads the native
  * source, cuts what lies before the session's lowest stored item into pack files
- * (`history-packs.ts`) and uploads them, oldest first, to the api role's
+ * (`history-packs.ts`) and uploads them, newest first, to the api role's
  * `PUT /machine-upload/history/...`, then reports what became of it (`done`, `none`,
  * `cannot-join`). The machine role writes the report to the session row. A join found neither
  * by key nor by content (`history-packs.ts`) is logged with its reason, and each pass logs how
  * many sessions ended each way.
  *
- * IT KEEPS NO LIST OF ITS OWN. After a restart or a reconnect it asks for the list again; a
- * session still not handled is read and cut again, the same way, and the server answers the
- * ranges it holds as done. A session that cannot be finished now (a refusal, an unreadable
- * source) is left as it is and logged; the next link asks for it again.
+ * NEWEST FIRST (POD-9195): what is there always reaches from the join down without a hole, so a
+ * reader who pages back while the upload runs, or after it stopped, meets an end and never a
+ * jump. A daemon from before that sent the oldest files first; the server answers those as done
+ * and the files between them and the join close the hole.
+ *
+ * IT KEEPS NO LIST OF ITS OWN. After a restart or a reconnect, and every
+ * {@link HISTORY_LOOK_MS} while linked (POD-9195), it asks for the list again; a session still
+ * not handled is read and cut again, the same way, and the server answers the ranges it holds as
+ * done. So a session that comes up after the link (its first item is stored, it moved here) is
+ * copied without waiting for the next link. A look does nothing while live items wait to leave.
+ *
+ * A SESSION THAT FAILS (an unreadable source, a refused or broken upload) is tried again after
+ * one look's time, then after twice that, and so on up to a day, however often the link comes
+ * back: a big source is not read over and over. One that cannot be cut at all (too long, an item
+ * too large) is not read again while the server names the same start for it. After
+ * {@link FAILURES_BEFORE_SAID} failures (at once when it cannot be cut) the server is told, and
+ * the chat says that its older messages can't be shown; a later success takes that back. A server
+ * that did not save the problem, or that is too old to read one, is told again at every look and
+ * link, without reading the source again. The failures are kept in memory: a new daemon tries
+ * everything again.
  *
  * IT NEVER SLOWS A RUNNING SESSION. One file at a time, and a file goes only while the
  * runtime-event outbox is empty: a live item waiting to leave always goes first. Reads yield to
@@ -31,6 +47,7 @@ import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import {
   CHAT_HISTORY_BELOW_HEADER,
+  type ChatHistoryProblem,
   type ChatHistorySession,
   type ChatHistoryState,
   chatHistoryUploadPath,
@@ -48,13 +65,21 @@ const log = createLogger('daemon:chat-history')
 
 /** How often the outbox is looked at while a file waits for it to empty. */
 export const OUTBOX_POLL_MS = 250
+/** How long after a pass the list is asked for again (POD-9195). */
+export const HISTORY_LOOK_MS = 10 * 60_000
+/** A look that found live items waiting looks again this much later. */
+const BUSY_LOOK_MS = 60_000
+/** The longest a failing session waits for its next try. */
+const RETRY_MAX_MS = 24 * 60 * 60_000
+/** Failures of one session before its chat says so. */
+export const FAILURES_BEFORE_SAID = 3
 /** A token is asked for again this long before it expires. */
 const TOKEN_MARGIN_MS = 60_000
 /** How long one upload may take. */
 const UPLOAD_TIMEOUT_MS = 120_000
 
 export interface ChatHistoryBackfillDeps {
-  readonly calls: Pick<ChatHistoryCalls, 'uploadToken' | 'list' | 'result'>
+  readonly calls: Pick<ChatHistoryCalls, 'uploadToken' | 'list' | 'result' | 'problem'>
   /** The session's native source, as the transcript read builds it. */
   readSource(session: ChatHistorySession): Promise<TranscriptSource>
   /** Live items waiting in the runtime-event outbox. */
@@ -67,20 +92,35 @@ export interface ChatHistoryBackfillDeps {
   spoolRoot: string
   fetch?: typeof fetch
   now?: () => number
+  /** Runs `run` once after `ms`; answers how to cancel it. Tests pass their own. */
+  later?: (run: () => Promise<void> | undefined, ms: number) => () => void
   /** Tests: the outbox poll and the copy wait. */
   pollMs?: number
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
-/** Why one session stopped short: its files stay unfinished until a later link. */
+/** Why one session stopped short: its files stay unfinished until a later try. */
 class SessionStopped extends Error {}
+
+/** A session that failed, until it succeeds or the server names another start for it. */
+interface FailedSession {
+  /** What was tried: its source and its lowest stored item, as the server named them. */
+  readonly of: string
+  readonly failures: number
+  /** Not before this (epoch ms). */
+  readonly nextAt: number
+  /** What its chat shall say, once it failed often enough. */
+  readonly problem: ChatHistoryProblem | undefined
+  /** What the server saved. */
+  said: ChatHistoryProblem | undefined
+}
 
 /** What one pass did, by outcome; a cannot-join by its reason. */
 export interface ChatHistoryPassCounts {
   done: number
   none: number
   cannotJoin: Record<CannotJoinReason, number>
-  /** Left for a later link: unfit, unreadable or stopped. */
+  /** Left for a later try: unfit, unreadable, stopped, or not due yet. */
   left: number
 }
 
@@ -93,20 +133,32 @@ const emptyCounts = (): ChatHistoryPassCounts => ({
 
 export class ChatHistoryBackfill {
   private run: AbortController | undefined
+  private cancelLook: (() => void) | undefined
+  private readonly failed = new Map<SessionId, FailedSession>()
   /** The last finished pass's counts (tests, diagnostics). */
   lastPass: ChatHistoryPassCounts | undefined
   private token: { value: string; expiresAt: number } | undefined
   private readonly now: () => number
   private readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>
+  private readonly later: NonNullable<ChatHistoryBackfillDeps['later']>
 
   constructor(private readonly deps: ChatHistoryBackfillDeps) {
     this.now = deps.now ?? Date.now
     this.sleep = deps.sleep ?? ((ms, signal) => delay(ms, undefined, { signal }))
+    this.later =
+      deps.later ??
+      ((look, ms) => {
+        const timer = setTimeout(() => void look(), ms)
+        timer.unref()
+        return () => clearTimeout(timer)
+      })
   }
 
   /** A link is established: start a pass unless one runs. Answers the pass. */
   linkUp(): Promise<void> | undefined {
     if (this.run) return undefined
+    this.cancelLook?.()
+    this.cancelLook = undefined
     const run = new AbortController()
     this.run = run
     return this.pass(run.signal)
@@ -115,12 +167,26 @@ export class ChatHistoryBackfill {
           log.warn('history backfill pass failed', { err })
       })
       .finally(() => {
-        if (this.run === run) this.run = undefined
+        if (this.run !== run) return
+        this.run = undefined
+        this.lookIn(HISTORY_LOOK_MS)
       })
+  }
+
+  /** Ask for the list again after `ms`, unless live items wait to leave then. */
+  private lookIn(ms: number): void {
+    this.cancelLook = this.later(() => {
+      this.cancelLook = undefined
+      if (this.deps.outboxPending() === 0) return this.linkUp()
+      this.lookIn(BUSY_LOOK_MS)
+      return undefined
+    }, ms)
   }
 
   /** The daemon closes: stop the pass. */
   close(): void {
+    this.cancelLook?.()
+    this.cancelLook = undefined
     this.run?.abort()
     this.run = undefined
   }
@@ -156,7 +222,7 @@ export class ChatHistoryBackfill {
     }
   }
 
-  /** One session: read, cut, upload, report. A failure leaves it for a later link. */
+  /** One session: read, cut, upload, report. A failure leaves it for a later try. */
   private async session(
     session: ChatHistorySession,
     signal: AbortSignal,
@@ -166,6 +232,13 @@ export class ChatHistoryBackfill {
     if (session.join === undefined && this.deps.holdsRunning(sessionId)) return
     // Counted as left until it ends one of the reported ways.
     counts.left += 1
+    const { resume, pathHint, join: start } = session
+    const of = JSON.stringify([session.cwd, resume?.value, pathHint, start?.key, start?.seq])
+    const before = this.failed.get(sessionId)
+    if (before?.of === of && this.now() < before.nextAt) {
+      await this.tell(sessionId, before, signal)
+      return
+    }
     const spoolDir = join(this.deps.spoolRoot, encodeURIComponent(sessionId))
     try {
       let plan: HistoryPackPlan
@@ -181,11 +254,13 @@ export class ChatHistoryBackfill {
       } catch (err) {
         if (signal.aborted) throw err
         log.warn('history backfill could not read a session', { sessionId, err })
+        await this.failure(sessionId, of, 'unreadable', signal)
         return
       }
       switch (plan.kind) {
         case 'unfit':
           log.warn('history backfill left a session', { sessionId, reason: plan.reason })
+          await this.failure(sessionId, of, 'unreadable', signal, 'never-again')
           return
         case 'none':
           await this.report(sessionId, plan.kind, signal)
@@ -208,7 +283,7 @@ export class ChatHistoryBackfill {
       if (plan.skipped > 0)
         log.info('history backfill left out items', { sessionId, items: plan.skipped })
       const below = session.join === undefined ? 'none' : String(session.join.seq)
-      for (const pack of plan.packs) await this.upload(sessionId, below, pack, signal)
+      for (const pack of plan.packs.toReversed()) await this.upload(sessionId, below, pack, signal)
       await this.report(sessionId, 'done', signal)
       counts.left -= 1
       counts.done += 1
@@ -218,20 +293,66 @@ export class ChatHistoryBackfill {
         first: plan.packs[0]?.firstSeq,
       })
     } catch (err) {
+      if (signal.aborted || err instanceof ChatHistoryCallAborted) throw err
+      await this.failure(sessionId, of, 'not-sent', signal)
       if (err instanceof SessionStopped) return
+      // The connection broke: the pass ends here, and the next one goes past this session.
       throw err
     } finally {
       await rm(spoolDir, { recursive: true, force: true }).catch(() => undefined)
     }
   }
 
+  /** One more failure of a session: when it is tried again, and whether its chat says so now. */
+  private async failure(
+    sessionId: SessionId,
+    of: string,
+    problem: ChatHistoryProblem,
+    signal: AbortSignal,
+    again: 'later' | 'never-again' = 'later',
+  ): Promise<void> {
+    const before = this.failed.get(sessionId)
+    const same = before?.of === of ? before : undefined
+    const failures = (same?.failures ?? 0) + 1
+    const nextAt =
+      again === 'never-again'
+        ? Number.POSITIVE_INFINITY
+        : this.now() + Math.min(HISTORY_LOOK_MS * 2 ** (failures - 1), RETRY_MAX_MS)
+    const say = again === 'never-again' || failures >= FAILURES_BEFORE_SAID
+    const failed: FailedSession = {
+      of,
+      failures,
+      nextAt,
+      problem: say ? problem : undefined,
+      said: same?.said,
+    }
+    this.failed.set(sessionId, failed)
+    await this.tell(sessionId, failed, signal)
+  }
+
+  /** Tell the server a session's problem, until it saved it. */
+  private async tell(
+    sessionId: SessionId,
+    failed: FailedSession,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (failed.problem === undefined || failed.said === failed.problem) return
+    if (await this.deps.calls.problem(sessionId, failed.problem, signal))
+      failed.said = failed.problem
+  }
+
+  /** What became of a session. Not saved: a failure like any other, tried again later. */
   private async report(
     sessionId: SessionId,
     state: ChatHistoryState,
     signal: AbortSignal,
   ): Promise<void> {
     const saved = await this.deps.calls.result(sessionId, state, signal)
-    if (!saved.ok) log.warn('history result not saved', { sessionId, reason: saved.reason })
+    if (!saved.ok) {
+      log.warn('history result not saved', { sessionId, reason: saved.reason })
+      throw new SessionStopped()
+    }
+    this.failed.delete(sessionId)
   }
 
   /** One file, once the outbox is empty. */

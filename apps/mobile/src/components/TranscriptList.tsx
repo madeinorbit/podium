@@ -1827,6 +1827,7 @@ export const TranscriptList = observer(function TranscriptList({
   onLoadOlder,
   moreAbove = onLoadOlder !== undefined,
   loadingOlder = false,
+  olderMessages = null,
   onFollowChange,
   onSearchChange,
   onRefPress,
@@ -1877,6 +1878,8 @@ export const TranscriptList = observer(function TranscriptList({
   onLoadOlder?: () => void
   moreAbove?: boolean
   loadingOlder?: boolean
+  /** Why older messages are missing, in words (POD-9195). */
+  olderMessages?: string | null
   onFollowChange?: (following: boolean) => void
   /** Keep loaded search history while live output continues to arrive. */
   onSearchChange?: (searching: boolean) => void
@@ -2599,6 +2602,12 @@ export const TranscriptList = observer(function TranscriptList({
             )
           return (
             <View>
+              {viewportIndex === 0 && !moreAbove && olderMessages ? (
+                // Why the chat starts here (POD-9195); the words are the web's.
+                <Text testID="older-messages-note" style={styles.olderMessages}>
+                  {olderMessages}
+                </Text>
+              ) : null}
               {viewportIndex === 0 && !moreAbove && thinkingNote ? (
                 // Not a transcript row: one quiet line at the very start of a
                 // conversation whose harness records no thinking (POD-9063).
@@ -2720,6 +2729,14 @@ export const TranscriptList = observer(function TranscriptList({
 })
 
 const styles = StyleSheet.create({
+  olderMessages: {
+    ...sans(400),
+    color: color.textDim,
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+    marginBottom: space.md,
+  },
   thinkingNote: {
     ...sans(400),
     color: color.textMicro,

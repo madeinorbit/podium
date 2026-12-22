@@ -22,8 +22,8 @@ import {
   CLIENT_WIRE_VERSION,
   DAEMON_WIRE_VERSION,
   fencedMemberOf,
+  MIN_ADMITTED_DAEMON_WIRE_VERSION,
   MIN_CLIENT_WIRE_VERSION,
-  MIN_DAEMON_WIRE_VERSION,
   memberFenceRefuses,
   negotiateVersion,
   type PeerHelloRejected,
@@ -149,7 +149,7 @@ export interface WireSupport {
 /** The daemon links' window. */
 export const DAEMON_WIRE_SUPPORT: WireSupport = {
   wire: DAEMON_WIRE_VERSION,
-  min: MIN_DAEMON_WIRE_VERSION,
+  min: MIN_ADMITTED_DAEMON_WIRE_VERSION,
 }
 
 /** Hosted requires the matching publication; self-hosted retains rolling wire-3 links. */

@@ -38,6 +38,8 @@ This procedure tests what daily use never touches: **setting Podium up from scra
    ([testing.md](agents/testing.md)):
    - `bun run test` (the lean gate)
    - `bun run test:full -- --full-because="release candidate X.Y.0-edge.1"`
+   - `bun run test:release-rollout` (updates a server and a second machine from the real previous
+     stable and edge releases; the release workflow runs it too and does not publish without it)
 4. File one issue for the release, with one sub-issue per test group below. Every result,
    screenshot and log goes onto the matching sub-issue as an artifact.
 

@@ -12,9 +12,10 @@
 import type { Capability } from '@podium/model'
 import { asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { currentPlainCommand } from '../../plain-command-scope'
+import { asSystemWrite, currentPlainCommand, withPlainCommand } from '../../plain-command-scope'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { afterCommit } from '../../store/executor/executor'
 import { permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { requestPartsOf, selfHostedRolloutOf } from '../../test-support/request-parts'
 import { runStarted } from '../../test-support/session-run'
@@ -148,6 +149,33 @@ describe('lock writes on the plain path', () => {
       toKind: 'issue',
       toId: issue.id,
     })
+    // Its copy in the issue's mailbox is written after the lock's commit, while the release still
+    // runs (POD-9189: it was refused there, and the waiter's mailbox stayed empty).
+    await vi.waitFor(async () =>
+      expect(await o.store.issues.getIssueMessage(notice.message.id)).toMatchObject({
+        issueId: issue.id,
+        body: expect.stringContaining("Lock 'handoff' granted to you"),
+      }),
+    )
+  })
+})
+
+describe('a step registered to run after a plain command commits', () => {
+  it('runs in the scope it was registered in: the server its own, the command the command', async () => {
+    const o = await makeOracle()
+    const seen: Record<string, string | undefined> = {}
+    const record = (name: string) =>
+      afterCommit(() => {
+        seen[name] = currentPlainCommand()
+      }, name)
+    await withPlainCommand('test.plain', async () => {
+      await o.store.transact(async () => {
+        record('command')
+        await asSystemWrite(async () => await o.store.transact(async () => record('server')))
+      })
+      await vi.waitFor(() => expect(Object.keys(seen).sort()).toEqual(['command', 'server']))
+    })
+    expect(seen).toEqual({ command: 'test.plain', server: undefined })
   })
 })
 

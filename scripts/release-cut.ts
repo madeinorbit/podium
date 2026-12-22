@@ -23,6 +23,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { daemonRolloutRefusal } from '../packages/protocol/src/version'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -66,6 +67,63 @@ export function compareVersions(a: string, b: string): number {
     if (l !== r) return l < r ? -1 : 1
   }
   return 0
+}
+
+/**
+ * The releases a machine fleet updates from: the last stable and the last edge tag before
+ * `version`, or up to and including it when `version` itself is `released` already.
+ * `test:release-rollout` starts its real servers from the same two.
+ */
+export function previousReleases(
+  version: string,
+  tags: readonly string[],
+  { released = false }: { released?: boolean } = {},
+): string[] {
+  const last = (shape: RegExp): string | undefined =>
+    tags
+      .map((tag) => tag.replace(/^v/, ''))
+      .filter((name) => shape.test(name) && compareVersions(name, version) < (released ? 1 : 0))
+      .sort(compareVersions)
+      .at(-1)
+  return [last(STABLE), last(EDGE)].flatMap((name) => (name ? [`v${name}`] : []))
+}
+
+const WIRE_SOURCE = 'packages/protocol/src/version.ts'
+
+function wireNumber(source: string, name: string): number | undefined {
+  const value = source.match(new RegExp(`export const ${name}\\s*=\\s*(\\d+)`))?.[1]
+  return value === undefined ? undefined : Number(value)
+}
+
+/**
+ * Why `candidate` cannot roll out from the server of release `tag`, or undefined when it can
+ * (POD-9187). Both are the text of that commit's `packages/protocol/src/version.ts`. A fleet
+ * update moves the server last, so the candidate's daemon must link to the older server.
+ */
+export function releaseRolloutRefusal(
+  candidate: string,
+  tag: string,
+  previous: string,
+): string | undefined {
+  const read = (source: string, of: string, name: string): number => {
+    const value = wireNumber(source, name)
+    if (value === undefined) throw new Error(`${of} does not state ${name} in ${WIRE_SOURCE}`)
+    return value
+  }
+  return daemonRolloutRefusal(
+    {
+      min: read(candidate, 'this release', 'MIN_DAEMON_WIRE_VERSION'),
+      max: read(candidate, 'this release', 'DAEMON_WIRE_VERSION'),
+    },
+    {
+      wire: read(previous, tag, 'DAEMON_WIRE_VERSION'),
+      // Before POD-9187 one number stood for both floors.
+      min:
+        wireNumber(previous, 'MIN_ADMITTED_DAEMON_WIRE_VERSION') ??
+        read(previous, tag, 'MIN_DAEMON_WIRE_VERSION'),
+    },
+    `release ${tag}`,
+  )
 }
 
 /**
@@ -142,6 +200,16 @@ function run(): void {
         "Tauri's updater ignores a version it has already seen, so a release at or below the\n" +
         'current version reaches no existing install.',
     )
+  }
+
+  const candidateWire = readFileSync(`${REPO_ROOT}${WIRE_SOURCE}`, 'utf8')
+  for (const tag of previousReleases(version, git(['tag', '--list', 'v*']).split('\n'))) {
+    const refusal = releaseRolloutRefusal(
+      candidateWire,
+      tag,
+      git(['show', `${tag}:${WIRE_SOURCE}`]),
+    )
+    if (refusal) fail(refusal)
   }
 
   // A dirty tree would sweep unrelated work into the release commit, and a stale branch would tag
