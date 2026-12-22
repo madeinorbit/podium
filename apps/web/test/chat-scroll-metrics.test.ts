@@ -116,6 +116,26 @@ describe('controller writes with a slowed CPU (POD-9198)', () => {
     expect(run(528)).toBe(328)
   })
 
+  it('attributes growth the browser held after a hold took the offset off the top edge', () => {
+    // In one long frame the top-edge hold writes 0 -> 1790; 360 px more enter
+    // above and the browser, anchoring again, holds them: the row stays.
+    const run = (prevTop: number) =>
+      runMetrics(
+        anchored(
+          [
+            frame(0, { t: 100, scrollTop: 0, top: 240.75, prevTop: null, phase: 'input' }),
+            frame(1, { t: 650, scrollTop: 2150, prevTop, phase: 'input' }),
+          ],
+          {
+            inputs: [{ t: 120, type: 'wheel', dy: -4 }],
+            events: [write(400, 0, 1790, 1790, 'reconcile: hold at top edge')],
+          },
+        ),
+      ).unexplainedMaxPx
+    expect(run(240.75)).toBeLessThan(1)
+    expect(run(600.75)).toBeGreaterThan(300)
+  })
+
   it('credits a hold with the drift it measured, not its write rounded to a pixel', () => {
     // 999.44 px enter above; the browser holds 1000, the reader scrolls 47 up and
     // the controller writes the -0.56 px drift back as -1 px.

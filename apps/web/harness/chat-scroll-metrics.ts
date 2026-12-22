@@ -174,10 +174,17 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     let written = 0
     // The row drift the controller's holds measured in this frame (see below).
     let held = 0
+    // A write in the frame that took the offset off the top edge.
+    let leftEdge = false
     while (w < writes.length && writes[w]!.t <= b.t) {
       const event = writes[w]!
       if (event.t > a.t) {
         written += Number(event.fields.to ?? 0) - Number(event.fields.from ?? 0)
+        if (
+          Number(event.fields.from ?? 0) <= DEADBAND_PX &&
+          Number(event.fields.to ?? 0) > DEADBAND_PX
+        )
+          leftEdge = true
         if (String(event.fields.reason ?? '').startsWith('reconcile: hold'))
           held += Number(event.fields.delta ?? 0)
       }
@@ -245,7 +252,10 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     // No engine anchors from scroll offset 0 (POD-9023): in a frame that starts
     // at the top edge the browser held nothing, and a write that keeps the row
     // still there is the controller's own hold, not the reader's scroll (POD-9198).
-    const atTopEdge = a.scrollTop <= DEADBAND_PX
+    // Once a hold in the frame has left the edge, the browser anchors again:
+    // its own scroll after it holds growth, attributed as anywhere else.
+    const atTopEdge =
+      a.scrollTop <= DEADBAND_PX && !(leftEdge && Math.abs(browser) >= DEADBAND_PX)
     const shift =
       !(anchoringOn || b.anchoring) || anchorDy === null || atTopEdge ? 0 : anchorDy + ds
     if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
