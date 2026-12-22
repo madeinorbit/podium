@@ -70,7 +70,7 @@ const buildDir = resolve(
 )
 
 // ---------------------------------------------------------------- projects
-type ProjectName = 'chromium-desktop' | 'chromium-pixel' | 'webkit-iphone'
+type ProjectName = 'chromium-desktop' | 'chromium-pixel' | 'webkit-iphone' | 'webkit-desktop'
 /** How each project moves the feed for "reader scroll" input. */
 type InputKind = 'wheel' | 'touch' | 'emulated-touch'
 const PROJECTS: Record<
@@ -80,6 +80,8 @@ const PROJECTS: Record<
   'chromium-desktop': { device: devices['Desktop Chrome']!, engine: 'chromium', input: 'wheel' },
   'chromium-pixel': { device: devices['Pixel 7']!, engine: 'chromium', input: 'touch' },
   'webkit-iphone': { device: devices['iPhone 13']!, engine: 'webkit', input: 'emulated-touch' },
+  // The Mac app and Safari: WebKit at desktop size, scrolled by wheel events.
+  'webkit-desktop': { device: devices['Desktop Safari']!, engine: 'webkit', input: 'wheel' },
 }
 
 // ---------------------------------------------------------------- scenarios
@@ -1094,14 +1096,17 @@ async function runOnce(
           // 100 px notches spread over the duration, as a mouse wheel delivers them.
           const notches = Math.max(1, Math.round(Math.abs(dy) / 100))
           const started = Date.now()
+          if (!cdp) await page.mouse.move(x, y)
           for (let n = 0; n < notches; n += 1) {
-            await cdp!.send('Input.dispatchMouseEvent', {
-              type: 'mouseWheel',
-              x,
-              y,
-              deltaX: 0,
-              deltaY: dy / notches,
-            })
+            if (cdp)
+              await cdp.send('Input.dispatchMouseEvent', {
+                type: 'mouseWheel',
+                x,
+                y,
+                deltaX: 0,
+                deltaY: dy / notches,
+              })
+            else await page.mouse.wheel(0, dy / notches)
             await sleep(Math.max(0, started + ((n + 1) * durationMs) / notches - Date.now()))
           }
         } else if (spec.input === 'touch') {
