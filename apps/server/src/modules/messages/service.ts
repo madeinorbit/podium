@@ -3436,7 +3436,12 @@ export class MessageDeliveryService {
             // says so. A synchronous try/catch around a dropped promise caught
             // nothing that mattered.
             await this.deps.mirrorMarkIssueMailRead?.(readIssueId, [message.id], sessionId)
-          } catch {}
+          } catch (err) {
+            log.warn('a read message stays unread in its issue mailbox', {
+              messageId: message.id,
+              err,
+            })
+          }
         }, 'legacy-mail-mirror-read')
       }
       await this.emitTransition(
@@ -3467,7 +3472,12 @@ export class MessageDeliveryService {
           try {
             // AWAITED, for the reason the delivery path above states.
             await this.deps.mirrorMarkIssueMailRead?.(readIssueId, [message.id], null)
-          } catch {}
+          } catch (err) {
+            log.warn('a read message stays unread in its issue mailbox', {
+              messageId: message.id,
+              err,
+            })
+          }
         }, 'legacy-mail-mirror-read')
       }
       await this.emitTransition(

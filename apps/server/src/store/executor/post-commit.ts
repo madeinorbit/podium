@@ -34,6 +34,7 @@
  * permanent gap.
  */
 
+import { inRegisteredPlainScope } from '../../plain-command-scope'
 import { runAtRoot } from './context'
 import { PostCommitError, StaleTransactionError, StoreUnhealthyError } from './errors'
 import { holdOperation } from './operation-scope'
@@ -106,11 +107,11 @@ export class PostCommitRegistry implements PostCommitRegistrar {
   }
 
   followUp(step: PostCommitStep, label = 'follow-up'): CommitRegistration {
-    return register(this.followUps, step, label)
+    return register(this.followUps, inRegisteredPlainScope(step), label)
   }
 
   effect(step: PostCommitStep, label = 'effect'): CommitRegistration {
-    return register(this.effects, step, label)
+    return register(this.effects, inRegisteredPlainScope(step), label)
   }
 
   get empty(): boolean {

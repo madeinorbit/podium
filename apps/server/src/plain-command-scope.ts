@@ -78,6 +78,17 @@ export function asSystemWrite<T>(fn: () => T): T {
 }
 
 /**
+ * A step to run after a commit, in the plain command scope it is REGISTERED in (POD-9189). The
+ * steps of a transaction run where its outermost caller stands, so one the server registered
+ * inside {@link asSystemWrite}, joined to a plain command's transaction, came back into the
+ * command's scope and its write was refused: a released lock's mail never reached the mailbox.
+ * A step the command registers itself stays in its scope, and stays refused.
+ */
+export function inRegisteredPlainScope<T>(step: () => T): () => T {
+  return currentPlainCommand() === undefined ? () => storage.exit(step) : step
+}
+
+/**
  * Send a sync command from inside a plain command, as its caller, through the
  * sync write entry point (POD-6417). Session uploads use this to record an
  * effect as the caller. The entry point checks,
