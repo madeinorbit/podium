@@ -842,6 +842,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'whether a bad profile level was warned about',
   ),
   nothing(
+    `${P}runtime/src/moved-notice.ts`,
+    'own',
+    'none',
+    "what this computer's old address answers after its server moved; a daemon process serves it",
+  ),
+  nothing(
     `${P}runtime/src/parent-control.ts`,
     'processLink',
     'none',
