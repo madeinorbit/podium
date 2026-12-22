@@ -795,3 +795,128 @@ it('keeps an addressed boundary through stream and newest-read trimming, then ap
     log.dispose()
   }
 })
+
+describe('history that arrives while the chat is open (POD-9195)', () => {
+  async function opened(page: TranscriptPage) {
+    const io = source()
+    const log = createTranscriptLog({ sessionId: asSessionId('s1'), source: io.port })
+    const starting = log.start()
+    io.pending[0]?.resolve(page)
+    await starting
+    return { io, log }
+  }
+
+  it('pages back again from the oldest message once the history is stored', async () => {
+    const { io, log } = await opened({
+      items: [stored('a', 1)],
+      head: 's:1',
+      hasMore: false,
+      rev: 1,
+      historyState: null,
+    })
+    expect(log.hasMoreOlder).toBe(false)
+    expect(log.historyStored()).toBe(true)
+    expect(log.hasMoreOlder).toBe(true)
+    const older = log.loadOlder()
+    expect(io.reads[1]).toMatchObject({ anchor: 's:1', direction: 'before' })
+    io.pending[1]?.resolve({
+      items: [stored('y', -1, 0), stored('z', 0, 0)],
+      head: 's:-1',
+      hasMore: false,
+      rev: 1,
+      historyState: 'done',
+    })
+    expect(await older).toBe(true)
+    expect(log.items.map((held) => held.id)).toEqual(['y', 'z', 'a'])
+    expect(log.hasMoreOlder).toBe(false)
+    // Said again (a record sent twice), it asks nothing more.
+    expect(log.historyStored()).toBe(false)
+    expect(log.hasMoreOlder).toBe(false)
+    log.dispose()
+  })
+
+  it('reads an empty chat again', async () => {
+    const { io, log } = await opened({ items: [], hasMore: false, rev: 0, historyState: null })
+    expect(log.historyStored()).toBe(false)
+    expect(io.reads).toHaveLength(2)
+    io.pending[1]?.resolve({
+      items: [stored('z', 0, 0)],
+      head: 's:0',
+      hasMore: false,
+      rev: 0,
+      historyState: 'done',
+    })
+    await vi.waitFor(() => expect(log.items.map((held) => held.id)).toEqual(['z']))
+    log.dispose()
+  })
+
+  it('a page read before the history was stored does not end the chat', async () => {
+    const io = source()
+    const log = createTranscriptLog({ sessionId: asSessionId('s1'), source: io.port })
+    const starting = log.start()
+    // The record says so while the first page, read just before, is still on its way.
+    expect(log.historyStored()).toBe(false)
+    io.pending[0]?.resolve({
+      items: [stored('a', 1)],
+      head: 's:1',
+      hasMore: false,
+      rev: 1,
+      historyState: null,
+    })
+    await starting
+    expect(log.hasMoreOlder).toBe(true)
+    log.dispose()
+  })
+
+  it('a chat whose page already holds the history stays at its end', async () => {
+    const { log } = await opened({
+      items: [stored('a', 1)],
+      head: 's:1',
+      hasMore: false,
+      rev: 1,
+      historyState: 'done',
+    })
+    expect(log.historyStored()).toBe(false)
+    expect(log.hasMoreOlder).toBe(false)
+    log.dispose()
+  })
+
+  it('a chat opened without a connection pages back once it is read, though the reader reads up', async () => {
+    const io = source()
+    const cache = fakeTranscriptCache({ items: [stored('b', 2), stored('c', 3)], savedAt: 42 })
+    let connected = false
+    let listener: ((next: boolean) => void) | undefined
+    const log = createTranscriptLog({
+      sessionId: asSessionId('s1'),
+      source: io.port,
+      cache,
+      retainHistory: () => true,
+      connection: {
+        connected: () => connected,
+        subscribe: (next) => {
+          listener = next
+          return () => {}
+        },
+      },
+    })
+    const starting = log.start()
+    await storedReadSettled()
+    io.pending[0]?.reject(new Error('offline'))
+    await starting
+    expect(log).toMatchObject({ connected: false, pageRead: false, hasMoreOlder: false })
+    connected = true
+    listener?.(true)
+    expect(log.connected).toBe(true)
+    io.pending[1]?.resolve({
+      items: [stored('c', 3)],
+      head: 's:3',
+      hasMore: true,
+      rev: 3,
+      historyState: 'done',
+    })
+    await vi.waitFor(() => expect(log.pageRead).toBe(true))
+    expect(log.hasMoreOlder).toBe(true)
+    expect(log.head).toBe('s:2')
+    log.dispose()
+  })
+})

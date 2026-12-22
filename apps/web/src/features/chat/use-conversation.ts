@@ -70,6 +70,10 @@ export class WebConversation extends ConversationService {
   changed(change: import('@podium/client-core/conversation').TranscriptChange): void {
     for (const view of this.views) view.changed(change)
   }
+  /** The feed decides how older messages enter it (POD-9195). */
+  protected override showArrivedOlder(): void {
+    for (const view of this.views) view.showArrivedOlder()
+  }
   get retainHistory(): boolean {
     return [...this.views].some((view) => view.retainHistory)
   }

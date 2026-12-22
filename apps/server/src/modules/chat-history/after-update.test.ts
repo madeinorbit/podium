@@ -233,7 +233,7 @@ describe('older history after the update that restarts the copy', () => {
       // `recent` never reported its last two: history is only what lies before the stored items.
       expect(texts).toEqual(id === recent ? whole.slice(0, 10) : whole)
     }
-    // Every device hears it: the state that takes the "still being copied" line away.
+    // Every device hears it: the state that takes the line at the start of the chat away (POD-9195).
     const { changes } = await ledger.authority.committedAfter(start, 200)
     for (const id of [recent, running, old]) {
       const last = changes.filter((c) => c.entity === 'session' && c.entityId === id).at(-1)

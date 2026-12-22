@@ -2,10 +2,11 @@ import { codexQuestionReplyText, parseCodexQuestionReplies } from '@podium/harne
 import { lazy } from '@podium/mobx-helpers'
 import type { AgentNeed, SessionId, SessionOffer, TranscriptItem } from '@podium/model'
 import type { PendingInteractionWire, TurnPreviewMessage } from '@podium/protocol'
-import { action, observable, observableRef } from 'mobx'
+import { action, compareStructural, observable, observableRef, reaction } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
 import type { TranscriptConnection } from '../transcript/contracts'
 import { isCodexAsyncQuestion, isPendingAskQuestion } from '../values/ask-question'
+import type { OlderMessages, SessionOlderMessages } from '../values/older-messages'
 import { type ConversationContext, nativeSessionCanInterrupt } from './contracts'
 import type { DraftStore } from './draft-store'
 import {
@@ -43,6 +44,12 @@ export interface ConversationSession {
     error?: ConversationContext['agentError']
   } | null
   offer?: SessionOffer | null
+  agentKind?: string
+  /** What became of the history from before the item store (POD-9060). */
+  historyState?: string | null
+  /** Why that history is missing (POD-9195). */
+  olderMessages?: SessionOlderMessages
+  homeMachineName?: string
 }
 
 export interface ConversationOptions {
@@ -210,6 +217,44 @@ export class ConversationService {
       : this.transcript.latestOperatorPrompt
   }
 
+  /**
+   * WHY THE MESSAGES ABOVE THE OLDEST ONE ARE MISSING, or null (POD-9195): the one place that
+   * decides, for every client app; `olderMessagesNote` says it. Nothing while older messages can
+   * still be paged in, or when the chat is known to be whole.
+   */
+  @lazy({ equals: compareStructural }) get olderMessages(): OlderMessages | null {
+    const log = this.transcript
+    const empty = log.ids.length === 0
+    if (!log.initialLoaded || (!empty && log.hasMoreOlder)) return null
+    const session = this.options.readSession?.()
+    if (session?.agentKind === 'shell') return null
+    const reason = log.pageRead
+      ? session?.olderMessages
+      : log.connected === false
+        ? 'app-offline'
+        : 'not-read'
+    if (reason === undefined) return null
+    return {
+      reason,
+      machine: session?.homeMachineName ?? 'the machine it ran on',
+      oldestAt: this.oldestAt,
+      empty,
+    }
+  }
+  /** When the oldest message that has a time was written. */
+  @lazy private get oldestAt(): number | undefined {
+    for (const id of this.transcript.ids) {
+      const at = Date.parse(this.transcript.getItem(id)?.ts ?? '')
+      if (Number.isFinite(at)) return at
+    }
+    return undefined
+  }
+  /** Older messages arrived at the server while the chat is open: page the first of them in, so
+   *  a reader at the start of the chat sees them without a move. */
+  protected showArrivedOlder(): void {
+    void this.transcript.loadOlder().catch(() => {})
+  }
+
   start(): Promise<void> {
     if (this.disposed) return Promise.resolve()
     if (this.started) return this.startPromise ?? Promise.resolve()
@@ -234,6 +279,15 @@ export class ConversationService {
           this.handover.disconnected()
         }),
       )
+    this.stops.push(
+      reaction(
+        () => this.options.readSession?.()?.historyState === 'done',
+        (done) => {
+          if (done && this.transcript.historyStored()) this.showArrivedOlder()
+        },
+        { fireImmediately: true },
+      ),
+    )
     this.sends.start()
     this.startPromise = this.transcript.start()
     return this.startPromise

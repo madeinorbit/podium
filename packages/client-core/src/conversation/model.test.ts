@@ -452,3 +452,115 @@ describe('Conversation real-time intake and ownership', () => {
     f.dispose()
   })
 })
+
+describe('why older messages are missing (POD-9195)', () => {
+  const at = '2026-12-03T09:30:00.000Z'
+  const kept = (id: string, seq: number): TranscriptItem => ({ ...row(id), seq, rev: 1, ts: at })
+  type Page = Awaited<ReturnType<ConversationOptions['transcript']['source']['read']>>
+  function opened(read: () => Promise<Page>, over: Partial<ConversationOptions> = {}) {
+    const session = observable.box<ConversationSession>(
+      {
+        status: 'hibernated',
+        historyState: undefined,
+        olderMessages: 'loading',
+        homeMachineName: 'studio',
+      },
+      { deep: false },
+    )
+    const follow = vi.fn(() => ({ refollow: vi.fn(), close: vi.fn() }))
+    const f = fixture({
+      readSession: () => session.get(),
+      transcript: { source: { read, follow } },
+      ...over,
+    })
+    return { ...f, session }
+  }
+
+  it('names the reason, the machine and the oldest message at the start of the chat', async () => {
+    const f = opened(async () => ({
+      items: [kept('a', 1)],
+      head: 's:1',
+      hasMore: false,
+      historyState: null,
+    }))
+    try {
+      expect(f.conversation.olderMessages).toBeNull()
+      await f.conversation.start()
+      expect(f.conversation.olderMessages).toEqual({
+        reason: 'loading',
+        machine: 'studio',
+        oldestAt: Date.parse(at),
+        empty: false,
+      })
+      runInAction(() => f.session.set({ ...f.session.get(), olderMessages: 'machine-offline' }))
+      expect(f.conversation.olderMessages?.reason).toBe('machine-offline')
+      runInAction(() => f.session.set({ status: 'hibernated', historyState: 'none' }))
+      expect(f.conversation.olderMessages).toBeNull()
+    } finally {
+      f.dispose()
+    }
+  })
+
+  it('says nothing while older messages can still be paged in', async () => {
+    const f = opened(async () => ({
+      items: [kept('a', 1)],
+      head: 's:1',
+      hasMore: true,
+      historyState: null,
+    }))
+    try {
+      await f.conversation.start()
+      expect(f.conversation.olderMessages).toBeNull()
+    } finally {
+      f.dispose()
+    }
+  })
+
+  it.each([
+    [false, 'app-offline'],
+    [true, 'not-read'],
+  ] as const)('a chat whose first read failed (connected: %s) is %s', async (connected, reason) => {
+    const f = opened(
+      async () => {
+        throw new Error('no answer')
+      },
+      { connection: { connected: () => connected, subscribe: () => () => {} } },
+    )
+    try {
+      runInAction(() => f.session.set({ status: 'exited', historyState: 'done' }))
+      await f.conversation.start()
+      expect(f.conversation.olderMessages).toMatchObject({ reason, empty: true })
+    } finally {
+      f.dispose()
+    }
+  })
+
+  it('a shell keeps no transcript, so nothing of it is missing', async () => {
+    const f = opened(async () => {
+      throw new Error('no answer')
+    })
+    try {
+      runInAction(() => f.session.set({ status: 'exited', agentKind: 'shell' }))
+      await f.conversation.start()
+      expect(f.conversation.olderMessages).toBeNull()
+    } finally {
+      f.dispose()
+    }
+  })
+
+  it('shows older messages the moment the machine has sent them, and drops the note', async () => {
+    const pages: Page[] = [
+      { items: [kept('a', 1)], head: 's:1', hasMore: false, historyState: null },
+      { items: [kept('z', 0)], head: 's:0', hasMore: false, historyState: 'done' },
+    ]
+    const f = opened(async () => pages.shift()!)
+    try {
+      await f.conversation.start()
+      runInAction(() => f.session.set({ status: 'hibernated', historyState: 'done' }))
+      await vi.waitFor(() => expect(f.conversation.transcript.ids.slice()).toEqual(['z', 'a']))
+      expect(f.conversation.olderMessages).toBeNull()
+    } finally {
+      f.dispose()
+    }
+  })
+})
