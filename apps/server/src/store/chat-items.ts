@@ -473,10 +473,14 @@ export interface PackedKeys {
   readonly keys: ReadonlySet<string>
 }
 
-/** A pack file that cannot be read back: missing, changed, or its storage did not answer. */
+/**
+ * A pack file that cannot be read back. `damaged`: the file is missing, or is not the one its row
+ * names, so another read finds the same. Not `damaged`: its storage did not answer this read.
+ */
 export class UnreadableChatPack extends Error {
   constructor(
     readonly fileKey: string,
+    readonly damaged: boolean,
     reason: string,
     options?: ErrorOptions,
   ) {
@@ -741,24 +745,30 @@ export class ChatItemsRepository {
   }
 
   /**
-   * One pack's items, read from its file and checked against its row. Every failure is an
-   * {@link UnreadableChatPack}, so a caller over many sessions can pass one by.
+   * One pack's items, read from its file and checked against its row. A file that cannot be read
+   * is an {@link UnreadableChatPack}, so a caller over many sessions can pass one by. A store
+   * with no files at all is a composition fault, and fails as a plain error.
    */
   private async readPack(pack: ChatPack): Promise<StoredChatItem[]> {
     const { fileKey } = pack
     const files = this.packFiles()
-    if (files === undefined)
-      throw new UnreadableChatPack(fileKey, 'reading a packed conversation needs its files')
+    if (files === undefined) throw new Error('reading a packed conversation needs its files')
+    let bytes: Uint8Array | undefined
     try {
       const got = await files.get(blobKey(fileKey))
-      if (!got) throw new UnreadableChatPack(fileKey, 'conversation pack file missing')
-      const bytes = await readAll(got.body)
-      if (chatPackSha256(bytes) !== pack.sha256)
-        throw new UnreadableChatPack(fileKey, 'conversation pack file does not match its row')
+      bytes = got ? await readAll(got.body) : undefined
+    } catch (cause) {
+      const reason = 'conversation pack file could not be read'
+      throw new UnreadableChatPack(fileKey, false, reason, { cause })
+    }
+    if (!bytes) throw new UnreadableChatPack(fileKey, true, 'conversation pack file missing')
+    if (chatPackSha256(bytes) !== pack.sha256)
+      throw new UnreadableChatPack(fileKey, true, 'conversation pack file does not match its row')
+    try {
       return await decodeChatPack(bytes)
     } catch (cause) {
-      if (cause instanceof UnreadableChatPack) throw cause
-      throw new UnreadableChatPack(fileKey, 'conversation pack file could not be read', { cause })
+      const reason = 'conversation pack file does not decode'
+      throw new UnreadableChatPack(fileKey, true, reason, { cause })
     }
   }
 

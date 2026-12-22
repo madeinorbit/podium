@@ -9,7 +9,7 @@
  * gone gets no row.
  */
 
-import type { BlobKey } from '@podium/blob-store'
+import type { BlobKey, BlobStore } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import {
   asMachineId,
@@ -17,6 +17,7 @@ import {
   asUserId,
   type SessionId,
   type TranscriptItem,
+  type WorkspaceId,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
@@ -167,6 +168,85 @@ async function copyAll(store: SessionStore, maxItems: number): Promise<number> {
   }
   throw new Error('the copy did not finish in 60 runs')
 }
+
+/** Files whose storage does not answer for the keys in `down`. */
+class FlakyBlobStorage extends MemoryBlobStorage {
+  readonly down = new Set<string>()
+  override forWorkspace(workspaceId: WorkspaceId): BlobStore {
+    const blobs = super.forWorkspace(workspaceId)
+    const get = blobs.get.bind(blobs)
+    blobs.get = async (key, ...rest) => {
+      if (this.down.has(key)) throw new Error('the storage does not answer')
+      return await get(key, ...rest)
+    }
+    return blobs
+  }
+}
+
+/** Three sessions, in the copy's order, each with two older items and one item in a pack file. */
+async function packedSessions() {
+  const store = await openTestStore(':memory:')
+  stores.push(store)
+  const files = new FlakyBlobStorage()
+  bindFileJobStorage(store.database, files, { runWriter: async (fn) => await fn() })
+  const ids: SessionId[] = []
+  const now = Date.now()
+  const kinds = createJobKinds()
+  defineChatPackJob(kinds)
+  for (const name of ['copy-bad-a', 'copy-bad-b', 'copy-bad-c']) {
+    const id = await sessionRow(store, name)
+    ids.push(id)
+    await writeEvents(
+      store,
+      ['o-1', 'o-2', 'packed'].map((key) => ({
+        subject: id,
+        payload: complete(item(key, `older ${key}`)),
+      })),
+    )
+    await store.chatItems.append(id, [item('packed', 'the gate body')], {
+      now: now - 8 * 24 * 60 * 60 * 1000,
+    })
+    for (let run = 0; run < 2; run++)
+      await runJobNow(store.database, kinds, {
+        kind: CHAT_PACK.kind,
+        workspace: store.workspaceId,
+        key: id,
+      })
+  }
+  return { store, files, ids: ids as [SessionId, SessionId, SessionId] }
+}
+
+/** The copy as its runner runs it, its backoff skipped: each call is the next attempt. */
+async function copyAttempts(store: SessionStore) {
+  const kinds = createJobKinds()
+  const { kind, lane, retry } = defineChatCopyJob(kinds)
+  const { rootDb } = store.database.queries
+  await rootDb.run(sql`DELETE FROM jobs WHERE kind = ${kind}`)
+  await store.database.jobs.schedule({
+    workspace: store.workspaceId,
+    kind,
+    key: '',
+    lane,
+    dueAt: 0,
+    payloadJson: null,
+  })
+  const { workspaceStore } = testRecordWritingStores(store.database)
+  const runner = new JobRunner({ database: store.database, kinds, lane, workspaceStore })
+  return {
+    limit: retry.limit,
+    run: async () => {
+      await rootDb.run(sql`UPDATE jobs SET due_at = 0 WHERE kind = ${kind}`)
+      const result = await runner.runNow(kind, store.workspaceId)
+      return [result?.attempt, result?.outcome, result?.error] as const
+    },
+    close: async () => await runner.close(0),
+  }
+}
+
+/** What a session shows once its older items are copied. */
+const COPIED = ['older o-1', 'older o-2', 'the gate body']
+const textsOf = async (store: SessionStore, id: SessionId) =>
+  (await store.chatItems.newest(id, 100)).items.map((entry) => entry.item.text)
 
 describe('chat.copy-runtime-items', () => {
   it('copies 50,000 event rows in bounded runs, below the gate rows, and a second copy changes nothing', async () => {
@@ -440,36 +520,8 @@ describe('chat.copy-runtime-items', () => {
     'missing',
     'changed',
   ] as const)('passes by a session whose pack file is %s, and finishes the others', async (fault) => {
-    const store = await openTestStore(':memory:')
-    stores.push(store)
-    const files = new MemoryBlobStorage()
-    bindFileJobStorage(store.database, files, { runWriter: async (fn) => await fn() })
-    const ids: SessionId[] = []
-    const now = Date.now()
-    const kinds = createJobKinds()
-    defineChatPackJob(kinds)
-    // The copy goes by session id: a, b, c.
-    for (const name of ['copy-bad-a', 'copy-bad-b', 'copy-bad-c']) {
-      const id = await sessionRow(store, name)
-      ids.push(id)
-      await writeEvents(
-        store,
-        ['o-1', 'o-2', 'packed'].map((key) => ({
-          subject: id,
-          payload: complete(item(key, `older ${key}`)),
-        })),
-      )
-      await store.chatItems.append(id, [item('packed', 'the gate body')], {
-        now: now - 8 * 24 * 60 * 60 * 1000,
-      })
-      for (let run = 0; run < 2; run++)
-        await runJobNow(store.database, kinds, {
-          kind: CHAT_PACK.kind,
-          workspace: store.workspaceId,
-          key: id,
-        })
-    }
-    const [first, bad, last] = ids as [SessionId, SessionId, SessionId]
+    const { store, files, ids } = await packedSessions()
+    const [first, bad, last] = ids
     const pack = (await store.chatPacks.ofSession(bad))[0]!
     const blobs = files.forWorkspace(store.workspaceId as never)
     if (fault === 'missing') await blobs.delete(pack.fileKey as BlobKey)
@@ -486,14 +538,79 @@ describe('chat.copy-runtime-items', () => {
     } finally {
       logs.restore()
     }
-    for (const id of [first, last])
-      expect((await store.chatItems.newest(id, 100)).items.map((e) => e.item.text)).toEqual([
-        'older o-1',
-        'older o-2',
-        'the gate body',
-      ])
+    for (const id of [first, last]) expect(await textsOf(store, id)).toEqual(COPIED)
     expect(await rowsOf(store, bad)).toEqual([])
     expect(await store.chatPacks.ofSession(bad)).toEqual([pack])
+  })
+
+  /** A STORAGE OUTAGE (POD-9189) is retried: it says nothing about the file. */
+  it('tries a session again whose storage does not answer, and copies it once it does', async () => {
+    const { store, files, ids } = await packedSessions()
+    files.down.add((await store.chatPacks.ofSession(ids[1]))[0]!.fileKey)
+    const copy = await copyAttempts(store)
+    const logs = captureLogs()
+    try {
+      // The session before it is saved first.
+      expect(await copy.run()).toEqual([1, 'again', undefined])
+      expect(await textsOf(store, ids[0])).toEqual(COPIED)
+      for (const attempt of [1, 2])
+        expect(await copy.run()).toEqual([
+          attempt,
+          'failed',
+          expect.stringContaining('could not be read'),
+        ])
+      files.down.clear()
+      expect(await copy.run()).toEqual([3, 'done', undefined])
+      expect(logs.at('error')).toEqual([])
+    } finally {
+      logs.restore()
+      await copy.close()
+    }
+    for (const id of ids) expect(await textsOf(store, id)).toEqual(COPIED)
+  })
+
+  it('passes by at its last attempt only the one session whose storage never answered', async () => {
+    const { store, files, ids } = await packedSessions()
+    const [first, second, third] = ids
+    for (const id of [first, second])
+      files.down.add((await store.chatPacks.ofSession(id))[0]!.fileKey)
+    const copy = await copyAttempts(store)
+    const logs = captureLogs()
+    try {
+      for (let attempt = 1; attempt < copy.limit; attempt++)
+        expect((await copy.run()).slice(0, 2)).toEqual([attempt, 'failed'])
+      expect(logs.at('error')).toEqual([])
+      expect(await copy.run()).toEqual([copy.limit, 'again', undefined])
+      expect(JSON.stringify(logs.at('error'))).toContain(first)
+      expect(JSON.stringify(logs.at('error'))).not.toContain(second)
+      // The next session has attempts of its own.
+      expect((await copy.run()).slice(0, 2)).toEqual([1, 'failed'])
+      files.down.clear()
+      expect(await copy.run()).toEqual([2, 'done', undefined])
+    } finally {
+      logs.restore()
+      await copy.close()
+    }
+    expect(await rowsOf(store, first)).toEqual([])
+    for (const id of [second, third]) expect(await textsOf(store, id)).toEqual(COPIED)
+  })
+
+  it('fails, and passes nothing by, in a process composed without its files', async () => {
+    const { store, ids } = await packedSessions()
+    bindFileJobStorage(store.database, undefined as never, { runWriter: async (fn) => await fn() })
+    const copy = await copyAttempts(store)
+    try {
+      for (let attempt = 1; attempt <= copy.limit; attempt++)
+        expect(await copy.run()).toEqual([
+          attempt,
+          attempt < copy.limit ? 'failed' : 'parked',
+          expect.stringContaining('needs its files'),
+        ])
+    } finally {
+      await copy.close()
+    }
+    expect(await store.chatItems.copyProgress()).toBeUndefined()
+    for (const id of ids) expect(await rowsOf(store, id)).toEqual([])
   })
 
   /** AN INSTALL WHERE IT PARKED (POD-9189): the restart migration makes that row due again. */

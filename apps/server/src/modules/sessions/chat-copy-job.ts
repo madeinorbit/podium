@@ -27,6 +27,10 @@
  * the first machine link after the file is back (`modules/chat-history/service.ts`). Items that
  * only the event log still holds are not carried over for such a session.
  *
+ * A STORAGE THAT DOES NOT ANSWER is not a bad file: the run ends before that session, and the job
+ * tries it again with its backoff. Only the last attempt passes the session by, and only that one:
+ * the next session whose file does not answer gets a run, and attempts, of its own.
+ *
  * THE END. The copy stops at the highest runtime event id it saw when it began: the gate has
  * written every newer event's items to `chat_items` itself, in the event's own commit.
  */
@@ -60,21 +64,16 @@ async function startSession(
   return { through, session, after: 0, slot: 0, total }
 }
 
-/** The keys in the session's packs, or undefined, logged, when one cannot be read. */
-async function readablePacks(
+/** The keys in the session's packs, or what stopped their read. */
+async function readPacks(
   store: SessionStore,
   sessionId: SessionId,
-): Promise<PackedKeys | undefined> {
+): Promise<PackedKeys | UnreadableChatPack> {
   try {
     return await store.chatItems.packedKeys(sessionId)
   } catch (err) {
-    if (!(err instanceof UnreadableChatPack)) throw err
-    log.error('older items of a session are not copied: one of its pack files is unreadable', {
-      sessionId,
-      fileKey: err.fileKey,
-      err,
-    })
-    return undefined
+    if (err instanceof UnreadableChatPack) return err
+    throw err
   }
 }
 
@@ -90,12 +89,13 @@ export interface ChatCopyPlan {
 
 /**
  * Plan one batch: what to copy, and the cursor after it. Reads only. `eventBudget` bounds the
- * events read and the sessions visited, {@link CHAT_COPY_ITEM_BUDGET} the items.
+ * events read and the sessions visited, {@link CHAT_COPY_ITEM_BUDGET} the items. Throws when the
+ * storage does not answer for the batch's first session, unless this is the `lastAttempt`.
  */
 export async function planChatCopy(
   store: SessionStore,
   eventBudget: number,
-  itemBudget = CHAT_COPY_ITEM_BUDGET,
+  { lastAttempt = false, itemBudget = CHAT_COPY_ITEM_BUDGET } = {},
 ): Promise<ChatCopyPlan> {
   let progress = await store.chatItems.copyProgress()
   if (!progress) {
@@ -112,13 +112,25 @@ export async function planChatCopy(
   let visited = 0
   while (progress.session !== null && events < eventBudget && items < itemBudget) {
     const session: SessionId = progress.session
-    visited += 1
     // A session whose row is gone (purged) gets no rows: nothing would ever delete them.
     const live = progress.total > 0 && (await store.sessions.getSession(session)) !== undefined
     let { after, slot } = progress
-    const packed = live ? await readablePacks(store, session) : undefined
-    let finished = packed === undefined
-    if (packed !== undefined) {
+    const packed = live ? await readPacks(store, session) : undefined
+    if (packed instanceof UnreadableChatPack) {
+      if (!packed.damaged) {
+        // What the batch has so far is saved first; the next run begins at this session.
+        if (visited > 0) break
+        if (!lastAttempt) throw packed
+      }
+      log.error('older items of a session are not copied: one of its pack files is unreadable', {
+        sessionId: session,
+        fileKey: packed.fileKey,
+        err: packed,
+      })
+    }
+    visited += 1
+    let finished = true
+    if (packed !== undefined && !(packed instanceof UnreadableChatPack)) {
       const limit = eventBudget - events
       const page = await store.events.runtimeItemEvents(session, after, progress.through, limit)
       // By key: the place (seq) of its first occurrence, the body of its last complete item (a
@@ -176,13 +188,15 @@ export async function planChatCopy(
 
 /** Declare the kind with `registry`; tests pass their own registry and a smaller batch. */
 export function defineChatCopyJob(registry: JobKinds = jobKinds, maxItems = 500) {
-  return registry.define({
+  const kind = registry.define({
     ...CHAT_COPY_RUNTIME_ITEMS,
     maxItems,
     run: async (ctx) => {
       const store = ctx.store
       if (!store) throw new Error('the copy of older conversation items requires a workspace')
-      const plan = await planChatCopy(store, ctx.maxItems)
+      const plan = await planChatCopy(store, ctx.maxItems, {
+        lastAttempt: ctx.attempt >= kind.retry.limit,
+      })
       return await ctx.commit(
         async () => {
           await store.chatItems.copyOlderBatch(plan.copies)
@@ -192,6 +206,7 @@ export function defineChatCopyJob(registry: JobKinds = jobKinds, maxItems = 500)
       )
     },
   })
+  return kind
 }
 
 export const CHAT_COPY_JOB = defineChatCopyJob()
