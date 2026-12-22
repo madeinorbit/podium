@@ -39,6 +39,11 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
       // the open has not measured yet are still in the feed then.
       'hand-flick',
       'hand-flick-slow-cpu',
+      // POD-9198: the live app's 640 px pane, and jumps into the rows an open
+      // leaves unmeasured (Find, minimap, Home and End, a remembered position).
+      'hand-flick-640',
+      'jumps-after-open',
+      'remembered-after-open',
     ],
   },
   // The denominators of the frame-cost ratios.
@@ -48,7 +53,11 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
     scenarios: ['up-loaded', 'up-paging-fast', 'hand-flick', 'hand-flick-slow-cpu'],
   },
   // The Mac app and Safari: WebKit at desktop size, scrolled by wheel events.
-  { project: 'webkit-desktop', rows: 5000, scenarios: ['hand-flick'] },
+  {
+    project: 'webkit-desktop',
+    rows: 5000,
+    scenarios: ['hand-flick', 'hand-flick-640', 'jumps-after-open', 'remembered-after-open'],
+  },
   { project: 'webkit-desktop', rows: 300, scenarios: ['hand-flick'] },
   // return-to-tail: Newest after fast touch paging took back 162 px at the
   // touchdown before POD-9023 (POD-9018).

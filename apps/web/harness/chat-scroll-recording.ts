@@ -105,6 +105,8 @@ interface Scenario {
   /** Input substitutions worth stating in the report. */
   notes?: Partial<Record<ProjectName, string>>
   selfCheck?: boolean
+  /** The chat pane's width at open, px (POD-9198: the live app's split pane). */
+  paneWidth?: number
   /** Records with the composer focused (otherwise it is blurred after setup). */
   composer?: boolean
   setup?: (ctx: Ctx) => Promise<Outcome | void>
@@ -376,6 +378,114 @@ const SCENARIOS: Record<string, Scenario> = {
       'webkit-desktop': 'CPU throttling is a Chromium protocol command',
     },
     record: (ctx) => handFlicks(ctx, 6),
+  },
+  // POD-9198: the recorded bug's pane, about 640 px wide, scrolled up right after opening.
+  'hand-flick-640': {
+    group: 'hand',
+    paneWidth: 640,
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: (ctx) => handFlicks(ctx, 1),
+  },
+  // POD-9198: jumps into the rows an open leaves unmeasured, right after
+  // opening: a Find result, a minimap click, Home and End. Each target must
+  // land with its true neighbours (holeFrames, apartMaxPx).
+  'jumps-after-open': {
+    group: 'jumps',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: async (ctx) => {
+      await ctx.phase('rest')
+      await sleep(400)
+      const found = await ctx.call<{ key: string; phrase: string } | null>(
+        '__chatScroll.phrase(arg)',
+        150,
+      )
+      let findLanded: string | null = null
+      if (found) {
+        await ctx.page.getByRole('button', { name: 'Find in transcript' }).first().click()
+        const field = ctx.page.getByRole('textbox', { name: 'Find in transcript' })
+        await field.fill(found.phrase)
+        await ctx.phase('jump')
+        await ctx.mark('find')
+        await field.press('Enter')
+        await sleep(1500)
+        await ctx.phase('rest')
+        await sleep(800)
+        findLanded = await ctx.call<string | null>(
+          `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
+            const row = s.querySelector('[data-transcript-row="' + arg + '"]');
+            if (!row) return 'not rendered';
+            const r = row.getBoundingClientRect();
+            return r.height > 0 && r.bottom > box.top && r.top < box.bottom ? 'in view' : 'out of view ' + Math.round(r.top - box.top) + ' h ' + Math.round(r.height) })()`,
+          found.key,
+        )
+        await field.press('Escape')
+        await sleep(400)
+      }
+      const track = await ctx.page
+        .locator('.minimap-track')
+        .first()
+        .boundingBox()
+        .catch(() => null)
+      if (track) {
+        await ctx.phase('jump')
+        await ctx.mark('minimap')
+        await ctx.page.mouse.click(track.x + track.width / 2, track.y + track.height * 0.15)
+        await sleep(1500)
+        await ctx.phase('rest')
+        await sleep(800)
+      }
+      await ctx.call('(document.activeElement)?.blur?.()')
+      const box = await ctx.feedBox()
+      await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
+      for (const key of ['End', 'Home', 'End']) {
+        await ctx.phase('jump')
+        await ctx.mark(key)
+        await ctx.page.keyboard.press(key)
+        await sleep(2000)
+        await ctx.phase('rest')
+        await sleep(600)
+      }
+      return {
+        findKey: found?.key ?? 'no phrase',
+        findLanded: findLanded ?? 'skipped',
+        minimap: Boolean(track),
+      }
+    },
+  },
+  // POD-9198: a chat evicted while its reader was up in the history opens again
+  // at that row: right after the open, the row is one the open leaves unmeasured.
+  'remembered-after-open': {
+    group: 'jumps',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    setup: async (ctx) => {
+      const generated = await ctx.call<{ items: number }>('__chatScroll.generated')
+      const placed = await ctx.call<string | null>(
+        '__chatScroll.placeRowNear(arg)',
+        Math.max(0, generated.items - 260),
+      )
+      return { placed: placed ?? 'none' }
+    },
+    record: async (ctx) => {
+      const before = await ctx.call<{ key: string; top: number } | null>('__chatScroll.readerRow()')
+      await ctx.phase('hidden')
+      await ctx.call('__chatScroll.setPane({ mounted: false })')
+      await sleep(600)
+      await ctx.phase('jump')
+      await ctx.mark('reopen')
+      await ctx.call('__chatScroll.setPane({ mounted: true })')
+      await sleep(2500)
+      await ctx.phase('rest')
+      await sleep(600)
+      const after = await ctx.call<{ key: string; top: number } | null>('__chatScroll.readerRow()')
+      await bursts(ctx, 4, -500, 120, 300)
+      return {
+        beforeKey: before?.key ?? null,
+        afterKey: after?.key ?? null,
+        keyKept: before?.key === after?.key,
+        offsetDeltaPx:
+          before && after && before.key === after.key ? round(after.top - before.top) : null,
+      }
+    },
   },
   // POD-9018: back to the tail with Newest after paging 4 pages up.
   'return-to-tail': {
@@ -1092,6 +1202,7 @@ async function runOnce(
       trace: trace ? '1' : '0',
       ...(anchoring !== 'detect' ? { anchoring } : {}),
       ...(scenario.selfCheck ? { selfcheck: '1' } : {}),
+      ...(scenario.paneWidth ? { paneWidth: String(scenario.paneWidth) } : {}),
     })
     await page.goto(`${origin}/test/chat-scroll-recording.browser.html?${query}`)
     await page

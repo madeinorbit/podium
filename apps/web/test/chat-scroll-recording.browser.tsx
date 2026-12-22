@@ -34,6 +34,9 @@ const seed = Number(params.get('seed') ?? 9015)
 let pageDelay = Number(params.get('pageDelay') ?? 300)
 const trace = params.get('trace') !== '0'
 const selfCheck = params.get('selfcheck') === '1'
+// POD-9198: the chat pane's width at open (0: the whole page), as a split
+// layout gives it in the app.
+const paneWidth = Number(params.get('paneWidth') ?? 0)
 // POD-9023: 'off' runs the controller's fallback (no browser anchoring) on an
 // engine that anchors, as on Safari before 27; 'on' forces it. Default: detect.
 const anchoringParam = params.get('anchoring')
@@ -46,8 +49,9 @@ const frames = async (count: number) => {
 }
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
-/** Pane state the runner changes: hide/show and width. */
-const pane = { active: true, hidden: false, narrowBy: 0 }
+/** Pane state the runner changes: hide/show, width, and mounting the chat
+ *  (an unmounted chat remembers where its reader was, as an evicted panel). */
+const pane = { active: true, hidden: false, narrowBy: 0, mounted: true }
 const paneListeners = new Set<() => void>()
 let paneVersion = 0
 function setPane(patch: Partial<typeof pane>) {
@@ -806,12 +810,15 @@ function installChat() {
           data-chat-pane=""
           style={{
             height: '100%',
-            width: `calc(100% - ${state.narrowBy}px)`,
+            width:
+              paneWidth > 0
+                ? `${paneWidth - state.narrowBy}px`
+                : `calc(100% - ${state.narrowBy}px)`,
             display: state.hidden ? 'none' : 'flex',
             flexDirection: 'column',
           }}
         >
-          <ChatView sessionId={id} active={state.active} />
+          {state.mounted && <ChatView sessionId={id} active={state.active} />}
         </div>
       </main>
     )
@@ -1002,6 +1009,21 @@ function installChat() {
       remounts: remountLog,
       setPane,
       composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
+      /** Words found in exactly one message, `fromEnd` messages above the newest
+       *  (POD-9198: a Find result in rows an open leaves unmeasured). */
+      phrase(fromEnd: number) {
+        const texts = items.map((item) => ('text' in item ? String(item.text ?? '') : ''))
+        for (let at = items.length - fromEnd; at > 0; at -= 1) {
+          if (items[at]?.role !== 'assistant') continue
+          const words = texts[at]!.split(/\s+/).filter((word) => /^[a-z]{3,}$/i.test(word))
+          for (let n = 0; n + 4 <= words.length; n += 1) {
+            const phrase = words.slice(n, n + 4).join(' ')
+            if (texts.filter((text) => text.includes(phrase)).length === 1)
+              return { key: items[at]!.id, phrase }
+          }
+        }
+        return null
+      },
     },
   })
 }
