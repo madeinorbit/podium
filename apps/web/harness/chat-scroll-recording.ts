@@ -597,6 +597,11 @@ const SCENARIOS: Record<string, Scenario> = {
   // The same with the prompt about 1000 rows above the tail: the window's 300
   // rows start some 700 rows below it.
   'shelf-after-open-far': shelfAfterOpen(1000),
+  // Scaling of the far click: about 100, 300 and 1000 rows load above the
+  // window (the last turn is that many rows plus the window's part of it).
+  'shelf-far-100': shelfAfterOpen(350),
+  'shelf-far-300': shelfAfterOpen(550),
+  'shelf-far-1000': shelfAfterOpen(1250),
   // POD-9198: a chat evicted while its reader was up in the history opens again
   // at that row: right after the open, the row is one the open leaves unmeasured.
   'remembered-after-open': {
