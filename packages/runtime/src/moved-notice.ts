@@ -181,7 +181,8 @@ export async function pauseMovedNotice(): Promise<void> {
 export async function resumeMovedNotice(): Promise<boolean | undefined> {
   if (!own) return undefined
   const serving = own
-  const server = (serving.server ??= serving.serve())
+  const server = serving.server ?? serving.serve()
+  serving.server = server
   const listening = await server.ready
   // Another process holds the address: the next resume tries again.
   if (!listening && serving.server === server) serving.server = undefined
