@@ -49,6 +49,7 @@ import type { MachineUpdateAuthority } from './machine-update'
 import type { SetupEnrollmentRequest } from './setup-enrollment'
 import { acceptsUpdateKeyRotation, type UpdateKeyRotation } from './update-key-trust'
 import {
+  dialsWithoutDirectory,
   LIVE_SERVER_TOO_OLD_RETRY_MS,
   LIVE_SPREAD_MAX_MS,
   type LiveAsk,
@@ -1157,6 +1158,13 @@ export function createMachineSupervisorConnection(
           open(liveDialUrl(endpoint, answer.target), answer.target.slot)
           return
         }
+        if (dialsWithoutDirectory(answer, activeWorkspaceId)) {
+          log.info('the server is older than this machine: linking without the live directory', {
+            serverUrl: activeServerUrl,
+          })
+          open(endpoint, undefined)
+          return
+        }
         log.info('live directory gave no address', {
           refusal: answer.refusal,
           ...(answer.status === undefined ? {} : { status: answer.status }),
@@ -1210,7 +1218,7 @@ export function createMachineSupervisorConnection(
             })
         }
         if (answer.refusal === 'server-too-old') {
-          // No live directory: the server is older than this machine. No bare dial; every minute.
+          // No live directory on a hosted server: no plain dial; asked again every minute.
           log.error('the server is older than this machine: update the server to connect', {
             serverUrl: activeServerUrl,
             retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,

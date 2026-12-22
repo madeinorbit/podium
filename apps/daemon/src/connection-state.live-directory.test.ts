@@ -440,7 +440,54 @@ describe('the daemon asks the live directory before every dial', () => {
     }
   })
 
-  it('a server older than this daemon: no bare dial, asked again every minute', async () => {
+  it('a self-hosted server from before the directory gets the plain dial, until it has one', async () => {
+    const { state, sockets, asks, runRedial, onConnected } = link([
+      { ok: false, refusal: 'server-too-old', status: 404 },
+      { ok: true, target: target('local', 1, 'http://server') },
+    ])
+    try {
+      void state.start()
+      await settle()
+      expect(sockets.map((socket) => socket.url)).toEqual(['ws://server/daemon'])
+      sockets[0]?.emit('open')
+      await settle()
+      sockets[0]?.message({ ...ok, v: 4 })
+      expect(state.state).toBe('connected')
+      // The server restarts into the release that has the directory: the ordinary first redial
+      // finds it, with the same daemon and no minute's wait.
+      sockets[0]?.emit('close', 1006)
+      expect(runRedial()).toBeLessThan(2_000)
+      await settle()
+      expect(asks).toHaveLength(2)
+      expect(asks[1]?.avoid).toBeUndefined()
+      expect(sockets[1]?.url).toBe('ws://server/daemon?workspace=ws_1&t=tok1')
+      sockets[1]?.emit('open')
+      await settle()
+      sockets[1]?.message(ok)
+      expect(state.state).toBe('connected')
+      expect(onConnected).toHaveBeenCalledTimes(2)
+    } finally {
+      await state.close()
+    }
+  })
+
+  it("the desktop stream's attach to a server from before the directory is the plain address", async () => {
+    const { state } = link([
+      { ok: false, refusal: 'server-too-old', status: 404 },
+      { ok: false, refusal: 'server-too-old', status: 404 },
+    ])
+    try {
+      void state.start()
+      await settle()
+      expect(await state.liveEndpoint('/desktop-stream/attach', 'desktop-stream')).toBe(
+        'ws://server/desktop-stream/attach',
+      )
+    } finally {
+      await state.close()
+    }
+  })
+
+  it('a hosted server without the directory: no plain dial, asked again every minute', async () => {
     const { state, sockets, asks, redial, runRedial } = link(
       [
         { ok: false, refusal: 'server-too-old', status: 404 },

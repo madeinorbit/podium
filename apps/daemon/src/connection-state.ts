@@ -72,6 +72,7 @@ import {
   updateKeyFingerprint,
 } from '@podium/runtime/update-key-trust'
 import {
+  dialsWithoutDirectory,
   LIVE_SERVER_TOO_OLD_RETRY_MS,
   LIVE_SPREAD_MAX_MS,
   type LiveAsk,
@@ -1428,7 +1429,12 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       resolving = 0
       if (closing || workspaceState === 'deleted' || socket !== undefined) return
       if (answer.ok) openLink(liveDialUrl(endpoint, answer.target), answer.target.slot)
-      else directoryRefused(answer)
+      else if (dialsWithoutDirectory(answer, activeWorkspaceId)) {
+        log.info('the server is older than this daemon: linking without the live directory', {
+          serverUrl: activeServerUrl,
+        })
+        openLink(endpoint, undefined)
+      } else directoryRefused(answer)
     })
   }
 
@@ -1459,8 +1465,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return
     }
     if (answer.refusal === 'server-too-old') {
-      // No live directory: the server is older than this daemon. No fallback to a bare dial;
-      // ask again every minute, so the link comes up once the server is updated.
+      // No live directory on a hosted server: it is older than this daemon. No plain dial
+      // (`dialsWithoutDirectory`); ask again every minute, so the link comes up once it is updated.
+      lastSocketError = `the server is older than this machine${
+        answer.status === undefined ? '' : ` (HTTP ${answer.status})`
+      }`
       if (closing || reconnectTimer !== undefined) return
       if (state === 'unauthorized' || state === 'blocked') return
       state = 'backoff'
@@ -1472,7 +1481,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       report({
         state: 'disconnected',
         retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
-        ...(lastSocketError ? { lastError: lastSocketError } : {}),
+        lastError: lastSocketError,
       })
       reconnectTimer = timers.setTimeout(() => {
         reconnectTimer = undefined
@@ -1674,6 +1683,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       ...(workspaceId ? { workspace: workspaceId } : {}),
       wire: DAEMON_WIRE,
     })
+    if (!answer.ok && dialsWithoutDirectory(answer, workspaceId)) return endpoint
     if (!answer.ok)
       throw new Error(
         `live directory of ${new URL(serverUrl).origin}: ${answer.refusal}${answer.error ? ` (${answer.error})` : ''}`,
