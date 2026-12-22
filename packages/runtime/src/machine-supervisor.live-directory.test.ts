@@ -307,4 +307,67 @@ describe('the machine link asks the live directory before every dial', () => {
       connection.close()
     }
   })
+
+  /** What a successor's daemon waits for (POD-9188). */
+  it('says whether a server ever accepted this machine, and else what the last try met', async () => {
+    const { connection } = supervisor([
+      { ok: false, refusal: 'unavailable', error: 'connect ECONNREFUSED' },
+      { ok: true, target: target('m1', 1) },
+      { ok: true, target: target('m1', 2) },
+    ])
+    try {
+      expect(connection.linkState()).toEqual({ accepted: false })
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connection.linkState()).toEqual({
+        accepted: false,
+        waiting: expect.stringContaining('connect ECONNREFUSED'),
+      })
+      await vi.advanceTimersByTimeAsync(2_000)
+      const socket = Socket.all[0]!
+      let hello: { v: number } | undefined
+      socket.send = ((raw: string) => {
+        hello = JSON.parse(raw)
+      }) as typeof socket.send
+      socket.readyState = 1
+      socket.dispatchEvent(new Event('open'))
+      expect(connection.linkState().accepted, 'an open socket is not an accepted hello').toBe(false)
+      socket.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({ type: 'peerHelloOk', v: hello?.v, caps: [] }),
+        }),
+      )
+      expect(connection.linkState()).toEqual({ accepted: true })
+      // A link that drops afterwards has still proved the new version can reach its server.
+      socket.end(1006, false)
+      expect(connection.linkState().accepted).toBe(true)
+    } finally {
+      connection.close()
+    }
+  })
+
+  it('names a refusal apart from a server that is away', async () => {
+    const { connection } = supervisor([{ ok: true, target: target('m1', 1) }])
+    try {
+      connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      const socket = Socket.all[0]!
+      socket.dispatchEvent(new Event('open'))
+      socket.dispatchEvent(
+        new MessageEvent('message', {
+          data: JSON.stringify({
+            type: 'peerHelloRejected',
+            reason: 'unsupported-version',
+            message: 'too new',
+          }),
+        }),
+      )
+      expect(connection.linkState()).toEqual({
+        accepted: false,
+        refused: expect.stringContaining('too new'),
+      })
+    } finally {
+      connection.close()
+    }
+  })
 })

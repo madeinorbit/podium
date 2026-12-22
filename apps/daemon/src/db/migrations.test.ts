@@ -26,6 +26,7 @@ import {
   DaemonDatabaseOpenError,
   daemonDatabaseIdentity,
   daemonDatabasePath,
+  isNewerDaemonDatabase,
   NewerDaemonDatabaseError,
   type OpenDaemonDatabaseOptions,
   openDaemonDatabase,
@@ -180,6 +181,9 @@ describe('the downgrade refusal', () => {
         daemonVersion: '0.9.0-test',
       }),
     ).toThrow(/daemon 0\.9\.0-test does not define/)
+    // What the process ends with 78 for, and not with a retry.
+    expect(isNewerDaemonDatabase(openError(dir))).toBe(true)
+    expect(isNewerDaemonDatabase(new Error('no space left'))).toBe(false)
   })
 
   it('compares names through the shared alias map: an alias of a defined migration is known', () => {

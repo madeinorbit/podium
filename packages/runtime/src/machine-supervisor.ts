@@ -540,10 +540,20 @@ export interface MachineSupervisorConnectionDeps {
     | ((ask: LiveAsk, proof: Record<string, string>) => Promise<LiveResolution>)
 }
 
+export type MachineLinkState =
+  | { accepted: true }
+  /** `refused`: the server, or this machine's own identity, said no. `waiting`: not yet. */
+  | { accepted: false; refused?: string; waiting?: string }
+
 export interface MachineSupervisorConnection {
   start(): void
   /** null waits for admission/refusal without treating a network outage as refusal. */
   waitUntilConnected(timeoutMs?: number | null): Promise<boolean>
+  /**
+   * Whether a server has accepted this process's hello, ever: a link that drops later has still
+   * proved it. Until then, what the last attempt met (POD-9188).
+   */
+  linkState(): MachineLinkState
   report(): void
   /** Re-resolve topology now; stale socket callbacks cannot mutate the new connection. */
   reconfigure(): void
@@ -571,6 +581,7 @@ export function createMachineSupervisorConnection(
   let workspaceState: 'suspended' | 'deleted' | undefined
   let backoffMs = RECONNECT_MIN_MS
   let connected = false
+  let linkState: MachineLinkState = { accepted: false }
   let spaceCheckInFlight = false
   const resolveServerUrl = (): string =>
     typeof deps.serverUrl === 'function' ? deps.serverUrl() : deps.serverUrl
@@ -593,6 +604,19 @@ export function createMachineSupervisorConnection(
   const reportConnectivity = (
     patch: Omit<Parameters<typeof writeConnectivity>[0], 'serverUrl' | 'processId' | 'appVersion'>,
   ): void => {
+    if (patch.state === 'connected') linkState = { accepted: true }
+    else if (!linkState.accepted) {
+      const refused =
+        patch.blockedReason ??
+        patch.authorizationReason ??
+        (patch.state === 'deleted' ? 'this workspace was deleted' : undefined)
+      const waiting =
+        patch.lastError ?? (patch.state === 'suspended' ? 'this workspace is suspended' : undefined)
+      linkState = {
+        accepted: false,
+        ...(refused ? { refused } : waiting ? { waiting } : {}),
+      }
+    }
     try {
       writeConnectivity(
         {
@@ -1112,7 +1136,11 @@ export function createMachineSupervisorConnection(
           reportConnectivity(
             workspaceState
               ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
-              : { state: 'disconnected', retryBackoffMs: backoffMs },
+              : {
+                  state: 'disconnected',
+                  retryBackoffMs: backoffMs,
+                  lastError: `the connection closed (${event.code || 'no code'}${event.reason ? `: ${event.reason}` : ''})`,
+                },
           )
           scheduleReconnect()
         }
@@ -1232,7 +1260,11 @@ export function createMachineSupervisorConnection(
         reportConnectivity(
           workspaceState
             ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
-            : { state: 'disconnected', retryBackoffMs: backoffMs },
+            : {
+                state: 'disconnected',
+                retryBackoffMs: backoffMs,
+                lastError: `the server gave no address to connect to: ${[answer.refusal, answer.status && `HTTP ${answer.status}`, answer.error].filter(Boolean).join(', ')}`,
+              },
         )
         scheduleReconnect()
       })
@@ -1269,6 +1301,7 @@ export function createMachineSupervisorConnection(
       if (timer) clearTimeout(timer)
       return result
     },
+    linkState: () => linkState,
     report: sendReport,
     rotateCredential() {
       if (!deps.state.enrolledPublicKey && !deps.state.token)

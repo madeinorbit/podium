@@ -10,7 +10,15 @@
  */
 import type { SpawnOptions } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,6 +51,7 @@ import {
   PARENT_RELEASE_MIGRATIONS_ENV,
   PARENT_SUCCESSOR_ENV,
   ParentProcess,
+  type ParentProcessDeps,
   type SpawnChildFn,
 } from './parent-process'
 import {
@@ -2982,4 +2991,411 @@ it('observes idle daemon refusal even before the child reports ready', async () 
   expect(parent.isBootHealthy()).toBe(false)
   await vi.waitFor(() => expect(refusal).toHaveBeenCalledWith('protocol-mismatch: too new'))
   expect(probe).toHaveBeenCalledWith({ pid: 12345 })
+})
+
+/**
+ * POD-9188: a machine whose update failed went back to the old version and stayed offline,
+ * because the new daemon had migrated the daemon database before anything had reached the
+ * server. A successor starts its daemon only once the new version has proved it can.
+ */
+describe("a successor's daemon waits for proof before it touches the daemon database", () => {
+  type Gate = ReturnType<NonNullable<ParentProcessDeps['daemonStartGate']>>
+
+  /** A successor alone, with its children and its gate verdict in reach. */
+  function successor(opts: {
+    children: ('server' | 'daemon')[]
+    gate?: () => Gate
+    onSleep?: (now: number) => void
+    serverReadyAtMs?: number
+    migrated?: string[]
+  }) {
+    const { install, state } = installDirs('2.0.0')
+    if (opts.migrated)
+      beginMachineUpdateMigrations(
+        join(state, 'runtime'),
+        'parent-update',
+        'unused.db',
+        opts.migrated,
+      )(opts.migrated)
+    const clock = fakeClock()
+    const spawned: string[] = []
+    let server: FakeChild | undefined
+    let nextPid = 700
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installDir: install,
+        stateDir: state,
+        installBinary: '/unused/podium',
+        children: opts.children,
+        env: {
+          PODIUM_APP_VERSION: '2.0.0',
+          [PARENT_SUCCESSOR_ENV]: '1',
+          [PARENT_HANDOVER_EXPECTED_VERSION_ENV]: '2.0.0',
+          [PARENT_HANDOVER_DEADLINE_ENV]: String(clock.now() + 90_000),
+          [PARENT_HANDOVER_DEADLINE_CAP_ENV]: String(clock.now() + 600_000),
+          [PARENT_HANDOVER_STALL_MS_ENV]: '90000',
+          [MACHINE_UPDATE_GRANT_ENV]: 'parent-update',
+        },
+        ...(opts.gate ? { daemonStartGate: opts.gate } : {}),
+        spawn: ((_cmd, args, options) => {
+          spawned.push(args[0] as string)
+          if (args[0] === 'server' && opts.serverReadyAtMs !== undefined) {
+            server = new FakeChild(nextPid++)
+            return server as unknown as ReturnType<SpawnChildFn>
+          }
+          return channelChild(nextPid++, args, options) as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeHealth: async () => healthy('2.0.0'),
+        probeDaemonHealth: async () => daemonHealthy('2.0.0', '2.0.0'),
+        now: clock.now,
+        sleep: async (ms) => {
+          clock.advance(ms)
+          if (server && clock.now() >= 1_000 + (opts.serverReadyAtMs ?? 0)) {
+            const bound = server
+            server = undefined
+            bound.reportReady({ role: 'server', version: '2.0.0', port: 19099 })
+          }
+          opts.onSleep?.(clock.now())
+        },
+        notify: () => {},
+        exit: () => {},
+      }),
+    )
+    const verdict = () =>
+      JSON.parse(readFileSync(join(state, 'run', `supervisor-gate-${process.pid}.json`), 'utf8'))
+    return { parent, clock, spawned, verdict }
+  }
+
+  it('never starts it while the server is away, and says what the gate was waiting for', async () => {
+    const run = successor({
+      children: ['daemon'],
+      gate: () => ({ open: false, waiting: 'connect ECONNREFUSED' }),
+    })
+    await run.parent.start()
+    expect(run.spawned).toEqual([])
+    expect(run.parent.isBootHealthy()).toBe(false)
+    expect(run.verdict().detail.refusedBy).toEqual({
+      child: 'daemon',
+      because: 'silent',
+      reason: 'connect ECONNREFUSED',
+    })
+  })
+
+  it('names the refusal when the server turned the new version away', async () => {
+    const run = successor({
+      children: ['daemon'],
+      gate: () => ({ open: false, refused: 'peerHelloRejected: too new' }),
+    })
+    await run.parent.start()
+    expect(run.spawned).toEqual([])
+    expect(run.verdict().detail.refusedBy).toEqual({
+      child: 'daemon',
+      because: 'refused',
+      reason: 'peerHelloRejected: too new',
+    })
+  })
+
+  it('starts it once the link is up, and gives it a full window from there', async () => {
+    let open = false
+    const run = successor({
+      children: ['daemon'],
+      gate: () => (open ? { open: true } : { open: false }),
+      onSleep: (now) => {
+        if (now >= 81_000) open = true
+      },
+    })
+    await run.parent.start()
+    expect(run.spawned).toEqual(['daemon'])
+    expect(run.parent.isBootHealthy()).toBe(true)
+    expect(run.verdict().until).toBeGreaterThanOrEqual(81_000 + 90_000)
+  })
+
+  it('on the server host waits for its own server, and for nothing the link could withhold', async () => {
+    const seen: string[][] = []
+    const run = successor({
+      children: ['server', 'daemon'],
+      gate: () => ({ open: false, waiting: 'the link never comes up here' }),
+      // Far past the first 90 seconds only because the server's own steps are not the point here.
+      serverReadyAtMs: 60_000,
+      onSleep: (now) => {
+        if (now < 60_000) seen.push([...run.spawned])
+      },
+    })
+    await run.parent.start()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((roles) => roles.join() === 'server')).toBe(true)
+    expect(run.spawned).toEqual(['server', 'daemon'])
+    expect(run.parent.isBootHealthy()).toBe(true)
+  })
+
+  it('on the server host starts it at once when the server has migrated: there is no way back', async () => {
+    const run = successor({
+      children: ['server', 'daemon'],
+      // Migrated, and then never ready within the gate.
+      serverReadyAtMs: 10_000_000,
+      migrated: ['20260916065900_new_schema'],
+    })
+    await run.parent.start()
+    expect(run.spawned).toEqual(['server', 'daemon'])
+    expect(run.parent.isBootHealthy()).toBe(false)
+  })
+
+  it('starts it anyway when its predecessor is gone, so the machine keeps a daemon', async () => {
+    vi.useFakeTimers()
+    const run = successor({ children: ['daemon'], gate: () => ({ open: false }) })
+    await run.parent.start()
+    // The predecessor kills a successor that missed its deadline; until it had the time to,
+    // a daemon started now would migrate the database under a rollback.
+    run.clock.advance(10_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(run.spawned).toEqual([])
+    run.clock.advance(30_000)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(run.spawned).toEqual(['daemon'])
+  })
+
+  /** Both parents, the real swap, and a server that is away for the whole gate. */
+  it('a server that is away for the whole gate costs the machine nothing: the old daemon never stops', async () => {
+    vi.useFakeTimers()
+    const clock = fakeClock()
+    const { install, state } = installDirs('1.0.0')
+    await migrationJournal(state)
+    const oldDaemons: FakeChild[] = []
+    const newDaemons: FakeChild[] = []
+    let incomingStart: Promise<void> | undefined
+    const reported: Array<{ reasonCode: string; detail: string }> = []
+    let nextPid = 300
+    const outgoing = track(
+      new ParentProcess({
+        port: 19099,
+        installDir: install,
+        stateDir: state,
+        installBinary: '/unused/podium',
+        children: ['daemon'],
+        env: {},
+        spawn: ((_cmd, args, options) => {
+          if (args[0] !== 'parent') {
+            const child = channelChild(nextPid++, args, options)
+            oldDaemons.push(child)
+            return child as unknown as ReturnType<SpawnChildFn>
+          }
+          const incoming = track(
+            new ParentProcess({
+              port: 19099,
+              installDir: install,
+              stateDir: state,
+              installBinary: '/unused/podium',
+              children: ['daemon'],
+              env: options.env,
+              daemonStartGate: () => ({ open: false, waiting: 'connect ECONNREFUSED' }),
+              spawn: ((_c, childArgs, childOptions) => {
+                const child = channelChild(nextPid++, childArgs, childOptions)
+                newDaemons.push(child)
+                return child as unknown as ReturnType<SpawnChildFn>
+              }) as SpawnChildFn,
+              probeDaemonHealth: async () => daemonHealthy('2.0.0', '2.0.0'),
+              now: clock.now,
+              sleep: async (ms) => clock.advance(ms),
+              notify: () => {},
+              exit: () => {},
+            }),
+          )
+          incomingStart = incoming.start()
+          return new FakeChild(process.pid) as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeDaemonHealth: async () => daemonHealthy('1.0.0'),
+        now: clock.now,
+        sleep: async (ms) => {
+          await incomingStart
+          clock.advance(ms)
+          await vi.advanceTimersByTimeAsync(0)
+        },
+        notify: () => {},
+        exit: () => {},
+      }),
+    )
+    outgoing.setUpdateReporter(
+      (failure) => reported.push(failure),
+      () => {},
+    )
+    await outgoing.start()
+    // THE SWAP, as `activatePreparedBundle` does it: the running bundle is renamed aside.
+    renameSync(install, `${install}.old`)
+    mkdirSync(install)
+    writeFileSync(join(install, 'VERSION'), '2.0.0\n')
+
+    await expect(outgoing.handover('2.0.0')).rejects.toThrow(/connect ECONNREFUSED/)
+
+    expect(newDaemons).toEqual([])
+    expect(versionAt(install)).toBe('1.0.0')
+    expect(outcomeIn(state)?.outcome).toBe('rolled-back')
+    expect(oldDaemons, 'the old daemon was replaced').toHaveLength(1)
+    expect(oldDaemons[0]?.signalsReceived).toEqual([])
+    expect(oldDaemons[0]?.stopsRequested).toEqual([])
+    expect(outgoing.snapshot().children.daemon).toMatchObject({
+      status: 'running',
+      pid: oldDaemons[0]?.pid,
+    })
+    expect(reported.at(-1)?.reasonCode).toBe('rolled-back')
+    // Still supervised: its death after the rollback is a crash like any other.
+    oldDaemons[0]?.die(1)
+    clock.advance(1_500)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(oldDaemons).toHaveLength(2)
+  })
+})
+
+describe('a rollback that is refused', () => {
+  it('moves a daemon the successor never replaced to the version that stays', async () => {
+    vi.useFakeTimers()
+    const { install, state } = installDirs('1.0.0')
+    await migrationJournal(state, ['20260916065900_new_schema'])
+    const clock = fakeClock()
+    const daemons: FakeChild[] = []
+    let nextPid = 600
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installDir: install,
+        stateDir: state,
+        installBinary: '/unused/podium',
+        children: ['daemon'],
+        env: {},
+        spawn: ((_cmd, args, options) => {
+          const child = channelChild(nextPid++, args, options)
+          if (args[0] === 'daemon') daemons.push(child)
+          // This successor fails before it ever starts a daemon.
+          else queueMicrotask(() => child.die(1))
+          return child as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeDaemonHealth: async () => daemonHealthy('1.0.0'),
+        now: clock.now,
+        sleep: async (ms) => clock.advance(ms),
+        notify: () => {},
+        exit: () => {},
+      }),
+    )
+    await parent.start()
+    renameSync(install, `${install}.old`)
+    mkdirSync(install)
+    writeFileSync(join(install, 'VERSION'), '2.0.0\n')
+    await expect(parent.handover('2.0.0')).rejects.toThrow()
+
+    expect(versionAt(install)).toBe('2.0.0')
+    expect(outcomeIn(state)?.outcome).toBe('rollback-unavailable')
+    expect(daemons).toHaveLength(2)
+    expect(daemons[0]?.signalsReceived).toEqual(['SIGTERM'])
+    expect(parent.lifecycle('daemon')?.ready?.version).toBe('2.0.0')
+  })
+})
+
+describe('a rollback whose daemon does not come back', () => {
+  it('says so, with the reason, and takes it back when the daemon starts after all', async () => {
+    vi.useFakeTimers()
+    const { install, state } = installDirs('2.0.0')
+    await migrationJournal(state)
+    const clock = fakeClock()
+    const kids: FakeChild[] = []
+    const reported: Array<{ reasonCode: string; detail: string }> = []
+    let nextPid = 900
+    let daemonStarts = true
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installDir: install,
+        stateDir: state,
+        installBinary: '/unused/podium',
+        children: ['daemon'],
+        env: { PODIUM_APP_VERSION: '2.0.0' },
+        spawn: ((_cmd, args, options) => {
+          const child = daemonStarts
+            ? channelChild(nextPid++, args, options)
+            : new FakeChild(nextPid++)
+          kids.push(child)
+          return child as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeDaemonHealth: async () => daemonHealthy('2.0.0'),
+        now: clock.now,
+        sleep: async (ms) => clock.advance(ms),
+        notify: () => {},
+        exit: () => {},
+      }),
+    )
+    parent.setUpdateReporter(
+      (failure) => reported.push(failure),
+      () => {},
+    )
+    await parent.start()
+    retainBackup(install, '1.0.0')
+    daemonStarts = false
+    await parent.rollback('the successor never became healthy')
+    expect(reported.at(-1)?.detail).not.toMatch(/cannot start/)
+
+    kids.at(-1)?.reportStopping('its database was written by a newer daemon')
+    kids.at(-1)?.die(78)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(reported.at(-1)).toMatchObject({
+      reasonCode: 'rolled-back',
+      detail: expect.stringMatching(
+        /rolled back to 1\.0\.0.*its daemon cannot start: its database was written by a newer daemon/i,
+      ),
+    })
+    expect(outcomeIn(state)?.why).toMatch(/its daemon cannot start/i)
+
+    daemonStarts = true
+    await parent.reconcileTopology(['daemon'], 'none', true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(reported.at(-1)?.detail).not.toMatch(/cannot start/)
+  })
+})
+
+/** Found while reproducing POD-9188: a grant can arrive while the supervisor is still booting. */
+it('a handover that begins during the boot gate keeps supervision for itself until it is decided', async () => {
+  vi.useFakeTimers()
+  const { install, state } = installDirs('1.0.0')
+  const clock = fakeClock()
+  const daemons: FakeChild[] = []
+  const phases: string[] = []
+  let handover: Promise<unknown> | undefined
+  let polls = 0
+  let nextPid = 400
+  const parent: ParentProcess = track(
+    new ParentProcess({
+      port: 19099,
+      installDir: install,
+      stateDir: state,
+      installBinary: '/unused/podium',
+      children: ['daemon'],
+      env: { PODIUM_APP_VERSION: '1.0.0' },
+      spawn: ((_cmd, args) => {
+        const child = new FakeChild(nextPid++)
+        if (args[0] === 'daemon') daemons.push(child)
+        return child as unknown as ReturnType<SpawnChildFn>
+      }) as SpawnChildFn,
+      probeDaemonHealth: async () => ({ ...daemonHealthy('1.0.0'), connected: false }),
+      now: clock.now,
+      sleep: async (ms) => {
+        clock.advance(ms)
+        // Real timers interleave the two loops; here every sleep yields to the other one.
+        await vi.advanceTimersByTimeAsync(ms)
+        if (++polls === 3) handover = parent.handover('2.0.0').catch((error) => error)
+        // The successor's daemon displaced ours. That is the handover's business, not a crash.
+        if (polls === 6) daemons[0]?.die(null, 'SIGKILL')
+      },
+      onSnapshot: (snap) => phases.push(snap.phase),
+      handoverTimeoutMs: 20_000,
+      notify: () => {},
+      exit: () => {},
+    }),
+  )
+  await parent.start()
+  await vi.advanceTimersByTimeAsync(5_000)
+  const outgoing = phases.lastIndexOf('handover_outgoing')
+  expect(outgoing).toBeGreaterThan(-1)
+  expect(parent.snapshot().phase, 'the boot gate took the phase back').toBe('handover_outgoing')
+  expect(daemons, 'a second daemon was started against the successor').toHaveLength(1)
+  // And once the handover is given up, this parent supervises again.
+  await handover
+  expect(daemons.length).toBeGreaterThan(1)
 })

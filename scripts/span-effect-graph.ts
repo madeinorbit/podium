@@ -533,7 +533,7 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'apps/daemon/src/db/open.ts',
-    line: 300,
+    line: 306,
     why: "the implementation of DaemonDatabase.transaction above: BEGIN IMMEDIATE, a nested call joins, COMMIT or ROLLBACK on the daemon's own database. Not a server span, for the reasons the interface row gives.",
   },
   {

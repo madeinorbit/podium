@@ -66,18 +66,25 @@ export const AppliedUpdateMigration = z.object({
   appliedAt: z.number().finite(),
 })
 export type AppliedUpdateMigration = z.infer<typeof AppliedUpdateMigration>
+// A durable intent closes the SQLite-commit / receipt-write crash window.
+const PendingMigrations = z.object({
+  dbPath: z.string(),
+  ids: z.array(z.string()),
+  startedAt: z.number().finite(),
+})
+type PendingMigrations = z.infer<typeof PendingMigrations>
 const MigrationReceipt = z.object({
   grantId: z.string(),
   appliedMigrations: z.array(AppliedUpdateMigration),
-  // A durable intent closes the SQLite-commit / receipt-write crash window.
-  pending: z
-    .object({
-      dbPath: z.string(),
-      ids: z.array(z.string()),
-      startedAt: z.number().finite(),
-    })
-    .optional(),
+  pending: PendingMigrations.optional(),
+  /**
+   * The other database's intent, when the server and the daemon migrate at the same moment
+   * (POD-9188). `pending` stays a single entry because the supervisor deciding about a
+   * rollback is the version being replaced, and it reads that field only.
+   */
+  alsoPending: z.array(PendingMigrations).optional(),
 })
+type MigrationReceipt = z.infer<typeof MigrationReceipt>
 
 const Journal = z.object({
   format: z.literal(1),
@@ -148,8 +155,9 @@ export function readMachineUpdateJournal(runtimeDir: string): MachineUpdateJourn
 }
 
 /**
- * Server writer and parent reader share <state>/runtime/machine-update-migrations/<sha256(grantId)>.json.
- * Separate from machine-update.json so the server cannot overwrite executor transitions.
+ * The migrating processes (server, daemon) write and the parent reads
+ * <state>/runtime/machine-update-migrations/<sha256(grantId)>.json.
+ * Separate from machine-update.json so neither can overwrite executor transitions.
  * Hashing keeps opaque grant IDs (including path separators) inside the runtime directory.
  */
 export function machineUpdateMigrationsPath(runtimeDir: string, grantId: string): string {
@@ -159,36 +167,51 @@ export function machineUpdateMigrationsPath(runtimeDir: string, grantId: string)
     createHash('sha256').update(grantId).digest('hex') + '.json',
   )
 }
-function readMigrationReceipt(
-  runtimeDir: string,
-  grantId: string,
-): z.infer<typeof MigrationReceipt> {
+function readMigrationReceipt(runtimeDir: string, grantId: string): MigrationReceipt {
   const path = machineUpdateMigrationsPath(runtimeDir, grantId)
   if (!existsSync(path)) return { grantId, appliedMigrations: [] }
   const receipt = MigrationReceipt.parse(JSON.parse(readFileSync(path, 'utf8')))
   if (receipt.grantId !== grantId) throw new Error('migration receipt grant mismatch')
   return receipt
 }
-export function readAppliedUpdateMigrations(
-  runtimeDir: string,
-  grantId: string,
-): AppliedUpdateMigration[] {
-  const receipt = readMigrationReceipt(runtimeDir, grantId)
+function pendingIn(receipt: MigrationReceipt): PendingMigrations[] {
+  return [...(receipt.pending ? [receipt.pending] : []), ...(receipt.alsoPending ?? [])]
+}
+function resolveApplied(receipt: MigrationReceipt): AppliedUpdateMigration[] {
   const applied = new Map(receipt.appliedMigrations.map((entry) => [entry.id, entry]))
-  if (receipt.pending) {
-    // SQLite's committed ledger is the execution witness if the server died
+  for (const pending of pendingIn(receipt)) {
+    // SQLite's committed ledger is the execution witness if the migrating process died
     // between COMMIT and receipt publication. Never infer application from intent.
-    const names = readAppliedMigrations(receipt.pending.dbPath)
+    const names = readAppliedMigrations(pending.dbPath)
     if (names === undefined) throw new Error('migration receipt database is missing')
-    for (const id of receipt.pending.ids) {
+    for (const id of pending.ids) {
       if (names.includes(id) && !applied.has(id))
-        applied.set(id, { id, appliedAt: receipt.pending.startedAt })
+        applied.set(id, { id, appliedAt: pending.startedAt })
     }
   }
   return [...applied.values()]
 }
+/** What the receipt already states, without opening a database to settle an open intent. */
+export function readRecordedUpdateMigrations(
+  runtimeDir: string,
+  grantId: string,
+): AppliedUpdateMigration[] {
+  return readMigrationReceipt(runtimeDir, grantId).appliedMigrations
+}
+export function readAppliedUpdateMigrations(
+  runtimeDir: string,
+  grantId: string,
+): AppliedUpdateMigration[] {
+  return resolveApplied(readMigrationReceipt(runtimeDir, grantId))
+}
 
-/** Brackets the migrator's transaction; call the returned function with only committed IDs. */
+/**
+ * Brackets the migrator's transaction; call the returned function with only committed IDs.
+ *
+ * Two processes write here, each about its own database: the server and the daemon. In a
+ * handover the daemon starts after the server is ready, so they take turns. In any other boot
+ * they can overlap, so each step re-reads the receipt and leaves the other's entries alone.
+ */
 export function beginMachineUpdateMigrations(
   runtimeDir: string,
   grantId: string,
@@ -196,16 +219,45 @@ export function beginMachineUpdateMigrations(
   ids: string[],
   now = Date.now(),
 ): (appliedIds: string[]) => void {
-  const appliedMigrations = readAppliedUpdateMigrations(runtimeDir, grantId)
-  const path = machineUpdateMigrationsPath(runtimeDir, grantId)
-  persistJson(path, { grantId, appliedMigrations, pending: { dbPath, ids, startedAt: now } })
+  const write = (
+    applied: AppliedUpdateMigration[],
+    others: PendingMigrations[],
+    own?: PendingMigrations,
+  ): void => {
+    const [pending, ...alsoPending] = [...(own ? [own] : []), ...others]
+    persistJson(machineUpdateMigrationsPath(runtimeDir, grantId), {
+      grantId,
+      appliedMigrations: applied,
+      ...(pending ? { pending } : {}),
+      ...(alsoPending.length > 0 ? { alsoPending } : {}),
+    } satisfies MigrationReceipt)
+  }
+  const othersIn = (receipt: MigrationReceipt): PendingMigrations[] =>
+    pendingIn(receipt).filter((pending) => pending.dbPath !== dbPath)
+  const before = readMigrationReceipt(runtimeDir, grantId)
+  write(resolveApplied(before), othersIn(before), { dbPath, ids, startedAt: now })
   return (appliedIds) => {
-    const applied = new Map(appliedMigrations.map((entry) => [entry.id, entry]))
+    const current = readMigrationReceipt(runtimeDir, grantId)
+    const applied = new Map(current.appliedMigrations.map((entry) => [entry.id, entry]))
     for (const id of appliedIds) {
       if (!applied.has(id)) applied.set(id, { id, appliedAt: Date.now() })
     }
-    persistJson(path, { grantId, appliedMigrations: [...applied.values()] })
+    write([...applied.values()], othersIn(current))
   }
+}
+/**
+ * The update a migrating process works for: the grant its supervisor started it with, else the
+ * one the journal is activating. `undefined` on an ordinary start.
+ */
+export function migratingUpdate(
+  runtimeDir: string,
+): { runtimeDir: string; grantId: string } | undefined {
+  const inherited = process.env[MACHINE_UPDATE_GRANT_ENV]
+  if (inherited) return { runtimeDir, grantId: inherited }
+  const journal = readMachineUpdateJournal(runtimeDir)
+  return journal && committed(journal.phase)
+    ? { runtimeDir, grantId: journal.grant.grantId }
+    : undefined
 }
 function appliedMigrationsForJournal(
   runtimeDir: string,
