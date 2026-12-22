@@ -16,6 +16,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createLogger, describeError } from '@podium/logger'
 import { asMachineId, type MachineId } from '@podium/model'
+import { type MoveStatement, movesTo } from '@podium/runtime/move-statement'
 import { validatePublicUrl } from '@podium/runtime/setup'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { HostMachine } from '../../host-machine'
@@ -119,6 +120,7 @@ export interface ServerTransferDeps {
     workspaceId?: string
     appUrl?: string
     workspaceSlug?: string
+    statement?: MoveStatement
   }): void | Promise<void>
   /** Called immediately after the committed journal has been fsync'd. */
   afterJournalCommitted?(): void
@@ -199,8 +201,7 @@ export function normalizedHostedOrigin(input: { origin: string; confirmation: st
   } catch {
     throw fail(TRANSFER_FAILURE_CODES.INVALID_URL, 'the Podium Cloud address is not a URL')
   }
-  const loopback = url.hostname === 'localhost' || url.hostname === '127.0.0.1'
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+  if (!movesTo(url)) {
     throw fail(TRANSFER_FAILURE_CODES.INVALID_URL, 'the Podium Cloud address must use https')
   }
   if (url.username || url.password || (url.pathname !== '/' && url.pathname !== '')) {
@@ -812,6 +813,7 @@ export class ServerTransferService {
       ...(retirement.workspaceId ? { workspaceId: retirement.workspaceId } : {}),
       ...(retirement.appUrl ? { appUrl: retirement.appUrl } : {}),
       ...(retirement.workspaceSlug ? { workspaceSlug: retirement.workspaceSlug } : {}),
+      ...(retirement.statement ? { statement: retirement.statement } : {}),
     })
   }
 

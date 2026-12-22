@@ -47,6 +47,7 @@ import {
   prepareTransferAssignment,
   reconcileSupervisorAssignment,
 } from './machine-supervisor'
+import type { MoveStatement } from './move-statement'
 import type { RunRole } from './run-registry'
 import {
   assertConfigWritable,
@@ -96,6 +97,8 @@ export interface SourceDemotionInput {
   appUrl?: string
   /** A move to the hosted service: the moved workspace's slug, linked by the old address. */
   workspaceSlug?: string
+  /** A move to the hosted service: the signed statement the old address serves (POD-9199). */
+  statement?: MoveStatement
 }
 export interface SourceDemotionResult {
   /** False when the box is already a daemon dialing exactly this URL (idempotent retry). */
@@ -327,6 +330,7 @@ export function applySourceDemotion(input: SourceDemotionInput): SourceDemotionR
                   bindHost: resolveBindHost({ host: prev.bindHost }),
                   port: resolvePort(prev),
                   at: new Date().toISOString(),
+                  ...(input.statement ? { statement: input.statement } : {}),
                 },
         }
       : {}),

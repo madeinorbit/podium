@@ -509,7 +509,7 @@ export function applyServerMoveToWorkspace(
 ): { serverUrl: string; workspaceId: string } {
   assertConfigWritable()
   const prev = loadConfig()
-  if (prev.mode !== 'daemon') {
+  if (prev.mode !== 'daemon' && prev.mode !== 'supervisor') {
     throw new Error(
       `a server move only re-points a joined (daemon) box; this box is ${
         prev.mode ? `mode=${prev.mode}` : 'not configured'

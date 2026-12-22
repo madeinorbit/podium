@@ -180,6 +180,7 @@ import {
   instanceStateDir,
   resolveInstanceId,
 } from './instance'
+import { MoveStatement } from './move-statement'
 import { liveRecord } from './run-registry'
 import { desiredParentUnit, legacyUnitNames, userUnitDir } from './topology-migration'
 
@@ -274,6 +275,8 @@ export const PodiumConfig = z.object({
       bindHost: z.string().min(1),
       port: z.number().int().positive(),
       at: z.string().min(1),
+      /** What this box signed as the server, for its machines that were offline (POD-9199). */
+      statement: MoveStatement.optional(),
     })
     .optional(),
   port: z.number().int().positive().optional(),

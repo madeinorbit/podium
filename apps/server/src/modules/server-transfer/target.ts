@@ -15,6 +15,7 @@
  */
 
 import type { MachineId } from '@podium/model'
+import type { MoveStatement } from '@podium/runtime/move-statement'
 import type {
   ServerEndpointTarget,
   ServerMoveStep,
@@ -62,6 +63,8 @@ export interface SourceRetirement {
   appUrl?: string
   /** The moved workspace's slug there: the old address links its page (POD-9045). */
   workspaceSlug?: string
+  /** Where the workspace went, signed: the old address serves it to machines (POD-9199). */
+  statement?: MoveStatement
 }
 
 export interface MoveTarget {

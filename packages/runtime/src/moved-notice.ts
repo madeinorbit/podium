@@ -5,10 +5,12 @@
  * workspace. Until the operator removes the install, its old web address answers every request
  * with where the workspace went, and serves nothing of the workspace: a browser gets a short
  * page with the app address. API and socket calls get `410 Gone` with the API (`movedTo`) and
- * browser (`appUrl`) origins.
+ * browser (`appUrl`) origins, and the statement of the move the server signed while it still ran:
+ * a machine that was offline follows only that (`follow-move.ts`, POD-9199).
  */
 
 import { createServer } from 'node:http'
+import type { MoveStatement } from './move-statement'
 import { movedPageScript } from './moved-page'
 
 interface MovedNotice {
@@ -17,6 +19,8 @@ interface MovedNotice {
   /** The moved workspace's slug: the page links it at the app (POD-9045). */
   workspaceSlug?: string
   workspaceId?: string
+  /** Absent when the server had no update key, or moved before servers signed one. */
+  statement?: MoveStatement
 }
 
 export interface MovedNoticeOptions extends MovedNotice {
@@ -35,7 +39,7 @@ const escapeHtml = (text: string): string =>
 
 /** The answer to one request at the old address. */
 export function movedNoticeResponse(
-  { movedTo, appUrl, workspaceSlug, workspaceId }: MovedNotice,
+  { movedTo, appUrl, workspaceSlug, workspaceId, statement }: MovedNotice,
   request: Request,
 ): Response {
   const headers = { 'cache-control': 'no-store' }
@@ -71,6 +75,7 @@ export function movedNoticeResponse(
       movedTo,
       appUrl,
       workspaceId,
+      ...(statement ? { statement } : {}),
     },
     { status: 410, headers },
   )

@@ -31,6 +31,7 @@ import {
   type PeerHelloRejected,
   SERVICE_RESTART_CLOSE,
   SERVICE_RESTART_REDIAL_MAX_MS,
+  type UpdateGrantMessage,
   WORKSPACE_DELETED_CLOSE,
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MACHINE_LIMIT_CLOSE,
@@ -55,6 +56,8 @@ import {
 import { loadConfig, resolveConnectBaseUrl, saveConfig, stateDir } from '@podium/runtime/config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from '@podium/runtime/connectivity'
 import { readDaemonHealth, writeDaemonHealth } from '@podium/runtime/daemon-health'
+import { probeEndpoint } from '@podium/runtime/endpoint-probe'
+import { followMove, LiveDirectoryRefusal, saysMoved } from '@podium/runtime/follow-move'
 import { machineLiveProofHeaders } from '@podium/runtime/live-proof'
 import { readMachineState } from '@podium/runtime/local-machine'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
@@ -151,6 +154,8 @@ const MACHINE_LIMIT_RECONNECT_MAX_MS = 60_000
  */
 const RATE_LIMITED_RECONNECT_MAX_MS = 60_000
 const RATE_LIMITED_STEADY_MS = 120_000
+/** The longest wait between two tries to follow a move this machine could not follow yet. */
+const MOVE_REFUSED_RECONNECT_MAX_MS = 60_000
 const SOCKET_OPEN_DEADLINE_MS = 10_000
 const PEER_HELLO_ACK_DEADLINE_MS = 10_000
 const QUEUE_DRAIN_RETRY_MS = 500
@@ -369,6 +374,18 @@ export function normalizeRawData(raw: RawData): Buffer {
   return Buffer.from(raw)
 }
 
+/** Where the config points this daemon, or undefined when it joins no server. */
+function configuredEndpoint():
+  | { serverUrl: string; workspaceId?: string; pairCode?: string }
+  | undefined {
+  try {
+    const { mode, serverUrl, workspaceId, pairCode } = loadConfig()
+    return mode === 'daemon' && serverUrl ? { serverUrl, workspaceId, pairCode } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * The daemon transport state machine. The shared protocol dialer owns handshake
  * ordering; this module owns the ONE process-to-server socket lifecycle, the
@@ -483,6 +500,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let lastSocketError: string | undefined
   let convergedVersion: string | undefined
   let activeServerUrl = options.serverUrl
+  /** This link dials the config's address, so it follows the config (see `followConfig`). */
+  const dialsConfig = configuredEndpoint()?.serverUrl === options.serverUrl
+  /** The last move was not followed: why (said once per reason), and the slower wait. */
+  let moveRefusal: string | undefined
+  let moveRefused = false
   let quiescedTransferId: string | undefined
   let endpointActivationPending = false
   let endpointTargetUrl: string | undefined
@@ -571,17 +593,19 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   }
   const signChallenge = async (
     dialer: ReturnType<typeof createHandshakeDialer>,
-    challenge: import('@podium/protocol').MachineChallenge,
+    challenge: MachineChallenge,
   ): Promise<PeerHello> => {
     const hello = hellos.get(dialer)
-    if (
-      !hello ||
-      hello.credential.kind !== 'machineKey' ||
-      challenged.has(dialer) ||
-      challenge.machineId !== deps.machineId
-    )
-      throw new Error('unexpected machine key challenge')
+    if (!hello || challenged.has(dialer)) throw new Error('unexpected machine key challenge')
     challenged.add(dialer)
+    return answerChallenge(hello, challenge)
+  }
+  const answerChallenge = async (
+    hello: PeerHello,
+    challenge: MachineChallenge,
+  ): Promise<PeerHello> => {
+    if (hello.credential.kind !== 'machineKey' || challenge.machineId !== deps.machineId)
+      throw new Error('unexpected machine key challenge')
     const signature = await requestParentHelloSignature(challenge, {
       stateDir: options.identityDir ?? stateDir(),
     })
@@ -942,7 +966,13 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
           : Math.min(rateLimitedBackoffMs * 2, RATE_LIMITED_RECONNECT_MAX_MS)
     }
     linkUpAt = undefined
-    const maxBackoffMs = machineLimit ? MACHINE_LIMIT_RECONNECT_MAX_MS : RECONNECT_MAX_MS
+    const unfollowed = moveRefused
+    moveRefused = false
+    const maxBackoffMs = machineLimit
+      ? MACHINE_LIMIT_RECONNECT_MAX_MS
+      : unfollowed
+        ? MOVE_REFUSED_RECONNECT_MAX_MS
+        : RECONNECT_MAX_MS
     const jitterWindow = restarting ? SERVICE_RESTART_REDIAL_MAX_MS : RECONNECT_MIN_MS
     const tableWait = liveWait
     liveWait = undefined
@@ -974,7 +1004,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
      * `info` and bounded: one line per drop, one per return. A daemon that stays
      * connected writes none.
      */
-    if (!planned && !machineLimit && !rateLimited) consecutiveDrops += 1
+    if (!planned && !machineLimit && !rateLimited && !unfollowed) consecutiveDrops += 1
     // Escalate on repetition, not on the first drop: keeps a healthy daemon
     // silent and an unhealthy one visible above an info filter.
     const flapping = consecutiveDrops >= FLAPPING_DROP_THRESHOLD
@@ -991,7 +1021,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         code,
         retryBackoffMs: delay,
       })
-    else
+    else if (!unfollowed)
       line(
         flapping
           ? 'daemon link flapping; repeated drops without a stable connection'
@@ -1021,7 +1051,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       reconnectBackoffMs = planned ? RECONNECT_MIN_MS : Math.min(delay * 2, maxBackoffMs)
     // After the backoff is armed, so a rescue that finds nothing changes
     // nothing: the timer above still dials the configured URL on schedule.
-    if (!planned && !machineLimit && !rateLimited) maybeResolveLocator(delay)
+    if (!planned && !machineLimit && !rateLimited && !unfollowed) maybeResolveLocator(delay)
   }
 
   const terminal = (
@@ -1413,6 +1443,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   function connectSocket(): void {
     if (closing || workspaceState === 'deleted' || reconnectTimer !== undefined) return
     if (resolving !== 0 || socket !== undefined) return
+    followConfig()
     acceptedCaps.clear()
     state = 'connecting'
     report({ state: 'connecting' })
@@ -1453,9 +1484,92 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     })
   }
 
+  /** The server this link and everything beside it dial from now on; the config names it already. */
+  function switchServer(serverUrl: string, workspaceId: string | undefined, publicUrl: string) {
+    // A move to a machine names no workspace and keeps the one this daemon names.
+    if (workspaceId) activeWorkspaceId = workspaceId
+    activeServerUrl = serverUrl
+    // Frames held for a move go out at the first hello of the new server.
+    if (!quiescedTransferId) return
+    endpointTargetUrl = serverUrl
+    endpointCommittedPublicUrl = publicUrl
+  }
+
+  /**
+   * THE OTHER LINK OF THIS MACHINE MAY HAVE FOLLOWED A MOVE FIRST (POD-9199). The supervisor reads
+   * the config before every dial; so does this link, when its address came from there. An address
+   * written with a pair code belongs to a new pairing, which starts with the daemon's restart.
+   */
+  function followConfig(): void {
+    if (!dialsConfig) return
+    const configured = configuredEndpoint()
+    if (!configured || configured.pairCode || configured.serverUrl === activeServerUrl) return
+    log.info('the configured server address changed; dialing it', {
+      from: activeServerUrl,
+      serverUrl: configured.serverUrl,
+    })
+    switchServer(configured.serverUrl, configured.workspaceId, configured.serverUrl)
+    avoidSlot = undefined
+  }
+
+  /** The old address says the workspace moved (POD-9199): follow it, or stay and say why. */
+  async function moveNamed(answer: Extract<LiveResolution, { ok: false }>): Promise<void> {
+    const ticket = ++resolveTicket
+    resolving = ticket
+    const from = activeServerUrl
+    const wanted = () => resolving === ticket && !closing && socket === undefined
+    const outcome = await followMove(answer, {
+      pinnedKey: identity.updatePubkey,
+      probe: probeAuthenticatedEndpointOnce,
+      wanted,
+    }).catch((error: unknown) => ({
+      kind: 'refused' as const,
+      reason: `the new address could not be written: ${describeSocketError(error)}`,
+      movedTo: undefined,
+      grant: undefined,
+    }))
+    if (!wanted()) return
+    resolving = 0
+    if (outcome.kind === 'refused') {
+      if (moveRefusal !== outcome.reason)
+        log.warn('the old server says its workspace moved; staying on the old address', {
+          reason: outcome.reason,
+          serverUrl: from,
+          ...(outcome.movedTo ? { movedTo: outcome.movedTo } : {}),
+          byHand: 'podium set-server <join token of the moved workspace>',
+        })
+      moveRefusal = outcome.reason
+      moveRefused = true
+      lastSocketError = `the workspace moved, but ${outcome.reason}`
+      if (outcome.grant) updateGranted(outcome.grant)
+      scheduleReconnect()
+      return
+    }
+    moveRefusal = undefined
+    reconnectBackoffMs = RECONNECT_MIN_MS
+    if (outcome.kind === 'followed') {
+      switchServer(outcome.serverUrl, outcome.workspaceId, outcome.serverUrl)
+      log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
+    }
+    connectSocket()
+  }
+
+  /** The directory carried the grant a live link would have sent: it goes to the host as that. */
+  function updateGranted(grant: UpdateGrantMessage): void {
+    log.info('the live directory sent an update grant', {
+      grantId: grant.grantId,
+      targetVersion: grant.target.version,
+    })
+    deps.receiveApplicationFrame(Buffer.from(JSON.stringify(grant)) as RawData)
+  }
+
   /** The directory gave no address: the workspace's state, or a backoff like a failed dial. */
   function directoryRefused(answer: Extract<LiveResolution, { ok: false }>): void {
     liveSlot = undefined
+    if (saysMoved(answer)) {
+      void moveNamed(answer)
+      return
+    }
     lastSocketError = `live directory: ${answer.refusal}${
       answer.status === undefined ? '' : ` (HTTP ${answer.status})`
     }${answer.error ? ` ${answer.error}` : ''}`
@@ -1466,13 +1580,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       // DESIGN SECTION 9: below the server's wire floor no live link opens, so the directory
       // carries the update grant the link would have sent. It goes to the host as that frame.
       const grant = liveUpdateGrant(answer)
-      if (grant) {
-        log.info('the live directory sent an update grant', {
-          grantId: grant.grantId,
-          targetVersion: grant.target.version,
-        })
-        deps.receiveApplicationFrame(Buffer.from(JSON.stringify(grant)) as RawData)
-      } else
+      if (grant) updateGranted(grant)
+      else
         log.error('protocol mismatch — update the daemon to match the server', {
           source: 'live-directory',
         })
@@ -1699,10 +1808,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       wire: DAEMON_WIRE,
     })
     if (!answer.ok && dialsWithoutDirectory(answer, workspaceId)) return endpoint
-    if (!answer.ok)
-      throw new Error(
-        `live directory of ${new URL(serverUrl).origin}: ${answer.refusal}${answer.error ? ` (${answer.error})` : ''}`,
-      )
+    if (!answer.ok) throw new LiveDirectoryRefusal(new URL(serverUrl).origin, answer)
     return liveDialUrl(endpoint, answer.target)
   }
 
@@ -1716,75 +1822,28 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       'daemon',
       workspaceId ?? activeWorkspaceId,
     )
-    return new Promise((resolve, reject) => {
-      const candidate = openSocket(url)
-      let settled = false
-      let dialer: ReturnType<typeof createHandshakeDialer> | undefined
-      const timer = setTimeout(
-        () => finish(new Error('promoted server authentication timed out')),
-        3_000,
-      )
-      timer.unref?.()
-      const finish = (error?: Error): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        try {
-          candidate.close()
-        } catch {}
-        if (error) reject(error)
-        else resolve()
-      }
-      const socketError = (error: unknown): Error => {
-        if (error instanceof Error) return error
-        if (typeof error === 'object' && error !== null && 'message' in error)
-          return new Error(String((error as { message?: unknown }).message))
-        return new Error(String(error))
-      }
-      candidate.once('open', () => {
-        try {
-          dialer = makeDialer()
-          candidate.send(JSON.stringify(firstHello(dialer)))
-        } catch (error) {
-          finish(socketError(error))
-        }
-      })
-      candidate.on('message', (raw) => {
-        if (!dialer || settled) return
-        let decoded: unknown
-        try {
-          decoded = JSON.parse(raw.toString())
-        } catch {
-          decoded = undefined
-        }
-        const challenge = MachineChallenge.safeParse(decoded)
-        if (challenge.success) {
-          void signChallenge(dialer, challenge.data)
-            .then((hello) => {
-              if (!settled) candidate.send(JSON.stringify(hello))
-            })
-            .catch((error) => finish(socketError(error)))
-          return
-        }
-        const step = dialer.receive(raw.toString())
-        if (step.action === 'established') finish()
-        else if (step.action === 'protocol-error') finish(new Error(step.error))
-        else if (step.action === 'rejected')
-          finish(new Error(step.reply.message ?? step.reply.reason))
-      })
-      candidate.on('unexpected-response', (_request, response) =>
-        finish(
-          new Error(
-            `promoted server rejected the daemon upgrade with HTTP ${
-              response.statusCode ?? 'unknown'
-            }`,
+    return probeEndpoint({
+      dialer: makeDialer,
+      answer: answerChallenge,
+      connect: (on) => {
+        const candidate = openSocket(url)
+        candidate.once('open', on.open)
+        candidate.on('message', (raw) => on.message(raw.toString()))
+        candidate.on('unexpected-response', (_request, response) =>
+          on.failed(
+            new Error(
+              `promoted server rejected the daemon upgrade with HTTP ${
+                response.statusCode ?? 'unknown'
+              }`,
+            ),
           ),
-        ),
-      )
-      candidate.on('error', (error) => finish(socketError(error)))
-      candidate.on('close', () => {
-        if (!settled) finish(new Error('promoted server closed the authentication probe'))
-      })
+        )
+        candidate.on('error', (error) => on.failed(new Error(describeSocketError(error))))
+        candidate.on('close', () =>
+          on.failed(new Error('promoted server closed the authentication probe')),
+        )
+        return candidate
+      },
     })
   }
 
@@ -2001,10 +2060,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       const applied = workspaceId
         ? applyServerMoveToWorkspace(publicUrl, workspaceId)
         : applyServerUrl(publicUrl)
-      if (workspaceId) activeWorkspaceId = workspaceId
-      activeServerUrl = applied.serverUrl
-      endpointTargetUrl = applied.serverUrl
-      endpointCommittedPublicUrl = publicUrl
+      switchServer(applied.serverUrl, workspaceId, publicUrl)
       return applied.serverUrl
     },
     activateEndpoint(transferId) {

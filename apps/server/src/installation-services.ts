@@ -269,13 +269,14 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
       await sourceFence.releaseFence()
       await machines.resumeAfterTransferFence()
     },
-    demoteSource: ({ transferId, publicUrl, workspaceId, appUrl, workspaceSlug }) => {
+    demoteSource: ({ transferId, publicUrl, workspaceId, appUrl, workspaceSlug, statement }) => {
       prepareSourceDaemonCutover({
         transferId,
         serverUrl: publicUrl,
         ...(workspaceId ? { workspaceId } : {}),
         ...(appUrl ? { appUrl } : {}),
         ...(workspaceSlug ? { workspaceSlug } : {}),
+        ...(statement ? { statement } : {}),
       })
     },
     // The service fsyncs committed before this callback. Desktop continuity

@@ -35,6 +35,8 @@ import {
 } from '@podium/protocol'
 import { type PodiumConfig, PodiumMode, stateDir } from './config'
 import { WORKSPACE_LINK_RETRY_MS, writeConnectivity } from './connectivity'
+import { probeEndpoint } from './endpoint-probe'
+import { followMove, LiveDirectoryRefusal, saysMoved } from './follow-move'
 import { fsyncPath } from './fsync'
 import { loadMachineState, readMachineState, updateMachineState } from './local-machine'
 import {
@@ -46,6 +48,7 @@ import {
   signWithMachine,
 } from './machine-credential'
 import type { MachineUpdateAuthority } from './machine-update'
+import { wssFrom } from './setup'
 import type { SetupEnrollmentRequest } from './setup-enrollment'
 import { acceptsUpdateKeyRotation, type UpdateKeyRotation } from './update-key-trust'
 import {
@@ -70,6 +73,8 @@ export const SUPERVISOR_SERVICE_ASSIGNMENT_ENV = 'PODIUM_SUPERVISOR_SERVICE_ASSI
 
 const RECONNECT_MIN_MS = 500
 const RECONNECT_MAX_MS = 5_000
+/** The longest wait between two tries to follow a move this machine could not follow yet. */
+const MOVE_REFUSED_RECONNECT_MAX_MS = 60_000
 
 export interface SupervisorState {
   workspaceId?: string
@@ -580,6 +585,9 @@ export function createMachineSupervisorConnection(
   let liveWait: 'now' | 'spread' | 'server-too-old' | undefined
   let workspaceState: 'suspended' | 'deleted' | undefined
   let backoffMs = RECONNECT_MIN_MS
+  /** The last move was not followed: why (said once per reason), and the slower wait. */
+  let moveRefusal: string | undefined
+  let moveRefused = false
   let connected = false
   let linkState: MachineLinkState = { accepted: false }
   let spaceCheckInFlight = false
@@ -823,12 +831,154 @@ export function createMachineSupervisorConnection(
           : tableWait === 'spread'
             ? Math.floor(Math.random() * LIVE_SPREAD_MAX_MS)
             : backoffMs
-    if (tableWait === undefined) backoffMs = Math.min(backoffMs * 2, RECONNECT_MAX_MS)
+    const maxBackoffMs = moveRefused ? MOVE_REFUSED_RECONNECT_MAX_MS : RECONNECT_MAX_MS
+    moveRefused = false
+    if (tableWait === undefined) backoffMs = Math.min(backoffMs * 2, maxBackoffMs)
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined
       connect()
     }, delay)
     reconnectTimer.unref?.()
+  }
+
+  const makeDialer = (selected: PeerCredential): ReturnType<typeof createHandshakeDialer> =>
+    createHandshakeDialer({
+      peerRole: 'machine',
+      credential: selected,
+      caps: [...deps.deliveryCaps, ...(deps.onSpaceCheck ? [UPDATE_SPACE_CAPABILITY] : [])],
+      build: deps.build,
+      claims: {
+        machineId: deps.state.machineId,
+        hostname: hostname(),
+        assignment: deps.state.assignment ?? {
+          server: deps.report().server.policy === 'enabled',
+          agentExecution: deps.report().agentExecution.policy === 'enabled',
+        },
+        ...(deps.name ? { name: deps.name } : {}),
+      },
+    })
+
+  /** Ask the server's directory where the workspace is live, with this credential's proof. */
+  const askDirectory = (ask: LiveAsk, selected: PeerCredential): Promise<LiveResolution> =>
+    (async (): Promise<LiveResolution> => {
+      const proof = machineProofHeaders(selected, ask.workspace ?? '')
+      return typeof deps.liveDirectory === 'function'
+        ? deps.liveDirectory(ask, proof)
+        : resolveLive(ask, { headers: () => proof })
+    })().catch(
+      (error: unknown): LiveResolution => ({
+        ok: false,
+        refusal: 'unavailable',
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    )
+
+  /**
+   * Prove this machine at the server of a move it missed (POD-9199), on its own link's path. It
+   * stores nothing, and a key rotation that waits for its receipt is not proposed here: the real
+   * link does that, so an answer lost with this socket loses nothing.
+   */
+  const probeServer = async (publicUrl: string, workspaceId: string): Promise<void> => {
+    const selected = credential()
+    if (selected.kind === 'pairCode') throw new Error('this machine is not paired yet')
+    const serverUrl = wssFrom(publicUrl)
+    const answer = await askDirectory(
+      {
+        serverUrl,
+        use: 'machine',
+        workspace: workspaceId,
+        wire: { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION },
+      },
+      selected,
+    )
+    if (!answer.ok) throw new LiveDirectoryRefusal(new URL(publicUrl).origin, answer)
+    const url = liveDialUrl(workspaceEndpoint(serverUrl, '/machine', workspaceId), answer.target)
+    await probeEndpoint({
+      dialer: () => makeDialer(selected),
+      answer: (hello, challenge) => {
+        const key = readMachineCredential(deps.stateDir)
+        if (
+          !key ||
+          hello.credential.kind !== 'machineKey' ||
+          challenge.machineId !== deps.state.machineId
+        )
+          throw new Error('unexpected machine key challenge')
+        const { nonce, installationId, connectionId } = challenge
+        const signature = signWithMachine(key, machineHelloTranscript(challenge))
+        return {
+          ...hello,
+          credential: {
+            ...hello.credential,
+            proof: { nonce, installationId, connectionId, signature },
+          },
+        }
+      },
+      connect: (on) => {
+        const candidate = new WebSocket(url)
+        candidate.addEventListener('open', on.open)
+        candidate.addEventListener('message', (event) => on.message(String(event.data)))
+        candidate.addEventListener('error', () => {})
+        candidate.addEventListener('close', (event) =>
+          on.failed(
+            new Error(
+              `the connection closed (${event.code || 'no code'}${event.reason ? `: ${event.reason}` : ''})`,
+            ),
+          ),
+        )
+        return candidate
+      },
+    })
+  }
+
+  /** The old address says the workspace moved (POD-9199): follow it, or stay and say why. */
+  const moveNamed = async (answer: Extract<LiveResolution, { ok: false }>): Promise<void> => {
+    const ticket = ++resolveTicket
+    resolving = ticket
+    const from = activeServerUrl
+    const wanted = () => resolving === ticket && !closed && !socket
+    const outcome = await followMove(answer, {
+      pinnedKey: deps.state.updatePubkey,
+      probe: probeServer,
+      wanted,
+    }).catch((error: unknown) => ({
+      kind: 'refused' as const,
+      reason: `the new address could not be written: ${String(error)}`,
+      movedTo: undefined,
+      grant: undefined,
+    }))
+    if (!wanted()) return
+    resolving = 0
+    if (outcome.kind !== 'refused') {
+      if (outcome.kind === 'followed')
+        log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
+      moveRefusal = undefined
+      backoffMs = RECONNECT_MIN_MS
+      connect()
+      return
+    }
+    const { reason, movedTo, grant } = outcome
+    if (moveRefusal !== reason)
+      log.warn('the old server says its workspace moved; staying on the old address', {
+        reason,
+        serverUrl: from,
+        ...(movedTo ? { movedTo } : {}),
+        byHand: 'podium set-server <join token of the moved workspace>',
+      })
+    moveRefusal = reason
+    moveRefused = true
+    if (grant && movedTo)
+      // The new server's word, checked against the signed statement; it verifies its artifact.
+      deps.onGrant(grant, {
+        kind: 'coordinator',
+        serverUrl: wssFrom(movedTo),
+        isCurrent: () => !closed && activeServerUrl === from,
+      })
+    reportConnectivity({
+      state: 'disconnected',
+      retryBackoffMs: backoffMs,
+      lastError: `the workspace moved, but ${reason}`,
+    })
+    scheduleReconnect()
   }
 
   const connect = (): void => {
@@ -841,21 +991,7 @@ export function createMachineSupervisorConnection(
     let selected: PeerCredential
     try {
       selected = credential()
-      dialer = createHandshakeDialer({
-        peerRole: 'machine',
-        credential: selected,
-        caps: [...deps.deliveryCaps, ...(deps.onSpaceCheck ? [UPDATE_SPACE_CAPABILITY] : [])],
-        build: deps.build,
-        claims: {
-          machineId: deps.state.machineId,
-          hostname: hostname(),
-          assignment: deps.state.assignment ?? {
-            server: deps.report().server.policy === 'enabled',
-            agentExecution: deps.report().agentExecution.policy === 'enabled',
-          },
-          ...(deps.name ? { name: deps.name } : {}),
-        },
-      })
+      dialer = makeDialer(selected)
     } catch (error) {
       if (
         deps.state.registration?.state === 'pairing' ||
@@ -1164,110 +1300,100 @@ export function createMachineSupervisorConnection(
       // The window this link's hello offers: the server judges /machine by the daemon floor.
       wire: { v: DAEMON_WIRE_VERSION, vmin: MIN_DAEMON_WIRE_VERSION },
     }
-    const resolver = deps.liveDirectory
-    void (async (): Promise<LiveResolution> => {
-      const proof = machineProofHeaders(selected, ask.workspace ?? '')
-      return typeof resolver === 'function'
-        ? resolver(ask, proof)
-        : resolveLive(ask, { headers: () => proof })
-    })()
-      .catch(
-        (error: unknown): LiveResolution => ({
-          ok: false,
-          refusal: 'unavailable',
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      )
-      .then((answer) => {
-        if (resolving !== ticket) return
-        resolving = 0
-        if (closed || socket) return
-        if (answer.ok) {
-          open(liveDialUrl(endpoint, answer.target), answer.target.slot)
-          return
-        }
-        if (dialsWithoutDirectory(answer, activeWorkspaceId)) {
-          log.info('the server is older than this machine: linking without the live directory', {
-            serverUrl: activeServerUrl,
-          })
-          open(endpoint, undefined)
-          return
-        }
-        log.info('live directory gave no address', {
-          refusal: answer.refusal,
-          ...(answer.status === undefined ? {} : { status: answer.status }),
-          ...(answer.error ? { error: answer.error } : {}),
+    void askDirectory(ask, selected).then((answer) => {
+      if (resolving !== ticket) return
+      resolving = 0
+      if (closed || socket) return
+      if (answer.ok) {
+        open(liveDialUrl(endpoint, answer.target), answer.target.slot)
+        return
+      }
+      if (saysMoved(answer)) {
+        void moveNamed(answer)
+        return
+      }
+      if (dialsWithoutDirectory(answer, activeWorkspaceId)) {
+        log.info('the server is older than this machine: linking without the live directory', {
+          serverUrl: activeServerUrl,
         })
-        if (answer.refusal === 'deleted') {
-          workspaceState = 'deleted'
-          log.info('This workspace was deleted.')
-          reportConnectivity({ state: workspaceState })
-          settleFirst(false)
-          return
-        }
-        if (
-          answer.refusal === 'not-found' &&
-          selected.kind !== 'pairCode' &&
-          deps.pairCode &&
-          !usePairCode &&
-          !failedRecoveryAttempt
-        ) {
-          // The directory refuses an unknown machine key the same way as an unknown workspace.
-          // A fresh pairing's key is not enrolled until its first pair hello, so try the captured
-          // one-use code next, as the socket's auth-failed path does.
-          usePairCode = true
-          liveWait = 'now'
-        } else if (answer.refusal === 'not-found' && selected.kind === 'pairCode') {
-          // The directory refuses an unknown or expired pair code without saying whether the
-          // workspace exists. A pairing client shows the ceremony's own refusal.
-          closed = true
-          registration('rejected', recoveryRequest())
-          reportConnectivity({
-            state: 'unauthorized',
-            authorizationReason: 'peerHelloRejected: invalid or expired code',
-          })
-          settleFirst(false)
-          return
-        }
-        if (answer.refusal === 'update-required') {
-          // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the
-          // grant the link would have sent. It goes where that frame would, from this server.
-          const grant = liveUpdateGrant(answer)
-          if (grant) {
-            log.info('the live directory sent an update grant', {
-              grantId: grant.grantId,
-              targetVersion: grant.target.version,
-            })
-            const isCurrent = () => !closed && resolveServerUrl() === grantServerUrl
-            deps.onGrant(grant, { kind: 'coordinator', serverUrl: grantServerUrl, isCurrent })
-          } else
-            log.error('protocol mismatch — update this machine to match the server', {
-              source: 'live-directory',
-            })
-        }
-        if (answer.refusal === 'server-too-old') {
-          // No live directory on a hosted server: no plain dial; asked again every minute.
-          log.error('the server is older than this machine: update the server to connect', {
-            serverUrl: activeServerUrl,
-            retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
-          })
-          liveWait = 'server-too-old'
-        }
-        if (answer.refusal === 'suspended' && !workspaceState) {
-          workspaceState = 'suspended'
-          log.info('This workspace is suspended.')
-        }
-        reportConnectivity(
-          workspaceState
-            ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
-            : {
-                state: 'disconnected',
-                retryBackoffMs: backoffMs,
-                lastError: `the server gave no address to connect to: ${[answer.refusal, answer.status && `HTTP ${answer.status}`, answer.error].filter(Boolean).join(', ')}`,
-              },
-        )
-        scheduleReconnect()
+        open(endpoint, undefined)
+        return
+      }
+      log.info('live directory gave no address', {
+        refusal: answer.refusal,
+        ...(answer.status === undefined ? {} : { status: answer.status }),
+        ...(answer.error ? { error: answer.error } : {}),
       })
+      if (answer.refusal === 'deleted') {
+        workspaceState = 'deleted'
+        log.info('This workspace was deleted.')
+        reportConnectivity({ state: workspaceState })
+        settleFirst(false)
+        return
+      }
+      if (
+        answer.refusal === 'not-found' &&
+        selected.kind !== 'pairCode' &&
+        deps.pairCode &&
+        !usePairCode &&
+        !failedRecoveryAttempt
+      ) {
+        // The directory refuses an unknown machine key the same way as an unknown workspace.
+        // A fresh pairing's key is not enrolled until its first pair hello, so try the captured
+        // one-use code next, as the socket's auth-failed path does.
+        usePairCode = true
+        liveWait = 'now'
+      } else if (answer.refusal === 'not-found' && selected.kind === 'pairCode') {
+        // The directory refuses an unknown or expired pair code without saying whether the
+        // workspace exists. A pairing client shows the ceremony's own refusal.
+        closed = true
+        registration('rejected', recoveryRequest())
+        reportConnectivity({
+          state: 'unauthorized',
+          authorizationReason: 'peerHelloRejected: invalid or expired code',
+        })
+        settleFirst(false)
+        return
+      }
+      if (answer.refusal === 'update-required') {
+        // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the
+        // grant the link would have sent. It goes where that frame would, from this server.
+        const grant = liveUpdateGrant(answer)
+        if (grant) {
+          log.info('the live directory sent an update grant', {
+            grantId: grant.grantId,
+            targetVersion: grant.target.version,
+          })
+          const isCurrent = () => !closed && resolveServerUrl() === grantServerUrl
+          deps.onGrant(grant, { kind: 'coordinator', serverUrl: grantServerUrl, isCurrent })
+        } else
+          log.error('protocol mismatch — update this machine to match the server', {
+            source: 'live-directory',
+          })
+      }
+      if (answer.refusal === 'server-too-old') {
+        // No live directory on a hosted server: no plain dial; asked again every minute.
+        log.error('the server is older than this machine: update the server to connect', {
+          serverUrl: activeServerUrl,
+          retryBackoffMs: LIVE_SERVER_TOO_OLD_RETRY_MS,
+        })
+        liveWait = 'server-too-old'
+      }
+      if (answer.refusal === 'suspended' && !workspaceState) {
+        workspaceState = 'suspended'
+        log.info('This workspace is suspended.')
+      }
+      reportConnectivity(
+        workspaceState
+          ? { state: workspaceState, retryBackoffMs: WORKSPACE_LINK_RETRY_MS }
+          : {
+              state: 'disconnected',
+              retryBackoffMs: backoffMs,
+              lastError: `the server gave no address to connect to: ${[answer.refusal, answer.status && `HTTP ${answer.status}`, answer.error].filter(Boolean).join(', ')}`,
+            },
+      )
+      scheduleReconnect()
+    })
   }
 
   /** The directory proof of the credential this dial presents (POD-9105). */

@@ -1608,6 +1608,7 @@ async function runInProcess(
           movedTo: movedTo.url,
           appUrl: movedTo.appUrl,
           ...(movedTo.workspaceSlug ? { workspaceSlug: movedTo.workspaceSlug } : {}),
+          ...(movedTo.statement ? { statement: movedTo.statement } : {}),
           workspaceId: movedConfig?.workspaceId,
           hostname: movedTo.bindHost,
           port: movedTo.port,

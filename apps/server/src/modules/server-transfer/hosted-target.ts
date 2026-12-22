@@ -34,6 +34,7 @@ import {
   type UpdateKeyRotation,
   WORKSPACE_IMPORT_HANDOVER_ALGORITHM,
 } from '@podium/protocol'
+import type { MoveFacts, MoveStatement } from '@podium/runtime/move-statement'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
 import {
   MAX_PART_BYTES,
@@ -76,11 +77,13 @@ const BEGUN_STEPS: ReadonlySet<ServerMoveStep> = new Set([
 
 /**
  * The source's update key, to hand its machines over to the target's (POD-9045): the public key
- * they pin and a signer of one rotation from it. The private key stays behind the signer.
+ * they pin, a signer of one rotation from it, and a signer of where the workspace went, for the
+ * machines that are offline now (POD-9199). The private key stays behind the signers.
  */
 export interface UpdateKeyHandover {
   readonly publicKey: string
   signTo(to: string): UpdateKeyRotation
+  signMove(facts: MoveFacts): MoveStatement
 }
 
 /** What the hosted target needs from the source server. */
@@ -582,6 +585,15 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
           'Podium Cloud does not show the vault key held',
         )
       }
+      // THE MACHINES THAT ARE OFFLINE NOW (POD-9199): the last step before the commit signs where
+      // the workspace goes. The journal keeps it, so a server that stops after the commit still
+      // retires with it; its old address serves it, and nothing else ever shows it.
+      const moveStatement = deps.updateKey?.signMove({
+        movedTo: origin,
+        workspaceId: hosted.workspaceId,
+        at: new Date().toISOString(),
+      })
+      if (moveStatement) updateHosted(run, { moveStatement })
       run.update({ targetProof: true, phase: 'switching' })
     },
 
@@ -678,6 +690,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
         workspaceId: hosted.workspaceId,
         appUrl: hosted.appUrl,
         ...(hosted.slug ? { workspaceSlug: hosted.slug } : {}),
+        ...(hosted.moveStatement ? { statement: hosted.moveStatement } : {}),
       }
     },
   }

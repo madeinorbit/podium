@@ -8,6 +8,7 @@ import type {
   TranscriptProof,
 } from '@podium/protocol'
 import { SERVER_TRANSFER_FORMAT_VERSION } from '@podium/protocol'
+import type { MoveStatement } from '@podium/runtime/move-statement'
 
 export { SERVER_TRANSFER_FORMAT_VERSION }
 export const SERVER_TRANSFER_CONFIRMATION = 'TRANSFER SERVER' as const
@@ -84,6 +85,8 @@ export interface HostedTargetRecord {
     vault: boolean
   }
   vaultKeyHeld?: boolean
+  /** Signed before the commit; the retired source's old address serves it (POD-9199). */
+  moveStatement?: MoveStatement
 }
 
 export type TransferJournalState =

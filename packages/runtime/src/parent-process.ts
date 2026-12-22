@@ -1288,6 +1288,7 @@ export class ParentProcess {
       movedTo: movedTo.url,
       appUrl: movedTo.appUrl,
       ...(movedTo.workspaceSlug ? { workspaceSlug: movedTo.workspaceSlug } : {}),
+      ...(movedTo.statement ? { statement: movedTo.statement } : {}),
       ...(config.workspaceId ? { workspaceId: config.workspaceId } : {}),
       hostname: movedTo.bindHost,
       port: movedTo.port,
