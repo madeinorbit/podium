@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto'
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -293,8 +294,12 @@ it('links to the new server with its session, and the turn that ended while no s
     supervisor.close()
 
     // The workspace moves while the machine is off.
+    // Its files, not what its stopped processes left behind: run records and sockets.
     const processFiles = join(dirs.old, 'run')
-    cpSync(dirs.old, dirs.next, { recursive: true, filter: (from) => from !== processFiles })
+    cpSync(dirs.old, dirs.next, {
+      recursive: true,
+      filter: (from) => from !== processFiles && !lstatSync(from).isSocket(),
+    })
     const nextPort = await freePort()
     const nextConfig = JSON.parse(readFileSync(join(dirs.next, 'config.json'), 'utf8'))
     writeFileSync(join(dirs.next, 'config.json'), JSON.stringify({ ...nextConfig, port: nextPort }))
