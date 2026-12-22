@@ -149,6 +149,8 @@ export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 // daemon to update with a 426 that links the installer.
 export const DAEMON_WIRE_VERSION = 6
 export const MIN_DAEMON_WIRE_VERSION = 3
+/** The first daemon wire whose server stores a transcript item whole (POD-7320); see wire 5 above. */
+export const FULL_ITEMS_DAEMON_WIRE_VERSION = 5
 
 export function versionSupport(
   offered: WireVersionOffer,

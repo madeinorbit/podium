@@ -9,7 +9,8 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asMachineId } from '@podium/model'
+import { addSink, createRingBufferSink } from '@podium/logger'
+import { asMachineId, asSessionId } from '@podium/model'
 import {
   CONNECT_TOKEN_INVALID,
   DAEMON_WIRE_VERSION,
@@ -18,6 +19,7 @@ import {
   WORKSPACE_HELD_ELSEWHERE_CLOSE,
   WORKSPACE_MOVED_CLOSE,
 } from '@podium/protocol'
+import type { DaemonMessage } from '@podium/protocol/daemon'
 import { loadConfig, saveConfig } from '@podium/runtime/config'
 import type { LiveAsk, LiveResolution, LiveTarget } from '@podium/runtime/workspace-target'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -115,12 +117,15 @@ const target = (slot: string, n: number, base = `http://server/live/${slot}`): L
 
 function link(
   answers: LiveResolution[],
-  options: { workspaceId?: string; random?: () => number } = {},
+  options: { workspaceId?: string; random?: () => number; reportDir?: string } = {},
 ) {
   const harness = timerHarness()
   const sockets: FakeSocket[] = []
   const asks: LiveAsk[] = []
-  const store = testReportStore(temp())
+  const store = testReportStore(options.reportDir ?? temp())
+  const runtimeEventOutbox = createRuntimeEventOutbox(store)
+  const sent: DaemonMessage[] = []
+  const onItemsHeld = vi.fn()
   const onConnected = vi.fn()
   const receiveApplicationFrame = vi.fn()
   const state = createDaemonConnection({
@@ -134,9 +139,13 @@ function link(
     machineId: asMachineId('11111111-1111-4111-8111-111111111111'),
     identity: { token: 'token' },
     receiveApplicationFrame,
-    sendApplicationFrame: vi.fn(() => true),
+    sendApplicationFrame: (_socket, message) => {
+      sent.push(message)
+      return true
+    },
     queueDrainOutbox: createQueueDrainOutbox(store),
-    runtimeEventOutbox: createRuntimeEventOutbox(store),
+    runtimeEventOutbox,
+    onItemsHeld,
     onConnected,
     onTerminal: vi.fn(),
     random: options.random ?? (() => 0.25),
@@ -152,7 +161,17 @@ function link(
       return answer
     },
   })
-  return { state, sockets, asks, onConnected, receiveApplicationFrame, ...harness }
+  return {
+    state,
+    sockets,
+    asks,
+    onConnected,
+    receiveApplicationFrame,
+    runtimeEventOutbox,
+    sent,
+    onItemsHeld,
+    ...harness,
+  }
 }
 
 const settle = async () => {
@@ -550,6 +569,163 @@ describe('a move to Podium Cloud switches the workspace the daemon serves', () =
     } finally {
       await state.close()
       vi.unstubAllEnvs()
+    }
+  })
+})
+
+/**
+ * A server from before wire 5 confirms a finished chat item but stores it without the parts it
+ * does not know (a tool's output, a picture's place, thinking), and the confirmation would delete
+ * the only full copy (POD-9187). So the daemon keeps finished items until the server is newer.
+ */
+describe('finished chat items and a server that would shorten them', () => {
+  const session = asSessionId('s1')
+  const envelope = (seq: number) => ({
+    at: '2026-12-22T09:00:00.000Z',
+    provenance: 'live' as const,
+    observerGeneration: 1,
+    turnEpoch: 1,
+    cursor: { segmentId: 'segment', components: { seq } },
+  })
+  const item = (deliveryId: string, seq: number): DaemonMessage => ({
+    type: 'runtimeEvent',
+    deliveryId,
+    sessionId: session,
+    event: {
+      ...envelope(seq),
+      t: 'item',
+      item: { kind: 'complete', item: { id: deliveryId, role: 'assistant', text: deliveryId } },
+    },
+  })
+  const turn = (deliveryId: string, seq: number): DaemonMessage => ({
+    type: 'runtimeEvent',
+    deliveryId,
+    sessionId: session,
+    event: { ...envelope(seq), t: 'turn', ev: { ev: 'completed', turnEpoch: 1, verdict: 'done' } },
+  })
+  const fragment = (itemId: string, thinking?: { startedAt: string }): DaemonMessage => ({
+    type: 'runtimeFineEvent',
+    sessionId: session,
+    event: {
+      ...envelope(9),
+      t: 'item',
+      item: { kind: 'delta', itemId, offset: 0, textDelta: 'x', ...(thinking ? { thinking } : {}) },
+    },
+  })
+  const thought = fragment('thought', { startedAt: '2026-12-22T09:00:00.000Z' })
+  const ids = (messages: readonly DaemonMessage[]) =>
+    messages.map((message) => (message as { deliveryId?: string }).deliveryId)
+  const connect = async (l: ReturnType<typeof link>, index: number, v: number) => {
+    await settle()
+    l.sockets[index]?.emit('open')
+    await settle()
+    l.sockets[index]?.message({ ...ok, v })
+    expect(l.state.state).toBe('connected')
+  }
+  const tooOld: LiveResolution = { ok: false, refusal: 'server-too-old', status: 404 }
+  const found = (n: number): LiveResolution => ({
+    ok: true,
+    target: target('local', n, 'http://server'),
+  })
+
+  it('keeps them below wire 5, sends the rest, and sends them in order to the updated server', async () => {
+    const sink = createRingBufferSink()
+    const removeSink = addSink(sink)
+    const l = link([tooOld, tooOld, found(1)])
+    const held = () => sink.snapshot().filter((record) => /finished chat items/.test(record.msg))
+    try {
+      void l.state.start()
+      await connect(l, 0, 4)
+      expect(l.onItemsHeld).not.toHaveBeenCalled()
+      l.state.send(item('a', 1))
+      l.state.send(turn('t', 2))
+      l.state.send(item('b', 3))
+      expect(ids(l.sent)).toEqual(['t'])
+      expect(l.onItemsHeld.mock.calls).toEqual([[true]])
+      expect(held()).toHaveLength(1)
+      l.state.acknowledgeRuntimeEvent('t')
+
+      // The old server drops the link and comes back unchanged: still held, not said again.
+      l.sockets[0]?.emit('close', 1006)
+      l.runRedial()
+      await connect(l, 1, 4)
+      expect(ids(l.sent)).toEqual(['t'])
+      expect(held()).toHaveLength(1)
+
+      l.sockets[1]?.emit('close', 1006)
+      l.runRedial()
+      await connect(l, 2, DAEMON_WIRE_VERSION)
+      expect(ids(l.sent)).toEqual(['t', 'a', 'b'])
+      expect(l.sent[1]).toEqual(item('a', 1))
+      expect(l.onItemsHeld.mock.calls).toEqual([[true], [false]])
+      expect(held()).toHaveLength(2)
+      expect(held()[1]).toMatchObject({ count: 2 })
+      l.state.acknowledgeRuntimeEvent('a')
+      l.state.acknowledgeRuntimeEvent('b')
+      expect(l.runtimeEventOutbox.pendingCount).toBe(0)
+    } finally {
+      removeSink()
+      await l.state.close()
+    }
+  })
+
+  it('does not read the held backlog again on a timer', async () => {
+    const l = link([tooOld])
+    try {
+      void l.state.start()
+      await connect(l, 0, 4)
+      l.state.send(item('a', 1))
+      expect(l.redial()).toBeUndefined()
+      l.state.send(turn('t', 2))
+      expect(l.redial()).toBeDefined()
+      l.state.acknowledgeRuntimeEvent('t')
+      expect(l.redial()).toBeUndefined()
+    } finally {
+      await l.state.close()
+    }
+  })
+
+  it('keeps them across a daemon restart', async () => {
+    const reportDir = temp()
+    const before = link([tooOld], { reportDir })
+    void before.state.start()
+    await connect(before, 0, 4)
+    before.state.send(item('a', 1))
+    before.state.send(item('b', 2))
+    await before.state.close()
+    releaseTestReportStores()
+
+    const after = link([tooOld, found(1)], { reportDir })
+    try {
+      void after.state.start()
+      await connect(after, 0, 4)
+      expect(after.sent).toEqual([])
+      expect(after.onItemsHeld.mock.calls).toEqual([[true]])
+      after.state.send(item('c', 3))
+      after.sockets[0]?.emit('close', 1006)
+      after.runRedial()
+      await connect(after, 1, 5)
+      expect(ids(after.sent)).toEqual(['a', 'b', 'c'])
+    } finally {
+      await after.state.close()
+    }
+  })
+
+  it('never sends such a server live thinking, which it would show as the reply', async () => {
+    const l = link([tooOld, found(1)])
+    try {
+      void l.state.start()
+      await connect(l, 0, 4)
+      l.state.send(fragment('text'))
+      l.state.send(thought)
+      expect(l.sent).toEqual([fragment('text')])
+      l.sockets[0]?.emit('close', 1006)
+      l.runRedial()
+      await connect(l, 1, 5)
+      l.state.send(thought)
+      expect(l.sent).toHaveLength(2)
+    } finally {
+      await l.state.close()
     }
   })
 })

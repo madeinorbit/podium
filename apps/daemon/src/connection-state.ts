@@ -89,6 +89,7 @@ import WebSocket, { type RawData } from 'ws'
 import { deliveryCaps, settingsCaps } from './build-report'
 import type { DaemonOptions, ReconnectTimers } from './daemon-options'
 import { savePairingToken, savePinnedUpdatePubkey } from './identity'
+import { createItemHold } from './item-hold'
 import { plainRemoteServerWarning } from './link-warning'
 import type { QueueDrainOutbox } from './queue-drain-outbox'
 import type { DurableRuntimeEvent, RuntimeEventOutbox } from './runtime-event-outbox'
@@ -252,6 +253,8 @@ export interface DaemonConnectionDeps {
    * snapshot of its open items behind the events that came before them.
    */
   readonly onRuntimeEventsReplayed?: () => void
+  /** Finished chat items started or stopped waiting for a newer server (`item-hold.ts`). */
+  readonly onItemsHeld?: (holding: boolean) => void
   readonly openSocket?: (url: string) => SocketLike
   /**
    * Fetch for the Podium Connect locator read and the candidates' locate
@@ -484,6 +487,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let endpointCommittedPublicUrl: string | undefined
   const quiescedFrames: DaemonMessage[] = []
   let acceptedCaps = new Set<string>()
+  const itemHold = createItemHold((holding) => deps.onItemsHeld?.(holding))
   const invalidSockets = new WeakSet<SocketLike>()
   let resolveStart!: () => void
   let rejectStart!: (error: Error) => void
@@ -674,7 +678,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       state !== 'connected' ||
       runtimeEventRetryTimer !== undefined ||
       // The count, not pending(): since POD-7687 pending() reads the backlog from the database.
-      deps.runtimeEventOutbox.pendingCount === 0
+      deps.runtimeEventOutbox.pendingCount <= itemHold.count
     )
       return
     runtimeEventRetryTimer = timers.setTimeout(() => {
@@ -683,17 +687,20 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     }, runtimeEventRetryMs)
   }
 
-  const sendRuntimeEvent = (event: DurableRuntimeEvent): void => {
+  /** False when the event did not go out: this link cannot carry it. */
+  const sendRuntimeEvent = (event: DurableRuntimeEvent): boolean => {
     if (
       event.event.t === 'metadata' &&
       event.event.change.kind === 'context-observation' &&
       !acceptedCaps.has(CAP_CONTEXT_OBSERVATION_V1)
     ) {
       deps.runtimeEventOutbox.acknowledge(event.deliveryId)
-      return
+      return false
     }
+    if (itemHold.keeps(event)) return false
     sendConnected(event)
     runtimeEventSentAtTick.set(event.deliveryId, runtimeEventRetryTick)
+    return true
   }
 
   /** A new link: nothing sent on the old one is in flight, so replay it all. */
@@ -713,8 +720,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     for (const event of deps.runtimeEventOutbox.pending()) {
       const sentAt = runtimeEventSentAtTick.get(event.deliveryId)
       if (sentAt !== undefined && sentAt >= runtimeEventRetryTick - 1) continue
-      sendRuntimeEvent(event)
-      resent = true
+      if (sendRuntimeEvent(event)) resent = true
     }
     if (resent) {
       runtimeEventRetryMs = Math.min(runtimeEventRetryMs * 2, RUNTIME_EVENT_RETRY_MAX_MS)
@@ -1072,6 +1078,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     caps: readonly string[] = [],
     legacyBindingOwners?: Readonly<Record<string, string>>,
     bindingConfirmations?: BindingConfirmations,
+    serverWire: number = DAEMON_WIRE_VERSION,
   ): void => {
     const rotation =
       !issuedToken &&
@@ -1123,6 +1130,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     linkEstablished = true
     linkUpAt = clock()
     acceptedCaps = new Set(caps)
+    itemHold.linked(serverWire)
     const recoveredAfterMs =
       reconnectBackoffMs === RECONNECT_MIN_MS ? undefined : reconnectBackoffMs
     // READ BEFORE THEY ARE CLEARED. Both of these describe the outage that just
@@ -1306,6 +1314,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         step.caps.accepted,
         step.legacyBindingOwners,
         step.bindingConfirmations,
+        step.agreedVersion,
       )
       return
     }
@@ -1923,6 +1932,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       ) {
         return
       }
+      if (state === 'connected' && itemHold.drops(msg)) return
       const isQueueDrainReport = msg.type === 'runtimeQueueDrainAbandoned'
       // Preserve explicitly retained frames from older outboxes even when their
       // kind is now live-only. New live observations have no delivery id.
@@ -2007,7 +2017,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     acknowledgeRuntimeEvent(deliveryId) {
       deps.runtimeEventOutbox.acknowledge(deliveryId)
       runtimeEventSentAtTick.delete(deliveryId)
-      if (deps.runtimeEventOutbox.pendingCount === 0) {
+      if (deps.runtimeEventOutbox.pendingCount <= itemHold.count) {
         stopRuntimeEventRetry()
         runtimeEventRetryMs = RUNTIME_EVENT_RETRY_MIN_MS
       }

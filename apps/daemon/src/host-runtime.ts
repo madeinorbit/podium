@@ -349,6 +349,8 @@ export interface DaemonHostRuntime {
   /** The text still being written, sent again once a new link replayed the outbox
    *  (`onRuntimeEventsReplayed`, POD-9051). */
   resendInProgress(): void
+  /** Finished chat items wait for a newer server (`onItemsHeld`): the machine's state says so. */
+  itemsHeld(holding: boolean): void
   /**
    * Pick every held session up again (POD-7684): once, at daemon start, with or without a link.
    * Resolves when every recovery has settled.
@@ -2985,6 +2987,7 @@ export async function createDaemonHostRuntime(args: {
     agentRelayPort: agentRelay.port,
     portableState: portableStateFence,
     connected,
+    itemsHeld: readiness.itemsHeld,
     linkLost,
     resendInProgress: () => ctx.agentRuntime?.resendInProgress?.(),
     recoverHeldSessions: async () => {

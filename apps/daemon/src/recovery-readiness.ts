@@ -1,5 +1,8 @@
 import type { DaemonReadiness } from '@podium/model'
 
+/** Finished chat items wait on the machine for a newer server (POD-9187); see `item-hold.ts`. */
+const ITEMS_HELD_REASON = 'new chat messages appear once the server is updated'
+
 /**
  * Observational only: a quarantined binding never gates confirmed bindings.
  *
@@ -13,6 +16,7 @@ export function createRecoveryReadiness(changed: () => void) {
   let recovered = false
   let retrying = false
   let count = 0
+  let held = false
   let current: DaemonReadiness = {
     state: 'attached',
     reason: 'inventory pending',
@@ -25,7 +29,9 @@ export function createRecoveryReadiness(changed: () => void) {
         ? 'inventory pending'
         : !recovered
           ? 'recovering bindings'
-          : ''
+          : held
+            ? ITEMS_HELD_REASON
+            : ''
     const next: DaemonReadiness = {
       state: reason ? 'recovering' : 'ready',
       reason,
@@ -65,6 +71,10 @@ export function createRecoveryReadiness(changed: () => void) {
     failed(epoch: number) {
       if (epoch !== generation) return
       retrying = true
+      publish()
+    },
+    itemsHeld(holding: boolean) {
+      held = holding
       publish()
     },
     quarantined(quarantined: number) {
