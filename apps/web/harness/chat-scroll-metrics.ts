@@ -380,7 +380,11 @@ export function runMetrics(recorded: Timeline): RunMetrics {
     const current = frameByIndex.get(frame.i)
     if (previous?.key && current && current.clientHeight > 0 && current.prevTop === null)
       vanished += 1
-    if (frame.keyChanged && (!frame.input || Math.abs(frame.browser) < DEADBAND_PX)) lost += 1
+    // A reader row that stayed within a pixel is not lost: the probe line sat
+    // on its edge and a subpixel move put it on the next row (POD-9198).
+    const stayed = frame.dy !== null && Math.abs(frame.dy) < 1
+    if (frame.keyChanged && !stayed && (!frame.input || Math.abs(frame.browser) < DEADBAND_PX))
+      lost += 1
     if (Math.abs(frame.browser) >= DEADBAND_PX && !frame.input) withoutInput += 1
     if (frame.unexplained === null || frame.unexplained === 0) continue
     const sign = Math.sign(frame.unexplained)

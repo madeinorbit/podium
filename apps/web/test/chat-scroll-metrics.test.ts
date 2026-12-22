@@ -161,3 +161,15 @@ describe('controller writes with a slowed CPU (POD-9198)', () => {
     expect(run(1000)).toBeGreaterThan(400)
   })
 })
+
+describe('reader row on the probe line (POD-9198)', () => {
+  it('does not count a key change when the reader row moved less than a pixel', () => {
+    const metrics = runMetrics(
+      timeline([
+        frame(0, { prevTop: null, key: 'a', top: 243.8 }),
+        frame(1, { key: 'b', top: 186.3, prevTop: 244.3 }),
+      ]),
+    )
+    expect(metrics.readerRowLost).toBe(0)
+  })
+})
