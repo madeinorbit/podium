@@ -821,7 +821,11 @@ export function useDomTranscriptScroll(
             else if (Math.abs(target - scroller.scrollTop) >= SUBPIXEL_HOLD)
               writeOffset(
                 target,
-                atTopEdge && readerInput()
+                // At the edge with the anchor taken there, the reader cannot
+                // scroll further: the hold is the top-edge one whether or not
+                // the page has seen the input yet (POD-9198: a slowed page
+                // records wheel input late and labelled these 'hold anchor').
+                atTopEdge
                   ? 'reconcile: hold at top edge'
                   : settled
                     ? 'reconcile: hold at rest'
