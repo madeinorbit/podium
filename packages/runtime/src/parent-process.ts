@@ -30,6 +30,7 @@ import {
   openSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -57,6 +58,7 @@ import {
   MACHINE_UPDATE_GRANT_ENV,
   readAppliedUpdateMigrations,
   readMachineUpdateJournal,
+  readRecordedUpdateMigrations,
 } from './machine-update'
 import { type MovedNoticeServer, serveMovedNotice } from './moved-notice'
 import {
@@ -111,7 +113,7 @@ import {
   type UpdateFailure,
   UpdateGateError,
 } from './update-failure'
-import { oldBundlePresent, pruneOldBundle, restoreOldBundle } from './update-install'
+import { oldBundlePath, oldBundlePresent, pruneOldBundle, restoreOldBundle } from './update-install'
 
 const log = createLogger('runtime:parent')
 
@@ -137,6 +139,14 @@ export const PARENT_HANDOVER_STALL_MS_ENV = 'PODIUM_HANDOVER_STALL_MS'
 const HANDOVER_HEALTH_TIMEOUT_MS = 90_000
 /** Upper bound on a handover however steadily its boot progresses. */
 const HANDOVER_MAX_MS = 10 * 60_000
+/**
+ * How long past its deadline a successor waits to be killed before it concludes that its
+ * predecessor is gone. The predecessor notices the deadline within one health probe (2 s) and
+ * then needs up to 5 s to stop its successor.
+ */
+const PREDECESSOR_GONE_AFTER_MS = 30_000
+/** How long a daemon may take to come back after a rollback before the machine says it did not. */
+const ROLLED_BACK_DAEMON_MS = 90_000
 export const PARENT_POST_UPDATE_ENV = 'PODIUM_PARENT_POST_UPDATE'
 /**
  * Set on a daemon child only when this parent also supervises its sibling
@@ -173,6 +183,11 @@ export type HealthProbeFn = (port: number) => Promise<HandoverHealthProbe>
  */
 export type DaemonHealthProbeFn = (own?: { pid: number }) => Promise<DaemonHandoverHealthProbe>
 export type ServerReadyProbeFn = (port: number) => Promise<boolean>
+/**
+ * Whether the new version has shown that it can reach its server. Closed, it says what the
+ * link met: a refusal is a verdict, anything else is "not yet".
+ */
+export type DaemonStartGate = { open: true } | { open: false; refused?: string; waiting?: string }
 
 export interface ParentProcessDeps {
   installDir?: string
@@ -225,6 +240,11 @@ export interface ParentProcessDeps {
   probeServerReady?: ServerReadyProbeFn
   /** Daemon-only readiness proof from the remote connection + boot reconciliation record. */
   probeDaemonHealth?: DaemonHealthProbeFn
+  /**
+   * MAY A SUCCESSOR ON A MACHINE WITHOUT A SERVER START ITS DAEMON YET (POD-9188)? Asked in a
+   * handover only, until it opens; an ordinary boot never waits. See `holdDaemon`.
+   */
+  daemonStartGate?: () => DaemonStartGate
   /**
    * Consume a daemon's exact pending grant only after the complete parent health
    * gate has passed. Wired by the composition root; absent for daemon-only tests.
@@ -404,6 +424,16 @@ function withSpawnFaultRecording(
     const fault = spawnShapeFault(options, platform)
     if (fault) record(proc, fault)
     return proc
+  }
+}
+
+/** The bundle directory itself, whatever it is called at the moment: a swap only renames it. */
+function bundleIdentity(dir: string): string | undefined {
+  try {
+    const { dev, ino } = statSync(dir)
+    return `${dev}:${ino}`
+  } catch {
+    return undefined
   }
 }
 
@@ -601,6 +631,15 @@ export class ParentProcess {
   private readonly incomingStretch: { capMs: number; stallMs: number } | undefined
   private bootDeadlineTimer: ReturnType<typeof setTimeout> | undefined
   private coldBootCapMs: number | undefined
+  /** This successor's daemon has not been started yet; see {@link holdDaemon}. */
+  private daemonHeld = false
+  /** When a successor that still holds its daemon ran out of time. */
+  private heldPastDeadlineAtMs: number | undefined
+  /** The bundle each live child was started from; see {@link rollback}. */
+  private readonly childBundles = new WeakMap<ChildProcess, string>()
+  private rolledBack:
+    | { version: string; because: string; deadlineMs: number; reported?: string }
+    | undefined
 
   /** Cancels queued boot confirmation when this parent stops owning startup. */
   get bootHealthSignal(): AbortSignal {
@@ -733,14 +772,14 @@ export class ParentProcess {
       report.progress,
       report.ready ? { stage: `${child} ready`, atMs: report.ready.atMs } : undefined,
     ]
-    for (const step of steps) {
-      if (!step) continue
-      const key = `${child}:${step.stage}`
-      if (this.bootStagesSeen.has(key)) continue
-      this.bootStagesSeen.add(key)
-      if (!this.bootProgress || step.atMs >= this.bootProgress.atMs) this.bootProgress = step
-      this.extendStartupTimeout()
-    }
+    for (const step of steps) if (step) this.noteBootStep(child, step)
+  }
+  private noteBootStep(child: SupervisedChild, step: { stage: string; atMs: number }): void {
+    const key = `${child}:${step.stage}`
+    if (this.bootStagesSeen.has(key)) return
+    this.bootStagesSeen.add(key)
+    if (!this.bootProgress || step.atMs >= this.bootProgress.atMs) this.bootProgress = step
+    this.extendStartupTimeout()
   }
 
   /** systemd's Type=notify start timeout must follow real boot progress too. */
@@ -1358,7 +1397,8 @@ export class ParentProcess {
     this.installSignalHandlers()
     for (const child of this.childOrder) {
       if (this.stopping || this.terminating) return
-      await this.spawnChild(child)
+      if (child === 'daemon' && this.isSuccessor()) await this.holdDaemon()
+      else await this.spawnChild(child)
     }
     const expected =
       this.snap.expectedVersion ??
@@ -1398,6 +1438,77 @@ export class ParentProcess {
     }
     await this.completeBoot(expected)
     if (!this.stopping && !this.terminating) this.startSupervisionLoop()
+  }
+
+  /**
+   * THE NEW DAEMON STARTS ONLY ONCE THE NEW VERSION CAN WORK (POD-9188).
+   *
+   * Starting it is the step of a handover that cannot be taken back: `--takeover` ends the old
+   * daemon, and its first act is to migrate the daemon database, which the old daemon can then
+   * no longer open. It used to be started at once, two seconds into a handover that then failed
+   * because the server refused the new version, and the machine was rolled back to a daemon that
+   * could not start. So a successor first proves what a handover usually fails on:
+   *
+   * - On a machine without a server: that the server accepted this version's own link.
+   * - On the server host: that its own server is ready. The link is not asked there. It leads to
+   *   that same server, so a daemon waiting for it could only add a way to wait forever. Nor is
+   *   there anything left to protect once this update has migrated the server's database: the
+   *   rollback is refused from then on, and the daemon has to come up on the new version.
+   *
+   * Until then the old daemon runs on and nothing touches its database: a server that is away
+   * for the whole gate ends in a rollback that finds the machine as it was.
+   */
+  private async holdDaemon(): Promise<void> {
+    this.daemonHeld = true
+    this.snap = {
+      ...this.snap,
+      children: { ...this.snap.children, daemon: { status: 'starting' } },
+    }
+    this.publish()
+    await this.startHeldDaemon()
+    if (this.daemonHeld) log.info('the daemon waits until this version has reached its server')
+  }
+
+  private daemonStartGate(): DaemonStartGate {
+    if (!this.childOrder.includes('server')) return this.deps.daemonStartGate?.() ?? { open: true }
+    const server = this.snap.lifecycle?.server
+    const ready = server?.ready && server.channel === 'open' && !server.stopping
+    return ready || this.serverMigrated()
+      ? { open: true }
+      : { open: false, waiting: 'its own server is not ready yet' }
+  }
+
+  /** From the receipt file alone: this is asked while the server may be migrating. */
+  private serverMigrated(): boolean {
+    if (!this.updateGrantId) return false
+    try {
+      const runtimeDir = join(this.deps.stateDir ?? stateDir(), 'runtime')
+      return readRecordedUpdateMigrations(runtimeDir, this.updateGrantId).length > 0
+    } catch {
+      return false // The rollback decision reads the same file, and reports why it cannot.
+    }
+  }
+
+  private async startHeldDaemon(): Promise<void> {
+    if (!this.daemonHeld || this.stopping || this.terminating) return
+    if (!this.childOrder.includes('daemon') || this.childProcs.has('daemon')) {
+      this.daemonHeld = false // A topology change settled it.
+      return
+    }
+    const now = this.deps.now()
+    if (!this.canCompleteBoot()) {
+      // Out of time: the predecessor is about to kill this process and to decide about the
+      // rollback, so a daemon started now could migrate the database under it. A successor that
+      // is still here long after that has no predecessor any more, and is all this machine has.
+      this.heldPastDeadlineAtMs ??= now
+      if (now - this.heldPastDeadlineAtMs < PREDECESSOR_GONE_AFTER_MS) return
+      log.warn('the predecessor is gone; starting the daemon without proof of the server link')
+    } else {
+      if (!this.daemonStartGate().open) return
+      this.noteBootStep('daemon', { stage: 'server reached', atMs: now })
+    }
+    this.daemonHeld = false
+    await this.spawnChild('daemon')
   }
 
   private canCompleteBoot(): boolean {
@@ -1538,6 +1649,7 @@ export class ParentProcess {
       // waits for THIS parent's child to prove itself on its private line, and
       // still ends in the degraded path if the deadline passes.
       await this.respawnDueChildren()
+      await this.startHeldDaemon()
       await this.deps.sleep(200)
     }
     return settle(false, 'timed-out')
@@ -1592,7 +1704,8 @@ export class ParentProcess {
           expectedVersion,
         })
       }
-      return { healthy: false, detail: { refusedBy: own.refusal } }
+      const refusedBy = own.refusal.child === 'daemon' ? this.heldDaemonRefusal() : undefined
+      return { healthy: false, detail: { refusedBy: refusedBy ?? own.refusal } }
     }
     if (!this.childOrder.includes('server')) {
       if (!wantsDaemon) return { healthy: true, detail: {} }
@@ -1643,6 +1756,19 @@ export class ParentProcess {
           ? { child: 'daemon', because: 'refused', reason: daemon.blockedReason }
           : silentDaemon(daemon),
       },
+    }
+  }
+
+  /** Why the daemon was not even started, for the verdict the predecessor reads. */
+  private heldDaemonRefusal(): GateRefusal | undefined {
+    if (!this.daemonHeld) return undefined
+    const gate = this.daemonStartGate()
+    if (gate.open) return undefined
+    if (gate.refused) return { child: 'daemon', because: 'refused', reason: gate.refused }
+    return {
+      child: 'daemon',
+      because: 'silent',
+      reason: gate.waiting ?? 'no connection to the server yet',
     }
   }
 
@@ -1718,6 +1844,8 @@ export class ParentProcess {
       detached: detachSupervisedChild(this.deps.platform),
     })
     this.childProcs.set(child, proc)
+    const bundle = bundleIdentity(this.installDir)
+    if (bundle) this.childBundles.set(proc, bundle)
     if (proc.pid) {
       this.snap = applyChildRunning(this.snap, child, proc.pid)
       this.publish()
@@ -1760,12 +1888,14 @@ export class ParentProcess {
         signal,
         nowMs: this.deps.now(),
         reason: channel.report().stopping?.reason,
+        wasReady: channel.report().ready !== undefined,
       })
       this.publish()
       log.warn('supervised child exited', {
         child,
         code,
         signal,
+        reason: channel.report().stopping?.reason,
         state: this.snap.children[child].status,
       })
       void this.considerRollback()
@@ -1777,6 +1907,8 @@ export class ParentProcess {
     await this.pollComponents()
     if (this.stopping || this.terminating) return
     await this.observeBootHealth()
+    await this.startHeldDaemon()
+    this.watchRolledBackDaemon()
     // One outstanding daemon probe at a time: the boot observation and this
     // idle refusal check share the probe, so a held probe is never re-entered.
     if (
@@ -1953,13 +2085,28 @@ export class ParentProcess {
     }
   }
 
-  /** Restore `.old`, restart children on it, clear post-update arming, report. */
+  /**
+   * Restore `.old`, restart children on it, clear post-update arming, report.
+   *
+   * A CHILD THAT ALREADY RUNS FROM `.old` IS LEFT RUNNING (POD-9188). A successor that never
+   * started its daemon left the old one alone, and it is the thing the rollback wants back.
+   */
   async rollback(because = 'a post-update crash loop'): Promise<void> {
     this.bootAbort.abort()
     this.snap = { ...this.snap, phase: 'rolling_back' }
     this.publish()
     log.warn('rolling back to .old bundle', { because })
-    await this.stopChildren()
+    const restoring = bundleIdentity(oldBundlePath(this.installDir))
+    const kept = this.childOrder.filter((child) => {
+      const proc = this.childProcs.get(child)
+      return (
+        restoring !== undefined &&
+        proc !== undefined &&
+        proc.exitCode === null &&
+        this.childBundles.get(proc) === restoring
+      )
+    })
+    await this.stopChildren(kept)
     // A server can finish its migration while graceful shutdown is in flight.
     // Re-read the execution witness after stopping writers, immediately before
     // restoring code; the earlier crash-loop/handover check was only admission.
@@ -1970,6 +2117,8 @@ export class ParentProcess {
     })
     if (decision.action === 'unavailable') {
       this.reportRollbackUnavailable(decision.why, because)
+      // The bundle stays the new one, so a child of the old one has to make room after all.
+      await this.stopChildren()
       for (const child of this.childOrder) await this.spawnChild(child)
       return
     }
@@ -1986,31 +2135,97 @@ export class ParentProcess {
       },
       restored,
     )
+    const before = this.snap
     this.snap = clearPostUpdate(emptyParentSnapshot('booting'))
+    for (const child of kept) {
+      this.snap = {
+        ...this.snap,
+        children: { ...this.snap.children, [child]: before.children[child] },
+        lifecycle: { ...this.snap.lifecycle, [child]: before.lifecycle?.[child] },
+      }
+    }
     this.publish()
+    this.writeRolledBackOutcome(restored, because)
+    for (const child of this.childOrder) {
+      // One that was kept may have ended meanwhile.
+      if (!this.childProcs.has(child)) await this.spawnChild(child)
+    }
+    this.snap = { ...this.snap, phase: 'running' }
+    this.publish()
+    if (this.requiresDaemon())
+      this.rolledBack = {
+        version: restored,
+        because,
+        deadlineMs: this.deps.now() + ROLLED_BACK_DAEMON_MS,
+      }
+  }
+
+  private writeRolledBackOutcome(version: string, because: string, daemonFault?: string): void {
     try {
       writeParentOutcome(
         {
           at: new Date(this.deps.now()).toISOString(),
           outcome: 'rolled-back',
-          why: `the update was rolled back because ${because}; the machine is running ${restored} again`,
-          version: restored,
+          why:
+            `the update was rolled back because ${because}; the machine is running ${version} again` +
+            (daemonFault ? `, but its daemon cannot start: ${daemonFault}` : ''),
+          version,
         },
         this.deps.stateDir,
       )
       log.info('parent wrote its outcome note for the next server to read', {
         outcome: 'rolled-back',
-        version: restored,
+        version,
         path: parentOutcomePath(this.deps.stateDir),
       })
     } catch (error) {
       log.error('could not write the parent outcome report', { err: error })
     }
-    for (const child of this.childOrder) {
-      await this.spawnChild(child)
+  }
+
+  /**
+   * "ROLLED BACK" IS NOT "WORKS AGAIN" (POD-9188). The machine whose old daemon could not open
+   * the migrated database reported a clean rollback and stayed offline. So the report is
+   * followed up: once when the restored daemon turns out not to start, and once more if it does.
+   */
+  private watchRolledBackDaemon(): void {
+    const watch = this.rolledBack
+    if (!watch || this.snap.phase === 'handover_outgoing') return
+    const state = this.snap.children.daemon
+    const report = this.snap.lifecycle?.daemon
+    const up = state.status === 'running' && report?.ready !== undefined && !report.stopping
+    const say = (fault?: string): void => {
+      this.updateReporter?.(
+        {
+          reasonCode: 'rolled-back',
+          detail:
+            `Update rolled back to ${watch.version} because ${watch.because}.` +
+            (fault ? ` Its daemon cannot start: ${fault}.` : ''),
+        },
+        watch.version,
+      )
+      this.writeRolledBackOutcome(watch.version, watch.because, fault)
     }
-    this.snap = { ...this.snap, phase: 'running' }
-    this.publish()
+    if (up || !this.requiresDaemon()) {
+      if (watch.reported) say()
+      this.rolledBack = undefined
+      return
+    }
+    // A refusal is final; anything else gets the time a start may take.
+    const fault =
+      state.status === 'refused'
+        ? state.reason
+        : this.deps.now() >= watch.deadlineMs
+          ? ((state.status === 'restarting' ? state.reason : undefined) ??
+            'it did not report ready')
+          : undefined
+    if (!fault || watch.reported) return
+    watch.reported = fault
+    log.error('the machine was rolled back, but its daemon cannot start', {
+      version: watch.version,
+      reason: fault,
+    })
+    say(fault)
   }
 
   /**
@@ -2028,6 +2243,7 @@ export class ParentProcess {
    */
   async handover(expectedVersion: string): Promise<void> {
     if (this.stopping || this.terminating) return
+    this.rolledBack = undefined
     this.bootAbort.abort()
     const startedAt = this.deps.now()
     const stallMs = this.deps.handoverTimeoutMs ?? HANDOVER_HEALTH_TIMEOUT_MS
@@ -2420,6 +2636,14 @@ export class ParentProcess {
     } else {
       this.abandonHandover(priorPhase)
     }
+    // This machine stays on the installed bundle. A child the successor never got to replace
+    // still runs the previous one, and would never prove healthy on this version.
+    const installed = bundleIdentity(this.installDir)
+    const current = this.childOrder.filter((child) => {
+      const proc = this.childProcs.get(child)
+      return proc !== undefined && this.childBundles.get(proc) === installed
+    })
+    await this.stopChildren(current)
     // Whatever the successor reclaimed is not running under anybody now.
     for (const child of this.childOrder) {
       if (this.childProcs.has(child)) continue
@@ -2482,10 +2706,13 @@ export class ParentProcess {
     }
   }
 
-  private async stopChildren(): Promise<void> {
+  private async stopChildren(except: readonly SupervisedChild[] = []): Promise<void> {
     const wasStopping = this.stopping
     this.stopping = true
+    const leaving = (): SupervisedChild[] =>
+      [...this.childProcs.keys()].filter((child) => !except.includes(child))
     for (const child of [...this.childOrder].reverse()) {
+      if (except.includes(child)) continue
       const proc = this.childProcs.get(child)
       if (!proc || proc.exitCode !== null) continue
       try {
@@ -2496,11 +2723,12 @@ export class ParentProcess {
       }
     }
     const deadline = this.deps.now() + 5_000
-    while (this.deps.now() < deadline && this.childProcs.size > 0) {
+    while (this.deps.now() < deadline && leaving().length > 0) {
       await this.deps.sleep(50)
     }
-    for (const proc of this.childProcs.values()) {
-      if (proc.exitCode === null) {
+    for (const child of leaving()) {
+      const proc = this.childProcs.get(child)
+      if (proc?.exitCode === null) {
         try {
           proc.kill('SIGKILL')
         } catch {
@@ -2508,7 +2736,7 @@ export class ParentProcess {
         }
       }
     }
-    this.childProcs.clear()
+    for (const child of leaving()) this.childProcs.delete(child)
     this.stopping = wasStopping
   }
 

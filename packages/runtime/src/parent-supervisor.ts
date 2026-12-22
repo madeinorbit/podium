@@ -35,8 +35,16 @@ export const POST_UPDATE_CRASH_WINDOW_MS = 60_000
 export type ChildRuntimeState =
   | { status: 'stopped' }
   | { status: 'starting' }
-  | { status: 'running'; pid: number }
-  | { status: 'restarting'; attempts: number; nextAtMs: number }
+  /** `failedStarts`: how often in a row the child ended before it reported ready. */
+  | { status: 'running'; pid: number; failedStarts?: number }
+  | {
+      status: 'restarting'
+      attempts: number
+      nextAtMs: number
+      failedStarts?: number
+      /** What the child said when it ended, when it said something. */
+      reason?: string
+    }
   | { status: 'refused'; reason: string; exitCode: number }
   | { status: 'stopping' }
 
@@ -120,7 +128,14 @@ export function crashBackoffMs(attempts: number): number {
 export function applyChildExit(
   snap: ParentSnapshot,
   child: SupervisedChild,
-  input: { exitCode: number | null; signal?: string | null; nowMs: number; reason?: string },
+  input: {
+    exitCode: number | null
+    signal?: string | null
+    nowMs: number
+    reason?: string
+    /** Whether the child had reported ready; absent when the caller does not know. */
+    wasReady?: boolean
+  },
 ): ParentSnapshot {
   const kind = classifyChildExit(input)
   const children = { ...snap.children }
@@ -141,13 +156,22 @@ export function applyChildExit(
   }
 
   delete refusals[child]
-  // Fresh crash from running → attempts=0 delay; failures while already restarting climb the ladder.
+  // Fresh crash from running → attempts=0 delay; failures while already restarting climb the
+  // ladder, and so does a child that ends before it was ever ready (POD-9188): it has a pid
+  // for a moment each time, and counting that as "running" would retry it every second.
+  const previous = snap.children[child]
+  const failedStarts =
+    input.wasReady === false
+      ? ('failedStarts' in previous ? (previous.failedStarts ?? 0) : 0) + 1
+      : 0
   const restartAttempts =
-    snap.children[child].status === 'restarting' ? snap.children[child].attempts + 1 : 0
+    previous.status === 'restarting' ? previous.attempts + 1 : Math.max(0, failedStarts - 1)
   children[child] = {
     status: 'restarting',
     attempts: restartAttempts,
     nextAtMs: input.nowMs + crashBackoffMs(restartAttempts),
+    ...(failedStarts > 0 ? { failedStarts } : {}),
+    ...(input.reason ? { reason: input.reason } : {}),
   }
 
   if (snap.postUpdateSinceMs !== undefined) {
@@ -169,7 +193,12 @@ export function applyChildRunning(
   child: SupervisedChild,
   pid: number,
 ): ParentSnapshot {
-  const children = { ...snap.children, [child]: { status: 'running' as const, pid } }
+  const previous = snap.children[child]
+  const failedStarts = previous.status === 'restarting' ? previous.failedStarts : undefined
+  const children = {
+    ...snap.children,
+    [child]: { status: 'running' as const, pid, ...(failedStarts ? { failedStarts } : {}) },
+  }
   const refusals = { ...snap.refusals }
   delete refusals[child]
   if (Object.keys(refusals).length > 0) {
@@ -585,7 +614,12 @@ export function machineServiceReport(input: {
       return { policy: policy ? 'enabled' : 'disabled', state: 'available', observedAt }
     }
     if (child.status === 'starting' || child.status === 'restarting') {
-      return { policy: policy ? 'enabled' : 'disabled', state: 'starting', observedAt }
+      return {
+        policy: policy ? 'enabled' : 'disabled',
+        state: 'starting',
+        ...(child.status === 'restarting' && child.reason ? { reason: child.reason } : {}),
+        observedAt,
+      }
     }
     if (child.status === 'refused') {
       return {

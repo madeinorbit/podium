@@ -8,6 +8,7 @@ export type {
   DaemonOptions,
   ReconnectTimers,
 } from './daemon-options'
+export { isNewerDaemonDatabase } from './db'
 export {
   noDurableBackendWarning,
   resolveDurableBackend,

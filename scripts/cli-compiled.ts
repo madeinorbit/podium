@@ -41,5 +41,13 @@ if (
   !(await syncChild()) &&
   !(await machineChild())
 ) {
-  await main()
+  try {
+    await main()
+  } catch (error) {
+    // As in `scripts/cli.ts`: a start that rejected ends the process, or the crash net installed
+    // by then keeps an empty server, daemon or supervisor alive that looks like it is running
+    // (POD-9188). Whatever throws after a start does not come through here.
+    console.error(error)
+    process.exit(1)
+  }
 }

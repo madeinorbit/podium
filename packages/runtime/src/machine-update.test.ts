@@ -11,6 +11,7 @@ import {
   readAppliedUpdateMigrations,
   readMachineUpdateJournal,
 } from './machine-update'
+import { openDatabase } from './sqlite'
 
 const roots: string[] = []
 afterEach(() => {
@@ -121,6 +122,36 @@ describe('machine update migration journal', () => {
     expect(() => readMachineUpdateJournal(runtimeDir)).toThrow()
     writeFileSync(path, JSON.stringify({ grantId: 'another-grant', appliedMigrations: [] }))
     expect(() => readMachineUpdateJournal(runtimeDir)).toThrow(/grant mismatch/)
+  })
+
+  /** The server and the daemon each migrate their own database under one grant (POD-9188). */
+  it('two databases under one grant never erase each other from the receipt', async () => {
+    const { runtimeDir } = await fixture()
+    const db = (name: string, applied: string[]) => {
+      const path = join(runtimeDir, name)
+      const sql = openDatabase(path)
+      sql.exec('CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, name TEXT)')
+      for (const id of applied)
+        sql.prepare('INSERT INTO __drizzle_migrations (name) VALUES (?)').run(id)
+      sql.close()
+      return path
+    }
+    const ids = () =>
+      readAppliedUpdateMigrations(runtimeDir, 'grant-one')
+        .map((m) => m.id)
+        .sort()
+
+    // Overlapping, and the server's fails: the daemon's stays recorded.
+    const server = beginMachineUpdateMigrations(runtimeDir, 'grant-one', db('a.db', []), ['s-1'])
+    const daemon = beginMachineUpdateMigrations(runtimeDir, 'grant-one', db('b.db', []), ['d-1'])
+    daemon(['d-1'])
+    server([])
+    expect(ids()).toEqual(['d-1'])
+
+    // Overlapping, and the server dies between its COMMIT and its receipt: its ledger speaks.
+    beginMachineUpdateMigrations(runtimeDir, 'grant-one', db('c.db', ['s-2']), ['s-2'])
+    beginMachineUpdateMigrations(runtimeDir, 'grant-one', db('d.db', []), ['d-2'])(['d-2'])
+    expect(ids()).toEqual(['d-1', 'd-2', 's-2'])
   })
 
   it('snapshots cannot mutate the executor checkpoint', async () => {

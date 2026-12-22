@@ -1310,6 +1310,8 @@ export interface HostModules {
     close(): Promise<void>
   }>
   isAddressInUseError(err: unknown): boolean
+  /** A daemon start that failed because a newer daemon wrote its database: no retry helps. */
+  isNewerDaemonDatabase(err: unknown): boolean
   startDaemon(
     opts: DaemonStartOptions & {
       onBlocked?: (info: { type: string; reason: string }) => void | Promise<void>
@@ -1416,6 +1418,18 @@ async function runInProcess(
     return true
   }
 
+  /** End a start that failed, after the supervisor has been told why. */
+  const failStart = async (reason: string, code: number): Promise<never> => {
+    if (lifecycle) {
+      await new Promise<void>((resolve) => {
+        if (!lifecycle.stopping(reason, () => resolve())) resolve()
+      })
+    }
+    // Serving in this same process, when there is no supervisor.
+    await serverHandle?.close().catch(() => {})
+    process.exit(code)
+  }
+
   // The server and daemon modules load BEFORE the claim below reclaims a live holder:
   // during an update handover the predecessor keeps serving while they load, rather
   // than its clients and daemons waiting on a closed port for the load too (POD-7541).
@@ -1516,12 +1530,7 @@ async function runInProcess(
       // the process safety net keeps an unbound server alive indefinitely.
       const reason = err instanceof Error ? err.message : String(err)
       console.error(`Podium server failed to start: ${reason}`)
-      if (lifecycle) {
-        await new Promise<void>((resolve) => {
-          if (!lifecycle.stopping(reason, () => resolve())) resolve()
-        })
-      }
-      process.exit(78)
+      return await failStart(reason, 78)
     }
     serverHandle = server
     if (await finishIfStopped()) return
@@ -1558,25 +1567,35 @@ async function runInProcess(
     // code (not crash-loop): the systemd unit's RestartPreventExitStatus matches it and
     // stops restarting; `podium status` then explains the blocked state (#19).
     const remoteDaemon = modePlan.mode === 'daemon'
-    daemonHandle = await startDaemon({
-      ...daemonOptions,
-      ...(onDaemonAdmitted ? { onAdmitted: onDaemonAdmitted } : {}),
-      ...(remoteDaemon
-        ? {
-            onBlocked: async ({ type, reason }: { type: string; reason: string }) => {
-              const { DAEMON_BLOCKED_EXIT_CODE } = await import('@podium/runtime/connectivity')
-              console.error(
-                `podium daemon: blocked-exit hook invoked pid=${process.pid} type=${type} reason=${reason}`,
-              )
-              console.error(
-                `podium daemon: blocked by the server (${type}: ${reason}) — exiting ${DAEMON_BLOCKED_EXIT_CODE}. Run \`podium status\` for recovery steps.`,
-              )
-              lifecycle?.stopping(`blocked by the server: ${type}: ${reason}`)
-              process.exit(DAEMON_BLOCKED_EXIT_CODE)
-            },
-          }
-        : {}),
-    })
+    try {
+      daemonHandle = await startDaemon({
+        ...daemonOptions,
+        ...(onDaemonAdmitted ? { onAdmitted: onDaemonAdmitted } : {}),
+        ...(remoteDaemon
+          ? {
+              onBlocked: async ({ type, reason }: { type: string; reason: string }) => {
+                const { DAEMON_BLOCKED_EXIT_CODE } = await import('@podium/runtime/connectivity')
+                console.error(
+                  `podium daemon: blocked-exit hook invoked pid=${process.pid} type=${type} reason=${reason}`,
+                )
+                console.error(
+                  `podium daemon: blocked by the server (${type}: ${reason}) — exiting ${DAEMON_BLOCKED_EXIT_CODE}. Run \`podium status\` for recovery steps.`,
+                )
+                lifecycle?.stopping(`blocked by the server: ${type}: ${reason}`)
+                process.exit(DAEMON_BLOCKED_EXIT_CODE)
+              },
+            }
+          : {}),
+      })
+    } catch (error) {
+      if (await finishIfStopped()) return
+      // A DAEMON THAT DID NOT START ENDS ITS PROCESS (POD-9188). Escaping to the safety net
+      // kept an empty process alive that its supervisor counted as a running daemon. A newer
+      // database is a refusal, which waits for an update; anything else is worth a retry.
+      const reason = error instanceof Error ? error.message : String(error)
+      console.error('Podium daemon failed to start:', error)
+      await failStart(reason, host.isNewerDaemonDatabase(error) ? 78 : 1)
+    }
     if (await finishIfStopped()) return
     console.log(`podium daemon up → ${daemonOptions.serverUrl}`)
     // A box whose workspace moved to Podium Cloud (POD-9041): its old web address says where.
@@ -2136,6 +2155,16 @@ export async function main(
         // it back, and it renews the handshake rather than reusing a socket the
         // server may already have refused as a superseded incarnation.
         cedeFleetSocket: () => supervisorConnection?.close(),
+        daemonStartGate: () => {
+          const link = supervisorConnection?.linkState() ?? { accepted: false }
+          return link.accepted
+            ? { open: true }
+            : {
+                open: false,
+                ...(link.refused ? { refused: link.refused } : {}),
+                ...(link.waiting ? { waiting: link.waiting } : {}),
+              }
+        },
         resumeFleetSocket: () => supervisorConnection?.reconfigure(),
         finalizePendingGrant: (expectedVersion) =>
           finalizePendingGrant(join(stateDir(), 'runtime'), expectedVersion),
@@ -2367,16 +2396,25 @@ export async function main(
         await updateRunner.confirmBoot(true)
       }
       const { startParentWithUpdateConfirmation } = await import('./parent-boot-confirmation')
-      await startParentWithUpdateConfirmation(parent, updateRunner, async () => {
-        const control = await startMachineUpdateControl(
-          runtimeDir,
-          updateRunner,
-          nativeAdapter,
-          parent.bootHealthSignal,
-        )
-        if (parent.bootHealthSignal.aborted) await control.close()
-        else updateControl = control
-      })
+      try {
+        await startParentWithUpdateConfirmation(parent, updateRunner, async () => {
+          const control = await startMachineUpdateControl(
+            runtimeDir,
+            updateRunner,
+            nativeAdapter,
+            parent.bootHealthSignal,
+          )
+          if (parent.bootHealthSignal.aborted) await control.close()
+          else updateControl = control
+        })
+      } catch (error) {
+        // A rejection of `main` ends the process. With children running that would take the
+        // whole machine down for a step after the boot, so only a boot that started nothing
+        // may do it.
+        const { children: started } = parent.snapshot()
+        if (started.server.status === 'stopped' && started.daemon.status === 'stopped') throw error
+        console.error('podium parent: a step after the boot failed (surviving):', error)
+      }
       // Health-gated unit retirement: only the NEW parent proving healthy may
       // shed leftover units. A failed gate aborts onto the still-armed legacy set.
       // Skip when this parent is not a managed install (foreground tests, desktop).
