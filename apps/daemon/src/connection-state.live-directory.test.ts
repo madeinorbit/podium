@@ -589,6 +589,8 @@ describe('a move to Podium Cloud switches the workspace the daemon serves', () =
  * a statement its own pinned update key signed, and only once the new server took its credential.
  */
 describe('a machine that was offline during a move to Podium Cloud follows it', () => {
+  /** Following asks the directory, proves and writes: more steps than one dial's. */
+  const settle = async () => await new Promise<void>((resolve) => setTimeout(resolve, 0))
   const CLOUD = 'https://cloud.example'
   const key = mintUpdateSigningKey()
   const facts = {
