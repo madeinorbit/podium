@@ -191,7 +191,20 @@ The computer that was the server then stops serving the workspace and becomes an
 ordinary machine of the hosted workspace: its daemon dials Podium Cloud. Its database
 stays as it was, frozen, and its installation identity is dropped, so self-hosted-only
 services (server updates, the installation signing key) stop. Its old web address
-answers "This workspace moved to <address>" until you remove the install. A server that
+answers "This workspace moved to <address>" until you remove the install.
+
+A machine that was offline during the move follows on its own through that address. Just before
+the switch the server signs a statement with its update key: Podium Cloud's address, the
+workspace's id there and the time. The move's journal holds it before the switch, and
+`config.json` (`movedTo.statement`) holds it afterwards, so a crash in between loses nothing. The
+old address adds it to its `410 workspace-moved` answer. The machine checks it against the update
+key it pinned when it joined, proves its own credential at Podium Cloud, and only then writes the
+new address, as an online machine does. The answer without a valid statement changes nothing. Both
+of the machine's connections, the daemon's and its supervisor's, do this or pick up the address
+the other one wrote. Keep the old computer on until every machine has followed. A machine whose
+release is older than this feature is pointed there by hand, as the runbook below describes.
+
+A server that
 stops partway through (a crash, a power cut) finishes or stops the move when it starts
 again, with the same sealed grant.
 

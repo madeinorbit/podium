@@ -51,8 +51,9 @@ Work through this list on the self-hosted server.
 2. **Schema level.** Restart the server once after the update and wait until the screens are
    back. Every migration then runs before the move, not during it.
 3. **Machines online.** Open Settings → Machines. Every machine you still use should be
-   online. A machine that is offline during the move must be pointed at Podium Cloud by hand
-   afterwards; see [A machine that was offline](#a-machine-that-was-offline).
+   online. A machine that is offline during the move follows on its own when it comes back, if
+   it already runs a release that can (update every machine first, as in step 1); see
+   [A machine that was offline](#a-machine-that-was-offline).
 4. **Free space.** The server saves database rows and a file manifest under `.server-transfer/`
    in its state directory. It reads transcripts, artifacts and other files directly from their
    original locations during upload. Budget roughly the size of `podium.db` and `podium.db-wal`
@@ -158,7 +159,10 @@ On the old computer, these stay:
 - **The daemon.** The computer is now a machine of the hosted workspace and runs sessions as
   any machine does.
 - **The old address.** It answers every request with "This workspace moved to …". Browsers get
-  a short page with a link, and apps and machines get the same answer as data.
+  a short page with a link, and apps and machines get the same answer as data. The answer
+  carries a statement of the move that your server signed before the switch. A machine that was
+  offline needs it to find Podium Cloud, so **leave this computer on, with Podium installed and
+  running at the same address, until every machine has followed**.
 
 These are gone from the old computer: server updates, the installation's own use of its
 signing key and every self-hosted-only service. The key's handover to Podium Cloud's key, signed
@@ -166,9 +170,34 @@ during the move, stays valid on Podium Cloud for the workspace's machines.
 
 ## A machine that was offline
 
-A machine that missed the move keeps dialing the old address. Its daemon does not switch
-automatically when the old server replies that the workspace moved. Once the move succeeds,
-repeat these steps for each offline machine.
+You normally do nothing. When the machine comes back it asks the old address, and gets the
+statement of the move that your server signed. It then:
+
+1. checks the statement with the update key it took from your server when it joined;
+2. connects to Podium Cloud with its own credential, to see that it is accepted there;
+3. saves the new address and the workspace, and stays connected to Podium Cloud.
+
+This takes a few seconds. What its sessions reported while it was offline arrives in the hosted
+workspace. Check that the machine appears online in Settings → Machines on Podium Cloud.
+
+A machine that cannot do all of this changes nothing: it keeps the old address, tries again
+(at most a minute apart) and writes one line to its log for each reason, "the old server says its
+workspace moved; staying on the old address". The reasons are:
+
+| Reason in the log | What to do |
+|---|---|
+| The old address gave no signed statement | The move was made by a release before this one, or the server had no update key. Follow the steps by hand. |
+| The machine has no update key, or the statement is signed by another key | The machine joined before servers handed out their key, or the server changed its key while the machine was offline. Follow the steps by hand. |
+| The statement and the answer differ, or the address does not use https | Something other than your old server may be answering at that address. Check it before you go on. |
+| The new server did not accept this machine | The line ends with Podium Cloud's answer. It may be a network problem that passes. A machine removed from the workspace has to join again. |
+| This machine's Podium is too old for the new server | It takes the update that Podium Cloud sends and follows after it. If the line says that no update was sent, update Podium on the machine by hand. |
+
+**A machine on an older release does not follow at all**, and writes none of these lines. It
+missed the update that taught machines to follow, and the old server can no longer send it.
+
+### By hand
+
+Use these steps when a machine does not follow, or when the old computer is gone.
 
 1. In the moved workspace on Podium Cloud, open Settings → Machines → **Add machine** →
    **Create command**. Copy just the long token after `--join` in the generated command.
@@ -184,7 +213,10 @@ repeat these steps for each offline machine.
 
 ## Removing the old installation
 
-Wait until the move has been done for a while and the people are working on Podium Cloud.
+Wait until the move has been done for a while and the people are working on Podium Cloud. Wait
+also until every machine is online in Settings → Machines there: a machine that is still offline
+finds Podium Cloud only through the old address. After you remove the installation, or change this
+computer's address, such a machine needs the steps [by hand](#by-hand).
 
 - **To keep the computer as a machine**, leave Podium installed. To free the space, stop it
   (`podium stop`), move the frozen database (`podium.db` and its `-wal` and `-shm` files) and
