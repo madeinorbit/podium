@@ -591,7 +591,12 @@ describe('a move to Podium Cloud switches the workspace the daemon serves', () =
 describe('a machine that was offline during a move to Podium Cloud follows it', () => {
   const CLOUD = 'https://cloud.example'
   const key = mintUpdateSigningKey()
-  const facts = { movedTo: CLOUD, workspaceId: 'ws_hosted', at: '2026-12-22T09:00:00.000Z' }
+  const facts = {
+    kind: 'hosted' as const,
+    movedTo: CLOUD,
+    workspaceId: 'ws_hosted',
+    at: '2026-12-22T09:00:00.000Z',
+  }
   const statement = signMoveStatement(key, facts)
   const moved = (body: Record<string, unknown> = {}): LiveResolution => ({
     ok: false,
@@ -806,20 +811,18 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
   })
 
   it('leaves an address written with a new pairing to the restart that spends its code', async () => {
-    const l = link(
-      [
-        { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
-        { ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' },
-      ],
-      { updatePubkey: key.publicKey },
-    )
+    const l = link([{ ok: false, refusal: 'unavailable', error: 'ECONNREFUSED' }, moved()], {
+      updatePubkey: key.publicKey,
+    })
     try {
       void l.state.start()
       await settle()
       saveConfig({ mode: 'daemon', serverUrl: 'wss://other.example', pairCode: 'code' })
       l.runRedial()
       await settle()
-      expect(l.asks[1]?.serverUrl).toBe('ws://server')
+      // It still dials the address it started with, and a move named there writes nothing over it.
+      expect(l.asks.map((ask) => ask.serverUrl)).toEqual(['ws://server', 'ws://server'])
+      expect(loadConfig()).toMatchObject({ serverUrl: 'wss://other.example', pairCode: 'code' })
     } finally {
       await l.state.close()
     }

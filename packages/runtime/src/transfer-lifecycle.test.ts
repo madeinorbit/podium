@@ -181,6 +181,7 @@ describe('server transfer lifecycle', () => {
       workspaceId: 'ws_example',
       workspaceSlug: 'example',
       statement: signMoveStatement(mintUpdateSigningKey(), {
+        kind: 'hosted',
         movedTo: 'https://cloud.example',
         workspaceId: 'ws_example',
         at: '2026-12-22T09:00:00.000Z',

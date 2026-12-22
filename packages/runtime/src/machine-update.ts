@@ -46,7 +46,20 @@ const AuthorityHistory = z.object({
 })
 export type MachineUpdateAuthority =
   | { kind: 'local' }
-  | { kind: 'coordinator'; serverUrl: string; isCurrent(): boolean }
+  | {
+      kind: 'coordinator'
+      serverUrl: string
+      isCurrent(): boolean
+      /**
+       * A failed run of this same grant may start again, {@link RETRY_FAILED_GRANT_MS} after it
+       * failed. For a machine that has no live link until the update is in (POD-9199): nobody sees
+       * the failure there or can send another grant.
+       */
+      retryFailed?: true
+    }
+
+/** How long after a failure the same grant may run again. */
+export const RETRY_FAILED_GRANT_MS = 60 * 60_000
 
 function authorityDomain(authority?: MachineUpdateAuthority): string {
   if (!authority) return 'legacy'
@@ -495,6 +508,21 @@ export class MachineUpdateExecutor {
       if (prior?.grant.grantId === grant.grantId) {
         if (prior.fingerprint !== fingerprint)
           throw new Error('grant-id-conflict: exact target changed')
+        if (this.mayRetry(prior, authority)) {
+          this.deps.adapter.select?.(prior.grant)
+          this.journal = {
+            ...prior,
+            previousVersion: this.deps.adapter.runningVersion(),
+            prepared: undefined,
+            detail: undefined,
+            reasonCode: undefined,
+            reportedVersion: undefined,
+            restarts: 0,
+          }
+          this.transition('accepted')
+          const done = this.run()
+          return waitForCompletion ? done : undefined
+        }
         this.replay()
         return waitForCompletion ? this.active : undefined
       }
@@ -569,6 +597,15 @@ export class MachineUpdateExecutor {
     } finally {
       release()
     }
+  }
+  private mayRetry(prior: MachineUpdateJournal, authority?: MachineUpdateAuthority): boolean {
+    return (
+      authority?.kind === 'coordinator' &&
+      authority.retryFailed === true &&
+      !this.active &&
+      (prior.phase === 'rejected' || prior.phase === 'stuck') &&
+      (this.deps.now?.() ?? Date.now()) - prior.updatedAt >= RETRY_FAILED_GRANT_MS
+    )
   }
   async activate(grantId: string): Promise<void> {
     const release = await this.acquireAdmission()

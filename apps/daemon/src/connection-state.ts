@@ -1519,6 +1519,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     const from = activeServerUrl
     const wanted = () => resolving === ticket && !closing && socket === undefined
     const outcome = await followMove(answer, {
+      from,
       pinnedKey: identity.updatePubkey,
       probe: probeAuthenticatedEndpointOnce,
       wanted,
@@ -1528,7 +1529,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       movedTo: undefined,
       grant: undefined,
     }))
-    if (!wanted()) return
+    if (outcome.kind === 'unwanted' || resolving !== ticket) return
     resolving = 0
     if (outcome.kind === 'refused') {
       if (moveRefusal !== outcome.reason)
@@ -1547,10 +1548,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     }
     moveRefusal = undefined
     reconnectBackoffMs = RECONNECT_MIN_MS
-    if (outcome.kind === 'followed') {
-      switchServer(outcome.serverUrl, outcome.workspaceId, outcome.serverUrl)
-      log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
-    }
+    switchServer(outcome.serverUrl, outcome.workspaceId, outcome.serverUrl)
+    log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
     connectSocket()
   }
 

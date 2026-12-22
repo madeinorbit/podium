@@ -22,6 +22,11 @@ import {
   loadSupervisorState,
   saveSupervisorState,
 } from './machine-supervisor'
+import {
+  type MachineUpdateAdapter,
+  MachineUpdateExecutor,
+  RETRY_FAILED_GRANT_MS,
+} from './machine-update'
 import { mintUpdateSigningKey, signMoveStatement } from './update-signing-key'
 import type { LiveAsk, LiveResolution, LiveTarget } from './workspace-target'
 
@@ -383,6 +388,7 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
   const CLOUD = 'https://cloud.example'
   const key = mintUpdateSigningKey()
   const statement = signMoveStatement(key, {
+    kind: 'hosted',
     movedTo: CLOUD,
     workspaceId: 'ws_hosted',
     at: '2026-12-22T09:00:00.000Z',
@@ -415,9 +421,6 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
     pin: string | undefined = key.publicKey,
     mode: 'daemon' | 'supervisor' = 'daemon',
   ) {
-    vi.useFakeTimers()
-    Socket.all = []
-    vi.stubGlobal('WebSocket', Socket)
     const dir = mkdtempSync(join(tmpdir(), 'podium-supervisor-moved-'))
     dirs.push(dir)
     vi.stubEnv('PODIUM_STATE_DIR', dir)
@@ -426,6 +429,15 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
     state.token = 'machine-token'
     if (pin) state.updatePubkey = pin
     saveSupervisorState(dir, state)
+    return start(dir, answers)
+  }
+
+  /** The supervisor's process on a machine that has its config and credential. */
+  function start(dir: string, answers: LiveResolution[]) {
+    vi.useFakeTimers()
+    Socket.all = []
+    vi.stubGlobal('WebSocket', Socket)
+    const state = loadSupervisorState(dir)
     const asks: LiveAsk[] = []
     const onGrant = vi.fn()
     const service = {
@@ -575,5 +587,142 @@ describe('a machine that was offline during a move to Podium Cloud follows it', 
     } finally {
       connection.close()
     }
+  })
+
+  /**
+   * BELOW THE NEW SERVER'S FLOOR (POD-9199): the machine takes the update first and follows after
+   * it. The update restarts the machine's processes, so what holds across it is on disk: the old
+   * address, and the update's own journal.
+   */
+  describe('and is updated on the way', () => {
+    const grant = {
+      type: 'updateGrant' as const,
+      grantId: 'grant-1',
+      issuedAt: 1,
+      target: { version: '2.0.0', critical: false, artifacts: {} },
+    }
+    const tooOld: LiveResolution = {
+      ok: false,
+      refusal: 'update-required',
+      status: 426,
+      error: 'daemon_update_required',
+      body: { error: 'daemon_update_required', updateGrant: grant },
+    }
+    const OLD = { version: '1.0.0', digest: 'old' }
+    const NEW = { version: '2.0.0', digest: 'new' }
+    /** The machine's processes as release `running`: the link and the update executor. */
+    const boot = (
+      dir: string,
+      running: typeof OLD,
+      answers: LiveResolution[],
+      prepare: MachineUpdateAdapter['prepare'] = async () => ({ digest: NEW.digest }),
+    ) => {
+      const restart = vi.fn(async () => 'handover-pending' as const)
+      const executor = new MachineUpdateExecutor({
+        runtimeDir: join(dir, 'runtime'),
+        report: () => {},
+        adapter: {
+          runningVersion: () => running.version,
+          runningDigest: () => running.digest,
+          prepare,
+          activate: async () => {},
+          restart,
+          discard: async () => {},
+        },
+      })
+      const link = start(dir, answers)
+      link.onGrant.mockImplementation((message, authority) => {
+        void executor.accept(message, true, false, authority)
+      })
+      return { ...link, executor, restart }
+    }
+    const stopped = () => {
+      const { dir, connection } = machine([])
+      connection.close()
+      return dir
+    }
+    const unmoved = () => expect(loadConfig()).toMatchObject({ serverUrl: 'ws://old.example:7777' })
+
+    it('keeps the old address through the restart, and the new version follows', async () => {
+      const dir = stopped()
+      const before = boot(dir, OLD, [moved(), tooOld])
+      before.connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(before.restart).toHaveBeenCalledTimes(1)
+      expect(before.executor.snapshot()?.phase).toBe('restarting')
+      unmoved()
+      before.connection.close()
+
+      const after = boot(dir, NEW, [moved(), hosted(1), hosted(2)])
+      try {
+        after.connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        accept(Socket.all[0])
+        await vi.advanceTimersByTimeAsync(0)
+        accept(Socket.all[1])
+        expect(after.connection.linkState()).toEqual({ accepted: true })
+        expect(loadConfig()).toMatchObject({ serverUrl: 'wss://cloud.example' })
+        await after.executor.confirmBoot(true)
+        expect(after.executor.snapshot()?.phase).toBe('current')
+      } finally {
+        after.connection.close()
+      }
+    })
+
+    it('a failed download is tried again an hour later, on the same grant', async () => {
+      const dir = stopped()
+      const prepare = vi
+        .fn<MachineUpdateAdapter['prepare']>()
+        .mockRejectedValueOnce(new Error('download stalled'))
+        .mockResolvedValue({ digest: NEW.digest })
+      const answers = Array.from({ length: 200 }, (_, i) => (i % 2 === 0 ? moved() : tooOld))
+      const link = boot(dir, OLD, answers, prepare)
+      try {
+        link.connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(link.executor.snapshot()).toMatchObject({
+          phase: 'rejected',
+          detail: 'download stalled',
+        })
+        // It goes on asking, a minute apart, and does not download at each of those.
+        const asked = link.asks.length
+        await vi.advanceTimersByTimeAsync(RETRY_FAILED_GRANT_MS / 2)
+        expect(link.asks.length).toBeGreaterThan(asked + 20)
+        expect(prepare).toHaveBeenCalledTimes(1)
+        unmoved()
+        await vi.advanceTimersByTimeAsync(RETRY_FAILED_GRANT_MS / 2 + 60_000)
+        expect(prepare).toHaveBeenCalledTimes(2)
+        expect(link.restart).toHaveBeenCalledTimes(1)
+      } finally {
+        link.connection.close()
+      }
+    })
+
+    it('an update that was rolled back leaves the old version asking, and it is tried again', async () => {
+      const dir = stopped()
+      const before = boot(dir, OLD, [moved(), tooOld])
+      before.connection.start()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(before.executor.snapshot()?.phase).toBe('restarting')
+      // The new version did not come up; the old one took the machine back and said so.
+      before.executor.reportFailure({ reasonCode: 'handover-timeout', detail: 'rolled back' })
+      before.connection.close()
+
+      const answers = Array.from({ length: 200 }, (_, i) => (i % 2 === 0 ? moved() : tooOld))
+      const after = boot(dir, OLD, answers)
+      try {
+        after.connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(after.executor.snapshot()?.phase).toBe('stuck')
+        expect(after.restart).not.toHaveBeenCalled()
+        unmoved()
+        await vi.advanceTimersByTimeAsync(RETRY_FAILED_GRANT_MS + 60_000)
+        expect(after.restart).toHaveBeenCalledTimes(1)
+        expect(after.executor.snapshot()?.phase).toBe('restarting')
+        unmoved()
+      } finally {
+        after.connection.close()
+      }
+    })
   })
 })

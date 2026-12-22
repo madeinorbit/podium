@@ -19,7 +19,7 @@ import type { UpdateGrantMessage } from '@podium/protocol'
 import { z } from 'zod'
 import { forgetConfig, loadConfig } from './config'
 import { MoveStatement, movesTo, verifyMoveStatement } from './move-statement'
-import { applyServerMoveToWorkspace } from './setup'
+import { applyServerMoveToWorkspace, wssFrom } from './setup'
 import { type LiveResolution, liveUpdateGrant } from './workspace-target'
 
 type Refusal = Extract<LiveResolution, { ok: false }>
@@ -51,8 +51,8 @@ export class LiveDirectoryRefusal extends Error {
 
 export type FollowedMove =
   | { readonly kind: 'followed'; readonly serverUrl: string; readonly workspaceId: string }
-  /** The machine was pointed elsewhere, or its link closed, while the new server was asked. */
-  | { readonly kind: 'overtaken' }
+  /** The caller no longer waits for the outcome. */
+  | { readonly kind: 'unwanted' }
   /** Nothing was changed. `grant`: the update the new server wants on this machine first. */
   | {
       readonly kind: 'refused'
@@ -64,6 +64,8 @@ export type FollowedMove =
 export async function followMove(
   answer: Refusal,
   deps: {
+    /** The address that gave the answer, as the config names it. */
+    readonly from: string
     /** The update key this machine pinned at pairing. */
     readonly pinnedKey: string | undefined
     /** Prove this machine's own credential at the new server; throws when it is not taken. */
@@ -82,7 +84,7 @@ export async function followMove(
   })
   const parsed = MoveStatement.safeParse(answered.data?.statement)
   if (!answered.success || !parsed.success)
-    return refused('the old address gave no signed statement of the move')
+    return refused('the old address gave no signed statement of a move this version can follow')
   const statement = parsed.data
   if (deps.pinnedKey === undefined)
     return refused('this machine has no update key of its server to check the statement with')
@@ -96,7 +98,15 @@ export async function followMove(
   if (!URL.canParse(statement.movedTo) || !movesTo(new URL(statement.movedTo)))
     return refused('the new address does not use https')
 
-  const before = loadConfig().serverUrl
+  // The config may name the new server already (the machine's other link followed first). Any third
+  // address was set by hand and is never written over.
+  const elsewhere = (): boolean => {
+    forgetConfig()
+    const { serverUrl } = loadConfig()
+    return serverUrl !== deps.from && serverUrl !== wssFrom(statement.movedTo)
+  }
+  const setByHand = 'this machine was pointed at another server; restart Podium to use it'
+  if (elsewhere()) return refused(setByHand)
   try {
     await deps.probe(statement.movedTo, statement.workspaceId)
   } catch (error) {
@@ -114,9 +124,8 @@ export async function followMove(
     const why = error instanceof Error ? error.message : String(error)
     return refused(`the new server did not accept this machine: ${why}`)
   }
-  // The other link, or a person, may have written an address while the new server was asked.
-  forgetConfig()
-  if (!deps.wanted() || loadConfig().serverUrl !== before) return { kind: 'overtaken' }
+  if (!deps.wanted()) return { kind: 'unwanted' }
+  if (elsewhere()) return refused(setByHand)
   return {
     kind: 'followed',
     ...applyServerMoveToWorkspace(statement.movedTo, statement.workspaceId),

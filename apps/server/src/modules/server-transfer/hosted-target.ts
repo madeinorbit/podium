@@ -589,6 +589,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       // the workspace goes. The journal keeps it, so a server that stops after the commit still
       // retires with it; its old address serves it, and nothing else ever shows it.
       const moveStatement = deps.updateKey?.signMove({
+        kind: 'hosted',
         movedTo: origin,
         workspaceId: hosted.workspaceId,
         at: new Date().toISOString(),

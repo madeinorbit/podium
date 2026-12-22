@@ -51,8 +51,9 @@ Work through this list on the self-hosted server.
 2. **Schema level.** Restart the server once after the update and wait until the screens are
    back. Every migration then runs before the move, not during it.
 3. **Machines online.** Open Settings → Machines. Every machine you still use should be
-   online. A machine that is offline during the move follows on its own when it comes back, if
-   it already runs a release that can (update every machine first, as in step 1); see
+   online and updated **before the move starts**: machines that are online are switched during
+   the move. A machine that is offline then follows on its own when it comes back, but only if
+   it already runs this release or a later one; see
    [A machine that was offline](#a-machine-that-was-offline).
 4. **Free space.** The server saves database rows and a file manifest under `.server-transfer/`
    in its state directory. It reads transcripts, artifacts and other files directly from their
@@ -170,7 +171,12 @@ during the move, stays valid on Podium Cloud for the workspace's machines.
 
 ## A machine that was offline
 
-You normally do nothing. When the machine comes back it asks the old address, and gets the
+**The machine must have been running this release or a later one before the move.** An older
+release cannot follow: it keeps trying the old address, and the old server can no longer send it
+an update. Such a machine needs the steps [by hand](#by-hand). So does every machine still offline
+from a move that was made before this release, because that old server signed nothing.
+
+Otherwise you do nothing. When the machine comes back it asks the old address, and gets the
 statement of the move that your server signed. It then:
 
 1. checks the statement with the update key it took from your server when it joined;
@@ -186,14 +192,11 @@ workspace moved; staying on the old address". The reasons are:
 
 | Reason in the log | What to do |
 |---|---|
-| The old address gave no signed statement | The move was made by a release before this one, or the server had no update key. Follow the steps by hand. |
+| The old address gave no signed statement | The old server ran a release that did not sign moves yet, or it had no update key. Follow the steps by hand. |
 | The machine has no update key, or the statement is signed by another key | The machine joined before servers handed out their key, or the server changed its key while the machine was offline. Follow the steps by hand. |
 | The statement and the answer differ, or the address does not use https | Something other than your old server may be answering at that address. Check it before you go on. |
 | The new server did not accept this machine | The line ends with Podium Cloud's answer. It may be a network problem that passes. A machine removed from the workspace has to join again. |
-| This machine's Podium is too old for the new server | It takes the update that Podium Cloud sends and follows after it. If the line says that no update was sent, update Podium on the machine by hand. |
-
-**A machine on an older release does not follow at all**, and writes none of these lines. It
-missed the update that taught machines to follow, and the old server can no longer send it.
+| This machine's Podium is too old for the new server | It takes the update that Podium Cloud sends and follows after it. A failed update is tried again after an hour, and the machine keeps the old address until then. If the line says that no update was sent, update Podium on the machine by hand. |
 
 ### By hand
 

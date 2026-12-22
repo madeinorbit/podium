@@ -314,6 +314,7 @@ it('links to the new server with its session, and the turn that ended while no s
         workspaceId: SELF_HOSTED_WORKSPACE_ID,
         appUrl: movedTo,
         statement: signMoveStatement(signingKey, {
+          kind: 'hosted',
           movedTo,
           workspaceId: SELF_HOSTED_WORKSPACE_ID,
           at: new Date().toISOString(),

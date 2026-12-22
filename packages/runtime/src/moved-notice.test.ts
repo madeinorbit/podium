@@ -59,6 +59,7 @@ describe('moved notice', () => {
 
   it('hands a machine the signed statement of the move beside the answer (POD-9199)', async () => {
     const statement = signMoveStatement(mintUpdateSigningKey(), {
+      kind: 'hosted',
       movedTo: MOVED_TO,
       workspaceId: 'ws_1',
       at: '2026-12-22T09:00:00.000Z',

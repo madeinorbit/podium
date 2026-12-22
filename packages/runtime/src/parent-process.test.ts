@@ -59,6 +59,7 @@ import {
   type HandoverHealthProbe,
   spawnShapeFault,
 } from './parent-supervisor'
+import { mintUpdateSigningKey, signMoveStatement } from './update-signing-key'
 
 /** Separate executor/runner writes exercise the same disk bridge as real processes. */
 async function migrationJournal(state: string, ids: string[] = []): Promise<MachineUpdateExecutor> {
@@ -369,6 +370,7 @@ describe('ParentProcess', () => {
   it('serves the moved notice at the old address when a committed move topology gate times out', async () => {
     const state = mkdtempSync(join(tmpdir(), 'podium-moved-parent-'))
     const statement = signMoveStatement(mintUpdateSigningKey(), {
+      kind: 'hosted',
       movedTo: 'https://api.cloud.example.test',
       workspaceId: 'ws_moved',
       at: '2026-12-22T09:00:00.000Z',

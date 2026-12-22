@@ -937,6 +937,7 @@ export function createMachineSupervisorConnection(
     const from = activeServerUrl
     const wanted = () => resolving === ticket && !closed && !socket
     const outcome = await followMove(answer, {
+      from,
       pinnedKey: deps.state.updatePubkey,
       probe: probeServer,
       wanted,
@@ -946,11 +947,10 @@ export function createMachineSupervisorConnection(
       movedTo: undefined,
       grant: undefined,
     }))
-    if (!wanted()) return
+    if (outcome.kind === 'unwanted' || resolving !== ticket) return
     resolving = 0
-    if (outcome.kind !== 'refused') {
-      if (outcome.kind === 'followed')
-        log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
+    if (outcome.kind === 'followed') {
+      log.info('followed the workspace to its new server', { from, serverUrl: outcome.serverUrl })
       moveRefusal = undefined
       backoffMs = RECONNECT_MIN_MS
       connect()
@@ -972,6 +972,8 @@ export function createMachineSupervisorConnection(
         kind: 'coordinator',
         serverUrl: wssFrom(movedTo),
         isCurrent: () => !closed && activeServerUrl === from,
+        // No link opens until the update is in, so nobody could ask for another try.
+        retryFailed: true,
       })
     reportConnectivity({
       state: 'disconnected',

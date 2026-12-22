@@ -13,6 +13,7 @@ import {
 
 const key = mintUpdateSigningKey()
 const facts = {
+  kind: 'hosted' as const,
   movedTo: 'https://api.example.test',
   workspaceId: 'ws_1',
   at: '2026-12-22T09:00:00.000Z',
@@ -28,6 +29,7 @@ describe('move statement', () => {
   })
 
   it.each([
+    ['kind', 'machine'],
     ['movedTo', 'https://evil.example.test'],
     ['workspaceId', 'ws_2'],
     ['at', '2026-12-23T09:00:00.000Z'],
@@ -46,6 +48,13 @@ describe('move statement', () => {
     expect(verifyMoveStatement(key.publicKey, { ...facts, signature: rotation.signature })).toBe(
       false,
     )
+  })
+
+  it('names its kind of move, and no other kind is read', () => {
+    const { kind, ...rest } = signMoveStatement(key, facts)
+    expect(kind).toBe('hosted')
+    expect(MoveStatement.safeParse(rest).success).toBe(false)
+    expect(MoveStatement.safeParse({ ...rest, kind: 'machine' }).success).toBe(false)
   })
 
   it('has no room for a line break that would shift one field into the next', () => {

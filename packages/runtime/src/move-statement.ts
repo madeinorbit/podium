@@ -16,6 +16,12 @@ import { z } from 'zod'
 const MOVE_CONTEXT = 'podium-workspace-move:v1'
 
 export const MoveStatement = z.object({
+  /**
+   * Which kind of move it is, inside the signed bytes: each kind has its own rules for the address,
+   * so a statement of one is never good for the other. `hosted`: to Podium Cloud. A machine refuses
+   * a kind it does not know.
+   */
+  kind: z.literal('hosted'),
   /** The new server's API origin: what machines dial. */
   movedTo: z.string().regex(/^https?:\/\/[^\s/]+$/),
   /** The workspace's id there. */
@@ -29,8 +35,8 @@ export type MoveStatement = z.infer<typeof MoveStatement>
 export type MoveFacts = Omit<MoveStatement, 'signature'>
 
 /** Domain-separated bytes the old server signs. No field can hold a line break. */
-export function moveStatementPayload({ movedTo, workspaceId, at }: MoveFacts): Buffer {
-  return Buffer.from(`${MOVE_CONTEXT}\n${movedTo}\n${workspaceId}\n${at}\n`, 'utf8')
+export function moveStatementPayload({ kind, movedTo, workspaceId, at }: MoveFacts): Buffer {
+  return Buffer.from(`${MOVE_CONTEXT}\n${kind}\n${movedTo}\n${workspaceId}\n${at}\n`, 'utf8')
 }
 
 /** Did the holder of `publicKey` (SPKI DER, base64: a pinned update key) sign `statement`? */

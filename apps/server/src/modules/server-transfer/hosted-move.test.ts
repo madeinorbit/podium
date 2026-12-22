@@ -1009,7 +1009,7 @@ describe('server move to Podium Cloud', () => {
     })
     const statement = r.demoteSource.mock.calls[0]?.[0].statement
     if (!statement) throw new Error('the source retired without a move statement')
-    expect(statement).toMatchObject({ movedTo: ORIGIN, workspaceId: WS })
+    expect(statement).toMatchObject({ kind: 'hosted', movedTo: ORIGIN, workspaceId: WS })
     expect(verifyMoveStatement(sourceKey.publicKey, statement)).toBe(true)
     // In the journal before the commit: a restart after it still has the statement to serve.
     expect(signedAtPromote).toEqual(statement)
