@@ -180,8 +180,12 @@ export async function pauseMovedNotice(): Promise<void> {
 /** The move back did not happen: the old address says again where the server is. */
 export async function resumeMovedNotice(): Promise<boolean | undefined> {
   if (!own) return undefined
-  own.server ??= own.serve()
-  return await own.server.ready
+  const serving = own
+  const server = (serving.server ??= serving.serve())
+  const listening = await server.ready
+  // Another process holds the address: the next resume tries again.
+  if (!listening && serving.server === server) serving.server = undefined
+  return listening
 }
 
 function listening(server: Server, at: { hostname: string; port: number }): MovedNoticeServer {
@@ -201,10 +205,14 @@ function listening(server: Server, at: { hostname: string; port: number }): Move
     ready,
     stop: () => {
       stopped ??= new Promise<void>((resolve) => {
-        // Never bound or closed already: the callback still runs, with an error.
+        if (!server.listening) {
+          // Never bound, or not yet: nothing holds the address once a pending bind is closed.
+          server.close()
+          resolve()
+          return
+        }
         server.close(() => resolve())
         server.closeAllConnections()
-        if (!server.listening) resolve()
       })
       return stopped
     },
