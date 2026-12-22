@@ -213,6 +213,21 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     },
     [view, conversation, answerSession, sessionId, scroll.pinToBottom],
   )
+  /** Land on a row that may lie above the render window: the window loads down
+   *  to `boundary` first and `land` runs the next frame. One path for a Find
+   *  result and the shelf's prompt (POD-9198). Returns a cancel when deferred. */
+  const landFrom = useCallback(
+    (boundary: number, land: () => void): (() => void) | undefined => {
+      if (boundary < presentation.renderStart) {
+        presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
+        const frame = requestAnimationFrame(land)
+        return () => cancelAnimationFrame(frame)
+      }
+      land()
+      return undefined
+    },
+    [presentation],
+  )
   const activeRow = presentation.search.activeRow
   const activeMatch = presentation.search.activeMatch
   const activeMatchKey = presentation.activeMatchKey
@@ -225,13 +240,8 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       const owner = presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
       scroll.scrollToBlock(owner, { memberKey: activeMatchKey })
     }
-    if (boundary < presentation.renderStart) {
-      presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
-      const frame = requestAnimationFrame(land)
-      return () => cancelAnimationFrame(frame)
-    }
-    land()
-  }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock])
+    return landFrom(boundary, land)
+  }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock, landFrom])
   // The queued landing belongs to this session's feed: a new jump, another
   // session or an unmount cancels it.
   const pendingFoldReveal = useRef<(() => void) | undefined>(undefined)
@@ -257,6 +267,36 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     },
     [presentation, scroll.releaseFollow, scroll.scrollToBlock],
   )
+  // The shelf can carry the prompt of the turn the window starts in while that
+  // prompt's row is kept out of flow, rows above the window's first row
+  // (POD-9198). Its jump loads the window down to it, as for a Find result,
+  // and lands there as the shelf always does: the row is in flow then, and
+  // the rows below it are measured up through it first.
+  const pinnedKey = scroll.pinnedBrief?.key
+  const scrollToPinned = useCallback(() => {
+    const scroller = scrollerRef.current
+    const detached = [
+      ...(scroller?.querySelectorAll<HTMLElement>('[data-transcript-detached]') ?? []),
+    ].find((row) =>
+      [...row.querySelectorAll<HTMLElement>('[data-operator-prompt="true"]')].some(
+        (prompt) => (prompt.dataset.rowKey ?? prompt.dataset.block) === pinnedKey,
+      ),
+    )
+    const index = Number(detached?.dataset.transcriptIndex)
+    if (!scroller || !detached || !Number.isInteger(index)) {
+      scroll.scrollToPinned()
+      return
+    }
+    landFrom(index, () => {
+      const row = scroller.querySelector<HTMLElement>(
+        `[data-transcript-row][data-transcript-index="${index}"]`,
+      )
+      if (row?.hasAttribute('data-transcript-placeholder'))
+        row.dispatchEvent(new Event('podium-transcript-reveal', { bubbles: true }))
+      scroll.scrollToPinned()
+    })
+  }, [pinnedKey, landFrom, scroll.scrollToPinned])
+  const shelfScroll = useMemo(() => ({ ...scroll, scrollToPinned }), [scroll, scrollToPinned])
   const isMobile = useIsMobile()
   return {
     conversation,
@@ -266,7 +306,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     isMobile,
     taRef,
     scrollerRef,
-    scroll,
+    scroll: shelfScroll,
     revealedRow,
     revealFoldedRow: revealFoldedRowAt,
     lightbox,
