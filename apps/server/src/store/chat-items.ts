@@ -473,6 +473,18 @@ export interface PackedKeys {
   readonly keys: ReadonlySet<string>
 }
 
+/** A pack file that cannot be read back: missing, changed, or its storage did not answer. */
+export class UnreadableChatPack extends Error {
+  constructor(
+    readonly fileKey: string,
+    reason: string,
+    options?: ErrorOptions,
+  ) {
+    super(`${reason}: ${fileKey}`, options)
+    this.name = 'UnreadableChatPack'
+  }
+}
+
 /** The copied items of one session. */
 export interface OlderChatItems {
   readonly sessionId: SessionId
@@ -728,16 +740,26 @@ export class ChatItemsRepository {
     return contiguous.slice(0, limit).reverse()
   }
 
-  /** One pack's items, read from its file and checked against its row. */
+  /**
+   * One pack's items, read from its file and checked against its row. Every failure is an
+   * {@link UnreadableChatPack}, so a caller over many sessions can pass one by.
+   */
   private async readPack(pack: ChatPack): Promise<StoredChatItem[]> {
+    const { fileKey } = pack
     const files = this.packFiles()
-    if (files === undefined) throw new Error('reading a packed conversation needs its files')
-    const got = await files.get(blobKey(pack.fileKey))
-    if (!got) throw new Error(`conversation pack file missing: ${pack.fileKey}`)
-    const bytes = await readAll(got.body)
-    if (chatPackSha256(bytes) !== pack.sha256)
-      throw new Error(`conversation pack file does not match its row: ${pack.fileKey}`)
-    return await decodeChatPack(bytes)
+    if (files === undefined)
+      throw new UnreadableChatPack(fileKey, 'reading a packed conversation needs its files')
+    try {
+      const got = await files.get(blobKey(fileKey))
+      if (!got) throw new UnreadableChatPack(fileKey, 'conversation pack file missing')
+      const bytes = await readAll(got.body)
+      if (chatPackSha256(bytes) !== pack.sha256)
+        throw new UnreadableChatPack(fileKey, 'conversation pack file does not match its row')
+      return await decodeChatPack(bytes)
+    } catch (cause) {
+      if (cause instanceof UnreadableChatPack) throw cause
+      throw new UnreadableChatPack(fileKey, 'conversation pack file could not be read', { cause })
+    }
   }
 
   /** Where the copy of older items stands; undefined before it began. */
@@ -758,7 +780,10 @@ export class ChatItemsRepository {
     await saveProgressRow(this.db).run({ value: JSON.stringify(progress) })
   }
 
-  /** The keys the session's pack files hold, read from the files: never inside a transaction. */
+  /**
+   * The keys the session's pack files hold, read from the files: never inside a transaction.
+   * Throws {@link UnreadableChatPack} when one cannot be read: which keys it holds is unknown.
+   */
   async packedKeys(sessionId: SessionId): Promise<PackedKeys> {
     const files = new Set<string>()
     const keys = new Set<string>()

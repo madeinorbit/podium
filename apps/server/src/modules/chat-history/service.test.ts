@@ -146,15 +146,42 @@ describe('chat history service', () => {
     ])
   })
 
-  it('a packed session whose file cannot be read waits', async () => {
-    const { store, service } = await fixture()
-    const packed = await session(store, 'packed', 1)
-    await storeSql(store).run(
-      sql`INSERT INTO chat_packs (workspace_id, session_id, first_seq, last_seq, max_rev, file_key, bytes, items, sha256)
-          VALUES (${store.workspaceId}, ${packed}, 1, 2, 2, ${`chat/${packed}/1-missing`}, 10, 2, 'x')`,
-    )
-    const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
-    expect(page.sessions).toEqual([])
+  it('leaves out only the sessions whose lowest pack is missing or changed, until it is back', async () => {
+    const { store, files, service } = await fixture()
+    const packs = new Map<string, { key: ReturnType<typeof chatPackKey>; bytes: Uint8Array }>()
+    for (const [n, name] of ['good-1', 'missing', 'changed', 'good-2'].entries()) {
+      const id = await session(store, name, n + 1)
+      const encoded = await encodeChatPack([
+        { seq: 1, rev: 1, key: `${name}-1`, body: JSON.stringify(item(`${name}-1`)) },
+      ])
+      const key = chatPackKey(id, 1, encoded.sha256)
+      packs.set(name, { key, bytes: encoded.bytes })
+      await storeSql(store).run(
+        sql`INSERT INTO chat_packs (workspace_id, session_id, first_seq, last_seq, max_rev, file_key, bytes, items, sha256)
+            VALUES (${store.workspaceId}, ${id}, 1, 1, 1, ${key}, ${encoded.bytes.byteLength}, 1, ${encoded.sha256})`,
+      )
+    }
+    const put = async (name: string, from = name) =>
+      await files.put(packs.get(name)!.key, packs.get(from)!.bytes)
+    await put('good-1')
+    await put('good-2')
+    // A file that reads as a pack, but is not the one its row names.
+    await put('changed', 'good-1')
+    const listed = async () => {
+      const page = await service.list(MACHINE, { type: 'chatHistoryListRequest', requestId: 'q' })
+      expect(page.ok).toBe(true)
+      return page.sessions.map((entry) => [entry.sessionId, entry.join?.key])
+    }
+    expect(await listed()).toEqual([
+      ['good-2', 'good-2-1'],
+      ['good-1', 'good-1-1'],
+    ])
+    await put('missing')
+    expect(await listed()).toEqual([
+      ['good-2', 'good-2-1'],
+      ['missing', 'missing-1'],
+      ['good-1', 'good-1-1'],
+    ])
   })
 
   it('pages 50 at a time with a cursor, and refuses a cursor it did not make', async () => {

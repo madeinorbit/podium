@@ -38,7 +38,7 @@ import {
   type MachineUploadTokenMessage,
   type MachineUploadTokenRequestMessage,
 } from '@podium/protocol/daemon'
-import { decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
+import { chatPackSha256, decodeChatPackWithHeader } from '@podium/runtime/chat-pack'
 import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
@@ -213,12 +213,15 @@ export class ChatHistoryService {
       const found = await this.deps.files.get(lowestPack.fileKey as BlobKey)
       if (!found) throw new Error('the pack file is missing')
       const bytes = new Uint8Array(await new Response(found.body).arrayBuffer())
+      if (chatPackSha256(bytes) !== lowestPack.sha256)
+        throw new Error('the pack file does not match its row')
       const first = (await decodeChatPackWithHeader(bytes)).items[0]
       if (!first) throw new Error('the pack file holds no item')
       return { key: first.key, seq: first.seq, ...contentOf(first.item) }
     } catch (err) {
       log.warn('the lowest pack of a session could not be read; its history waits', {
         sessionId: candidate.sessionId,
+        fileKey: lowestPack.fileKey,
         err,
       })
       return 'unreadable'

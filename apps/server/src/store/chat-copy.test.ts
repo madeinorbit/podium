@@ -9,6 +9,7 @@
  * gone gets no row.
  */
 
+import type { BlobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import {
   asMachineId,
@@ -30,6 +31,7 @@ import { CHAT_COPY_RUNTIME_ITEMS } from '../modules/sessions/chat-copy'
 import { defineChatCopyJob, planChatCopy } from '../modules/sessions/chat-copy-job'
 import { CHAT_PACK, defineChatPackJob } from '../modules/sessions/chat-pack-job'
 import type { SessionStore } from '../store'
+import { captureLogs } from '../test-support/capture-logs'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
@@ -428,6 +430,70 @@ describe('chat.copy-runtime-items', () => {
       ])
       expect(items.slice(0, 2).every((entry) => entry.seq <= 0 && entry.rev > 2)).toBe(true)
     }
+  })
+
+  /**
+   * ONE BAD PACK FILE (POD-9189): the copy passes its session by and finishes, with an error that
+   * names both. The bad session lies between two good ones; nothing of it is stored twice.
+   */
+  it.each([
+    'missing',
+    'changed',
+  ] as const)('passes by a session whose pack file is %s, and finishes the others', async (fault) => {
+    const store = await openTestStore(':memory:')
+    stores.push(store)
+    const files = new MemoryBlobStorage()
+    bindFileJobStorage(store.database, files, { runWriter: async (fn) => await fn() })
+    const ids: SessionId[] = []
+    const now = Date.now()
+    const kinds = createJobKinds()
+    defineChatPackJob(kinds)
+    // The copy goes by session id: a, b, c.
+    for (const name of ['copy-bad-a', 'copy-bad-b', 'copy-bad-c']) {
+      const id = await sessionRow(store, name)
+      ids.push(id)
+      await writeEvents(
+        store,
+        ['o-1', 'o-2', 'packed'].map((key) => ({
+          subject: id,
+          payload: complete(item(key, `older ${key}`)),
+        })),
+      )
+      await store.chatItems.append(id, [item('packed', 'the gate body')], {
+        now: now - 8 * 24 * 60 * 60 * 1000,
+      })
+      for (let run = 0; run < 2; run++)
+        await runJobNow(store.database, kinds, {
+          kind: CHAT_PACK.kind,
+          workspace: store.workspaceId,
+          key: id,
+        })
+    }
+    const [first, bad, last] = ids as [SessionId, SessionId, SessionId]
+    const pack = (await store.chatPacks.ofSession(bad))[0]!
+    const blobs = files.forWorkspace(store.workspaceId as never)
+    if (fault === 'missing') await blobs.delete(pack.fileKey as BlobKey)
+    else await blobs.put(pack.fileKey as BlobKey, new TextEncoder().encode('another file'))
+
+    const logs = captureLogs()
+    try {
+      // Two events to a run: the bad session is met in a run of its own and inside another's.
+      await copyAll(store, 2)
+      const errors = logs.at('error')
+      expect(errors.length).toBeGreaterThan(0)
+      expect(JSON.stringify(errors)).toContain(bad)
+      expect(JSON.stringify(errors)).toContain(pack.fileKey)
+    } finally {
+      logs.restore()
+    }
+    for (const id of [first, last])
+      expect((await store.chatItems.newest(id, 100)).items.map((e) => e.item.text)).toEqual([
+        'older o-1',
+        'older o-2',
+        'the gate body',
+      ])
+    expect(await rowsOf(store, bad)).toEqual([])
+    expect(await store.chatPacks.ofSession(bad)).toEqual([pack])
   })
 
   /** AN INSTALL WHERE IT PARKED (POD-9189): the restart migration makes that row due again. */

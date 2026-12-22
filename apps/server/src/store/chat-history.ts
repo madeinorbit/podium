@@ -46,7 +46,9 @@ export interface ChatHistoryCandidate {
     | { readonly seq: number; readonly key: string; readonly body: string | undefined }
     | undefined
   /** The lowest pack of rows (`max_rev > 0`), when the session has one. */
-  readonly lowestPack: { readonly firstSeq: number; readonly fileKey: string } | undefined
+  readonly lowestPack:
+    | { readonly firstSeq: number; readonly fileKey: string; readonly sha256: string }
+    | undefined
 }
 
 /** Where the list continues: the last session of the page before. */
@@ -73,7 +75,7 @@ const candidatesPage = prepared((db, t) => {
     db.select({ v: column }).from(c).where(ofSession(c)).orderBy(asc(c.seq)).limit(1)
   // The body is `json` on Postgres: read as text on both engines.
   const body = dialectOf(db) === 'pg' ? sql`CAST(${c.body} AS text)` : sql`${c.body}`
-  const lowestPack = (column: typeof p.firstSeq | typeof p.fileKey) =>
+  const lowestPack = (column: typeof p.firstSeq | typeof p.fileKey | typeof p.sha256) =>
     db
       .select({ v: column })
       .from(p)
@@ -98,6 +100,7 @@ const candidatesPage = prepared((db, t) => {
       rowBody: sql<string | null>`(${lowestRow(body)})`.as('row_body'),
       packSeq: sql<number | string | null>`(${lowestPack(p.firstSeq)})`.as('pack_seq'),
       packFile: sql<string | null>`(${lowestPack(p.fileKey)})`.as('pack_file'),
+      packSha: sql<string | null>`(${lowestPack(p.sha256)})`.as('pack_sha'),
     })
     .from(s)
     .where(
@@ -285,6 +288,7 @@ export class ChatHistoryRepository {
       rowBody: string | null
       packSeq: number | string | null
       packFile: string | null
+      packSha: string | null
     }[]
     return rows.map((row) => {
       const rowSeq = num(row.rowSeq)
@@ -302,8 +306,8 @@ export class ChatHistoryRepository {
             ? { seq: rowSeq, key: row.rowKey, body: row.rowBody ?? undefined }
             : undefined,
         lowestPack:
-          packSeq !== undefined && row.packFile !== null
-            ? { firstSeq: packSeq, fileKey: row.packFile }
+          packSeq !== undefined && row.packFile !== null && row.packSha !== null
+            ? { firstSeq: packSeq, fileKey: row.packFile, sha256: row.packSha }
             : undefined,
       }
     })

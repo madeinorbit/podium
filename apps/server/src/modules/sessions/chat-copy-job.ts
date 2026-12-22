@@ -20,9 +20,17 @@
  * after the gate plans them as well. Each is stored already, as a row or, once its session was
  * quiet for a week, in a pack file: both are skipped by key.
  *
+ * ONE BAD PACK FILE NEVER STOPS THE COPY (POD-9189). Which keys an unreadable pack holds is
+ * unknown, so its session is passed by with an error log, never copied twice, and the copy goes
+ * on. That session keeps what it has. Its history then comes from its machine: the backfill
+ * uploads everything below the lowest stored item, at once when that item can be read, else on
+ * the first machine link after the file is back (`modules/chat-history/service.ts`). Items that
+ * only the event log still holds are not carried over for such a session.
+ *
  * THE END. The copy stops at the highest runtime event id it saw when it began: the gate has
  * written every newer event's items to `chat_items` itself, in the event's own commit.
  */
+import { createLogger } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import type { SessionStore } from '../../store'
 import {
@@ -30,9 +38,13 @@ import {
   COPIED_SEQ_CEILING,
   type OlderChatItem,
   type OlderChatItems,
+  type PackedKeys,
+  UnreadableChatPack,
 } from '../../store/chat-items'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
 import { CHAT_COPY_RUNTIME_ITEMS } from './chat-copy'
+
+const log = createLogger('server:chat-copy')
 
 /** Items one run copies at most, besides the one reset that may pass it. */
 export const CHAT_COPY_ITEM_BUDGET = 4_000
@@ -46,6 +58,24 @@ async function startSession(
   if (session === undefined) return { through, session: null, after: 0, slot: 0, total: 0 }
   const total = await store.events.runtimeItemCount(session, through)
   return { through, session, after: 0, slot: 0, total }
+}
+
+/** The keys in the session's packs, or undefined, logged, when one cannot be read. */
+async function readablePacks(
+  store: SessionStore,
+  sessionId: SessionId,
+): Promise<PackedKeys | undefined> {
+  try {
+    return await store.chatItems.packedKeys(sessionId)
+  } catch (err) {
+    if (!(err instanceof UnreadableChatPack)) throw err
+    log.error('older items of a session are not copied: one of its pack files is unreadable', {
+      sessionId,
+      fileKey: err.fileKey,
+      err,
+    })
+    return undefined
+  }
 }
 
 /** The seq of the `slot`th item of a session that carries `total`: the last one takes 0. */
@@ -86,8 +116,9 @@ export async function planChatCopy(
     // A session whose row is gone (purged) gets no rows: nothing would ever delete them.
     const live = progress.total > 0 && (await store.sessions.getSession(session)) !== undefined
     let { after, slot } = progress
-    let finished = !live
-    if (live) {
+    const packed = live ? await readablePacks(store, session) : undefined
+    let finished = packed === undefined
+    if (packed !== undefined) {
       const limit = eventBudget - events
       const page = await store.events.runtimeItemEvents(session, after, progress.through, limit)
       // By key: the place (seq) of its first occurrence, the body of its last complete item (a
@@ -125,12 +156,7 @@ export async function planChatCopy(
       }
       events += read
       items += found
-      if (batch.length > 0)
-        copies.push({
-          sessionId: session,
-          items: batch,
-          packed: await store.chatItems.packedKeys(session),
-        })
+      if (batch.length > 0) copies.push({ sessionId: session, items: batch, packed })
       // Done with the session when the page was read to its end and was not full.
       finished = read === page.length && page.length < limit
     }
