@@ -1265,6 +1265,10 @@ const NUMBERS: (keyof RunMetrics)[] = [
   'plainGestures',
   'plainUnmeasured',
   'plainVsMetricMaxPx',
+  'holeFrames',
+  'holeMaxRows',
+  'apartMaxPx',
+  'apartFrames',
 ]
 
 function aggregate(records: RunRecord[]) {
@@ -1313,6 +1317,13 @@ function aggregate(records: RunRecord[]) {
     cdp,
     errors: records.flatMap((record) => record.errors).slice(0, 10),
     worst: records.map((record) => ({ run: record.run, worst: record.metrics.worst.slice(0, 3) })),
+    holes: records
+      .filter((record) => record.metrics.firstHole || record.metrics.worstApart)
+      .map((record) => ({
+        run: record.run,
+        firstHole: record.metrics.firstHole,
+        worstApart: record.metrics.worstApart,
+      })),
   }
 }
 
@@ -1362,6 +1373,26 @@ function markdown(summary: Summary): string {
     lines.push(
       `| ${entry.scenario} | ${entry.project} | ${cell(n.maxMountedStep)} | ${cell(n.longestFrameMs)} | ${cell(n.blankFrames)} | ${cell(n.blankFramesDuringInput)} | ${cell(n.unmountedInViewAtRest)} | ${cell(n.observerRebuilds)} | ${cell(n.massResizes)} | ${cell(n.deferredReconciles)} | ${cell(n.jitterFlips)} |`,
     )
+  }
+  lines.push(
+    '',
+    '## Rows on screen (POD-9198, median [min–max])',
+    '',
+    'Hole frames: frames where two rows next to each other on screen have transcript rows missing between them (rows folded into a run excepted). Apart px: the largest change between frames in the gap between two rows next to each other on screen, i.e. rows inserted between them.',
+    '',
+    '| scenario | project | hole frames | most rows missing | apart max px | apart frames |',
+    '| --- | --- | --- | --- | --- | --- |',
+  )
+  for (const entry of summary.results) {
+    if (!entry.aggregate) continue
+    const n = entry.aggregate.numbers
+    lines.push(
+      `| ${entry.scenario} | ${entry.project} | ${cell(n.holeFrames)} | ${cell(n.holeMaxRows)} | ${cell(n.apartMaxPx)} | ${cell(n.apartFrames)} |`,
+    )
+    for (const run of entry.aggregate.holes.slice(0, 5))
+      lines.push(
+        `|  | run ${run.run} | ${run.firstHole ? `first at ${run.firstHole.t} ms (${run.firstHole.phase}): ${run.firstHole.at}` : ''} || ${run.worstApart ? `worst at ${run.worstApart.t} ms (${run.worstApart.phase}): ${run.worstApart.at}` : ''} ||`,
+      )
   }
   lines.push(
     '',

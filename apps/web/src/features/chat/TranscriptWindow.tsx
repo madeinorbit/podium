@@ -889,8 +889,32 @@ export function useTranscriptWindow(
     }
   }, [scrollRef, read])
   return useMemo(
-    () => ({ register, opensMounted, settled, requestBackfill, prepare, prepared, measure, refresh, schedule, remeasure, beginFind }),
-    [register, opensMounted, settled, requestBackfill, prepare, prepared, measure, refresh, schedule, remeasure, beginFind],
+    () => ({
+      register,
+      opensMounted,
+      settled,
+      requestBackfill,
+      prepare,
+      prepared,
+      measure,
+      refresh,
+      schedule,
+      remeasure,
+      beginFind,
+    }),
+    [
+      register,
+      opensMounted,
+      settled,
+      requestBackfill,
+      prepare,
+      prepared,
+      measure,
+      refresh,
+      schedule,
+      remeasure,
+      beginFind,
+    ],
   )
 }
 
@@ -901,12 +925,15 @@ export function TranscriptWindowRow({
   rowKey,
   index,
   geometryKey,
+  folded = false,
   children,
 }: {
   window: TranscriptWindow
   rowKey: string
   index: number
   geometryKey?: string
+  /** A closed fold hides the row: it has no height by design. */
+  folded?: boolean
   children: ReactNode | ((remounted: boolean) => ReactNode)
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -920,7 +947,9 @@ export function TranscriptWindowRow({
     initial.current = prepared && prepared.height > 0 ? prepared : undefined
   }
   const shell = initial.current
-  const [mounted, setMounted] = useState(() => shell === undefined && windowing.opensMounted(rowKey))
+  const [mounted, setMounted] = useState(
+    () => shell === undefined && windowing.opensMounted(rowKey),
+  )
   const [finding, setFinding] = useState(false)
   const entry = useRef<Entry | null>(null)
   const wasMounted = useRef(mounted)
@@ -1072,6 +1101,10 @@ export function TranscriptWindowRow({
     <div
       ref={ref}
       data-transcript-row={rowKey}
+      // Its place in the transcript's row order, and whether a closed fold
+      // hides it: what lies between two rows on screen (the scroll check).
+      data-transcript-index={index}
+      data-transcript-folded={folded ? '' : undefined}
       data-transcript-placeholder={!mounted ? '' : undefined}
       // An operator prompt row, also while it is a shell: the seam after it in
       // styles.css must not depend on the prompt's markup being mounted.

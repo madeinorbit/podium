@@ -976,6 +976,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
               window={windowing}
               rowKey={windowKeys[pos]!}
               index={index}
+              folded={foldShape.hidden.has(index)}
               geometryKey={geometryKeyAt(
                 feedRows,
                 pos,

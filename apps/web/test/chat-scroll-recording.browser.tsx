@@ -82,6 +82,8 @@ const recorder: Recorder = createRecorder({
   rowAttribute: 'data-transcript-row',
   shellAttribute: 'data-transcript-placeholder',
   anchorAttribute: 'data-reading-anchor',
+  indexAttribute: 'data-transcript-index',
+  foldedAttribute: 'data-transcript-folded',
 })
 
 if (trace) {

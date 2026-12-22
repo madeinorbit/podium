@@ -56,3 +56,32 @@ describe('reader row lost', () => {
     expect(metrics.readerRowLost).toBe(0)
   })
 })
+
+describe('rows on screen (POD-9198)', () => {
+  it('counts frames with rows missing between two rows on screen', () => {
+    const metrics = runMetrics(
+      timeline([
+        frame(0, {}),
+        frame(1, { holes: 148, holeAt: 'r-444 (444) above r-592 (592): 148 missing' }),
+        frame(2, { holes: 3 }),
+        frame(3, {}),
+      ]),
+    )
+    expect(metrics.holeFrames).toBe(2)
+    expect(metrics.holeMaxRows).toBe(148)
+    expect(metrics.firstHole?.at).toContain('r-592')
+  })
+
+  it('reports the largest gap change between rows next to each other on screen', () => {
+    const metrics = runMetrics(
+      timeline([
+        frame(0, {}),
+        frame(1, { apart: 46, apartAt: 'r-1 / r-2: 46 px' }),
+        frame(2, { apart: 58 }),
+        frame(3, { apart: 12, clientHeight: 0 }),
+      ]),
+    )
+    expect(metrics.apartFrames).toBe(2)
+    expect(metrics.apartMaxPx).toBe(58)
+  })
+})

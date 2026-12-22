@@ -10,7 +10,11 @@
  * they hold only on an agents VM (16 CPU), where the check runs.
  */
 
-export type CheckProject = 'chromium-desktop' | 'chromium-pixel' | 'webkit-iphone'
+export type CheckProject =
+  | 'chromium-desktop'
+  | 'chromium-pixel'
+  | 'webkit-iphone'
+  | 'webkit-desktop'
 
 /** One harness invocation: these scenarios, on one project, at one size. */
 export interface CheckRecording {
@@ -30,10 +34,22 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
       'send-while-up',
       'font-swap',
       'hide-show',
+      // POD-9198: a hand on a trackpad right after the open, its flicks sent on
+      // the clock without waiting for the page, also with a slowed CPU. The rows
+      // the open has not measured yet are still in the feed then.
+      'hand-flick',
+      'hand-flick-slow-cpu',
     ],
   },
   // The denominators of the frame-cost ratios.
-  { project: 'chromium-desktop', rows: 300, scenarios: ['up-loaded', 'up-paging-fast'] },
+  {
+    project: 'chromium-desktop',
+    rows: 300,
+    scenarios: ['up-loaded', 'up-paging-fast', 'hand-flick', 'hand-flick-slow-cpu'],
+  },
+  // The Mac app and Safari: WebKit at desktop size, scrolled by wheel events.
+  { project: 'webkit-desktop', rows: 5000, scenarios: ['hand-flick'] },
+  { project: 'webkit-desktop', rows: 300, scenarios: ['hand-flick'] },
   // return-to-tail: Newest after fast touch paging took back 162 px at the
   // touchdown before POD-9023 (POD-9018).
   { project: 'chromium-pixel', rows: 5000, scenarios: ['fling', 'width-change', 'return-to-tail'] },
@@ -69,6 +85,7 @@ export const ANCHORING_ENGINES: Record<CheckProject, boolean> = {
   'chromium-desktop': true,
   'chromium-pixel': true,
   'webkit-iphone': false,
+  'webkit-desktop': false,
 }
 
 /** Controller writes that do not count as writes during input. Browsers suppress
@@ -83,6 +100,11 @@ export type Measure =
   | 'unexplainedMaxPx'
   /** Frames in which the reader's row left the viewport without input. */
   | 'readerRowLost'
+  /** Frames with rows missing between two rows on screen (POD-9198). */
+  | 'holeFrames'
+  /** Largest change between frames in the gap between two rows next to each
+   *  other on screen: rows inserted between them (POD-9198), px. */
+  | 'apartMaxPx'
   /** Controller writes in the input phase, all reasons. */
   | 'writesDuringInput'
   /** Rows in view left as unmounted shells at rest (POD-9066). */
@@ -132,8 +154,14 @@ export const LIMITS: Limit[] = [
     scenario: '*',
     project: '*',
     rows: '*',
-    max: { unexplainedMaxPx: 0.99, readerRowLost: 0, unmountedInViewAtRest: 0 },
-    why: 'The reader row never moves 1 px in a frame without the reader, is never lost, and no blank row stays in view.',
+    max: {
+      unexplainedMaxPx: 0.99,
+      readerRowLost: 0,
+      unmountedInViewAtRest: 0,
+      holeFrames: 0,
+      apartMaxPx: 0,
+    },
+    why: 'The reader row never moves 1 px in a frame without the reader, is never lost, and no blank row stays in view. No frame shows two rows next to each other with transcript rows missing between them, and no row enters between two rows on screen (POD-9198: an older message sat right above a recent one, then 148 missing ones pushed in between).',
   },
   {
     scenario: 'up-loaded',

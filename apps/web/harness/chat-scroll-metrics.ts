@@ -112,6 +112,17 @@ export interface RunMetrics {
   plainGestures: number
   plainUnmeasured: number
   plainVsMetricMaxPx: number
+  /** POD-9198: frames with rows missing between two rows on screen (a hole),
+   *  the most rows missing in one frame, and the first such frame. */
+  holeFrames: number
+  holeMaxRows: number
+  firstHole: { i: number; t: number; phase: string; at: string } | null
+  /** POD-9198: the largest change from one frame to the next in the gap between
+   *  two rows next to each other on screen (rows inserted between them, so the
+   *  rows on screen move by different amounts), frames with one, the worst. */
+  apartMaxPx: number
+  apartFrames: number
+  worstApart: { i: number; t: number; phase: string; at: string } | null
   /** Largest unexplained frames, for evidence. */
   worst: { i: number; t: number; u: number; phase: string; reasons: string[] }[]
 }
@@ -392,9 +403,36 @@ export function runMetrics(recorded: Timeline): RunMetrics {
       if (SCROLL_PHASES.has(b.phase)) blankFramesDuringInput += 1
     }
   }
+  let holeFrames = 0
+  let holeMaxRows = 0
+  let firstHole: RunMetrics['firstHole'] = null
+  let apartMaxPx = 0
+  let apartFrames = 0
+  let worstApart: RunMetrics['worstApart'] = null
+  for (const frame of timeline.frames) {
+    if (frame.clientHeight <= 0) continue
+    if (frame.holes) {
+      holeFrames += 1
+      holeMaxRows = Math.max(holeMaxRows, frame.holes)
+      firstHole ??= { i: frame.i, t: round(frame.t), phase: frame.phase, at: frame.holeAt ?? '' }
+    }
+    if (frame.apart) {
+      apartFrames += 1
+      if (frame.apart > apartMaxPx) {
+        apartMaxPx = frame.apart
+        worstApart = { i: frame.i, t: round(frame.t), phase: frame.phase, at: frame.apartAt ?? '' }
+      }
+    }
+  }
   return {
     frames: timeline.frames.length,
     anchoring: timeline.anchoring,
+    holeFrames,
+    holeMaxRows,
+    firstHole,
+    apartMaxPx: round(apartMaxPx),
+    apartFrames,
+    worstApart,
     unexplainedSumPx: round(sum),
     unexplainedMaxPx: round(max),
     unexplainedFrames: count,
