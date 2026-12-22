@@ -109,12 +109,14 @@ describe.skipIf(process.platform === 'win32')('persistent supervisor update cont
     }
   })
 
-  it.each([1, 3])('listens although a leaving parent removes the directory %i times', async (times) => {
+  it.each([
+    1, 3,
+  ])('listens although a leaving parent removes the directory %i times', async (times) => {
     const { runtimeDir, executor } = setup()
     const directory = join(runtimeDir, 'updates')
     // The parent this one takes over from closes its own control at the same moment, and removes
     // the directory when it finds it empty (POD-9194).
-    let left = times
+    let left: number = times
     const leave = () => {
       if (left === 0 || !existsSync(directory)) return
       try {

@@ -21,6 +21,8 @@ interface Endpoint {
   token: string
   pid: number
 }
+/** A leaving parent removes the socket directory once; the rest is margin. */
+const LISTEN_ATTEMPTS = 10
 const endpointPath = (runtimeDir: string) => join(runtimeDir, 'machine-update-control.json')
 
 export class MachineUpdateControlError extends Error {
@@ -135,10 +137,28 @@ export async function startMachineUpdateControl(
     // PID). Remove it only when nothing answers; a live listener stays refused with EADDRINUSE.
     await prepareUserSocketPath(endpoint.socketPath, 'machine update control socket')
   }
-  await new Promise<void>((resolve, reject) => {
-    listener.once('error', reject)
-    listener.listen(endpoint.socketPath, resolve)
-  })
+  const listen = () =>
+    new Promise<void>((resolve, reject) => {
+      listener.once('error', reject)
+      listener.listen(endpoint.socketPath, resolve)
+    })
+  // THE LEAVING PARENT REMOVES THIS DIRECTORY (POD-9194). In a handover it closes its own control
+  // while this one starts, and removes the directory when it finds it empty: before this socket is
+  // in it. Make it again and listen again. Once the socket is there, the directory is not empty.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await listen()
+      break
+    } catch (error) {
+      if (
+        process.platform === 'win32' ||
+        attempt === LISTEN_ATTEMPTS ||
+        (error as NodeJS.ErrnoException).code !== 'ENOENT'
+      )
+        throw error
+      mkdirSync(root, { recursive: true, mode: 0o700 })
+    }
+  }
   if (process.platform !== 'win32') chmodSync(endpoint.socketPath, 0o600)
   const publish = () => {
     const temporary = `${endpointPath(runtimeDir)}.${process.pid}.tmp`
