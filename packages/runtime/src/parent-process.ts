@@ -514,9 +514,21 @@ export async function defaultProbeDaemonHealth(own?: {
       isCurrentProcess && connectivity?.state === 'blocked'
         ? connectivity.blockedReason
         : undefined,
+    ...(isCurrentProcess && connectivity.state !== 'connected' && connectivity.lastError
+      ? { lastError: connectivity.lastError }
+      : {}),
     connected: isCurrentProcess && connectivity?.state === 'connected',
     appVersion: isCurrentProcess ? (connectivity?.appVersion ?? null) : null,
     convergedVersion: isCurrentProcess ? (connectivity?.convergedVersion ?? null) : null,
+  }
+}
+
+/** The daemon is up but not linked: say what its last attempt met, when it said so. */
+function silentDaemon(probe: DaemonHandoverHealthProbe): GateRefusal {
+  return {
+    child: 'daemon',
+    because: 'silent',
+    ...(probe.lastError ? { reason: probe.lastError } : {}),
   }
 }
 
@@ -1601,7 +1613,7 @@ export class ParentProcess {
         detail: {
           refusedBy: probe.blockedReason
             ? { child: 'daemon', because: 'refused', reason: probe.blockedReason }
-            : { child: 'daemon', because: 'silent' },
+            : silentDaemon(probe),
           proved: own.stack,
           connected: probe.connected,
           appVersion: probe.appVersion,
@@ -1629,7 +1641,7 @@ export class ParentProcess {
         daemonConnected: probe.daemonConnected,
         refusedBy: daemon.blockedReason
           ? { child: 'daemon', because: 'refused', reason: daemon.blockedReason }
-          : { child: 'daemon', because: 'silent' },
+          : silentDaemon(daemon),
       },
     }
   }

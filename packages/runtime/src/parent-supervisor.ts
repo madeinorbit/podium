@@ -418,6 +418,8 @@ export function proveOwnStack(input: {
 export interface DaemonHandoverHealthProbe {
   connected: boolean
   blockedReason?: string
+  /** The daemon's last socket or directory error while it is not linked. */
+  lastError?: string
   appVersion: string | null
   convergedVersion: string | null
 }

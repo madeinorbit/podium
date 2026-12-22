@@ -6,6 +6,11 @@ describe('health gate sentences', () => {
     [{ child: 'daemon', because: 'refused', reason: 'protocol-mismatch: peer wire version too new' }, 'daemon-refused-wire', 'refused by the server (protocol-mismatch: peer wire version too new)'],
     [{ child: 'daemon', because: 'refused', reason: 'authorization denied' }, 'daemon-refused', 'authorization denied'],
     [{ child: 'daemon', because: 'silent' }, 'daemon-silent', 'did not report healthy'],
+    [
+      { child: 'daemon', because: 'silent', reason: 'the server is older than this machine (HTTP 404)' },
+      'daemon-silent',
+      'did not report healthy (last connection error: the server is older than this machine (HTTP 404))',
+    ],
     [{ child: 'server', because: 'not-spawned' }, 'server-not-spawned', 'was not spawned'],
     [{ child: 'server', because: 'unspawnable', fault: 'no-lifecycle-channel' }, 'server-unspawnable', 'no-lifecycle-channel'],
     [{ child: 'daemon', because: 'channel-closed' }, 'daemon-channel-closed', 'closed its lifecycle channel'],

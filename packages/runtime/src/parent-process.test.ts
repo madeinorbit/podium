@@ -2892,6 +2892,60 @@ it('daemon health only includes a blocked reason for the expected process', asyn
   }
 })
 
+it('a successor gate names the last connection error of its own unlinked daemon', async () => {
+  const { state } = installDirs('2.0.0')
+  const prior = process.env.PODIUM_STATE_DIR
+  process.env.PODIUM_STATE_DIR = state
+  const clock = fakeClock()
+  try {
+    writeDaemonHealth(
+      {
+        state: 'disconnected',
+        processId: 12345,
+        appVersion: '2.0.0',
+        lastError: 'the server is older than this machine (HTTP 404)',
+      },
+      state,
+    )
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        stateDir: state,
+        installBinary: '/unused/podium/podium',
+        children: ['daemon'],
+        env: { PODIUM_APP_VERSION: '2.0.0', [PARENT_SUCCESSOR_ENV]: '1' },
+        spawn: ((_cmd, args, options) =>
+          channelChild(
+            12345,
+            args,
+            options,
+          ) as unknown as ReturnType<SpawnChildFn>) as SpawnChildFn,
+        now: clock.now,
+        sleep: async (ms) => {
+          clock.advance(ms)
+        },
+        notify: () => {},
+        exit: () => {},
+      }),
+    )
+    await parent.start()
+    expect(parent.isBootHealthy()).toBe(false)
+    const verdict = JSON.parse(
+      readFileSync(join(state, 'run', `supervisor-gate-${process.pid}.json`), 'utf8'),
+    )
+    expect(verdict.detail.refusedBy).toEqual({
+      child: 'daemon',
+      because: 'silent',
+      reason: 'the server is older than this machine (HTTP 404)',
+    })
+    // Another process's error says nothing about this daemon.
+    expect((await defaultProbeDaemonHealth({ pid: 54321 })).lastError).toBeUndefined()
+  } finally {
+    if (prior === undefined) delete process.env.PODIUM_STATE_DIR
+    else process.env.PODIUM_STATE_DIR = prior
+  }
+})
+
 it('observes idle daemon refusal even before the child reports ready', async () => {
   const clock = fakeClock()
   const refusal = vi.fn()
