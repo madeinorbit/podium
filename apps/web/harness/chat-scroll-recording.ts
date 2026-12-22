@@ -452,6 +452,70 @@ const SCENARIOS: Record<string, Scenario> = {
       }
     },
   },
+  // POD-9198: the pinned shelf right after opening, while the prompt of the turn
+  // the window starts in is kept out of flow: the shelf must name the prompt of
+  // the row being read, and a click on it must land on that prompt in flow.
+  'shelf-after-open': {
+    group: 'jumps',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: async (ctx) => {
+      type Shelf = {
+        reader: string | null
+        expectedKey: string | null
+        shelfShown: boolean
+        shelfRight: boolean
+        rendered: boolean
+        detached: boolean
+        placeholder: boolean
+        inView: boolean
+      }
+      const shelf = () => ctx.call<Shelf | null>('__chatScroll.shelf()')
+      let shown = 0
+      let wrong = 0
+      let detachedShown = 0
+      let clicked: Shelf | null = null
+      let landed: Shelf | null = null
+      await ctx.phase('rest')
+      await sleep(400)
+      for (let step = 0; step < 30 && !clicked; step += 1) {
+        await bursts(ctx, 1, -700, 120, 500)
+        const now = await shelf()
+        if (!now?.shelfShown) continue
+        shown += 1
+        if (!now.shelfRight) wrong += 1
+        if (now.detached) {
+          detachedShown += 1
+          clicked = now
+          await ctx.phase('jump')
+          await ctx.mark('shelf click')
+          await ctx.page
+            .locator('.brief-shelf')
+            .first()
+            .click({ position: { x: 40, y: 10 } })
+          await sleep(2500)
+          await ctx.phase('rest')
+          await sleep(600)
+          landed = await ctx.call<Shelf | null>(
+            `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
+              const row = s.querySelector('[data-transcript-row="' + arg + '"]');
+              const r = row?.getBoundingClientRect();
+              return { reader: null, expectedKey: arg, shelfShown: false, shelfRight: false,
+                rendered: Boolean(row), detached: row?.hasAttribute('data-transcript-detached') ?? false,
+                placeholder: row?.hasAttribute('data-transcript-placeholder') ?? false,
+                inView: Boolean(r) && r.height > 0 && r.bottom > box.top && r.top < box.bottom } })()`,
+            now.expectedKey,
+          )
+        }
+      }
+      return {
+        shelfShownSteps: shown,
+        shelfWrongSteps: wrong,
+        detachedShown,
+        clickedKey: clicked?.expectedKey ?? 'no detached prompt on the shelf',
+        landedInFlowInView: landed ? landed.inView && !landed.detached : null,
+      }
+    },
+  },
   // POD-9198: a chat evicted while its reader was up in the history opens again
   // at that row: right after the open, the row is one the open leaves unmeasured.
   'remembered-after-open': {

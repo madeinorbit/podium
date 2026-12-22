@@ -44,6 +44,7 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
       'hand-flick-640',
       'jumps-after-open',
       'remembered-after-open',
+      'shelf-after-open',
     ],
   },
   // The denominators of the frame-cost ratios.
@@ -56,7 +57,13 @@ export const CHECK_RECORDINGS: CheckRecording[] = [
   {
     project: 'webkit-desktop',
     rows: 5000,
-    scenarios: ['hand-flick', 'hand-flick-640', 'jumps-after-open', 'remembered-after-open'],
+    scenarios: [
+      'hand-flick',
+      'hand-flick-640',
+      'jumps-after-open',
+      'remembered-after-open',
+      'shelf-after-open',
+    ],
   },
   { project: 'webkit-desktop', rows: 300, scenarios: ['hand-flick'] },
   // return-to-tail: Newest after fast touch paging took back 162 px at the

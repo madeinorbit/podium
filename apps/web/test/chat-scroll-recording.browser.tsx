@@ -1009,6 +1009,39 @@ function installChat() {
       remounts: remountLog,
       setPane,
       composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
+      /** POD-9198: the shelf against the transcript. The prompt the reader's row
+       *  belongs to, what the shelf shows, and where that prompt's row is. */
+      shelf() {
+        const scroller = feedScroller()
+        const reader = (window as any).__chatScroll.readerRow() as { key: string } | null
+        const index = Number(/r-(\d+)/.exec(reader?.key ?? '')?.[1] ?? -1)
+        if (!scroller || index < 0) return null
+        let at = index
+        while (at >= 0 && !(items[at]?.role === 'user' && items[at]?.promptEntry)) at -= 1
+        const expected = at >= 0 ? items[at]! : undefined
+        const firstLine = String(expected?.text ?? '')
+          .split('\n')[0]!
+          .replace(/[*_`]/g, '')
+        const shelfText = (
+          document.querySelector<HTMLElement>('.brief-shelf-text')?.innerText ?? ''
+        ).trim()
+        const row = expected
+          ? scroller.querySelector<HTMLElement>(`[data-transcript-row="${expected.id}"]`)
+          : null
+        const box = scroller.getBoundingClientRect()
+        const rect = row?.getBoundingClientRect()
+        return {
+          reader: reader?.key ?? null,
+          expectedKey: expected?.id ?? null,
+          shelfShown: shelfText !== '',
+          shelfRight: shelfText !== '' && shelfText.startsWith(firstLine.slice(0, 24).trim()),
+          rendered: Boolean(row),
+          detached: row?.hasAttribute('data-transcript-detached') ?? false,
+          placeholder: row?.hasAttribute('data-transcript-placeholder') ?? false,
+          inView:
+            Boolean(rect) && rect!.height > 0 && rect!.bottom > box.top && rect!.top < box.bottom,
+        }
+      },
       /** Words found in exactly one message, `fromEnd` messages above the newest
        *  (POD-9198: a Find result in rows an open leaves unmeasured). */
       phrase(fromEnd: number) {
