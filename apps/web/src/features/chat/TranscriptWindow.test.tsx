@@ -628,6 +628,30 @@ it('lands a jump into unmeasured rows with its true neighbours: the gap fills up
   expect(gapIsHead()).toBe(true)
 })
 
+it('measures a viewport of the gap above a revealed row, so the jump centres it at once (POD-9198)', () => {
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="centre" count={100} open={16} />))
+  // Rows lie one after another at their own heights: an unmeasured row takes no room.
+  const own = (row: HTMLElement) => row.hasAttribute('data-transcript-placeholder') ? Number.parseFloat(row.style.height) || 0 : rowHeight
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function(this: HTMLElement) {
+    if (!this.dataset.transcriptRow) return rect(0, 400) as DOMRect
+    let y = 0
+    for (const row of host.querySelectorAll<HTMLElement>('[data-transcript-row]')) {
+      if (row === this) break
+      y += own(row)
+    }
+    return rect(y, own(this)) as DOMRect
+  })
+  act(() => {
+    shell(40).dispatchEvent(new Event('podium-transcript-reveal', { bubbles: true }))
+  })
+  const measured = Array.from({ length: 40 }, (_, index) => index).filter(index => shell(index).style.height !== '0px')
+  // A viewport (400 px) is five rows: at least that many, not the whole gap.
+  expect(measured.length).toBeGreaterThanOrEqual(5)
+  expect(measured.length).toBeLessThan(40)
+  expect(gapIsHead()).toBe(true)
+})
+
 it('fills the gap above a reader the wheel moves in one batch, not row by row', () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   top = 100 * 80 - 400

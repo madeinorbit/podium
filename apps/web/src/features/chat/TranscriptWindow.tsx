@@ -46,6 +46,8 @@ const BACKFILL_BUDGET_MS = 8
  *  the fills between flicks, where the controller writes their subpixel rest. */
 const WHEEL_ACTIVE_MS = 150
 const WHEEL_BATCH = 160
+/** Unmeasured rows a reveal measures per step above its row, to centre it. */
+const REVEAL_BATCH = 16
 const layoutUnits = new WeakMap<Document, number>()
 // Client rects lose subpixel precision at million-pixel document coordinates.
 // The shell has no padding/border, so its resolved CSS height is its flow size.
@@ -857,6 +859,21 @@ export function useTranscriptWindow(
         mounted.current.add(shell!.dataset.transcriptRow!)
         entry.publish(true)
       })
+      // The controller centres the row next: measure a viewport of the gap
+      // above it first, still from the gap's bottom, or it lands at the top
+      // edge and every later page load re-centres it (POD-9198).
+      const above = () =>
+        entry.node.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top +
+        scroll.scrollTop
+      for (let room = above(); room < scroll.clientHeight; ) {
+        let filled = 0
+        flushSync(() => {
+          filled = fillFromBottom(REVEAL_BATCH).length
+        })
+        if (!filled) break
+        room = above()
+      }
       // Restore the surrounding rows before the controller moves the viewport.
       // The extra viewport covers centering a short row; a tall row keeps both
       // of its edges ready. The normal refresh releases any excess afterwards.
