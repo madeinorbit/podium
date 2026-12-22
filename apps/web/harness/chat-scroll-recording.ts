@@ -184,6 +184,30 @@ async function bursts(ctx: Ctx, count: number, dy: number, durationMs: number, r
   }
 }
 
+const WHEEL_ONLY = 'wheel input only'
+async function handFlicks(ctx: Ctx, slowdown: number): Promise<Outcome> {
+  const box = await ctx.feedBox()
+  const x = Math.round(box.x + box.width / 2)
+  const y = Math.round(box.y + box.height / 2)
+  await ctx.page.mouse.move(x, y)
+  if (slowdown > 1) await ctx.cdp!.send('Emulation.setCPUThrottlingRate', { rate: slowdown })
+  await ctx.phase('input')
+  const sent: Promise<unknown>[] = []
+  for (let flick = 0; flick < 12; flick += 1) {
+    let due = Date.now()
+    for (let step = 110; step > 2; step *= 0.95) {
+      sent.push(ctx.page.mouse.wheel(0, -step).catch(() => {}))
+      due += 16
+      await sleep(Math.max(0, due - Date.now()))
+    }
+    await sleep(350)
+  }
+  await Promise.all(sent)
+  await ctx.phase('rest')
+  if (slowdown > 1) await ctx.cdp!.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+  await sleep(1500)
+  return { slowdown }
+}
 const NO_FLING = 'no touch input on a desktop pointer device'
 const MOBILE_SCROLLBAR = 'overlay scrollbars on a phone: nothing to drag'
 
@@ -335,6 +359,23 @@ const SCENARIOS: Record<string, Scenario> = {
       await ctx.call('__chatScroll.setPageDelay(arg)', 150)
     },
     record: (ctx) => upPaging(ctx, -400, 200),
+  },
+  // A hand on a trackpad: flicks sent on the clock, never waiting for the page.
+  // The other scenarios await each event, so their input stops while the main
+  // thread is busy and the reader never outruns the loaded rows.
+  'hand-flick': {
+    group: 'hand',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: (ctx) => handFlicks(ctx, 1),
+  },
+  'hand-flick-slow-cpu': {
+    group: 'hand',
+    unsupported: {
+      'chromium-pixel': WHEEL_ONLY,
+      'webkit-iphone': WHEEL_ONLY,
+      'webkit-desktop': 'CPU throttling is a Chromium protocol command',
+    },
+    record: (ctx) => handFlicks(ctx, 6),
   },
   // POD-9018: back to the tail with Newest after paging 4 pages up.
   'return-to-tail': {
