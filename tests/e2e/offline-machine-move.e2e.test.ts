@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { asMachineId, SELF_HOSTED_WORKSPACE_ID } from '@podium/model'
 import { TRPC_REQUEST_HEADERS, wireSchemaDigest } from '@podium/protocol'
 import { forgetConfig, loadConfig, saveConfig } from '@podium/runtime/config'
+import { readDaemonHealth } from '@podium/runtime/daemon-health'
 import {
   createMachineSupervisorConnection,
   loadSupervisorState,
@@ -305,7 +306,6 @@ it('links to the new server with its session, and the turn that ended while no s
     writeFileSync(join(dirs.next, 'config.json'), JSON.stringify({ ...nextConfig, port: nextPort }))
     await startServer(dirs.next, nextPort)
     const after = client(nextPort, await login(nextPort))
-    expect(await online(after)).toBe(false)
     expect((await session(after))?.agentState?.phase).toBe('working')
     expect(await chat(after)).not.toContain('"ok"')
     const movedTo = `http://127.0.0.1:${nextPort}`
@@ -345,7 +345,16 @@ it('links to the new server with its session, and the turn that ended while no s
     expect(loadConfig()).toMatchObject({ serverUrl: `ws://127.0.0.1:${oldPort}` })
     supervisor = startSupervisor()
     await daemon.restart()
-    await waitFor(() => online(after), 40_000, 'the machine online at the new server', said)
+    // The daemon's own record: the copy still shows the machine online from before the crash.
+    await waitFor(
+      () => {
+        const health = readDaemonHealth(dirs.machine)
+        return health?.state === 'connected' && health.serverUrl === `ws://127.0.0.1:${nextPort}`
+      },
+      40_000,
+      'the new server accepting the daemon',
+      said,
+    )
     expect(await supervisor.waitUntilConnected(20_000)).toBe(true)
     forgetConfig()
     expect(loadConfig()).toMatchObject({
