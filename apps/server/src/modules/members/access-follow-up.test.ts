@@ -12,7 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { assignHostMachine } from '../../test-support/host-daemon'
-import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
+import {
+  composedJobStore,
+  crashBetweenEffectAndFinish,
+  runJobNow,
+  runJobTwice,
+} from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle } from '../../test-support/reactions'
 import { testRecordWritingStores } from '../../test-support/record-writing-stores'
@@ -369,10 +374,18 @@ describe('statement counts', () => {
         await runningSession(`session-${id}`, id)
       }
       await change(f)
+      // The run is counted as the worker makes it: its store composed before the job starts.
+      await composedJobStore(store.database, store.workspaceId)
+      await store.effectsSettled()
       return f
     },
     target: () => store,
-    run: async (f: Fixture) => await runJobNow(store.database, f.kinds, target()),
+    run: async (f: Fixture) => {
+      const result = await runJobNow(store.database, f.kinds, target())
+      // The commit's delivery to its subscribers reads the session after it: count it here.
+      await store.effectsSettled()
+      return result
+    },
     check: async (result: unknown) => {
       expect((result as { outcome?: string } | undefined)?.outcome).toBe('done')
     },
@@ -383,7 +396,8 @@ describe('statement counts', () => {
       pin('member disable follow-up', () => memberFacts(store).disable(MEMBER)),
       // POD-7907: an access stop is never refused for a full backlog, so its creation no longer
       // counts the machine's waiting commands: 15 -> 14.
-      14,
+      // POD-9189: counted with the change log attached, as in production: 14 -> 24.
+      24,
     )
   })
 
@@ -397,7 +411,8 @@ describe('statement counts', () => {
       // POD-8267 (statement diff against 94880b17f59, at c67725f614): the disable, its run and
       // the re-enable read one more session row, the session's queued input and one more of
       // its machine commands: 15 -> 18.
-      18,
+      // POD-9189: counted with the change log attached, as in production: 18 -> 28.
+      28,
     )
   })
 
@@ -407,7 +422,8 @@ describe('statement counts', () => {
       // POD-7907: the access stop skips the backlog count: 26 -> 25.
       // POD-8267 (statement diff against 94880b17f59, at c67725f614): the removal deletes one
       // job row by kind and key: 25 -> 26.
-      26,
+      // POD-9189: counted with the change log attached, as in production: 26 -> 40.
+      40,
     )
   })
 })

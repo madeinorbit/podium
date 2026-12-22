@@ -9,8 +9,14 @@
 import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import type { ApiServices } from '../api-services'
+import { ledgerFor } from '../ledger-composition'
 import type { JobKinds } from '../modules/jobs/kinds'
-import { JobRunner, type JobRunResult } from '../modules/jobs/runner'
+import {
+  JobRunner,
+  type JobRunnerOptions,
+  type JobRunResult,
+  type JobStoreHold,
+} from '../modules/jobs/runner'
 import type { StoreDatabase } from '../store'
 import { GLOBAL_CONTEXT } from '../store/executor/transaction-context'
 import { INSTALL_JOB_SCOPE, type ScheduleJobRow } from '../store/jobs'
@@ -39,13 +45,40 @@ function bound(lane: string, workspace: string, target: RunJobTarget) {
   }
 }
 
+/**
+ * A job's store in a test, composed as the background worker composes it (POD-9189): the change
+ * log attached and the ledger over it, on the test's own store object, which stays open. From
+ * here the store refuses a write of a synced row outside a change-log commit, the test's own
+ * later writes included: seed such rows before the first run, or commit them.
+ */
+export async function composedJobStore(
+  database: Pick<StoreDatabase, 'workspace'>,
+  workspaceId: WorkspaceId,
+): Promise<JobStoreHold> {
+  const store = await database.workspace(workspaceId)
+  await store.attachChangeLog()
+  ledgerFor(store, { now: Date.now, effectExecutors: { get: () => undefined } })
+  return { store, release: () => undefined }
+}
+
+/** A job runner of a test; without a `workspaceStore`, over {@link composedJobStore}. */
+export function testRunner(
+  options: Omit<JobRunnerOptions, 'workspaceStore'> &
+    Partial<Pick<JobRunnerOptions, 'workspaceStore'>>,
+): JobRunner {
+  return new JobRunner({
+    workspaceStore: async (id) => await composedJobStore(options.database, id),
+    ...options,
+  })
+}
+
 /** A runner over `kinds` that never polls: tests call `runNow`. */
 export function testJobRunner(
   database: StoreDatabase,
   kinds: JobKinds,
   holder = 'test-runner',
 ): JobRunner {
-  return new JobRunner({ database, kinds, lane: 'worker', holder })
+  return testRunner({ database, kinds, lane: 'worker', holder })
 }
 
 /**
@@ -72,7 +105,7 @@ export async function runJobNow(
       payloadJson: existing?.payloadJson ?? null,
     })
   }
-  const runner = new JobRunner({
+  const runner = testRunner({
     database,
     kinds,
     lane: kind.lane,
@@ -80,7 +113,7 @@ export async function runJobNow(
     ...(target.services
       ? {
           workspaceStore: async (id: WorkspaceId) => ({
-            store: await database.workspace(id),
+            store: (await composedJobStore(database, id)).store,
             services: target.services,
             release: () => undefined,
           }),
@@ -154,7 +187,10 @@ export async function crashBetweenEffectAndFinish(
     holdMs: kind.holdMs,
   })
   if (!claimed) throw new Error('the job was not due for the crashing runner')
-  const store = workspace === INSTALL_JOB_SCOPE ? undefined : await database.workspace(workspace)
+  const store =
+    workspace === INSTALL_JOB_SCOPE
+      ? undefined
+      : (await composedJobStore(database, workspace)).store
   const crash = new Error('the process died before the finish')
   const parsed = kind.payload.safeParse(
     claimed.payloadJson === null ? undefined : JSON.parse(claimed.payloadJson),
@@ -192,7 +228,7 @@ export async function crashBetweenEffectAndFinish(
   // The crashed runner's hold runs out by the database's clock.
   const deadline = Date.now() + kind.holdMs + 10_000
   for (;;) {
-    const takeover = new JobRunner({
+    const takeover = testRunner({
       database,
       kinds,
       lane: kind.lane,

@@ -9,7 +9,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
-import { runJobNow, runJobTwice } from '../../test-support/jobs'
+import { composedJobStore, runJobNow, runJobTwice, testRunner } from '../../test-support/jobs'
 import { addMachine } from '../../test-support/member-machine-fixture'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -231,17 +231,25 @@ describe('sessions.queued-input', () => {
 
   it('one run is one read and one delivery per session, whatever the rows', async () => {
     const statementsOf = async () => {
-      const run = await countStatements(store, () => runJobNow(store.database, kinds, target()))
+      const run = await countStatements(store, async () => {
+        const result = await runJobNow(store.database, kinds, target())
+        // The commit's delivery to its subscribers reads the session after it: count it here.
+        await store.effectsSettled()
+        return result
+      })
       expect(run.result?.outcome).toBe('again')
       return run
     }
     await seed('machine-a', 'live-a', 'live', 1)
+    await composedJobStore(store.database, store.workspaceId)
+    await store.effectsSettled()
     const one = await statementsOf()
     expect(inserts(one.byQuery, 'machine_commands')).toBe(1)
 
     // Many rows on another session: the session with an open delivery is not read again, and
     // thirty rows cost what one did.
     await seed('machine-a', 'live-a2', 'live', 30)
+    await store.effectsSettled()
     const many = await statementsOf()
     expect(many.statements).toBe(one.statements)
     expect(inserts(many.byQuery, 'machine_commands')).toBe(1)
@@ -273,7 +281,7 @@ describe('sessions.queued-input', () => {
 
   it('a workspace with no queued row has no job row, and an idle runner never names the kind', async () => {
     await seed('machine-a', 'live-a', 'live', 0)
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: store.database,
       kinds,
       lane: 'worker',

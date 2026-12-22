@@ -6,11 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { type BackgroundWorker, startBackgroundWorker } from '../background-worker'
 import { createJobKinds, type JobKindRef, NO_PAYLOAD } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
 import { loadPluginJobKinds } from '../plugin-job-kinds'
 import { pluginJobs } from '../plugin-jobs'
 import type { PluginJobKindDefinition, PodiumPlugin, ServerErrorReport } from '../plugins'
 import type { SessionStore } from '../store'
+import { testRunner } from '../test-support/jobs'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 
 const definition = (kind = 'test.ping'): PluginJobKindDefinition<undefined> => ({
@@ -308,7 +308,7 @@ describe('plugin jobs on the background worker', () => {
     )
     await jobs.schedule(ping, { key: 'park', payload: { n: 1 } })
     await jobs.schedule(recurring, { key: 'recurring', payload: undefined })
-    const runner = new JobRunner({ database: store.database, kinds, lane: 'worker' })
+    const runner = testRunner({ database: store.database, kinds, lane: 'worker' })
     try {
       expect(await runner.runNow('test.ping', '', 'park')).toMatchObject({ outcome: 'parked' })
       expect(await runner.parked()).toContainEqual({

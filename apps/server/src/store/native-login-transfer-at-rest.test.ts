@@ -17,10 +17,10 @@ import type { AnyMachineQueryKind, PortableCredentialBundle } from '@podium/prot
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createJobKinds } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
 import { defineLoginCopyJob, LOGIN_COPY, loginCopyKey } from '../modules/machines/login-copy-job'
 import { LoginPropagationService } from '../modules/machines/login-propagation'
 import { SessionStore } from '../store'
+import { testRunner } from '../test-support/jobs'
 
 const owner = asUserId('user:owner')
 
@@ -197,7 +197,7 @@ describe('a native login transfer at rest', () => {
       atInstall.bytes = heldIn(databaseBytes(dbPath), bundle)
       return { installed: ['codex'], failed: [] }
     }
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: store.database,
       kinds,
       lane: 'worker',

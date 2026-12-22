@@ -164,9 +164,7 @@ export function identityJobRunner(
         composeWorkspaceLedger(store, { now: Date.now })
         return { store, release: () => undefined }
       }
-      return runner.workspaceStore
-        ? await runner.workspaceStore(id)
-        : { store: await runner.database.workspace(id), release: () => undefined }
+      return await runner.workspaceStore(id)
     },
     lane: 'identity',
     sleepUntilDue: true,
