@@ -9,6 +9,7 @@
  * gone gets no row.
  */
 
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import {
   asMachineId,
   asSessionId,
@@ -19,12 +20,17 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ledgerFor } from '../ledger-composition'
+import { bindFileJobStorage } from '../modules/files/job-storage'
 import { createJobKinds } from '../modules/jobs/kinds'
+import { JobRunner } from '../modules/jobs/runner'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../modules/sessions/chat-copy'
 import { defineChatCopyJob, planChatCopy } from '../modules/sessions/chat-copy-job'
+import { CHAT_PACK, defineChatPackJob } from '../modules/sessions/chat-pack-job'
 import type { SessionStore } from '../store'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { testRecordWritingStores } from '../test-support/record-writing-stores'
 import { seedSessionRow } from '../test-support/session-row-seed'
 import { storeSql } from '../test-support/store-sql'
 import { CHAT_COPY_PROGRESS_KEY } from './chat-items'
@@ -289,5 +295,135 @@ describe('chat.copy-runtime-items', () => {
       Array.from({ length: 10 }, (_, i) => i - 29),
     )
     expect(first.next).toMatchObject({ session: id, slot: 10, total: 30 })
+  })
+
+  /**
+   * AS THE BACKGROUND WORKER RUNS IT (POD-9189): the job's store has its change log attached, so
+   * a write of a synced row outside a change-log commit is refused. The copy sets the session's
+   * `has_transcript`, which the synced session record carries.
+   */
+  it('copies with the change log attached, and clients learn that the sessions have a transcript', async () => {
+    const store = await openTestStore(':memory:')
+    stores.push(store)
+    const ids: SessionId[] = []
+    const events: { subject: string; payload: Payload }[] = []
+    for (let s = 0; s < 3; s++) {
+      const id = await sessionRow(store, `copy-live-${s}`)
+      ids.push(id)
+      for (let i = 0; i < 4; i++)
+        events.push({ subject: id, payload: complete(item(`k-${s}-${i}`, `older ${i}`)) })
+    }
+    await writeEvents(store, events)
+    const options = { now: Date.now, effectExecutors: { get: () => undefined } }
+    const jobStores = testRecordWritingStores(store.database, options)
+    const { ledger } = ledgerFor(await jobStores.store(store.workspaceId), options)
+    const before = await ledger.cursor()
+    const kinds = createJobKinds()
+    const kind = defineChatCopyJob(kinds, 5)
+    const runner = new JobRunner({
+      database: store.database,
+      kinds,
+      lane: 'worker',
+      workspaceStore: jobStores.workspaceStore,
+    })
+    const outcomes: unknown[] = []
+    try {
+      for (let run = 0; run < 10 && outcomes.at(-1) !== 'done'; run++) {
+        await store.database.jobs.schedule({
+          workspace: store.workspaceId,
+          kind: kind.kind,
+          key: '',
+          lane: 'worker',
+          dueAt: 0,
+          payloadJson: null,
+        })
+        const result = await runner.runNow(kind.kind, store.workspaceId)
+        if (result?.error !== undefined) throw new Error(result.error)
+        outcomes.push(result?.outcome)
+      }
+    } finally {
+      await runner.close(0)
+    }
+    expect(outcomes.at(-1)).toBe('done')
+    for (const [s, id] of ids.entries()) {
+      expect((await rowsOf(store, id)).map((row) => [row.item_key, row.seq])).toEqual(
+        [0, 1, 2, 3].map((i) => [`k-${s}-${i}`, i - 3]),
+      )
+      expect((await store.sessions.getSession(id))?.hasTranscript).toBe(true)
+    }
+    const { changes } = await ledger.authority.committedAfter(before, 100)
+    const told = changes.filter(
+      (change) =>
+        change.entity === 'session' &&
+        (change.value as { transcriptAvailable?: boolean } | undefined)?.transcriptAvailable ===
+          true,
+    )
+    // Each session once, however many runs its items took.
+    expect(told.map((change) => change.entityId).sort()).toEqual([...ids].sort())
+    await jobStores.close()
+  })
+
+  /**
+   * STARTED LATE (POD-9189): the gate has stored items for days, in rows and, for a session quiet
+   * for a week, in pack files. The event log still carries those items too. The copy adds only
+   * what neither holds, below them.
+   */
+  it('started late, adds no item the gate stored, whether it is a row or packed', async () => {
+    const store = await openTestStore(':memory:')
+    stores.push(store)
+    const files = new MemoryBlobStorage()
+    bindFileJobStorage(store.database, files, { runWriter: async (fn) => await fn() })
+    const quiet = await sessionRow(store, 'copy-late-packed')
+    const busy = await sessionRow(store, 'copy-late-rows')
+    const older = (subject: string) =>
+      ['o-1', 'o-2', 'both'].map((key) => ({
+        subject,
+        payload: complete(item(key, `older ${key}`)),
+      }))
+    await writeEvents(store, [...older(quiet), ...older(busy)])
+    // The gate's own items: each in the event log and in `chat_items`, `both` changed since.
+    const gate = async (id: SessionId, now: number) =>
+      await storeSql(store).transaction(async () => {
+        for (const entry of [item('both', 'the gate body'), item('g-1', 'gate 1')]) {
+          await store.events.appendEvent({
+            ts: at(60_000),
+            kind: RUNTIME_EVENT_LOG_KIND,
+            subject: id,
+            payload: { ...complete(entry), at: at(60_000), provenance: 'live' },
+          })
+          await store.chatItems.append(id, [entry], { now })
+        }
+      })
+    const now = Date.now()
+    await gate(quiet, now - 8 * 24 * 60 * 60 * 1000)
+    await gate(busy, now)
+    const kinds = createJobKinds()
+    defineChatPackJob(kinds)
+    for (let run = 0; run < 2; run++) {
+      await runJobNow(store.database, kinds, {
+        kind: CHAT_PACK.kind,
+        workspace: store.workspaceId,
+        key: quiet,
+      })
+    }
+    expect(await rowsOf(store, quiet)).toEqual([])
+    expect(await store.chatPacks.ofSession(quiet)).toHaveLength(1)
+
+    await copyAll(store, 100)
+    for (const id of [quiet, busy]) {
+      const { items } = await store.chatItems.newest(id, 100)
+      expect(items.map((entry) => [entry.key, entry.item.text])).toEqual([
+        ['o-1', 'older o-1'],
+        ['o-2', 'older o-2'],
+        ['both', 'the gate body'],
+        ['g-1', 'gate 1'],
+      ])
+      // The gate's items stand where they stood; the copied ones lie below, with newer revs.
+      expect(items.slice(2).map((entry) => [entry.seq, entry.rev])).toEqual([
+        [1, 1],
+        [2, 2],
+      ])
+      expect(items.slice(0, 2).every((entry) => entry.seq <= 0 && entry.rev > 2)).toBe(true)
+    }
   })
 })
