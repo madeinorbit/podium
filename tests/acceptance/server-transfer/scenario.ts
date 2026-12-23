@@ -609,7 +609,12 @@ async function waitForTargetDone(operationId: string) {
 }
 
 /** The refusals that a machine's daemon link, still on its way back, ends by itself. */
-const NOT_BACK_YET = ["this server's own machine is not connected yet", 'target machine is offline']
+const NOT_BACK_YET = [
+  "this server's own machine is not connected yet",
+  'target machine is offline',
+  // Said of every machine whose daemon is not linked now, also of one that is dialing back.
+  'target machine runs no Podium daemon',
+]
 
 /**
  * The next move after one that ended, asked for as a person does it: a machine can show as online
