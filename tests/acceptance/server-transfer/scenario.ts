@@ -87,6 +87,9 @@ function api(baseUrl: string): ReturnType<typeof createTRPCClient<AppRouter>> {
   })
 }
 
+/** Waiting longer cannot help: `eventually` passes it on at once. */
+class CaseFailed extends Error {}
+
 async function eventually<T>(
   read: () => T | Promise<T>,
   accept: (value: T) => boolean,
@@ -101,6 +104,7 @@ async function eventually<T>(
       last = await read()
       if (accept(last)) return last
     } catch (error) {
+      if (error instanceof CaseFailed) throw error
       lastError = error
     }
     await Bun.sleep(50)
@@ -580,15 +584,37 @@ async function lostReplyCase(
   }
 }
 
+/** The move with this id ended on the source without moving: its own reason, now. */
+async function refuseFailedMove(operationId: string): Promise<void> {
+  const rows = await api(sourceUrl)
+    .operations.history.query({ kind: 'server-move', limit: 20 })
+    // The source is gone or on its way: that is what a move that works does to it.
+    .catch(() => [])
+  const failed = rows.find((entry) => entry.id === operationId && entry.state === 'failed')
+  if (failed) throw new CaseFailed(`the move failed: ${JSON.stringify(failed.error)}`)
+}
+
 async function waitForTargetDone(operationId: string) {
   const history = await eventually(
-    () => api(targetUrl).operations.history.query({ kind: 'server-move', limit: 20 }),
+    async () => {
+      await refuseFailedMove(operationId)
+      return await api(targetUrl).operations.history.query({ kind: 'server-move', limit: 20 })
+    },
     (rows) => rows.find((entry) => entry.id === operationId && entry.state === 'done'),
     'target operation completion',
   )
   const done = history.find((entry) => entry.id === operationId && entry.state === 'done')
   assert(done, 'target operation was not done after completion wait')
   return done
+}
+
+/** What a person sees before asking for the next move: every machine is online again. */
+async function everyMachineOnline(source: ReturnType<typeof api>): Promise<void> {
+  await eventually(
+    () => source.machines.list.query(),
+    (machines) => machines.length > 1 && machines.every((machine) => machine.online),
+    'every machine online before the next move',
+  )
 }
 
 async function waitForSourceDaemon() {
@@ -726,6 +752,7 @@ async function retryCase(
     (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
     'first move validation failure',
   )
+  await everyMachineOnline(source)
   const second = await source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,
@@ -831,6 +858,7 @@ async function restartRecoveryCase(
     (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
     'the recovered move ended',
   )
+  await everyMachineOnline(source)
   const second = await source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,
@@ -890,11 +918,7 @@ async function restartDuringCopyCase(
     ended?.error?.code === 'target-offline',
     `the move does not say that its target went: ${JSON.stringify(ended?.error)}`,
   )
-  await eventually(
-    () => source.machines.list.query(),
-    (machines) => machines.every((machine) => machine.online),
-    'every machine back after the restart',
-  )
+  await everyMachineOnline(source)
   await eventually(
     () => evidence('target'),
     (value) => value.transferStages.length === 0,
@@ -958,6 +982,7 @@ async function reclaimCase(
     (await evidence('target')).transferStages.length === 0,
     'reclaim left the failed target stage behind',
   )
+  await everyMachineOnline(source)
   const second = await source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,

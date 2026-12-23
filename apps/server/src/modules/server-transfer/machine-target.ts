@@ -450,6 +450,13 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       // AWAITED. With a bare call this reads a Promise, which is never `=== false`,
       // so the refusal could never fire and an incapable source would proceed.
       if ((await deps.sourceCapable?.()) === false) {
+        // Right after a start the machines are still coming back: that is no wrong version.
+        if (!(await deps.targetState(deps.sourceMachineId())).online) {
+          throw fail(
+            TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
+            "this server's own machine is not connected yet. Nothing was moved; try again in a moment.",
+          )
+        }
         throw fail(
           TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
           'update this machine to the same Podium version as the target first',

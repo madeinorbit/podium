@@ -454,6 +454,32 @@ describe('ServerTransferService final-fence flow', () => {
     expect(fence).not.toHaveBeenCalled()
   })
 
+  it.each([
+    [
+      'is not connected yet',
+      false,
+      'source-unhealthy',
+      /own machine is not connected yet.*try again/,
+    ],
+    ['runs another version', true, 'target-unsupported', /same Podium version/],
+  ] as const)('says in preflight that its own machine %s', async (_what, online, code, words) => {
+    const fake = fakeRpc()
+    const service = makeService(fake.rpc, {
+      sourceCapable: async () => false,
+      targetState: (id) => ({
+        exists: true,
+        online: id === asMachineId('source-1') ? online : true,
+        capable: true,
+        linkedHere: true,
+      }),
+    })
+    await expect(service.transfer(input, allow)).rejects.toMatchObject({
+      code,
+      message: expect.stringMatching(words),
+    })
+    expect(fake.rpc.serverTransferPrepare).not.toHaveBeenCalled()
+  })
+
   it('refuses in preflight when the source lacks the room for the package', async () => {
     const fake = fakeRpc()
     const service = makeService(fake.rpc, {
