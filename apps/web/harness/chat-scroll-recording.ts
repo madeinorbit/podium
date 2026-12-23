@@ -638,6 +638,101 @@ const SCENARIOS: Record<string, Scenario> = {
   'shelf-far-300': shelfAfterOpen(550),
   'shelf-far-1000': shelfAfterOpen(1250),
   'shelf-far-cancel': shelfAfterOpen(1250, 400),
+  // POD-9198: End from a deep window (about 1100 rows) back to the tail's
+  // window: how long the collapse takes, the operator's Jump to bottom.
+  'end-far': {
+    group: 'jumps',
+    lastTurnRows: 1250,
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: async (ctx) => {
+      await ctx.phase('rest')
+      await sleep(400)
+      const target = (await ctx.call<{ expectedKey: string | null } | null>('__chatScroll.shelf()'))
+        ?.expectedKey
+      const present = () =>
+        ctx.call<boolean>(
+          `Boolean(__chatScroll.scroller().querySelector('[data-transcript-row="' + arg + '"]'))`,
+          target,
+        )
+      const count = () =>
+        ctx.call<number>(`__chatScroll.scroller().querySelectorAll('[data-transcript-row]').length`)
+      await ctx.phase('setup')
+      for (let climb = 0; climb < 80 && target && !(await present()); climb += 1) {
+        await ctx.scroll(-4000, 120)
+        await sleep(400)
+      }
+      await sleep(1500)
+      const deep = await count()
+      await ctx.call('(document.activeElement)?.blur?.()')
+      const box = await ctx.feedBox()
+      await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
+      await ctx.phase('rest')
+      await sleep(600)
+      await ctx.phase('jump')
+      await ctx.mark('End')
+      const started = Date.now()
+      await ctx.page.keyboard.press('End')
+      let collapseMs: number | null = null
+      while (Date.now() - started < 300_000) {
+        if ((await count()) < deep / 2) {
+          collapseMs = Date.now() - started
+          break
+        }
+        await sleep(50)
+      }
+      await sleep(1500)
+      await ctx.phase('rest')
+      await sleep(600)
+      return { deepRows: deep, tailRows: await count(), collapseMs }
+    },
+  },
+  // POD-9198: every row's height, and the seams' paddings and margins of the
+  // rows drawn, from the top of the loaded transcript to its tail: compared
+  // between two builds (the work-line seams moved from CSS to attributes).
+  geometry: {
+    group: 'jumps',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: async (ctx) => {
+      await ctx.phase('rest')
+      await sleep(600)
+      const sample = () =>
+        ctx.call<Record<string, string>>(`(() => {
+          const out = {}
+          for (const row of __chatScroll.scroller().querySelectorAll('[data-transcript-row]')) {
+            const key = row.getAttribute('data-transcript-row')
+            const h = Math.round(row.getBoundingClientRect().height * 100) / 100
+            if (row.hasAttribute('data-transcript-placeholder')) { out[key] = 'shell ' + h; continue }
+            const parts = [...row.querySelectorAll(':scope > .transcript-row, :scope > .transcript-row > .transcript-body > .work-line')]
+              .map((el) => { const c = getComputedStyle(el); return [c.paddingTop, c.paddingBottom, c.marginTop, c.marginBottom].join(',') })
+            out[key] = 'rich ' + h + ' ' + parts.join(' ')
+          }
+          return out
+        })()`)
+      const rich: Record<string, string> = {}
+      const heights: Record<string, string> = {}
+      const take = (part: Record<string, string>) => {
+        for (const [key, value] of Object.entries(part)) {
+          heights[key] ??= value.split(' ')[1]!
+          if (value.startsWith('rich ')) rich[key] ??= value
+        }
+      }
+      take(await sample())
+      await ctx.phase('setup')
+      let last = -1
+      for (let step = 0; step < 400; step += 1) {
+        await ctx.scroll(-600, 80)
+        await sleep(250)
+        take(await sample())
+        const top = await ctx.call<number>('__chatScroll.scroller().scrollTop')
+        if (top <= 0 && last <= 0) break
+        last = top
+      }
+      await sleep(1500)
+      take(await sample())
+      await ctx.phase('rest')
+      return { geometry: { heights, rich } }
+    },
+  },
   // POD-9198: a chat evicted while its reader was up in the history opens again
   // at that row: right after the open, the row is one the open leaves unmeasured.
   'remembered-after-open': {
