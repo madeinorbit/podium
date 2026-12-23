@@ -699,7 +699,8 @@ const SCENARIOS: Record<string, Scenario> = {
         ctx.call<Record<string, string>>(`(() => {
           const out = {}
           for (const row of __chatScroll.scroller().querySelectorAll('[data-transcript-row]')) {
-            const key = row.getAttribute('data-transcript-row')
+            // Rows being prepared off-screen carry no index: kept apart.
+            const key = (row.hasAttribute('data-transcript-index') ? '' : 'prep:') + row.getAttribute('data-transcript-row')
             const h = Math.round(row.getBoundingClientRect().height * 100) / 100
             if (row.hasAttribute('data-transcript-placeholder')) { out[key] = 'shell ' + h; continue }
             const parts = [...row.querySelectorAll(':scope > .transcript-row, :scope > .transcript-row > .transcript-body > .work-line')]
