@@ -5,6 +5,7 @@ import { userCommandPrincipal } from './command-principal'
 import type * as DerivedFamily from './modules/derived-family'
 import { disposeOracles, makeOracle } from './modules/sessions/oracle-support'
 import { SESSION_QUERIES } from './modules/sessions/queries'
+import { SessionRepository } from './modules/sessions/repository'
 import { privateResourceAccess } from './private-resources'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
@@ -226,14 +227,17 @@ describe('S1 session companion records', () => {
   it('the boot load lets timers run between slow session reads', async () => {
     const f = await fixture()
     const order: string[] = []
-    const read = f.sessions.sessionFromStoredRow.bind(f.sessions)
-    vi.spyOn(f.sessions, 'sessionFromStoredRow').mockImplementation(async (...args) => {
+    const read = SessionRepository.prototype.sessionFromStoredRow
+    vi.spyOn(SessionRepository.prototype, 'sessionFromStoredRow').mockImplementation(async function (
+      this: SessionRepository,
+      ...args
+    ) {
       order.push('read')
       setTimeout(() => order.push('timer'), 0)
       // A cold disk: the read holds the event loop.
       const until = performance.now() + 60
       while (performance.now() < until) {}
-      return await read(...args)
+      return await read.apply(this, args)
     })
     await f.sessions.loadFromStore()
     // The process's sign of life is a timer: starved for 30 s, its supervisor kills it.
