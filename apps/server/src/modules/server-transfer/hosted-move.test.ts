@@ -365,7 +365,7 @@ class FakeCloud {
 function fleet(options: { unreachable?: MachineId; wireVersion?: number } = {}) {
   const probes: ServerEndpointProbe[] = []
   const commits: { machineId: MachineId; publicUrl: string; workspaceId?: string }[] = []
-  const linked = new Set<MachineId>([M1, M2])
+  const linked = new Set<MachineId>([SOURCE, M1, M2])
   const handoff: ServerEndpointHandoff = {
     registeredMachineIds: async () => [SOURCE, M1, M2],
     linkedHereIds: () => [...linked],
@@ -409,7 +409,7 @@ function fleet(options: { unreachable?: MachineId; wireVersion?: number } = {}) 
     cancelClientRelocations: async () => {},
     relocateClients: vi.fn(),
   }
-  return { handoff, probes, commits }
+  return { handoff, probes, commits, linked }
 }
 
 interface Rig {
@@ -1697,7 +1697,7 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
         const r = await rig()
         const before = await interruptedAt(point, r)
         const after = moveOperation(r.service(), r.input, { after: before })
-        const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+        const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
         try {
           expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
           interrupted.start()
@@ -1736,7 +1736,7 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
       cloud.mockImplementation(forward)
 
       const after = moveOperation(r.service(), r.input, { after: before })
-      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
       try {
         interrupted.start()
         await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
@@ -1747,13 +1747,50 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
       }
     }, 60_000)
 
+    it.each([
+      ['while it asks the machines', 'step:probe'],
+      ['after they were asked', 'step:final-stage'],
+    ] as const)(
+      'stops, and leaves no machine behind, when every link closes %s',
+      async (_when, at) => {
+        const r = await rig()
+        const held = heldBy(r)
+        const move = moveOperation(r.service(), r.input)
+        const links = [...r.fleet.linked]
+        try {
+          await move.start('op-1', {
+            // An orderly stop: the links close first, the move hears of the stop seconds later.
+            crash: async (point) => {
+              if (point === at) r.fleet.linked.clear()
+            },
+          })
+          expect(await within(move.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({
+            state: 'failed',
+            error: {
+              code: 'source-unhealthy',
+              message: expect.stringContaining('Nothing was moved; start the move again'),
+            },
+          })
+          await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
+          expect(r.cloud.imported).toBe(false)
+          expect(r.demoteSource).not.toHaveBeenCalled()
+          expect(r.source.store.database.transferFenceActive).toBe(false)
+          for (const id of links) r.fleet.linked.add(id)
+          if (at === 'step:probe') await expectNextMoveRuns(r, move, held)
+        } finally {
+          move.close()
+        }
+      },
+      60_000,
+    )
+
     it('ends as failed with the reason when its grant is gone', async () => {
       const r = await rig()
       const held = heldBy(r)
       const before = await interruptedAt('step:probe', r)
       r.credentials.dropGrant(r.grantSha256)
       const after = moveOperation(r.service(), r.input, { after: before })
-      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
       try {
         interrupted.start()
         expect(await within(after.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({

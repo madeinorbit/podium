@@ -777,16 +777,33 @@ async function restartRecoveryCase(
         : undefined,
     'recovery ask after the restart under the fence',
   )
-  // The target's daemon dials back a moment after the source listens; recovery needs it.
-  await eventually(
-    () => evidence('target'),
-    (value) => value.connectivity?.state === 'connected',
-    'target control channel reconnect for recovery',
+  // The target's daemon dials back a moment after the source listens. Asked before that, the
+  // recovery says so and changes nothing, and asking again works (POD-9201). The machine's own
+  // status file does not tell: it shows the update supervisor's link, which recovery refuses.
+  let early = 0
+  const recovered = await eventually(
+    async () => {
+      try {
+        return await source.operations.settleAsk.mutate({
+          id: first.operationId,
+          actionId: 'server-move-recovery',
+        })
+      } catch (error) {
+        if (!String(error).includes('is not connected yet. Nothing was changed')) {
+          return { handled: false as const, refused: String(error) }
+        }
+        assert(
+          evidence('source').sourceJournal?.state === 'source-fenced',
+          'an early recovery changed the journal',
+        )
+        early += 1
+        return undefined
+      }
+    },
+    (answer) => answer !== undefined,
+    'a recovery once the target is connected',
   )
-  const recovered = await source.operations.settleAsk.mutate({
-    id: first.operationId,
-    actionId: 'server-move-recovery',
-  })
+  assert(recovered, 'recovery was never answered')
   assert(recovered.handled, `recovery was refused: ${JSON.stringify(recovered)}`)
   const sourceEvidence = await eventually(
     () => evidence('source'),
@@ -811,6 +828,7 @@ async function restartRecoveryCase(
     first,
     fenced,
     asked,
+    early,
     recovered,
     sourceEvidence,
     second,

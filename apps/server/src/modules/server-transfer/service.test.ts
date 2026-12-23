@@ -1125,7 +1125,7 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
    */
   function twoMachines(lose: MachineId | undefined, after: 'left' | 'stays') {
     const calls: string[] = []
-    const linked = new Set<MachineId>([M1, M2])
+    const linked = new Set<MachineId>([asMachineId('source-1'), M1, M2])
     let lost = false
     const handoff: ServerEndpointHandoff = {
       registeredMachineIds: async () => [asMachineId('source-1'), input.target.machineId, M1, M2],
@@ -1456,7 +1456,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
    */
   function heldMachines(at: { probe?: (machineId: MachineId) => Promise<void> } = {}) {
     const held = new Set<MachineId>()
-    const linked = new Set<MachineId>([M1, M2])
+    const linked = new Set<MachineId>([asMachineId('source-1'), M1, M2])
     const handoff: ServerEndpointHandoff = {
       registeredMachineIds: async () => [asMachineId('source-1'), TARGET, M1, M2],
       linkedHereIds: () => [...linked],

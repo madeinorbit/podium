@@ -56,10 +56,12 @@ export function interruptedMove(deps: InterruptedMoveDeps): InterruptedMove {
       : undefined
   }
 
-  /** A move to a machine needs that machine and this server's own: the preflight asks both. */
+  /** The machines the move cannot go on without: its target, and this server's own. */
   const targetOnline = async (record: TransferRecord): Promise<boolean> => {
-    if (!record.targetMachineId) return true
-    const needed = [record.targetMachineId, record.sourceMachineId]
+    const needed: MachineId[] = []
+    if (record.targetMachineId) needed.push(record.targetMachineId)
+    if (record.targetMachineId || (await service.needsOwnMachine()))
+      needed.push(record.sourceMachineId)
     if (!needed.every((id) => deps.linkedHere(id))) return false
     for (const id of needed) if (!(await deps.online(id))) return false
     return true
