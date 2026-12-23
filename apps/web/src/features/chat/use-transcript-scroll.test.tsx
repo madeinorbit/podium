@@ -217,6 +217,15 @@ it('takes End in the feed as Jump to bottom; a nested scroller or a field keeps 
   expect(press(document.body)).toBe(true)
   deliverScroll()
   expect(api.atBottom).toBe(true)
+  // The press holds while the listeners are set up again in between.
+  scrollTo(320)
+  pressIn(row('row-2'))
+  renderHarness(<Harness active={false} />)
+  renderHarness(<Harness />)
+  scrollTo(320)
+  expect(press(document.body)).toBe(true)
+  deliverScroll()
+  expect(api.atBottom).toBe(true)
 })
 
 beforeEach(() => {

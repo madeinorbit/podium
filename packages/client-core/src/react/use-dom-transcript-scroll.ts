@@ -476,6 +476,9 @@ export function useDomTranscriptScroll(
   const readingAnchor = useRef<ReadingAnchor | null>(null)
   // End in the feed is Jump to bottom; the key handler is set up before it.
   const endKey = useRef<() => void>(() => {})
+  // Whether the reader's last press was in the feed. A ref: the listeners'
+  // effect re-runs as history pages in, and End comes after the press.
+  const pressedInFeed = useRef(false)
   // For the first frames after a reveal, a change of scrollTop is the browser's
   // (WebKit restores a display:none scroller to a stale offset), not reading.
   const restoring = useRef(false)
@@ -1470,13 +1473,15 @@ export function useDomTranscriptScroll(
     }
     // A click in the feed's text focuses nothing: the key then goes to the
     // page, and the browser scrolls the feed the reader last pressed in.
-    let pressedInFeed = false
     const doc = scroller.ownerDocument
     const onPagePointerDown = (event: PointerEvent): void => {
-      pressedInFeed = event.target instanceof Node && scroller.contains(event.target)
+      pressedInFeed.current = event.target instanceof Node && scroller.contains(event.target)
     }
     const onPageKeyDown = (event: KeyboardEvent): void => {
-      if (pressedInFeed && (event.target === doc.body || event.target === doc.documentElement))
+      if (
+        pressedInFeed.current &&
+        (event.target === doc.body || event.target === doc.documentElement)
+      )
         takeEnd(event)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
