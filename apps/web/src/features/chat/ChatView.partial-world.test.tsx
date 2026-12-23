@@ -6,6 +6,7 @@ import {
   type SessionMetaInput,
   type TranscriptItem,
 } from '@podium/model'
+import { PendingInteractionWire } from '@podium/protocol'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -80,6 +81,7 @@ const fakeTrpc = {
 
 let storeSessions: SessionMeta[] = []
 let storeDrafts: Record<string, string> = {}
+let storeInteractions: PendingInteractionWire[] = []
 let exits: Record<string, 'removed' | 'evicted'> = {}
 
 const fakeReplica = {
@@ -97,6 +99,7 @@ vi.mock('@/app/store', () => {
     answerSession: answerAsk,
     replica: fakeReplica,
     sessions: storeSessions,
+    pendingInteractions: storeInteractions,
     drafts: storeDrafts,
     setSessionDraft: vi.fn(),
     sendChat: chatSend.sendChat,
@@ -166,6 +169,7 @@ beforeEach(() => {
   fakeHub.refollows.length = 0
   storeSessions = [meta({})]
   storeDrafts = {}
+  storeInteractions = []
   exits = {}
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -317,6 +321,30 @@ describe('no chat payload carries attribution', () => {
   })
 
   it('answers a question without naming who answered', async () => {
+    // The card opens only once the driver has reported the menu (POD-9065).
+    storeInteractions = [
+      PendingInteractionWire.parse({
+        id: 'ask-1',
+        sessionId: 's1',
+        askedAt: '2026-06-03T00:00:00.000Z',
+        source: 'hook',
+        answerable: 'keystroke-emulated',
+        fingerprint: 'ask-1',
+        kind: 'question',
+        status: 'asked',
+        payload: {
+          v: 1,
+          questions: [
+            {
+              question: 'Ship?',
+              options: [{ label: 'Yes' }, { label: 'No' }],
+              multiSelect: false,
+              previewLayout: false,
+            },
+          ],
+        },
+      }),
+    ]
     act(() => {
       setFakeStore({})
       root.render(<ChatView sessionId={asSessionId('s1')} />)
@@ -354,11 +382,14 @@ describe('no chat payload carries attribution', () => {
     const payload = answerAsk.mock.calls[0]?.[1] ?? {}
     // interactionId is question identity (POD-4292: which menu is answered, so a
     // stale card cannot answer a newer question), not actor attribution — the
-    // authority still stamps who answered (doc §3.1.3 A3). It is optional on the
-    // wire and undefined for a transcript-only question with no pending row.
+    // authority still stamps who answered (doc §3.1.3 A3).
     expect(answerAsk.mock.calls[0]?.[0]).toBe(asSessionId('s1'))
     // Menu option indices on the command wire are one-based.
-    expect(payload).toMatchObject({ via: 'menu', choices: [{ optionIndices: [1] }] })
+    expect(payload).toMatchObject({
+      via: 'menu',
+      interactionId: 'ask-1',
+      choices: [{ optionIndices: [1] }],
+    })
     expect(
       Object.keys(payload).filter((key) => !['via', 'choices', 'interactionId'].includes(key)),
     ).toEqual([])
