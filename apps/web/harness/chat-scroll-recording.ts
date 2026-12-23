@@ -215,6 +215,59 @@ async function handFlicks(ctx: Ctx, slowdown: number): Promise<Outcome> {
 const NO_FLING = 'no touch input on a desktop pointer device'
 const MOBILE_SCROLLBAR = 'overlay scrollbars on a phone: nothing to drag'
 
+/** POD-9198: back to the tail from a deep window, by End or the button. */
+function endFar(by: 'End' | 'button'): Scenario {
+  return {
+    group: 'jumps',
+    lastTurnRows: 1250,
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: async (ctx) => {
+      await ctx.phase('rest')
+      await sleep(400)
+      const target = (await ctx.call<{ expectedKey: string | null } | null>('__chatScroll.shelf()'))
+        ?.expectedKey
+      const present = () =>
+        ctx.call<boolean>(
+          `Boolean(__chatScroll.scroller().querySelector('[data-transcript-row="' + arg + '"]'))`,
+          target,
+        )
+      const count = () =>
+        ctx.call<number>(`__chatScroll.scroller().querySelectorAll('[data-transcript-row]').length`)
+      await ctx.phase('setup')
+      for (let climb = 0; climb < 80 && target && !(await present()); climb += 1) {
+        await ctx.scroll(-4000, 120)
+        await sleep(400)
+      }
+      await sleep(1500)
+      const deep = await count()
+      await ctx.call('(document.activeElement)?.blur?.()')
+      const box = await ctx.feedBox()
+      await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
+      await ctx.phase('rest')
+      await sleep(600)
+      await ctx.phase('jump')
+      await ctx.mark(by)
+      const started = Date.now()
+      if (by === 'End') await ctx.page.keyboard.press('End')
+      else await ctx.page.getByRole('button', { name: 'Jump to bottom' }).click()
+      let collapseMs: number | null = null
+      while (Date.now() - started < 300_000) {
+        if ((await count()) < deep / 2) {
+          collapseMs = Date.now() - started
+          break
+        }
+        await sleep(50)
+      }
+      await sleep(1500)
+      await ctx.phase('rest')
+      await sleep(600)
+      return { deepRows: deep, tailRows: await count(), collapseMs }
+    },
+  }
+}
+
+/** `cancelAfterMs`: the reader wheels up that long after the click, while the
+ *  far jump is still on its way, and flicks on at once (POD-9198). */
 /** POD-9198: the pinned shelf right after opening, while the prompt of the turn
  *  the window starts in is kept out of flow: the shelf must name the prompt of
  *  the row being read, and a click must land on that prompt in flow, at the
@@ -222,8 +275,6 @@ const MOBILE_SCROLLBAR = 'overlay scrollbars on a phone: nothing to drag'
 /** How long a shelf click may take to land a far jump. */
 const LAND_WAIT_MS = 60_000
 
-/** `cancelAfterMs`: the reader wheels up that long after the click, while the
- *  far jump is still on its way, and flicks on at once (POD-9198). */
 function shelfAfterOpen(lastTurnRows?: number, cancelAfterMs?: number): Scenario {
   return {
     group: 'jumps',
@@ -639,53 +690,10 @@ const SCENARIOS: Record<string, Scenario> = {
   'shelf-far-1000': shelfAfterOpen(1250),
   'shelf-far-cancel': shelfAfterOpen(1250, 400),
   // POD-9198: End from a deep window (about 1100 rows) back to the tail's
-  // window: how long the collapse takes, the operator's Jump to bottom.
-  'end-far': {
-    group: 'jumps',
-    lastTurnRows: 1250,
-    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
-    record: async (ctx) => {
-      await ctx.phase('rest')
-      await sleep(400)
-      const target = (await ctx.call<{ expectedKey: string | null } | null>('__chatScroll.shelf()'))
-        ?.expectedKey
-      const present = () =>
-        ctx.call<boolean>(
-          `Boolean(__chatScroll.scroller().querySelector('[data-transcript-row="' + arg + '"]'))`,
-          target,
-        )
-      const count = () =>
-        ctx.call<number>(`__chatScroll.scroller().querySelectorAll('[data-transcript-row]').length`)
-      await ctx.phase('setup')
-      for (let climb = 0; climb < 80 && target && !(await present()); climb += 1) {
-        await ctx.scroll(-4000, 120)
-        await sleep(400)
-      }
-      await sleep(1500)
-      const deep = await count()
-      await ctx.call('(document.activeElement)?.blur?.()')
-      const box = await ctx.feedBox()
-      await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
-      await ctx.phase('rest')
-      await sleep(600)
-      await ctx.phase('jump')
-      await ctx.mark('End')
-      const started = Date.now()
-      await ctx.page.keyboard.press('End')
-      let collapseMs: number | null = null
-      while (Date.now() - started < 300_000) {
-        if ((await count()) < deep / 2) {
-          collapseMs = Date.now() - started
-          break
-        }
-        await sleep(50)
-      }
-      await sleep(1500)
-      await ctx.phase('rest')
-      await sleep(600)
-      return { deepRows: deep, tailRows: await count(), collapseMs }
-    },
-  },
+  // window: how long the collapse takes. bottom-far uses the Jump to bottom
+  // button instead.
+  'end-far': endFar('End'),
+  'bottom-far': endFar('button'),
   // POD-9198: every row's height, and the seams' paddings and margins of the
   // rows drawn, from the top of the loaded transcript to its tail: compared
   // between two builds (the work-line seams moved from CSS to attributes).
