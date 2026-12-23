@@ -37,6 +37,7 @@ import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-
 import { MirrorService, PartedLake } from '@podium/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionStore } from '../../store'
+import { moveOperation, within } from '../../test-support/move-operation'
 import { transferStoreOf } from '../../transfer-store-control'
 import type { PersistedOperation } from '../operations/store'
 import { ImportSpool } from '../workspace-import/spool'
@@ -1532,4 +1533,131 @@ describe('server move to Podium Cloud', () => {
     expect(r.source.store.database.transferFenceActive).toBe(false)
     expect(r.demoteSource).not.toHaveBeenCalled()
   })
+})
+
+describe('a hosted move whose operation ends before the seal (POD-9201)', () => {
+  const journalOf = () => new TransferJournal(join(root, '.server-transfer')).read()
+
+  /** Which machines hold their reports: probed, and neither resumed nor told the new address. */
+  function heldBy(r: Rig): Set<MachineId> {
+    const held = new Set<MachineId>()
+    const { probeMachine, resumeMachine, commitMachine } = r.fleet.handoff
+    r.fleet.handoff.probeMachine = async (request, machineId) => {
+      const answer = await probeMachine(request, machineId)
+      if (answer.ok) held.add(machineId)
+      return answer
+    }
+    r.fleet.handoff.resumeMachine = async (transferId, machineId) => {
+      held.delete(machineId)
+      return await resumeMachine(transferId, machineId)
+    }
+    r.fleet.handoff.commitMachine = async (request, machineId) => {
+      held.delete(machineId)
+      return await commitMachine(request, machineId)
+    }
+    return held
+  }
+
+  async function expectNextMoveRuns(
+    r: Rig,
+    move: ReturnType<typeof moveOperation>,
+    held: ReadonlySet<MachineId>,
+  ) {
+    await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 10_000 })
+    expect([...held]).toEqual([])
+    expect(r.mirror.resume).toHaveBeenCalled()
+    await move.start('op-2')
+    await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+    expect(journalOf()?.record.operationId).toBe('op-2')
+  }
+
+  it('a cancel past the last check ends the import there, and a new move can start', async () => {
+    const r = await rig()
+    const held = heldBy(r)
+    let reached!: () => void
+    const probed = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    let landed!: () => void
+    const canceling = new Promise<void>((resolve) => {
+      landed = resolve
+    })
+    const probe = r.fleet.handoff.probeMachine
+    let first = true
+    r.fleet.handoff.probeMachine = async (request, machineId) => {
+      if (first) {
+        first = false
+        reached()
+        await canceling
+      }
+      return await probe(request, machineId)
+    }
+    const move = moveOperation(r.service(), r.input, {
+      onChanged: async (operation) => {
+        if (operation.id !== 'op-1') return
+        if (!operation.steps?.some((step) => step.detail === 'canceling')) return
+        await probed
+        setTimeout(landed, 20)
+      },
+    })
+    let cancel: ReturnType<typeof move.engine.cancel> | undefined
+    const forward = r.cloud.fetch
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (init.method === 'PUT') cancel ??= move.engine.cancel('op-1')
+      return await forward(url, init)
+    })
+    try {
+      await move.start('op-1')
+      await vi.waitFor(() => expect(cancel).toBeDefined(), { timeout: 10_000 })
+      expect(await within(cancel as NonNullable<typeof cancel>, 'the cancel')).toMatchObject({
+        canceled: true,
+        operation: { state: 'canceled', details: { cleanup: { status: 'complete' } } },
+      })
+      expect(journalOf()).toMatchObject({
+        state: 'aborted',
+        error: { message: 'server move canceled' },
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      // An explicit cancel spends the grant and removes the staged transcripts.
+      expect(r.cloud.calls).toContain('POST /abort')
+      expectAborted(r, { grantKept: false })
+      // Podium Cloud gives the next move a grant of its own; the fake knows one spelling.
+      r.cloud.state = 'waiting'
+      r.cloud.grantKnown = true
+      await r.credentials.holdGrant(GRANT)
+      await expectNextMoveRuns(r, move, held)
+    } finally {
+      move.close()
+    }
+  }, 60_000)
+
+  it('a failed operation aborts the move and keeps the waiting grant for a retry', async () => {
+    const r = await rig()
+    const held = heldBy(r)
+    let refuse = true
+    const move = moveOperation(r.service(), r.input, {
+      store: (store) => {
+        const update = store.update.bind(store)
+        store.update = async (operation) => {
+          if (refuse && operation.details?._handoff) throw new Error('database is locked')
+          await update(operation)
+        }
+        return store
+      },
+    })
+    try {
+      await move.start('op-1')
+      expect(await within(move.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({
+        state: 'failed',
+        error: { code: 'step-threw' },
+      })
+      refuse = false
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 10_000 })
+      expect(r.cloud.calls).not.toContain('POST /abort')
+      expectAborted(r, { grantKept: true })
+      await expectNextMoveRuns(r, move, held)
+    } finally {
+      move.close()
+    }
+  }, 60_000)
 })
