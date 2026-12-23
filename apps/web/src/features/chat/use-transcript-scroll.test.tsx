@@ -171,6 +171,54 @@ it('lets native Find leave the tail without restoring the old anchor or requesti
   expect(loadOlder).not.toHaveBeenCalled()
 })
 
+it('takes End in the feed as Jump to bottom; a nested scroller or a field keeps its own (POD-9202)', () => {
+  renderHarness(<Harness />)
+  scrollTo(320)
+  expect(api.atBottom).toBe(false)
+  const press = (target: Element) => {
+    const event = new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })
+    act(() => target.dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  const nested = document.createElement('pre')
+  nested.style.overflowY = 'auto'
+  Object.defineProperty(nested, 'scrollHeight', { value: 500 })
+  Object.defineProperty(nested, 'clientHeight', { value: 100 })
+  row('row-3').appendChild(nested)
+  const field = document.createElement('input')
+  row('row-4').appendChild(field)
+  expect(press(nested)).toBe(false)
+  expect(press(field)).toBe(false)
+  expect(api.atBottom).toBe(false)
+  expect(scroller().scrollTop).toBe(320)
+  // The feed's End: following, the tail written at once, no native scroll
+  // left for an anchor hold to cancel.
+  expect(press(row('row-1'))).toBe(true)
+  deliverScroll()
+  expect(api.atBottom).toBe(true)
+  expect(scroller().scrollTop).toBe(scroller().scrollHeight - scroller().clientHeight)
+  // Shift+End selects; it stays the browser's.
+  scrollTo(320)
+  const select = new KeyboardEvent('keydown', {
+    key: 'End',
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => scroller().dispatchEvent(select))
+  expect(select.defaultPrevented).toBe(false)
+  // A press in the feed's text focuses nothing: End then goes to the page.
+  const pressIn = (target: Element) =>
+    act(() => target.dispatchEvent(new Event('pointerdown', { bubbles: true })))
+  pressIn(host.querySelector('[data-composer]')!)
+  expect(press(document.body)).toBe(false)
+  expect(api.atBottom).toBe(false)
+  pressIn(row('row-2'))
+  expect(press(document.body)).toBe(true)
+  deliverScroll()
+  expect(api.atBottom).toBe(true)
+})
+
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   clock = 0
