@@ -23,6 +23,7 @@ import { type PackageManifest, sha256Hex } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { assertWritableServerBoot, TransferJournal } from './journal'
 import { serverMoveLegs } from './legs'
+import { SERVER_MOVE_RECOVERY_ACTION, serverMoveOperationKind } from './operation'
 import { ServerTransferService } from './service'
 import {
   SERVER_MOVE_STEPS,
@@ -1390,6 +1391,52 @@ describe('a machine move survives a crash at every journal step', () => {
       }
     }, 60_000)
   }
+})
+
+describe('recovery of a fenced move before its target is connected again (POD-9201)', () => {
+  it('changes nothing, says so, and works when it is asked again', async () => {
+    const target = fakeRpc()
+    const dying = makeService(target.rpc)
+    void dying.transfer(input, allow, {
+      operationId: 'op-1',
+      crash: async (point) => {
+        if (point !== 'step:final-validate') return
+        const lock = (dying as unknown as { lock: { handle?: { close(): Promise<void> } } }).lock
+        await lock.handle?.close()
+        lock.handle = undefined
+        await new Promise<void>(() => {})
+      },
+    })
+    const journal = new TransferJournal(join(root, '.server-transfer'))
+    await vi.waitFor(() => expect(journal.read()?.record.step).toBe('final-validate'), {
+      timeout: 20_000,
+    })
+    const fenced = journal.read()
+
+    const releaseFence = vi.fn()
+    const service = makeService(target.rpc, { releaseFence })
+    vi.mocked(target.rpc.serverTransferAbort).mockImplementationOnce(async () => ({
+      ok: false as const,
+      state: 'aborted',
+      error: { code: 'target-unreachable', detail: 'no daemon of target-1 is connected here' },
+    }))
+    const recover = serverMoveOperationKind(service).onAction?.({
+      operation: { id: 'op-1', kind: 'server-move', state: 'running' },
+      actionId: SERVER_MOVE_RECOVERY_ACTION,
+      principal: {} as never,
+      mode: 'sealed',
+    })
+    await expect(recover).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: expect.stringMatching(/not connected yet.*Try again/),
+    })
+    expect(journal.read()).toEqual(fenced)
+    expect(releaseFence).not.toHaveBeenCalled()
+
+    expect(await service.recover()).toEqual({ outcome: 'resolved-aborted' })
+    expect(releaseFence).toHaveBeenCalledTimes(1)
+    expect((await service.transfer(input, allow)).state).toBe('committed')
+  })
 })
 
 describe('a machine move whose operation ends before the seal (POD-9201)', () => {

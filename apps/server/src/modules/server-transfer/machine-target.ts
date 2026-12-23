@@ -354,8 +354,13 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       result.manifestDigest !== prepared.manifestDigest ||
       result.cleanup !== 'cleaned'
     ) {
+      // Nothing went out: the target is not connected, and asking again later can work.
+      const unreachable =
+        !result.ok && result.error.code === TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE
       throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_REJECTED,
+        unreachable
+          ? TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE
+          : TRANSFER_FAILURE_CODES.TARGET_REJECTED,
         result.ok ? 'target cleanup was not confirmed' : result.error.detail,
       )
     }

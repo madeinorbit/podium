@@ -762,6 +762,12 @@ async function restartRecoveryCase(
         : undefined,
     'recovery ask after the restart under the fence',
   )
+  // The target's daemon dials back a moment after the source listens; recovery needs it.
+  await eventually(
+    () => evidence('target'),
+    (value) => value.connectivity?.state === 'connected',
+    'target control channel reconnect for recovery',
+  )
   const recovered = await source.operations.settleAsk.mutate({
     id: first.operationId,
     actionId: 'server-move-recovery',

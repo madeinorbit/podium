@@ -2,6 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { createLogger, describeError } from '@podium/logger'
 import type { MachineId } from '@podium/model'
 import type { Operation as ProtocolOperation, ServerBindHost } from '@podium/protocol'
+import { TRPCError } from '@trpc/server'
 import type { OperationEngine } from '../operations/engine'
 import {
   ADOPTION_DEFERRED,
@@ -748,7 +749,24 @@ export function serverMoveOperationKind(
       projectRecoveryOperation(operation, service.status(), Date.now(), projection.inFlightDrive),
     onAction: async ({ actionId }) => {
       if (actionId !== SERVER_MOVE_RECOVERY_ACTION) return { outcome: 'not-offered' }
-      return service.recover()
+      try {
+        return await service.recover()
+      } catch (error) {
+        // After a restart the machines come back a moment after this server does. Nothing was
+        // asked of the target, so nothing changed and the question stays open.
+        if (
+          error instanceof ServerTransferError &&
+          error.code === TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE
+        ) {
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message:
+              'The machine this server was moving to is not connected yet. Nothing was changed. Try again once it is connected.',
+            cause: error,
+          })
+        }
+        throw error
+      }
     },
     onCancel: async ({ operation, context }) => {
       // No run: a restart interrupted the move and it still waits for its machines (the context
