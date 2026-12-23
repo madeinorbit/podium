@@ -48,9 +48,16 @@ const WHEEL_ACTIVE_MS = 150
 const WHEEL_BATCH = 160
 /** Unmeasured rows a reveal measures per step above its row, to centre it. */
 const REVEAL_BATCH = 16
-/** Main-thread time one step of a far jump may spend measuring rows. The
- *  reader's view stands still meanwhile; a frame may take this much. */
-const JUMP_FILL_MS = 40
+/** A far jump measures its rows a step per frame while the reader's view
+ *  stands still. Each step is sized from the last frame's length, aiming at
+ *  JUMP_FRAME_MS: a commit with a deep window carries a fixed cost, so the
+ *  floor keeps the jump moving. */
+const JUMP_FILL_START = 16
+const JUMP_FILL_MIN = 4
+const JUMP_FILL_MAX = 64
+const JUMP_FRAME_MS = 150
+/** Viewports of the rows a jump measured last that stay rich for its landing. */
+const JUMP_KEEP = 3
 const layoutUnits = new WeakMap<Document, number>()
 // Client rects lose subpixel precision at million-pixel document coordinates.
 // The shell has no padding/border, so its resolved CSS height is its flow size.
@@ -300,7 +307,12 @@ export function useTranscriptWindow(
     })
     if (first > 0) jumpAbove.current = new Set(keys.slice(0, first))
   }
-  const fillPerRow = useRef(4)
+  // The jump's step size, grown or shrunk by the frames its steps take, and
+  // the rows it measured last: the ones its landing shows stay rich, so the
+  // landing does not draw them again in one frame.
+  const fillCount = useRef(JUMP_FILL_START)
+  const lastFill = useRef(0)
+  const jumpKeep = useRef<string[]>([])
   // The key list being rendered: rows decide in their first render whether
   // they enter above the gap, before the window has their positions.
   const rendering = useRef(keys)
@@ -511,6 +523,7 @@ export function useTranscriptWindow(
       }
       const prompt = operators.current[low - 1]
       if (prompt) next.add(prompt)
+      for (const key of jumpKeep.current) next.add(key)
       for (const key of mounted.current) {
         const entry = entries.current.get(key)
         if (!entry) continue
@@ -915,8 +928,8 @@ export function useTranscriptWindow(
       })
     }
     // A far jump's step: measure the gap from its bottom toward the jump's
-    // row, as many rows as fit JUMP_FILL_MS, and a viewport above it so it can
-    // be centred. The event is cancelled while there is more to do; the jump
+    // row, a step's worth of rows, and a viewport above it so it can be
+    // centred. The event is cancelled while there is more to do; the jump
     // dispatches it once per frame until it is not, then lands.
     const fill = (event: Event) => {
       const shell = (event.target as HTMLElement).closest<HTMLElement>('[data-transcript-row]')
@@ -939,20 +952,53 @@ export function useTranscriptWindow(
         if (room < scroll.clientHeight) need = REVEAL_BATCH
       }
       if (!need) return
-      const count = Math.max(
-        1,
-        Math.min(need, Math.floor(JUMP_FILL_MS / Math.max(0.25, fillPerRow.current))),
-      )
-      const started = performance.now()
+      // The time since the last step is what that step cost the frame: its
+      // commit, the measuring, the rows going back to shells.
+      const now = performance.now()
+      const spent = now - lastFill.current
+      lastFill.current = now
+      if (spent < 2000)
+        fillCount.current = Math.max(
+          JUMP_FILL_MIN,
+          Math.min(
+            JUMP_FILL_MAX,
+            Math.round((fillCount.current * JUMP_FRAME_MS) / Math.max(spent, 1)),
+          ),
+        )
+      let filled: readonly string[] = []
       flushSync(() => {
-        fillFromBottom(count)
+        filled = fillFromBottom(Math.min(need, fillCount.current))
       })
-      fillPerRow.current = fillPerRow.current * 0.5 + ((performance.now() - started) / count) * 0.5
+      // As a backfill batch: the anchor first, then the rows out of view go
+      // back to shells in this task, on the layout the measuring just read.
+      scroll.dispatchEvent(new Event('podium-transcript-layout'))
+      // The gap fills upward: the rows measured last are the highest, nearest
+      // the jump's row. Keep the top JUMP_KEEP viewports of them rich.
+      const keep = [...filled, ...jumpKeep.current]
+      let height = 0
+      let cut = 0
+      const cap = scroll.clientHeight * JUMP_KEEP
+      while (cut < keep.length && height < cap)
+        height += entries.current.get(keep[cut++]!)?.height ?? 0
+      jumpKeep.current = keep.slice(0, cut)
+      flushSync(() => refresh(holdColumn))
       event.preventDefault()
+    }
+    const jumpStart = () => {
+      jumpKeep.current = []
+      fillCount.current = JUMP_FILL_START
+      lastFill.current = 0
     }
     const jumpEnter = () => {
       jumpEntering.current = true
     }
+    // The reader takes over: the rows the jump kept go back to shells.
+    const letGo = () => {
+      if (!jumpKeep.current.length) return
+      jumpKeep.current = []
+      schedule()
+    }
+    const doc = scroll.ownerDocument
     const resize = new ResizeObserver(update)
     resize.observe(scroll)
     // A width change rewraps every row. Mounting all loaded rows to measure
@@ -1027,6 +1073,10 @@ export function useTranscriptWindow(
     scroll.addEventListener('podium-transcript-reveal', reveal)
     scroll.addEventListener('podium-transcript-fill', fill)
     scroll.addEventListener('podium-transcript-jump-enter', jumpEnter)
+    scroll.addEventListener('podium-transcript-jump-start', jumpStart)
+    scroll.addEventListener('wheel', letGo, { passive: true })
+    scroll.addEventListener('touchstart', letGo, { passive: true })
+    doc.addEventListener('keydown', letGo)
     const wheel = () => {
       lastWheel.current = performance.now()
     }
@@ -1052,6 +1102,10 @@ export function useTranscriptWindow(
       scroll.removeEventListener('podium-transcript-reveal', reveal)
       scroll.removeEventListener('podium-transcript-fill', fill)
       scroll.removeEventListener('podium-transcript-jump-enter', jumpEnter)
+      scroll.removeEventListener('podium-transcript-jump-start', jumpStart)
+      scroll.removeEventListener('wheel', letGo)
+      scroll.removeEventListener('touchstart', letGo)
+      doc.removeEventListener('keydown', letGo)
       scroll.removeEventListener('wheel', wheel)
       scroll.removeEventListener('load', loaded, true)
       document.removeEventListener('selectionchange', update)
@@ -1065,7 +1119,16 @@ export function useTranscriptWindow(
       if (backfillTimer.current !== null) clearTimeout(backfillTimer.current)
       backfillTimer.current = null
     }
-  }, [refresh, schedule, scrollRef, beginFind, remeasureMounted, pendingRows, fillFromBottom])
+  }, [
+    refresh,
+    schedule,
+    scrollRef,
+    beginFind,
+    remeasureMounted,
+    pendingRows,
+    fillFromBottom,
+    holdColumn,
+  ])
   const read = useCallback((): TranscriptLayout | null => {
     const scroll = scrollRef.current
     const list = ordered.current

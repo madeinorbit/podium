@@ -59,6 +59,13 @@ export interface ChatSurface {
 /** Frames a far jump may take to measure its way to its row before it lands
  *  where it is. */
 const JUMP_STEPS = 3600
+/** Rows a far jump adds to the window per frame, sized from the last frame's
+ *  length, aiming at JUMP_FRAME_MS. A commit with a deep window carries a
+ *  fixed cost (the feed renders, the layout runs), so parts stay large. */
+const JUMP_GROW_START = 100
+const JUMP_GROW_MIN = 40
+const JUMP_GROW_MAX = 400
+const JUMP_FRAME_MS = 150
 
 export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const { conversation, sessionId, active, compact } = opts
@@ -243,13 +250,32 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
         const frame = requestAnimationFrame(land)
         return () => cancelAnimationFrame(frame)
       }
-      scroller.dispatchEvent(new Event('podium-transcript-jump-enter'))
-      presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
+      // The window grows a part per frame too: a thousand rows, even as
+      // shells, made one long commit (20 s on WebKit).
+      const target = presentation.rowCount - boundary + RENDER_WINDOW
+      let part = JUMP_GROW_START
+      let grown = 0
+      const grow = () => {
+        const now = performance.now()
+        if (grown)
+          part = Math.max(
+            JUMP_GROW_MIN,
+            Math.min(JUMP_GROW_MAX, Math.round((part * JUMP_FRAME_MS) / Math.max(now - grown, 1))),
+          )
+        grown = now
+        scroller.dispatchEvent(new Event('podium-transcript-jump-enter'))
+        presentation.setRenderCount((count) => Math.max(count, Math.min(target, count + part)))
+      }
+      scroller.dispatchEvent(new Event('podium-transcript-jump-start'))
+      grow()
       let frame: number | null = null
       let steps = 0
-      // Until the commit brings the row in flow, then while a step measured rows.
+      // Until the window reaches the row, then while a step measured rows.
       const more = () => {
-        if (presentation.renderStart > boundary) return true
+        if (presentation.renderStart > boundary) {
+          grow()
+          return true
+        }
         const node = scroller.querySelector<HTMLElement>(
           `[data-transcript-row][data-transcript-index="${row()}"]:not([data-transcript-detached])`,
         )
@@ -293,13 +319,24 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const activeRow = presentation.search.activeRow
   const activeMatch = presentation.search.activeMatch
   const activeMatchKey = presentation.activeMatchKey
+  const landedMatch = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (activeRow === undefined || activeMatch === undefined || activeMatchKey === undefined) return
+    if (activeRow === undefined || activeMatch === undefined || activeMatchKey === undefined) {
+      landedMatch.current = undefined
+      return
+    }
+    // A page loading above moves the match's position, not the match: it
+    // stays where it landed. Landing again chased the rows entering above it
+    // with a smooth scroll, out of view (POD-9198).
+    if (activeMatchKey === landedMatch.current) return
     // Materialize the turn owner, then land on the selected member. Several
     // commands share one row address; cursor moves within that row still scroll.
     const boundary = presentation.turnBoundaryAt(activeRow)
     const owner = () => presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
-    const land = () => scroll.scrollToBlock(owner(), { memberKey: activeMatchKey })
+    const land = () => {
+      landedMatch.current = activeMatchKey
+      scroll.scrollToBlock(owner(), { memberKey: activeMatchKey })
+    }
     return landFrom(boundary, land, owner)
   }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock, landFrom])
   // The queued landing belongs to this session's feed: a new jump, another
