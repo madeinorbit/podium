@@ -26,6 +26,7 @@ import { transferFailure as fail, ServerTransferError } from './errors'
 import type { UpdateKeyHandover } from './hosted-target'
 import { isActiveTransfer, safelyRecoverableBeforeFence, TransferJournal } from './journal'
 import { TransferLock, transferLockHeld } from './lock'
+import { notConnectedYet } from './machine-state'
 import { type MachineTargetDeps, type MachineTargetState, machineTarget } from './machine-target'
 import type { MoveRun, MoveTarget, SourceRetirement } from './target'
 import {
@@ -567,7 +568,7 @@ export class ServerTransferService {
           }
           const target = await targetOf(asMachineId(id))
           // Structural before live, the canonical ordering of POD-2700 §3.2.
-          if (!target.linkedHere) {
+          if (!target.runsDaemon) {
             return { targetMachineId: id, eligible: false, reason: 'no-daemon' } as const
           }
           if (!target.online) {
@@ -1082,10 +1083,8 @@ export class ServerTransferService {
     while (!endpoint.linkedHere(machineId)) {
       checkRunning()
       if (wait?.stopping() || Date.now() >= until) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
-          'this server lost the connection to its own machine, so it cannot tell which machines are online. Nothing was moved; start the move again.',
-        )
+        const { name } = await this.deps.targetState(machineId)
+        throw fail(TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY, notConnectedYet(name ?? machineId))
       }
       await new Promise((resolve) => setTimeout(resolve, OWN_LINK_POLL_MS))
     }

@@ -5,7 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
-import { asIssueId, asMachineId, asWorkspaceId, type MachineId } from '@podium/model'
+import {
+  asIssueId,
+  asMachineId,
+  asWorkspaceId,
+  type MachineId,
+  type MachineWire,
+} from '@podium/model'
+import { SERVER_MOVE_CAPABILITY, wireSchemaDigest } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { verifyMoveStatement } from '@podium/runtime/move-statement'
 import {
@@ -28,6 +35,7 @@ import { type PackageManifest, sha256Hex } from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { assertWritableServerBoot, TransferJournal } from './journal'
 import { serverMoveLegs } from './legs'
+import { machineMoveState } from './machine-state'
 import { SERVER_MOVE_RECOVERY_ACTION, serverMoveOperationKind } from './operation'
 import { ServerTransferService } from './service'
 import {
@@ -329,7 +337,7 @@ function makeService(
     sourceSchemaVersion: async () => 'schema-1',
     sourceWireSchemaDigest: 'wire-1',
     rpc,
-    targetState: () => ({ exists: true, online: true, capable: true, linkedHere: true }),
+    targetState: () => ({ exists: true, online: true, capable: true, runsDaemon: true }),
     localPromotedTransfer: () => undefined,
     sourceHealthy: vi.fn(async () => undefined),
     checkpoint: vi.fn(async () => undefined),
@@ -454,30 +462,124 @@ describe('ServerTransferService final-fence flow', () => {
     expect(fence).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [
-      'is not connected yet',
-      false,
-      'source-unhealthy',
-      /own machine is not connected yet.*try again/,
-    ],
-    ['runs another version', true, 'target-unsupported', /same Podium version/],
-  ] as const)('says in preflight that its own machine %s', async (_what, online, code, words) => {
-    const fake = fakeRpc()
-    const service = makeService(fake.rpc, {
-      sourceCapable: async () => false,
-      targetState: (id) => ({
-        exists: true,
-        online: id === asMachineId('source-1') ? online : true,
-        capable: true,
-        linkedHere: true,
-      }),
+  describe('what a preflight says of a machine that is not ready for a move (POD-9201)', () => {
+    const SOURCE = asMachineId('source-1')
+    /** A machine as the server lists it. */
+    const row = (id: MachineId, over: Partial<MachineWire> = {}): MachineWire => ({
+      id,
+      name: id === TARGET ? 'Target box' : 'Old server',
+      hostname: id,
+      online: true,
+      lastSeenAt: '2026-12-23T00:00:00.000Z',
+      serviceAssignment: { server: id !== TARGET, agentExecution: true },
+      wireSchemaDigest: wireSchemaDigest(),
+      deliveryCaps: [SERVER_MOVE_CAPABILITY],
+      serverMoveEligibility: { eligible: true },
+      ...over,
     })
-    await expect(service.transfer(input, allow)).rejects.toMatchObject({
-      code,
-      message: expect.stringMatching(words),
+    const links = (daemon: boolean, supervisor: boolean): Partial<MachineWire> => ({
+      online: daemon || supervisor,
+      availability: { epoch: 'epoch-1', server: false, daemon, supervisor },
     })
-    expect(fake.rpc.serverTransferPrepare).not.toHaveBeenCalled()
+    const oldVersion: Partial<MachineWire> = {
+      wireSchemaDigest: 'another-build',
+      serverMoveEligibility: { eligible: false, reason: 'unsupported' },
+    }
+    const NOT_YET =
+      /^the machine (Target box|Old server) is not connected yet\. Nothing was moved; try again in a moment\.$/
+
+    const cases: readonly {
+      what: string
+      over: Partial<MachineWire>
+      /** Its daemon's link here; the list's `online` also counts its supervisor's. */
+      linked: boolean
+      /** What is said when it is the target, and when it is this server's own; null: it moves. */
+      target: RegExp | null
+      source: RegExp | null
+    }[] = [
+      {
+        what: 'no link',
+        over: links(false, false),
+        linked: false,
+        target: NOT_YET,
+        source: NOT_YET,
+      },
+      {
+        what: 'no link, and an old version on record',
+        over: { ...links(false, false), ...oldVersion },
+        linked: false,
+        target: NOT_YET,
+        source: NOT_YET,
+      },
+      {
+        what: 'its supervisor link only',
+        over: links(false, true),
+        linked: false,
+        target: NOT_YET,
+        source: NOT_YET,
+      },
+      {
+        // Pending for as long as the machine is newer than its server: no reason to refuse.
+        what: 'a daemon link whose sessions still recover',
+        over: {
+          ...links(true, true),
+          daemonReadiness: { state: 'recovering', reason: 'x', quarantinedBindings: 0 },
+        },
+        linked: true,
+        target: null,
+        source: null,
+      },
+      {
+        what: 'an old version',
+        over: { ...links(true, true), ...oldVersion },
+        linked: true,
+        target: /does not support server transfer/,
+        source: /same Podium version/,
+      },
+      {
+        what: 'no move capability',
+        over: {
+          ...links(true, true),
+          deliveryCaps: [],
+          serverMoveEligibility: { eligible: false, reason: 'unsupported' },
+        },
+        linked: true,
+        target: /does not support server transfer/,
+        source: /same Podium version/,
+      },
+      {
+        what: 'a role that runs no daemon',
+        over: { ...links(false, true), serviceAssignment: { server: true, agentExecution: false } },
+        linked: false,
+        target: /runs no Podium daemon/,
+        source: /runs no Podium daemon/,
+      },
+    ]
+    it.each(
+      cases.flatMap((entry) => [
+        { ...entry, subject: TARGET, who: 'the target', said: entry.target },
+        { ...entry, subject: SOURCE, who: "this server's own machine", said: entry.source },
+      ]),
+    )('$who with $what', async ({ over, linked, subject, said }) => {
+      const fake = fakeRpc()
+      const rows = new Map(
+        [TARGET, SOURCE].map((id) => [id, row(id, id === subject ? over : {})] as const),
+      )
+      const own = rows.get(SOURCE)
+      const service = makeService(fake.rpc, {
+        targetState: (id) => machineMoveState(rows.get(id), id === subject ? linked : true),
+        sourceCapable: async () =>
+          own?.wireSchemaDigest === wireSchemaDigest() &&
+          own.deliveryCaps?.includes(SERVER_MOVE_CAPABILITY) === true,
+      })
+      const move = service.transfer(input, allow)
+      if (said === null) {
+        expect((await move).state).toBe('committed')
+        return
+      }
+      await expect(move).rejects.toMatchObject({ message: expect.stringMatching(said) })
+      expect(fake.rpc.serverTransferPrepare).not.toHaveBeenCalled()
+    })
   })
 
   it('refuses in preflight when the source lacks the room for the package', async () => {
@@ -518,7 +620,12 @@ describe('ServerTransferService final-fence flow', () => {
     const fence = vi.fn()
     const service = makeService(fake.rpc, {
       fence,
-      targetState: () => ({ exists: true, online: false, capable: true, linkedHere: true }),
+      targetState: (id) => ({
+        exists: true,
+        online: id !== TARGET,
+        capable: true,
+        runsDaemon: true,
+      }),
     })
 
     await expect(service.transfer(input, allow)).rejects.toMatchObject({ code: 'target-offline' })
@@ -848,7 +955,7 @@ describe('ServerTransferService vault key hand-over', () => {
     exists: true,
     online: true,
     capable: true,
-    linkedHere: true,
+    runsDaemon: true,
     vaultKeyHandover: true,
   })
 

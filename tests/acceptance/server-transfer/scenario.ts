@@ -608,13 +608,8 @@ async function waitForTargetDone(operationId: string) {
   return done
 }
 
-/** The refusals that a machine's daemon link, still on its way back, ends by itself. */
-const NOT_BACK_YET = [
-  "this server's own machine is not connected yet",
-  'target machine is offline',
-  // Said of every machine whose daemon is not linked now, also of one that is dialing back.
-  'target machine runs no Podium daemon',
-]
+/** What the server says of a machine whose daemon is still on its way back. */
+const NOT_BACK_YET = 'is not connected yet. Nothing was moved; try again in a moment.'
 
 /**
  * The next move after one that ended, asked for as a person does it: a machine can show as online
@@ -655,8 +650,8 @@ async function moveAgain(
       'the next move past its preflight',
     )
     if (reason === 'started') return { operationId, after, refused }
-    const again = NOT_BACK_YET.some((words) => reason?.includes(words))
-    if (!again || Date.now() > deadline) throw new CaseFailed(`the next move failed: ${reason}`)
+    if (!reason?.includes(NOT_BACK_YET) || Date.now() > deadline)
+      throw new CaseFailed(`the next move failed: ${reason}`)
     after = operationId
     await Bun.sleep(500)
   }

@@ -455,12 +455,12 @@ async function rig(
       sourceSchemaVersion: async () => 'schema-1',
       sourceWireSchemaDigest: 'wire-1',
       rpc: {} as never,
-      targetState: () => ({ exists: false, online: false, capable: false, linkedHere: false }),
+      targetState: () => ({ exists: false, online: false, capable: false, runsDaemon: false }),
       targetStateResolver: async () => () => ({
         exists: false,
         online: false,
         capable: false,
-        linkedHere: false,
+        runsDaemon: false,
       }),
       localPromotedTransfer: () => undefined,
       sourceHealthy: async () => {},
@@ -1769,7 +1769,7 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
             state: 'failed',
             error: {
               code: 'source-unhealthy',
-              message: expect.stringContaining('Nothing was moved; start the move again'),
+              message: expect.stringContaining('is not connected yet. Nothing was moved'),
             },
           })
           await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
