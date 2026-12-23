@@ -139,6 +139,9 @@ export class ConversationPresentation {
   @observable accessor renderCount = RENDER_WINDOW
   @observable accessor followTail = true
   @observable accessor deepeningSearch = false
+  /** A far jump to a Find match is still on its way (POD-9198): the Find bar
+   *  shows it with the mark it has for history still loading. */
+  @observable accessor findJumping = false
   private log: TranscriptLog | undefined
   private graph: TranscriptGraph | undefined
   private ownsGraph = false
@@ -455,6 +458,9 @@ export class ConversationPresentation {
     if (at === undefined) return
     this.renderCount = Math.max(1, this.rowCount - at)
     this.explicitReveal = mark.explicit
+  }
+  @actionBound setFindJumping(on: boolean): void {
+    this.findJumping = on
   }
   @actionBound setFollowTail(follow: boolean): void {
     if (follow === this.followTail) return
