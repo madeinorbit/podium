@@ -650,6 +650,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/modules/operations/engine.ts',
+    name: 'OperationEngine.sealing',
+    reason: 'own-transactions',
+    why: "Keeps this process's own step timer from writing a stall while the operation's runner writes its seal; the operation is this process's (claimed by store.claimGroup).",
+  },
+  {
+    file: 'apps/server/src/modules/operations/engine.ts',
     name: 'OperationEngine.activeRunners',
     reason: 'own-transactions',
     why: 'The runner inside ensure of an operation this process drives (claimed by store.claimGroup); only it may seal its row.',
@@ -871,6 +877,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     name: 'ServerTransferService.recovery',
     reason: 'own-transactions',
     why: "Host and client calls join the installation host's ongoing recovery of its local transfer journal (modules/server-transfer/journal.ts), owned by the single host service in installation-services.ts.",
+  },
+  {
+    file: 'apps/server/src/modules/server-transfer/service.ts',
+    name: 'ServerTransferService.releasing',
+    reason: 'own-transactions',
+    why: "Queues this process's own uses of the transfer lock file, so a new move waits for the last one's cleanup instead of being refused; between processes the lock file decides.",
   },
   {
     file: 'apps/server/src/modules/server-transfer/portable-fence.ts',

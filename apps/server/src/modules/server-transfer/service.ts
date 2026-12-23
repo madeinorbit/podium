@@ -24,8 +24,8 @@ import { afterCommit } from '../../store/executor/executor'
 import { removeMovePackage } from './cleanup'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import type { UpdateKeyHandover } from './hosted-target'
-import { isActiveTransfer, TransferJournal } from './journal'
-import { TransferLock } from './lock'
+import { isActiveTransfer, safelyRecoverableBeforeFence, TransferJournal } from './journal'
+import { TransferLock, transferLockHeld } from './lock'
 import { type MachineTargetDeps, type MachineTargetState, machineTarget } from './machine-target'
 import type { MoveRun, MoveTarget, SourceRetirement } from './target'
 import {
@@ -33,6 +33,7 @@ import {
   type PromotedTargetMetadata,
   SERVER_TRANSFER_CONFIRMATION,
   type ServerEndpointHandoff,
+  type ServerEndpointLegResult,
   type ServerMoveStep,
   type ServerTransferApplyPhase,
   type ServerTransferAuthorization,
@@ -50,6 +51,9 @@ export { ServerTransferError }
 const log = createLogger('server:server-transfer')
 
 const TARGET_ACKNOWLEDGEMENT_TIMEOUT_MS = 5_000
+/** How long a move that still serves waits for the link to this server's own machine. */
+const OWN_LINK_WAIT_MS = 30_000
+const OWN_LINK_POLL_MS = 100
 
 export type ServerTransferTargetState = MachineTargetState
 
@@ -131,6 +135,8 @@ export interface ServerTransferDeps {
   afterCommitted?(input: SourceRetirement): void
   /** Bounds target cleanup before the committed source retires. */
   acknowledgementTimeoutMs?: number
+  /** Bounds the wait for this server's own machine before the fence; tests shorten it. */
+  ownLinkWaitMs?: number
   /** Restarts a recovery-only source after a proven pre-promotion abort. */
   afterRecoveredAbort?(): void
   /**
@@ -159,7 +165,10 @@ function classified(
 
 /** An explicit source cancellation is definite; other pre-fence failures may be retried. */
 function abortReasonOf(detail: { code: string; message?: string }): string {
-  if (detail.code === TRANSFER_FAILURE_CODES.INTERNAL && detail.message === 'server move canceled')
+  if (
+    detail.code === TRANSFER_FAILURE_CODES.INTERNAL &&
+    detail.message === MOVE_END_MESSAGE.canceled
+  )
     return 'canceled'
   return detail.code
 }
@@ -244,8 +253,48 @@ export interface ServerTransferHooks {
     record: TransferRecord,
   ) => void
   beforeFence?: (record: TransferRecord) => void | Promise<void>
-  canceled?: () => boolean
+  /**
+   * Why the move must stop before its seal, once it must. Asked between steps. Never set once
+   * the seal is durable: from there only the move itself ends the move.
+   */
+  ended?: () => Exclude<MoveEnd, 'stopped'> | undefined
+  /** Resolves once the seal is written or can no longer come, with what ended the move. */
+  settled?: Promise<'sealed' | MoveEnd>
+  /** This server stops and the seal was not reached: what fails from now on says nothing. */
+  stopping?: () => boolean
   crash?: (point: ServerTransferCrashPoint) => void | Promise<void>
+}
+
+/**
+ * What ended a move before its seal: a person canceled it, its operation ended otherwise (a
+ * failed step, a missed deadline), or this server stopped. Only a cancel tells the target it is
+ * final (`abortReasonOf`): a hosted target keeps the waiting grant and what was copied for a
+ * retry after any other end.
+ */
+export type MoveEnd = 'canceled' | 'ended' | 'stopped'
+
+const MOVE_END_MESSAGE: Record<MoveEnd, string> = {
+  canceled: 'server move canceled',
+  ended: 'the server move ended before this server was paused',
+  stopped: 'this server stopped before the move paused it',
+}
+
+export function moveEnded(how: MoveEnd): ServerTransferError {
+  return fail(TRANSFER_FAILURE_CODES.INTERNAL, MOVE_END_MESSAGE[how])
+}
+
+/**
+ * A failure while this server stops, before the seal: its database and links close under the
+ * move. The journal keeps the move as it is, and the next start resumes it. The one stop that
+ * ends a move is at its wait for the seal, which says so itself.
+ */
+function leftForNextStart(error: unknown, hooks: ServerTransferHooks): boolean {
+  return hooks.stopping?.() === true && classified(error).message !== MOVE_END_MESSAGE.stopped
+}
+
+function checkRunning(hooks: ServerTransferHooks): void {
+  const how = hooks.ended?.()
+  if (how) throw moveEnded(how)
 }
 
 /** Raised by a refused promote: the commit never began, so the move aborts. */
@@ -278,6 +327,12 @@ export class ServerTransferService {
 
   status() {
     return this.journal.read()
+  }
+
+  /** This server's own machine runs a daemon here: a move needs its link (`prepareEndpointHandoff`). */
+  async needsOwnMachine(): Promise<boolean> {
+    const known = await this.deps.endpointHandoff?.registeredMachineIds()
+    return known?.includes(this.sourceMachineId()) === true
   }
 
   /** The machine target for a move to `machineId`. */
@@ -381,17 +436,18 @@ export class ServerTransferService {
         await hooks.crash?.(`step:${step}`)
       },
       progress: (bytesCopied, totalBytes, partsSent) => {
-        if (hooks.canceled?.()) {
-          throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-        }
+        checkRunning(hooks)
         update({ phase: 'copying', bytesCopied, totalBytes, partsSent })
       },
       reauthorize: async (phase: ServerTransferApplyPhase) => {
         await authorization.reauthorize(phase)
       },
-      canceled: () => hooks.canceled?.() === true,
+      checkRunning: () => checkRunning(hooks),
     }
   }
+
+  /** Settled once this process let go of the move's lock (`afterLast`). */
+  private releasing: Promise<void> = Promise.resolve()
 
   // The host command and an already signed-in client can check the same move concurrently.
   private recovery?: ReturnType<ServerTransferService['recoverJournal']>
@@ -424,15 +480,18 @@ export class ServerTransferService {
     if (entry.state === 'aborted') {
       // An abort whose target cleanup was left pending (a crash, a boot that aborted a stale
       // pre-fence move): ask the target again, and resume any machine still holding.
-      if (entry.cleanup?.result !== 'pending') return { outcome: 'resolved-aborted' }
-      await this.resumeEndpointHandoff(entry.record)
+      const pending = entry.cleanup?.result === 'pending'
+      if (!pending && !entry.record.quiescedMachineIds?.length)
+        return { outcome: 'resolved-aborted' }
+      const record = await this.resumeHeld(entry.record)
+      if (!pending) return { outcome: 'resolved-aborted' }
       try {
-        await this.targetOf(entry.record).abort(
-          entry.record,
+        await this.targetOf(record).abort(
+          record,
           entry.error ? abortReasonOf(entry.error) : 'operator-recovery',
         )
         this.journal.recordAbortCleanup(
-          await this.cleanAbortedPackage(entry.record, { result: 'cleaned' }),
+          await this.cleanAbortedPackage(record, { result: 'cleaned' }),
         )
       } catch (error) {
         this.journal.recordAbortCleanup({ result: 'pending', detail: classified(error).message })
@@ -446,7 +505,7 @@ export class ServerTransferService {
       entry.state === 'fence-pending'
     ) {
       // Nothing was fenced for good: the target drops what it staged, the machines resume.
-      await this.resumeEndpointHandoff(entry.record)
+      await this.resumeHeld(entry.record)
       await this.deps.endpointHandoff?.cancelClientRelocations(entry.record.operationId)
       let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
       try {
@@ -462,7 +521,7 @@ export class ServerTransferService {
     }
     if (entry.state === 'source-fenced') {
       await this.targetOf(entry.record).abort(entry.record, 'operator-recovery')
-      await this.resumeEndpointHandoff(entry.record)
+      await this.resumeHeld(entry.record)
       await this.deps.releaseFence()
       this.journal.abort(
         { code: 'boot-recovery', message: 'the fenced move was safely aborted before promotion' },
@@ -572,6 +631,38 @@ export class ServerTransferService {
     hooks: ServerTransferHooks = {},
   ): Promise<ServerTransferOutcome> {
     const target = this.targetFor(input)
+    // A move that a restart interrupted has a journal of its own, which only its turn can end.
+    const begun = () => {
+      const entry = this.journal.read()
+      return (
+        entry !== undefined &&
+        entry.record.operationId === hooks.operationId &&
+        isActiveTransfer(entry.state)
+      )
+    }
+    let waiting = true
+    const turn = this.afterLast(async () => {
+      waiting = false
+      if (!begun()) {
+        checkRunning(hooks)
+        if (hooks.stopping?.()) throw moveEnded('stopped')
+      }
+      return await this.transferLocked(target, authorization, hooks)
+    })
+    if (!hooks.settled) return await turn
+    // Ended while it waited for the last move's cleanup: it did nothing, and says so at once.
+    const endedWaiting = hooks.settled.then((how) => {
+      if (how !== 'sealed' && waiting && !begun()) throw moveEnded(how)
+      return turn
+    })
+    return await Promise.race([turn, endedWaiting])
+  }
+
+  private async transferLocked(
+    target: MoveTarget,
+    authorization: ServerTransferAuthorization,
+    hooks: ServerTransferHooks,
+  ): Promise<ServerTransferOutcome> {
     await this.lock.acquire()
     try {
       const existing = this.journal.read()
@@ -601,10 +692,15 @@ export class ServerTransferService {
         )
       }
 
-      await authorization.reauthorize('prepare')
-      const targetFields = await target.preflight()
-      if (hooks.canceled?.()) {
-        throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+      let targetFields: Awaited<ReturnType<MoveTarget['preflight']>>
+      try {
+        await authorization.reauthorize('prepare')
+        targetFields = await target.preflight()
+        checkRunning(hooks)
+      } catch (error) {
+        // A new move has touched nothing yet. A resumed one has a journal, machines and a stage.
+        if (!resumable || leftForNextStart(error, hooks)) throw error
+        return await this.abortMove(target, resumable.record, error)
       }
 
       const operationId = resumable?.record.operationId ?? hooks.operationId ?? this.uuid()
@@ -666,9 +762,6 @@ export class ServerTransferService {
         }, 'server-transfer-record')
       }
       const run = this.moveRun(authorization, hooks, emitRecord)
-      const canceledCheck = () => {
-        if (hooks.canceled?.()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-      }
       let fenceHeld = false
       try {
         if (resumable && resumable.state !== 'preparing' && target.resumeStage) {
@@ -685,7 +778,7 @@ export class ServerTransferService {
           await target.open(run)
           await run.step('stage')
           await target.stage(run)
-          canceledCheck()
+          run.checkRunning()
           this.journal.transition('staged')
           record = run.record()
           hooks.onPhase?.('stage', 'done', record)
@@ -700,15 +793,21 @@ export class ServerTransferService {
           hooks.onPhase?.('validate', 'done', record)
         }
 
-        canceledCheck()
+        // From here to the seal the operation can end while one of these waits on a machine or a
+        // key: each is asked about as soon as it answers.
+        run.checkRunning()
         await run.step('probe')
-        record = await this.prepareEndpointHandoff(run.record(), target)
+        record = await this.prepareEndpointHandoff(run.record(), target, run.checkRunning, {
+          stopping: () => hooks.stopping?.() === true,
+        })
         // Only a machine imports the installation's claim hashes. Hosted users sign in there.
         if (record.targetMachineId) {
           await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
+          run.checkRunning()
         }
         // So is every secret sealed: an upgraded database may hold one the job has not reached.
         await this.deps.sealSecrets?.()
+        run.checkRunning()
         await authorization.reauthorize('fence')
         await hooks.beforeFence?.(run.record())
         await hooks.crash?.('after-seal')
@@ -731,7 +830,7 @@ export class ServerTransferService {
         await run.step('final-validate')
         await target.finalValidate(run)
 
-        record = await this.prepareEndpointHandoff(run.record(), target)
+        record = await this.prepareEndpointHandoff(run.record(), target, run.checkRunning)
 
         await authorization.reauthorize('commit')
         await target.assertReady()
@@ -762,6 +861,7 @@ export class ServerTransferService {
         this.deps.afterCommitted?.(target.retirement(record))
         return this.outcome(record, true, 'committed', undefined, acknowledgementCleanup)
       } catch (error) {
+        if (leftForNextStart(error, hooks)) throw error
         const current = this.journal.read()
         record = current?.record ?? record
         const detail = classified(error)
@@ -777,35 +877,140 @@ export class ServerTransferService {
           })
         }
 
-        await this.resumeEndpointHandoff(record)
-        let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
-        try {
-          await target.abort(record, abortReasonOf(detail))
-        } catch (abortError) {
-          cleanup = { result: 'pending', detail: classified(abortError).message }
-        }
-        if (fenceHeld) {
-          try {
-            await this.deps.releaseFence()
-            fenceHeld = false
-          } catch (releaseError) {
-            cleanup = { result: 'pending', detail: classified(releaseError).message }
-          }
-        }
-        // The claims are rows: discarded once the fence is down, or the write is refused and the
-        // abort never reaches its journal (POD-9044).
-        try {
-          await this.deps.endpointHandoff?.cancelClientRelocations(record.operationId)
-        } catch (cancelError) {
-          cleanup = { result: 'pending', detail: classified(cancelError).message }
-        }
-        cleanup = await this.cleanAbortedPackage(record, cleanup)
-        if (refusedPromotion) this.journal.abortRefusedPromotion(detail, cleanup)
-        else this.journal.abort(detail, cleanup)
-        return this.outcome(record, false, 'aborted', detail, cleanup)
+        return await this.abortMove(target, record, error, { fenceHeld, refusedPromotion })
       }
     } finally {
       await this.lock.release()
+      this.releaseConnected()
+    }
+  }
+
+  /**
+   * END A MOVE BEFORE ITS COMMIT, the one way: the machines resume, the target drops what it
+   * staged, the fence lifts, and the journal says `aborted` with the reason. What cannot be done
+   * now is on record for later: the machines still holding (`resumeHeld`) and the cleanup.
+   */
+  private async abortMove(
+    target: MoveTarget,
+    record: TransferRecord,
+    error: unknown,
+    at: { fenceHeld?: boolean; refusedPromotion?: boolean } = {},
+  ): Promise<ServerTransferOutcome> {
+    const detail = classified(error)
+    record = await this.resumeHeld(record)
+    let cleanup: { result: 'cleaned' | 'pending'; detail?: string } = { result: 'cleaned' }
+    try {
+      await target.abort(record, abortReasonOf(detail))
+    } catch (abortError) {
+      cleanup = { result: 'pending', detail: classified(abortError).message }
+    }
+    if (at.fenceHeld) {
+      try {
+        await this.deps.releaseFence()
+      } catch (releaseError) {
+        cleanup = { result: 'pending', detail: classified(releaseError).message }
+      }
+    }
+    // The claims are rows: discarded once the fence is down, or the write is refused and the
+    // abort never reaches its journal (POD-9044).
+    try {
+      await this.deps.endpointHandoff?.cancelClientRelocations(record.operationId)
+    } catch (cancelError) {
+      cleanup = { result: 'pending', detail: classified(cancelError).message }
+    }
+    cleanup = await this.cleanAbortedPackage(record, cleanup)
+    if (at.refusedPromotion) this.journal.abortRefusedPromotion(detail, cleanup)
+    else this.journal.abort(detail, cleanup)
+    return this.outcome(record, false, 'aborted', detail, cleanup)
+  }
+
+  /**
+   * End the move of an operation that has ended, when no run holds it (POD-9201): a move that a
+   * restart interrupted and that nothing resumes. Without this its journal stays active and
+   * refuses every later move. The cleanup's outcome; undefined when there is nothing to end.
+   */
+  async abandon(
+    operationId: string,
+    how: MoveEnd,
+  ): Promise<NonNullable<ServerTransferOutcome['cleanup']> | undefined> {
+    const interrupted = () => {
+      const entry = this.journal.read()
+      return entry?.record.operationId === operationId && safelyRecoverableBeforeFence(entry.state)
+        ? entry.record
+        : undefined
+    }
+    // Held: the move runs, here or in another process, and ends itself.
+    if (!interrupted() || transferLockHeld(this.lock.path)) return undefined
+    return await this.afterLast(async () => {
+      await this.lock.acquire()
+      try {
+        const record = interrupted()
+        if (!record) return undefined
+        return (await this.abortMove(this.targetOf(record), record, moveEnded(how))).cleanup
+      } finally {
+        await this.lock.release()
+        this.releaseConnected()
+      }
+    })
+  }
+
+  /**
+   * A machine connected. If the last move aborted while it was away, it may still hold its reports
+   * for that move, or a copy the move staged on it: release both now, under the move's lock. A
+   * move that runs has its own say over the machines, and one that starts meanwhile waits.
+   */
+  async machineConnected(machineId: MachineId): Promise<void> {
+    if (!this.owes(machineId)) return
+    await this.afterLast(async () => {
+      if (!this.owes(machineId) || transferLockHeld(this.lock.path)) return
+      await this.lock.acquire()
+      try {
+        await this.recover()
+      } finally {
+        await this.lock.release()
+      }
+    }).catch((error: unknown) => {
+      log.warn('a machine could not be released from an aborted server move', {
+        machineId,
+        err: error,
+      })
+    })
+  }
+
+  /**
+   * One use of the move's lock at a time in this process, each after the last one let go of it.
+   * An operation can end, and the person start the next move, while the last move still undoes
+   * what it did (POD-9201). Another process that holds the lock refuses, as before.
+   */
+  private afterLast<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.releasing.then(work)
+    this.releasing = turn.then(
+      () => undefined,
+      () => undefined,
+    )
+    return turn
+  }
+
+  /** The aborted move of the journal still has something to undo on this machine. */
+  private owes(machineId: MachineId): boolean {
+    const entry = this.journal.read()
+    if (entry?.state !== 'aborted') return false
+    return (
+      entry.record.quiescedMachineIds?.includes(machineId) === true ||
+      (entry.cleanup?.result === 'pending' && entry.record.targetMachineId === machineId)
+    )
+  }
+
+  /** Machines that came back while their move was still aborting: nothing else asks them again. */
+  private releaseConnected(): void {
+    const entry = this.journal.read()
+    if (entry?.state !== 'aborted') return
+    const { quiescedMachineIds = [], targetMachineId } = entry.record
+    for (const machineId of new Set([
+      ...quiescedMachineIds,
+      ...(targetMachineId ? [targetMachineId] : []),
+    ])) {
+      if (this.deps.endpointHandoff?.linkedHere(machineId)) void this.machineConnected(machineId)
     }
   }
 
@@ -860,9 +1065,37 @@ export class ServerTransferService {
     }
   }
 
+  /**
+   * This server's own machine is linked, or the move fails. A server that stops loses every link
+   * at once, some seconds before its move hears of it: the machines would count as offline and be
+   * left behind. Its own machine is on this very host, so a missing link to it says that this is
+   * no moment to tell who is offline. That link can also drop for a moment while its daemon is
+   * busy: `wait` gives it time to come back. Without it (the server is paused) it fails at once.
+   */
+  private async ownLink(
+    endpoint: ServerEndpointHandoff,
+    machineId: MachineId,
+    checkRunning: () => void,
+    wait: { stopping: () => boolean } | undefined,
+  ): Promise<void> {
+    const until = Date.now() + (wait ? (this.deps.ownLinkWaitMs ?? OWN_LINK_WAIT_MS) : 0)
+    while (!endpoint.linkedHere(machineId)) {
+      checkRunning()
+      if (wait?.stopping() || Date.now() >= until) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
+          'this server lost the connection to its own machine, so it cannot tell which machines are online. Nothing was moved; start the move again.',
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, OWN_LINK_POLL_MS))
+    }
+  }
+
   private async prepareEndpointHandoff(
     record: TransferRecord,
     target: MoveTarget,
+    checkRunning: () => void,
+    wait?: { stopping: () => boolean },
   ): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
@@ -878,7 +1111,11 @@ export class ServerTransferService {
         `the proposed target URL is not reachable from the server: ${classified(error).message}`,
       )
     }
-    const registered = (await endpoint.registeredMachineIds()).filter(
+    const known = await endpoint.registeredMachineIds()
+    if (known.includes(record.sourceMachineId)) {
+      await this.ownLink(endpoint, record.sourceMachineId, checkRunning, wait)
+    }
+    const registered = known.filter(
       (id) => id !== record.sourceMachineId && id !== target.handoffExcludes,
     )
     const online = new Set(endpoint.linkedHereIds())
@@ -888,18 +1125,21 @@ export class ServerTransferService {
     record = { ...record, offlineMachineIds }
     this.journal.updateRecord(record)
     for (const machineId of required) {
-      let result: { ok: boolean; error?: string }
+      // The journal names every machine held so far, so the abort resumes them.
+      checkRunning()
+      let result: ServerEndpointLegResult
       try {
         result = await endpoint.probeMachine(request, machineId)
       } catch (error) {
-        await this.resumeEndpointHandoff({ ...record, quiescedMachineIds: [...quiesced] })
         throw fail(
           TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE,
           `machine ${machineId} cannot reach the proposed target: ${classified(error).message}`,
         )
       }
       if (!result.ok) {
-        await this.resumeEndpointHandoff({ ...record, quiescedMachineIds: [...quiesced] })
+        // It was asked and its answer was lost: it may hold its reports. The abort resumes it.
+        if (result.answer === 'unknown')
+          this.journal.updateRecord({ ...record, quiescedMachineIds: [...quiesced, machineId] })
         throw fail(
           TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE,
           `machine ${machineId} cannot reach the proposed target: ${result.error ?? 'probe failed'}`,
@@ -909,17 +1149,31 @@ export class ServerTransferService {
       record = { ...record, quiescedMachineIds: [...quiesced] }
       this.journal.updateRecord(record)
     }
+    checkRunning()
     return record
   }
 
-  private async resumeEndpointHandoff(record: TransferRecord): Promise<void> {
+  /**
+   * Release every machine that holds its reports for the move. One that did not answer may still
+   * hold them, for as long as its daemon runs: the journal keeps naming it, and it is asked again
+   * when it connects (`machineConnected`).
+   */
+  private async resumeHeld(record: TransferRecord): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
-    if (!endpoint) return
-    await Promise.allSettled(
-      (record.quiescedMachineIds ?? []).map((machineId) =>
-        endpoint.resumeMachine(record.transferId, machineId),
-      ),
+    const holding = record.quiescedMachineIds ?? []
+    if (!endpoint || holding.length === 0) return record
+    const answers = await Promise.allSettled(
+      holding.map((machineId) => endpoint.resumeMachine(record.transferId, machineId)),
     )
+    const still = holding.filter((_, index) => {
+      const answer = answers[index]
+      if (answer?.status !== 'fulfilled') return true
+      const { value } = answer
+      return !value.ok && (value.answer === 'not-sent' || value.answer === 'unknown')
+    })
+    const next = { ...record, quiescedMachineIds: still }
+    this.journal.updateRecord(next)
+    return next
   }
 
   /**
@@ -959,8 +1213,12 @@ export class ServerTransferService {
         `machine ${machineId} did not confirm the endpoint switch (${leg}): ${error}`,
       )
     const { manifestDigest, minDaemonWireVersion, ...where } = target.endpoint(record)
+    // Away at the last probe: probed before (a move that a restart interrupted), and not here to
+    // be told. It learns the new address from the old one, like every machine that is offline.
+    const away = new Set(record.offlineMachineIds ?? [])
     for (const machineId of record.quiescedMachineIds ?? []) {
       if (committed.has(machineId) || left.has(machineId)) continue
+      if (away.has(machineId) && !sent.has(machineId)) continue
       if (sent.has(machineId)) {
         if (!endpoint.linkedHere(machineId)) {
           sent.delete(machineId)
@@ -1098,7 +1356,7 @@ export class ServerTransferService {
         } catch (abortError) {
           cleanup = { result: 'pending', detail: classified(abortError).message }
         }
-        await this.resumeEndpointHandoff(record)
+        await this.resumeHeld(record)
         await this.deps.releaseFence()
         const error = {
           code: TRANSFER_FAILURE_CODES.TARGET_REJECTED,

@@ -17,6 +17,7 @@
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,6 +38,7 @@ import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-
 import { MirrorService, PartedLake } from '@podium/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionStore } from '../../store'
+import { closeDeadLock, moveOperation, within } from '../../test-support/move-operation'
 import { transferStoreOf } from '../../transfer-store-control'
 import type { PersistedOperation } from '../operations/store'
 import { ImportSpool } from '../workspace-import/spool'
@@ -363,7 +365,7 @@ class FakeCloud {
 function fleet(options: { unreachable?: MachineId; wireVersion?: number } = {}) {
   const probes: ServerEndpointProbe[] = []
   const commits: { machineId: MachineId; publicUrl: string; workspaceId?: string }[] = []
-  const linked = new Set<MachineId>([M1, M2])
+  const linked = new Set<MachineId>([SOURCE, M1, M2])
   const handoff: ServerEndpointHandoff = {
     registeredMachineIds: async () => [SOURCE, M1, M2],
     linkedHereIds: () => [...linked],
@@ -407,7 +409,7 @@ function fleet(options: { unreachable?: MachineId; wireVersion?: number } = {}) 
     cancelClientRelocations: async () => {},
     relocateClients: vi.fn(),
   }
-  return { handoff, probes, commits }
+  return { handoff, probes, commits, linked }
 }
 
 interface Rig {
@@ -475,6 +477,7 @@ async function rig(
       demoteSource,
       endpointHandoff: machines.handoff,
       acknowledgementTimeoutMs: 1_000,
+      ownLinkWaitMs: 1_500,
       uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
       hostedTarget: (input) =>
         hostedTarget(
@@ -833,7 +836,9 @@ describe('server move to Podium Cloud', () => {
       if (init.method === 'PUT' && new URL(url).pathname.includes('/transcripts/')) canceled = true
       return response
     })
-    const outcome = await r.service().transfer(r.input, allow, { canceled: () => canceled })
+    const outcome = await r.service().transfer(r.input, allow, {
+      ended: () => (canceled ? 'canceled' : undefined),
+    })
     expect(outcome).toMatchObject({
       ok: false,
       state: 'aborted',
@@ -1531,5 +1536,342 @@ describe('server move to Podium Cloud', () => {
     expect(owner.database.transferFenceActive).toBe(false)
     expect(r.source.store.database.transferFenceActive).toBe(false)
     expect(r.demoteSource).not.toHaveBeenCalled()
+  })
+})
+
+describe('a hosted move whose operation ends before the seal (POD-9201)', () => {
+  const journalOf = () => new TransferJournal(join(root, '.server-transfer')).read()
+
+  /** Which machines hold their reports: probed, and neither resumed nor told the new address. */
+  function heldBy(r: Rig): Set<MachineId> {
+    const held = new Set<MachineId>()
+    const { probeMachine, resumeMachine, commitMachine } = r.fleet.handoff
+    r.fleet.handoff.probeMachine = async (request, machineId) => {
+      const answer = await probeMachine(request, machineId)
+      if (answer.ok) held.add(machineId)
+      return answer
+    }
+    r.fleet.handoff.resumeMachine = async (transferId, machineId) => {
+      held.delete(machineId)
+      return await resumeMachine(transferId, machineId)
+    }
+    r.fleet.handoff.commitMachine = async (request, machineId) => {
+      held.delete(machineId)
+      return await commitMachine(request, machineId)
+    }
+    return held
+  }
+
+  async function expectNextMoveRuns(
+    r: Rig,
+    move: ReturnType<typeof moveOperation>,
+    held: ReadonlySet<MachineId>,
+  ) {
+    await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 10_000 })
+    expect([...held]).toEqual([])
+    expect(r.mirror.resume).toHaveBeenCalled()
+    await move.start('op-2')
+    await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+    expect(journalOf()?.record.operationId).toBe('op-2')
+  }
+
+  it('a cancel past the last check ends the import there, and a new move can start', async () => {
+    const r = await rig()
+    const held = heldBy(r)
+    let reached!: () => void
+    const probed = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    let landed!: () => void
+    const canceling = new Promise<void>((resolve) => {
+      landed = resolve
+    })
+    const probe = r.fleet.handoff.probeMachine
+    let first = true
+    r.fleet.handoff.probeMachine = async (request, machineId) => {
+      if (first) {
+        first = false
+        reached()
+        await canceling
+      }
+      return await probe(request, machineId)
+    }
+    const move = moveOperation(r.service(), r.input, {
+      onChanged: async (operation) => {
+        if (operation.id !== 'op-1') return
+        if (!operation.steps?.some((step) => step.detail === 'canceling')) return
+        await probed
+        setTimeout(landed, 20)
+      },
+    })
+    let cancel: ReturnType<typeof move.engine.cancel> | undefined
+    const forward = r.cloud.fetch
+    vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+      if (init.method === 'PUT') cancel ??= move.engine.cancel('op-1')
+      return await forward(url, init)
+    })
+    try {
+      await move.start('op-1')
+      await vi.waitFor(() => expect(cancel).toBeDefined(), { timeout: 10_000 })
+      expect(await within(cancel as NonNullable<typeof cancel>, 'the cancel')).toMatchObject({
+        canceled: true,
+        operation: { state: 'canceled', details: { cleanup: { status: 'complete' } } },
+      })
+      expect(journalOf()).toMatchObject({
+        state: 'aborted',
+        error: { message: 'server move canceled' },
+      })
+      expect(r.fence).not.toHaveBeenCalled()
+      // An explicit cancel spends the grant and removes the staged transcripts.
+      expect(r.cloud.calls).toContain('POST /abort')
+      expectAborted(r, { grantKept: false })
+      // Podium Cloud gives the next move a grant of its own; the fake knows one spelling.
+      r.cloud.state = 'waiting'
+      r.cloud.grantKnown = true
+      await r.credentials.holdGrant(GRANT)
+      await expectNextMoveRuns(r, move, held)
+    } finally {
+      move.close()
+    }
+  }, 60_000)
+
+  it('a failed operation aborts the move and keeps the waiting grant for a retry', async () => {
+    const r = await rig()
+    const held = heldBy(r)
+    let refuse = true
+    const move = moveOperation(r.service(), r.input, {
+      store: (store) => {
+        const update = store.update.bind(store)
+        store.update = async (operation) => {
+          if (refuse && operation.details?._handoff) throw new Error('database is locked')
+          await update(operation)
+        }
+        return store
+      },
+    })
+    try {
+      await move.start('op-1')
+      expect(await within(move.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({
+        state: 'failed',
+        error: { code: 'step-threw' },
+      })
+      refuse = false
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 10_000 })
+      expect(r.cloud.calls).not.toContain('POST /abort')
+      expectAborted(r, { grantKept: true })
+      await expectNextMoveRuns(r, move, held)
+    } finally {
+      move.close()
+    }
+  }, 60_000)
+
+  describe('that a restart interrupted before the fence', () => {
+    async function interruptedAt(point: 'step:stage' | 'step:probe', r: Rig) {
+      let reached!: () => void
+      const there = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      const service = r.service()
+      const move = moveOperation(service, r.input)
+      await move.start('op-1', {
+        crash: async (at) => {
+          if (at !== point) return
+          await closeDeadLock(service)
+          reached()
+          await new Promise<void>(() => {})
+        },
+      })
+      await within(there, point, 20_000)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      move.engine.stop()
+      // The file names this very process here, which a dead server's never does.
+      await rm(join(root, '.server-transfer', 'source.lock'), { force: true })
+      return move
+    }
+
+    it.each([
+      ['during the copy', 'step:stage'],
+      ['after the validation', 'step:probe'],
+    ] as const)(
+      'goes on %s with the grant it kept, and ends moved',
+      async (_when, point) => {
+        const r = await rig()
+        const before = await interruptedAt(point, r)
+        const after = moveOperation(r.service(), r.input, { after: before })
+        const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
+        try {
+          expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
+          interrupted.start()
+          await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+          expect(journalOf()?.record.operationId).toBe('op-1')
+          expectMoved(r)
+        } finally {
+          interrupted.stop()
+          after.close()
+        }
+      },
+      60_000,
+    )
+
+    it('goes on when its server stopped in the middle of the copy, whatever fails meanwhile', async () => {
+      const r = await rig()
+      const before = moveOperation(r.service(), r.input)
+      const forward = r.cloud.fetch
+      let stopped = false
+      const cloud = vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+        if (!stopped && init.method === 'PUT') {
+          stopped = true
+          before.engine.stop()
+        }
+        // The process is on its way out: its files and its database are closing.
+        if (stopped) throw new Error('the database is closed')
+        return await forward(url, init)
+      })
+      await before.start('op-1')
+      const lock = join(root, '.server-transfer', 'source.lock')
+      await vi.waitFor(() => expect(stopped).toBe(true), { timeout: 10_000 })
+      await vi.waitFor(() => expect(existsSync(lock)).toBe(false), { timeout: 10_000 })
+      expect(journalOf()?.state).toBe('preparing')
+      expect((await before.operation('op-1'))?.state).toBe('running')
+      expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+      cloud.mockImplementation(forward)
+
+      const after = moveOperation(r.service(), r.input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
+      try {
+        interrupted.start()
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+        expectMoved(r)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    }, 60_000)
+
+    it.each([
+      ['while it asks the machines', 'step:probe'],
+      ['after they were asked', 'step:final-stage'],
+    ] as const)(
+      'stops, and leaves no machine behind, when every link closes %s',
+      async (_when, at) => {
+        const r = await rig()
+        const held = heldBy(r)
+        const move = moveOperation(r.service(), r.input)
+        const links = [...r.fleet.linked]
+        try {
+          await move.start('op-1', {
+            // An orderly stop: the links close first, the move hears of the stop seconds later.
+            crash: async (point) => {
+              if (point === at) r.fleet.linked.clear()
+            },
+          })
+          expect(await within(move.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({
+            state: 'failed',
+            error: {
+              code: 'source-unhealthy',
+              message: expect.stringContaining('Nothing was moved; start the move again'),
+            },
+          })
+          await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
+          expect(r.cloud.imported).toBe(false)
+          expect(r.demoteSource).not.toHaveBeenCalled()
+          expect(r.source.store.database.transferFenceActive).toBe(false)
+          for (const id of links) r.fleet.linked.add(id)
+          if (at === 'step:probe') await expectNextMoveRuns(r, move, held)
+        } finally {
+          move.close()
+        }
+      },
+      60_000,
+    )
+
+    it('waits for the link to its own machine, and goes on when it returns', async () => {
+      const r = await rig()
+      const move = moveOperation(r.service(), r.input)
+      try {
+        await move.start('op-1', {
+          crash: async (point) => {
+            if (point !== 'step:probe') return
+            r.fleet.linked.delete(SOURCE)
+            setTimeout(() => r.fleet.linked.add(SOURCE), 400)
+          },
+        })
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+        expectMoved(r)
+      } finally {
+        move.close()
+      }
+    }, 60_000)
+
+    it('a cancel ends that wait at once', async () => {
+      const r = await rig()
+      const service = r.service()
+      // Longer than the test allows: only the cancel can end the wait.
+      ;(service as unknown as { deps: ServerTransferDeps }).deps.ownLinkWaitMs = 120_000
+      r.fleet.linked.delete(SOURCE)
+      let canceled = false
+      const outcome = service.transfer(r.input, allow, {
+        ended: () => (canceled ? 'canceled' : undefined),
+      })
+      await vi.waitFor(() => expect(journalOf()?.record.step).toBe('probe'), { timeout: 20_000 })
+      canceled = true
+      expect(await within(outcome, 'the canceled move')).toMatchObject({
+        state: 'aborted',
+        error: { message: 'server move canceled' },
+      })
+      expect(r.fleet.probes).toEqual([])
+      expectAborted(r, { grantKept: false })
+    }, 60_000)
+
+    it('a stop ends that wait at once, and the next start goes on with the move', async () => {
+      const r = await rig()
+      const service = r.service()
+      ;(service as unknown as { deps: ServerTransferDeps }).deps.ownLinkWaitMs = 120_000
+      const before = moveOperation(service, r.input)
+      r.fleet.linked.delete(SOURCE)
+      await before.start('op-1')
+      await vi.waitFor(() => expect(journalOf()?.record.step).toBe('probe'), { timeout: 20_000 })
+      before.engine.stop()
+      const lock = join(root, '.server-transfer', 'source.lock')
+      await vi.waitFor(() => expect(existsSync(lock)).toBe(false), { timeout: 10_000 })
+      // Nothing was asked of a machine yet; the copy and the grant stay for the next start.
+      expect(r.fleet.probes).toEqual([])
+      expect(journalOf()?.state).toBe('validated')
+      expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+
+      r.fleet.linked.add(SOURCE)
+      const after = moveOperation(r.service(), r.input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
+      try {
+        interrupted.start()
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+        expectMoved(r)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    }, 60_000)
+
+    it('ends as failed with the reason when its grant is gone', async () => {
+      const r = await rig()
+      const held = heldBy(r)
+      const before = await interruptedAt('step:probe', r)
+      r.credentials.dropGrant(r.grantSha256)
+      const after = moveOperation(r.service(), r.input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
+      try {
+        interrupted.start()
+        expect(await within(after.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({
+          state: 'failed',
+          error: { code: 'grant-refused', message: expect.stringContaining('paste it again') },
+        })
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
+        await r.credentials.holdGrant(GRANT)
+        await expectNextMoveRuns(r, after, held)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    }, 60_000)
   })
 })

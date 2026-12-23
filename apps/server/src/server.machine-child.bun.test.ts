@@ -39,6 +39,9 @@ import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
 import { machineChildCommand } from './machine-child'
 import { sha256 } from './modules/machines/enrollment'
+import { TransferJournal } from './modules/server-transfer/journal'
+import { SERVER_MOVE_RECOVERY_ACTION } from './modules/server-transfer/operation'
+import type { TransferRecord } from './modules/server-transfer/types'
 import {
   buildBundlesDir,
   mintBuildId,
@@ -147,13 +150,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     const clientUrl = () => `ws://127.0.0.1:${server.port}/client?cap=${CAP_SYNC_HTTP_V1}`
     const headers = () => ({ ...TRPC_REQUEST_HEADERS, origin: origin() })
     const machinePid = () => server.machineChild?.status().pid
-
-    beforeAll(async () => {
-      root = mkdtempSync(join(tmpdir(), 'machine-child-'))
-      if (engine === 'pg') pg = await bunPgTestDatabase()
-      previous = setEnv(root, pg?.url)
-      saveConfig({ mode: 'server', publicUrl: 'http://127.0.0.1:18787', updateChannel: 'dev' })
-      server = await startServer({
+    const boot = () =>
+      startServer({
         port: 0,
         // The production commands: `scripts/cli.ts` answers PODIUM_SYNC_CHILD and
         // PODIUM_MACHINE_CHILD.
@@ -162,6 +160,40 @@ for (const engine of ['sqlite', 'pg'] as const) {
         backgroundWorker: 'off',
         skipSyncWorkerForTests: true,
       })
+    const JOINER = { id: asMachineId('dev-feed-joiner'), token: 'dev-feed-joiner-token' }
+    /** Dial as the joined machine's daemon; the socket once the server took its handshake. */
+    const dialDaemon = async (): Promise<WebSocket> => {
+      const dialer = createHandshakeDialer({
+        peerRole: 'machine',
+        credential: { kind: 'machineToken', token: JOINER.token, machineHint: JOINER.id },
+        claims: { machineId: JOINER.id, hostname: 'joiner.example.test' },
+      })
+      const socket = new WebSocket(liveDial(`ws://127.0.0.1:${server.port}/daemon`))
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('daemon handshake timed out')), 15_000)
+        const finish = (error?: Error) => {
+          clearTimeout(timer)
+          if (error) reject(error)
+          else resolve()
+        }
+        socket.once('open', () => socket.send(JSON.stringify(dialer.hello())))
+        socket.once('error', finish)
+        socket.once('close', () => finish(new Error('daemon closed before handshake')))
+        socket.on('message', (raw: Buffer) => {
+          const step = dialer.receive(raw.toString())
+          if (step.action === 'established') finish()
+          else if (step.action !== 'deliver') finish(new Error(`daemon handshake ${step.action}`))
+        })
+      })
+      return socket
+    }
+
+    beforeAll(async () => {
+      root = mkdtempSync(join(tmpdir(), 'machine-child-'))
+      if (engine === 'pg') pg = await bunPgTestDatabase()
+      previous = setEnv(root, pg?.url)
+      saveConfig({ mode: 'server', publicUrl: 'http://127.0.0.1:18787', updateChannel: 'dev' })
+      server = await boot()
     }, 180_000)
 
     afterAll(async () => {
@@ -223,44 +255,18 @@ for (const engine of ['sqlite', 'pg'] as const) {
       if (!store) throw new Error('the parent has no permanent workspace')
       const admin = await store.users.earliestAdmin()
       if (!admin) throw new Error('the parent has no administrator')
-      const machineId = asMachineId('dev-feed-joiner')
-      const token = 'dev-feed-joiner-token'
       await store.machines.upsertMachine({
-        id: machineId,
+        id: JOINER.id,
         name: 'Development joiner',
         hostname: 'joiner.example.test',
-        tokenHash: sha256(token),
+        tokenHash: sha256(JOINER.token),
         ownerUserId: admin.id,
         assignment: { server: false, agentExecution: true },
       })
-      const dialer = createHandshakeDialer({
-        peerRole: 'machine',
-        credential: { kind: 'machineToken', token, machineHint: machineId },
-        claims: { machineId, hostname: 'joiner.example.test' },
-      })
-      const socket = new WebSocket(liveDial(`ws://127.0.0.1:${server.port}/daemon`))
-      try {
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error('daemon handshake timed out')), 15_000)
-          const finish = (error?: Error) => {
-            clearTimeout(timer)
-            if (error) reject(error)
-            else resolve()
-          }
-          socket.once('open', () => socket.send(JSON.stringify(dialer.hello())))
-          socket.once('error', finish)
-          socket.once('close', () => finish(new Error('daemon closed before handshake')))
-          socket.on('message', (raw: Buffer) => {
-            const step = dialer.receive(raw.toString())
-            if (step.action === 'established') finish()
-            else if (step.action !== 'deliver') finish(new Error(`daemon handshake ${step.action}`))
-          })
-        })
-        expect(server.machineChild?.status().ready).toBe(true)
-        expect(server.machineChild?.status().restarts).toBe(0)
-      } finally {
-        socket.terminate()
-      }
+      const socket = await dialDaemon()
+      expect(server.machineChild?.status().ready).toBe(true)
+      expect(server.machineChild?.status().restarts).toBe(0)
+      socket.terminate()
     }, 60_000)
 
     it("passes the update rollout's procedures to the machine child, the rest answered here", async () => {
@@ -322,6 +328,127 @@ for (const engine of ['sqlite', 'pg'] as const) {
       // For the report: from the kill to a client's welcome again.
       console.log(`machine child recovered (${engine}): ${Date.now() - killedAt} ms`)
     }, 120_000)
+
+    // G5 (POD-9201): the machine child runs the move, so a crash after the commit was sent kills
+    // it alone. No start of the parent settles the journal: the child's own start must.
+    it.each([
+      'machine',
+      'hosted',
+    ] as const)('a move to a %s target whose child died after the commit waits for recovery', async (kind) => {
+      const store = server.permanent?.data.store
+      if (!store) throw new Error('the parent has no permanent workspace')
+      const publicUrl =
+        kind === 'machine' ? 'https://podium.example.com' : 'https://cloud.example.com'
+      const id = `op-moved-${kind}`
+      const target =
+        kind === 'machine'
+          ? { targetMachineId: asMachineId('target-1') }
+          : {
+              hosted: {
+                kind: 'hosted',
+                origin: publicUrl,
+                grantSha256: 'a'.repeat(64),
+                moverMemberId: 'user:mover',
+                appUrl: 'https://app.example.com',
+              },
+            }
+      const record = {
+        operationId: id,
+        phase: 'preparing',
+        bytesCopied: 0,
+        totalBytes: 0,
+        transferId: `transfer-${kind}`,
+        ...target,
+        publicUrl,
+        bindHost: '127.0.0.1',
+        port: 443,
+        sourceMachineId: asMachineId('source-1'),
+        sourceInstanceId: 'source-instance',
+        packageDir: join(root, 'package'),
+        manifest: null,
+        idempotencyKey: `transfer-${kind}`,
+        targetProof: false,
+        sourceConnected: false,
+      } as TransferRecord
+      await store.operations.insert({
+        id,
+        kind: 'server-move',
+        exclusionGroup: 'lifecycle',
+        state: 'running',
+        createdAt: 1,
+        startedAt: 1,
+        updatedAt: 1,
+        steps: [
+          { id: 'fence', title: 'Pausing this server', state: 'running' },
+          { id: 'cutover', title: 'Switching servers', state: 'pending' },
+        ],
+        details: { transferId: record.transferId, _handoff: { stepId: 'fence', sealedAt: 1 } },
+        awaiting: [],
+        deferred: [],
+        error: null,
+      })
+      rmSync(join(root, '.server-transfer'), { recursive: true, force: true })
+      const journal = new TransferJournal(join(root, '.server-transfer'))
+      journal.begin(record)
+      for (const state of [
+        'staged',
+        'validated',
+        'fence-pending',
+        'source-fenced',
+        'committing',
+      ] as const)
+        journal.transition(state)
+
+      const before = machinePid() as number
+      process.kill(before, 'SIGKILL')
+      await until(
+        'the machine child to restart',
+        () =>
+          server.machineChild?.status().ready === true &&
+          machinePid() !== undefined &&
+          machinePid() !== before,
+      )
+      expect(journal.read()?.state).toBe('commit-uncertain')
+      const input = encodeURIComponent(JSON.stringify({ group: 'lifecycle' }))
+      const active = await fetch(`${origin()}/trpc/operations.active?input=${input}`, {
+        headers: headers(),
+      })
+      expect(active.status).toBe(200)
+      const body = (await active.json()) as { result: { data: unknown } }
+      expect(body.result.data).toMatchObject({
+        id,
+        state: 'waiting',
+        awaiting: [{ id: SERVER_MOVE_RECOVERY_ACTION, required: true }],
+      })
+
+      // The whole server restarts now, into recovery. Its machines come back over `/daemon`, or
+      // no recovery could tell them where the server went; and the question can be answered.
+      await server.close()
+      server = await boot()
+      expect(server.recoveryOnly).toBe(true)
+      const daemon = await dialDaemon()
+      try {
+        const answer = await fetch(`${origin()}/trpc/operations.settleAsk`, {
+          method: 'POST',
+          headers: { ...headers(), 'content-type': 'application/json' },
+          body: JSON.stringify({ id, actionId: SERVER_MOVE_RECOVERY_ACTION }),
+        })
+        expect(answer.status).toBe(200)
+        // Neither target can be asked here: nothing is decided and the question stays.
+        expect(await answer.json()).toMatchObject({
+          result: { data: { handled: true, result: { outcome: 'still-uncertain' } } },
+        })
+        expect(journal.read()?.state).toBe('commit-uncertain')
+        expect(daemon.readyState).toBe(WebSocket.OPEN)
+      } finally {
+        daemon.terminate()
+      }
+
+      rmSync(join(root, '.server-transfer'), { recursive: true, force: true })
+      await server.close()
+      server = await boot()
+      await server.permanent?.data.store.operations.markTerminal(id, 'failed', 2)
+    }, 180_000)
   })
 }
 

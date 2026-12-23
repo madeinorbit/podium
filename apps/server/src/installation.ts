@@ -16,7 +16,7 @@
  */
 import { join } from 'node:path'
 import { createLogger, describeError, getSinks } from '@podium/logger'
-import { asMachineId, asUserId } from '@podium/model'
+import { asUserId } from '@podium/model'
 import { MEMBER_FENCE_HEADER, type UpdateTarget } from '@podium/protocol'
 import {
   deleteLegacyInstancePasswordFile,
@@ -86,12 +86,11 @@ import { scheduleJob } from './modules/jobs/schedule'
 import { localRefreshOf } from './modules/local-refresh'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
 import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
-import { serverMoveAuthorization } from './modules/server-transfer/authorization'
 import {
   legacyTransferInProgress,
   reconcileSafeServerTransferBoot,
 } from './modules/server-transfer/journal'
-import { serverMoveFaultHook } from './modules/server-transfer/operation'
+import { interruptedMove } from './modules/server-transfer/resume'
 import type { ServerTransferService } from './modules/server-transfer/service'
 import {
   readNewestTargetPromotionMetadata,
@@ -604,7 +603,10 @@ export async function startInstallation(
         allowCreate: oneTimeWork && (await store.machines.listMachines()).length === 0,
       })
     : undefined
-  if (capabilities.serverTransfer && !process.machineChild) {
+  // THE MOVE'S JOURNAL AT A START, in the machine child too (POD-9201): the child runs the move,
+  // and a child that dies in the middle of one is started again alone, with no start of its
+  // parent to settle the journal for it. After its parent's start it finds nothing left to do.
+  if (capabilities.serverTransfer) {
     const activeServerMove = (await store.operations.active()).find(
       (row) => row.kind === 'server-move',
     )?.operation
@@ -1298,26 +1300,30 @@ export async function startLiveInstallation(
   // Preserve the parent supervisor's rollback/refusal context for update adoption.
   const parentReport = readParentOutcome()?.why
   const durableUsers = registry.sessionStore.users
-  const serverMoveCrash = capabilities.serverTransfer ? serverMoveFaultHook() : undefined
+  // A move that this start interrupted before its fence: adopted below, resumed once we listen.
+  const serverMove = registry.live.serverTransfer
+    ? interruptedMove({
+        service: registry.live.serverTransfer,
+        engine: registry.live.operations.engine,
+        machines: registry.live.machines,
+        workspaceId: store.workspaceId,
+        roleOf: async (userId) => await durableUsers.roleOf(userId),
+        hostMachineId: hostMachine?.id,
+        linkedHere: (id) => registry.live.machines.linkedHere(id),
+        online: async (id) =>
+          (await registry.live.machines.listMachines()).some(
+            (machine) => machine.id === id && machine.online === true,
+          ),
+      })
+    : undefined
   if (!recoveryOnly)
     await registry.live.operations.engine.adoptOnBoot(
       async (row) => {
-        if (row.kind === 'server-move') {
-          const details = row.operation?.details
-          const targetMachineId =
-            details && typeof details === 'object' && typeof details.targetMachineId === 'string'
-              ? details.targetMachineId
-              : undefined
-          return {
+        if (row.kind === 'server-move' && serverMove) {
+          return serverMove.reality({
             promoted: bootTargetPromotion?.state === 'promoted' ? bootTargetPromotion : null,
             promoting: bootTargetPromotion?.state === 'promoting' ? bootTargetPromotion : null,
-            journal: serverTransferOf(registry).status(),
-            machineId: hostMachine?.id,
-            targetOnline:
-              targetMachineId !== undefined &&
-              registry.live.machines.linkedHere(asMachineId(targetMachineId)),
-            now: Date.now(),
-          }
+          })
         }
         return {
           appVersion,
@@ -1332,49 +1338,7 @@ export async function startLiveInstallation(
       },
 
       (row) => {
-        if (row.kind !== 'server-move') return updateOperationBoot()
-        const details = row.operation?.details
-        if (!details || typeof details !== 'object') return undefined
-        const targetMachineId = details.targetMachineId
-        const publicUrl = details.publicUrl
-        const bindHost = details.bindHost
-        const port = details.port
-        const transferId = details.transferId
-        const authorizedBy = details.authorizedBy
-        if (
-          typeof targetMachineId !== 'string' ||
-          typeof publicUrl !== 'string' ||
-          (bindHost !== '127.0.0.1' && bindHost !== '0.0.0.0') ||
-          typeof port !== 'number' ||
-          typeof transferId !== 'string' ||
-          typeof authorizedBy !== 'string'
-        )
-          return undefined
-        return {
-          service: serverTransferOf(registry),
-          engine: registry.live.operations.engine,
-          input: {
-            targetMachineId: asMachineId(targetMachineId),
-            publicUrl,
-            bindHost,
-            port,
-            confirmation: 'TRANSFER SERVER' as const,
-          },
-          authorization: serverMoveAuthorization({
-            workspaceId: store.workspaceId,
-            authorizedBy,
-            targetMachineId,
-            machines: registry.live.machines,
-            roleOf: (userId) => durableUsers.roleOf(userId),
-          }),
-          authorizedBy,
-          transferId,
-          sourceMachineId: serverTransferOf(registry).sourceMachineId(),
-          publicUrl,
-          bindHost,
-          port,
-          ...(serverMoveCrash ? { crash: serverMoveCrash } : {}),
-        }
+        return row.kind === 'server-move' ? serverMove?.context(row) : updateOperationBoot()
       },
       { resume: !rehearsal },
     )
@@ -1418,21 +1382,6 @@ export async function startLiveInstallation(
     })
 
   bootStage('machines updates adoption', adoptionStarted)
-  const deferredSourceJournal = capabilities.serverTransfer
-    ? registry.live.serverTransfer?.status()
-    : undefined
-  const deferredSourceMove =
-    deferredSourceJournal &&
-    ['preparing', 'staged', 'validated', 'fence-pending'].includes(deferredSourceJournal.state) &&
-    deferredSourceJournal.record.sourceMachineId === hostMachine?.id &&
-    registry.live.operations.engine.isAdoptionDeferred(deferredSourceJournal.record.operationId)
-      ? {
-          operationId: deferredSourceJournal.record.operationId,
-          transferId: deferredSourceJournal.record.transferId,
-          targetMachineId: deferredSourceJournal.record.targetMachineId,
-        }
-      : undefined
-
   const deferredPromotion =
     bootTargetPromotion?.state === 'promoting' &&
     registry.live.operations.engine.isAdoptionDeferred(bootTargetPromotion.operationId)
@@ -1482,61 +1431,6 @@ export async function startLiveInstallation(
     void settle()
   }
 
-  let startDeferredSourceMovePoll = (): void => {}
-  let stopDeferredSourceMovePoll = (): void => {}
-  if (deferredSourceMove) {
-    let poll: ReturnType<typeof setInterval> | undefined
-    let settling = false
-    let stopped = false
-    const settle = async (): Promise<void> => {
-      if (settling || stopped) return
-      if (!registry.live.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId)) {
-        stopDeferredSourceMovePoll()
-        return
-      }
-      // A move to Podium Cloud waits on no machine of this workspace (POD-9041).
-      const targetOnline =
-        deferredSourceMove.targetMachineId === undefined ||
-        registry.live.machines.linkedHere(deferredSourceMove.targetMachineId)
-      if (!targetOnline) return
-      settling = true
-      try {
-        await registry.live.operations.engine.resumeDeferredAdoption(
-          deferredSourceMove.operationId,
-          {
-            journal: serverTransferOf(registry).status(),
-            machineId: hostMachine?.id,
-            targetOnline,
-            now: Date.now(),
-          },
-        )
-        if (!registry.live.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId))
-          stopDeferredSourceMovePoll()
-      } catch (error) {
-        log.warn('deferred source server move adoption retry failed', {
-          operationId: deferredSourceMove.operationId,
-          transferId: deferredSourceMove.transferId,
-          err: error,
-        })
-      } finally {
-        settling = false
-      }
-    }
-    startDeferredSourceMovePoll = () => {
-      if (poll || stopped) return
-      poll = setInterval(() => {
-        void settle()
-      }, 50)
-      poll.unref?.()
-      void settle()
-    }
-    stopDeferredSourceMovePoll = () => {
-      stopped = true
-      if (poll) clearInterval(poll)
-      poll = undefined
-    }
-  }
-
   const feedPollingEnabled = resolveUpdateFeedPolling(process.config, env)
   let recoverySocket: Awaited<ReturnType<typeof listenUserSocket>> | undefined
   let targetRefresh: { stop(): void } = { stop: () => {} }
@@ -1579,11 +1473,11 @@ export async function startLiveInstallation(
         }
         return
       }
-      startDeferredSourceMovePoll()
+      serverMove?.start()
     },
     stopPolls: () => {
       stopDeferredPromotionPoll()
-      stopDeferredSourceMovePoll()
+      serverMove?.stop()
     },
     resolveTargetsOnBoot: async () => {
       // Resolving update targets, the reconciler's boot sweep and the delayed refresh: the
@@ -1617,7 +1511,7 @@ export async function startLiveInstallation(
     persist: [
       ['serverMove.closeRecoverySocket', async () => await recoverySocket?.close()],
       ['serverMove.stopDeferredPromotionPoll', () => stopDeferredPromotionPoll()],
-      ['serverMove.stopDeferredSourceMovePoll', () => stopDeferredSourceMovePoll()],
+      ['serverMove.stopResuming', () => serverMove?.stop()],
       // An armed refresh timer that outlives the server would resolve a
       // target against a service whose store is already closed.
       ['updates.stopTargetRefresh', () => targetRefresh.stop()],

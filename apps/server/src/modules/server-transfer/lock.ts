@@ -2,22 +2,26 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { fsyncPath } from '@podium/runtime/fsync'
+import {
+  holderIsLive,
+  type ProcessIdentityTriple,
+  selfIdentityTriple,
+} from '@podium/runtime/instance-guard'
 import { TRPCError } from '@trpc/server'
 
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH'
-  }
+/**
+ * Whether the process that wrote this lock still runs. Its pid alone does not say: a restarted
+ * container hands the same pids out again, and a dead server's lock would refuse every move.
+ */
+function ownerIsLive(owner: Partial<ProcessIdentityTriple>): boolean {
+  return typeof owner.pid !== 'number' || holderIsLive({ ...owner, pid: owner.pid })
 }
 
 export function transferLockHeld(path: string): boolean {
   if (!existsSync(path)) return false
   try {
-    const owner = JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown }
-    return typeof owner.pid !== 'number' || processIsAlive(owner.pid)
+    const owner = JSON.parse(readFileSync(path, 'utf8')) as Partial<ProcessIdentityTriple>
+    return ownerIsLive(owner)
   } catch {
     return true
   }
@@ -39,7 +43,7 @@ export class TransferLock {
         const handle = await open(this.path, 'wx', 0o600)
         try {
           await handle.writeFile(
-            `${JSON.stringify({ pid: process.pid, acquiredAt: this.now().toISOString() })}\n`,
+            `${JSON.stringify({ ...selfIdentityTriple(), acquiredAt: this.now().toISOString() })}\n`,
           )
           await handle.sync()
           fsyncPath(dirname(this.path))
@@ -52,16 +56,16 @@ export class TransferLock {
         }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-        let owner: { pid?: unknown }
+        let owner: Partial<ProcessIdentityTriple>
         try {
-          owner = JSON.parse(await readFile(this.path, 'utf8')) as { pid?: unknown }
+          owner = JSON.parse(await readFile(this.path, 'utf8')) as Partial<ProcessIdentityTriple>
         } catch {
           throw new TRPCError({
             code: 'CONFLICT',
             message: 'another server transfer owns an unreadable lock',
           })
         }
-        if (typeof owner.pid !== 'number' || processIsAlive(owner.pid)) {
+        if (ownerIsLive(owner)) {
           throw new TRPCError({ code: 'CONFLICT', message: 'another server transfer is active' })
         }
         await rm(this.path, { force: true })

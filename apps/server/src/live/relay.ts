@@ -3270,6 +3270,7 @@ export class SessionRegistry {
       return Promise.all([
         updateFleetBridge.onFleetChanged(),
         installation?.updatesReconciler.onMachineConnected(machineId),
+        installation?.serverTransfer.machineConnected(asMachineId(machineId)),
         updatesService.handleMachineConnected(asMachineId(machineId)),
       ])
     })

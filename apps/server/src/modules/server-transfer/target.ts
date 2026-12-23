@@ -31,10 +31,11 @@ export interface MoveRun {
   update(patch: Partial<TransferRecord>): TransferRecord
   /** Record `step` in the journal, then take it (the crash hook runs between). */
   step(step: ServerMoveStep): Promise<void>
-  /** Acknowledged bytes and complete package parts so far; throws when the move was canceled. */
+  /** Acknowledged bytes and complete package parts so far; throws like `checkRunning`. */
   progress(bytesCopied: number, totalBytes: number, partsSent: number): void
   reauthorize(phase: ServerTransferApplyPhase): Promise<void>
-  canceled(): boolean
+  /** Throws when the move must stop here: it was canceled, or its operation ended. */
+  checkRunning(): void
 }
 
 /** What the promote step learned. */

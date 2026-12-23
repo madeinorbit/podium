@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
@@ -244,6 +244,50 @@ describe('TransferJournal', () => {
     expect(serverTransferBootMode(root)).toBe(mode)
     expect(() => assertWritableServerBoot(root)).toThrow(/refusing writable server boot/)
   })
+})
+
+describe('the journal and the lock at a start (POD-9201)', () => {
+  it('leaves a move alone that a live process still runs, and settles it once that one is gone', async () => {
+    for (const state of ['validated', 'committing'] as const) {
+      const { root, journal, record } = await fixture()
+      const lock = new TransferLock(join(root, '.server-transfer', 'source.lock'))
+      await lock.acquire()
+      journal.begin(record)
+      journal.transition('staged')
+      journal.transition('validated')
+      if (state === 'committing') {
+        journal.transition('fence-pending')
+        journal.transition('source-fenced')
+        journal.transition('committing')
+      }
+      expect(reconcileSafeServerTransferBoot(root)?.state).toBe(state)
+      await lock.release()
+      expect(reconcileSafeServerTransferBoot(root)?.state).toBe(
+        state === 'committing' ? 'commit-uncertain' : 'aborted',
+      )
+    }
+  })
+
+  it.runIf(process.platform === 'linux')(
+    'takes a lock over whose process is gone although its pid runs again',
+    async () => {
+      const { root } = await fixture()
+      const path = join(root, '.server-transfer', 'source.lock')
+      const dead = new TransferLock(path)
+      await dead.acquire()
+      const holder = JSON.parse(await readFile(path, 'utf8')) as { startTime: string }
+      await expect(new TransferLock(path).acquire()).rejects.toMatchObject({ code: 'CONFLICT' })
+      // The system closes a dead process's files; the lock file stays.
+      const held = dead as unknown as { handle?: { close(): Promise<void> } }
+      await held.handle?.close()
+      held.handle = undefined
+      // The same pid, started at another time: a restarted container's first processes.
+      await writeFile(path, JSON.stringify({ ...holder, startTime: '1' }))
+      const next = new TransferLock(path)
+      await next.acquire()
+      await next.release()
+    },
+  )
 })
 
 describe('PortableStateFence', () => {

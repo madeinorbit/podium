@@ -13,8 +13,8 @@ import type {
   AnyOperationKindDefinition,
   CancelCleanupResult,
   HandoffSealPatch,
-  OperationKindRegistry,
   OperationActionResult,
+  OperationKindRegistry,
   OperationPlan,
   StepDeadlines,
   StepOutcome,
@@ -121,6 +121,9 @@ export type OperationChangeListener = (
   previousState: string | undefined,
 ) => void | Promise<void>
 
+/** Told once: the operation has its outcome, or the engine stopped before it had one. */
+export type OperationEndListener = (how: 'ended' | 'stopped') => void
+
 export type StartResult =
   | { started: true; operation: Operation }
   | { started: false; alreadyRunning: string }
@@ -218,6 +221,8 @@ export class OperationEngine {
   private readonly budgetTimers = new Map<OperationTimerHandle, string>()
   /** A seal belongs to this process; persisted handoff bytes remain adoptable elsewhere. */
   private readonly handoffs = new Map<string, HandoffState>()
+  /** Operations whose seal is being written, between {@link sealForHandoff}'s check and its end. */
+  private readonly sealing = new Set<string>()
   /** Only the runner currently inside ensure may seal or reclaim its row. */
   private readonly activeRunners = new Map<string, symbol>()
   private readonly runnerScope = new AsyncLocalStorage<RunnerIdentity>()
@@ -227,6 +232,8 @@ export class OperationEngine {
   private readonly deferredAdoptions = new Set<string>()
   /** Set by `stop()`. The store is about to close, so nothing may write again. */
   private stopped = false
+  /** Who waits for an operation this process drives to end (see {@link onEnded}). */
+  private readonly endListeners = new Map<string, Set<OperationEndListener>>()
   /** Who else hears about every persisted transition (see {@link onChanged}). */
   private readonly listeners = new Set<OperationChangeListener>()
 
@@ -494,7 +501,21 @@ export class OperationEngine {
     ) {
       throw new Error('handoff may only be sealed by the active runner')
     }
+    // From here the seal decides: a budget that fell due earlier has already taken the runner's
+    // token, and one that falls due during the writes below is ignored (`invokeWithin`).
+    this.sealing.add(operationId)
+    try {
+      return await this.sealLocked(operationId, stepId, patch)
+    } finally {
+      this.sealing.delete(operationId)
+    }
+  }
 
+  private async sealLocked(
+    operationId: string,
+    stepId: string,
+    patch: HandoffSealPatch,
+  ): Promise<Operation> {
     const operation = await this.require(operationId)
     const steps = operation.steps ?? []
     const index = steps.findIndex((step) => step.id === stepId)
@@ -849,7 +870,12 @@ export class OperationEngine {
       return adopted
     }
     for (const row of live) {
-      const outcome = await this.adoptRow(row, realityFor, contextFor, options.resume !== false).catch(
+      const outcome = await this.adoptRow(
+        row,
+        realityFor,
+        contextFor,
+        options.resume !== false,
+      ).catch(
         async (err) =>
           await this.abandonSafely(row, {
             code: ADOPTION_FAILED_ERROR_CODE,
@@ -940,7 +966,7 @@ export class OperationEngine {
   ): Promise<Operation | undefined> {
     return this.enqueueResult(operationId, async () => {
       if (!this.deferredAdoptions.has(operationId)) return undefined
-      const row = (await this.deps.store.get(operationId))
+      const row = await this.deps.store.get(operationId)
       if (!row?.operation || isTerminalOperationState(row.state)) return row?.operation ?? undefined
       const def = this.deps.registry.get(row.kind)
       if (!def) return undefined
@@ -1022,7 +1048,7 @@ export class OperationEngine {
   }
 
   async get(operationId: string): Promise<OperationRow | undefined> {
-    return (await this.deps.store.get(operationId))
+    return await this.deps.store.get(operationId)
   }
 
   async project(row: OperationRow): Promise<Operation | null> {
@@ -1059,7 +1085,7 @@ export class OperationEngine {
     principal: CommandPrincipal,
     options: { settleAsk: boolean },
   ): Promise<ActionDispatchResult> {
-    const row = (await this.deps.store.get(operationId))
+    const row = await this.deps.store.get(operationId)
     if (!row?.operation) return { handled: false, refused: 'not-found' }
     if (isTerminalOperationState(row.state)) {
       return { handled: false, refused: 'already-finished' }
@@ -1083,7 +1109,7 @@ export class OperationEngine {
     }
 
     return this.enqueueResult(operationId, async () => {
-      const current = (await this.deps.store.get(operationId))
+      const current = await this.deps.store.get(operationId)
       if (!current?.operation) return { handled: false, refused: 'not-found' }
       if (isTerminalOperationState(current.state)) {
         return { handled: false, refused: 'already-finished' }
@@ -1188,6 +1214,7 @@ export class OperationEngine {
     for (const handle of this.budgetTimers.keys()) this.deps.clock.clearTimeout(handle)
     this.budgetTimers.clear()
     this.activeRunners.clear()
+    for (const operationId of [...this.endListeners.keys()]) this.tellEnded(operationId, 'stopped')
   }
 
   // ───────────────────────────── driving ──────────────────────────────
@@ -1328,7 +1355,9 @@ export class OperationEngine {
       const timer = this.deps.clock.setTimeout(
         () => {
           this.budgetTimers.delete(timer)
-          if (settled) return
+          // Its runner is writing the seal: a stall written now would be lost under it, or undo
+          // it (POD-9201). The runner's own answer decides, also when that write fails.
+          if (settled || this.sealing.has(operation.id)) return
           settled = true
           this.activeRunners.delete(operation.id)
           resolve(OVERDUE)
@@ -1471,6 +1500,7 @@ export class OperationEngine {
     }
     const previousState = (await this.deps.store.get(operation.id))?.state
     await this.deps.store.update(finished)
+    this.tellEnded(operation.id)
     this.handoffs.delete(operation.id)
     this.disarm(operation.id)
     this.contexts.delete(operation.id)
@@ -1685,6 +1715,7 @@ export class OperationEngine {
     })
     const previousState = (await this.deps.store.get(finished.id))?.state
     await this.deps.store.update(finished)
+    this.tellEnded(finished.id)
     this.disarm(finished.id)
     this.contexts.delete(finished.id)
     await this.deps.store.sweepRetention(finished.kind)
@@ -1723,6 +1754,7 @@ export class OperationEngine {
       return await this.finish(this.persistable(row.operation), 'failed', at, outcome)
     }
     await this.deps.store.markTerminal(row.id, 'failed', at)
+    this.tellEnded(row.id)
     this.disarm(row.id)
     await this.announce(row.id, row.state)
     return { id: row.id, kind: row.kind, state: 'failed', exclusionGroup: row.exclusionGroup }
@@ -2062,6 +2094,34 @@ export class OperationEngine {
     return () => {
       this.listeners.delete(listener)
     }
+  }
+
+  /**
+   * Hear once that this process drives the operation no further: its outcome is on record
+   * (whatever it is), or the engine stopped. For work a runner left behind that waits on a later
+   * step: that step may never run, and nothing else says so (POD-9201). Told as soon as the
+   * outcome is written, before any observer of the transition runs. Returns the unsubscribe.
+   */
+  onEnded(operationId: string, listener: OperationEndListener): () => void {
+    if (this.stopped) {
+      listener('stopped')
+      return () => {}
+    }
+    const listeners = this.endListeners.get(operationId) ?? new Set()
+    listeners.add(listener)
+    this.endListeners.set(operationId, listeners)
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size === 0 && this.endListeners.get(operationId) === listeners)
+        this.endListeners.delete(operationId)
+    }
+  }
+
+  private tellEnded(operationId: string, how: 'ended' | 'stopped' = 'ended'): void {
+    if (how === 'ended') this.deferredAdoptions.delete(operationId)
+    const listeners = this.endListeners.get(operationId)
+    this.endListeners.delete(operationId)
+    for (const listener of listeners ?? []) listener(how)
   }
 
   private now(): number {

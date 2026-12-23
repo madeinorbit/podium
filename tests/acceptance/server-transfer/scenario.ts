@@ -6,7 +6,20 @@ import { resolveLive } from '@podium/runtime/workspace-target'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../../apps/server/src/router'
 
-type Scenario = 'g1' | 'g2' | 'g3' | 'g4a' | 'g4b' | 'g5' | 'g6' | 'g7' | 'g8' | 'g9' | 'g10'
+type Scenario =
+  | 'g1'
+  | 'g2'
+  | 'g3'
+  | 'g4a'
+  | 'g4b'
+  | 'g5'
+  | 'g6'
+  | 'g7'
+  | 'g8'
+  | 'g9'
+  | 'g10'
+  | 'g11'
+  | 'g12'
 
 interface MachineEvidence {
   primaryExited: boolean
@@ -30,7 +43,9 @@ interface MachineEvidence {
 const scenario = process.env.PODIUM_TRANSFER_SCENARIO as Scenario | undefined
 if (
   !scenario ||
-  !['g1', 'g2', 'g3', 'g4a', 'g4b', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10'].includes(scenario)
+  !['g1', 'g2', 'g3', 'g4a', 'g4b', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'g12'].includes(
+    scenario,
+  )
 ) {
   throw new Error(`unknown PODIUM_TRANSFER_SCENARIO: ${scenario ?? '(missing)'}`)
 }
@@ -72,6 +87,9 @@ function api(baseUrl: string): ReturnType<typeof createTRPCClient<AppRouter>> {
   })
 }
 
+/** Waiting longer cannot help: `eventually` passes it on at once. */
+class CaseFailed extends Error {}
+
 async function eventually<T>(
   read: () => T | Promise<T>,
   accept: (value: T) => boolean,
@@ -86,6 +104,7 @@ async function eventually<T>(
       last = await read()
       if (accept(last)) return last
     } catch (error) {
+      if (error instanceof CaseFailed) throw error
       lastError = error
     }
     await Bun.sleep(50)
@@ -501,15 +520,18 @@ async function lostReplyCase(
     assert(await health(targetUrl), 'target did not remain healthy after promotion')
   assert(sourceEvidence.config?.mode !== 'daemon', 'uncertain source silently switched to daemon')
 
-  await eventually(
-    () => evidence('target'),
-    (value) => value.connectivity?.state === 'connected',
-    'target control channel reconnect for recovery',
+  // Asked before the target's daemon has dialed back, the recovery finds out nothing: it answers
+  // `still-uncertain` and the question stays. A person asks again, and so does this case (the
+  // machine's own status file shows another link, so it cannot tell when).
+  const recoveredOutcome = await eventually(
+    () =>
+      source.operations.settleAsk.mutate({
+        id: started.operationId,
+        actionId: 'server-move-recovery',
+      }),
+    (answer) => !answer.handled || answer.result.outcome !== 'still-uncertain',
+    'a recovery that decides the outcome',
   )
-  const recoveredOutcome = await source.operations.settleAsk.mutate({
-    id: started.operationId,
-    actionId: 'server-move-recovery',
-  })
   assert(
     recoveredOutcome.handled,
     `generic recovery was refused: ${JSON.stringify(recoveredOutcome)}`,
@@ -562,15 +584,82 @@ async function lostReplyCase(
   }
 }
 
+/** The move with this id ended on the source without moving: its own reason, now. */
+async function refuseFailedMove(operationId: string): Promise<void> {
+  const rows = await api(sourceUrl)
+    .operations.history.query({ kind: 'server-move', limit: 20 })
+    // The source is gone or on its way: that is what a move that works does to it.
+    .catch(() => [])
+  const failed = rows.find((entry) => entry.id === operationId && entry.state === 'failed')
+  if (failed) throw new CaseFailed(`the move failed: ${JSON.stringify(failed.error)}`)
+}
+
 async function waitForTargetDone(operationId: string) {
   const history = await eventually(
-    () => api(targetUrl).operations.history.query({ kind: 'server-move', limit: 20 }),
+    async () => {
+      await refuseFailedMove(operationId)
+      return await api(targetUrl).operations.history.query({ kind: 'server-move', limit: 20 })
+    },
     (rows) => rows.find((entry) => entry.id === operationId && entry.state === 'done'),
     'target operation completion',
   )
   const done = history.find((entry) => entry.id === operationId && entry.state === 'done')
   assert(done, 'target operation was not done after completion wait')
   return done
+}
+
+/** The refusals that a machine's daemon link, still on its way back, ends by itself. */
+const NOT_BACK_YET = [
+  "this server's own machine is not connected yet",
+  'target machine is offline',
+  // Said of every machine whose daemon is not linked now, also of one that is dialing back.
+  'target machine runs no Podium daemon',
+]
+
+/**
+ * The next move after one that ended, asked for as a person does it: a machine can show as online
+ * by its update supervisor while its daemon still dials, and the move then says that it is not
+ * connected yet. Ask again for up to 30 s; every other reason ends the case.
+ */
+async function moveAgain(
+  source: ReturnType<typeof api>,
+  targetMachine: Awaited<ReturnType<typeof pairFleet>>,
+  after: string,
+): Promise<{ operationId: string; after: string; refused: number }> {
+  const deadline = Date.now() + 30_000
+  for (let refused = 0; ; refused += 1) {
+    const started = await source.machines.moveServer.mutate({
+      targetMachineId: targetMachine.id,
+      publicUrl: targetUrl,
+      bindHost: '0.0.0.0',
+      confirmation: 'TRANSFER SERVER',
+    })
+    assert(started.started, `the next move did not start: ${JSON.stringify(started)}`)
+    const { operationId } = started
+    // Past its preflight, or gone with the source: the move is on its way.
+    const reason = await eventually(
+      async () => {
+        const rows = await source.operations.history
+          .query({ kind: 'server-move', limit: 20 })
+          .catch(() => undefined)
+        const failed = rows?.find((entry) => entry.id === operationId && entry.state === 'failed')
+        if (failed) return failed.error?.message ?? 'no reason'
+        const active = await source.operations.active
+          .query({ group: 'lifecycle' })
+          .catch(() => undefined)
+        const steps = active?.id === operationId ? active.steps : undefined
+        const started = steps?.some((step) => step.id === 'preflight' && step.state === 'done')
+        return !rows || started ? 'started' : undefined
+      },
+      (answer) => answer !== undefined,
+      'the next move past its preflight',
+    )
+    if (reason === 'started') return { operationId, after, refused }
+    const again = NOT_BACK_YET.some((words) => reason?.includes(words))
+    if (!again || Date.now() > deadline) throw new CaseFailed(`the next move failed: ${reason}`)
+    after = operationId
+    await Bun.sleep(500)
+  }
 }
 
 async function waitForSourceDaemon() {
@@ -708,15 +797,9 @@ async function retryCase(
     (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
     'first move validation failure',
   )
-  const second = await source.machines.moveServer.mutate({
-    targetMachineId: targetMachine.id,
-    publicUrl: targetUrl,
-    bindHost: '0.0.0.0',
-    confirmation: 'TRANSFER SERVER',
-  })
-  assert(second.started, `retry server move did not start: ${JSON.stringify(second)}`)
+  const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
-  assert(done.retryOf === first.operationId, 'fresh retry did not link to the failed operation')
+  assert(done.retryOf === second.after, 'fresh retry did not link to the failed operation')
   return { first, failed, second, done, sourceEvidence: await waitForSourceDaemon() }
 }
 
@@ -762,10 +845,33 @@ async function restartRecoveryCase(
         : undefined,
     'recovery ask after the restart under the fence',
   )
-  const recovered = await source.operations.settleAsk.mutate({
-    id: first.operationId,
-    actionId: 'server-move-recovery',
-  })
+  // The target's daemon dials back a moment after the source listens. Asked before that, the
+  // recovery says so and changes nothing, and asking again works (POD-9201). The machine's own
+  // status file does not tell: it shows the update supervisor's link, which recovery refuses.
+  let early = 0
+  const recovered = await eventually(
+    async () => {
+      try {
+        return await source.operations.settleAsk.mutate({
+          id: first.operationId,
+          actionId: 'server-move-recovery',
+        })
+      } catch (error) {
+        if (!String(error).includes('is not connected yet. Nothing was changed')) {
+          return { handled: false as const, refused: String(error) }
+        }
+        assert(
+          evidence('source').sourceJournal?.state === 'source-fenced',
+          'an early recovery changed the journal',
+        )
+        early += 1
+        return undefined
+      }
+    },
+    (answer) => answer !== undefined,
+    'a recovery once the target is connected',
+  )
+  assert(recovered, 'recovery was never answered')
   assert(recovered.handled, `recovery was refused: ${JSON.stringify(recovered)}`)
   const sourceEvidence = await eventually(
     () => evidence('source'),
@@ -777,25 +883,102 @@ async function restartRecoveryCase(
     (value) => value.transferStages.length === 0,
     'target stage dropped after recovery',
   )
-  await eventually(() => health(sourceUrl), Boolean, 'source serving after recovery')
-  const second = await source.machines.moveServer.mutate({
-    targetMachineId: targetMachine.id,
-    publicUrl: targetUrl,
-    bindHost: '0.0.0.0',
-    confirmation: 'TRANSFER SERVER',
-  })
-  assert(second.started, `the move after recovery did not start: ${JSON.stringify(second)}`)
+  // The recovered server restarts to serve again. Until then `/health` still answers, and every
+  // call but the recovery's own is refused with a plain 404.
+  await eventually(
+    () => source.machines.list.query(),
+    (machines) => machines.length > 0,
+    'source serving again after the restart that ends the recovery',
+  )
+  // The start ends the recovered move's operation; until then a new move would only join it.
+  await eventually(
+    () => source.operations.history.query({ kind: 'server-move', limit: 20 }),
+    (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
+    'the recovered move ended',
+  )
+  const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
   return {
     first,
     fenced,
     asked,
+    early,
     recovered,
     sourceEvidence,
     second,
     done,
     sourceDaemon: await waitForSourceDaemon(),
   }
+}
+
+/**
+ * G11 (POD-9201): the whole server restarts while the target prepares the copy. A server that
+ * stops in order closes its machine links first, so the move sees its target go: it ends as
+ * failed with that reason and leaves nothing behind. The next move needs no other restart.
+ */
+async function restartDuringCopyCase(
+  source: ReturnType<typeof api>,
+  targetMachine: Awaited<ReturnType<typeof pairFleet>>,
+): Promise<Record<string, unknown>> {
+  await createLiveFixture(source)
+  const started = await source.machines.moveServer.mutate({
+    targetMachineId: targetMachine.id,
+    publicUrl: targetUrl,
+    bindHost: '0.0.0.0',
+    confirmation: 'TRANSFER SERVER',
+  })
+  assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
+  const first = started.operationId
+  await eventually(() => existsSync('/coord/reservation-held'), Boolean, 'the held reservation')
+  writeCoord('restart-source', String(Date.now()))
+  await eventually(
+    () => existsSync('/coord/restart-source-ack'),
+    Boolean,
+    'source supervisor restart acknowledgement',
+  )
+  const failed = await eventually(
+    () => source.operations.history.query({ kind: 'server-move', limit: 20 }),
+    (rows) => rows.find((entry) => entry.id === first && entry.state === 'failed'),
+    'the interrupted move ended',
+  )
+  const ended = failed.find((entry) => entry.id === first)
+  assert(
+    ended?.error?.code === 'target-offline',
+    `the move does not say that its target went: ${JSON.stringify(ended?.error)}`,
+  )
+  await eventually(
+    () => evidence('target'),
+    (value) => value.transferStages.length === 0,
+    'target stage dropped once the target is back',
+  )
+  const second = await moveAgain(source, targetMachine, first)
+  const done = await waitForTargetDone(second.operationId)
+  return { ended, second, done, sourceDaemon: await waitForSourceDaemon() }
+}
+
+/**
+ * G12 (POD-9201): the server's machine process dies alone, after the validation and before the
+ * fence. The same move goes on once its machines are back.
+ */
+async function resumeCase(
+  source: ReturnType<typeof api>,
+  targetMachine: Awaited<ReturnType<typeof pairFleet>>,
+): Promise<Record<string, unknown>> {
+  await createLiveFixture(source)
+  const started = await source.machines.moveServer.mutate({
+    targetMachineId: targetMachine.id,
+    publicUrl: targetUrl,
+    bindHost: '0.0.0.0',
+    confirmation: 'TRANSFER SERVER',
+  })
+  assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
+  await eventually(
+    () => existsSync('/coord/source-fault-once'),
+    Boolean,
+    'the crash of the machine process',
+  )
+  const done = await waitForTargetDone(started.operationId)
+  return { started, done, sourceDaemon: await waitForSourceDaemon() }
 }
 
 async function reclaimCase(
@@ -822,19 +1005,17 @@ async function reclaimCase(
   )
   assert(await health(sourceUrl), 'source was not writable after reclaimed handoff')
   assert(!existsSync('/coord/promote-observed'), 'failed move sent a promote request')
-  assert(
-    (await evidence('target')).transferStages.length === 0,
-    'reclaim left the failed target stage behind',
+  const cleanup = sourceEvidence.sourceJournal?.cleanup as { result?: string } | undefined
+  assert(cleanup?.result === 'cleaned', 'the target did not confirm that it dropped its stage')
+  // The target writes its evidence a few times a second: it can be older than the source's.
+  await eventually(
+    () => evidence('target'),
+    (value) => value.transferStages.length === 0,
+    'the failed target stage dropped after the reclaim',
   )
-  const second = await source.machines.moveServer.mutate({
-    targetMachineId: targetMachine.id,
-    publicUrl: targetUrl,
-    bindHost: '0.0.0.0',
-    confirmation: 'TRANSFER SERVER',
-  })
-  assert(second.started, `fresh move after reclaim did not start: ${JSON.stringify(second)}`)
+  const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
-  assert(done.retryOf === first.operationId, 'post-reclaim retry did not link history')
+  assert(done.retryOf === second.after, 'post-reclaim retry did not link history')
   return { first, failed, sourceEvidence, second, done }
 }
 
@@ -850,6 +1031,8 @@ const result = await (async () => {
   if (scenario === 'g6') return cancelCase(source, targetMachine)
   if (scenario === 'g7') return retryCase(source, targetMachine)
   if (scenario === 'g8') return restartRecoveryCase(source, targetMachine)
+  if (scenario === 'g11') return restartDuringCopyCase(source, targetMachine)
+  if (scenario === 'g12') return resumeCase(source, targetMachine)
   return reclaimCase(source, targetMachine)
 })()
 

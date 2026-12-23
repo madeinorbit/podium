@@ -192,7 +192,10 @@ import { machineQueriesWithoutLinks } from './modules/machine-queries/without-li
 import { dropPerfPrincipalCache, perfPrincipalCacheSize } from './modules/perf/principal'
 import { perf } from './modules/perf/registry'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
-import { restartSourceAfterRecovery } from './modules/server-transfer/lifecycle'
+import {
+  RECOVERY_ANSWER_WAIT_MS,
+  restartSourceAfterRecovery,
+} from './modules/server-transfer/lifecycle'
 import {
   PortableStateFence,
   UNFENCED_PORTABLE_STATE,
@@ -3297,7 +3300,11 @@ async function bootServer(
           }),
           journalLetsWrite: () => serverTransferBootMode(stateDir()) === 'writable',
           bootedRecoveryOnly: recoveryOnly,
-          restart: () => restartSourceAfterRecovery(),
+          // The recovery's own request is one of those in flight: this child's ask comes first.
+          restart: () =>
+            restartSourceAfterRecovery({
+              answered: () => requestsInFlight.finished(RECOVERY_ANSWER_WAIT_MS),
+            }),
         })
       : undefined
     children.startMachineChild(

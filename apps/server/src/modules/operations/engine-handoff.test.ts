@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { runDrizzleMigrations } from '../../migrations'
 import { DRIZZLE_MIGRATIONS } from '../../migrations/drizzle-manifest.generated'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { manualClock } from '../../test-support/move-operation'
 import { selfHostedQueriesOver } from '../../test-support/self-hosted-queries'
 import { type OperationClock, OperationEngine, type OperationTimerHandle } from './engine'
 import {
@@ -14,14 +15,14 @@ import {
 } from './kinds'
 import { OperationStore } from './store'
 
-function harness() {
+function harness(manual?: OperationClock) {
   const db = openDatabase(':memory:')
   runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
   const store = new OperationStore(selfHostedQueriesOver(db))
   const registry = new OperationKindRegistry()
   const pending = new Map<number, () => void>()
   let timerId = 0
-  const clock: OperationClock = {
+  const clock: OperationClock = manual ?? {
     now: () => 0,
     setTimeout: (fn) => {
       const id = ++timerId
@@ -274,5 +275,80 @@ describe('operation cancellation cleanup', () => {
     engine.stop()
     expect(onCancel).toHaveBeenCalledOnce()
     expect((await store.get('op_1'))?.state).toBe('canceled')
+  })
+
+  it('a deadline that falls due while the seal is being written does not undo it (POD-9201)', async () => {
+    const clock = manualClock()
+    const { registry, engine, store } = harness(clock)
+    let write!: () => void
+    const written = new Promise<void>((resolve) => {
+      write = resolve
+    })
+    let sealing!: () => void
+    const reached = new Promise<void>((resolve) => {
+      sealing = resolve
+    })
+    const update = store.update.bind(store)
+    store.update = async (operation) => {
+      if (operation.details?._handoff) {
+        sealing()
+        await written
+      }
+      await update(operation)
+    }
+    registry.register(
+      kind({
+        deadlines: { first: { silenceMs: 100 } },
+        runners: {
+          first: runner(async ({ operation, step: current }) => {
+            await engine.sealForHandoff(operation.id, current.id)
+            return { state: 'handed-off' }
+          }),
+          second: runner(done),
+        },
+      }),
+    )
+    await engine.start('test')
+    await reached
+    clock.advance(100)
+    await drain()
+    write()
+    await engine.whenSettled('op_1')
+    expect(engine.isSealed('op_1')).toBe(true)
+    const row = await store.get('op_1')
+    expect(row?.operation?.details).toHaveProperty('_handoff')
+    expect(step(row?.operation, 'first')).toMatchObject({ state: 'running', attempts: 1 })
+    expect(step(row?.operation, 'first')).not.toHaveProperty('stalls')
+  })
+
+  it('tells who asked once an operation ends, however it ends, and when the engine stops', async () => {
+    const { registry, engine } = harness()
+    registry.register(kind({ runners: { first: runner(blocks, true), second: runner(done) } }))
+    const heard: string[] = []
+    const watch = (id: string) => engine.onEnded(id, (how) => heard.push(`${id} ${how}`))
+
+    await engine.start('test')
+    watch('op_1')
+    const off = engine.onEnded('op_1', () => heard.push('unsubscribed'))
+    off()
+    await engine.whenSettled('op_1')
+    expect(heard).toEqual([])
+    await engine.cancel('op_1')
+    expect(heard).toEqual(['op_1 ended'])
+
+    await engine.start('test')
+    watch('op_2')
+    await engine.whenSettled('op_2')
+    await engine.recordProgress('op_2', 'first', { state: 'failed', error: { code: 'x' } })
+    expect(heard).toEqual(['op_1 ended', 'op_2 ended'])
+
+    await engine.start('test')
+    watch('op_3')
+    await engine.whenSettled('op_3')
+    engine.stop()
+    expect(heard).toEqual(['op_1 ended', 'op_2 ended', 'op_3 stopped'])
+    // Asked after the stop: answered at once, or a late asker waits for ever.
+    watch('op_4')
+    expect(heard.at(-1)).toBe('op_4 stopped')
   })
 })

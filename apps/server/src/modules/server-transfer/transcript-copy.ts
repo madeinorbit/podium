@@ -85,7 +85,7 @@ export async function copyTranscripts(run: MoveRun, deps: CopyDeps): Promise<Tra
   const receipts = new Map<string, Receipt>()
   let lastReport = 0
   const check = () => {
-    if (run.canceled()) throw fail(codes.INTERNAL, 'server move canceled')
+    run.checkRunning()
   }
 
   const scan = async (paused: boolean) => {
