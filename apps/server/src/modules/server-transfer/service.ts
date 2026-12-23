@@ -634,7 +634,11 @@ export class ServerTransferService {
     // A move that a restart interrupted has a journal of its own, which only its turn can end.
     const begun = () => {
       const entry = this.journal.read()
-      return entry?.record.operationId === hooks.operationId && isActiveTransfer(entry.state)
+      return (
+        entry !== undefined &&
+        entry.record.operationId === hooks.operationId &&
+        isActiveTransfer(entry.state)
+      )
     }
     let waiting = true
     const turn = this.afterLast(async () => {
