@@ -1710,6 +1710,83 @@ describe('a machine move whose operation ends before the seal (POD-9201)', {
     }
   })
 
+  it.each([
+    'canceled',
+    'failed',
+    'stopped',
+  ] as const)('a move %s while it waits for the last cleanup ends at once and does nothing', async (how) => {
+    const cleaning = gate()
+    const cleaned = gate()
+    const fake = fakeRpc()
+    const fleet = heldMachines()
+    let refuse = true
+    const abort = fake.rpc.serverTransferAbort
+    fake.rpc.serverTransferAbort = async (request, machineId) => {
+      if (refuse) {
+        cleaning.open()
+        await cleaned.passed
+      }
+      return await abort(request, machineId)
+    }
+    const service = makeService(fake.rpc, { endpointHandoff: fleet.handoff })
+    const move = moveOperation(service, input, {
+      store: (store) => {
+        const update = store.update.bind(store)
+        store.update = async (operation) => {
+          if (refuse && operation.details?._handoff) throw new Error('database is locked')
+          await update(operation)
+        }
+        return store
+      },
+    })
+    const transfer = vi.spyOn(service, 'transfer')
+    const reauthorize = vi.fn(async () => {})
+    try {
+      await move.start('op-1')
+      await within(move.ended('op-1'), 'the failed operation')
+      await within(cleaning.passed, 'the cleanup')
+      await move.start('op-2', { authorization: { reauthorize } })
+      await vi.waitFor(() => expect(transfer).toHaveBeenCalledTimes(2))
+      const waiting = transfer.mock.results[1]?.value as Promise<unknown>
+      const before = [...fake.operations]
+
+      if (how === 'canceled') {
+        expect(await within(move.engine.cancel('op-2'), 'the cancel')).toMatchObject({
+          canceled: true,
+          operation: { state: 'canceled', details: { cleanup: { status: 'complete' } } },
+        })
+      } else if (how === 'failed') {
+        await move.engine.recordProgress('op-2', 'preflight', {
+          state: 'failed',
+          error: { code: 'stalled' },
+        })
+        expect((await move.operation('op-2'))?.state).toBe('failed')
+      } else move.engine.stop()
+      // The cleanup of the first move is still held: this one ended without waiting for it.
+      await within(expect(waiting).rejects.toThrow(/canceled|ended|stopped/), 'the waiting move')
+      expect(journalOf()?.state).not.toBe('aborted')
+
+      refuse = false
+      cleaned.open()
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
+      await vi.waitFor(() =>
+        expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(false),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      // Its turn came and went: no journal, no call to the target or for its permission.
+      expect(journalOf()?.record.operationId).toBe('op-1')
+      expect(fake.operations.slice(before.length)).toEqual([expect.stringMatching(/^abort:/)])
+      expect(reauthorize).not.toHaveBeenCalled()
+      if (how !== 'stopped') {
+        await move.start('op-3')
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+      }
+    } finally {
+      cleaned.open()
+      move.close()
+    }
+  })
+
   it('a machine that cannot reach the target fails the operation at once, with that reason', async () => {
     const fake = fakeRpc()
     const fleet = heldMachines()

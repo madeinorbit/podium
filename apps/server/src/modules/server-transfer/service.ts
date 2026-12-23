@@ -258,6 +258,8 @@ export interface ServerTransferHooks {
    * the seal is durable: from there only the move itself ends the move.
    */
   ended?: () => Exclude<MoveEnd, 'stopped'> | undefined
+  /** Resolves once the seal is written or can no longer come, with what ended the move. */
+  settled?: Promise<'sealed' | MoveEnd>
   /** This server stops and the seal was not reached: what fails from now on says nothing. */
   stopping?: () => boolean
   crash?: (point: ServerTransferCrashPoint) => void | Promise<void>
@@ -629,7 +631,27 @@ export class ServerTransferService {
     hooks: ServerTransferHooks = {},
   ): Promise<ServerTransferOutcome> {
     const target = this.targetFor(input)
-    return await this.afterLast(async () => await this.transferLocked(target, authorization, hooks))
+    // A move that a restart interrupted has a journal of its own, which only its turn can end.
+    const begun = () => {
+      const entry = this.journal.read()
+      return entry?.record.operationId === hooks.operationId && isActiveTransfer(entry.state)
+    }
+    let waiting = true
+    const turn = this.afterLast(async () => {
+      waiting = false
+      if (!begun()) {
+        checkRunning(hooks)
+        if (hooks.stopping?.()) throw moveEnded('stopped')
+      }
+      return await this.transferLocked(target, authorization, hooks)
+    })
+    if (!hooks.settled) return await turn
+    // Ended while it waited for the last move's cleanup: it did nothing, and says so at once.
+    const endedWaiting = hooks.settled.then((how) => {
+      if (how !== 'sealed' && waiting && !begun()) throw moveEnded(how)
+      return turn
+    })
+    return await Promise.race([turn, endedWaiting])
   }
 
   private async transferLocked(
