@@ -31,13 +31,17 @@ const BUFFER = 3
 /** Unmeasured rows a reveal measures per step above its row, to centre it. */
 const REVEAL_BATCH = 16
 /** A far jump measures its rows a step per frame while the reader's view
- *  stands still. Each step is sized from the last frame's length, aiming at
- *  JUMP_FRAME_MS: a commit with a deep window carries a fixed cost, so the
- *  floor keeps the jump moving. */
-const JUMP_FILL_START = 16
-const JUMP_FILL_MIN = 4
-const JUMP_FILL_MAX = 64
-const JUMP_FRAME_MS = 150
+ *  stands still. A step's frame is a fixed cost (a deep window's commit, about
+ *  270 ms on WebKit at 1250 rows) plus a cost per row measured: steps are
+ *  sized from the per-row part alone, JUMP_ROW_MS of it per step. Sized from
+ *  the whole frame, a fixed cost above the target held them at the floor, and
+ *  a thousand rows took over a minute (POD-9198). */
+const JUMP_FILL_START = 40
+const JUMP_FILL_MIN = 40
+const JUMP_FILL_MAX = 160
+const JUMP_ROW_MS = 150
+/** The steps the per-row cost is read from. */
+const JUMP_SAMPLES = 8
 /** Viewports of the rows a jump measured last that stay rich for its landing. */
 const JUMP_KEEP = 3
 const layoutUnits = new WeakMap<Document, number>()
@@ -274,6 +278,9 @@ export function useTranscriptWindow(
   // landing does not draw them again in one frame.
   const fillCount = useRef(JUMP_FILL_START)
   const lastFill = useRef(0)
+  const fillSamples = useRef<{ rows: number; ms: number }[]>([])
+  const lastStep = useRef(0)
+  const fillPerRow = useRef<number | undefined>(undefined)
   const jumpKeep = useRef<string[]>([])
   // The key list being rendered: rows decide in their first render whether
   // they enter above the gap, before the window has their positions.
@@ -803,18 +810,25 @@ export function useTranscriptWindow(
       const now = performance.now()
       const spent = now - lastFill.current
       lastFill.current = now
-      if (spent < 2000)
-        fillCount.current = Math.max(
-          JUMP_FILL_MIN,
-          Math.min(
-            JUMP_FILL_MAX,
-            Math.round((fillCount.current * JUMP_FRAME_MS) / Math.max(spent, 1)),
-          ),
-        )
+      if (spent < 5000 && lastStep.current > 0) {
+        const samples = fillSamples.current
+        samples.push({ rows: lastStep.current, ms: spent })
+        if (samples.length > JUMP_SAMPLES) samples.shift()
+        const perRow = rowCost(samples) ?? fillPerRow.current
+        fillPerRow.current = perRow
+        // Until the slope shows, steps alternate between two sizes to show it.
+        fillCount.current =
+          perRow === undefined
+            ? lastStep.current > JUMP_FILL_MIN
+              ? JUMP_FILL_MIN
+              : 2 * JUMP_FILL_MIN
+            : Math.max(JUMP_FILL_MIN, Math.min(JUMP_FILL_MAX, Math.round(JUMP_ROW_MS / perRow)))
+      }
       let filled: readonly string[] = []
       flushSync(() => {
         filled = fillFromBottom(Math.min(need, fillCount.current))
       })
+      lastStep.current = filled.length
       // Like a prepend, a step can add viewports above the reader: restore
       // the anchor first, then the rows out of view go back to shells in this
       // task, on the layout the measuring just read.
@@ -835,6 +849,9 @@ export function useTranscriptWindow(
       jumpKeep.current = []
       fillCount.current = JUMP_FILL_START
       lastFill.current = 0
+      lastStep.current = 0
+      fillSamples.current = []
+      fillPerRow.current = undefined
     }
     const jumpEnter = () => {
       jumpEntering.current = true
@@ -1375,4 +1392,25 @@ export function TranscriptWindowRow({
       )}
     </div>
   )
+}
+
+/** A jump's fill steps cost a fixed part plus a part per row: the per-row
+ *  part is the slope of frame time over rows measured, by least squares over
+ *  the recent steps; undefined while their sizes hardly differ. */
+function rowCost(samples: readonly { rows: number; ms: number }[]): number | undefined {
+  const n = samples.length
+  const meanRows = samples.reduce((sum, s) => sum + s.rows, 0) / n
+  const meanMs = samples.reduce((sum, s) => sum + s.ms, 0) / n
+  let cov = 0
+  let spread = 0
+  for (const s of samples) {
+    cov += (s.rows - meanRows) * (s.ms - meanMs)
+    spread += (s.rows - meanRows) ** 2
+  }
+  const whole = meanMs / Math.max(meanRows, 1)
+  if (n < 2 || spread < 25 * n) return undefined
+  // Noise giving no slope: the frame is nearly all fixed cost.
+  if (cov <= 0) return JUMP_ROW_MS / JUMP_FILL_MAX
+  // At most the whole frame per row.
+  return Math.max(0.05, Math.min(whole, cov / spread))
 }
