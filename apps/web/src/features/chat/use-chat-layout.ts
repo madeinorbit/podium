@@ -56,9 +56,9 @@ export interface ChatSurface {
   openFile: (sessionId: SessionId, path: string) => void
 }
 
-/** Frames a far jump may take to measure its way to its row before it lands
- *  where it is. */
-const JUMP_STEPS = 3600
+/** A far jump that has not reached its row by then gives up and puts the
+ *  window back where it was. */
+const JUMP_TIMEOUT_MS = 60_000
 /** Rows a far jump adds to the window per frame, sized from the last frame's
  *  length, aiming at JUMP_FRAME_MS. A commit with a deep window carries a
  *  fixed cost (the feed renders, the layout runs), so parts stay large. */
@@ -253,6 +253,11 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       // The window grows a part per frame too: a thousand rows, even as
       // shells, made one long commit (20 s on WebKit).
       const target = presentation.rowCount - boundary + RENDER_WINDOW
+      // A jump that does not land (the reader cancels it, it times out, a new
+      // one replaces it) puts the window back: unmeasured rows exist only
+      // while a jump runs.
+      const mark = presentation.windowMark()
+      const started = performance.now()
       let part = JUMP_GROW_START
       let grown = 0
       const grow = () => {
@@ -269,7 +274,6 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       scroller.dispatchEvent(new Event('podium-transcript-jump-start'))
       grow()
       let frame: number | null = null
-      let steps = 0
       // Until the window reaches the row, then while a step measured rows.
       const more = () => {
         if (presentation.renderStart > boundary) {
@@ -287,32 +291,38 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
         )
       }
       const doc = scroller.ownerDocument
-      const stop = () => {
+      let done = false
+      const finish = () => {
+        done = true
         if (frame !== null) cancelAnimationFrame(frame)
         frame = null
-        scroller.removeEventListener('wheel', stop, true)
-        scroller.removeEventListener('touchstart', stop, true)
+        scroller.removeEventListener('wheel', cancel, true)
+        scroller.removeEventListener('touchstart', cancel, true)
         doc.removeEventListener('keydown', key, true)
+      }
+      const cancel = () => {
+        if (done) return
+        finish()
+        presentation.restoreWindow(mark)
       }
       // Typing in Find or the composer is not the reader scrolling.
       const key = (event: KeyboardEvent) => {
         const target = event.target as HTMLElement | null
-        if (!target?.closest('input, textarea, [contenteditable="true"]')) stop()
+        if (!target?.closest('input, textarea, [contenteditable="true"]')) cancel()
       }
       const step = () => {
         frame = null
-        if (more() && ++steps < JUMP_STEPS) {
-          frame = requestAnimationFrame(step)
-          return
-        }
-        stop()
-        land()
+        if (!more()) {
+          finish()
+          land()
+        } else if (performance.now() - started > JUMP_TIMEOUT_MS) cancel()
+        else frame = requestAnimationFrame(step)
       }
-      scroller.addEventListener('wheel', stop, { capture: true, passive: true })
-      scroller.addEventListener('touchstart', stop, { capture: true, passive: true })
+      scroller.addEventListener('wheel', cancel, { capture: true, passive: true })
+      scroller.addEventListener('touchstart', cancel, { capture: true, passive: true })
       doc.addEventListener('keydown', key, true)
       frame = requestAnimationFrame(step)
-      return stop
+      return cancel
     },
     [presentation],
   )
@@ -335,7 +345,9 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     const owner = () => presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
     const land = () => {
       landedMatch.current = activeMatchKey
-      scroll.scrollToBlock(owner(), { memberKey: activeMatchKey })
+      // At once: the history Find loads keeps prepending, and an anchor hold
+      // during a smooth scroll stopped it short of the match (POD-9198).
+      scroll.scrollToBlock(owner(), { memberKey: activeMatchKey, instant: true })
     }
     return landFrom(boundary, land, owner)
   }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock, landFrom])
@@ -370,7 +382,12 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   // and lands there as the shelf always does: the row is in flow then, and
   // the rows below it are measured up through it first.
   const pinnedKey = scroll.pinnedBrief?.key
+  // A second click replaces a jump still on its way; leaving the chat ends it.
+  const shelfJump = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => shelfJump.current?.(), [])
   const scrollToPinned = useCallback(() => {
+    shelfJump.current?.()
+    shelfJump.current = undefined
     const scroller = scrollerRef.current
     const detached = [
       ...(scroller?.querySelectorAll<HTMLElement>('[data-transcript-detached]') ?? []),
@@ -384,7 +401,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       scroll.scrollToPinned()
       return
     }
-    landFrom(index, () => {
+    shelfJump.current = landFrom(index, () => {
       const row = scroller.querySelector<HTMLElement>(
         `[data-transcript-row][data-transcript-index="${index}"]`,
       )

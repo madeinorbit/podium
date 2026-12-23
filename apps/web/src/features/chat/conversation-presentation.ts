@@ -126,6 +126,12 @@ class PresentationSource implements TranscriptGraphSource {
 }
 
 /** A mounted reader owns its worker demand, search and reading window. */
+/** The window's first row and whether a jump revealed it. */
+export interface WindowMark {
+  readonly head: string | undefined
+  readonly explicit: boolean
+}
+
 export class ConversationPresentation {
   @observableRef accessor result: WebTranscriptGraphResult | null = null
   @observable accessor query = ''
@@ -438,6 +444,17 @@ export class ConversationPresentation {
   @actionBound setRenderCount(value: number | ((count: number) => number)): void {
     this.renderCount = typeof value === 'function' ? value(this.renderCount) : value
     this.explicitReveal = true
+  }
+  /** Where the window starts now: a far jump that does not land puts it back
+   *  with `restoreWindow`, so no unmeasured rows stay behind (POD-9198). */
+  windowMark(): WindowMark {
+    return { head: this.graph?.rowIds[this.renderStart], explicit: this.explicitReveal }
+  }
+  @actionBound restoreWindow(mark: WindowMark): void {
+    const at = mark.head === undefined ? undefined : this.graph?.rowPosition(mark.head)
+    if (at === undefined) return
+    this.renderCount = Math.max(1, this.rowCount - at)
+    this.explicitReveal = mark.explicit
   }
   @actionBound setFollowTail(follow: boolean): void {
     if (follow === this.followTail) return

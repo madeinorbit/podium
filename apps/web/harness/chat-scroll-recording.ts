@@ -222,7 +222,9 @@ const MOBILE_SCROLLBAR = 'overlay scrollbars on a phone: nothing to drag'
 /** How long a shelf click may take to land a far jump. */
 const LAND_WAIT_MS = 60_000
 
-function shelfAfterOpen(lastTurnRows?: number): Scenario {
+/** `cancelAfterMs`: the reader wheels up that long after the click, while the
+ *  far jump is still on its way, and flicks on at once (POD-9198). */
+function shelfAfterOpen(lastTurnRows?: number, cancelAfterMs?: number): Scenario {
   return {
     group: 'jumps',
     ...(lastTurnRows ? { lastTurnRows } : {}),
@@ -256,6 +258,7 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
       let landed: Landing | null = null
       let later: number | null = null
       let landMs: number | null = null
+      let gapLeft: number | null = null
       await ctx.phase('rest')
       await sleep(400)
       if (lastTurnRows) {
@@ -314,6 +317,18 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
               (error: Error) => error.message.split('\n')[0]!,
             )
           if (failed) clickFailed = failed
+          if (cancelAfterMs !== undefined) {
+            // The wheel cancels the jump: the window goes back to where it
+            // was, and no unmeasured row stays for the flick to run into.
+            await sleep(cancelAfterMs)
+            await bursts(ctx, 4, -1500, 120, 150)
+            await ctx.phase('rest')
+            await sleep(1500)
+            gapLeft = await ctx.call<number>(
+              `[...__chatScroll.scroller().querySelectorAll('[data-transcript-placeholder]')].filter((row) => row.style.height === '0px').length`,
+            )
+            break
+          }
           // A far jump loads the rows above a batch per frame before it
           // lands: wait for the prompt in flow and in view, then rest.
           const clickedAt = Date.now()
@@ -362,6 +377,7 @@ function shelfAfterOpen(lastTurnRows?: number): Scenario {
         landedInFlowInView: landed ? landed.inView && !landed.detached : null,
         landedTopPx: landed?.topPx ?? null,
         landMs,
+        gapLeft,
         laterShiftPx:
           landed?.topPx !== null && landed?.topPx !== undefined && later !== null
             ? Math.round((later - landed.topPx) * 10) / 10
@@ -621,6 +637,7 @@ const SCENARIOS: Record<string, Scenario> = {
   'shelf-far-100': shelfAfterOpen(350),
   'shelf-far-300': shelfAfterOpen(550),
   'shelf-far-1000': shelfAfterOpen(1250),
+  'shelf-far-cancel': shelfAfterOpen(1250, 400),
   // POD-9198: a chat evicted while its reader was up in the history opens again
   // at that row: right after the open, the row is one the open leaves unmeasured.
   'remembered-after-open': {

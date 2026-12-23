@@ -16,36 +16,18 @@ import { flushSync } from 'react-dom'
  * are never estimated or evicted: paging must not change the scrollbar's scale.
  * The inert text in a shell preserves native Find without retaining rich DOM. */
 const BUFFER = 3
-/** An open draws rich content only for the newest rows that fill this many
- * viewports before its first paint, so an open is not one long task (POD-9124).
- * Its older rows stay unmeasured, out of flow, until the reader comes within
- * NEAR viewports of them or requests older history. They then join a batch
- * per task. Nothing grows by itself after the open, so the scrollbar holds still.
+/** Every row is measured as it enters, an open's included. Rows unmeasured
+ * at an open made the scroll-up hole of POD-9198; the slower open is accepted.
  *
- * THE GAP IS ALWAYS THE HEAD (POD-9198). An unmeasured row has no height, so a
- * row drawn above it sits on screen right above rows far below it: an older
- * message directly above a recent one, until the stretch between them fills in
- * under the reader. So the unmeasured rows are always the first rows of the
- * list. A row that enters above the lowest of them enters unmeasured too (a
- * prompt for the shelf, an older page); a row measured before the open became
- * one loses its height; a remeasure leaves an unmeasured row alone; and rows
- * get their height only from the bottom of the gap up (`fillFromBottom`), or
- * all at once (Find, Select All). */
-const OPEN_FILL = 2
-const NEAR = 0.75
-const OPEN_BATCH = 8
-/** Time budget of one backfill task; its batch size adapts toward it. */
-const BACKFILL_BUDGET_MS = 8
-/** While the wheel moves the reader (input this recent), a fill above the
- *  reader takes up to WHEEL_BATCH rows at once, as a history page prepends.
- *  A wheel event that lands right after an anchoring adjustment can restart
- *  the compositor's scroll from the offset before it: with a slowed CPU, 1 in
- *  about 50 adjustments during a flick moved the reader by the filled row
- *  (POD-9198). Filled one row per task, a page entering behind the gap took
- *  one adjustment per row instead of one. Waiting for the wheel to rest moved
- *  the fills between flicks, where the controller writes their subpixel rest. */
-const WHEEL_ACTIVE_MS = 150
-const WHEEL_BATCH = 160
+ * Only a far jump leaves rows unmeasured, while it runs (`podium-transcript-
+ * jump-enter`, `podium-transcript-fill`). THE GAP IS THEN THE HEAD: an
+ * unmeasured row has no height, so a row drawn above it would sit on screen
+ * right above rows far below it. So the unmeasured rows are always the first
+ * rows of the list. A row that enters above the lowest of them enters
+ * unmeasured too; a row measured above it loses its height; a remeasure leaves
+ * an unmeasured row alone; and rows get their height only from the bottom of
+ * the gap up (`fillFromBottom`), or all at once (Find, Select All). A jump
+ * that ends without landing takes its rows away again. */
 /** Unmeasured rows a reveal measures per step above its row, to centre it. */
 const REVEAL_BATCH = 16
 /** A far jump measures its rows a step per frame while the reader's view
@@ -237,10 +219,11 @@ export interface TranscriptWindow {
   entersAboveGap: (key: string, detached?: boolean) => boolean
   /** The row left the flow or came back to it. */
   setDetached: (key: string, detached: boolean) => void
-  /** A deferred row was measured; continue filling the open. */
+  /** A deferred row was measured: its prompt is known now. */
   settled: () => void
-  /** Fill a deferred batch ahead of a prepared page. True while it must wait. */
-  requestBackfill: () => boolean
+  /** Whether unmeasured rows wait at the head (a far jump is filling them):
+   *  nothing may be prepended above them meanwhile. */
+  hasGap: () => boolean
   /** Measure a row rendered off-screen under `key`. It then enters the feed
    *  as a shell of this height, with no rich mount, unless it lands in the
    *  buffer around the viewport. */
@@ -258,8 +241,6 @@ export function useTranscriptWindow(
   keys: readonly string[],
   scrollRef: RefObject<HTMLDivElement | null>,
   layoutKey = '',
-  /** Rows mounted rich at an open before filling; 0 mounts every row. */
-  openRows = 0,
 ): TranscriptWindow {
   const entries = useRef(new Map<string, Entry>())
   const ordered = useRef<readonly string[]>(keys)
@@ -274,25 +255,6 @@ export function useTranscriptWindow(
   const selectingAll = useRef(false)
   const armingSelectAll = useRef(false)
   const nativeFinding = useRef(false)
-  const backfillTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const fillQueued = useRef(false)
-  const filling = useRef(false)
-  const fillRound = useRef(0)
-  // Start with a single row. A batch of rich messages can span several
-  // viewports before we know its cost, clamping WebKit during the switch.
-  const backfillBatch = useRef(1)
-  const lastWheel = useRef(Number.NEGATIVE_INFINITY)
-  // An open is a key list of which (almost) nothing is registered yet. Only
-  // its newest rows mount rich; paging and arrivals keep measuring new rows
-  // before paint, since the reader is looking at them.
-  const openTail = useMemo(() => {
-    if (openRows <= 0 || keys.length <= openRows) return null
-    let known = 0
-    for (const key of keys) if (entries.current.has(key) && ++known >= openRows) return null
-    return new Set(keys.slice(-openRows))
-  }, [keys, openRows])
-  const opening = useRef(openTail)
-  opening.current = openTail
   // A far jump grows the window above its first row in one commit: those
   // rows enter unmeasured, the gap at the head, and fill a batch per frame up
   // to the jump's row (`podium-transcript-fill`). Rich and measured in that
@@ -352,10 +314,7 @@ export function useTranscriptWindow(
   // A detached prompt always draws: the shelf reads its text, and with no
   // height it cannot put a row above the gap on screen.
   const opensMounted = useCallback(
-    (key: string, detached = false) =>
-      detached ||
-      (!entersAboveGap(key) &&
-        (!opening.current || opening.current.has(key) || entries.current.has(key))),
+    (key: string, detached = false) => detached || !entersAboveGap(key),
     [entersAboveGap],
   )
   // Every live row registered under a key, newest last. The feed can briefly
@@ -423,14 +382,6 @@ export function useTranscriptWindow(
     },
     [changed],
   )
-  const backfillStep = useRef<() => void>(() => {})
-  const kickBackfill = useCallback(() => {
-    if (backfillTimer.current !== null) return
-    backfillTimer.current = setTimeout(() => {
-      backfillTimer.current = null
-      backfillStep.current()
-    }, 0)
-  }, [])
   const beginFind = useCallback(() => {
     const scroll = scrollRef.current
     if (!scroll || scroll.clientHeight <= 0) return
@@ -554,16 +505,12 @@ export function useTranscriptWindow(
         for (let i = Math.max(0, start); i <= end; i++) if (list[i]) next.add(list[i]!)
       }
       // Measure every row first and switch after, so no read follows a write.
-      let deferred = false
       const switches: [string, Entry, boolean][] = []
       for (const key of new Set([...mounted.current, ...next])) {
         const entry = entries.current.get(key)
         if (!entry) continue
-        // Unmeasured rows wait for the nearest-first backfill.
-        if (entry.deferred && !entry.mounted) {
-          deferred = true
-          continue
-        }
+        // Unmeasured rows wait for the jump that brought them.
+        if (entry.deferred && !entry.mounted) continue
         if (
           entry.mounted &&
           entry.height <= 0 &&
@@ -586,10 +533,9 @@ export function useTranscriptWindow(
         else mounted.current.delete(key)
         entry.publish(show)
       }
-      if (deferred) kickBackfill()
       return switches.length
     },
-    [scrollRef, measure, kickBackfill, updatePrompts],
+    [scrollRef, measure, updatePrompts],
   )
   // Without scroll anchoring (WebKit), the scroll range can come out short for
   // a layout after rows switch between shell and rich at their measured
@@ -652,13 +598,7 @@ export function useTranscriptWindow(
       entry.publish(true)
     }
   }, [])
-  const requested = useRef(false)
-  const requestBackfill = useCallback(() => {
-    if (!ordered.current.some((key) => entries.current.get(key)?.deferred)) return false
-    requested.current = true
-    kickBackfill()
-    return true
-  }, [kickBackfill])
+  const hasGap = useCallback(() => pendingRows().length > 0, [pendingRows])
   /** Mount the lowest `count` unmeasured rows (all of them by default): the
    *  only way a row of the gap gets a height, so the gap stays the head. */
   const fillFromBottom = useCallback(
@@ -701,86 +641,9 @@ export function useTranscriptWindow(
       entry.publish(false)
     }
   }, [changed])
-  // Before the first paint: grow the open's rich tail until it fills the
-  // viewport with room to spare. Each round is one small commit whose rows
-  // report back through `settled`.
-  const fillOpen = useCallback(() => {
-    fillQueued.current = false
-    const pending = pendingRows()
-    if (!pending.length) {
-      filling.current = false
-      return
-    }
-    const scroll = scrollRef.current
-    // A hidden scroller has no viewport to fill: measure every row as before.
-    if (!scroll || scroll.clientHeight <= 0) {
-      fillFromBottom()
-      return
-    }
-    let height = 0
-    const list = ordered.current
-    for (let i = list.length - 1; i >= 0; i--) {
-      const entry = entries.current.get(list[i] ?? '')
-      if (!entry) continue
-      if (entry.deferred) break
-      height += entry.height
-    }
-    // Rounds double, so a tail of folded (zero-height) rows still fills in a
-    // few commits.
-    if (height < scroll.clientHeight * OPEN_FILL)
-      fillFromBottom(OPEN_BATCH << Math.min(fillRound.current++, 4))
-    else filling.current = false
-  }, [scrollRef, pendingRows, fillFromBottom])
   const settled = useCallback(() => {
     promptsChanged.current = true
-    if (fillQueued.current || !filling.current) return
-    fillQueued.current = true
-    queueMicrotask(fillOpen)
-  }, [fillOpen])
-  // After the first paint: once the reader comes near deferred rows, measure
-  // them a batch per task, nearest first, and fold each batch straight back to
-  // exact shells. A request for older history can also trigger a batch.
-  backfillStep.current = () => {
-    const beforePage = requested.current
-    requested.current = false
-    const scroll = scrollRef.current
-    const pending = pendingRows()
-    if (!pending.length) return
-    if (!scroll || scroll.clientHeight <= 0) return
-    const viewport = scroll.getBoundingClientRect()
-    const margin = scroll.clientHeight * NEAR
-    const list = ordered.current
-    const first = boundary(list, entries.current, viewport.top - margin, true)
-    const last = boundary(list, entries.current, viewport.bottom + margin, false)
-    const near = new Set(list.slice(first, last))
-    // A jump to the head can pass the zero-height gap completely. A page
-    // requested there fills one batch even when the gap is off screen. The
-    // gap is the head, so the reader near any of it is near its bottom.
-    const reachable = beforePage ? pending : pending.filter((key) => near.has(key))
-    if (!reachable.length) return
-    const wheeling =
-      performance.now() - lastWheel.current < WHEEL_ACTIVE_MS &&
-      scroll.scrollTop > 0 &&
-      scroll.style.overflowAnchor !== 'none'
-    const batch = wheeling ? Math.max(backfillBatch.current, WHEEL_BATCH) : backfillBatch.current
-    let chosen: readonly string[] = []
-    const started = performance.now()
-    flushSync(() => {
-      chosen = fillFromBottom(batch)
-    })
-    // Like a prepend, a batch can add several viewports above the reader.
-    // Restore the anchor before choosing shells or the reader's text can
-    // unmount in the gap before ResizeObserver delivers the new heights.
-    scroll.dispatchEvent(new Event('podium-transcript-layout'))
-    flushSync(() => refresh(holdColumn))
-    const spent = performance.now() - started
-    if (!wheeling)
-      backfillBatch.current = Math.max(
-        1,
-        Math.min(64, batch * 2, Math.round((batch * BACKFILL_BUDGET_MS) / Math.max(spent, 1))),
-      )
-    if (reachable.length > chosen.length) kickBackfill()
-  }
+  }, [])
   const schedule = useCallback(() => {
     if (frame.current !== null) return
     frame.current = requestAnimationFrame(() => {
@@ -833,24 +696,7 @@ export function useTranscriptWindow(
     // using the old scrollTop, then paints shells at the corrected position.
     scrollRef.current?.dispatchEvent(new Event('podium-transcript-layout'))
     refresh(holdColumn)
-    if (openTail) {
-      // The first round runs in this commit, so a hidden scroller (or a tail
-      // short of the viewport) has its rows before anyone reads the DOM.
-      filling.current = true
-      fillRound.current = 0
-      fillOpen()
-    }
-  }, [
-    keys,
-    refresh,
-    layoutKey,
-    scrollRef,
-    remeasureMounted,
-    holdColumn,
-    openTail,
-    fillOpen,
-    holdAboveGap,
-  ])
+  }, [keys, refresh, layoutKey, scrollRef, remeasureMounted, holdColumn, holdAboveGap])
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (!scroll) return
@@ -969,8 +815,9 @@ export function useTranscriptWindow(
       flushSync(() => {
         filled = fillFromBottom(Math.min(need, fillCount.current))
       })
-      // As a backfill batch: the anchor first, then the rows out of view go
-      // back to shells in this task, on the layout the measuring just read.
+      // Like a prepend, a step can add viewports above the reader: restore
+      // the anchor first, then the rows out of view go back to shells in this
+      // task, on the layout the measuring just read.
       scroll.dispatchEvent(new Event('podium-transcript-layout'))
       // The gap fills upward: the rows measured last are the highest, nearest
       // the jump's row. Keep the top JUMP_KEEP viewports of them rich.
@@ -1077,10 +924,6 @@ export function useTranscriptWindow(
     scroll.addEventListener('wheel', letGo, { passive: true })
     scroll.addEventListener('touchstart', letGo, { passive: true })
     doc.addEventListener('keydown', letGo)
-    const wheel = () => {
-      lastWheel.current = performance.now()
-    }
-    scroll.addEventListener('wheel', wheel, { passive: true })
     const loaded = (event: Event) => {
       rememberNaturalSize(event.target)
       update()
@@ -1106,7 +949,6 @@ export function useTranscriptWindow(
       scroll.removeEventListener('wheel', letGo)
       scroll.removeEventListener('touchstart', letGo)
       doc.removeEventListener('keydown', letGo)
-      scroll.removeEventListener('wheel', wheel)
       scroll.removeEventListener('load', loaded, true)
       document.removeEventListener('selectionchange', update)
       document.removeEventListener('keydown', selectAll, true)
@@ -1116,8 +958,6 @@ export function useTranscriptWindow(
       document.removeEventListener('keyup', findKeyUp)
       if (frame.current !== null) cancelAnimationFrame(frame.current)
       frame.current = null
-      if (backfillTimer.current !== null) clearTimeout(backfillTimer.current)
-      backfillTimer.current = null
     }
   }, [
     refresh,
@@ -1201,7 +1041,7 @@ export function useTranscriptWindow(
       entersAboveGap,
       setDetached,
       settled,
-      requestBackfill,
+      hasGap,
       prepare,
       prepared,
       measure,
@@ -1216,7 +1056,7 @@ export function useTranscriptWindow(
       entersAboveGap,
       setDetached,
       settled,
-      requestBackfill,
+      hasGap,
       prepare,
       prepared,
       measure,
