@@ -477,6 +477,7 @@ async function rig(
       demoteSource,
       endpointHandoff: machines.handoff,
       acknowledgementTimeoutMs: 1_000,
+      ownLinkWaitMs: 1_500,
       uuid: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
       hostedTarget: (input) =>
         hostedTarget(
@@ -1783,6 +1784,73 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
       },
       60_000,
     )
+
+    it('waits for the link to its own machine, and goes on when it returns', async () => {
+      const r = await rig()
+      const move = moveOperation(r.service(), r.input)
+      try {
+        await move.start('op-1', {
+          crash: async (point) => {
+            if (point !== 'step:probe') return
+            r.fleet.linked.delete(SOURCE)
+            setTimeout(() => r.fleet.linked.add(SOURCE), 400)
+          },
+        })
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+        expectMoved(r)
+      } finally {
+        move.close()
+      }
+    }, 60_000)
+
+    it('a cancel ends that wait at once', async () => {
+      const r = await rig()
+      const service = r.service()
+      // Longer than the test allows: only the cancel can end the wait.
+      ;(service as unknown as { deps: ServerTransferDeps }).deps.ownLinkWaitMs = 120_000
+      r.fleet.linked.delete(SOURCE)
+      let canceled = false
+      const outcome = service.transfer(r.input, allow, {
+        ended: () => (canceled ? 'canceled' : undefined),
+      })
+      await vi.waitFor(() => expect(journalOf()?.record.step).toBe('probe'), { timeout: 20_000 })
+      canceled = true
+      expect(await within(outcome, 'the canceled move')).toMatchObject({
+        state: 'aborted',
+        error: { message: 'server move canceled' },
+      })
+      expect(r.fleet.probes).toEqual([])
+      expectAborted(r, { grantKept: false })
+    }, 60_000)
+
+    it('a stop ends that wait at once, and the next start goes on with the move', async () => {
+      const r = await rig()
+      const service = r.service()
+      ;(service as unknown as { deps: ServerTransferDeps }).deps.ownLinkWaitMs = 120_000
+      const before = moveOperation(service, r.input)
+      r.fleet.linked.delete(SOURCE)
+      await before.start('op-1')
+      await vi.waitFor(() => expect(journalOf()?.record.step).toBe('probe'), { timeout: 20_000 })
+      before.engine.stop()
+      const lock = join(root, '.server-transfer', 'source.lock')
+      await vi.waitFor(() => expect(existsSync(lock)).toBe(false), { timeout: 10_000 })
+      // Nothing was asked of a machine yet; the copy and the grant stay for the next start.
+      expect(r.fleet.probes).toEqual([])
+      expect(journalOf()?.state).toBe('validated')
+      expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+
+      r.fleet.linked.add(SOURCE)
+      const after = moveOperation(r.service(), r.input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([SOURCE]) })
+      try {
+        interrupted.start()
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+        expectMoved(r)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    }, 60_000)
 
     it('ends as failed with the reason when its grant is gone', async () => {
       const r = await rig()

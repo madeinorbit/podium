@@ -51,6 +51,9 @@ export { ServerTransferError }
 const log = createLogger('server:server-transfer')
 
 const TARGET_ACKNOWLEDGEMENT_TIMEOUT_MS = 5_000
+/** How long a move that still serves waits for the link to this server's own machine. */
+const OWN_LINK_WAIT_MS = 30_000
+const OWN_LINK_POLL_MS = 100
 
 export type ServerTransferTargetState = MachineTargetState
 
@@ -132,6 +135,8 @@ export interface ServerTransferDeps {
   afterCommitted?(input: SourceRetirement): void
   /** Bounds target cleanup before the committed source retires. */
   acknowledgementTimeoutMs?: number
+  /** Bounds the wait for this server's own machine before the fence; tests shorten it. */
+  ownLinkWaitMs?: number
   /** Restarts a recovery-only source after a proven pre-promotion abort. */
   afterRecoveredAbort?(): void
   /**
@@ -770,7 +775,9 @@ export class ServerTransferService {
         // key: each is asked about as soon as it answers.
         run.checkRunning()
         await run.step('probe')
-        record = await this.prepareEndpointHandoff(run.record(), target, run.checkRunning)
+        record = await this.prepareEndpointHandoff(run.record(), target, run.checkRunning, {
+          stopping: () => hooks.stopping?.() === true,
+        })
         // Only a machine imports the installation's claim hashes. Hosted users sign in there.
         if (record.targetMachineId) {
           await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
@@ -1035,10 +1042,37 @@ export class ServerTransferService {
     }
   }
 
+  /**
+   * This server's own machine is linked, or the move fails. A server that stops loses every link
+   * at once, some seconds before its move hears of it: the machines would count as offline and be
+   * left behind. Its own machine is on this very host, so a missing link to it says that this is
+   * no moment to tell who is offline. That link can also drop for a moment while its daemon is
+   * busy: `wait` gives it time to come back. Without it (the server is paused) it fails at once.
+   */
+  private async ownLink(
+    endpoint: ServerEndpointHandoff,
+    machineId: MachineId,
+    checkRunning: () => void,
+    wait: { stopping: () => boolean } | undefined,
+  ): Promise<void> {
+    const until = Date.now() + (wait ? (this.deps.ownLinkWaitMs ?? OWN_LINK_WAIT_MS) : 0)
+    while (!endpoint.linkedHere(machineId)) {
+      checkRunning()
+      if (wait?.stopping() || Date.now() >= until) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
+          'this server lost the connection to its own machine, so it cannot tell which machines are online. Nothing was moved; start the move again.',
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, OWN_LINK_POLL_MS))
+    }
+  }
+
   private async prepareEndpointHandoff(
     record: TransferRecord,
     target: MoveTarget,
     checkRunning: () => void,
+    wait?: { stopping: () => boolean },
   ): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
@@ -1054,15 +1088,9 @@ export class ServerTransferService {
         `the proposed target URL is not reachable from the server: ${classified(error).message}`,
       )
     }
-    // A server that stops loses every link at once, some seconds before its move hears of it: the
-    // machines would count as offline and be left behind. Its own machine is on this very host,
-    // so a missing link to it says that this is no moment to tell who is offline.
     const known = await endpoint.registeredMachineIds()
-    if (known.includes(record.sourceMachineId) && !endpoint.linkedHere(record.sourceMachineId)) {
-      throw fail(
-        TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
-        'this server lost the connection to its own machine, so it cannot tell which machines are online. Nothing was moved; start the move again.',
-      )
+    if (known.includes(record.sourceMachineId)) {
+      await this.ownLink(endpoint, record.sourceMachineId, checkRunning, wait)
     }
     const registered = known.filter(
       (id) => id !== record.sourceMachineId && id !== target.handoffExcludes,
