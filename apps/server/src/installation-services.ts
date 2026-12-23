@@ -20,11 +20,7 @@ import type { BlobStore } from '@podium/blob-store'
 import type { OneTimeCodeOperations } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import type { MachineId } from '@podium/model'
-import {
-  SERVER_MOVE_CAPABILITY,
-  SERVER_MOVE_VAULT_KEY_CAPABILITY,
-  wireSchemaDigest,
-} from '@podium/protocol'
+import { SERVER_MOVE_CAPABILITY, wireSchemaDigest } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/local-machine'
 import { prepareSourceDaemonCutover } from '@podium/runtime/transfer-lifecycle'
 import { clientRelocations } from './client-relocation'
@@ -42,6 +38,7 @@ import {
   restartSourceAfterRecovery,
   retireSourceAfterTransfer,
 } from './modules/server-transfer/lifecycle'
+import { machineMoveState } from './modules/server-transfer/machine-state'
 import { serverMoveOperationKind } from './modules/server-transfer/operation'
 import type { PortableStateFenceHandle } from './modules/server-transfer/portable-fence'
 import {
@@ -120,24 +117,7 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     (machineId: MachineId) => ServerTransferTargetState
   > => {
     const byId = new Map((await machines.listMachines()).map((m) => [m.id, m] as const))
-    const digest = wireSchemaDigest()
-    return (machineId) => {
-      const machine = byId.get(machineId)
-      return {
-        exists: machine !== undefined && !machine.revokedAt,
-        online: machines.linkedHere(machineId),
-        capable:
-          machine?.wireSchemaDigest === digest && machine.serverMoveEligibility?.eligible === true,
-        // POD-2700. `undefined` components mean NOT RECORDED, which must not
-        // refuse — same reading as everywhere else — so only an evaluated row
-        // that lacks the component answers `false`.
-        linkedHere:
-          machine?.serviceAssignment?.agentExecution === true &&
-          machine.availability?.daemon === true,
-        vaultKeyHandover:
-          machine?.deliveryCaps?.includes(SERVER_MOVE_VAULT_KEY_CAPABILITY) === true,
-      }
-    }
+    return (machineId) => machineMoveState(byId.get(machineId), machines.linkedHere(machineId))
   }
   // The order the source's writers stop in for a transfer snapshot, and
   // restart in after it: the mirror pauses before the portable fence goes up

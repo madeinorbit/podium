@@ -39,6 +39,7 @@ import type { PackageWriter } from '../workspace-package/package-io'
 import { ServerTransferError } from './errors'
 import { checkSourceSpace, estimateWorkspaceBytes, targetRequiredBytes } from './estimate'
 import type { UpdateKeyHandover } from './hosted-target'
+import { notConnectedYet } from './machine-state'
 import { SourcePackage } from './source-package'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
 import {
@@ -58,16 +59,17 @@ const fail = (code: ConstructorParameters<typeof ServerTransferError>[0], messag
 
 export interface MachineTargetState {
   exists: boolean
+  /** The name a person knows the machine by. */
+  name?: string
+  /** Its daemon is linked here now (`machine-state.ts`). */
   online: boolean
   capable: boolean
   /**
-   * The target durably runs a Podium daemon (POD-2700). A transfer drives the
-   * promotion THROUGH the target's daemon, so a row without one can never
-   * become the server — and reporting that as `offline` would offer "wait for
-   * it" as the fix. Supplied by the composition root from the machine's
-   * recorded components.
+   * The machine's role: it is one that runs a Podium daemon (POD-2700). A transfer drives the
+   * promotion THROUGH the target's daemon, so a machine without one can never become the server,
+   * and "wait for it" is no way out. One whose daemon is only away keeps the role.
    */
-  linkedHere: boolean
+  runsDaemon: boolean
   /**
    * The target's daemon advertises `SERVER_MOVE_VAULT_KEY_CAPABILITY`: it can take
    * the vault's data key (epic Task 22). Absent reads as no.
@@ -189,14 +191,15 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
     const target = await deps.targetState(machineId)
     if (!target.exists)
       throw fail(TRANSFER_FAILURE_CODES.TARGET_NOT_FOUND, 'target machine is unavailable')
-    if (!target.linkedHere) {
+    if (!target.runsDaemon) {
       throw fail(
         TRANSFER_FAILURE_CODES.TARGET_NO_DAEMON,
         'target machine runs no Podium daemon and cannot become the server',
       )
     }
+    // Before every check of what the machine is or can: those are about a machine that is here.
     if (!target.online)
-      throw fail(TRANSFER_FAILURE_CODES.TARGET_OFFLINE, 'target machine is offline')
+      throw fail(TRANSFER_FAILURE_CODES.TARGET_OFFLINE, notConnectedYet(target.name ?? machineId))
     if (!target.capable) {
       throw fail(
         TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
@@ -446,23 +449,27 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       record.port === port,
 
     async preflight() {
-      deps.sourceMachineId()
+      const sourceId = deps.sourceMachineId()
+      // The connections first, of both machines: right after a start they are still coming back,
+      // and nothing below may take that for a wrong version or a missing capability.
+      const source = await deps.targetState(sourceId)
+      if (!source.online) {
+        throw fail(
+          TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
+          source.runsDaemon
+            ? notConnectedYet(source.name ?? sourceId)
+            : "this server's machine runs no Podium daemon, so the server cannot be moved from it",
+        )
+      }
+      await assertTarget()
       // AWAITED. With a bare call this reads a Promise, which is never `=== false`,
       // so the refusal could never fire and an incapable source would proceed.
       if ((await deps.sourceCapable?.()) === false) {
-        // Right after a start the machines are still coming back: that is no wrong version.
-        if (!(await deps.targetState(deps.sourceMachineId())).online) {
-          throw fail(
-            TRANSFER_FAILURE_CODES.SOURCE_UNHEALTHY,
-            "this server's own machine is not connected yet. Nothing was moved; try again in a moment.",
-          )
-        }
         throw fail(
           TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
           'update this machine to the same Podium version as the target first',
         )
       }
-      await assertTarget()
       await deps.sourceHealthy()
       const { sourceBytes, packageBytes } = await estimateWorkspaceBytes(deps)
       await checkSourceSpace(deps, sourceBytes)
