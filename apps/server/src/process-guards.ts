@@ -650,6 +650,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/modules/operations/engine.ts',
+    name: 'OperationEngine.sealing',
+    reason: 'own-transactions',
+    why: "Keeps this process's own step timer from writing a stall while the operation's runner writes its seal; the operation is this process's (claimed by store.claimGroup).",
+  },
+  {
+    file: 'apps/server/src/modules/operations/engine.ts',
     name: 'OperationEngine.activeRunners',
     reason: 'own-transactions',
     why: 'The runner inside ensure of an operation this process drives (claimed by store.claimGroup); only it may seal its row.',
