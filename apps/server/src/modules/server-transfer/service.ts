@@ -25,7 +25,7 @@ import { removeMovePackage } from './cleanup'
 import { transferFailure as fail, ServerTransferError } from './errors'
 import type { UpdateKeyHandover } from './hosted-target'
 import { isActiveTransfer, safelyRecoverableBeforeFence, TransferJournal } from './journal'
-import { TransferLock } from './lock'
+import { TransferLock, transferLockHeld } from './lock'
 import { type MachineTargetDeps, type MachineTargetState, machineTarget } from './machine-target'
 import type { MoveRun, MoveTarget, SourceRetirement } from './target'
 import {
@@ -893,6 +893,7 @@ export class ServerTransferService {
     const entry = this.journal.read()
     if (
       this.transfers > 0 ||
+      transferLockHeld(this.lock.path) ||
       entry?.record.operationId !== operationId ||
       !safelyRecoverableBeforeFence(entry.state)
     )

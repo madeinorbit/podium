@@ -39,6 +39,9 @@ import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
 import { machineChildCommand } from './machine-child'
 import { sha256 } from './modules/machines/enrollment'
+import { TransferJournal } from './modules/server-transfer/journal'
+import { SERVER_MOVE_RECOVERY_ACTION } from './modules/server-transfer/operation'
+import type { TransferRecord } from './modules/server-transfer/types'
 import {
   buildBundlesDir,
   mintBuildId,
@@ -321,6 +324,100 @@ for (const engine of ['sqlite', 'pg'] as const) {
       }
       // For the report: from the kill to a client's welcome again.
       console.log(`machine child recovered (${engine}): ${Date.now() - killedAt} ms`)
+    }, 120_000)
+
+    // G5 (POD-9201): the machine child runs the move, so a crash after the commit was sent kills
+    // it alone. No start of the parent settles the journal: the child's own start must.
+    it.each([
+      'machine',
+      'hosted',
+    ] as const)('a move to a %s target whose child died after the commit waits for recovery', async (kind) => {
+      const store = server.permanent?.data.store
+      if (!store) throw new Error('the parent has no permanent workspace')
+      const publicUrl =
+        kind === 'machine' ? 'https://podium.example.com' : 'https://cloud.example.com'
+      const id = `op-moved-${kind}`
+      const target =
+        kind === 'machine'
+          ? { targetMachineId: asMachineId('target-1') }
+          : {
+              hosted: {
+                kind: 'hosted',
+                origin: publicUrl,
+                grantSha256: 'a'.repeat(64),
+                moverMemberId: 'user:mover',
+                appUrl: 'https://app.example.com',
+              },
+            }
+      const record = {
+        operationId: id,
+        phase: 'preparing',
+        bytesCopied: 0,
+        totalBytes: 0,
+        transferId: `transfer-${kind}`,
+        ...target,
+        publicUrl,
+        bindHost: '127.0.0.1',
+        port: 443,
+        sourceMachineId: asMachineId('source-1'),
+        sourceInstanceId: 'source-instance',
+        packageDir: join(root, 'package'),
+        manifest: null,
+        idempotencyKey: `transfer-${kind}`,
+        targetProof: false,
+        sourceConnected: false,
+      } as TransferRecord
+      await store.operations.insert({
+        id,
+        kind: 'server-move',
+        exclusionGroup: 'lifecycle',
+        state: 'running',
+        createdAt: 1,
+        startedAt: 1,
+        updatedAt: 1,
+        steps: [
+          { id: 'fence', title: 'Pausing this server', state: 'running' },
+          { id: 'cutover', title: 'Switching servers', state: 'pending' },
+        ],
+        details: { transferId: record.transferId, _handoff: { stepId: 'fence', sealedAt: 1 } },
+        awaiting: [],
+        deferred: [],
+        error: null,
+      })
+      rmSync(join(root, '.server-transfer'), { recursive: true, force: true })
+      const journal = new TransferJournal(join(root, '.server-transfer'))
+      journal.begin(record)
+      for (const state of [
+        'staged',
+        'validated',
+        'fence-pending',
+        'source-fenced',
+        'committing',
+      ] as const)
+        journal.transition(state)
+
+      const before = machinePid() as number
+      process.kill(before, 'SIGKILL')
+      await until(
+        'the machine child to restart',
+        () =>
+          server.machineChild?.status().ready === true &&
+          machinePid() !== undefined &&
+          machinePid() !== before,
+      )
+      expect(journal.read()?.state).toBe('commit-uncertain')
+      const input = encodeURIComponent(JSON.stringify({ group: 'lifecycle' }))
+      const active = await fetch(`${origin()}/trpc/operations.active?input=${input}`, {
+        headers: headers(),
+      })
+      expect(active.status).toBe(200)
+      const body = (await active.json()) as { result: { data: unknown } }
+      expect(body.result.data).toMatchObject({
+        id,
+        state: 'waiting',
+        awaiting: [{ id: SERVER_MOVE_RECOVERY_ACTION, required: true }],
+      })
+      await store.operations.markTerminal(id, 'failed', 2)
     }, 120_000)
   })
 }

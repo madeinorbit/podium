@@ -603,7 +603,10 @@ export async function startInstallation(
         allowCreate: oneTimeWork && (await store.machines.listMachines()).length === 0,
       })
     : undefined
-  if (capabilities.serverTransfer && !process.machineChild) {
+  // THE MOVE'S JOURNAL AT A START, in the machine child too (POD-9201): the child runs the move,
+  // and a child that dies in the middle of one is started again alone, with no start of its
+  // parent to settle the journal for it. After its parent's start it finds nothing left to do.
+  if (capabilities.serverTransfer) {
     const activeServerMove = (await store.operations.active()).find(
       (row) => row.kind === 'server-move',
     )?.operation
