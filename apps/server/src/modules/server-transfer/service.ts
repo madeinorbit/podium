@@ -925,6 +925,7 @@ export class ServerTransferService {
       return (await this.abortMove(this.targetOf(record), record, moveEnded(how))).cleanup
     } finally {
       await this.lock.release()
+      this.releaseConnected()
     }
   }
 
@@ -982,11 +983,18 @@ export class ServerTransferService {
     }
   }
 
-  /** A machine that came back while its move was still aborting: nothing else asks it again. */
+  /**
+   * The machines that came back while their move was still aborting: `machineConnected` found the
+   * lock held and left them to its holder, and nothing else asks them again.
+   */
   private releaseConnected(): void {
     const entry = this.journal.read()
     if (entry?.state !== 'aborted') return
-    for (const machineId of entry.record.quiescedMachineIds ?? []) {
+    const { quiescedMachineIds = [], targetMachineId } = entry.record
+    for (const machineId of new Set([
+      ...quiescedMachineIds,
+      ...(targetMachineId ? [targetMachineId] : []),
+    ])) {
       if (this.deps.endpointHandoff?.linkedHere(machineId)) void this.machineConnected(machineId)
     }
   }

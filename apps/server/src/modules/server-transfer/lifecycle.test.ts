@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { retireSourceAfterTransfer } from './lifecycle'
+import { RequestsInFlight } from '../../shutdown'
+import { restartSourceAfterRecovery, retireSourceAfterTransfer } from './lifecycle'
 
 type Spawn = typeof import('node:child_process').spawn
 
@@ -11,6 +12,35 @@ function scheduleHarness() {
       work.push({ callback, delayMs }),
   }
 }
+
+describe('restartSourceAfterRecovery (POD-9201)', () => {
+  it('answers the request that recovered the move before it restarts', async () => {
+    const harness = scheduleHarness()
+    const exit = vi.fn()
+    const requests = new RequestsInFlight()
+    let answer!: () => void
+    const recovery = requests.track(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve
+        }),
+    )
+    restartSourceAfterRecovery({
+      schedule: harness.schedule,
+      exit,
+      answered: () => requests.finished(60_000),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(harness.work).toEqual([])
+    answer()
+    await recovery
+    await vi.waitFor(() => expect(harness.work).toHaveLength(1))
+    // The answer is made; it still has to leave the socket.
+    expect(harness.work[0]?.delayMs).toBe(250)
+    harness.work[0]?.callback()
+    expect(exit).toHaveBeenCalledWith(0)
+  })
+})
 
 describe('retireSourceAfterTransfer', () => {
   it('asks the live parent to retire the server and restart the daemon remotely', async () => {

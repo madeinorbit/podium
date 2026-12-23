@@ -1265,7 +1265,7 @@ describe('the endpoint switch of the other machines (POD-8122)', () => {
       endpointCommittedMachineIds: [M1, M2],
       endpointLeftMachineIds: [],
     })
-    expect(fleet.linked.size).toBe(0)
+    expect([...fleet.linked]).toEqual([asMachineId('source-1')])
   })
 
   it('a machine that committed and is still on the link answers its resume "already committed": it left', async () => {
@@ -1880,9 +1880,11 @@ describe('a machine move whose operation ends before the seal (POD-9201)', {
           cleanup: { result: 'pending' },
           record: { quiescedMachineIds: [M1, M2] },
         })
+        // At once, also while the move that ended still holds its lock: then its end lets go.
         away = false
         await service.machineConnected(M1)
-        expect([...fleet.held]).toEqual([])
+        await vi.waitFor(() => expect([...fleet.held]).toEqual([]))
+        await vi.waitFor(() => expect(journalOf()?.cleanup?.result).toBe('cleaned'))
         expect(journalOf()).toMatchObject({
           cleanup: { result: 'cleaned' },
           record: { quiescedMachineIds: [] },
