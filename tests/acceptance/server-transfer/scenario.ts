@@ -516,15 +516,18 @@ async function lostReplyCase(
     assert(await health(targetUrl), 'target did not remain healthy after promotion')
   assert(sourceEvidence.config?.mode !== 'daemon', 'uncertain source silently switched to daemon')
 
-  await eventually(
-    () => evidence('target'),
-    (value) => value.connectivity?.state === 'connected',
-    'target control channel reconnect for recovery',
+  // Asked before the target's daemon has dialed back, the recovery finds out nothing: it answers
+  // `still-uncertain` and the question stays. A person asks again, and so does this case (the
+  // machine's own status file shows another link, so it cannot tell when).
+  const recoveredOutcome = await eventually(
+    () =>
+      source.operations.settleAsk.mutate({
+        id: started.operationId,
+        actionId: 'server-move-recovery',
+      }),
+    (answer) => !answer.handled || answer.result.outcome !== 'still-uncertain',
+    'a recovery that decides the outcome',
   )
-  const recoveredOutcome = await source.operations.settleAsk.mutate({
-    id: started.operationId,
-    actionId: 'server-move-recovery',
-  })
   assert(
     recoveredOutcome.handled,
     `generic recovery was refused: ${JSON.stringify(recoveredOutcome)}`,
