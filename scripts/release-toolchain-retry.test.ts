@@ -37,8 +37,8 @@ function shouldRun(step: Step, outcomes: Record<string, string>) {
 }
 
 describe('release tool setup recovery', () => {
-  it('covers all eight installer calls', () => {
-    expect(groups).toHaveLength(8)
+  it('covers all nine installer calls', () => {
+    expect(groups).toHaveLength(9)
   })
 
   it.each(groups)('$name retries before compilation and preserves installation arguments', (g) => {

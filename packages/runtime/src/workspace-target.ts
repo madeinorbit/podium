@@ -61,7 +61,8 @@ export type LiveTarget = Pick<
  * - `unauthorized`: the directory refused the caller's own credential (401).
  * - `server-too-old`: the server has no live directory (a 404 that is not the directory's own
  *   JSON, or the web shell's HTML): it is older than this app. Retried every
- *   {@link LIVE_SERVER_TOO_OLD_RETRY_MS}, with no fallback to a bare dial.
+ *   {@link LIVE_SERVER_TOO_OLD_RETRY_MS}, with no plain dial, except by a self-hosted machine
+ *   ({@link dialsWithoutDirectory}).
  * - `update-required`: the caller's wire version is below the server's floor (426); a daemon's
  *   answer may carry the update grant the live link would have sent (design section 9).
  * - `unavailable`: the directory did not answer usefully (network, 5xx, a body it cannot read);
@@ -180,6 +181,31 @@ export async function resolveLive(
   if (response.status === 401) return { ok: false, refusal: 'unauthorized', ...refused }
   if (response.status === 426) return { ok: false, refusal: 'update-required', ...refused }
   return { ok: false, refusal: 'unavailable', ...refused }
+}
+
+// LEGACY(remove-after: 2027-06): a self-hosted server from before the live directory (POD-9187). A
+// fleet update moves the server last (POD-3170), so an updated machine's daemon and supervisor must
+// link to the previous release's server: they dial its plain address, as that release did. They
+// still ask the directory before every dial, so the first redial after the server's own update
+// uses it. The server's half is `legacyDaemonPath` (`live-directory/connect-token.ts`). Removing
+// this breaks a fleet update from a release without the directory.
+/**
+ * Whether a machine's link dials the plain address after this directory answer. Never for a link
+ * that names its workspace: that is a hosted one, and hosted requires the directory.
+ *
+ * Releases up to v0.4.0 ask whoever comes to an unknown `/live/` path to sign in, or to come back
+ * over HTTPS first. The directory asks neither of a machine: one that proves nothing gets its 404.
+ */
+export function dialsWithoutDirectory(
+  answer: Extract<LiveResolution, { ok: false }>,
+  workspaceId: string | undefined,
+): boolean {
+  if (workspaceId) return false
+  return (
+    answer.refusal === 'server-too-old' ||
+    (answer.status === 401 && answer.error === 'unauthorized') ||
+    (answer.status === 400 && answer.error === 'https_required')
+  )
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MIN_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION } from '../version'
+import { MIN_ADMITTED_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION } from '../version'
 import { createHandshakeDialer } from './dialer'
 import {
   isReservedCap,
@@ -14,12 +14,12 @@ describe('version negotiation (ADR 5 D3.1)', () => {
   })
 
   it('fails closed on a too-old peer and says what it supports', () => {
-    const outcome = negotiateVersion(MIN_DAEMON_WIRE_VERSION - 1)
+    const outcome = negotiateVersion(MIN_ADMITTED_DAEMON_WIRE_VERSION - 1)
     expect(outcome.ok).toBe(false)
     if (outcome.ok) return
     expect(outcome.rejection).toMatchObject({
       reason: 'unsupported-version',
-      support: { wire: DAEMON_WIRE_VERSION, min: MIN_DAEMON_WIRE_VERSION },
+      support: { wire: DAEMON_WIRE_VERSION, min: MIN_ADMITTED_DAEMON_WIRE_VERSION },
     })
   })
 

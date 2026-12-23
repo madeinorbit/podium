@@ -68,6 +68,13 @@ export class NewerDaemonDatabaseError extends Error {
   }
 }
 
+/** Whether a failed start means this: only a newer daemon can open the database (POD-9188). */
+export function isNewerDaemonDatabase(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause)
+    if (cause instanceof NewerDaemonDatabaseError) return true
+  return false
+}
+
 /**
  * Decide what to apply. Throws {@link NewerDaemonDatabaseError} when the ledger holds a
  * migration `migrations` does not define; touches nothing either way.

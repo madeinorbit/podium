@@ -34,6 +34,25 @@ describe('standbyCopy', () => {
   })
 })
 
+describe('missing messages (POD-9195)', () => {
+  afterEach(cleanup)
+  const note = 'The messages of this chat are on studio, which is offline.'
+
+  it('stand in place of "wrote nothing" for a stopped session', () => {
+    render(
+      <TranscriptStandby session={session({ status: 'exited' })} cwd="/w" olderMessages={note} />,
+    )
+    expect(document.body.textContent).toContain(note)
+    expect(document.body.textContent).not.toContain('wrote nothing')
+  })
+
+  it('stand under the question of a session that waits for its person', () => {
+    render(<TranscriptStandby session={session({})} cwd="/w" olderMessages={note} />)
+    expect(document.body.textContent).toContain('What do you want to work on?')
+    expect(document.body.textContent).toContain(note)
+  })
+})
+
 describe('the ghost harness mark', () => {
   afterEach(() => {
     cleanup()

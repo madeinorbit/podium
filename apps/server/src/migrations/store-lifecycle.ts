@@ -23,7 +23,7 @@ import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
 import type { InstallSecretCodec } from '@podium/runtime/install-vault'
-import { MACHINE_UPDATE_GRANT_ENV, readMachineUpdateJournal } from '@podium/runtime/machine-update'
+import { migratingUpdate } from '@podium/runtime/machine-update'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { releaseCarriesNewMigrations } from '@podium/runtime/update-schema'
 import {
@@ -641,18 +641,9 @@ export function configureStoreConnection(db: SqlDatabase): void {
 
 export function migrateStoreConnection(db: SqlDatabase, path: string): string[] {
   configureStoreConnection(db)
-  const runtimeDir = join(stateDir(), 'runtime')
   // Pin the current grant before running SQL; a later executor transition must
   // not attribute this batch to another update. In-memory test stores are not updates.
-  const inheritedGrantId = process.env[MACHINE_UPDATE_GRANT_ENV]
-  const journal =
-    path === ':memory:' || inheritedGrantId ? undefined : readMachineUpdateJournal(runtimeDir)
-  const grantId =
-    inheritedGrantId ??
-    (journal && ['activating', 'restarting'].includes(journal.phase)
-      ? journal.grant.grantId
-      : undefined)
-  const update = path !== ':memory:' && grantId ? { runtimeDir, grantId } : undefined
+  const update = path === ':memory:' ? undefined : migratingUpdate(join(stateDir(), 'runtime'))
   // This bracket belongs to this connection, OUTSIDE drizzle's transaction.
   // Inside BEGIN, foreign_keys is a no-op and a rebuild can delete child rows.
   return withMigrationForeignKeysDisabled(db, () =>

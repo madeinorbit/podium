@@ -44,6 +44,7 @@ async function loadHost(): Promise<HostModules> {
     startServer: async (opts) =>
       await serverProcess.startServerProcess({ ...opts, machineChild: 'child' }),
     isAddressInUseError: serverProcess.isAddressInUseError,
+    isNewerDaemonDatabase: daemon.isNewerDaemonDatabase,
     startDaemon: async (opts) => {
       const { importServerMove } = await import(
         '../apps/server/src/modules/server-transfer/target-import'

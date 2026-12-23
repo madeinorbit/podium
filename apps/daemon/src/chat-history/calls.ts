@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import type { SessionId } from '@podium/model'
 import type {
   ChatHistoryListMessage,
+  ChatHistoryProblem,
   ChatHistoryResultSavedMessage,
   ChatHistoryState,
   DaemonMessage,
@@ -18,7 +19,8 @@ import type {
 type Answer = MachineUploadTokenMessage | ChatHistoryListMessage | ChatHistoryResultSavedMessage
 
 interface Pending {
-  readonly request: DaemonMessage
+  readonly request: DaemonMessage & { requestId: string }
+  readonly about: 'problem' | undefined
   readonly expects: Answer['type']
   readonly resolve: (answer: Answer) => void
   readonly reject: (error: Error) => void
@@ -38,6 +40,8 @@ export class ChatHistoryCalls {
     private readonly deps: {
       /** Send a frame to the server; one the link cannot take is asked again at `linkUp`. */
       send(message: DaemonMessage): void
+      /** The live link's server reads a problem (POD-9195); false while there is no link. */
+      problemsAccepted(): boolean
       newId?: () => string
     },
   ) {}
@@ -70,6 +74,25 @@ export class ChatHistoryCalls {
     ) as Promise<ChatHistoryResultSavedMessage>
   }
 
+  /**
+   * Why a session's history keeps failing (POD-9195). Answers whether the server saved it: an
+   * older server, which cannot read the frame and would never answer, is not sent one.
+   */
+  async problem(
+    sessionId: SessionId,
+    problem: ChatHistoryProblem,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (!this.deps.problemsAccepted()) return false
+    const saved = (await this.ask(
+      { type: 'chatHistoryResult', requestId: this.id(), sessionId, state: problem },
+      'chatHistoryResultSaved',
+      signal,
+      'problem',
+    )) as ChatHistoryResultSavedMessage
+    return saved.ok
+  }
+
   /** The server's answer. One for no open question, or of another type, is dropped. */
   answer(message: Answer): void {
     const waiting = this.pending.get(message.requestId)
@@ -78,9 +101,18 @@ export class ChatHistoryCalls {
     waiting.resolve(message)
   }
 
-  /** A new link: ask every open question again. */
+  /** A new link: ask every open question again. A problem its server cannot read is given up. */
   linkUp(): void {
-    for (const { request } of this.pending.values()) this.deps.send(request)
+    for (const { request, about } of [...this.pending.values()]) {
+      if (about === 'problem' && !this.deps.problemsAccepted())
+        this.answer({
+          type: 'chatHistoryResultSaved',
+          requestId: request.requestId,
+          ok: false,
+          reason: 'this server does not read history problems',
+        })
+      else this.deps.send(request)
+    }
   }
 
   private id(): string {
@@ -91,6 +123,7 @@ export class ChatHistoryCalls {
     request: DaemonMessage & { requestId: string },
     expects: Answer['type'],
     signal: AbortSignal | undefined,
+    about?: 'problem',
   ): Promise<Answer> {
     return new Promise<Answer>((resolve, reject) => {
       if (signal?.aborted) {
@@ -104,6 +137,7 @@ export class ChatHistoryCalls {
       signal?.addEventListener('abort', onAbort, { once: true })
       this.pending.set(request.requestId, {
         request,
+        about,
         expects,
         resolve: (answer) => {
           signal?.removeEventListener('abort', onAbort)

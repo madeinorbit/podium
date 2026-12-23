@@ -5,12 +5,11 @@ import type { SessionStore } from '../../store'
 import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
-import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobNow, testRunner } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
 import { ATTENTION_PUSH, scheduleAttentionPush } from './attention-push'
 import { defineAttentionPushJob } from './attention-push-job'
 
@@ -75,8 +74,8 @@ describe('attention push jobs', () => {
     await change(state('errored'))
     const row = await store.database.jobs.get(store.workspaceId, ATTENTION_PUSH.kind, id)
     expect(row?.revision).toBe(2)
-    const a = new JobRunner({ database: store.database, kinds, lane: 'worker', holder: 'a' })
-    const b = new JobRunner({ database: store.database, kinds, lane: 'worker', holder: 'b' })
+    const a = testRunner({ database: store.database, kinds, lane: 'worker', holder: 'a' })
+    const b = testRunner({ database: store.database, kinds, lane: 'worker', holder: 'b' })
     try {
       await Promise.all([
         a.runNow(ATTENTION_PUSH.kind, store.workspaceId, id),
@@ -184,7 +183,7 @@ describe('attention push jobs', () => {
     await change(state('needs_user'))
     await crashBetweenEffectAndFinish(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(2)
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: store.database,
       kinds,
       lane: 'worker',
@@ -199,7 +198,7 @@ describe('attention push jobs', () => {
   })
 
   it('a workspace with no waiting push causes no workspace statement', async () => {
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: store.database,
       kinds,
       lane: 'worker',

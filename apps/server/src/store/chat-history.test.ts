@@ -188,6 +188,34 @@ describe('chat history', () => {
     ])
   })
 
+  it('takes the newest file first: the join stays, a resumed upload goes on below (POD-9195)', async () => {
+    const store = await open()
+    const s = await session(store, 's', at(0))
+    await append(store, s, ['a'])
+    const join = async () =>
+      (await store.chatHistory.candidates(MACHINE, undefined, 50))[0]?.lowestRow
+    expect(await insert(store, s, 1, pack(-9, 0))).toEqual({ kind: 'free' })
+    expect(await insert(store, s, 1, pack(-19, -10))).toEqual({ kind: 'free' })
+    // Stopped here. The next pass is told the same join, and sends the same files again.
+    expect(await join()).toMatchObject({ seq: 1, key: 'a' })
+    expect(await insert(store, s, 1, pack(-9, 0))).toEqual({ kind: 'done' })
+    expect(await insert(store, s, 1, pack(-19, -10))).toEqual({ kind: 'done' })
+    // A file cut otherwise would double items: refused on either side of what is there.
+    expect(await insert(store, s, 1, pack(-25, -15))).toEqual({
+      kind: 'refused',
+      reason: 'overlap',
+    })
+    expect(await insert(store, s, 1, pack(-29, -20))).toEqual({ kind: 'free' })
+    // An older daemon's oldest file is there already: the files between it and the join fit.
+    expect(await insert(store, s, 1, pack(-59, -50))).toEqual({ kind: 'free' })
+    expect(await insert(store, s, 1, pack(-39, -30))).toEqual({ kind: 'free' })
+    expect(await insert(store, s, 1, pack(-55, -40))).toEqual({
+      kind: 'refused',
+      reason: 'overlap',
+    })
+    expect(await insert(store, s, 1, pack(-49, -40))).toEqual({ kind: 'free' })
+  })
+
   it('a done range stays done after the history is handled (a restarted daemon)', async () => {
     const store = await open()
     const s = await session(store, 's', at(0))
@@ -257,5 +285,41 @@ describe('chat history', () => {
     expect(await set(MACHINE, 'done')).toBe(false)
     expect((await store.sessions.getSession(s))?.historyState).toBe('none')
     expect(await store.chatHistory.candidates(MACHINE, undefined, 50)).toEqual([])
+  })
+
+  it('opens a "none" again only while nothing is stored and the conversation may be older', async () => {
+    const store = await open()
+    const cases = {
+      switched: { opened: true, by: { nativeId: 'unknown', replaced: true } },
+      older: { opened: true, by: { nativeId: 'n-old', replaced: false } },
+      // The conversation this session started, whether a scan has found it yet or not.
+      own: { opened: false, by: { nativeId: 'n-new', replaced: false } },
+      unscanned: { opened: false, by: { nativeId: 'unknown', replaced: false } },
+      stored: { opened: false, by: { nativeId: 'n-old', replaced: true } },
+      handled: { opened: false, by: { nativeId: 'n-old', replaced: true } },
+      elsewhere: { opened: false, by: { nativeId: 'n-old', replaced: true } },
+    }
+    for (const [id, createdAt] of [
+      ['n-old', at(1)],
+      ['n-new', at(9)],
+    ])
+      await storeSql(store).run(
+        sql`INSERT INTO conversations (workspace_id, id, agent_kind, provider_id, created_at, machine_id)
+            VALUES (${store.workspaceId}, ${id}, 'claude-code', 'claude-code-jsonl', ${createdAt}, ${MACHINE})`,
+      )
+    for (const [name, { opened, by }] of Object.entries(cases)) {
+      const s = await session(store, name, at(5), name === 'elsewhere' ? OTHER : MACHINE)
+      await store.transact(async () => {
+        const state = name === 'handled' ? 'cannot-join' : 'none'
+        const home = name === 'elsewhere' ? OTHER : MACHINE
+        await store.chatHistory.setState(fixtureWriteScope(), s, home, state)
+        if (name === 'stored') await store.chatItems.append(s, [item('x')])
+      })
+      const reopened = await store.transact(
+        async () => await store.chatHistory.reopen(fixtureWriteScope(), s, MACHINE, by),
+      )
+      expect([name, reopened]).toEqual([name, opened])
+      expect((await store.sessions.getSession(s))?.historyState === undefined).toBe(opened)
+    }
   })
 })

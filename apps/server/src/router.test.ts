@@ -302,7 +302,8 @@ describe('appRouter', () => {
       tail: 's:1',
       hasMore: false,
       rev: 1,
-      historyState: null,
+      // Started fresh: it has no older history anywhere (POD-9195).
+      historyState: 'none',
     })
     expect(read).toHaveBeenCalledWith(
       { sessionId, direction: 'before', limit: 100 },

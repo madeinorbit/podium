@@ -14,11 +14,28 @@
  *
  * `sessions.history_state` records what became of a session's history: null while not handled,
  * then `done`, `none` or `cannot-join`, written by the machine role from the daemon's report.
+ * A session started fresh is born `none`: the daemon sends everything in the source it starts
+ * (POD-9195). `reopen` takes that back when the session turns to a conversation that may be older.
  */
 
 import type { MachineId, SessionId } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
-import { and, asc, desc, eq, gt, isNull, lte, or, type SQL, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  isNull,
+  lt,
+  lte,
+  ne,
+  notExists,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { dialectOf } from './executor/dialect-prepared'
 import {
@@ -31,6 +48,7 @@ import {
 } from './executor/sync-drizzle'
 
 export type ChatHistoryState = 'done' | 'none' | 'cannot-join'
+export type ChatHistoryProblem = 'unreadable' | 'not-sent'
 
 /** A session whose history is not handled, with its lowest stored item's place. */
 export interface ChatHistoryCandidate {
@@ -46,7 +64,9 @@ export interface ChatHistoryCandidate {
     | { readonly seq: number; readonly key: string; readonly body: string | undefined }
     | undefined
   /** The lowest pack of rows (`max_rev > 0`), when the session has one. */
-  readonly lowestPack: { readonly firstSeq: number; readonly fileKey: string } | undefined
+  readonly lowestPack:
+    | { readonly firstSeq: number; readonly fileKey: string; readonly sha256: string }
+    | undefined
 }
 
 /** Where the list continues: the last session of the page before. */
@@ -73,7 +93,7 @@ const candidatesPage = prepared((db, t) => {
     db.select({ v: column }).from(c).where(ofSession(c)).orderBy(asc(c.seq)).limit(1)
   // The body is `json` on Postgres: read as text on both engines.
   const body = dialectOf(db) === 'pg' ? sql`CAST(${c.body} AS text)` : sql`${c.body}`
-  const lowestPack = (column: typeof p.firstSeq | typeof p.fileKey) =>
+  const lowestPack = (column: typeof p.firstSeq | typeof p.fileKey | typeof p.sha256) =>
     db
       .select({ v: column })
       .from(p)
@@ -98,6 +118,7 @@ const candidatesPage = prepared((db, t) => {
       rowBody: sql<string | null>`(${lowestRow(body)})`.as('row_body'),
       packSeq: sql<number | string | null>`(${lowestPack(p.firstSeq)})`.as('pack_seq'),
       packFile: sql<string | null>`(${lowestPack(p.fileKey)})`.as('pack_file'),
+      packSha: sql<string | null>`(${lowestPack(p.sha256)})`.as('pack_sha'),
     })
     .from(s)
     .where(
@@ -122,7 +143,7 @@ const setState = prepared((db, t) =>
   captureWrite(
     db
       .update(t.sessions)
-      .set({ historyState: sql.placeholder('state') as never })
+      .set({ historyState: sql.placeholder('state') as never, historyProblem: null })
       .where(
         inWorkspace(
           t.sessions,
@@ -230,6 +251,70 @@ export type ChatHistoryRangeCheck =
         | 'other-file'
     }
 
+/** Why the history keeps failing, on a session `setState` would still take; not the same again. */
+const setProblem = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({ historyProblem: sql.placeholder('problem') as never })
+      .where(
+        inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'sessionId')),
+          eq(t.sessions.machineId, param(t.sessions.machineId, 'machineId')),
+          isNull(t.sessions.deletedAt),
+          isNull(t.sessions.historyState),
+          or(
+            isNull(t.sessions.historyProblem),
+            ne(t.sessions.historyProblem, param(t.sessions.historyProblem, 'problem')),
+          ),
+        ),
+      )
+      .returning({ id: t.sessions.id }),
+  ).prepare(),
+)
+
+/**
+ * `none` back to not handled, while the session has no stored item: for a conversation the session
+ * did not start, `replaced` when it left another one for it, else only one older than the session.
+ */
+const reopen = prepared((db, t) => {
+  const s = t.sessions
+  const ofSession = (table: typeof t.chatItems | typeof t.chatPacks) =>
+    db
+      .select({ one: sql`1` })
+      .from(table)
+      .where(and(eq(table.workspaceId, s.workspaceId), eq(table.sessionId, s.id)))
+  const older = db
+    .select({ one: sql`1` })
+    .from(t.conversations)
+    .where(
+      and(
+        eq(t.conversations.workspaceId, s.workspaceId),
+        eq(t.conversations.id, param(t.conversations.id, 'nativeId')),
+        lt(t.conversations.createdAt, s.createdAt),
+      ),
+    )
+  return captureWrite(
+    db
+      .update(s)
+      .set({ historyState: null })
+      .where(
+        inWorkspace(
+          s,
+          eq(s.id, param(s.id, 'sessionId')),
+          eq(s.machineId, param(s.machineId, 'machineId')),
+          isNull(s.deletedAt),
+          eq(s.historyState, 'none'),
+          notExists(ofSession(t.chatItems)),
+          notExists(ofSession(t.chatPacks)),
+          or(sql`${sql.placeholder('replaced')} = 1`, exists(older)),
+        ),
+      )
+      .returning({ id: s.id }),
+  ).prepare()
+})
+
 interface RangeStateRow {
   machineId: MachineId
   historyState: ChatHistoryState | null
@@ -285,6 +370,7 @@ export class ChatHistoryRepository {
       rowBody: string | null
       packSeq: number | string | null
       packFile: string | null
+      packSha: string | null
     }[]
     return rows.map((row) => {
       const rowSeq = num(row.rowSeq)
@@ -302,8 +388,8 @@ export class ChatHistoryRepository {
             ? { seq: rowSeq, key: row.rowKey, body: row.rowBody ?? undefined }
             : undefined,
         lowestPack:
-          packSeq !== undefined && row.packFile !== null
-            ? { firstSeq: packSeq, fileKey: row.packFile }
+          packSeq !== undefined && row.packFile !== null && row.packSha !== null
+            ? { firstSeq: packSeq, fileKey: row.packFile, sha256: row.packSha }
             : undefined,
       }
     })
@@ -321,6 +407,40 @@ export class ChatHistoryRepository {
     state: ChatHistoryState,
   ): Promise<boolean> {
     const rows = (await setState(this.db).all({ sessionId, machineId, state })) as unknown[]
+    return rows.length > 0
+  }
+
+  /**
+   * Record why a session's history keeps failing to come up (POD-9195), as `setState` records its
+   * end. The session stays not handled, so its machine is asked for it again.
+   */
+  async setProblem(
+    _scope: WriteScope,
+    sessionId: SessionId,
+    machineId: MachineId,
+    problem: ChatHistoryProblem,
+  ): Promise<boolean> {
+    const rows = (await setProblem(this.db).all({ sessionId, machineId, problem })) as unknown[]
+    return rows.length > 0
+  }
+
+  /**
+   * A session that has stored nothing yet turned to the conversation `nativeId` (an older one
+   * opened in its terminal, a fork): its history is asked for again when it was born `none`
+   * (POD-9195). `replaced`: it left another conversation for it. Answers whether the row changed.
+   */
+  async reopen(
+    _scope: WriteScope,
+    sessionId: SessionId,
+    machineId: MachineId,
+    by: { nativeId: string; replaced: boolean },
+  ): Promise<boolean> {
+    const rows = (await reopen(this.db).all({
+      sessionId,
+      machineId,
+      nativeId: by.nativeId,
+      replaced: by.replaced ? 1 : 0,
+    })) as unknown[]
     return rows.length > 0
   }
 

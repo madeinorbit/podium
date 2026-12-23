@@ -6,7 +6,8 @@
  *
  * Query: rows (default 5000), seed (default 9015), pageDelay ms (default 300),
  * trace=0 to leave the controller's trace level alone, selfcheck=1 for the plain
- * scroller that proves the metric.
+ * scroller that proves the metric. late=N (POD-9195): the server holds only the newest
+ * items, about N of them from the start of a turn, until `arriveHistory()`.
  */
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider } from '@podium/client-core/react'
@@ -33,6 +34,7 @@ const rows = Number(params.get('rows') ?? 5000)
 const seed = Number(params.get('seed') ?? 9015)
 let pageDelay = Number(params.get('pageDelay') ?? 300)
 const trace = params.get('trace') !== '0'
+const late = Number(params.get('late') ?? 0)
 const selfCheck = params.get('selfcheck') === '1'
 // POD-9198: the chat pane's width at open (0: the whole page), as a split
 // layout gives it in the app.
@@ -509,6 +511,9 @@ function installChat() {
   })
   let items: TranscriptItem[] = generated.items
   const turnStarts = new Set(generated.turnStarts)
+  // POD-9195: the index below which the machine has not sent its items yet.
+  let missingBelow =
+    late > 0 ? (generated.turnStarts.findLast((start) => start <= items.length - late) ?? 0) : 0
   const fixture = createHeaderFixture(20)
   const id = asSessionId('synthetic-session-0')
   const listeners = new Set<(event: TranscriptFollowEvent) => void>()
@@ -537,7 +542,7 @@ function installChat() {
           }
           if (request.anchor !== undefined && pageDelay > 0) await sleep(pageDelay)
           const end = request.anchor ? indexOf(request.anchor) : items.length
-          const start = Math.max(0, end - request.limit)
+          const start = Math.max(missingBelow, end - request.limit)
           const page = items.slice(start, end)
           if (request.limit > 1) {
             minServed = Math.min(minServed, start)
@@ -552,7 +557,8 @@ function installChat() {
           }
           return {
             items: page,
-            hasMore: start > 0,
+            hasMore: start > missingBelow,
+            ...(late > 0 ? { historyState: missingBelow > 0 ? null : 'done' } : {}),
             head: page[0]?.cursor,
             tail: items.at(-1)?.cursor,
           }
@@ -948,6 +954,11 @@ function installChat() {
       },
       setPageDelay(ms: number) {
         pageDelay = ms
+      },
+      /** POD-9195: the machine has sent the older items; the session's record says so. */
+      arriveHistory() {
+        missingBelow = 0
+        fixture.patch('session', id, { historyState: 'done' })
       },
       preloadOlder,
       /** Enter reading mode and put the reader at a fraction of the range. */

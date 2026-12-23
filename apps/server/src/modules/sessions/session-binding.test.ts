@@ -51,6 +51,7 @@ if (!heuristic || !exact) throw new Error('fixture must build both sessions')
     session: (id) => sessions.find((session) => session.sessionId === id),
     sessionOwner: vi.fn(async () => undefined),
     write,
+    chatHistory: { reopen: async () => false },
     broadcastSessions: vi.fn(),
     toMachine: vi.fn(),
   })
@@ -132,6 +133,7 @@ it('acknowledges a fenced native receipt only after persistence, and retries a f
       linkConversationSegment: async () => 'conversation' as ConversationId,
     }, now: () => 0, sessions: () => [session], session: () => session,
     sessionOwner: async () => ({ owner, grants: [] }), write, toMachine, broadcastSessions: vi.fn(),
+    chatHistory: { reopen: async () => false },
   })
   const receipt = { id: 'native-receipt', ownerId: owner, attemptId: 'attempt', observerGeneration: 1 }
   const message = { type: 'sessionResumeRef' as const, sessionId: session.sessionId,

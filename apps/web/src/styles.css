@@ -5269,6 +5269,14 @@ button.pane-branch:hover {
   color: var(--quiet-mark);
   text-align: center;
 }
+/* Why older messages are missing (POD-9195): the same line, read rather than glanced at, so it
+   shows its whole sentence and takes the dim ink. */
+.thinking-note.is-wrapping {
+  height: auto;
+  white-space: normal;
+  text-wrap: balance;
+  color: var(--text-dim, var(--muted-foreground));
+}
 .thought-line {
   user-select: none;
   -webkit-user-select: none;

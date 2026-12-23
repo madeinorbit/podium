@@ -26,6 +26,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
+import type { PackedKeys } from '../../store/chat-items'
 import { decodeChatPack, readAll } from '../../store/chat-pack-file'
 import { CHAT_PACK_AFTER_MS, CHAT_PACK_JOB_KIND } from '../../store/chat-packs'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
@@ -498,9 +499,12 @@ describe.each(['local-folder', 's3-fake'] as const)('the pack job on %s', (backe
     const f = await fixture(backend)
     const older = Array.from({ length: 20 }, (_, n) => ({ item: item(n), seq: n - 19 }))
     const copy = async (batch: typeof older) =>
+      await copyOlderNow(batch, await f.store.chatItems.packedKeys(f.sessionId))
+    const copyOlderNow = async (batch: typeof older, packed: PackedKeys) =>
       await storeSql(f.store).transaction(
-        async () => await f.store.chatItems.copyOlder(f.sessionId, batch, f.clock.now),
+        async () => await f.store.chatItems.copyOlder(f.sessionId, batch, packed, f.clock.now),
       )
+    const nothingPacked = await f.store.chatItems.packedKeys(f.sessionId)
     expect(await copy(older)).toBe(20)
     // The session's first rows came from the copy: its job is there.
     expect((await jobRow(f))?.dueAt).toBe(T0 + CHAT_PACK_AFTER_MS)
@@ -514,6 +518,10 @@ describe.each(['local-folder', 's3-fake'] as const)('the pack job on %s', (backe
     expect(await copy([...older, { item: item(99), seq: -40 }])).toBe(1)
     const all = await everything(f)
     expect(all).toHaveLength(21)
+    // A packed key is stored, whatever seq the copy would give it now (POD-9189).
+    expect(await copy(older.map((entry) => ({ ...entry, seq: entry.seq - 100 })))).toBe(0)
+    // What was read before the session was packed is refused, not copied a second time.
+    await expect(copyOlderNow(older, nothingPacked)).rejects.toThrow(/was packed while/)
     // Its rev is above every packed one.
     expect(all[0]).toMatchObject({ seq: -40, key: 'key-99', rev: 21 })
     expect(await f.store.chatItems.head(f.sessionId)).toBe(21)

@@ -141,6 +141,8 @@ export interface TranscriptState {
   hasMoreOlder: boolean
   loadingOlder: boolean
   initialLoaded: boolean
+  /** The server's newest page was read (POD-9195). */
+  pageRead: boolean
   /** A non-empty authority read established the current stream, and no reset has broken it. */
   subscriptionHealthy: boolean
   freshness: TranscriptFreshness

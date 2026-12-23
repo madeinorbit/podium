@@ -18,7 +18,8 @@
  *   newest first, each with where its source is and the key and seq of its lowest stored item.
  *   `next` asks for the following page.
  * - `chatHistoryResult` → `chatHistoryResultSaved`: what the daemon found, which the machine
- *   role writes to the session row (`sessions.history_state`).
+ *   role writes to the session row (`sessions.history_state`), or why it keeps failing
+ *   (`sessions.history_problem`; only on a link with {@link CAP_CHAT_HISTORY_PROBLEM_V1}).
  *
  * THE UPLOAD is `PUT /machine-upload/history/<session>/<firstSeq>/<lastSeq>` on the api role,
  * the pack file as the body, the token as the bearer, the file's SHA-256 and the seq it was
@@ -31,6 +32,19 @@ import { z } from 'zod'
 export const CHAT_HISTORY_STATES = ['done', 'none', 'cannot-join'] as const
 export const ChatHistoryState = z.enum(CHAT_HISTORY_STATES)
 export type ChatHistoryState = z.infer<typeof ChatHistoryState>
+
+/**
+ * Why a session's history keeps failing to come up (POD-9195): its machine cannot read it, or
+ * cannot upload it. The session stays not handled (`sessions.history_problem`): the machine goes
+ * on trying, and a later state takes the problem away.
+ */
+export const CHAT_HISTORY_PROBLEMS = ['unreadable', 'not-sent'] as const
+export const ChatHistoryProblem = z.enum(CHAT_HISTORY_PROBLEMS)
+export type ChatHistoryProblem = z.infer<typeof ChatHistoryProblem>
+/** Link capability (POD-9195): this server reads a {@link ChatHistoryProblem} in
+ *  `chatHistoryResult`. An older one cannot parse that frame and would never answer it, and a
+ *  fleet update moves the server last: the daemon keeps a problem to itself until accepted. */
+export const CAP_CHAT_HISTORY_PROBLEM_V1 = 'chat-history.problem.v1' as const
 
 /** Sessions one list page names. */
 export const CHAT_HISTORY_LIST_PAGE = 50
@@ -140,7 +154,8 @@ export const ChatHistoryResultMessage = z.object({
   type: z.literal('chatHistoryResult'),
   requestId: RequestId,
   sessionId: SessionIdField,
-  state: ChatHistoryState,
+  /** A problem leaves the session not handled: the machine tries again later. */
+  state: z.union([ChatHistoryState, ChatHistoryProblem]),
 })
 export type ChatHistoryResultMessage = z.infer<typeof ChatHistoryResultMessage>
 

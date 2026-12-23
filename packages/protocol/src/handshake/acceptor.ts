@@ -26,8 +26,8 @@ import { describeParseFailure, PRE_AUTH_VALUE_BUDGET, withinValueBudget } from '
 import type { Principal } from '../planes/principal'
 import {
   type AuthRole,
+  admittedVersionSupport,
   type HandshakeRejectReason,
-  localVersionSupport,
   PeerHello,
   type PeerHelloOk,
   type PeerHelloRejected,
@@ -142,7 +142,7 @@ const reject = (
 export const createHandshakeAcceptor = (deps: AcceptorDeps): HandshakeAcceptor => {
   let state: HandshakeState = 'awaiting-hello'
   let peer: EstablishedPeer | null = null
-  const support = deps.support ?? localVersionSupport()
+  const support = deps.support ?? admittedVersionSupport()
 
   const acceptor: HandshakeAcceptor = {
     get state() {

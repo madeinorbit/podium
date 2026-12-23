@@ -162,6 +162,7 @@ it.each([
         target.installDurableState(draft)
       },
       broadcastSessions: vi.fn(),
+      chatHistory: { reopen: async () => false },
       toMachine: (_machine, msg) => toMachine.push(msg),
     })
 

@@ -22,7 +22,7 @@ import { randomBytes } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { MIN_DAEMON_WIRE_VERSION, type TranscriptProof, UpdateKeyRotation } from '@podium/protocol'
+import { MIN_ADMITTED_DAEMON_WIRE_VERSION, type TranscriptProof, UpdateKeyRotation } from '@podium/protocol'
 import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
 import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
@@ -265,7 +265,7 @@ async function send(source: Source, hosted: Hosted, options: { parts?: number } 
     state: 'waiting',
     schemaLevel: buildSchemaLevel(),
     maxPackageBytes: expect.any(Number),
-    minDaemonWireVersion: MIN_DAEMON_WIRE_VERSION,
+    minDaemonWireVersion: MIN_ADMITTED_DAEMON_WIRE_VERSION,
   })
   const begun = await hosted.call('POST', 'begin', { manifest: source.manifestText, figures })
   expect(begun.status).toBe(200)

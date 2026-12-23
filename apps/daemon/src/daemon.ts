@@ -229,6 +229,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
       host.linkLost()
     },
     onRuntimeEventsReplayed: () => host.resendInProgress(),
+    onItemsHeld: (holding) => host.itemsHeld(holding),
     bindingSessionIds: host.bindingSessionIds,
     onTerminal: async () => {
       try {

@@ -5,6 +5,7 @@ import {
   issuePendingDecision,
   type MissionTaskBucket,
   missionTaskBucket,
+  type SessionOlderMessages,
 } from '@podium/client-core/values'
 import { canonicalDriverIdOf } from '@podium/harness/browser'
 import type {
@@ -43,6 +44,7 @@ import {
   contextUsagePercentOf,
   type DriverContextWire,
   driverContextFor,
+  isMachineOfflineForLiveTerminal,
   retentionAt,
 } from '@podium/model/browser'
 import {
@@ -61,11 +63,11 @@ import {
 } from '@podium/protocol/command-status'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import { featureEnabled } from './instance-preferences'
-import { sessionActivityAtOf, sessionActivityTimeMs } from './shared/session-activity'
 import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
 import type { CredentialModel, DeviceModel, MemberModel, RepositoryModel } from './requested-models'
+import { sessionActivityAtOf, sessionActivityTimeMs } from './shared/session-activity'
 import type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
 
 export type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
@@ -1493,6 +1495,28 @@ export class SessionModel extends EntityModel {
   }
 
   // Chat facts: each reader observes only the field it shows.
+  /** What the machine this session runs on is called; undefined for a session without one. */
+  @lazy get homeMachineName(): string | undefined {
+    const machine = this.machineId ? here(this.host.model('machine', this.machineId)) : undefined
+    return machine?.name || this.machineName || undefined
+  }
+  /**
+   * Why the messages from before this session's stored ones are missing (POD-9195); undefined
+   * when none are, and while it is not known whether its machine is online. The chat adds what it
+   * has loaded (`ConversationService.olderMessages`).
+   */
+  @lazy get olderMessages(): SessionOlderMessages | undefined {
+    if (this.agentKind === 'shell' || !this.machineId) return undefined
+    const state = this.historyState
+    if (state === 'cannot-join') return 'lost'
+    if (state) return undefined
+    const machine = this.host.model('machine', this.machineId)
+    if (machine === LOADING) return undefined
+    if (isGone(machine) || machine.revokedAt) return 'machine-gone'
+    if (this.historyProblem) return this.historyProblem as SessionOlderMessages
+    if (!machine.onlineKnown) return undefined
+    return isMachineOfflineForLiveTerminal(machine) ? 'machine-offline' : 'loading'
+  }
   @lazy get agentPhase() {
     return this.agentState?.phase
   }

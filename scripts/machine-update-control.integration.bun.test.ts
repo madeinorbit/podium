@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -105,6 +106,51 @@ describe.skipIf(process.platform === 'win32')('persistent supervisor update cont
       expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
     } finally {
       await first.close()
+    }
+  })
+
+  it.each([
+    1, 3,
+  ])('listens although a leaving parent removes the directory %i times', async (times) => {
+    const { runtimeDir, executor } = setup()
+    const directory = join(runtimeDir, 'updates')
+    // The parent this one takes over from closes its own control at the same moment, and removes
+    // the directory when it finds it empty (POD-9194).
+    let left: number = times
+    const leave = () => {
+      if (left === 0 || !existsSync(directory)) return
+      try {
+        rmdirSync(directory)
+        left -= 1
+      } catch {}
+    }
+    const starting = startMachineUpdateControl(runtimeDir, executor)
+    leave()
+    const leaving = setInterval(leave, 0)
+    try {
+      const control = await starting
+      try {
+        expect(left).toBeLessThan(times)
+        expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
+      } finally {
+        await control.close()
+      }
+    } finally {
+      clearInterval(leaving)
+    }
+  })
+
+  it('gives up its socket when it cannot publish it, so the next try can listen', async () => {
+    const { runtimeDir, executor } = setup()
+    const descriptor = join(runtimeDir, 'machine-update-control.json')
+    mkdirSync(descriptor, { recursive: true })
+    await expect(startMachineUpdateControl(runtimeDir, executor)).rejects.toThrow()
+    rmdirSync(descriptor)
+    const control = await startMachineUpdateControl(runtimeDir, executor)
+    try {
+      expect(await requestMachineUpdate(runtimeDir, '/status')).toBeNull()
+    } finally {
+      await control.close()
     }
   })
 

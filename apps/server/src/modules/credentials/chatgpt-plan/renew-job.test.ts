@@ -11,11 +11,10 @@ import {
   chatgptRenewalFixture,
   RENEWAL_OWNER,
 } from '../../../test-support/chatgpt-renewal'
-import { runJobNow } from '../../../test-support/jobs'
+import { runJobNow, testRunner } from '../../../test-support/jobs'
 import { openWorkspaceStores } from '../../../test-support/workspace-stores'
 import type { JobOutcome, JobRunContext } from '../../jobs/kinds'
 import { createJobKinds } from '../../jobs/kinds'
-import { JobRunner } from '../../jobs/runner'
 import { sealCredentialSecret } from '../vault'
 import { CHATGPT_PLAN_TYPE } from './authorize'
 import { FAKE_CLIENT_ID, fakeOpenAi } from './fake-openai'
@@ -299,7 +298,7 @@ describe('the ChatGPT renewal job', () => {
     }
     const kinds = createJobKinds()
     defineChatgptRenewJob(kinds, { fetch: fetchImpl })
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: a.database,
       kinds,
       lane: 'worker',

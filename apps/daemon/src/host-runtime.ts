@@ -349,6 +349,8 @@ export interface DaemonHostRuntime {
   /** The text still being written, sent again once a new link replayed the outbox
    *  (`onRuntimeEventsReplayed`, POD-9051). */
   resendInProgress(): void
+  /** Finished chat items wait for a newer server (`onItemsHeld`): the machine's state says so. */
+  itemsHeld(holding: boolean): void
   /**
    * Pick every held session up again (POD-7684): once, at daemon start, with or without a link.
    * Resolves when every recovery has settled.
@@ -482,6 +484,8 @@ export async function createDaemonHostRuntime(args: {
    * as `topicPublish`. Absent or false keeps the pre-topics always-on sample.
    */
   topicsAccepted?: () => boolean
+  /** The live link accepted chat-history.problem.v1 (POD-9195). */
+  historyProblemsAccepted?: () => boolean
   retryHandshake?: () => void
   /** Settings held by the daemon (POD-7689), when the daemon database is open. Features
    *  register their handlers on it through the context; the caller starts it. */
@@ -2392,7 +2396,10 @@ export async function createDaemonHostRuntime(args: {
   context = ctx
   // The history backfill (POD-9060): after every connect, the sessions whose history from
   // before the item store is not on the server yet, uploaded in the background.
-  const chatHistoryCalls = new ChatHistoryCalls({ send })
+  const chatHistoryCalls = new ChatHistoryCalls({
+    send,
+    problemsAccepted: () => args.historyProblemsAccepted?.() === true,
+  })
   ctx.chatHistoryCalls = chatHistoryCalls
   const chatHistory =
     args.runtimeEventsPending && args.machineUploadUrl
@@ -2985,6 +2992,7 @@ export async function createDaemonHostRuntime(args: {
     agentRelayPort: agentRelay.port,
     portableState: portableStateFence,
     connected,
+    itemsHeld: readiness.itemsHeld,
     linkLost,
     resendInProgress: () => ctx.agentRuntime?.resendInProgress?.(),
     recoverHeldSessions: async () => {

@@ -4,6 +4,7 @@ import {
   type ConversationDiscoveryWireInput,
   type ConversationSummaryWire,
   firstAdminMemberId,
+  type SessionId,
 } from '@podium/model'
 import type { ServerMessage } from '@podium/protocol'
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
@@ -184,5 +185,79 @@ describe('SessionRegistry conversation registry', () => {
     )
     expect(meta2?.conversationPodiumId).toBe(podiumId)
     expect(meta2?.resume?.value).toBe('native-rolled')
+  })
+
+  // POD-9195: a chat whose session has no older history anywhere never says that some is missing;
+  // one that may have some must keep asking its machine, or that history is lost for good.
+  describe('the history state a session is born with', () => {
+    async function world() {
+      const registry = await makeRegistry()
+      await attachHostDaemon(registry, () => {})
+      const machineId = registry.sessionStore.hostMachine!.id
+      const state = async (id: SessionId) =>
+        (await registry.sessionStore.sessions.getSession(id))?.historyState
+      const listed = async (id: SessionId) =>
+        (await registry.live.sessions.listSessions(undefined, 'rpc')).find(
+          (s) => s.sessionId === id,
+        )?.historyState
+      const start = async () => {
+        const { sessionId } = await registry.live.sessions.createSession({
+          agentKind: 'claude-code',
+          cwd: '/w',
+        })
+        await runStarted(registry, sessionId)
+        return sessionId
+      }
+      const bind = async (sessionId: SessionId, value: string) =>
+        await registry.gateway.routeDaemonFrame(machineId, {
+          type: 'sessionResumeRef',
+          sessionId,
+          resume: { kind: 'claude-session', value },
+        })
+      const found = async (id: string, createdAt: string) =>
+        await reportFoundConversations(registry, machineId, {
+          conversations: [conv(id, { createdAt } as never)],
+          diagnostics: [],
+        })
+      return { registry, state, listed, start, bind, found }
+    }
+
+    it('fresh: none, and still none once it knows its own conversation', async () => {
+      const w = await world()
+      const id = await w.start()
+      expect(await w.state(id)).toBe('none')
+      await w.bind(id, 'native-own')
+      expect(await w.state(id)).toBe('none')
+      expect(await w.listed(id)).toBe('none')
+    })
+
+    it('resumed or imported (a conversation Podium did not start): open', async () => {
+      const w = await world()
+      const { sessionId } = await w.registry.live.issueSessionLifecycle.resumeSession({
+        agentKind: 'claude-code',
+        cwd: '/w',
+        resume: { kind: 'claude-session', value: 'native-imported' },
+        conversationId: 'native-imported',
+      })
+      expect(await w.state(sessionId)).toBeUndefined()
+    })
+
+    it('started fresh, then an older conversation opened in its terminal: open again', async () => {
+      const w = await world()
+      await w.found('native-older', '2020-01-01T00:00:00.000Z')
+      const id = await w.start()
+      await w.bind(id, 'native-older')
+      expect(await w.state(id)).toBeUndefined()
+      expect(await w.listed(id)).toBeUndefined()
+    })
+
+    it('forked into another conversation before its first message: open again', async () => {
+      const w = await world()
+      const id = await w.start()
+      await w.bind(id, 'native-own')
+      await w.bind(id, 'native-fork')
+      expect(await w.state(id)).toBeUndefined()
+      expect(await w.listed(id)).toBeUndefined()
+    })
   })
 })

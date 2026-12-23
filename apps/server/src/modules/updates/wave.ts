@@ -2,10 +2,10 @@ import type { MachinePresenceSource, UpdateChannel } from '@podium/model'
 import {
   type ConvergenceState,
   DAEMON_WIRE_VERSION,
+  daemonRolloutRefusal,
   isProvablyNewer,
-  MIN_DAEMON_WIRE_VERSION,
+  MIN_ADMITTED_DAEMON_WIRE_VERSION,
   type UpdateTrustRoot,
-  versionSupport,
   type WireVersionRange,
 } from '@podium/protocol'
 
@@ -495,7 +495,8 @@ export function targetDaemonWireRefusal(target: {
   daemonWire?: WireVersionRange
 }): string | undefined {
   if (!target.daemonWire) return undefined // Legacy manifests predate range declarations.
-  if (versionSupport(target.daemonWire, DAEMON_WIRE_VERSION, MIN_DAEMON_WIRE_VERSION) === 'ok')
-    return undefined
-  return `Target daemon wire range ${target.daemonWire.min}–${target.daemonWire.max} does not overlap running server range ${MIN_DAEMON_WIRE_VERSION}–${DAEMON_WIRE_VERSION}.`
+  return daemonRolloutRefusal(target.daemonWire, {
+    wire: DAEMON_WIRE_VERSION,
+    min: MIN_ADMITTED_DAEMON_WIRE_VERSION,
+  })
 }

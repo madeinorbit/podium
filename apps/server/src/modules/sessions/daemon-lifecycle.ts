@@ -19,6 +19,7 @@ import type { MemoryService } from '../memory/service'
 import type { SessionDaemonProjection } from './daemon-projection'
 import type { SessionInbox } from './inbox'
 import type { SessionRecordReads } from './records'
+import type { SessionAdditionalWrite } from './repository'
 import type { Session, SessionDurableState } from './session'
 import { activityAfter, activityMs, later, personInputMs } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
@@ -82,7 +83,7 @@ export interface SessionDaemonLifecyclePorts {
   persistDraft(
     session: Session,
     draft: SessionDurableState,
-    additionalWrite?: () => Promise<void>,
+    additionalWrite?: SessionAdditionalWrite,
   ): Promise<void>
   broadcastSessions(): void
   /** The volatile Session-view seam: mutate live, capture once in the
@@ -236,7 +237,7 @@ export class SessionDaemonLifecycle {
   private readonly persistDraft = async (
     session: Session,
     draft: SessionDurableState,
-    additionalWrite?: () => Promise<void>,
+    additionalWrite?: SessionAdditionalWrite,
   ): Promise<void> => await this.ports.persistDraft(session, draft, additionalWrite)
   private readonly broadcastSessions = (): void => this.ports.broadcastSessions()
   private readonly emitSessionExited = (
@@ -1075,7 +1076,7 @@ export class SessionDaemonLifecycle {
       // write assigns is decided BY the transaction: the store's rebind either advances the
       // lease copy or rejects it, and only the advanced case owns a new conversation identity.
       const draft = this.draft(session)
-      await this.persistDraft(session, draft, async () => {
+      await this.persistDraft(session, draft, async (scope) => {
         // The rebound states the identity it leaves (POD-7757). The identity report that named
         // that provider session is a value, so a newer one may have replaced it while it waited
         // on the machine; a lease that never learned its provider session id learns it here.
@@ -1101,6 +1102,11 @@ export class SessionDaemonLifecycle {
         }
         session.setResume({ kind: msg.resumeKind, value: msg.nextProviderSessionId }, draft)
         if (outcome.disposition !== 'advanced') return
+        const reopened = await this.store.chatHistory.reopen(scope, session.sessionId, machineId, {
+          nativeId: msg.nextProviderSessionId,
+          replaced: true,
+        })
+        if (reopened) draft.historyState = undefined
         draft.conversationPodiumId = msg.priorProviderSessionId
           ? await this.ports.memory.linkConversationSegment({
               machineId: session.machineId,

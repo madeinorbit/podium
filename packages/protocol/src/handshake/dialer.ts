@@ -20,15 +20,15 @@ import { versionSupport } from '../version'
 
 import {
   type BindingConfirmations,
+  offeredVersionSupport,
   type PeerBuild,
   type PeerCredential,
   type PeerHello,
-  PeerHelloReply,
   type PeerHelloRejected,
+  PeerHelloReply,
   type PeerIdentityClaims,
   type PeerRole,
   type UpdateKeyRotation,
-  localVersionSupport,
 } from './envelope'
 import { type CapabilityNegotiation, negotiateCapabilities } from './negotiation'
 
@@ -89,7 +89,7 @@ export interface HandshakeDialer {
 
 export const createHandshakeDialer = (deps: DialerDeps): HandshakeDialer => {
   let state: DialerState = 'unsent'
-  const support = deps.support ?? localVersionSupport()
+  const support = deps.support ?? offeredVersionSupport()
   const offered = deps.caps ?? []
 
   return {
@@ -151,8 +151,15 @@ export const createHandshakeDialer = (deps: DialerDeps): HandshakeDialer => {
       }
       if (versionSupport(reply.v, support.wire, support.min) !== 'ok') {
         state = 'failed'
-        return { action: 'rejected', reply: { type: 'peerHelloRejected',
-          reason: 'unsupported-version', message: 'acceptor selected a version outside the offered range', support } }
+        return {
+          action: 'rejected',
+          reply: {
+            type: 'peerHelloRejected',
+            reason: 'unsupported-version',
+            message: 'acceptor selected a version outside the offered range',
+            support,
+          },
+        }
       }
       state = 'established'
       return {
@@ -169,7 +176,9 @@ export const createHandshakeDialer = (deps: DialerDeps): HandshakeDialer => {
           : { legacyBindingOwners: reply.legacyBindingOwners }),
         ...(reply.name === undefined ? {} : { name: reply.name }),
         ...(reply.issuedToken === undefined ? {} : { issuedToken: reply.issuedToken }),
-          ...(reply.enrolledPublicKey === undefined ? {} : { enrolledPublicKey: reply.enrolledPublicKey }),
+        ...(reply.enrolledPublicKey === undefined
+          ? {}
+          : { enrolledPublicKey: reply.enrolledPublicKey }),
         ...(reply.updatePubkey === undefined ? {} : { updatePubkey: reply.updatePubkey }),
         ...(reply.updateKeyRotations === undefined
           ? {}

@@ -772,7 +772,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7757: the rebind no longer cancels a terminal candidate: 32 -> 31.
       // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 31 -> 29.
       // The integration branch's row/query merges: 29 -> 28.
-      28,
+      // POD-9195: a changed conversation asks for the session's older history again, one
+      // conditioned UPDATE in the same commit: 28 -> 29.
+      29,
     )
     expectGrantReads(counts, 0)
   })
@@ -1032,7 +1034,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
       // POD-7678: a runtime event writes no session row (the daemon reports the last-active time):
       // 30 -> 29.
       // The integration branch's row/query merges: 29 -> 28.
-      28,
+      // POD-9195: a changed conversation asks for the session's older history again, one
+      // conditioned UPDATE in the same commit: 28 -> 29.
+      29,
     )
     expectGrantReads(counts, 0)
   })

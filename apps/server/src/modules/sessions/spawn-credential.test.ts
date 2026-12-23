@@ -48,6 +48,7 @@ import {
   attachHostDaemon,
   grantMachineUse,
 } from '../../test-support/host-daemon'
+import { testRunner } from '../../test-support/jobs'
 import { seedLegacyKeyCredential } from '../../test-support/legacy-key-credential'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -73,7 +74,6 @@ import { recordCredentialEvent } from '../credentials/events'
 import { CREDENTIAL_RESOURCE_KIND, mayUse } from '../credentials/may-use'
 import { sealCredentialSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
 import { getMachineCommand } from '../machine-commands'
 import { memberAccessFollowUp } from '../members/access-follow-up-job'
 import { CredentialRefusal } from './launch-config'
@@ -86,7 +86,7 @@ async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
   const store = reg.sessionStore
   const kinds = createJobKinds()
   kinds.define(memberAccessFollowUp)
-  const runner = new JobRunner({
+  const runner = testRunner({
     database: store.database,
     kinds,
     // A background worker's lane: no modules, no machine link (POD-7880).

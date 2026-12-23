@@ -3,11 +3,12 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, test } from 'vitest'
 import { ChatHistoryCallAborted, ChatHistoryCalls } from './calls'
 
-function calls() {
+function calls(problems = { accepted: true }) {
   const sent: DaemonMessage[] = []
   let n = 0
   const client = new ChatHistoryCalls({
     send: (message) => sent.push(message),
+    problemsAccepted: () => problems.accepted,
     newId: () => `q${++n}`,
   })
   return { sent, client }
@@ -47,6 +48,38 @@ describe('history backfill calls', () => {
       expiresAt: 1,
     })
     await expect(token).resolves.toMatchObject({ token: 't' })
+  })
+
+  test('a problem goes only to a server that reads it; an older one gets no frame (POD-9195)', async () => {
+    const server = { accepted: false }
+    const { sent, client } = calls(server)
+    await expect(client.problem('s' as SessionId, 'unreadable')).resolves.toBe(false)
+    expect(sent).toEqual([])
+    server.accepted = true
+    const told = client.problem('s' as SessionId, 'unreadable')
+    expect(sent).toEqual([
+      { type: 'chatHistoryResult', requestId: 'q1', sessionId: 's', state: 'unreadable' },
+    ])
+    client.answer({ type: 'chatHistoryResultSaved', requestId: 'q1', ok: true })
+    await expect(told).resolves.toBe(true)
+    const refused = client.problem('s' as SessionId, 'not-sent')
+    client.answer({ type: 'chatHistoryResultSaved', requestId: 'q2', ok: false, reason: 'x' })
+    await expect(refused).resolves.toBe(false)
+  })
+
+  test('a problem still open when the link comes back to an older server is given up, not sent (POD-9195)', async () => {
+    const server = { accepted: true }
+    const { sent, client } = calls(server)
+    const told = client.problem('s' as SessionId, 'unreadable')
+    const list = client.list(undefined)
+    sent.length = 0
+    server.accepted = false
+    client.linkUp()
+    await expect(told).resolves.toBe(false)
+    // The other open question goes on.
+    expect(sent).toEqual([{ type: 'chatHistoryListRequest', requestId: 'q2' }])
+    client.answer({ type: 'chatHistoryList', requestId: 'q2', ok: true, sessions: [] })
+    await expect(list).resolves.toMatchObject({ ok: true })
   })
 
   test('an aborted call is given up and not asked again', async () => {

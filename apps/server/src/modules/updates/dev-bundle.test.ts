@@ -2537,7 +2537,7 @@ describe('the dev feed manifest the publisher writes', () => {
     expect((await publisher.feedManifest())?.daemonWire).toEqual({ min: 99, max: 100 })
     expect(await publisher.publishFeed()).toBe(false)
     expect(store.text.has(publisher.feedManifestPath())).toBe(false)
-    expect(publisher.unavailable()).toContain('does not overlap running server')
+    expect(publisher.unavailable()).toContain('its daemon links only to servers with wire 99 or newer')
   })
 
   it('writes nothing until a release for this commit has actually been built', async () => {

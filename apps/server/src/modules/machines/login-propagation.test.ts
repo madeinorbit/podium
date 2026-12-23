@@ -5,14 +5,15 @@
  * machine query service as seen from the background worker: every refusal of the closed list can
  * be the answer. Every token is obviously fake.
  */
+
 import { asMachineId, asUserId, type MachineId, type UserId } from '@podium/model'
 import type { AnyMachineQueryKind, PortableCredentialBundle } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { captureLogs } from '../../test-support/capture-logs'
+import { testRunner } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { createJobKinds } from '../jobs/kinds'
-import { JobRunner } from '../jobs/runner'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import type { MachineQueryService } from '../machine-queries/service'
 import {
@@ -139,7 +140,7 @@ async function copyOnce(
 ) {
   const kinds = createJobKinds()
   defineLoginCopyJob(kinds, opts.now ? { now: opts.now } : {})
-  const runner = new JobRunner({
+  const runner = testRunner({
     database: s.database,
     kinds,
     lane: 'worker',

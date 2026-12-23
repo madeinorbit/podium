@@ -1,0 +1,1 @@
+ALTER TABLE `sessions` ADD `history_problem` text;

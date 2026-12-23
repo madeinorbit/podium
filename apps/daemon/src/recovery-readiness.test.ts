@@ -86,4 +86,23 @@ describe('daemon recovery readiness', () => {
     readiness.recovered(second, 0)
     expect(readiness.snapshot().state).toBe('ready')
   })
+
+  it('says that new chat messages wait for the server, once recovery has nothing to say', () => {
+    const readiness = createRecoveryReadiness(() => {})
+    const first = readiness.begin(0)
+    readiness.inventoryValuesSet()
+    readiness.itemsHeld(true)
+    expect(readiness.snapshot().reason).toBe('recovering bindings')
+    readiness.recovered(first, 0)
+    expect(readiness.snapshot()).toEqual({
+      state: 'recovering',
+      reason: 'new chat messages appear once the server is updated',
+      quarantinedBindings: 0,
+    })
+    // A new link to the same old server keeps saying it.
+    readiness.recovered(readiness.begin(0), 0)
+    expect(readiness.snapshot().reason).toBe('new chat messages appear once the server is updated')
+    readiness.itemsHeld(false)
+    expect(readiness.snapshot()).toEqual({ state: 'ready', reason: '', quarantinedBindings: 0 })
+  })
 })

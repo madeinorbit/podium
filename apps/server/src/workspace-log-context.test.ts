@@ -11,6 +11,7 @@
  * - acceptance 3: the job runner every lane and the background worker use: its runs of A name A,
  *   its scan nobody.
  */
+
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,13 +21,13 @@ import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CLIENT_PLANE_LIVENESS } from './gateway/plane-liveness'
 import { createJobKinds, NO_PAYLOAD } from './modules/jobs/kinds'
-import { JobRunner } from './modules/jobs/runner'
 import { scheduleJob } from './modules/jobs/schedule'
 import { QueuedRecordWriter } from './modules/logs/queued-writer'
 import type { SessionStore } from './store'
 import { currentQueryRoute, type QueryRoute, runWithQueryRoute } from './store/executor/query-tags'
 import { inProcessWakeUpTransport, WakeUpHub } from './store/workspace-wake-up'
 import { type CapturedLogs, captureLogs } from './test-support/capture-logs'
+import { testRunner } from './test-support/jobs'
 import { memberResolution, stubMemberOfRequest } from './test-support/test-identity'
 import { openWorkspaceStores } from './test-support/workspace-stores'
 import type { Context } from './trpc'
@@ -151,7 +152,7 @@ describe('the job runner (every lane, the background worker too)', () => {
       delayMs: 0,
       payloadJson: null,
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 20 })
+    const runner = testRunner({ database, kinds, lane: 'worker', pollMs: 20 })
     // A's work starts the runner: its scan loop must still name nobody.
     runInWorkspaceLog(A, () => runner.start())
     try {

@@ -27,10 +27,14 @@ import {
 import { bindFileJobStorage } from '../modules/files/job-storage'
 import { pendingUploadKey } from '../modules/issues/pending-uploads'
 import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
-import { JobRunner } from '../modules/jobs/runner'
 import { PortableStateFence } from '../modules/server-transfer/portable-fence'
 import type { SessionStore } from '../store'
-import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
+import {
+  crashBetweenEffectAndFinish,
+  runJobNow,
+  runJobTwice,
+  testRunner,
+} from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { testRecordWritingStores } from '../test-support/record-writing-stores'
@@ -637,7 +641,7 @@ for (const ref of refs)
       })
       check = async () => (await codeById(f.identity.runtime.db()).run({ id })).length === 0
     }
-    const runner = new JobRunner({
+    const runner = testRunner({
       database: s.database,
       kinds: f.kinds,
       lane: 'worker',
@@ -739,7 +743,7 @@ for (const phase of ['count', 'delete'] as const)
         dueAt: 0,
         payloadJson: current?.payloadJson ?? null,
       })
-      const runner = new JobRunner({ database: store.database, kinds: f.kinds, lane: 'worker' })
+      const runner = testRunner({ database: store.database, kinds: f.kinds, lane: 'worker' })
       const sample = await countStatements(store, () =>
         runner.runNow(target.kind, store.workspaceId),
       )

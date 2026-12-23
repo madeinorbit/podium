@@ -11,11 +11,10 @@ import { setFakeStore } from './test-support/fake-store-handle'
 // ---------------------------------------------------------------------------
 // POD-4808, POD-9056: a chat whose machine is offline.
 // The conversation is read from Podium's own store (POD-9056), the same with the
-// machine off, so the page carries no offline flag. An empty conversation whose
-// older history its machine has not copied up yet (the session row has no
-// `historyState`, POD-9060) says "Older history is still being copied from the
-// machine"; once the history is handled, or when the machine is revoked and never
-// will send it, nothing is said.
+// machine off, so the page carries no offline flag. A conversation whose older
+// messages its machine has not sent yet (the session row has no `historyState`,
+// POD-9060) says so, why, and what comes next (POD-9195); once they are here, or
+// when there never were any, nothing is said.
 // The 'machine is offline' banner comes from the client's LIVE machine presence
 // (session.machineId -> store machines' online), so it appears when the machine
 // drops and clears when it returns without any re-read.
@@ -164,11 +163,21 @@ async function flush(): Promise<void> {
 }
 
 describe('ChatView machine-offline history (POD-4808)', () => {
-  it.each([
-    ['not handled yet', undefined, null, true],
-    ['handled', 'done', null, false],
-    ['on a revoked machine', undefined, '2026-12-01T00:00:00.000Z', false],
-  ] as const)('an empty conversation whose older history is %s', async (_, historyState, revokedAt, shown) => {
+  const note = () => container.querySelector('[data-testid="older-messages-note"]')?.textContent
+  const kept = {
+    id: 'a',
+    cursor: 'c1',
+    role: 'assistant',
+    text: 'kept',
+    ts: '2026-12-03T12:00:00.000Z',
+    seq: 1,
+    rev: 1,
+  } as TranscriptItem
+  async function open(
+    historyState: 'done' | 'none' | 'cannot-join' | undefined,
+    machine: { online: boolean; revokedAt?: string | null },
+    items: TranscriptItem[],
+  ) {
     storeSessions = [
       meta({
         status: 'hibernated',
@@ -177,21 +186,91 @@ describe('ChatView machine-offline history (POD-4808)', () => {
         ...(historyState ? { historyState } : {}),
       } as Partial<SessionViewInput>),
     ]
-    storeMachines = [{ id: 'm1', name: 'desk', online: false, revokedAt }]
+    storeMachines = [{ id: 'm1', name: 'desk', ...machine }]
     act(() => {
       setFakeStore({})
       root.render(<ChatView sessionId={asSessionId('s1')} />)
     })
     expect(reads).toHaveLength(1)
     await act(async () => {
-      reads[0]?.resolve({ items: [], hasMore: false })
+      reads[0]?.resolve({
+        items,
+        ...(items.length ? { head: 's:1', tail: 'c1' } : {}),
+        hasMore: false,
+        rev: items.length,
+        historyState: historyState ?? null,
+      } as never)
     })
     await flush()
-    await waitFor(() => expect(container.textContent).not.toBe(''))
-    const marker = container.querySelector('[data-testid="transcript-history-copying"]')
-    if (shown)
-      expect(marker?.textContent).toBe('Older history is still being copied from the machine')
-    else expect(marker).toBeNull()
+    await waitFor(() => expect(container.textContent).toContain(items.length ? 'kept' : 'Claude'))
+  }
+
+  it.each([
+    [
+      'still loading',
+      undefined,
+      { online: true },
+      'The messages of this chat are still loading from desk. They will appear here on their own.',
+    ],
+    [
+      'on an offline machine',
+      undefined,
+      { online: false },
+      'The messages of this chat are on desk, which is offline. They will appear here once it is back online.',
+    ],
+    [
+      'on a removed machine',
+      undefined,
+      { online: false, revokedAt: '2026-12-01T00:00:00.000Z' },
+      'The messages of this chat can’t be shown. They were on desk, which is no longer connected to Podium.',
+    ],
+  ] as const)('an empty chat whose messages are %s says so, never "wrote nothing"', async (_, state, machine, text) => {
+    await open(state, machine, [])
+    expect(container.textContent).toContain(text)
+    expect(container.textContent).not.toContain('This session wrote nothing')
+  })
+
+  it.each([
+    'done',
+    'none',
+  ] as const)('an empty chat with its history %s wrote nothing', async (state) => {
+    await open(state, { online: false }, [])
+    expect(container.textContent).toContain('This session wrote nothing')
+    expect(container.textContent).not.toContain('The messages of this chat')
+  })
+
+  it('above the oldest message, an offline machine is named once', async () => {
+    await open(undefined, { online: false }, [kept])
+    await waitFor(() =>
+      expect(note()).toBe(
+        'Older messages are on desk, which is offline. They will appear here once it is back online.',
+      ),
+    )
+    expect(container.querySelector('[data-testid="transcript-machine-offline"]')).toBeNull()
+  })
+
+  it('older messages appear in the open chat when the machine has sent them, and the note goes', async () => {
+    await open(undefined, { online: true }, [kept])
+    await waitFor(() => expect(note()).toContain('still loading from desk'))
+    storeSessions = [{ ...storeSessions[0]!, historyState: 'done' } as SessionView]
+    act(() => {
+      setFakeStore({})
+      root.render(<ChatView sessionId={asSessionId('s1')} />)
+    })
+    await waitFor(() => expect(reads).toHaveLength(2))
+    expect(reads[1]?.input).toMatchObject({ anchor: 's:1', direction: 'before' })
+    await act(async () => {
+      reads[1]?.resolve({
+        items: [{ ...kept, id: 'z', cursor: 'c0', text: 'from before', seq: 0, rev: 0 }],
+        head: 's:0',
+        hasMore: false,
+        rev: 1,
+        historyState: 'done',
+      } as never)
+    })
+    await flush()
+    await waitFor(() => expect(container.textContent).toContain('from before'))
+    expect(note()).toBeUndefined()
   })
 
   it('half 2: live banner comes from live machine presence, not the frozen transcript flag', async () => {
@@ -200,6 +279,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
         status: 'live',
         machineId: asMachineId('m1'),
         machineName: 'desk',
+        historyState: 'done',
         agentState: {
           phase: 'working',
           since: new Date(Date.now() - 149_380).toISOString(),
@@ -259,6 +339,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
         status: 'live',
         machineId: asMachineId('m1'),
         machineName: 'desk',
+        historyState: 'done',
         agentState: {
           phase: 'working',
           since: new Date(Date.now() - 149_380).toISOString(),
@@ -326,9 +407,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     await waitFor(() => expect(fakeHub.subscribes).toHaveLength(1))
     // After a hosted move chat packs are already present. The history still owed by
     // this machine is signalled until its next delivery fills the open chat.
-    expect(
-      container.querySelector('[data-testid="transcript-history-copying"]')?.textContent,
-    ).toContain('Older history is still being copied')
+    expect(container.textContent).toContain('The messages of this chat are on desk')
     // The machine reconnects: no read, no reload; the conversation follows on from rev 0.
     storeMachines = [{ id: 'm1', name: 'desk', online: true }]
     act(() => {
@@ -345,7 +424,6 @@ describe('ChatView machine-offline history (POD-4808)', () => {
     })
     await flush()
     await waitFor(() => expect(container.textContent).toContain('reconnected history'))
-    expect(container.querySelector('[data-testid="transcript-history-copying"]')).toBeNull()
     expect(reads).toHaveLength(1)
   })
 })
@@ -355,6 +433,7 @@ it('the live offline banner reads the machine record name beside its live condit
     status: 'live',
     machineId: asMachineId('m1'),
     machineName: 'Old session name',
+    historyState: 'done',
     agentState: {
       phase: 'working',
       since: new Date(Date.now() - 149_380).toISOString(),

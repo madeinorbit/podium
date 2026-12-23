@@ -73,6 +73,10 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261222132316_session-history-problem':
+    'adds nullable sessions.history_problem with no backfill (POD-9195): every existing session ' +
+    'has no history problem before and after, and the records that carry it omit it while unset, ' +
+    'so no existing record value changes',
   '20261218084957_chat-history-state':
     'adds nullable sessions.history_state with no backfill (POD-9060): every existing session ' +
     'has no history state before and after, and the session, message and sessionUserState ' +

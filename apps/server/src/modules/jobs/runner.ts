@@ -141,13 +141,17 @@ export interface JobRunnerOptions {
   readonly kinds?: JobKinds
   /** This runner's name in the `holder` column. Default: lane, pid and a random suffix. */
   readonly holder?: string
+  readonly mail?: (workspaceId: WorkspaceId) => WorkerMail
   /**
    * A hold on a workspace's store, as a request builds it: taken when a run of the workspace
    * starts, released when it ends (POD-8296), so the process keeps no store for a workspace
-   * whose jobs are done. Default: `database.workspace(id)`, kept, with nothing to release.
+   * whose jobs are done. The store WRITES RECORDS: its change log is attached and its ledger
+   * composed (`recordWritingStores`, a data host). Required, with no default (POD-9189): a
+   * runner given none used a bare store, on which a test of a job that writes a synced row
+   * outside a commit passed and the same job was refused in production. A test takes
+   * `testRunner` (`test-support/jobs.ts`).
    */
-  readonly mail?: (workspaceId: WorkspaceId) => WorkerMail
-  readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<JobStoreHold>
+  readonly workspaceStore: (workspaceId: WorkspaceId) => Promise<JobStoreHold>
   /**
    * A workspace's machine queries, handed to a run as `ctx.machineQueries` (POD-8030). Absent:
    * a run gets none.
@@ -764,9 +768,7 @@ export class JobRunner {
       storeHold =
         workspaceId === undefined || (kind.runsWhileSuspended && !kind.needsIdentity)
           ? undefined
-          : this.options.workspaceStore
-            ? await this.options.workspaceStore(workspaceId)
-            : { store: await this.database.workspace(workspaceId), release: () => undefined }
+          : await this.options.workspaceStore(workspaceId)
       if (storeHold) this.storeHolds.set(hold, storeHold)
       const store = storeHold?.store
       if (this.lane === 'identity' && workspaceId !== undefined && store !== undefined) {

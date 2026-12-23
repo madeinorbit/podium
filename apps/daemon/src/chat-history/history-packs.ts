@@ -32,7 +32,7 @@
  * ranges again and the server answers the finished ones as done.
  *
  * THE FILES go to a spool folder on disk as they are made, never all in memory; the caller
- * uploads them oldest first and removes the folder.
+ * uploads them newest first and removes the folder.
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -236,7 +236,7 @@ async function cut(
     await rm(input.spoolDir, { recursive: true, force: true })
     return plan({ kind: 'none' })
   }
-  // Made newest first: the upload goes oldest first.
+  // Made newest first; a plan names them oldest first.
   return plan({ kind: 'packs', packs: packs.reverse(), skipped })
 }
 

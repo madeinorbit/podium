@@ -15,8 +15,8 @@
 import { CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_TERMINAL_PICTURE_V1 } from '../messages/terminal'
 import { versionSupport, type WireVersionOffer } from '../version'
 import {
+  admittedVersionSupport,
   type HandshakeRejectReason,
-  localVersionSupport,
   type PeerHelloRejected,
 } from './envelope'
 
@@ -31,10 +31,14 @@ export type VersionOutcome =
  */
 export const negotiateVersion = (
   offered: WireVersionOffer,
-  support: { wire: number; min: number } = localVersionSupport(),
+  support: { wire: number; min: number } = admittedVersionSupport(),
 ): VersionOutcome => {
   const verdict = versionSupport(offered, support.wire, support.min)
-  if (verdict === 'ok') return { ok: true, agreed: Math.min(typeof offered === 'number' ? offered : offered.max, support.wire) }
+  if (verdict === 'ok')
+    return {
+      ok: true,
+      agreed: Math.min(typeof offered === 'number' ? offered : offered.max, support.wire),
+    }
   return {
     ok: false,
     rejection: {

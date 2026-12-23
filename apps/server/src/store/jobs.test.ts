@@ -10,11 +10,16 @@ import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
-import { JobRunner, type JobRunResult } from '../modules/jobs/runner'
+import type { JobRunner, JobRunResult } from '../modules/jobs/runner'
 import { scheduleJob, wakeJobKind } from '../modules/jobs/schedule'
 import { currentReaction, type ReactionScope, runInsideReaction } from '../modules/reactions/depth'
 import type { SessionStore, StoreDatabase } from '../store'
-import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
+import {
+  crashBetweenEffectAndFinish,
+  runJobNow,
+  runJobTwice,
+  testRunner,
+} from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import {
@@ -90,7 +95,7 @@ describe('scheduling', () => {
         },
       })
       await scheduleJob(database, kind, { workspaceId: store.workspaceId, payload: undefined })
-      const runner = new JobRunner({ database, kinds, lane: 'worker' })
+      const runner = testRunner({ database, kinds, lane: 'worker' })
       try {
         expect(await runner.runNow(kind.kind, store.workspaceId, '')).toMatchObject({
           outcome: 'parked',
@@ -566,7 +571,7 @@ describe('a run', () => {
       holder: null,
       lastError: 'failure 3',
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     expect(await runner.parked()).toEqual([
       { kind: 'test.failing', parked: 1, lastError: 'failure 3' },
     ])
@@ -710,7 +715,7 @@ describe('a held kind', () => {
       await sleep(holdMs)
       return claimed
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     expect((await runner.runNow(kind.kind))?.outcome).toBe('released')
     expect(run).not.toHaveBeenCalled()
     await runner.close()
@@ -747,7 +752,7 @@ describe('a held kind', () => {
       if (failure === 'fails') throw new Error('connection unavailable')
       return await new Promise<Set<string>>(() => {})
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     const at = performance.now()
     const result = await runner.runNow(kind.kind)
     expect(renew).toHaveBeenCalled()
@@ -770,7 +775,7 @@ describe('a held kind', () => {
       },
     })
     await scheduleJob(database, kind, { payload: undefined })
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     expect((await runner.runNow(kind.kind))?.outcome).toBe('lost')
     expect(await markerOf('stale-checkpoint')).toBeUndefined()
     await runner.close()
@@ -806,8 +811,8 @@ describe('a held kind', () => {
       delayMs: 0,
       payloadJson: null,
     })
-    const a = new JobRunner({ database, kinds, lane: 'worker', holder: 'a' })
-    const b = new JobRunner({ database, kinds, lane: 'worker', holder: 'b' })
+    const a = testRunner({ database, kinds, lane: 'worker', holder: 'a' })
+    const b = testRunner({ database, kinds, lane: 'worker', holder: 'b' })
     const running = a.runNow('test.held')
     await sleep(50)
     // Renewed: three hold lengths later nobody has taken it.
@@ -891,7 +896,7 @@ describe('two consecutive builds on one jobs table (POD-8484)', () => {
       row('test.retired', 'r0', 1_000),
       row('test.both', 'b0', 2_000),
     ])
-    const old = new JobRunner({
+    const old = testRunner({
       database,
       kinds: oldKinds,
       lane: 'worker',
@@ -899,7 +904,7 @@ describe('two consecutive builds on one jobs table (POD-8484)', () => {
       pollMs: 60_000,
       scanLimit: 2,
     })
-    const next = new JobRunner({
+    const next = testRunner({
       database,
       kinds: newKinds,
       lane: 'worker',
@@ -980,7 +985,7 @@ describe('held runs have their own pool (POD-7905)', () => {
       },
     })
     await scheduleHeld('test.poll', keys('bot-', 10))
-    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+    const runner = testRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
     await fillHeld(runner, 10)
     expect(runner.diagnostics().running).toBe(10)
     await scheduleJob(database, ordinary, { payload: undefined })
@@ -1014,7 +1019,7 @@ describe('held runs have their own pool (POD-7905)', () => {
       dueAt: 1_000,
       payloadJson: null,
     })
-    const runner = new JobRunner({
+    const runner = testRunner({
       database,
       kinds,
       lane: 'worker',
@@ -1053,7 +1058,7 @@ describe('held runs have their own pool (POD-7905)', () => {
       })),
     )
     await scheduleHeld('test.poll', keys('bot-', 3), 1_000)
-    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+    const runner = testRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
     await runner.pollOnce()
     await runner.pollOnce()
     expect(runner.diagnostics().running - runner.diagnostics().runningHeld).toBe(4)
@@ -1070,7 +1075,7 @@ describe('held runs have their own pool (POD-7905)', () => {
         async setup(size) {
           const kind = `test.poll`
           await scheduleHeld(kind, keys(`s${size}-`, size))
-          const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+          const runner = testRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
           await fillHeld(runner, size)
           return runner
         },
@@ -1095,7 +1100,7 @@ describe('held runs have their own pool (POD-7905)', () => {
     defineHeldPoll('test.poll', holdMs)
     await scheduleHeld('test.poll', ['kept', 'taken'])
     const results: string[] = []
-    const runner = new JobRunner({
+    const runner = testRunner({
       database,
       kinds,
       lane: 'worker',
@@ -1173,8 +1178,8 @@ describe('held runs have their own pool (POD-7905)', () => {
       },
     })
     await scheduleHeld('test.paged', [''])
-    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'a', pollMs: 60_000 })
-    const other = new JobRunner({ database, kinds, lane: 'worker', holder: 'b', pollMs: 60_000 })
+    const runner = testRunner({ database, kinds, lane: 'worker', holder: 'a', pollMs: 60_000 })
+    const other = testRunner({ database, kinds, lane: 'worker', holder: 'b', pollMs: 60_000 })
     const results: string[] = []
     const running = runner.runNow('test.paged').then((r) => results.push(r?.outcome ?? 'none'))
     // Nobody else takes it while it runs.
@@ -1223,7 +1228,7 @@ describe('the runner', () => {
       },
     })
     let scanned = false
-    const runner = new JobRunner({
+    const runner = testRunner({
       database,
       kinds,
       lane: 'worker',
@@ -1284,7 +1289,7 @@ describe('the runner', () => {
         return 'done'
       },
     })
-    const runner = new JobRunner({
+    const runner = testRunner({
       database,
       kinds,
       lane: 'worker',
@@ -1319,7 +1324,7 @@ describe('the runner', () => {
         return 'done'
       },
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+    const runner = testRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
     runner.start()
     await sleep(50)
     const at = performance.now()
@@ -1330,7 +1335,7 @@ describe('the runner', () => {
     await runner.close()
 
     // The wake-up lost: the poll finds it.
-    const polling = new JobRunner({ database, kinds, lane: 'worker', pollMs: 300 })
+    const polling = testRunner({ database, kinds, lane: 'worker', pollMs: 300 })
     vi.spyOn(database.wakeUps, 'publishJob').mockImplementation(() => {})
     polling.start()
     await sleep(50)
@@ -1358,7 +1363,7 @@ describe('the runner', () => {
               payloadJson: null,
             })
           }
-          return new JobRunner({ database, kinds, lane: 'worker' })
+          return testRunner({ database, kinds, lane: 'worker' })
         },
         target: () => store,
         run: async (runner) => await runner.pollOnce(),
@@ -1369,7 +1374,7 @@ describe('the runner', () => {
       },
       2,
     )
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     const tally = await countStatements(store, () => runner.pollOnce())
     for (const query of tally.byQuery.keys()) expect(query).not.toMatch(/ws-idle/)
   })
@@ -1396,7 +1401,7 @@ describe('the runner', () => {
             payloadJson: null,
           })
         }
-        const identity = new JobRunner({
+        const identity = testRunner({
           database,
           kinds,
           lane: 'identity',
@@ -1405,7 +1410,7 @@ describe('the runner', () => {
             throw new Error('an idle heal must not open an identity binding')
           },
         })
-        const runner = new JobRunner({
+        const runner = testRunner({
           database,
           kinds,
           lane: 'worker',
@@ -1446,7 +1451,7 @@ describe('the runner', () => {
       maxItems: 1,
       run: async () => 'done',
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     const kick = vi.spyOn(runner, 'kick').mockImplementation(() => {})
     const due = vi.spyOn(database.jobs, 'due')
     await runner.wakeIfDue()
@@ -1464,7 +1469,7 @@ describe('the runner', () => {
 
   it('the after-scan heal still runs when both worker pools are full', async () => {
     const afterScan = vi.fn(async () => {})
-    const runner = new JobRunner({
+    const runner = testRunner({
       database,
       kinds,
       lane: 'worker',
@@ -1513,7 +1518,7 @@ describe('the runner', () => {
       delayMs: 0,
       payloadJson: null,
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const runner = testRunner({ database, kinds, lane: 'worker' })
     await runner.pollOnce()
     expect(runner.diagnostics().running).toBe(1)
     const at = performance.now()
@@ -1556,7 +1561,7 @@ describe('the runner', () => {
         payloadJson: null,
       })
     }
-    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
+    const runner = testRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
     await runner.pollOnce()
     expect(runner.diagnostics().running).toBe(4)
     const releaseMany = vi.spyOn(database.jobs, 'releaseMany')
@@ -1605,7 +1610,7 @@ describe('the runner', () => {
       delayMs: 0,
       payloadJson: null,
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
+    const runner = testRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
     await runner.pollOnce()
     expect(runner.diagnostics().running).toBe(1)
     const realReleaseMany = database.jobs.releaseMany.bind(database.jobs)
@@ -1680,7 +1685,7 @@ describe('the runner', () => {
       delayMs: 0,
       payloadJson: null,
     })
-    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
+    const runner = testRunner({ database, kinds, lane: 'worker', holder: 'stopping' })
     await runner.pollOnce()
     expect(runner.diagnostics().runningHeld).toBe(1)
     const at = performance.now()
@@ -1725,7 +1730,7 @@ describe('a restricted runner serves the set of workspaces it is given (POD-8092
   let runs: { job: string | undefined; store: string | undefined; key: string }[]
   let set: WorkspaceId[]
   const scopedRunner = (extra: Partial<ConstructorParameters<typeof JobRunner>[0]> = {}) =>
-    new JobRunner({ database: shared, kinds, lane: 'worker', workspaces: () => set, ...extra })
+    testRunner({ database: shared, kinds, lane: 'worker', workspaces: () => set, ...extra })
 
   beforeEach(async () => {
     n += 1
@@ -1928,7 +1933,7 @@ describe('the due scan of a set plans on idx_jobs_due_workspace (POD-8092)', () 
       await database.queries.rootDb.run(sql`ANALYZE jobs`)
     })
     const set = Array.from({ length: 500 }, (_, i) => asWorkspaceId(`ws-served-${i}`))
-    const runner = new JobRunner({
+    const runner = testRunner({
       database,
       kinds,
       lane: 'worker',

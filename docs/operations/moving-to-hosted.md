@@ -104,9 +104,9 @@ Work through this list on the self-hosted server.
   is in one history.
 - Open an older session and a running one. The transcript files come with the workspace, but
   a session's chat comes from its machine: until that machine connects to Podium Cloud and
-  sends the older messages, the session shows that older history is still being copied from
-  the machine. The message clears as the missing messages arrive. A session whose machine
-  never connects again shows no older chat.
+  sends the older messages, the start of the chat says that they are still loading, or that
+  the machine is offline. They appear there on their own as they arrive, and the line goes
+  away. The chat of a session whose machine never connects again keeps saying so.
 - Send a prompt to a session, send a mail, upload an artifact and search for an issue.
 
 ## Stopping a move

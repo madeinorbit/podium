@@ -377,7 +377,9 @@ export class MessageMailbox {
       if (m.toKind === 'issue' && m.toId) {
         try {
           await this.deps.mirrorMarkIssueMailRead?.(asIssueId(m.toId), [m.id], opts.consume ?? null)
-        } catch {}
+        } catch (err) {
+          log.warn('a read message stays unread in its issue mailbox', { messageId: m.id, err })
+        }
       }
       const read = {
         ...m,
@@ -418,7 +420,12 @@ export class MessageMailbox {
             [message.id],
             consume ? asSessionId(consume) : null,
           )
-        } catch {}
+        } catch (err) {
+          log.warn('a read message stays unread in its issue mailbox', {
+            messageId: message.id,
+            err,
+          })
+        }
       }
     }
     const dismissed = (await this.deps.messages.getMessage(messageId)) ?? message

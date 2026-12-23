@@ -98,11 +98,17 @@ function coordinates(
 export function TranscriptStandby({
   session,
   cwd,
+  olderMessages = null,
 }: {
   session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined
   cwd: string
+  /** Why this chat's messages are not here (POD-9195). A session that asks nothing then says
+   *  only this: it is not known to have written nothing. */
+  olderMessages?: string | null
 }): JSX.Element {
-  const copy = standbyCopy(session)
+  const standby = standbyCopy(session)
+  const copy = olderMessages ? { ...standby, note: olderMessages } : standby
+  const titled = standby.asking || !olderMessages
   // GHOST MARK (POD-1006). The harness's own logo, kept solid but taken to a few
   // percent and enlarged into the ground the question sits on. It says which
   // harness is waiting in the one register the coordinates line cannot — you
@@ -131,14 +137,16 @@ export function TranscriptStandby({
           <Mark />
         </span>
       )}
-      <p className="transcript-standby-ask shell-type-column-title">
-        {copy.asking && (
-          <span className="transcript-standby-caret" aria-hidden="true">
-            ❯
-          </span>
-        )}
-        <span>{copy.title}</span>
-      </p>
+      {titled && (
+        <p className="transcript-standby-ask shell-type-column-title">
+          {copy.asking && (
+            <span className="transcript-standby-caret" aria-hidden="true">
+              ❯
+            </span>
+          )}
+          <span>{copy.title}</span>
+        </p>
+      )}
       {copy.note && <p className="transcript-standby-note">{copy.note}</p>}
       {where.length > 0 && (
         <p className="transcript-standby-where">

@@ -284,7 +284,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sessions: () => bag.sessions.values(),
     session: (sessionId) => bag.sessions.get(sessionId),
     sessionOwner: (sessionId) => ownership.sessionOwner(sessionId),
-    write: (session, mutate) => bag.repository.write(bag.deps.writers.daemon, session, mutate),
+    write: (session, mutate, additionalWrite) =>
+      bag.repository.write(bag.deps.writers.daemon, session, mutate, additionalWrite),
+    chatHistory: store.chatHistory,
     broadcastSessions: () => bag.broadcastSessions(),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
   })

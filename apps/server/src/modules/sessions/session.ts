@@ -114,6 +114,8 @@ export interface SessionInit {
   concertmaster?: boolean
   /** What became of the history from before the item store (POD-9060), restored from the row. */
   historyState?: SessionHistoryState
+  /** Why it keeps failing to come up (POD-9195), restored from the row. */
+  historyProblem?: SessionHistoryProblem
   /** The title is locked against the prompt-title fallback (POD-7671), restored from the row. */
   titleLocked?: boolean
   workState?: WorkState
@@ -191,6 +193,7 @@ type FollowedFields = Pick<
   | 'archived'
   | 'concertmaster'
   | 'historyState'
+  | 'historyProblem'
   | 'workState'
   | 'lifecycle'
   | 'credentialId'
@@ -199,6 +202,7 @@ type FollowedFields = Pick<
 
 /** What became of a session's history from before the item store (POD-9060). */
 export type SessionHistoryState = 'done' | 'none' | 'cannot-join'
+export type SessionHistoryProblem = 'unreadable' | 'not-sent'
 
 /** One agent's relay state: controller gating, geometry/epoch, and its attached clients. */
 export type SessionVolatileField = 'status' | 'machineId' | 'handoffTargetMachineId'
@@ -249,6 +253,8 @@ export interface SessionDurableState {
   /** What became of the history from before the item store (POD-9060): the machine role writes
    *  it from the daemon's report; a resident session follows the row. */
   historyState: SessionHistoryState | undefined
+  /** Why it keeps failing to come up (POD-9195): written and followed the same way. */
+  historyProblem: SessionHistoryProblem | undefined
   stoppedAt: string | undefined
   stopReason: 'self' | 'parent' | 'forced' | 'exited' | 'oom' | undefined
   oomKilledAt: string | undefined
@@ -391,6 +397,7 @@ export class Session {
   readonly concertmaster: boolean = false
   /** What became of the history from before the item store (POD-9060). */
   readonly historyState: SessionHistoryState | undefined = undefined
+  readonly historyProblem: SessionHistoryProblem | undefined = undefined
   /** Terminal-transition hook that re-arms unread; see {@link SessionInit.onUnreadRearm}. */
   private onUnreadRearm: (() => void) | undefined
   /** Set only by the explicit stop lifecycle, not ordinary hibernation/exits. */
@@ -822,6 +829,7 @@ export class Session {
     this.archived = d.archived
     this.concertmaster = d.concertmaster
     this.historyState = d.historyState
+    this.historyProblem = d.historyProblem
     this.stoppedAt = d.stoppedAt
     this.stopReason = d.stopReason
     this.oomKilledAt = d.oomKilledAt
@@ -1162,6 +1170,7 @@ export class Session {
       archived: this.archived,
       concertmaster: this.concertmaster,
       historyState: this.historyState,
+      historyProblem: this.historyProblem,
       stoppedAt: this.stoppedAt,
       stopReason: this.stopReason,
       oomKilledAt: this.oomKilledAt,
@@ -1247,6 +1256,7 @@ export class Session {
     self.archived = state.archived
     self.concertmaster = state.concertmaster
     self.historyState = state.historyState
+    self.historyProblem = state.historyProblem
     this.stoppedAt = state.stoppedAt
     this.stopReason = state.stopReason
     this.oomKilledAt = state.oomKilledAt
