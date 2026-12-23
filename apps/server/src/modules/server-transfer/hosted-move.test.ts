@@ -37,7 +37,7 @@ import { newHandoverKey, openVaultKeyHandover } from '@podium/runtime/vault-key-
 import { MirrorService, PartedLake } from '@podium/sync'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionStore } from '../../store'
-import { moveOperation, within } from '../../test-support/move-operation'
+import { closeDeadLock, moveOperation, within } from '../../test-support/move-operation'
 import { transferStoreOf } from '../../transfer-store-control'
 import type { PersistedOperation } from '../operations/store'
 import { ImportSpool } from '../workspace-import/spool'
@@ -1669,10 +1669,12 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
       const there = new Promise<void>((resolve) => {
         reached = resolve
       })
-      const move = moveOperation(r.service(), r.input)
+      const service = r.service()
+      const move = moveOperation(service, r.input)
       await move.start('op-1', {
         crash: async (at) => {
           if (at !== point) return
+          await closeDeadLock(service)
           reached()
           await new Promise<void>(() => {})
         },

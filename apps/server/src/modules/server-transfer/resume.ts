@@ -43,8 +43,8 @@ export interface InterruptedMove {
 
 export function interruptedMove(deps: InterruptedMoveDeps): InterruptedMove {
   const { service, engine } = deps
-  let poll: ReturnType<typeof setInterval> | undefined
-  let settling = false
+  let next: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
 
   /** The journal's move, while it is this server's and stopped before its fence. */
   const interrupted = (): TransferRecord | undefined => {
@@ -71,32 +71,31 @@ export function interruptedMove(deps: InterruptedMoveDeps): InterruptedMove {
     now: Date.now(),
   })
 
-  const stop = (): void => {
-    if (poll) clearInterval(poll)
-    poll = undefined
+  /** One look at the move: true once it goes on or has ended. */
+  const settle = async (record: TransferRecord): Promise<boolean> => {
+    const { operationId } = record
+    if (engine.isAdoptionDeferred(operationId)) {
+      if (!(await targetOnline(record)) || stopped) return false
+      await engine.resumeDeferredAdoption(operationId, { ...facts(), targetOnline: true })
+      if (engine.isAdoptionDeferred(operationId)) return false
+    }
+    const row = await engine.get(operationId)
+    if (!row || isTerminalOperationState(row.state)) await service.abandon(operationId, 'ended')
+    return true
   }
 
-  const settle = async (record: TransferRecord): Promise<void> => {
-    if (settling || !poll) return
-    const { operationId } = record
-    settling = true
-    try {
-      if (engine.isAdoptionDeferred(operationId)) {
-        if (!(await targetOnline(record))) return
-        await engine.resumeDeferredAdoption(operationId, { ...facts(), targetOnline: true })
-        if (engine.isAdoptionDeferred(operationId)) return
-      }
-      const row = await engine.get(operationId)
-      if (!row || isTerminalOperationState(row.state)) await service.abandon(operationId, 'ended')
-      stop()
-    } catch (error) {
+  /** Look until it is settled, each look after the last one ended. */
+  const watch = async (record: TransferRecord): Promise<void> => {
+    const settled = await settle(record).catch((error: unknown) => {
       log.warn('an interrupted server move could not be settled; trying again', {
-        operationId,
+        operationId: record.operationId,
         err: error,
       })
-    } finally {
-      settling = false
-    }
+      return false
+    })
+    if (settled || stopped) return
+    next = setTimeout(() => void watch(record), POLL_MS)
+    next.unref?.()
   }
 
   return {
@@ -114,11 +113,11 @@ export function interruptedMove(deps: InterruptedMoveDeps): InterruptedMove {
     reality: (promotion) => ({ ...promotion, ...facts(), targetOnline: false }),
     start: () => {
       const record = interrupted()
-      if (poll || !record) return
-      poll = setInterval(() => void settle(record), POLL_MS)
-      poll.unref?.()
-      void settle(record)
+      if (record) void watch(record)
     },
-    stop,
+    stop: () => {
+      stopped = true
+      clearTimeout(next)
+    },
   }
 }

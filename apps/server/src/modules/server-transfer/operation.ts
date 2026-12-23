@@ -564,27 +564,31 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
     },
   })
   void run.promise.then(unwatch, unwatch)
+  /**
+   * The move stopped by itself: fail the step it is at. That is the first one not finished when
+   * this report's turn comes, behind the reports before it, and not always the last phase the
+   * move announced (a resumed move can stop before it announces any). Each report for a finished
+   * step is ignored, and the first that counts ends the operation. The fence step hears it itself.
+   */
+  const reportStopped = (error: { code: string; message: string }): void => {
+    if (run.seal === 'sealed') return
+    for (const step of operation.steps ?? []) {
+      if (step.id === 'fence') break
+      void context.engine.recordProgress(operation.id, step.id, { state: 'failed', error })
+    }
+  }
   void run.promise.then(
     (outcome) => {
-      if (outcome.state !== 'aborted' || run.seal === 'sealed') return
-      void context.engine.recordProgress(operation.id, run.currentPhase, {
-        state: 'failed',
-        error: outcome.error ?? {
+      if (outcome.state !== 'aborted') return
+      reportStopped(
+        outcome.error ?? {
           code: TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED,
           message: 'The server move stopped before promotion.',
         },
-      })
+      )
     },
-    (error) => {
-      if (run.seal === 'sealed') return
-      void context.engine.recordProgress(operation.id, run.currentPhase, {
-        state: 'failed',
-        error: {
-          code: TRANSFER_FAILURE_CODES.INTERNAL,
-          message: describeError(error),
-        },
-      })
-    },
+    (error) =>
+      reportStopped({ code: TRANSFER_FAILURE_CODES.INTERNAL, message: describeError(error) }),
   )
   return run
 }

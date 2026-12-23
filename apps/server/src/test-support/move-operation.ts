@@ -46,6 +46,13 @@ export function manualClock(): OperationClock & { advance(ms: number): void } {
   }
 }
 
+/** A process that dies has its files closed by the system: the move's lock file stays, unheld. */
+export async function closeDeadLock(service: ServerTransferService): Promise<void> {
+  const { lock } = service as unknown as { lock: { handle?: { close(): Promise<void> } } }
+  await lock.handle?.close()
+  lock.handle = undefined
+}
+
 /** `promise`, or a failure that names what never came: a hung move must not hang the test. */
 export async function within<T>(promise: Promise<T>, what: string, ms = 5_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined

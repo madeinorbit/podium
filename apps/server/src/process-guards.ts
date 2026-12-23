@@ -879,6 +879,12 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: "Host and client calls join the installation host's ongoing recovery of its local transfer journal (modules/server-transfer/journal.ts), owned by the single host service in installation-services.ts.",
   },
   {
+    file: 'apps/server/src/modules/server-transfer/service.ts',
+    name: 'ServerTransferService.releasing',
+    reason: 'own-transactions',
+    why: "Makes a new move of this process wait for its own release of an aborted move's machines instead of failing on the lock; between processes the transfer lock file, which the release holds, decides.",
+  },
+  {
     file: 'apps/server/src/modules/server-transfer/portable-fence.ts',
     name: 'PortableStateFence.held',
     reason: 'own-transactions',

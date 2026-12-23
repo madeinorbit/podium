@@ -16,7 +16,12 @@ import {
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
-import { manualClock, moveOperation, within } from '../../test-support/move-operation'
+import {
+  closeDeadLock,
+  manualClock,
+  moveOperation,
+  within,
+} from '../../test-support/move-operation'
 import { openTestStore } from '../../test-support/open-test-store'
 import { type MachinesDeps, MachinesService } from '../machines/service'
 import { type PackageManifest, sha256Hex } from '../workspace-package/format'
@@ -1435,6 +1440,8 @@ describe('recovery of a fenced move before its target is connected again (POD-92
 
     expect(await service.recover()).toEqual({ outcome: 'resolved-aborted' })
     expect(releaseFence).toHaveBeenCalledTimes(1)
+    // The dead server's lock names this very process here, which a real one never does.
+    await rm(join(root, '.server-transfer/source.lock'), { force: true })
     expect((await service.transfer(input, allow)).state).toBe('committed')
   })
 })
@@ -1749,10 +1756,12 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
       fleet: ReturnType<typeof heldMachines>,
     ) {
       const reached = gate()
-      const move = moveOperation(makeService(fake.rpc, { endpointHandoff: fleet.handoff }), input)
+      const service = makeService(fake.rpc, { endpointHandoff: fleet.handoff })
+      const move = moveOperation(service, input)
       await move.start('op-1', {
         crash: async (at) => {
           if (at !== point) return
+          await closeDeadLock(service)
           reached.open()
           await new Promise<void>(() => {})
         },

@@ -196,7 +196,7 @@ describe('target server deferred move adoption', () => {
 })
 
 describe('source server deferred move adoption', () => {
-  it('keeps HTTP available and resumes the exact move only after the target connects', async () => {
+  it('keeps HTTP available and resumes the exact move only after its machines connect', async () => {
     const root = mkdtempSync(join(tmpdir(), 'podium-source-move-adoption-'))
     let handle: ServerHandle | undefined
     process.env.PODIUM_STATE_DIR = root
@@ -281,7 +281,21 @@ describe('source server deferred move adoption', () => {
       const response = await fetch('http://127.0.0.1:' + handle.port + '/version')
       expect(response.status).toBe(200)
 
-      await handle.registry.live.machines.attach(asMachineId('target-1'), () => {})
+      // The target alone is not enough: the preflight asks this server's own machine too.
+      const { live, sessionStore } = handle.registry
+      for (const id of [asMachineId('target-1'), asMachineId('source-1')]) {
+        await sessionStore.machines.upsertMachine({
+          id,
+          name: id,
+          hostname: id,
+          tokenHash: `token-of-${id}`,
+          ownerUserId: null,
+        })
+      }
+      await live.machines.attach(asMachineId('target-1'), () => {})
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(engine.isAdoptionDeferred(operation.id)).toBe(true)
+      await live.machines.attach(asMachineId('source-1'), () => {})
       const resumed = await eventually(
         async () => (await engine.get(operation.id))?.operation,
         (current) => (current?.steps?.find((step) => step.id === 'stage')?.attempts ?? 0) > 1,
