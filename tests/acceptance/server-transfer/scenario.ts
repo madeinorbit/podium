@@ -825,6 +825,12 @@ async function restartRecoveryCase(
     (machines) => machines.length > 0,
     'source serving again after the restart that ends the recovery',
   )
+  // The start ends the recovered move's operation; until then a new move would only join it.
+  await eventually(
+    () => source.operations.history.query({ kind: 'server-move', limit: 20 }),
+    (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
+    'the recovered move ended',
+  )
   const second = await source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,
