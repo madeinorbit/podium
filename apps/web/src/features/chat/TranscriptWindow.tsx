@@ -1,4 +1,6 @@
 // Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
+
+import { compareShallow, reaction } from 'mobx'
 import type { JSX, ReactNode, RefObject } from 'react'
 import {
   useCallback,
@@ -31,13 +33,17 @@ const BUFFER = 3
 /** Unmeasured rows a reveal measures per step above its row, to centre it. */
 const REVEAL_BATCH = 16
 /** A far jump measures its rows a step per frame while the reader's view
- *  stands still. Each step is sized from the last frame's length, aiming at
- *  JUMP_FRAME_MS: a commit with a deep window carries a fixed cost, so the
- *  floor keeps the jump moving. */
-const JUMP_FILL_START = 16
-const JUMP_FILL_MIN = 4
-const JUMP_FILL_MAX = 64
-const JUMP_FRAME_MS = 150
+ *  stands still. A step's frame is a fixed cost (a deep window's commit, about
+ *  270 ms on WebKit at 1250 rows) plus a cost per row measured: steps are
+ *  sized from the per-row part alone, JUMP_ROW_MS of it per step. Sized from
+ *  the whole frame, a fixed cost above the target held them at the floor, and
+ *  a thousand rows took over a minute (POD-9198). */
+const JUMP_FILL_START = 40
+const JUMP_FILL_MIN = 40
+const JUMP_FILL_MAX = 160
+const JUMP_ROW_MS = 150
+/** The steps the per-row cost is read from. */
+const JUMP_SAMPLES = 8
 /** Viewports of the rows a jump measured last that stay rich for its landing. */
 const JUMP_KEEP = 3
 const layoutUnits = new WeakMap<Document, number>()
@@ -274,6 +280,9 @@ export function useTranscriptWindow(
   // landing does not draw them again in one frame.
   const fillCount = useRef(JUMP_FILL_START)
   const lastFill = useRef(0)
+  const fillSamples = useRef<{ rows: number; ms: number }[]>([])
+  const lastStep = useRef(0)
+  const fillPerRow = useRef<number | undefined>(undefined)
   const jumpKeep = useRef<string[]>([])
   // The key list being rendered: rows decide in their first render whether
   // they enter above the gap, before the window has their positions.
@@ -803,18 +812,25 @@ export function useTranscriptWindow(
       const now = performance.now()
       const spent = now - lastFill.current
       lastFill.current = now
-      if (spent < 2000)
-        fillCount.current = Math.max(
-          JUMP_FILL_MIN,
-          Math.min(
-            JUMP_FILL_MAX,
-            Math.round((fillCount.current * JUMP_FRAME_MS) / Math.max(spent, 1)),
-          ),
-        )
+      if (spent < 5000 && lastStep.current > 0) {
+        const samples = fillSamples.current
+        samples.push({ rows: lastStep.current, ms: spent })
+        if (samples.length > JUMP_SAMPLES) samples.shift()
+        const perRow = rowCost(samples) ?? fillPerRow.current
+        fillPerRow.current = perRow
+        // Until the slope shows, steps alternate between two sizes to show it.
+        fillCount.current =
+          perRow === undefined
+            ? lastStep.current > JUMP_FILL_MIN
+              ? JUMP_FILL_MIN
+              : 2 * JUMP_FILL_MIN
+            : Math.max(JUMP_FILL_MIN, Math.min(JUMP_FILL_MAX, Math.round(JUMP_ROW_MS / perRow)))
+      }
       let filled: readonly string[] = []
       flushSync(() => {
         filled = fillFromBottom(Math.min(need, fillCount.current))
       })
+      lastStep.current = filled.length
       // Like a prepend, a step can add viewports above the reader: restore
       // the anchor first, then the rows out of view go back to shells in this
       // task, on the layout the measuring just read.
@@ -835,6 +851,9 @@ export function useTranscriptWindow(
       jumpKeep.current = []
       fillCount.current = JUMP_FILL_START
       lastFill.current = 0
+      lastStep.current = 0
+      fillSamples.current = []
+      fillPerRow.current = undefined
     }
     const jumpEnter = () => {
       jumpEntering.current = true
@@ -1078,16 +1097,52 @@ const DETACHED_CONTENT = {
   pointerEvents: 'none',
 } as const
 
+/** What the row below shows at its top edge (see TranscriptWindowRow). */
+export interface RowEdge {
+  readonly workLine: boolean
+  readonly quietAsk: boolean
+}
+const NO_EDGE: RowEdge = { workLine: false, quietAsk: false }
+
+/** The row below's edge, as part of a row's geometry key: the work-line
+ *  seams change the row's own padding. */
+export function edgeKey(edge: RowEdge): string {
+  return `${edge.workLine ? 'w' : ''}${edge.quietAsk ? 'a' : ''}`
+}
+
+/** WHAT THE ROW BELOW SHOWS, OBSERVED BY THIS ROW (POD-9198). The feed hands
+ *  over how to read it and reads no row content in its own render: a streamed
+ *  revision then renders only its own row, and the row above it only when the
+ *  face it shows really changes (compared by value). */
+function useNextEdge(edgeOf: (() => RowEdge) | undefined): RowEdge {
+  const [, changed] = useReducer((n: number) => n + 1, 0)
+  const edge = edgeOf?.() ?? NO_EDGE
+  const shown = useRef(edge)
+  shown.current = edge
+  useEffect(() => {
+    if (!edgeOf) return
+    return reaction(
+      edgeOf,
+      (next) => {
+        if (!compareShallow(next, shown.current)) changed()
+      },
+      { equals: compareShallow, fireImmediately: true },
+    )
+  }, [edgeOf])
+  return edge
+}
+
 /** A stable shell also lets the existing minimap and scroll controller address
  * off-window rows. Rich content is mounted only while needed by the reader. */
 export function TranscriptWindowRow({
   window: windowing,
   rowKey,
   index,
-  geometryKey,
+  geometryKey: ownGeometryKey,
   folded = false,
   detached = false,
   prompt = false,
+  edgeOf,
   children,
 }: {
   window: TranscriptWindow
@@ -1104,8 +1159,15 @@ export function TranscriptWindowRow({
    *  then (unmeasured, POD-9198) the shelf's lookup still counts it, and
    *  stops there instead of pinning an older prompt above the gap. */
   prompt?: boolean
+  /** What the row below draws at its top edge, from the feed's row model: the
+   *  work-line seams in styles.css read it here, so they hold the same way
+   *  while that row is a shell (POD-9198). It is part of the geometry key. */
+  edgeOf?: () => RowEdge
   children: ReactNode | ((remounted: boolean) => ReactNode)
 }): JSX.Element {
+  const edge = useNextEdge(edgeOf)
+  const geometryKey =
+    ownGeometryKey === undefined ? undefined : `${ownGeometryKey}:${edgeKey(edge)}`
   const ref = useRef<HTMLDivElement | null>(null)
   const proxy = useRef<HTMLDivElement | null>(null)
   // A row measured off-screen enters as a shell of its known height: older
@@ -1296,6 +1358,8 @@ export function TranscriptWindowRow({
       data-transcript-operator={
         !detached && (entry.current?.operator ?? shell?.operator ?? prompt) ? '' : undefined
       }
+      data-next-work-line={edge.workLine ? '' : undefined}
+      data-next-quiet-ask={edge.quietAsk ? '' : undefined}
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}
       style={{
@@ -1361,4 +1425,25 @@ export function TranscriptWindowRow({
       )}
     </div>
   )
+}
+
+/** A jump's fill steps cost a fixed part plus a part per row: the per-row
+ *  part is the slope of frame time over rows measured, by least squares over
+ *  the recent steps; undefined while their sizes hardly differ. */
+function rowCost(samples: readonly { rows: number; ms: number }[]): number | undefined {
+  const n = samples.length
+  const meanRows = samples.reduce((sum, s) => sum + s.rows, 0) / n
+  const meanMs = samples.reduce((sum, s) => sum + s.ms, 0) / n
+  let cov = 0
+  let spread = 0
+  for (const s of samples) {
+    cov += (s.rows - meanRows) * (s.ms - meanMs)
+    spread += (s.rows - meanRows) ** 2
+  }
+  const whole = meanMs / Math.max(meanRows, 1)
+  if (n < 2 || spread < 25 * n) return undefined
+  // Noise giving no slope: the frame is nearly all fixed cost.
+  if (cov <= 0) return JUMP_ROW_MS / JUMP_FILL_MAX
+  // At most the whole frame per row.
+  return Math.max(0.05, Math.min(whole, cov / spread))
 }

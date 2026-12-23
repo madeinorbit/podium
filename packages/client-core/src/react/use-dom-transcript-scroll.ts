@@ -198,6 +198,19 @@ function ensureAnchorStyle(doc: Document): void {
 
 /** The outermost transcript row containing `element`: a window shell, or else
  *  the outermost `[data-block]` (an open turn nests its members' blocks). */
+/** A box inside the feed that scrolls on its own holds the event's target. */
+function inNestedScroller(target: EventTarget | null, scroller: HTMLElement): boolean {
+  let element = target instanceof Element ? target : null
+  while (element && element !== scroller) {
+    if (element instanceof HTMLElement && element.scrollHeight > element.clientHeight) {
+      const { overflowY } = getComputedStyle(element)
+      if (overflowY === 'auto' || overflowY === 'scroll') return true
+    }
+    element = element.parentElement
+  }
+  return false
+}
+
 function outerRow(element: Element | null): HTMLElement | undefined {
   const shell = element?.closest<HTMLElement>('[data-transcript-row]')
   if (shell) return shell
@@ -461,6 +474,11 @@ export function useDomTranscriptScroll(
   const geometry = useRef({ height: 0, viewport: 0 })
   const rowHeights = useRef(new WeakMap<Element, number>())
   const readingAnchor = useRef<ReadingAnchor | null>(null)
+  // End in the feed is Jump to bottom; the key handler is set up before it.
+  const endKey = useRef<() => void>(() => {})
+  // Whether the reader's last press was in the feed. A ref: the listeners'
+  // effect re-runs as history pages in, and End comes after the press.
+  const pressedInFeed = useRef(false)
   // For the first frames after a reveal, a change of scrollTop is the browser's
   // (WebKit restores a display:none scroller to a stale offset), not reading.
   const restoring = useRef(false)
@@ -1433,6 +1451,39 @@ export function useDomTranscriptScroll(
       dragActive.current = false
       noteInput()
     }
+    // END IS JUMP TO BOTTOM (POD-9202). Left to the browser it is an
+    // animated scroll, and a history prepend's anchor hold during it
+    // cancelled it: the reader stayed up in the history. A nested scroller,
+    // a field or a modifier keeps the browser's End.
+    const takeEnd = (event: KeyboardEvent): boolean => {
+      if (
+        event.key !== 'End' ||
+        event.defaultPrevented ||
+        event.shiftKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        (event.target instanceof Element && event.target.closest('select')) ||
+        inNestedScroller(event.target, scroller)
+      )
+        return false
+      event.preventDefault()
+      endKey.current()
+      return true
+    }
+    // A click in the feed's text focuses nothing: the key then goes to the
+    // page, and the browser scrolls the feed the reader last pressed in.
+    const doc = scroller.ownerDocument
+    const onPagePointerDown = (event: PointerEvent): void => {
+      pressedInFeed.current = event.target instanceof Node && scroller.contains(event.target)
+    }
+    const onPageKeyDown = (event: KeyboardEvent): void => {
+      if (
+        pressedInFeed.current &&
+        (event.target === doc.body || event.target === doc.documentElement)
+      )
+        takeEnd(event)
+    }
     const onKeyDown = (event: KeyboardEvent): void => {
       if (
         event.target instanceof Element &&
@@ -1448,6 +1499,7 @@ export function useDomTranscriptScroll(
         prioritize(event.target)
         return
       }
+      if (takeEnd(event)) return
       if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
         priorityRow.current = null
         userScrolling.current = true
@@ -1497,6 +1549,8 @@ export function useDomTranscriptScroll(
     view?.addEventListener('pointerup', onDragEnd, true)
     view?.addEventListener('pointercancel', onDragEnd, true)
     scroller.addEventListener('keydown', onKeyDown)
+    doc.addEventListener('pointerdown', onPagePointerDown, true)
+    doc.addEventListener('keydown', onPageKeyDown)
     scroller.addEventListener('pointerdown', onPointerDown)
     scroller.addEventListener('podium-transcript-find-start', onNativeFind)
     scroller.addEventListener('podium-transcript-layout', onWindowLayout)
@@ -1512,6 +1566,8 @@ export function useDomTranscriptScroll(
       view?.removeEventListener('pointerup', onDragEnd, true)
       view?.removeEventListener('pointercancel', onDragEnd, true)
       scroller.removeEventListener('keydown', onKeyDown)
+      doc.removeEventListener('pointerdown', onPagePointerDown, true)
+      doc.removeEventListener('keydown', onPageKeyDown)
       scroller.removeEventListener('pointerdown', onPointerDown)
       scroller.removeEventListener('podium-transcript-find-start', onNativeFind)
       scroller.removeEventListener('podium-transcript-layout', onWindowLayout)
@@ -1579,6 +1635,7 @@ export function useDomTranscriptScroll(
     // not at the next row change. The keyboard is already open by then.
     reconcileLayout({ immediate: true })
   }, [reconcileLayout, setFollowing, trace])
+  endKey.current = jumpToBottom
 
   const scrollToOffset = useCallback(
     (offset: number) => {

@@ -68,9 +68,10 @@ import { ToolBatchView } from './ToolBatchView'
 import { TranscriptCold } from './TranscriptCold'
 import { TranscriptStandby } from './TranscriptStandby'
 import { TranscriptTail, trailingRunIsLive } from './TranscriptTail'
-import { TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
+import { edgeKey, type RowEdge, TranscriptWindowRow, useTranscriptWindow } from './TranscriptWindow'
 import { lineOwnsTail, previewMembers, TurnLineView, turnTail } from './TurnLineView'
 import { transcriptComputeClient } from './transcript-compute-client'
+import { NO_FACE, rowFace } from './transcript-row-face'
 import { rowTimestamp } from './transcript-time'
 import {
   type FoldLine,
@@ -783,6 +784,18 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     () => marksAfter(detachedContext.above, detachedList),
     [detachedContext.above, detachedList],
   )
+  // What a row shows the row above it (transcript-row-face). The feed reads no
+  // row content in its own render: the row above observes it (POD-9198).
+  const presentedBlock = (id: string) => presentation?.block(id)
+  const faceOf = (
+    list: readonly RenderableRow[],
+    pos: number,
+    shape: ReturnType<typeof foldLayout>,
+    rowFolds: TurnFolds,
+  ): (() => RowEdge) | undefined => {
+    const next = list[pos]
+    return next && (() => rowFace(next.row, next.index, shape, rowFolds, presentedBlock))
+  }
   const previousFolds = useRef(NO_FOLDS)
   useLayoutEffect(() => {
     previousFolds.current = folds
@@ -849,20 +862,30 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     folds === baseFolds
       ? foldShape
       : foldLayout(baseFolds, foldState, [search.activeRow, revealedRow], expandRuns)
-  const prepItems: PrepItem[] = preparing.map(({ row, index }, pos) => ({
-    key: windowKeyOf(row, baseFolds),
-    geometryKey: geometryKeyAt(
+  // The last prepared row sits above the window's first row. Its edge, and so
+  // its geometry key, is read when the reveal measures it, not here.
+  const prepItems: PrepItem[] = preparing.map(({ row, index }, pos) => {
+    const edgeOf =
+      faceOf(preparing, pos + 1, prepShape, baseFolds) ?? faceOf(flowRows, 0, foldShape, folds)
+    const ownKey = geometryKeyAt(
       preparing,
       pos,
       prepMarks,
       prepContext,
       prepShape,
       isOperatorPromptRow,
-    ),
-    index,
-    prompt: paged?.isPromptRow(row) ?? false,
-    element: feedRow(preparing, pos, prepMarks, prepContext, baseFolds, prepShape, false, false),
-  }))
+    )
+    return {
+      key: windowKeyOf(row, baseFolds),
+      get geometryKey() {
+        return `${ownKey}:${edgeKey(edgeOf?.() ?? NO_FACE)}`
+      },
+      index,
+      prompt: paged?.isPromptRow(row) ?? false,
+      edgeOf,
+      element: feedRow(preparing, pos, prepMarks, prepContext, baseFolds, prepShape, false, false),
+    }
+  })
   const feed = (
     <div
       data-feed-container=""
@@ -983,6 +1006,8 @@ export const TranscriptFeed = observer(function TranscriptFeed(
             const pos = alone ? 0 : detached ? at - 1 : at
             const marks = alone ? detachedMarks : dayMarks
             const context = alone ? detachedContext : feedContext
+            // The row below in the DOM: a detached prompt's is the flow's first.
+            const edgeOf = faceOf(flowRows, alone ? 0 : pos + 1, foldShape, folds)
             return (
               <TranscriptWindowRow
                 key={windowKeys[at]}
@@ -992,6 +1017,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
                 folded={foldShape.hidden.has(index)}
                 detached={alone}
                 prompt={isOperatorPromptRow(row)}
+                edgeOf={edgeOf}
                 geometryKey={`${geometryKeyAt(
                   list,
                   pos,
@@ -1206,7 +1232,7 @@ function marksAfter(
   return new Map([...marks].filter(([at]) => at > 0).map(([at, mark]) => [at - 1, mark]))
 }
 /** What a row's height depends on beyond its own content: its day mark, its
- *  seam with the row above, and its fold state. */
+ *  seam with the row above and the row below, and its fold state. */
 function geometryKeyAt(
   list: readonly RenderableRow[],
   pos: number,

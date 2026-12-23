@@ -59,6 +59,8 @@ export interface ChatSurface {
 /** A far jump that has not reached its row by then gives up and puts the
  *  window back where it was. */
 const JUMP_TIMEOUT_MS = 60_000
+/** A jump still on its way after this long shows its caller's busy mark. */
+const JUMP_BUSY_MS = 300
 /** Rows a far jump adds to the window per frame, sized from the last frame's
  *  length, aiming at JUMP_FRAME_MS. A commit with a deep window carries a
  *  fixed cost (the feed renders, the layout runs), so parts stay large. */
@@ -239,6 +241,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       boundary: number,
       land: () => void,
       row: () => number = () => boundary,
+      busy?: (on: boolean) => void,
     ): (() => void) | undefined => {
       const scroller = scrollerRef.current
       if (boundary >= presentation.renderStart) {
@@ -292,8 +295,11 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       }
       const doc = scroller.ownerDocument
       let done = false
+      const slow = busy ? setTimeout(() => busy(true), JUMP_BUSY_MS) : undefined
       const finish = () => {
         done = true
+        clearTimeout(slow)
+        busy?.(false)
         if (frame !== null) cancelAnimationFrame(frame)
         frame = null
         scroller.removeEventListener('wheel', cancel, true)
@@ -349,7 +355,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
       // during a smooth scroll stopped it short of the match (POD-9198).
       scroll.scrollToBlock(owner(), { memberKey: activeMatchKey, instant: true })
     }
-    return landFrom(boundary, land, owner)
+    return landFrom(boundary, land, owner, presentation.setFindJumping)
   }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock, landFrom])
   // The queued landing belongs to this session's feed: a new jump, another
   // session or an unmount cancels it.
