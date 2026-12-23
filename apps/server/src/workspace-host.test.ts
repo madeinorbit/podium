@@ -653,6 +653,22 @@ describe('WorkspaceHost: the load gate (POD-8093)', () => {
     expect(host.counts().refusals.workspace_loading).toBe(loadingRefusals)
   })
 
+  it('a permanent hold waits for its load however long it takes', async () => {
+    const clock = new ManualClock()
+    const world = timedWorld(clock, 40_000)
+    const host = new WorkspaceHost({ ...world.options, loadWaitMs: 15_000 })
+    // The process's own start: a refusal here ends the process and the load starts over.
+    const boot = host.acquire(A, 'permanent')
+    const settled = boot.then(
+      () => 'loaded',
+      (error: unknown) => error,
+    )
+    await clock.advance(40_000)
+    await expect(settled).resolves.toBe('loaded')
+    expect(world.composedTimes.get(A)).toBe(1)
+    expect(host.counts().refusals.workspace_loading).toBeUndefined()
+  })
+
   it('a queued load whose every caller gave up runs in its turn and stays loaded for the idle time', async () => {
     const clock = new ManualClock()
     const world = timedWorld(clock, 10_000)

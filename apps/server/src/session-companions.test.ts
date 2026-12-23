@@ -223,6 +223,23 @@ describe('S1 session companion records', () => {
     ])
   })
 
+  it('the boot load lets timers run between slow session reads', async () => {
+    const f = await fixture()
+    const order: string[] = []
+    const read = f.sessions.sessionFromStoredRow.bind(f.sessions)
+    vi.spyOn(f.sessions, 'sessionFromStoredRow').mockImplementation(async (...args) => {
+      order.push('read')
+      setTimeout(() => order.push('timer'), 0)
+      // A cold disk: the read holds the event loop.
+      const until = performance.now() + 60
+      while (performance.now() < until) {}
+      return await read(...args)
+    })
+    await f.sessions.loadFromStore()
+    // The process's sign of life is a timer: starved for 30 s, its supervisor kills it.
+    expect(order.slice(0, 3)).toEqual(['read', 'timer', 'read'])
+  })
+
   it('sessions.list checks caller visibility and keeps personal markers off shared rows', async () => {
     const f = await fixture()
     // A's markers on A's own session: they are A's alone.
